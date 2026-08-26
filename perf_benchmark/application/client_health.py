@@ -64,12 +64,12 @@ class MeasuredResourceObserver:
         if interval_s <= 0:
             raise ValueError("resource observer interval must be positive")
         self.capture, self.interval_s = capture or capture_process_resources, interval_s
-        self.baseline = self.final = self.peak = self.task = self.failure = None
+        self.baseline = self.final = self.peak = self.current = self.task = self.failure = None
 
     async def start(self) -> None:
         if self.task is not None:
             raise RuntimeError("resource observer already started")
-        self.baseline = self.peak = await asyncio.to_thread(self.capture)
+        self.baseline = self.peak = self.current = await asyncio.to_thread(self.capture)
         self.task = asyncio.create_task(self._sample())
 
     async def _sample(self) -> None:
@@ -83,6 +83,7 @@ class MeasuredResourceObserver:
             self.failure = type(error).__name__
 
     def _observe(self, sample: ProcessResourceSnapshot) -> None:
+        self.current = sample
         if self.peak is None or (sample.fd_count or -1) > (self.peak.fd_count or -1):
             self.peak = sample
 

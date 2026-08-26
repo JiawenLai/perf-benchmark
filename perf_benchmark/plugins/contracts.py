@@ -428,8 +428,6 @@ CANONICAL_CONTRACT_TYPES = {
     "workload": WorkloadCompilation,
     "selection": SelectionCompilation,
     "protocol": ProtocolProvider,
-    "telemetry": object,
-    "analyzer": object,
     "exporter": ExporterDefinition,
     "reporter": ReporterDefinition,
     "result-sink": SinkDefinition,

@@ -38,6 +38,7 @@ class _ProgressSnapshot:
     done: int
     succeeded: int
     failed: int
+    online_observation: dict | None = None
 
 
 class _RateColumn(ProgressColumn):
@@ -53,6 +54,12 @@ class _OutcomeColumn(ProgressColumn):
         failed = task.fields.get("failed", 0)
         style = "red" if failed else "green"
         return Text(f"ok {succeeded} · failed {failed}", style=style)
+
+
+class _ObservationColumn(ProgressColumn):
+    def render(self, task: Task) -> Text:
+        text = task.fields.get("observation", "")
+        return Text(text, style="dim") if text else Text("")
 
 
 def run_with_console(config, runner):
@@ -92,6 +99,7 @@ async def _run(config, runner):
         MofNCompleteColumn(),
         _OutcomeColumn(),
         _RateColumn(),
+        _ObservationColumn(),
         TimeElapsedColumn(),
         TimeRemainingColumn(compact=True),
         console=console,
@@ -101,7 +109,7 @@ async def _run(config, runner):
     )
     with progress:
         progress_id = progress.add_task(
-            "Running", total=None, unit="request", succeeded=0, failed=0
+            "Running", total=None, unit="request", succeeded=0, failed=0, observation=""
         )
         job = asyncio.create_task(runner(config))
         current_trial = None
@@ -118,6 +126,7 @@ async def _run(config, runner):
                         unit="session" if sessions else "request",
                         succeeded=snapshot.succeeded,
                         failed=snapshot.failed,
+                        observation=_format_observation(snapshot.online_observation),
                     )
                     current_trial = snapshot.trial_id
                 progress.update(
@@ -126,6 +135,7 @@ async def _run(config, runner):
                     completed=snapshot.done,
                     succeeded=snapshot.succeeded,
                     failed=snapshot.failed,
+                    observation=_format_observation(snapshot.online_observation),
                 )
             await asyncio.sleep(0.2)
         result = await job
@@ -151,7 +161,8 @@ def _progress_snapshot(path: Path, sessions: bool):
                 "SELECT trial_id, run_id, workload_kind, workload_config_json, "
                 "selection_id, prepared_workload_identity, selected_ids_hash, "
                 "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
-                "measured_rank_start, measured_rank_count, measured_ids_hash "
+                "measured_rank_start, measured_rank_count, measured_ids_hash, "
+                "diagnostics_json "
                 "FROM trials "
                 "WHERE status='running' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
@@ -179,6 +190,10 @@ def _progress_snapshot(path: Path, sessions: bool):
                     "ids_hash": row[12],
                 },
             }
+            diagnostics = json.loads(row[13] or "{}")
+            observation = diagnostics.get("online_observation")
+            if observation is not None and not isinstance(observation, dict):
+                observation = None
             trial_number = connection.execute(
                 "SELECT COUNT(*) FROM trials WHERE run_id=?", (row[1],)
             ).fetchone()[0]
@@ -194,9 +209,51 @@ def _progress_snapshot(path: Path, sessions: bool):
                 done=int(counts[0]),
                 succeeded=int(counts[1]),
                 failed=int(counts[2]),
+                online_observation=observation,
             )
-    except (OSError, sqlite3.Error, json.JSONDecodeError):
+    except (OSError, sqlite3.Error, json.JSONDecodeError, TypeError):
         return None
+
+
+def _format_observation(observation: dict | None) -> str:
+    if not observation:
+        return ""
+    if observation.get("phase") != "measured":
+        return f"tool phase={observation.get('phase', '?')}"
+    unavailable = observation.get("unavailable") or {}
+
+    def field(name: str, label: str, render) -> str:
+        if name in unavailable or observation.get(name) is None:
+            return f"{label}=n/a"
+        return f"{label}={render(observation[name])}"
+
+    in_flight = observation.get("in_flight")
+    inflight = (
+        "inflight=n/a"
+        if in_flight is None
+        else f"inflight={in_flight}/{observation.get('max_in_flight') or '?'}"
+    )
+    healthy = observation.get("client_healthy")
+    health = (
+        "health=n/a"
+        if healthy is None
+        else (
+            "health=ok"
+            if healthy
+            else "health=fail:" + ",".join(observation.get("failing_checks") or ())
+        )
+    )
+    return " · ".join(
+        (
+            field("process_rss_bytes", "rss_b", lambda v: f"{int(v)}"),
+            field("process_cpu_percent", "cpu", lambda v: f"{float(v):.1f}%"),
+            field("fd_utilization", "fd", lambda v: f"{float(v):.2f}"),
+            inflight,
+            field("event_loop_lag_ms", "loop_ms", lambda v: f"{float(v):.1f}"),
+            field("dispatch_lag_ms", "dispatch_ms", lambda v: f"{float(v):.1f}"),
+            health,
+        )
+    )
 
 
 def _print_run_plan(config, console: Console) -> None:

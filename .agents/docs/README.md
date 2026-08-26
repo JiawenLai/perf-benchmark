@@ -4,7 +4,7 @@
 
 ## 目录
 
-- `concepts/`：架构状态、领域概念和设计解释的工作快照。
+- `concepts/`：架构状态、领域概念和设计解释的工作快照。厨房口语对照见 `concepts/lifecycle-kitchen-map.md`。
 - `research/`：外部项目、框架和产品方向调研。
 
 稳定的领域语言和架构决策仍放在 `.agents/domain/CONTEXT.md` 与 `.agents/domain/adr/`。面向使用者的当前实现说明放在 `docs/`。

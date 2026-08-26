@@ -19,7 +19,11 @@ from perf_benchmark.results.facts import RunProvenance
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 from perf_benchmark.protocols.api_keys import ApiKeySelector
-from perf_benchmark.application.telemetry import TelemetryCollector, SystemTelemetrySampler
+from perf_benchmark.application.telemetry import (
+    PrometheusTelemetrySink,
+    SystemTelemetrySampler,
+    TelemetryCollector,
+)
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -170,7 +174,9 @@ class LoadExecutor:
                 client=client,
                 plugin_graph=plugin_graph,
                 workload_compilation=plan.workload_compilation,
-                host_telemetry=TelemetryCollector(SystemTelemetrySampler()),
+                host_telemetry=TelemetryCollector(
+                    SystemTelemetrySampler(), (PrometheusTelemetrySink(),)
+                ),
                 scheduling_resolutions=scheduling_resolutions,
                 server_diagnostics=runtime_diagnostics,
             )

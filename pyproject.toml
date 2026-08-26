@@ -26,6 +26,7 @@ datasets = ["openpyxl>=3.1"]
 tokenizers = ["transformers>=4.40", "tiktoken>=0.7"]
 huggingface = ["datasets>=2.19"]
 mysql = ["pymysql>=1.1"]
+tui = ["textual>=0.80"]
 
 [dependency-groups]
 dev = [

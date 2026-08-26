@@ -351,6 +351,16 @@ class PersistedFactIngestion:
         if updated != 1:
             raise ValueError(f"cannot complete Trial {trial_id!r}")
 
+    def patch_running_trial_diagnostics(
+        self, trial_id: str, patch: dict[str, object]
+    ) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE trials SET diagnostics_json=json_patch(COALESCE(diagnostics_json, '{}'), ?) "
+                "WHERE trial_id=? AND status='running'",
+                (canonical_json(sanitize_persisted(patch)), trial_id),
+            )
+
     def interrupt_run(
         self,
         run_id: str,

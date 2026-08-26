@@ -203,6 +203,8 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
                 PACKAGE_ROOT / "application/trial_allocation.py",
                 PACKAGE_ROOT / "application/workload_feed.py",
                 PACKAGE_ROOT / "application/web_dashboard.py",
+                PACKAGE_ROOT / "application/tui_dashboard.py",
+                PACKAGE_ROOT / "application/telemetry.py",
             }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

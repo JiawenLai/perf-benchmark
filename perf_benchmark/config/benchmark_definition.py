@@ -116,8 +116,6 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
             "workload": (1, 1),
             "protocol": (1, 1),
             "selection": (1, 1),
-            "telemetry": (0, None),
-            "analyzer": (0, None),
             "exporter": (0, None),
             "reporter": (0, None),
             "result-sink": (0, None),

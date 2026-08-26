@@ -28,7 +28,7 @@ from perf_benchmark.core import (
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.engine.observers import configured_response_observer_bindings
-from perf_benchmark.application.telemetry import TelemetryCollector
+from perf_benchmark.application.telemetry import OnlineObservationTracker, TelemetryCollector
 from perf_benchmark.application.workload_preparer import FrozenEffectiveConfig
 from perf_benchmark.results import (
     facts as result_facts,
@@ -183,9 +183,31 @@ class TrialPhaseExecutor:
                 projection_policy=_projection_policy(self.config, self.workload_compilation, plan),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
+            max_in_flight = next(
+                (
+                    int(value)
+                    for value in (
+                        getattr(plan.workload, "max_in_flight_requests", None),
+                        getattr(plan.workload, "concurrency", None),
+                        getattr(plan.workload, "max_active_sessions", None),
+                    )
+                    if value not in (None, "unlimited")
+                ),
+                None,
+            )
+            observation = OnlineObservationTracker(
+                run_id=self.run_id,
+                trial_id=plan.trial_id,
+                health_config=self.config.quality.client_health,
+                max_in_flight=max_in_flight,
+                collector=self.host_telemetry,
+                ingestion=self.ingestion,
+                initial_phase="warmup" if has_warmup else "measured",
+            )
             publisher = engine_events.EventPublisher(
                 reducer.feed,
                 critical_sinks=(self.ingestion.ingest,),
+                best_effort=(observation.subscriber(),),
                 default_phase=(
                     core_events.RunPhase.WARMUP if has_warmup else core_events.RunPhase.STEADY
                 ),
@@ -236,6 +258,7 @@ class TrialPhaseExecutor:
             _reset_connector_diagnostics(self.client)
             resource_observer = client_health.MeasuredResourceObserver()
             await resource_observer.start()
+            observation.bind(resource_observer=resource_observer, client=self.client)
             telemetry = self.host_telemetry
             telemetry_window = None
             if telemetry is not None:
@@ -261,8 +284,10 @@ class TrialPhaseExecutor:
                     ),
                     publisher,
                     cleanup_failures,
+                    observation=observation,
                 )
             finally:
+                await observation.stop()
                 process_resources = await resource_observer.stop()
                 telemetry_error = None
                 try:
@@ -491,6 +516,7 @@ class TrialPhaseExecutor:
         intent: PhaseIntent,
         publisher: engine_events.EventPublisher,
         cleanup_failures: list[str] | None = None,
+        observation: OnlineObservationTracker | None = None,
     ) -> tuple[
         runtime_state.TrialSummary,
         core_models.FeedDiagnostics,
@@ -548,6 +574,9 @@ class TrialPhaseExecutor:
             await feed.prime()
             if measured:
                 feed.enforce_no_starvation()
+                if observation is not None:
+                    observation.bind(feed=feed)
+                    await observation.start()
             trial = scheduling.resolve_trial_input(
                 self.run_id,
                 plan.trial_id,

@@ -55,6 +55,87 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
     assert snapshot.total == 1
     assert snapshot.workload["concurrency"] == 4
     assert (snapshot.done, snapshot.succeeded, snapshot.failed) == (3, 2, 1)
+    assert snapshot.online_observation is None
+
+
+def test_progress_snapshot_reads_online_observation_envelope(tmp_path: Path) -> None:
+    database = tmp_path / "progress-observation.db"
+    result_database = ResultDatabase(database)
+    ingestion = PersistedFactIngestion(result_database)
+    ingestion.begin_run("run-1", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "run-1-trial-0001",
+        "run-1",
+        workload_kind="fixed-concurrency",
+        config={"kind": "fixed-concurrency", "concurrency": 2},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(selection_id="selection-1"),
+    )
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE trials SET status='running' WHERE trial_id='run-1-trial-0001'")
+    observation = {
+        "run_id": "run-1",
+        "trial_id": "run-1-trial-0001",
+        "phase": "measured",
+        "process_rss_bytes": 1024.0,
+        "process_cpu_percent": 12.5,
+        "fd_utilization": 0.1,
+        "event_loop_lag_ms": 0.5,
+        "dispatch_lag_ms": 1.0,
+        "in_flight": 2,
+        "max_in_flight": 4,
+        "feed_starvation_ms": 0.0,
+        "connector_utilization": 0.25,
+        "connection_acquisition_wait_ms": 0.0,
+        "client_healthy": True,
+        "failing_checks": [],
+        "unavailable": {},
+    }
+    ingestion.patch_running_trial_diagnostics(
+        "run-1-trial-0001", {"online_observation": observation}
+    )
+
+    snapshot = _progress_snapshot(database, False)
+
+    assert snapshot is not None
+    assert snapshot.online_observation == observation
+    assert snapshot.online_observation["in_flight"] == 2
+    assert snapshot.online_observation["client_healthy"] is True
+
+
+def test_progress_snapshot_warmup_observation_keeps_unavailable(tmp_path: Path) -> None:
+    database = tmp_path / "progress-warmup.db"
+    result_database = ResultDatabase(database)
+    ingestion = PersistedFactIngestion(result_database)
+    ingestion.begin_run("run-1", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "run-1-trial-0001",
+        "run-1",
+        workload_kind="fixed-concurrency",
+        config={"kind": "fixed-concurrency", "concurrency": 1},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(selection_id="selection-1"),
+    )
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE trials SET status='running' WHERE trial_id='run-1-trial-0001'")
+    ingestion.patch_running_trial_diagnostics(
+        "run-1-trial-0001",
+        {
+            "online_observation": {
+                "run_id": "run-1",
+                "trial_id": "run-1-trial-0001",
+                "phase": "warmup",
+                "max_in_flight": 1,
+                "unavailable": {"process_rss_bytes": "warmup_phase"},
+            }
+        },
+    )
+
+    snapshot = _progress_snapshot(database, False)
+
+    assert snapshot is not None
+    assert snapshot.online_observation["phase"] == "warmup"
+    assert snapshot.online_observation["unavailable"]["process_rss_bytes"] == "warmup_phase"
 
 
 def test_console_report_shows_canonical_capacity_search() -> None:

@@ -5,11 +5,13 @@ import asyncio
 import pytest
 
 from perf_benchmark.application.telemetry import (
+    OnlineObservationTracker,
     PrometheusTelemetrySink,
     SystemTelemetrySampler,
     TelemetryCollector,
     TelemetrySample,
 )
+from perf_benchmark.results.quality_config import ClientHealthConfig
 
 
 class Sampler:
@@ -17,7 +19,12 @@ class Sampler:
         return {"tool_version": "test-1", "hardware_identity": "host-a"}
 
     def sample(self):
-        return {"cpu_utilization_percent": 42.0, "memory_used_bytes": 10.0}
+        return {
+            "cpu_utilization_percent": 42.0,
+            "process_cpu_percent": 18.0,
+            "process_rss_bytes": 2048.0,
+            "memory_used_bytes": 10.0,
+        }
 
 
 class SlowSink:
@@ -46,7 +53,12 @@ async def test_collector_associates_window_and_publishes_without_blocking() -> N
     output = sink.render()
     assert 'run_id="run-1",trial_id="trial-1"' in output
     assert "perf_benchmark_telemetry_samples_total" in output
+    assert "process_rss_bytes" in output or "process_rss_bytes" in output.replace(
+        "perf_benchmark_telemetry_", ""
+    )
     assert collector.provenance["tool_version"] == "test-1"
+    assert collector.latest_sample is not None
+    assert collector.latest_sample.values["process_rss_bytes"] == 2048.0
 
 
 def test_sample_rejects_outside_time_window() -> None:
@@ -55,7 +67,9 @@ def test_sample_rejects_outside_time_window() -> None:
 
 
 def test_telemetry_sampler_and_sink_are_directly_constructible() -> None:
-    assert isinstance(SystemTelemetrySampler().sample(), dict)
+    sample = SystemTelemetrySampler().sample()
+    assert isinstance(sample, dict)
+    assert "process_rss_bytes" in sample
     assert "perf_benchmark_telemetry_samples_total" in PrometheusTelemetrySink().render()
 
 
@@ -67,3 +81,70 @@ async def test_slow_sink_causes_visible_bounded_queue_loss() -> None:
     stats = await collector.stop()
     assert stats.dropped > 0
     assert stats.delivered < stats.sampled
+
+
+@pytest.mark.asyncio
+async def test_measured_collector_exposes_process_series_via_prometheus_sink() -> None:
+    sink = PrometheusTelemetrySink()
+    collector = TelemetryCollector(Sampler(), (sink,), interval_s=0.001)
+    await collector.start(run_id="run-obs", trial_id="trial-obs")
+    await asyncio.sleep(0.01)
+    await collector.stop()
+    rendered = sink.render()
+    assert 'run_id="run-obs",trial_id="trial-obs"' in rendered
+    assert "perf_benchmark_telemetry_process_rss_bytes" in rendered
+    assert "perf_benchmark_telemetry_process_cpu_percent" in rendered
+
+
+@pytest.mark.asyncio
+async def test_online_observation_tracker_builds_measured_envelope() -> None:
+    from perf_benchmark.core.events import (
+        EventEnvelope,
+        QueueSampled,
+        RunPhase,
+    )
+    from datetime import datetime, timezone
+
+    class _Ingestion:
+        def __init__(self) -> None:
+            self.patches = []
+
+        def patch_running_trial_diagnostics(self, trial_id, patch):
+            self.patches.append((trial_id, patch))
+
+    sink = PrometheusTelemetrySink()
+    collector = TelemetryCollector(Sampler(), (sink,), interval_s=0.001)
+    ingestion = _Ingestion()
+    tracker = OnlineObservationTracker(
+        run_id="run-1",
+        trial_id="trial-1",
+        health_config=ClientHealthConfig(),
+        max_in_flight=4,
+        collector=collector,
+        ingestion=ingestion,
+        interval_s=0.05,
+        initial_phase="measured",
+    )
+    await collector.start(run_id="run-1", trial_id="trial-1")
+    await asyncio.sleep(0.01)
+    tracker.offer(
+        EventEnvelope(
+            event_id="e1",
+            sequence=0,
+            schema_version=1,
+            run_id="run-1",
+            trial_id="trial-1",
+            phase=RunPhase.STEADY,
+            wall_time=datetime.now(timezone.utc),
+            monotonic_offset_ns=0,
+            payload=QueueSampled(0, 0, 0, 2),
+        )
+    )
+    observation = await tracker.snapshot()
+    await collector.stop()
+    assert observation.phase == "measured"
+    assert observation.in_flight == 2
+    assert observation.max_in_flight == 4
+    assert observation.process_rss_bytes == 2048.0
+    assert observation.client_healthy is not None
+    assert "process_rss_bytes" not in observation.unavailable

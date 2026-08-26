@@ -3,16 +3,41 @@ from __future__ import annotations
 import asyncio
 import os
 import platform
+import resource
 import shutil
 import subprocess
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
 from typing import Protocol
+
+from perf_benchmark.application import client_health
+from perf_benchmark.core.events import (
+    ClientLagSampled,
+    EventEnvelope,
+    QueueSampled,
+    RunPhase,
+)
+from perf_benchmark.engine.events import BestEffortSubscriber
 
 
 _MEMORY_KEYS = frozenset(("MemTotal", "MemAvailable"))
 _UNDERSCORE = "_"
+_LIVE_FIELDS = (
+    "process_rss_bytes",
+    "process_cpu_percent",
+    "fd_utilization",
+    "event_loop_lag_ms",
+    "dispatch_lag_ms",
+    "in_flight",
+    "max_in_flight",
+    "feed_starvation_ms",
+    "connector_utilization",
+    "connection_acquisition_wait_ms",
+    "client_healthy",
+    "failing_checks",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +85,32 @@ class TelemetryStats:
     sink_dropped: int
 
 
+@dataclass(frozen=True, slots=True)
+class OnlineObservation:
+    run_id: str
+    trial_id: str
+    phase: str
+    process_rss_bytes: float | None = None
+    process_cpu_percent: float | None = None
+    fd_utilization: float | None = None
+    event_loop_lag_ms: float | None = None
+    dispatch_lag_ms: float | None = None
+    in_flight: int | None = None
+    max_in_flight: int | None = None
+    feed_starvation_ms: float | None = None
+    connector_utilization: float | None = None
+    connection_acquisition_wait_ms: float | None = None
+    client_healthy: bool | None = None
+    failing_checks: tuple[str, ...] = ()
+    unavailable: Mapping[str, str] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["unavailable"] = dict(self.unavailable)
+        payload["failing_checks"] = list(self.failing_checks)
+        return payload
+
+
 class TelemetrySampler(Protocol):
     def sample(self) -> Mapping[str, float]: ...
 
@@ -77,6 +128,7 @@ class SystemTelemetrySampler:
 
     def __init__(self) -> None:
         self._previous_cpu: tuple[int, int] | None = None
+        self._previous_process_cpu: tuple[float, float] | None = None
 
     def sample(self) -> Mapping[str, float]:
         values: dict[str, float] = {
@@ -89,6 +141,9 @@ class SystemTelemetrySampler:
         cpu, self._previous_cpu = _cpu_sample(self._previous_cpu)
         if cpu is not None:
             values["cpu_utilization_percent"] = cpu
+        process_cpu, self._previous_process_cpu = _process_cpu_sample(self._previous_process_cpu)
+        if process_cpu is not None:
+            values["process_cpu_percent"] = process_cpu
         return values
 
     def provenance(self) -> Mapping[str, object]:
@@ -164,6 +219,7 @@ class TelemetryCollector:
         self._sample_task: asyncio.Task[None] | None = None
         self._sink_task: asyncio.Task[None] | None = None
         self._window: TelemetryWindow | None = None
+        self._latest_sample: TelemetrySample | None = None
         self._sampled = self._downsampled = self._delivered = self._dropped = self._errors = 0
 
     async def start(
@@ -172,6 +228,7 @@ class TelemetryCollector:
         if self._sample_task is not None:
             raise RuntimeError("telemetry collector is already running")
         self._sampled = self._downsampled = self._delivered = self._dropped = self._errors = 0
+        self._latest_sample = None
         self._window = TelemetryWindow(
             run_id, trial_id, time.time_ns() if start_ns is None else start_ns
         )
@@ -207,6 +264,10 @@ class TelemetryCollector:
         for sink in self.sinks:
             await sink.close()
         return self.stats
+
+    @property
+    def latest_sample(self) -> TelemetrySample | None:
+        return self._latest_sample
 
     @property
     def stats(self) -> TelemetryStats:
@@ -248,6 +309,7 @@ class TelemetryCollector:
                     values,
                     self._window.start_ns,
                 )
+                self._latest_sample = sample
                 try:
                     self._queue.put_nowait(sample)
                 except asyncio.QueueFull:
@@ -275,12 +337,229 @@ class TelemetryCollector:
         self._delivered += 1
 
 
+class OnlineObservationTracker:
+    """Best-effort live tool observation; never blocks Load Execution."""
+
+    def __init__(
+        self,
+        *,
+        run_id: str,
+        trial_id: str,
+        health_config,
+        max_in_flight: int | None,
+        collector: TelemetryCollector | None,
+        ingestion,
+        interval_s: float = 0.2,
+        initial_phase: str = "measured",
+    ) -> None:
+        self.run_id, self.trial_id = run_id, trial_id
+        self.health_config, self.max_in_flight = health_config, max_in_flight
+        self.collector, self.ingestion = collector, ingestion
+        self.interval_s = interval_s
+        self._phase = initial_phase
+        self._in_flight: int | None = None
+        self._dispatch_lag_ms: float | None = None
+        self._feed = self._resources = self._client = None
+        self._task: asyncio.Task[None] | None = None
+        self._cpu_capacity: float | None = None
+
+    def subscriber(self) -> BestEffortSubscriber:
+        return BestEffortSubscriber("online-observation", "1", self.offer)
+
+    def offer(self, envelope: EventEnvelope) -> None:
+        if envelope.phase is RunPhase.WARMUP:
+            self._phase = "warmup"
+        elif envelope.phase is RunPhase.STEADY:
+            self._phase = "measured"
+        payload = envelope.payload
+        if isinstance(payload, QueueSampled):
+            self._in_flight = payload.in_flight_count
+        elif isinstance(payload, ClientLagSampled):
+            self._dispatch_lag_ms = payload.dispatch_lag_ns / 1e6
+
+    def bind(
+        self,
+        *,
+        feed=None,
+        resource_observer: client_health.MeasuredResourceObserver | None = None,
+        client=None,
+    ) -> None:
+        if feed is not None:
+            self._feed = feed
+        if resource_observer is not None:
+            self._resources = resource_observer
+        if client is not None:
+            self._client = client
+
+    async def start(self) -> None:
+        if self._task is not None:
+            return
+        self._cpu_capacity = (await asyncio.to_thread(client_health.cgroup_resource_limits))[0]
+        self._task = asyncio.create_task(
+            self._publish_loop(), name=f"online-observation:{self.run_id}:{self.trial_id}"
+        )
+
+    async def stop(self) -> None:
+        task = self._task
+        self._task = None
+        if task is None:
+            return
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+    async def _publish_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(
+                    self.ingestion.patch_running_trial_diagnostics,
+                    self.trial_id,
+                    {"online_observation": (await self.snapshot()).as_dict()},
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(self.interval_s)
+
+    async def snapshot(self) -> OnlineObservation:
+        unavailable: dict[str, str] = {}
+        values = (
+            {}
+            if self.collector is None or self.collector.latest_sample is None
+            else self.collector.latest_sample.values
+        )
+        rss, cpu = values.get("process_rss_bytes"), values.get("process_cpu_percent")
+        if rss is None:
+            unavailable["process_rss_bytes"] = "host_telemetry_unavailable"
+        if cpu is None:
+            unavailable["process_cpu_percent"] = "host_telemetry_unavailable"
+        fd_util = None
+        current = None if self._resources is None else self._resources.current
+        if current is None:
+            unavailable["fd_utilization"] = "fd_observer_unavailable"
+        else:
+            fd_util = current.fd_utilization
+            if fd_util is None:
+                unavailable["fd_utilization"] = self._resources.failure or "fd_limit_unavailable"
+        started = time.perf_counter_ns()
+        await asyncio.sleep(0)
+        event_loop_lag_ms = (time.perf_counter_ns() - started) / 1e6
+        dispatch, in_flight = self._dispatch_lag_ms, self._in_flight
+        if dispatch is None:
+            unavailable["dispatch_lag_ms"] = "not_sampled"
+        if in_flight is None:
+            unavailable["in_flight"] = "not_sampled"
+        if self.max_in_flight is None:
+            unavailable["max_in_flight"] = "unbounded"
+        feed_ms = None
+        if self._feed is None:
+            unavailable["feed_starvation_ms"] = "feed_unbound"
+        else:
+            feed_ms = self._feed.diagnostics.feed_starvation_s * 1000
+        connector_util = wait_ms = None
+        if self._client is None:
+            unavailable["connector_utilization"] = unavailable[
+                "connection_acquisition_wait_ms"
+            ] = "client_unbound"
+        else:
+            probe = getattr(self._client, "connector_diagnostics", None)
+            payload = {"status": "unavailable"} if probe is None else probe()
+            if payload.get("status") == "unavailable":
+                unavailable["connector_utilization"] = unavailable[
+                    "connection_acquisition_wait_ms"
+                ] = "connector_unavailable"
+            else:
+                connector_util = payload.get("connector_utilization")
+                wait_ms = payload.get("connection_acquisition_wait_ms")
+                if connector_util is None:
+                    unavailable["connector_utilization"] = "connector_unavailable"
+                if wait_ms is None:
+                    unavailable["connection_acquisition_wait_ms"] = "connector_unavailable"
+        if self._phase != "measured":
+            for name in _LIVE_FIELDS:
+                if name not in {"client_healthy", "failing_checks", "max_in_flight"}:
+                    unavailable.setdefault(name, "warmup_phase")
+            return OnlineObservation(
+                self.run_id,
+                self.trial_id,
+                self._phase,
+                max_in_flight=self.max_in_flight,
+                unavailable=unavailable,
+            )
+        health = client_health.evaluate(
+            self.health_config,
+            unavailable_reasons={
+                key: unavailable[key]
+                for key in (
+                    "fd_utilization",
+                    "connector_utilization",
+                    "connection_acquisition_wait_ms",
+                    "feed_starvation_ms",
+                    "process_cpu_percent",
+                    "dispatch_lag_ms",
+                )
+                if key in unavailable
+            }
+            | (
+                {"process_cpu_utilization": unavailable["process_cpu_percent"]}
+                if "process_cpu_percent" in unavailable
+                else {}
+            )
+            | (
+                {"max_dispatch_lag_ms": unavailable["dispatch_lag_ms"]}
+                if "dispatch_lag_ms" in unavailable
+                else {}
+            ),
+            max_event_loop_lag_ms=event_loop_lag_ms,
+            max_dispatch_lag_ms=dispatch,
+            process_cpu_utilization=(
+                None if cpu is None else float(cpu) / 100.0 / max(self._cpu_capacity or 1.0, 1e-9)
+            ),
+            rss_utilization=None,
+            result_queue_utilization=None,
+            fd_utilization=fd_util,
+            connector_utilization=connector_util,
+            connection_acquisition_wait_ms=None if wait_ms is None else float(wait_ms),
+            feed_starvation_ms=feed_ms,
+        )
+        return OnlineObservation(
+            self.run_id,
+            self.trial_id,
+            self._phase,
+            None if rss is None else float(rss),
+            None if cpu is None else float(cpu),
+            fd_util,
+            event_loop_lag_ms,
+            dispatch,
+            in_flight,
+            self.max_in_flight,
+            feed_ms,
+            None if connector_util is None else float(connector_util),
+            None if wait_ms is None else float(wait_ms),
+            bool(health["healthy"]),
+            tuple(name for name, check in health["checks"].items() if not check["passed"]),
+            unavailable,
+        )
+
+
 def _process_rss() -> int:
     try:
         with open("/proc/self/statm", encoding="ascii") as stream:
             return int(stream.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except (FileNotFoundError, OSError, IndexError, ValueError):
         return 0
+
+
+def _process_cpu_sample(
+    previous: tuple[float, float] | None,
+) -> tuple[float | None, tuple[float, float] | None]:
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    cpu_s = float(usage.ru_utime + usage.ru_stime)
+    now = time.monotonic()
+    if previous is None or now <= previous[1]:
+        return None, (cpu_s, now)
+    return max(0.0, (cpu_s - previous[0]) / (now - previous[1]) * 100.0), (cpu_s, now)
 
 
 def _memory_sample() -> dict[str, float]:
@@ -378,6 +657,8 @@ def _label(value: str) -> str:
 
 
 __all__ = [
+    "OnlineObservation",
+    "OnlineObservationTracker",
     "TelemetryCollector",
     "TelemetrySample",
     "TelemetrySink",

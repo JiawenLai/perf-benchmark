@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--port", type=int, default=8765)
     web_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-web"))
     _add_operational_arguments(web_parser)
+    tui_parser = subparsers.add_parser("tui", help="start the local TUI Run Host")
+    tui_parser.add_argument("--config", type=Path, help="optional Benchmark Definition YAML")
+    tui_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-tui"))
+    _add_operational_arguments(tui_parser)
     return parser
 
 
@@ -135,6 +139,10 @@ def _main(values: Sequence[str]) -> int:
 
         run_web(host=args.host, port=args.port, state_dir=args.state_dir)
         return 0
+    if args.command == "tui":
+        from perf_benchmark.cli.commands.tui import run_tui_command
+
+        return run_tui_command(args)
     try:
         config = load_effective_config(
             args.config,
