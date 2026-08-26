@@ -269,9 +269,7 @@ def test_engine_has_no_controller_owned_async_loop() -> None:
                     and node.test.value is True
                     for node in ast.walk(method)
                 ):
-                    indefinite_async_loops.append(
-                        (path.name, class_node.name, method.name)
-                    )
+                    indefinite_async_loops.append((path.name, class_node.name, method.name))
 
     assert indefinite_async_loops == [
         ("load_engine.py", "_EventLoopLagProbe", "run"),
@@ -336,14 +334,14 @@ def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
     context = (PACKAGE_ROOT.parent / ".agents/domain/CONTEXT.md").read_text(encoding="utf-8")
     assert "**Runtime Artifact Cache**" in context
     assert "Trial Runtime" not in context
-    spec = (
-        PACKAGE_ROOT.parent / ".scratch/architecture-deepening/spec.md"
-    ).read_text(encoding="utf-8")
-    for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
-        assert term in spec
-    adr = (PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md").read_text(
+    spec = (PACKAGE_ROOT.parent / ".scratch/architecture-deepening/spec.md").read_text(
         encoding="utf-8"
     )
+    for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
+        assert term in spec
+    adr = (
+        PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md"
+    ).read_text(encoding="utf-8")
     assert "duplicated scheduling paths are forbidden" in adr
 
 
@@ -375,11 +373,11 @@ def test_runtime_artifact_tests_use_public_seams() -> None:
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",
-            PACKAGE_ROOT / "results/metric_catalog.py",
-            PACKAGE_ROOT / "results/models.py",
-            PACKAGE_ROOT / "results/projection.py",
-            PACKAGE_ROOT / "results/repetitions.py",
-            PACKAGE_ROOT / "results/trial_criteria.py",
+        PACKAGE_ROOT / "results/metric_catalog.py",
+        PACKAGE_ROOT / "results/models.py",
+        PACKAGE_ROOT / "results/projection.py",
+        PACKAGE_ROOT / "results/repetitions.py",
+        PACKAGE_ROOT / "results/trial_criteria.py",
     }
     values = {item.value for item in MetricName}
     violations = []
@@ -455,6 +453,7 @@ def test_results_use_focused_persistence_capabilities_without_wide_store() -> No
     assert not store_path.exists()
     assert violations == []
 
+
 def test_sync_cli_uses_focused_run_projection_without_sql_or_fact_ingestion() -> None:
     imports = []
     for path in sorted((PACKAGE_ROOT / "cli").rglob("*.py")):
@@ -513,9 +512,9 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     assert not hasattr(scheduling, "PolicyParts")
     assert not hasattr(phase_execution, "FirstTurnPreparation")
     assert private_test_seams == []
-    assert "Trial Runtime" not in PACKAGE_ROOT.parent.joinpath(".agents/domain/CONTEXT.md").read_text(
-        encoding="utf-8"
-    )
+    assert "Trial Runtime" not in PACKAGE_ROOT.parent.joinpath(
+        ".agents/domain/CONTEXT.md"
+    ).read_text(encoding="utf-8")
     assert inspect.iscoroutinefunction(phase_execution.TrialPhaseExecutor.execute)
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_units_async)
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_turn_async)

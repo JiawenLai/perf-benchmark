@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.freeze import copy_value
@@ -71,7 +72,7 @@ class RunProvenance:
         }
         object.__setattr__(self, "identity", canonical_hash(identity_payload))
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings],
             "contract_bindings": [

@@ -511,7 +511,6 @@ class TrialPhaseExecutor:
         )
         if resolution is None:
             raise RuntimeError(f"missing frozen SchedulingResolution for Trial {plan.trial_id!r}")
-        graph = resolution.apply_to(self.plugin_graph)
         compilation = self.workload_compilation
         trial_config = compilation.trials
         allocation_cycle = trial_config.allocation.on_exhaustion == "cycle"

@@ -747,7 +747,9 @@ def configured_exporter_bindings(configured, definitions=None) -> tuple[PluginAc
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("exporter",),
-            factory=(definitions[order] if definitions is not None else exporter_definitions()[item.kind]),
+            factory=(
+                definitions[order] if definitions is not None else exporter_definitions()[item.kind]
+            ),
             order=order,
         )
         for order, item in enumerate(configured)
