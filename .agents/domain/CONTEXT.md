@@ -231,11 +231,15 @@ cannot create an implicit concrete Plugin dependency.
 _Avoid_: Plugin dependency reference, activation injection, config pointer
 
 **Dataset Plugin**:
-A Run-scoped Plugin that owns one complete external dataset format family or generation capability and produces
-the Benchmark Chassis Canonical Dataset contract. Source acquisition, decoding, profile validation,
-normalization, and rejection diagnostics are private Components; empirical input is a Canonical Dataset Artifact
-Reference rather than another Plugin dependency.
-_Avoid_: Source Plugin plus Decoder Plugin plus Profile Plugin, Route Plugin, Normalizer Plugin
+A Run-scoped Plugin that owns one dataset format family or generation capability and compiles Activation
+configuration into DatasetConfig before any source I/O. Profile selection is Configuration; Chassis
+Preparation privately loads and normalizes into the Canonical Dataset.
+_Avoid_: Source Plugin plus Decoder Plugin plus Profile Plugin, one Plugin per named corpus, Normalizer Plugin, Route Plugin
+
+**Dataset Preset**:
+A named Chassis default binding of an optional Dataset Source locator and one Dataset Compatibility Profile
+identity, compiled into Dataset Plugin Configuration before source I/O. Catalog presence never activates a Run.
+_Avoid_: Dataset Plugin, Dataset Compatibility Profile, Corpus, Dataset identity alias on a Profile, automatic Profile detection
 
 **Selection Plugin**:
 A Run-scoped Plugin that applies one complete eligibility, ordering, quota, and randomness strategy to canonical
@@ -845,7 +849,7 @@ The explicitly selected reusable compatibility definition for any source schema 
 It declares the Record Normalizer mapping, semantic expansion, intentional filters, and whether the resulting
 workload is independent or conversational; it may accept Profile-owned typed schema mappings that preserve
 those semantics and identifies an interpretation rather than a particular dataset.
-_Avoid_: Automatic Profile detection, Dataset identity, Dataset name alias, raw dataset
+_Avoid_: Automatic Profile detection, Dataset identity, Dataset name alias, raw dataset, Dataset Preset
 
 **Historical Token Usage**:
 The source-observed prompt and completion token counts from an earlier execution, retained as immutable

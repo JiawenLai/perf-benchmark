@@ -5,20 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from perf_benchmark.config.models import DatasetConfig, GenerationConfig, TokenizerConfig
 from perf_benchmark.core.models import CachePolicy
+from perf_benchmark.datasets.presets import expand_dataset_preset
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
 class DatasetPluginConfig(BaseModel):
-    """Strict bounded Dataset Activation shared by source identities."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     path: Path | str | None = None
+    preset: str | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
     generation: GenerationConfig | None = None
@@ -33,14 +33,15 @@ class DatasetPluginConfig(BaseModel):
     media_max_items: int = Field(default=4096, gt=0)
     media_max_items_per_request: int = Field(default=32, gt=0)
 
-
-def validate_profile(config: DatasetPluginConfig) -> None:
-    """Validate Profile identity/settings before any source or provider I/O."""
-
-    # ProfileCatalog discovery and settings validation are local metadata operations.  The
-    # DatasetPreparer performs source loading later, after this strict boundary has frozen.
-    if config.profile is not None:
-        resolve_profile_binding(config.profile, config.profile_settings)
+    @field_validator("preset")
+    @classmethod
+    def validate_preset(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if not value.strip():
+            raise ValueError("dataset preset must not be empty")
+        expand_dataset_preset(value, None, None)
+        return value
 
 
 def dataset_config(
@@ -49,14 +50,19 @@ def dataset_config(
     *,
     format: str = "jsonl",
 ) -> DatasetConfig:
-    validate_profile(config)
+    path, profile = config.path, config.profile
+    if config.preset is not None:
+        path, profile = expand_dataset_preset(config.preset, path, profile)
+    if profile is not None:
+        resolve_profile_binding(profile, config.profile_settings)
     work_dir = config.work_dir
     if work_dir is None:
         work_dir = context.fact_store_database.parent / "prepared"
     return DatasetConfig(
-        path=config.path,
-        format=format if config.path is not None else None,
-        profile=config.profile,
+        path=path,
+        format=format if path is not None else None,
+        preset=config.preset,
+        profile=profile,
         profile_settings=config.profile_settings,
         generation=config.generation,
         tokenizer=config.tokenizer,
@@ -70,6 +76,3 @@ def dataset_config(
         media_max_items=config.media_max_items,
         media_max_items_per_request=config.media_max_items_per_request,
     )
-
-
-__all__ = ["DatasetPluginConfig", "dataset_config", "validate_profile"]

@@ -28,6 +28,30 @@ activations:
 
 Hugging Face 需要安装 `datasets` 可选依赖；ModelScope 需要运行环境提供对应 SDK。
 
+## 三层扩展
+
+| 层 | 何时新增 |
+| --- | --- |
+| Dataset Plugin（`plugins/dataset/`） | 新的格式族 Activation UX，不是一个命名语料一个 Plugin |
+| Dataset Compatibility Profile | 新的来源字段语义；Preparation 之后只剩 Canonical Dataset |
+| Dataset Preset | 命名捷径：编译期补全缺省的 `path` / `profile` |
+
+## Dataset Preset
+
+Preset 不是 Plugin，也不是 Profile。它在编译 `DatasetConfig` 时展开，不读源文件。显式 `path` 和 `profile` 覆盖 Preset 默认值。v1 种子没有默认 Hub 路径，仍须提供 `path`：
+
+```yaml
+activations:
+  - name: hub-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      preset: gsm8k
+      path: hf://namespace/dataset
+      work_dir: work/gsm8k
+```
+
+内置 Preset 名称见 [功能清单](features.md)。
+
 ## Dataset Profile
 
 Profile 把来源字段转换成统一的 chat、completion、embedding、rerank 或 audio 输入，并声明是否支持 independent request、Session 和媒体。Profile 必须显式配置；`profile: auto` 已移除。

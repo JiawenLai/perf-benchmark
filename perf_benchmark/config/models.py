@@ -303,6 +303,7 @@ class DatasetConfig(StrictModel):
     path: Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
+    preset: str | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
     tokenizer: TokenizerConfig | None = None

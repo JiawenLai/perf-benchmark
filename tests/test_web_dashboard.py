@@ -61,6 +61,7 @@ async def test_web_api_serves_dashboard_catalog_and_validates_runs(tmp_path: Pat
 
         catalog = await (await client.get("/api/catalog")).json()
         assert "openqa" in catalog["profiles"]
+        assert "gsm8k" in catalog["presets"]
         assert "builtin/openai-chat" in catalog["protocols"]
         assert catalog["runtimes"] == ["python"]
         assert "html" in catalog["result_plugins"]["exporters"]

@@ -133,6 +133,7 @@ DATASET_LOADING_FILES = {
     "application/trial_allocation.py",
     "application/workload_feed.py",
     "datasets/path_index.py",
+    "datasets/presets.py",
     "datasets/preparation/__init__.py",
     "datasets/preparation/cache.py",
     "datasets/preparation/canonical_arrow.py",

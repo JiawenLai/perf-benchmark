@@ -35,10 +35,15 @@
 - [x] 输入 token 范围 selection、user quota、固定 seed。
 - [x] request view 与 session view；完整 Execution Sequence 原子选择。
 - [x] image、audio、video locator 和媒体大小/数量边界。
+- [x] Dataset Preset：编译期命名捷径，补全缺省 `path` / `profile`；不是 Plugin。
 
 内置 Profile：
 
 `openai-messages`、`openai-conversation`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-audio`、`production-trace`、`swe`、`alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`、`sharegpt-multi`、`mt-bench`、`loogle`。
+
+内置 Dataset Preset（绑定同名 Profile，无默认 Hub 路径）：
+
+`alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`。
 
 ## 协议
 

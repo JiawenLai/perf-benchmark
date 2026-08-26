@@ -347,6 +347,8 @@ def test_help_config_lists_installed_plugins(capsys) -> None:
     assert "builtin/fixed-concurrency" in output
     assert "builtin/openai-chat" in output
     assert "no probability field" in output
+    assert "Dataset Presets" in output
+    assert "gsm8k" in output
 
 
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:

@@ -43,9 +43,9 @@ flowchart LR
 
 `WorkloadPreparer.prepare()` 完成以下工作：
 
-1. 严格校验配置并解析 Dataset Profile。
+1. 严格校验配置；Dataset Preset 在编译期展开后解析 Dataset Profile。
 2. 解析并冻结 protocol、scheduler、middleware、observer、reporter 等组件绑定。
-3. 加载数据或生成数据，归一化为 canonical records。
+3. 加载数据或生成数据，归一化为 Canonical Dataset；Dataset Plugin 的 `factory()` 不读源。
 4. 通过 PyArrow 分批写入或复用 Parquet Prepared Dataset；DuckDB 只负责列式查询和临时 spill。
 5. 执行 selection，生成完整 Execution Sequence。
 6. 将 Selection 物化为 `units.parquet` 和 `turns.arrow` Prepared Workload，并为每个 Trial 分配独立的 warmup/measured candidate 集合。
