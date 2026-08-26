@@ -278,6 +278,7 @@ async def test_fixed_cycle_keeps_one_finite_pool_and_materializes_it_once(
         prepared_run = _prepare_run(config, scope.prepared, workload, graph)
         selection = prepared_run.snapshot.selections[0]
         plan = prepared_run.snapshot.initial_plans[0]
+        assert selection.prepared_workload is not None
         feed = ParquetWorkloadFeed(
             selection.prepared_workload,
             plan=FeedPlan(

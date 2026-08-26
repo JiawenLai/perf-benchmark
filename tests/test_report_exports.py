@@ -3,9 +3,11 @@ from __future__ import annotations
 import csv
 import json
 import sqlite3
+from collections.abc import Iterable
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from rich.console import Console
@@ -663,7 +665,9 @@ def test_trial_xlsx_separates_statistics_requests_and_metadata(tmp_path: Path) -
     assert ttft_std[header["value"]] is None
     assert ttft_std[header["availability"]] == "unavailable"
     assert ttft_std[header["unavailable_reason"]] == "insufficient_samples"
-    metadata = dict(workbook["metadata"].iter_rows(min_row=2, values_only=True))
+    metadata = dict(
+        cast(Iterable[tuple[str, str]], workbook["metadata"].iter_rows(min_row=2, values_only=True))
+    )
     assert metadata["run_id"] == "run-a"
     assert metadata["trial_id"] == trial_id
     assert metadata["workload_kind"] == "fixed-concurrency"
