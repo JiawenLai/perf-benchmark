@@ -5,13 +5,14 @@ import html
 import json
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import replace
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Iterable, Mapping, NamedTuple, cast
+from typing import Any, Iterable, Mapping, NamedTuple
 
-from perf_benchmark.plugin_catalog import PluginActivation, frozen_catalog
-from perf_benchmark.plugin_contracts import ExporterDefinition
+from perf_benchmark.plugins.catalog import PluginActivation, frozen_catalog
+from perf_benchmark.plugins.contracts import ExporterDefinition
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts
@@ -27,6 +28,37 @@ from perf_benchmark.results.run_status import (
 MAX_COMPARISON_TRIALS = 65_536
 MAX_COMPARISON_BYTES = 64 * 1024 * 1024
 
+
+def exporter_formats() -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            item["plugin"].rsplit("/", 1)[-1].removesuffix("-exporter")
+            for item in frozen_catalog().installed()
+            if "exporter" in item["provides"]
+        )
+    )
+
+
+
+
+def exporter_definitions() -> dict[str, PluginActivation]:
+    catalog = frozen_catalog()
+    result = {}
+    for item in catalog.installed():
+        if "exporter" not in item["provides"]:
+            continue
+        plugin = item["plugin"]
+        kind = plugin.rsplit("/", 1)[-1].removesuffix("-exporter")
+        activation = catalog.activate(
+            {"name": kind, "plugin": plugin, "config": {"output": "unused"}},
+            expected_scope="execution",
+        )
+        result[kind] = activation
+    return result
+
+
+def _default_exporter_binding(format: str) -> PluginActivation:
+    return exporter_bindings((format,))[0]
 
 REQUEST_COLUMNS = (
     "logical_request_id",
@@ -181,13 +213,14 @@ class ReportQueryService:
         trial_id: str,
         format: str,
         output: str | Path,
-        plugin=None,
+        plugin: PluginActivation | None = None,
         *,
         include_interrupted: bool = False,
     ) -> Path:
         trial = self.load_trial(trial_id)
         validate_run_ids(self.database, (trial.run_id,), include_interrupted=include_interrupted)
-        definition = plugin.factory if plugin is not None else exporter_definitions()[format]
+        plugin = _default_exporter_binding(format) if plugin is None else plugin
+        definition = _exporter_definition(plugin)
         renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
@@ -200,14 +233,15 @@ class ReportQueryService:
         output: str | Path,
         *,
         title: str | None = None,
-        plugin=None,
+        plugin: PluginActivation | None = None,
         include_interrupted: bool = False,
     ) -> Path:
         report = self.build_comparison(
             run_ids,
             include_interrupted=include_interrupted,
         )
-        definition = plugin.factory if plugin is not None else exporter_definitions()[format]
+        plugin = _default_exporter_binding(format) if plugin is None else plugin
+        definition = _exporter_definition(plugin)
         renderer = definition.comparison_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(report, temporary, title)
@@ -710,47 +744,55 @@ const input=document.getElementById('filter');input.addEventListener('input',()=
 </script></body></html>"""
 
 
-def exporter_definitions() -> dict[str, ExporterDefinition]:
-    """Exporter kind -> definition, derived from the frozen catalog (single seam)."""
-    return {
-        kind: cast(ExporterDefinition, provider)
-        for kind, provider in frozen_catalog().delivery_providers("exporter").items()
-    }
-
-
 def exporter_bindings(
     formats: tuple[str, ...], *, comparison: bool = False
 ) -> tuple[PluginActivation, ...]:
+    installed = {
+        item["plugin"]: item
+        for item in frozen_catalog().installed()
+        if "exporter" in item["provides"]
+    }
+    selected = tuple(
+        item for item in installed.values()
+        if item["plugin"].rsplit("/", 1)[-1].removesuffix("-exporter") in formats
+    )
+    if len(selected) != len(formats):
+        raise ValueError(f"unknown exporter Plugin format(s): {formats!r}")
     return tuple(
-        PluginActivation(
-            name=name,
-            plugin=name,
-            version="1",
-            scope="execution",
-            config={"comparison": comparison},
-            criticality="required",
-            provides=("exporter",),
-            factory=exporter_definitions()[name],
-            order=order,
+        _activate_exporter(
+            frozen_catalog().activate(
+                {"name": name, "plugin": plugin, "config": {"output": "."}},
+                expected_scope="execution",
+            )
         )
-        for order, name in enumerate(formats)
+        for name, plugin in zip(formats, (item["plugin"] for item in selected))
     )
 
 
-def configured_exporter_bindings(configured, definitions=None) -> tuple[PluginActivation, ...]:
-    return tuple(
-        PluginActivation(
-            name=item.kind,
-            plugin=item.kind,
-            version="1",
-            scope="execution",
-            config=item.model_dump(mode="json", exclude={"kind"}),
-            criticality="post-run",
-            provides=("exporter",),
-            factory=(
-                definitions[order] if definitions is not None else exporter_definitions()[item.kind]
-            ),
-            order=order,
+def _activate_exporter(activation: PluginActivation) -> PluginActivation:
+    provider = frozen_catalog().create_provider(activation, "exporter", None)
+    return replace(activation, factory=provider)
+
+
+def _exporter_definition(binding: PluginActivation) -> ExporterDefinition:
+    if binding.category != "exporter" or not isinstance(binding.factory, ExporterDefinition):
+        raise ValueError("export requires a resolved Exporter Plugin binding")
+    return binding.factory
+
+
+def configured_exporter_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
+    if activations is not None:
+        return tuple(activations)
+    catalog = frozen_catalog()
+    bindings = []
+    for item in config.results.exporters:
+        activation = catalog.activate(
+            {
+                "name": item.kind,
+                "plugin": f"builtin/{item.kind}-exporter",
+                "config": item.model_dump(mode="json", exclude={"kind"}),
+            },
+            expected_scope="execution",
         )
-        for order, item in enumerate(configured)
-    )
+        bindings.append(_activate_exporter(activation))
+    return tuple(bindings)

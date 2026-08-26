@@ -19,12 +19,12 @@ from pydantic import ValidationError
 from perf_benchmark.application.run_control import RunControlService, RunControlState
 from perf_benchmark.application.run_service import WebRunRequest, WebRunService
 from perf_benchmark.application.worker import RunWorkerSupervisor
-from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-from perf_benchmark.protocols.plugins import PROTOCOLS
+from perf_benchmark.plugins.catalog import frozen_catalog
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
-from perf_benchmark.results.reports import exporter_bindings, exporter_definitions
+from perf_benchmark.results.reports import exporter_bindings, exporter_formats
 from perf_benchmark.config.loader import resolve_definition_paths
 from perf_benchmark.core.diagnostics import sanitize_persisted
 
@@ -315,11 +315,15 @@ def create_web_app(manager: WebRunManager) -> web.Application:
         return web.json_response(
             {
                 "profiles": sorted(item.name for item in built_in_profile_definitions()),
-                "protocols": list(PROTOCOLS),
+                "protocols": [
+                    item["plugin"]
+                    for item in frozen_catalog().installed()
+                    if "protocol" in item["provides"]
+                ],
                 "runtimes": ["python"],
                 "result_plugins": {
                     "reporters": ["console"],
-                    "exporters": list(exporter_definitions()),
+                    "exporters": list(exporter_formats()),
                     "sinks": ["mysql"],
                 },
             }

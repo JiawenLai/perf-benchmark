@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -14,7 +14,7 @@ from perf_benchmark.config.models import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.distributions import IntegerDistributionConfig
+from perf_benchmark.scheduling.distributions import IntegerDistributionConfig
 from perf_benchmark.core.runtime import (
     ResponseCompleted,
     TextDelta,
@@ -22,11 +22,11 @@ from perf_benchmark.core.runtime import (
     UsageReceived,
     is_output_chunk,
 )
-from perf_benchmark.protocols.openai_chat import OpenAIChatDecoder
-from perf_benchmark.protocols.openai_responses import OpenAIResponsesDecoder
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatDecoder
+from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesDecoder
 from perf_benchmark.protocols.http import HttpResponseChunk
-from perf_benchmark.distributions import compile_distribution
-from perf_benchmark.randomness import keyed_rng
+from perf_benchmark.scheduling.distributions import compile_distribution
+from perf_benchmark.scheduling.randomness import keyed_rng
 
 
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):

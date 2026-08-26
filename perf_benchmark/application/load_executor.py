@@ -10,7 +10,6 @@ from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
 from perf_benchmark.config import RemoteSyncConfig
-from perf_benchmark.protocols.plugins import build_protocol_client
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.result_projection import PersistedRunFactsRef
 from perf_benchmark.results.run_projection import complete_run_facts
@@ -158,12 +157,9 @@ class LoadExecutor:
                 )
                 if value not in (None, "unlimited")
             )
-            client = build_protocol_client(
-                config.target,
-                timeout_s=config.target.protocol.timeout_s,
+            client = plugin_graph.plugin("protocol").factory.build_client(
                 max_connections=preparation.max_in_flight_requests
                 or max(fallback_limits, default=0),
-                protocol=plugin_graph.plugin("protocol"),
                 api_key=intent.target_api_key,
                 api_key_selector=intent.api_key_selector,
             )

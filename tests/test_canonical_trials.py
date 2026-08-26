@@ -11,7 +11,7 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-import perf_benchmark.application as application_module
+import perf_benchmark.application.benchmark as application_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.application.trial_assembly import canonical_execution_workload

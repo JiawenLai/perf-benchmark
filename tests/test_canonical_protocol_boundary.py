@@ -13,7 +13,7 @@ from perf_benchmark.application.canonical_protocol import (
     encode_canonical_record,
     validate_protocol_input_kind,
 )
-from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatTarget
 
 
 def _record(content="hello") -> CanonicalWorkloadRecord:
@@ -30,7 +30,11 @@ def test_static_input_kind_mismatch_fails_before_target_io():
     target_calls: list[str] = []
 
     with pytest.raises(ProtocolCompatibilityError, match="canonical input kind.*chat"):
-        validate_protocol_input_kind(CanonicalInputKind.CHAT, "openai-embeddings")
+        validate_protocol_input_kind(
+            CanonicalInputKind.CHAT,
+            "builtin/openai-embeddings",
+            {"input_kinds": ("embedding",)},
+        )
 
     assert target_calls == []
 
@@ -39,6 +43,7 @@ def test_protocol_encoder_consumes_canonical_request_controls():
     request = encode_canonical_record(
         _record(),
         protocol="openai-chat",
+        capabilities={"input_kinds": ("chat",)},
         encoder=OpenAIChatEncoder(),
         target=OpenAIChatTarget(base_url="http://localhost", model="model"),
         run_id="run",
@@ -63,6 +68,7 @@ def test_unmaterialized_media_fails_at_protocol_encoding_boundary():
         encode_canonical_record(
             record,
             protocol="openai-chat",
+            capabilities={"input_kinds": ("chat",)},
             encoder=OpenAIChatEncoder(),
             target=OpenAIChatTarget(base_url="http://localhost", model="model"),
             run_id="run",

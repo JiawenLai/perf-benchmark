@@ -22,7 +22,7 @@ from perf_benchmark.core.models import (
     ReadyDispatch,
     SessionErrorAction,
 )
-from perf_benchmark.distributions import DurationDistributionConfig
+from perf_benchmark.scheduling.distributions import DurationDistributionConfig
 
 
 class _StrictModel(BaseModel):

@@ -10,7 +10,7 @@ from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import create_run_snapshot
-from perf_benchmark.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.results.reports import ReportQueryService
 

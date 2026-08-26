@@ -20,7 +20,7 @@ from perf_benchmark.application.run_service import (
     WebRunService,
 )
 from perf_benchmark.application.worker import RunWorkerSupervisor
-from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 
 
 def _definition(tmp_path: Path, base_url: str, database: str) -> dict[str, object]:

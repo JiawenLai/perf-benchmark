@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from perf_benchmark.core.events import FirstOutputReceived
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 
 
 @dataclass(frozen=True, slots=True)

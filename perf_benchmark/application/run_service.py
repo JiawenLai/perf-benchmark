@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from perf_benchmark.application import ApplicationResult, run_benchmark
+from perf_benchmark.application.benchmark import ApplicationResult, run_benchmark
 from perf_benchmark.application.worker import RunWorkerSupervisor
 from perf_benchmark.config import EffectiveConfig
 

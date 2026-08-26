@@ -8,13 +8,15 @@ from aiohttp import web
 
 from perf_benchmark.core.models import EmbeddingInput, RerankInput
 from perf_benchmark.core.runtime import RequestOutcome, RequestSpec
-from perf_benchmark.protocols.openai_vectors import (
+from perf_benchmark.plugins.protocol.common.vector_runtime import UsageOnlyJsonDecoder
+from perf_benchmark.plugins.protocol.openai_embeddings.runtime import (
     OpenAIEmbeddingClient,
     OpenAIEmbeddingEncoder,
     OpenAIEmbeddingTarget,
+)
+from perf_benchmark.plugins.protocol.openai_rerank.runtime import (
     OpenAIRerankEncoder,
     OpenAIRerankTarget,
-    UsageOnlyJsonDecoder,
 )
 
 

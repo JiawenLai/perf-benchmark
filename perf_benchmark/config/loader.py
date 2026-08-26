@@ -7,7 +7,7 @@ from typing import Any
 import yaml
 
 from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
-from perf_benchmark.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.core.resource_locator import locate_resource
 
 

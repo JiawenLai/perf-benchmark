@@ -1,9 +1,20 @@
+"""Deterministic keyed random streams and scheduling draws."""
+
 from __future__ import annotations
 
+import hashlib
 import random
 from dataclasses import dataclass
 
-from perf_benchmark.randomness import keyed_rng
+
+def keyed_seed(global_seed: int, *keys: str | int) -> int:
+    material = "\0".join((str(global_seed), *(str(key) for key in keys)))
+    digest = hashlib.blake2b(material.encode("utf-8"), digest_size=16).digest()
+    return int.from_bytes(digest, "big")
+
+
+def keyed_rng(global_seed: int, *keys: str | int) -> random.Random:
+    return random.Random(keyed_seed(global_seed, *keys))
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,3 +35,6 @@ class SchedulingRandomness:
             "global_seed": self.global_seed,
             "trial_identity": self.trial_identity,
         }
+
+
+__all__ = ["SchedulingRandomness", "keyed_rng", "keyed_seed"]

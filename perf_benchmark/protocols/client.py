@@ -8,7 +8,7 @@ from perf_benchmark.protocols.http import (
     build_request_middlewares,
 )
 from perf_benchmark.protocols.api_keys import ApiKeySelector
-from perf_benchmark.transport import AioHttpTransport
+from perf_benchmark.protocols.transport import AioHttpTransport
 from perf_benchmark.core.runtime_adapter import CancellationPropagation
 
 

@@ -39,7 +39,7 @@ from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     built_in_profile_definitions,
 )
-from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
 
 
 def _acquire(dataset, workload):

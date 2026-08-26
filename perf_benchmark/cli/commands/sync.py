@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.results.post_run import result_sink_binding
+from perf_benchmark.plugins.catalog import frozen_catalog, PluginActivation
 from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -20,6 +21,20 @@ from perf_benchmark.results.result_projection import (
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import ResultDatabase
 
+
+
+
+def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginActivation:
+    catalog = frozen_catalog()
+    activation = catalog.activate(
+        {
+            "name": name,
+            "plugin": f"builtin/{name}-result-sink",
+            "config": {"connect_timeout_s": config.connect_timeout_s},
+        },
+        expected_scope="execution",
+    )
+    return replace(activation, factory=catalog.create_provider(activation, "result-sink", None))
 
 def add_sync_arguments(subparsers) -> None:
     parser = subparsers.add_parser("sync", help="deliver pending MySQL outbox entries")
@@ -36,7 +51,7 @@ def run_sync(args) -> int:
     if not paths or any(not path.is_file() for path in paths):
         raise CliInputError("sync requires existing SQLite database files")
     config = RemoteSyncConfig.from_environment()
-    binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
+    binding = result_sink_binding("mysql", config)
     attempted = delivered = failed = 0
     for path in paths:
         database = ResultDatabase(path)

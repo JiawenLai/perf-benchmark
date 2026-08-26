@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 from perf_benchmark.datasets.preparation import CanonicalInputKind
-from perf_benchmark.distributions import IntegerDistributionConfig
+from perf_benchmark.scheduling.distributions import IntegerDistributionConfig
 
 
 class StrictModel(BaseModel):

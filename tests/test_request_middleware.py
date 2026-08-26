@@ -14,11 +14,11 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     build_request_middlewares,
 )
-from perf_benchmark.protocols.openai_chat import (
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
     OpenAIChatEncoder,
     OpenAIChatTarget,
 )
-from perf_benchmark.transport import AioHttpTransport
+from perf_benchmark.protocols.transport import AioHttpTransport
 
 
 @asynccontextmanager

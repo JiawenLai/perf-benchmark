@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from perf_benchmark import __version__
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.benchmark import run_benchmark
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console

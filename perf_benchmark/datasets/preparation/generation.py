@@ -17,8 +17,8 @@ from perf_benchmark.datasets.preparation import (
     record_from_json,
     record_to_json,
 )
-from perf_benchmark.distributions import compile_distribution
-from perf_benchmark.randomness import keyed_rng, keyed_seed
+from perf_benchmark.scheduling.distributions import compile_distribution
+from perf_benchmark.scheduling.randomness import keyed_rng, keyed_seed
 
 
 _WORKER_TOKENIZER = None

@@ -16,7 +16,7 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.runtime_types import CompletedAttempt
-from perf_benchmark.retry import IndependentRetry, next_independent_attempt
+from perf_benchmark.engine.retry import IndependentRetry, next_independent_attempt
 
 
 class TerminalizationAction(str, Enum):

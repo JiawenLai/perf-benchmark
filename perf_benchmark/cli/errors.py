@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from perf_benchmark.api_keys import load_api_keys
+from perf_benchmark.protocols.api_keys import load_api_keys
 
 
 class CliInputError(Exception):

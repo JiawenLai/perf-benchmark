@@ -38,7 +38,7 @@ from perf_benchmark.scheduling.models import (
     ThinkTimeConfig,
 )
 from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
-from perf_benchmark.distributions import (
+from perf_benchmark.scheduling.distributions import (
     DurationDistributionConfig,
     IntegerDistributionConfig,
 )

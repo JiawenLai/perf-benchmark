@@ -15,7 +15,7 @@ from perf_benchmark.core.runtime import (
 )
 from perf_benchmark.core.runtime_adapter import RuntimeAdapter
 from perf_benchmark.engine.observers import build_response_observer
-from perf_benchmark.cancellation import (
+from perf_benchmark.engine.cancellation import (
     AttemptCancellation,
     AttemptCancellationContext,
     run_cancellable_attempt,

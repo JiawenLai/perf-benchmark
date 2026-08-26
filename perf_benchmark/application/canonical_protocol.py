@@ -6,7 +6,6 @@ from typing import Any
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
-from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_capabilities
 
 _ANY_RECORD_CONTROL = "*"
 
@@ -28,8 +27,10 @@ class ProtocolCompatibilityError(ProtocolError, ValueError):
         )
 
 
-def validate_protocol_input_kind(input_kind: CanonicalInputKind, protocol: str) -> None:
-    validate_protocol_capabilities(input_kind, protocol, PROTOCOLS[protocol].capabilities)
+def validate_protocol_input_kind(
+    input_kind: CanonicalInputKind, protocol: str, capabilities
+) -> None:
+    validate_protocol_capabilities(input_kind, protocol, capabilities)
 
 
 def validate_protocol_capabilities(
@@ -91,15 +92,11 @@ def validate_protocol_record(
         ) from error
 
 
-def declared_protocol_capabilities(protocol: str):
-    """Expose the immutable Protocol contract for Web/CLI capability queries."""
-    return protocol_capabilities(protocol)
-
-
 def encode_canonical_record(
     record: CanonicalWorkloadRecord,
     *,
     protocol: str,
+    capabilities,
     encoder: Any,
     target: object,
     run_id: str,
@@ -110,7 +107,7 @@ def encode_canonical_record(
     turn_id: str | None = None,
     logical_request_ordinal: int = 0,
 ):
-    validate_protocol_input_kind(record.input_kind, protocol)
+    validate_protocol_input_kind(record.input_kind, protocol, capabilities)
     request = RequestSpec(
         run_id=run_id,
         trial_id=trial_id,
@@ -146,5 +143,4 @@ __all__ = [
     "validate_protocol_capabilities",
     "validate_protocol_input_kind",
     "validate_protocol_record",
-    "declared_protocol_capabilities",
 ]

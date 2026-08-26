@@ -20,13 +20,13 @@ from perf_benchmark.config import (
 from perf_benchmark.core.models import CompletionInput
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import HttpResponseChunk
-from perf_benchmark.protocols.openai_chat import (
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
     FirstOutputReceived,
     ResponseCompleted,
     TextDelta,
     UsageReceived,
 )
-from perf_benchmark.protocols.openai_completions import (
+from perf_benchmark.plugins.protocol.openai_completions.runtime import (
     OpenAICompletionDecoder,
     OpenAICompletionEncoder,
     OpenAICompletionTarget,

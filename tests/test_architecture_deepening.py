@@ -18,8 +18,8 @@ from perf_benchmark.core.errors import (
 )
 from perf_benchmark.protocols.http import HttpResponseChunk
 from perf_benchmark.protocols.http import ProtocolDecodeError
-from perf_benchmark.protocols.openai_chat import OpenAIChatDecoder
-from perf_benchmark.protocols.openai_completions import OpenAICompletionDecoder
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatDecoder
+from perf_benchmark.plugins.protocol.openai_completions.runtime import OpenAICompletionDecoder
 from perf_benchmark.protocols.sse import SSEFramer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.core.errors import LifecycleCleanupError

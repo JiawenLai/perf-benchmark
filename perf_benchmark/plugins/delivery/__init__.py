@@ -1,6 +1,6 @@
 """Delivery Plugin roster."""
 
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.delivery.console_reporter import register as register_console_reporter
 from perf_benchmark.plugins.delivery.csv_exporter import register as register_csv_exporter
 from perf_benchmark.plugins.delivery.html_exporter import register as register_html_exporter

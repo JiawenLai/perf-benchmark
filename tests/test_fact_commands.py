@@ -9,7 +9,7 @@ from perf_benchmark.core.events import (
     RunPhase,
     SessionStarted,
 )
-from perf_benchmark.fact_acceptance import (
+from perf_benchmark.results.fact_acceptance import (
     ArrivalFactCommand,
     RequestFactCommand,
     SessionFactCommand,

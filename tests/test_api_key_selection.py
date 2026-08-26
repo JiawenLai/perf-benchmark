@@ -8,7 +8,7 @@ from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.api_keys import build_api_key_selector, load_api_keys
 from perf_benchmark.protocols.http import HttpRequest, apply_request_middlewares, build_request_middlewares
-from perf_benchmark.protocols.openai_chat import OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatTarget
 
 
 def _spec(request_id: str, ordinal: int, attempt_id: str = "attempt") -> RequestSpec:

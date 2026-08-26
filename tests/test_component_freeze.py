@@ -29,13 +29,12 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.engine.observers import (
     build_response_observer,
     configured_response_observer_bindings,
 )
-from perf_benchmark.protocols.plugins import build_protocol_client
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
@@ -125,7 +124,7 @@ def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
 
 
 def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
-    source_config = {"options": {"headers": ["one", "two"]}}
+    source_config = {"options": {"labels": ["one", "two"]}}
     source_capabilities = {"input_kinds": ["chat"], "limits": {"tokens": [1, 2]}}
     graph = PluginGraph(
         (
@@ -144,16 +143,16 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
     original_manifest = graph.manifest()
     original_hash = graph.manifest_hash()
 
-    source_config["options"]["headers"].append("three")
+    source_config["options"]["labels"].append("three")
     source_capabilities["limits"]["tokens"][0] = 99
     serialized = graph.manifest()
-    serialized[0]["config"]["options"]["headers"].append("four")
+    serialized[0]["config"]["options"]["labels"].append("four")
     serialized[0]["capabilities"]["limits"]["tokens"][1] = 88
 
     assert graph.manifest() == original_manifest
     assert graph.manifest_hash() == original_hash
     with pytest.raises(TypeError):
-        graph.bindings[0].config["options"]["headers"][0] = "changed"
+        graph.bindings[0].config["options"]["labels"][0] = "changed"
     with pytest.raises(TypeError):
         graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
 
@@ -311,11 +310,8 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         global_seed=config.seed,
         trial_identity="trial",
     )
-    client = build_protocol_client(
-        config.target,
-        timeout_s=1,
+    client = graph.plugin("protocol").factory.build_client(
         max_connections=1,
-        protocol=graph.plugin("protocol"),
     )
     observer = build_response_observer(
         object(),

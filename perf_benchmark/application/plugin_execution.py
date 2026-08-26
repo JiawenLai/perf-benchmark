@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 
 
 def reconstruct_plugin_config(

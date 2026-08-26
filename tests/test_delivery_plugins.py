@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.plugin_contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 

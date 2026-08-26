@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.loader import load_effective_config
 
 

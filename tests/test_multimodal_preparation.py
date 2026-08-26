@@ -37,12 +37,13 @@ from perf_benchmark.scheduling.models import (
     ZeroThinkTimeConfig,
 )
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
-from perf_benchmark.protocols.openai_responses import (
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_responses.runtime import (
     OpenAIResponsesEncoder,
     OpenAIResponsesTarget,
 )
-from perf_benchmark.protocols.plugins import protocol_capabilities
+from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
 _PNG = base64.b64decode(
@@ -53,6 +54,17 @@ _MEDIA_CAPABILITIES = {
     "placements": ("message-content", "model-input"),
     "mixed_kinds": True,
 }
+
+
+def _protocol_capabilities(plugin: str):
+    catalog = frozen_catalog()
+    activation = catalog.activate(
+        {"name": "protocol", "plugin": f"builtin/{plugin}", "config": {"base_url": "http://target"}},
+        expected_scope="run",
+    )
+    return catalog.create_provider(
+        activation, "protocol", DefinitionCompileContext(Path("facts.sqlite"))
+    ).capabilities
 
 
 def _acquire(dataset, workload):
@@ -282,7 +294,7 @@ def test_selected_tool_choice_is_rejected_before_responses_workload_publication(
             SelectionConfigModel(),
             required_units=1,
             protocol="openai-responses",
-            protocol_capabilities=protocol_capabilities("openai-responses"),
+            protocol_capabilities=_protocol_capabilities("openai-responses"),
             protocol_semantic_validator=OpenAIResponsesEncoder.validate_input,
             media_limits=MediaLimits(),
             context_mode=ContextMode.RECORDED_SNAPSHOT,
@@ -340,7 +352,7 @@ def test_selected_tool_semantics_fail_at_materialization_boundary(
             SelectionConfigModel(),
             required_units=1,
             protocol="openai-responses",
-            protocol_capabilities=protocol_capabilities("openai-responses"),
+            protocol_capabilities=_protocol_capabilities("openai-responses"),
             protocol_semantic_validator=OpenAIResponsesEncoder.validate_input,
             media_limits=MediaLimits(),
             context_mode=ContextMode.RECORDED_SNAPSHOT,
@@ -390,7 +402,7 @@ def test_selected_request_controls_fail_at_materialization_boundary(tmp_path: Pa
             SelectionConfigModel(),
             required_units=1,
             protocol="openai-chat",
-            protocol_capabilities=protocol_capabilities("openai-chat"),
+            protocol_capabilities=_protocol_capabilities("openai-chat"),
             media_limits=MediaLimits(),
             context_mode=ContextMode.RECORDED_SNAPSHOT,
         )

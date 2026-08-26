@@ -5,7 +5,7 @@ from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.models import ExecutionSequence, WorkloadView
 from perf_benchmark.core.runtime import RequestLifecycle, RequestLifecycleState
-from perf_benchmark.retry import IndependentRetry, RetryQueue
+from perf_benchmark.engine.retry import IndependentRetry, RetryQueue
 from perf_benchmark.engine.runtime_types import (
     RuntimeBoundsError,
     RuntimeCleanup,

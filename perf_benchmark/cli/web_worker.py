@@ -8,8 +8,8 @@ import json
 import os
 from pathlib import Path
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.application.benchmark import run_benchmark
+from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.config.loader import resolve_definition_paths
 from perf_benchmark.core.diagnostics import redacted_error
 

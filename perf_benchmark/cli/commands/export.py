@@ -7,7 +7,7 @@ from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.results.export_execution import file_sha256
 from perf_benchmark.results.models import DEFAULT_REPORT_FILENAME
 from perf_benchmark.results.export_execution import execute_export
-from perf_benchmark.results.reports import ReportService, exporter_bindings, exporter_definitions
+from perf_benchmark.results.reports import ReportService, exporter_bindings, exporter_formats
 
 
 def add_export_arguments(parser: argparse.ArgumentParser) -> None:
@@ -23,7 +23,7 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--group-by-run-tag", action="store_true")
     parser.add_argument("--run-tags", nargs="+")
-    parser.add_argument("--format", choices=tuple(exporter_definitions()))
+    parser.add_argument("--format", choices=exporter_formats())
     parser.add_argument("--output")
     parser.add_argument("--csv-output")
     parser.add_argument("--excel-output")

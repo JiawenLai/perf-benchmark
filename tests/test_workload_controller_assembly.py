@@ -4,7 +4,7 @@ from support import workload_compilation_for
 
 import pytest
 
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.application.components import PluginGraph
 from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.scheduling import (

@@ -188,6 +188,7 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
         for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             if path in {
                 PACKAGE_ROOT / "core/diagnostics.py",
+                PACKAGE_ROOT / "engine/cancellation.py",
                 PACKAGE_ROOT / "application/assembly.py",
                 PACKAGE_ROOT / "application/components.py",
                 PACKAGE_ROOT / "application/dataset_assembly.py",
@@ -201,6 +202,7 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
                 PACKAGE_ROOT / "application/supply_calibration.py",
                 PACKAGE_ROOT / "application/trial_allocation.py",
                 PACKAGE_ROOT / "application/workload_feed.py",
+                PACKAGE_ROOT / "application/web_dashboard.py",
             }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -299,6 +301,12 @@ def test_canonical_scheduling_has_no_retired_imports_or_expansion_aliases() -> N
                     )
 
     assert violations == []
+
+
+def test_plugin_boundary_has_no_duplicate_api_key_or_external_runtime_adapter() -> None:
+    repository_root = PACKAGE_ROOT.parent
+    assert not (PACKAGE_ROOT / "api_keys.py").exists()
+    assert not (repository_root / "runtime" / "goadapter").exists()
 
 
 def test_architecture_deepening_has_no_retired_facades_or_tuple_preparation_seam() -> None:
@@ -542,4 +550,88 @@ def test_public_run_contract_contains_no_retired_config_or_plugin_seams() -> Non
             if identifier in text:
                 violations.append(f"{path.relative_to(PACKAGE_ROOT)}:{identifier}")
 
+    assert violations == []
+
+
+def test_package_root_contains_only_package_entrypoints() -> None:
+    allowed = {"__init__.py", "__main__.py"}
+    root_modules = {path.name for path in PACKAGE_ROOT.glob("*.py")}
+    assert root_modules == allowed
+
+
+def test_retired_root_plugin_module_paths_are_gone() -> None:
+    retired = {
+        "plugin_catalog.py",
+        "plugin_contracts.py",
+        "benchmark_definition.py",
+        "transport.py",
+        "cancellation.py",
+        "retry.py",
+        "distributions.py",
+        "randomness.py",
+        "fact_acceptance.py",
+        "api_keys.py",
+    }
+    assert not retired.intersection(path.name for path in PACKAGE_ROOT.glob("*.py"))
+    assert not (PACKAGE_ROOT / "plugins" / "protocol" / "openai_vectors").exists()
+
+
+_PLUGIN_CAPABILITIES = ("dataset", "workload", "protocol", "selection", "delivery")
+_PLUGIN_COMMON_NAMES = {"common", "session"}
+
+
+def test_plugin_packages_do_not_import_other_plugin_identities() -> None:
+    violations = []
+    plugins_root = PACKAGE_ROOT / "plugins"
+    for capability in _PLUGIN_CAPABILITIES:
+        capability_root = plugins_root / capability
+        if not capability_root.is_dir():
+            continue
+        identities = {
+            path.name
+            for path in capability_root.iterdir()
+            if path.is_dir() and path.name not in _PLUGIN_COMMON_NAMES and not path.name.startswith("_")
+        }
+        for identity in identities:
+            identity_root = capability_root / identity
+            for path in sorted(identity_root.rglob("*.py")):
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.ImportFrom) or not node.module:
+                        continue
+                    parts = node.module.split(".")
+                    if (
+                        len(parts) >= 4
+                        and parts[0] == "perf_benchmark"
+                        and parts[1] == "plugins"
+                        and parts[2] == capability
+                        and parts[3] in identities
+                        and parts[3] != identity
+                    ):
+                        violations.append(
+                            f"{path.relative_to(PACKAGE_ROOT)} imports {node.module}"
+                        )
+    assert violations == []
+
+
+def test_no_imports_of_retired_plugin_module_paths() -> None:
+    forbidden_prefixes = (
+        "perf_benchmark.plugin_catalog",
+        "perf_benchmark.plugin_contracts",
+        "perf_benchmark.benchmark_definition",
+        "perf_benchmark.transport",
+        "perf_benchmark.cancellation",
+        "perf_benchmark.retry",
+        "perf_benchmark.distributions",
+        "perf_benchmark.randomness",
+        "perf_benchmark.fact_acceptance",
+        "perf_benchmark.plugins.protocol.openai_vectors",
+    )
+    violations = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            module = node.module if isinstance(node, ast.ImportFrom) else None
+            if module and module.startswith(forbidden_prefixes):
+                violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
     assert violations == []

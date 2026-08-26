@@ -3,9 +3,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.contracts import ProtocolProvider
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -41,15 +42,15 @@ def test_every_installed_protocol_has_executable_typed_factory(
         {"name": "protocol", "plugin": plugin, "config": {"base_url": "http://target"}},
         expected_scope="run",
     )
-    target = catalog.create_provider(
+    provider = catalog.create_provider(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
     )
 
-    assert target.protocol.kind == kind
-    assert target.protocol.stream is stream
-    assert (
-        activation.manifest["source"]
-        == f"perf_benchmark.plugins.protocol.{plugin.removeprefix('builtin/').replace('-', '_')}"
+    assert isinstance(provider, ProtocolProvider)
+    assert provider.target.protocol.kind == kind
+    assert provider.target.protocol.stream is stream
+    assert activation.manifest["source"] == (
+        f"perf_benchmark.plugins.protocol.{plugin.removeprefix('builtin/').replace('-', '_')}"
     )
     assert activation.manifest["factory"].startswith(activation.manifest["source"] + ".")
 
@@ -88,10 +89,10 @@ def test_protocol_activation_rejects_unknown_fields_and_preserves_runtime_header
         },
         expected_scope="run",
     )
-    target = catalog.create_provider(
+    provider = catalog.create_provider(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
     )
-    assert target.extra_headers == {"Authorization": "Bearer secret"}
+    assert provider.target.extra_headers == {"Authorization": "Bearer secret"}
 
 
 def test_protocol_plugins_preserve_api_key_selection_policy(tmp_path: Path) -> None:
@@ -108,8 +109,8 @@ def test_protocol_plugins_preserve_api_key_selection_policy(tmp_path: Path) -> N
         },
         expected_scope="run",
     )
-    target = catalog.create_provider(
+    provider = catalog.create_provider(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
     )
-    assert target.protocol.api_key_strategy == "random"
-    assert target.protocol.api_key_weights == (1, 3)
+    assert provider.target.protocol.api_key_strategy == "random"
+    assert provider.target.protocol.api_key_weights == (1, 3)

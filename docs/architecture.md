@@ -24,13 +24,14 @@ flowchart LR
 
 | 包 | 职责 | 不负责 |
 | --- | --- | --- |
-| `config` | 严格 YAML 模型、默认值、跨字段校验 | CLI 展示、运行调度 |
-| `core` | 领域类型、事件、资源身份、运行协议 | HTTP、SQLite、文件格式 |
+| `config` | 严格 YAML 模型、Benchmark Definition、默认值、跨字段校验 | CLI 展示、运行调度 |
+| `core` | 领域类型、事件、资源身份、运行协议 | HTTP、SQLite、文件格式、Pydantic |
 | `datasets` | 数据加载、Profile 归一化、prepared snapshot、selection | Trial 调度、报告 |
-| `scheduling` | selection 和 ready-selection 的确定性规则 | 网络执行 |
-| `engine` | Logical Request、Attempt、Permit、Session 的异步生命周期 | payload 解析、结果报表 |
-| `protocols` | 请求编码、HTTP、SSE/非流式响应解码 | workload 选择、指标公式 |
+| `scheduling` | selection/ready-selection 规则、有界分布、确定性随机流 | 网络执行 |
+| `engine` | Logical Request、Attempt、Permit、Session、cancellation/retry | payload 解析、结果报表 |
+| `protocols` | Transport Runtime、请求编码、HTTP、SSE/非流式响应解码 | workload 选择、指标公式 |
 | `results` | SQLite 事实、投影、指标、报告、导出、MySQL outbox | 发起模型请求 |
+| `plugins` | Catalog、Typed Host Contracts、按能力分组的 Plugin 实现 | Chassis 生命周期、事实权威 |
 | `application` | 唯一组合根；连接准备、执行和结果处理 | 定义底层领域事实 |
 | `cli` | 命令解析、配置覆盖、终端展示、退出码 | 核心业务逻辑 |
 
@@ -76,12 +77,16 @@ flowchart LR
 | 场景 | 入口 |
 | --- | --- |
 | CLI | `perf_benchmark/cli/runtime.py` |
+| Run 编排 | `perf_benchmark/application/benchmark.py` |
 | 配置模型 | `perf_benchmark/config/models.py` |
+| Benchmark Definition | `perf_benchmark/config/benchmark_definition.py` |
 | 组件冻结 | `perf_benchmark/application/components.py` |
 | 工作负载准备 | `perf_benchmark/application/workload_preparer.py` |
 | Trial 组装 | `perf_benchmark/application/trial_assembly.py` |
 | 统一调度 | `perf_benchmark/engine/load_engine.py` |
-| 协议 | `perf_benchmark/protocols/` |
+| Plugin Catalog | `perf_benchmark/plugins/catalog.py` |
+| Protocol Plugin | `perf_benchmark/plugins/protocol/<identity>/` |
+| 协议传输底座 | `perf_benchmark/protocols/transport.py` |
 | SQLite schema | `perf_benchmark/results/schema.py` |
 | 指标目录 | `perf_benchmark/results/metric_catalog.py` |
 | Web 控制面 | `perf_benchmark/application/web_dashboard.py` |

@@ -202,9 +202,9 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
     async def preflight(*_args, **_kwargs):
         return "private-model"
 
-    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
+    monkeypatch.setattr("perf_benchmark.application.benchmark.preflight_model", preflight)
     monkeypatch.setattr(
-        "perf_benchmark.application.load_executor.build_protocol_client",
+        "perf_benchmark.plugins.contracts.ProtocolProvider.build_client",
         lambda *_args, **_kwargs: FakeClient(),
     )
     monkeypatch.setattr(

@@ -6,16 +6,26 @@
 perf_benchmark/
   cli/            命令与用户输入适配
   application/    Preparation、Trial、Load Execution 编排及 bounded feed/allocation
-  config/         严格配置模型与校验
-  core/           纯领域模型、事件和运行时 DTO
+  config/         严格配置模型、Benchmark Definition 与校验
+  core/           纯领域模型、事件和运行时 DTO（仅标准库）
   datasets/       canonical preparation、Profile、artifact 与 tokenization
-  engine/         唯一 Trial 调度循环与状态机
-  protocols/      协议编码、HTTP transport/client
+  engine/         唯一 Trial 调度循环、cancellation/retry 与状态机
+  scheduling/     selection/admission 规则、有界分布与确定性随机流
+  protocols/      Transport Runtime、HTTP/SSE client 与媒体编解码
   results/        专用事实、投影、报告与同步
+  resources/      运行时资源定位与 artifact 获取
+  plugins/        Plugin Catalog、Typed Host Contracts 与按能力分组的 Plugin 源码
+    catalog.py
+    contracts.py
+    dataset|workload|protocol|selection|delivery/
+      <plugin-identity>/   一 Plugin 一包：__init__.py（+ runtime.py）
+      common/              同能力目录内的 packaging helper（不是 Plugin）
 ```
 
-主要依赖方向为 `cli -> application/config`、`application -> datasets/engine/protocols/results`，
-以及 `datasets|engine|protocols|results -> core`。`core` 只依赖标准库。
+主要依赖方向为 `cli -> application/config`、`application -> datasets/engine/protocols/results/plugins`，
+以及 `datasets|engine|protocols|results|scheduling -> core`。`core` 只依赖标准库。
+`plugins/<capability>/<identity>/` 不得依赖另一 Plugin identity 包；共享实现只许放在同目录
+`common/` 或 Chassis（`protocols/`、`engine/` 等）。
 
 | 职责 | canonical module | interface |
 |---|---|---|
@@ -26,7 +36,10 @@ perf_benchmark/
 | Trial Allocation | `application.trial_allocation` | `SelectionAllocator` |
 | Bounded runtime feed | `application.workload_feed` | async `WorkloadFeed` |
 | Load loop | `engine.load_engine` | `LoadEngine.run_trial(...)` |
+| Transport Runtime | `protocols.transport` | Chassis-owned request dispatch/cancellation |
+| Plugin Catalog | `plugins.catalog` | `IndependentPluginCatalog` |
 | Persisted facts | `results.ingestion` | `PersistedFactIngestion` |
 
-`datasets.pipeline`、`datasets.io`、`datasets.adapters` 与 dataset plugin registry 已删除；不保留
-导入别名或兼容 facade。可复用的 recipe mapper 是 Profile 实现细节，不是配置层。
+`datasets.pipeline`、`datasets.io`、`datasets.adapters`、根目录业务模块与旧 `plugin_catalog` /
+`plugin_contracts` 路径已删除；不保留导入别名或兼容 facade。可复用的 recipe mapper 是 Profile
+实现细节，不是配置层。

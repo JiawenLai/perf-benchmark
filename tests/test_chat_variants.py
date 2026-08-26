@@ -25,7 +25,7 @@ from perf_benchmark.protocols.http import (
     build_request_middlewares,
 )
 from perf_benchmark.protocols.http import ProtocolDecodeError
-from perf_benchmark.protocols.openai_chat import (
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
     OpenAIChatDecoder,
     OpenAIChatEncoder,
     OpenAIChatTarget,

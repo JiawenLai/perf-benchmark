@@ -45,7 +45,7 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
-from perf_benchmark.retry import IndependentRetry, retry_allowed
+from perf_benchmark.engine.retry import IndependentRetry, retry_allowed
 from perf_benchmark.engine.runtime_types import CompletedAttempt
 from perf_benchmark.engine.trial_progress import TrialRuntimeView, decide_trial_progress
 from perf_benchmark.engine import terminalization

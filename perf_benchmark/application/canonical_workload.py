@@ -5,11 +5,11 @@ from perf_benchmark.datasets.preparation.construction import WorkloadConstructio
 
 
 def materialize_canonical_workload(
-    candidates, records, *, construction: WorkloadConstruction, protocol: str
+    candidates, records, *, construction: WorkloadConstruction, protocol: str, protocol_capabilities
 ):
     selected = tuple(candidates)
     for candidate in selected:
-        validate_protocol_input_kind(candidate.input_kind, protocol)
+        validate_protocol_input_kind(candidate.input_kind, protocol, protocol_capabilities)
     return construction.materialize(selected, records)
 
 

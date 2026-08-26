@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 from perf_benchmark.plugins.protocol.openai_chat import OpenAIChatPluginConfig
@@ -35,8 +35,8 @@ def test_builtin_catalog_activates_complete_protocol_plugin_once() -> None:
         "protocol",
         DefinitionCompileContext(Path("facts.sqlite")),
     )
-    assert provider.base_url == "http://127.0.0.1:8000"
-    assert provider.protocol.kind == "openai-chat"
+    assert provider.target.base_url == "http://127.0.0.1:8000"
+    assert provider.target.protocol.kind == "openai-chat"
 
 
 def test_catalog_rejects_unknown_contract_and_unfrozen_activation() -> None:

@@ -50,7 +50,7 @@ from perf_benchmark.application.trial_allocation import (
     WarmupDemand,
 )
 from perf_benchmark.datasets.preparation.media import MediaLimits
-from perf_benchmark.plugin_contracts import WorkloadCompilation
+from perf_benchmark.plugins.contracts import WorkloadCompilation
 
 
 SchedulingWorkload = (

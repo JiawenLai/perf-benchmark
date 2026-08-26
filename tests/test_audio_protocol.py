@@ -24,12 +24,12 @@ from perf_benchmark.core.models import AudioInput, ChatInput, MediaReference, Me
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import MediaLocator
 from perf_benchmark.protocols.http import HttpResponseChunk, MultipartFile
-from perf_benchmark.protocols.openai_audio import (
+from perf_benchmark.plugins.protocol.openai_audio.runtime import (
     OpenAIAudioDecoder,
     OpenAIAudioEncoder,
     OpenAIAudioTarget,
 )
-from perf_benchmark.protocols.openai_chat import (
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
     FirstOutputReceived,
     ResponseCompleted,
     TextDelta,

@@ -8,10 +8,9 @@ from perf_benchmark.application.trial_assembly import canonical_execution_worklo
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.plugin_catalog import PluginActivation
-from perf_benchmark.plugin_contracts import ClientHealthContract, HostTelemetryContract
+from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.contracts import ClientHealthContract, HostTelemetryContract
 from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
-from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_binding
 from perf_benchmark.results.post_run import (
     configured_reporter_bindings,
     configured_result_sink_bindings,
@@ -52,10 +51,11 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
             f"workload {workload.kind!r} requires {unit_kind!r} units, but "
             f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
         )
-    protocol = PROTOCOLS[config.target.protocol.kind]
-    validate_protocol_capabilities(input_kind, protocol.name, protocol.capabilities)
+    protocol = _protocol_provider(config)
+    protocol_name = _protocol_activation(config)["plugin"]
+    validate_protocol_capabilities(input_kind, protocol_name, protocol.capabilities)
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
-        raise ValueError(f"protocol {protocol.name!r} does not support streaming responses")
+        raise ValueError(f"protocol {protocol_name!r} does not support streaming responses")
     cancellation = config.cancel
     if cancellation is not None:
         if cancellation.chunk is not None and not config.target.protocol.stream:
@@ -67,13 +67,13 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
             and protocol.capabilities.get("output_chunks") is not True
         ):
             raise ValueError(
-                f"protocol {protocol.name!r} does not provide standard Output Chunk events"
+                f"protocol {protocol_name!r} does not provide standard Output Chunk events"
             )
     bindings = []
     bindings.extend(
         (
             _workload_binding(config, workload),
-            protocol_binding(config.target),
+            _protocol_binding(config, protocol),
             PluginActivation(
                 name="chassis/client-health",
                 plugin="chassis/client-health",
@@ -97,15 +97,9 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
                 manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
                 factory=HostTelemetryContract("system", "bounded-trial-window"),
             ),
-            *configured_reporter_bindings(
-                config.results.reporters, getattr(config, "_reporter_definitions", None)
-            ),
-            *configured_exporter_bindings(
-                config.results.exporters, getattr(config, "_exporter_definitions", None)
-            ),
-            *configured_result_sink_bindings(
-                config.results.sinks, getattr(config, "_sink_definitions", None)
-            ),
+            *configured_reporter_bindings(config, getattr(config, "_reporter_activations", None)),
+            *configured_exporter_bindings(config, getattr(config, "_exporter_activations", None)),
+            *configured_result_sink_bindings(config, getattr(config, "_sink_activations", None)),
         )
     )
     frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
@@ -173,4 +167,35 @@ def _workload_binding(config, workload):
         config=compilation.identity,
         criticality=str(activation.get("criticality", "required")),
         provides=("workload",),
+    )
+
+
+def _protocol_activation(config):
+    activation = next(
+        (item for item in config.plugin_set if "protocol" in item.get("provides", ())), None
+    )
+    if activation is None:
+        raise ValueError("Protocol Activation is required before Run assembly")
+    return activation
+
+
+def _protocol_provider(config):
+    provider = getattr(config, "_protocol_provider", None)
+    if provider is None:
+        raise ValueError("ProtocolProvider is required before Run assembly")
+    return provider
+
+
+def _protocol_binding(config, provider) -> PluginActivation:
+    activation = _protocol_activation(config)
+    return PluginActivation(
+        name=str(activation["name"]),
+        plugin=str(activation["plugin"]),
+        version=str(activation["version"]),
+        scope="run",
+        config=activation["config"],
+        criticality=str(activation.get("criticality", "required")),
+        provides=("protocol",),
+        manifest={**activation["manifest"], "capabilities": dict(provider.capabilities)},
+        factory=provider,
     )

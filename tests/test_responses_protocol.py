@@ -15,7 +15,7 @@ from perf_benchmark.core.runtime import (
 )
 from perf_benchmark.core.errors import SSEFramingError
 from perf_benchmark.protocols.http import HttpResponseChunk, ProtocolDecodeError
-from perf_benchmark.protocols.openai_responses import (
+from perf_benchmark.plugins.protocol.openai_responses.runtime import (
     OpenAIResponsesDecoder,
     OpenAIResponsesEncoder,
     OpenAIResponsesTarget,

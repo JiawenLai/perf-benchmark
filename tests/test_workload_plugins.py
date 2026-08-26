@@ -9,7 +9,7 @@ from perf_benchmark.config.models import (
     OpenLoopTrialsConfig,
     SessionRequestRateTrialsConfig,
 )
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext, WorkloadCompilation
 

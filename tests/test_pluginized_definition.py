@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 
 from perf_benchmark.config.loader import load_effective_config
-from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
-from perf_benchmark.config.models import DatasetConfig, TargetConfig
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import WorkloadCompilation
+from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.models import DatasetConfig
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.contracts import ProtocolProvider, WorkloadCompilation
 from perf_benchmark.plugins.dataset.jsonl import DESCRIPTOR as JSONL_DESCRIPTOR
 from perf_benchmark.plugins.protocol.openai_chat import DESCRIPTOR as CHAT_DESCRIPTOR
 from perf_benchmark.plugins.selection.default import DESCRIPTOR as SELECTION_DESCRIPTOR
@@ -123,7 +123,7 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
     def discover(catalog: IndependentPluginCatalog) -> None:
         catalog.contract("dataset", "1", DatasetConfig)
         catalog.contract("workload", "1", WorkloadCompilation)
-        catalog.contract("protocol", "1", TargetConfig)
+        catalog.contract("protocol", "1", ProtocolProvider)
         catalog.register(replace(JSONL_DESCRIPTOR, plugin="acme/corpus-v9"))
         catalog.register(SELECTION_DESCRIPTOR)
         catalog.register(replace(FIXED_DESCRIPTOR, plugin="acme/closed-load-v9"))

@@ -28,7 +28,7 @@ docker build -t perf-benchmark:0.4.0 .
 docker run --rm \
   -e PERF_TARGET_API_KEY \
   -v "$PWD:/work:ro" \
-  -v "$PWD/runtime:/data" \
+  -v "$PWD/.perf-benchmark-data:/data" \
   perf-benchmark:0.4.0 \
   run --config /work/case.yaml \
   --set activations.0.config.work_dir=/data/work \

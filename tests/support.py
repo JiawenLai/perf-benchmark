@@ -3,11 +3,13 @@ from __future__ import annotations
 from pydantic import TypeAdapter
 
 from perf_benchmark.config.models import EffectiveConfig, TrialPlannerPluginConfig
-from perf_benchmark.plugin_contracts import (
+from perf_benchmark.plugins.contracts import (
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,
 )
+from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
 def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
@@ -23,6 +25,25 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
         ),
     )
     object.__setattr__(config, "_workload_compilation", compilation)
+    catalog = frozen_catalog()
+    protocol_activation = catalog.activate(
+        {
+            "name": config.target.protocol.kind,
+            "plugin": f"builtin/{config.target.protocol.kind}",
+            "config": {
+                "base_url": config.target.base_url,
+                "model": config.target.model,
+                **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
+                "extra_headers": config.target.extra_headers,
+                "extra_body": config.target.extra_body,
+            },
+        },
+        expected_scope="run",
+    )
+    provider = catalog.create_provider(
+        protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
+    )
+    object.__setattr__(config, "_protocol_provider", provider)
     config.attach_plugin_provenance(
         (
             {
@@ -32,8 +53,12 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
                 "provides": ("workload",),
                 "criticality": "required",
             },
+            protocol_activation.as_dict(),
         ),
-        ({"contract": "workload", "activation": "test-workload"},),
+        (
+            {"contract": "workload", "activation": "test-workload"},
+            {"contract": "protocol", "activation": config.target.protocol.kind},
+        ),
     )
     return config
 

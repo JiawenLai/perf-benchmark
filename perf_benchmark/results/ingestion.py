@@ -30,7 +30,7 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
 from perf_benchmark.core.errors import PersistenceError
-from perf_benchmark.fact_acceptance import (
+from perf_benchmark.results.fact_acceptance import (
     ArrivalFactCommand,
     _FactAcceptanceLifecycle,
     RequestFactCommand,

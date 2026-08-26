@@ -21,10 +21,10 @@ from perf_benchmark.scheduling.models import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.application.workload_feed import WorkloadFeed
-from perf_benchmark.cancellation import CancellationPlan
-from perf_benchmark.retry import RequestRetryPlan, RetryPolicy
+from perf_benchmark.engine.cancellation import CancellationPlan
+from perf_benchmark.engine.retry import RequestRetryPlan, RetryPolicy
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
@@ -40,7 +40,7 @@ from perf_benchmark.engine.trial import (
     ReadySelectionPolicy,
 )
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
-from perf_benchmark.plugin_contracts import WorkloadCompilation
+from perf_benchmark.plugins.contracts import WorkloadCompilation
 from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
 
 SchedulingWorkload = (

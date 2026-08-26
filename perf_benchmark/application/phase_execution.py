@@ -36,7 +36,7 @@ from perf_benchmark.results import (
     models as result_models,
     reducer as metrics_reducer,
 )
-from perf_benchmark.plugin_contracts import FrozenWorkloadCompilation
+from perf_benchmark.plugins.contracts import FrozenWorkloadCompilation
 
 
 class ProtocolClient(Protocol):

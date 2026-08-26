@@ -12,8 +12,8 @@ from aiohttp import payload, web
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
-from perf_benchmark.transport import AioHttpTransport
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.protocols.transport import AioHttpTransport
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts

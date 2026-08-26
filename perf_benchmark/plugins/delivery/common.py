@@ -1,7 +1,7 @@
 """Shared factory support for Delivery Plugins."""
 
-from perf_benchmark.plugin_catalog import PluginDescriptor
-from perf_benchmark.plugin_contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
+from perf_benchmark.plugins.catalog import PluginDescriptor
+from perf_benchmark.plugins.contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 

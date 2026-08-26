@@ -5,7 +5,7 @@ import random
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.distributions import (
+from perf_benchmark.scheduling.distributions import (
     DurationDistributionConfig,
     IntegerDistributionConfig,
     compile_distribution,

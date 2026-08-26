@@ -16,7 +16,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.distributions import DurationDistributionConfig, compile_distribution
+from perf_benchmark.scheduling.distributions import DurationDistributionConfig, compile_distribution
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 @dataclass(frozen=True, slots=True)

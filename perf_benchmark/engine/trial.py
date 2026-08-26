@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Protocol, TypeAlias
 
-from perf_benchmark.cancellation import CancellationPlan
-from perf_benchmark.retry import AttemptCompletionRef, RequestRetryPlan, RetryRequest
+from perf_benchmark.engine.cancellation import CancellationPlan
+from perf_benchmark.engine.retry import AttemptCompletionRef, RequestRetryPlan, RetryRequest
 from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.core.models import (
     ExecutionSequence,
@@ -17,7 +17,7 @@ from perf_benchmark.core.models import (
     SessionErrorAction,
     WorkloadView,
 )
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.engine.admission import (
     AdmissionReason,

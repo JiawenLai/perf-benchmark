@@ -13,7 +13,7 @@ from perf_benchmark.core.runtime_adapter import (
     CancellationPropagation,
     CancellationPropagationMode,
 )
-from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatClient, OpenAIChatTarget
 
 
 def _spec(

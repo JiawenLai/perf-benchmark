@@ -10,6 +10,9 @@ from typing import Awaitable, Callable
 
 from pydantic import BaseModel
 
+from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.contracts import DefinitionCompileContext
+
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.canonical_protocol import validate_protocol_input_kind
 from perf_benchmark.application.components import (
@@ -38,7 +41,7 @@ from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.plugin_contracts import FrozenWorkloadCompilation
+from perf_benchmark.plugins.contracts import FrozenWorkloadCompilation
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
@@ -219,7 +222,10 @@ class WorkloadPreparer:
             input_kind=route.input_kind,
             graph_builder=build_plugin_graph,
         )
-        validate_protocol_input_kind(route.input_kind, config.target.protocol.kind)
+        protocol_binding = run_snapshot.plugin_graph.plugin("protocol")
+        validate_protocol_input_kind(
+            route.input_kind, protocol_binding.plugin, protocol_binding.capabilities
+        )
         requirement = derive_tokenizer_requirement(route)
         if not config.target.model:
             model = await self._preflight_model(
@@ -231,6 +237,31 @@ class WorkloadPreparer:
             )
             config = config.model_copy(
                 update={"target": config.target.model_copy(update={"model": model})}
+            )
+            catalog = frozen_catalog()
+            protocol_activation = catalog.activate(
+                {
+                    "name": config.target.protocol.kind,
+                    "plugin": f"builtin/{config.target.protocol.kind}",
+                    "config": {
+                        "base_url": config.target.base_url,
+                        "model": config.target.model,
+                        **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
+                        "extra_headers": config.target.extra_headers,
+                        "extra_body": config.target.extra_body,
+                    },
+                },
+                expected_scope="run",
+            )
+            provider = catalog.create_provider(
+                protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
+            )
+            object.__setattr__(config, "_protocol_provider", provider)
+            run_snapshot = create_run_snapshot(
+                config,
+                profile_binding=route_profile_binding(route),
+                input_kind=route.input_kind,
+                graph_builder=build_plugin_graph,
             )
         requested_dataset = config.dataset
         dataset = await run_blocking(
@@ -270,13 +301,9 @@ class WorkloadPreparer:
                 work_dir=config.results.database.parent / "selections",
                 selection=selection,
                 measured_demand=config.trials.measured_candidates_count,
-                protocol=plugin_graph.plugin("protocol").name,
+                protocol=plugin_graph.plugin("protocol").plugin,
                 protocol_capabilities=plugin_graph.plugin("protocol").capabilities,
-                protocol_semantic_validator=getattr(
-                    plugin_graph.plugin("protocol").factory.client_type.encoder_type(),
-                    "validate_input",
-                    None,
-                ),
+                protocol_semantic_validator=plugin_graph.plugin("protocol").factory.input_validator,
                 seed=config.seed,
                 token_counter=token_counter,
                 media_limits=MediaLimits(

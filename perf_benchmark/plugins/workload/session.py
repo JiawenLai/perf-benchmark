@@ -12,7 +12,7 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch, SessionErrorAction
-from perf_benchmark.plugin_contracts import (
+from perf_benchmark.plugins.contracts import (
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,

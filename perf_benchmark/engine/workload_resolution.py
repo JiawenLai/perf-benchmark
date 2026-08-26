@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Workload policy composition, owned by the Workload Plugin domain."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from typing import NamedTuple
@@ -22,7 +22,7 @@ from perf_benchmark.core.models import (
     ReadyDispatch,
     SessionErrorAction,
 )
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.arrival import RequestRateArrival

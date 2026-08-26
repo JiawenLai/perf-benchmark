@@ -166,7 +166,7 @@ def test_static_authorization_is_allowed_without_managed_key(tmp_path) -> None:
         extra_headers={"authorization": "custom"},
     )
 
-    graph = _build_graph(_config(tmp_path, target))
+    _build_graph(_config(tmp_path, target))
 
     assert configured_request_middleware_bindings(target, None)[0].config["header_names"] == (
         "authorization",

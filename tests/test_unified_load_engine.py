@@ -48,7 +48,7 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.core.runtime_adapter import (
     CancellationPropagation,
     CancellationPropagationMode,
@@ -63,8 +63,8 @@ from perf_benchmark.core.runtime import (
     TextDelta,
 )
 from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
-from perf_benchmark.cancellation import CancellationPlan
-from perf_benchmark.retry import RequestRetryPlan
+from perf_benchmark.engine.cancellation import CancellationPlan
+from perf_benchmark.engine.retry import RequestRetryPlan
 from perf_benchmark.engine.admission import AdmitRequestDecision
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import DeferRequestDecision

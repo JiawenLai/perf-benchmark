@@ -1,6 +1,6 @@
 """Protocol Plugin roster."""
 
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.protocol.kts import register as register_kts
 from perf_benchmark.plugins.protocol.mindie import register as register_mindie
 from perf_benchmark.plugins.protocol.mistral_chat import register as register_mistral_chat

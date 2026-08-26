@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.freeze import copy_value
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.core.provenance import canonical_hash
 
 
@@ -113,7 +113,7 @@ class PluginGraph:
                     "slot": binding.category,
                     "plugin": binding.name,
                     "version": binding.version,
-                    "config": copy_value(binding.config, frozen=False),
+                    "config": sanitize_persisted(copy_value(binding.config, frozen=False)),
                     "capabilities": copy_value(binding.capabilities, frozen=False),
                     "order": binding.order,
                     "criticality": binding.criticality,

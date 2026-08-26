@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.protocols.server_diagnostics import (
     MEDIA_TYPES as _MEDIA_TYPES,
     PARSER_VERSION as _PARSER_VERSION,
