@@ -21,6 +21,8 @@ from perf_benchmark.application.observation_bindings import (
     configured_telemetry_bindings,
 )
 
+# Contract cardinality for public Host Contracts only (workload / protocol /
+# delivery / observation). Private workload policies are not Slot providers.
 _SLOT_CARDINALITY = {
     "workload": (1, 1),
     "protocol": (1, 1),

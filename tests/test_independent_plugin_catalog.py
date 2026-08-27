@@ -98,9 +98,10 @@ def test_contract_bindings_are_explicit_and_preserve_activation_order() -> None:
     assert [binding.activation_name for binding in bindings] == ["first", "second"]
 
 
-def test_catalog_resolves_legacy_builtin_prefix() -> None:
+def test_catalog_rejects_builtin_prefix_alias() -> None:
     catalog = _catalog()
-    assert catalog.resolve("builtin/openai-chat").plugin == "openai-chat"
+    with pytest.raises(ValueError, match="unknown Plugin"):
+        catalog.resolve("builtin/openai-chat")
 
 
 def test_package_declares_startup_discovery_entry_point() -> None:

@@ -197,6 +197,11 @@ def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
     keys = [item for item in path.split(".") if item]
     if not keys:
         raise ValueError(f"override path is empty: {path!r}")
+    if _blocks_plugin_identity_override(keys):
+        raise ValueError(
+            "CLI overrides cannot create, select, or replace a Plugin; "
+            "edit only existing Activation config fields"
+        )
     for key in keys[:-1]:
         if isinstance(target, list):
             if not key.isdecimal() or int(key) >= len(target):
@@ -214,6 +219,11 @@ def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
         target[int(last)] = value
     else:
         target[last] = value
+
+
+def _blocks_plugin_identity_override(keys: list[str]) -> bool:
+    """Reject overrides that select/replace Plugin identity on Activations."""
+    return len(keys) >= 2 and keys[0] == "activations" and keys[-1] in {"plugin", "name"}
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:

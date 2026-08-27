@@ -30,13 +30,24 @@ from perf_benchmark.plugins.contracts import (
 from perf_benchmark.results.quality_config import QualityConfig
 
 
-def _delivery_kind(plugin: str) -> str:
-    """Map Delivery Plugin ids onto legacy ResultsConfig kind discriminators."""
+# Explicit Delivery Plugin id → ResultsConfig kind. No suffix stripping.
+_DELIVERY_KIND_BY_PLUGIN: dict[str, str] = {
+    "console-reporter": "console",
+    "html-exporter": "html",
+    "csv-exporter": "csv",
+    "requests-csv-exporter": "requests-csv",
+    "xlsx-exporter": "xlsx",
+    "mysql-result-sink": "mysql",
+}
 
-    for suffix in ("-exporter", "-reporter", "-result-sink"):
-        if plugin.endswith(suffix):
-            return plugin[: -len(suffix)]
-    return plugin
+
+def _delivery_kind(plugin: str) -> str:
+    """Map Delivery Plugin ids onto ResultsConfig kind discriminators."""
+
+    try:
+        return _DELIVERY_KIND_BY_PLUGIN[plugin]
+    except KeyError as error:
+        raise ValueError(f"unknown Delivery Plugin {plugin!r}") from error
 
 
 class _StrictModel(BaseModel):

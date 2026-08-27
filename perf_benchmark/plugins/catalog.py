@@ -172,9 +172,8 @@ class IndependentPluginCatalog:
         self._descriptors[descriptor.plugin] = descriptor
 
     def resolve(self, plugin: str) -> PluginDescriptor:
-        key = plugin.removeprefix("builtin/") if plugin.startswith("builtin/") else plugin
         try:
-            return self._descriptors[key]
+            return self._descriptors[plugin]
         except KeyError as error:
             available = ", ".join(sorted(self._descriptors)) or "<none>"
             raise ValueError(f"unknown Plugin {plugin!r}; available: {available}") from error

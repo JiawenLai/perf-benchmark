@@ -38,6 +38,8 @@ from perf_benchmark.results.models import (
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
 from perf_benchmark.protocols.api_keys import build_api_key_selector, load_api_keys
 
+_OPTIONAL_ACTIVATION = "optional"
+
 
 @dataclass(frozen=True, slots=True)
 class ApplicationResult:
@@ -197,7 +199,9 @@ async def _post_process_projection(
                 ),
             )
         except Exception:
-            continue
+            if reporter.criticality == _OPTIONAL_ACTIVATION:
+                continue
+            raise
     for exporter in plugin_graph.plugins("exporter"):
         try:
             await run_blocking(
@@ -216,7 +220,9 @@ async def _post_process_projection(
                 ),
             )
         except Exception:
-            continue
+            if exporter.criticality == _OPTIONAL_ACTIVATION:
+                continue
+            raise
     if config.results.remote_enabled:
         binding = plugin_graph.plugin("result-sink")
         try:
@@ -232,7 +238,9 @@ async def _post_process_projection(
                 ),
             )
         except Exception:
-            pass
+            if binding.criticality == _OPTIONAL_ACTIVATION:
+                return
+            raise
 
 
 def _projection_report_result(projection: ResultProjectionRef):

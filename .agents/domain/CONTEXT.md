@@ -50,8 +50,8 @@ one-directory-per-Plugin as a runtime rule
 
 **Plugin Identity**:
 The canonical string identity of one installed Plugin (for example `openai-chat` or
-`fixed-concurrency`). Identities are unique within one Catalog. A legacy `builtin/` prefix is
-accepted only as an optional resolve alias and is not part of the canonical identity.
+`fixed-concurrency`). Identities are unique within one Catalog. There is no `builtin/`
+resolve alias; callers must use the canonical Plugin id.
 _Avoid_: Official Plugin, privileged Plugin, implicit Plugin, default Plugin, Plugin namespace category
 
 **Typed Host Contract**:
