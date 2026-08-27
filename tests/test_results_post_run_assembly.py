@@ -104,7 +104,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
             "SELECT implementation_identity, status, artifact_identity "
             "FROM post_process_executions ORDER BY rowid"
         ).fetchall()
-    assert [row[0] for row in executions] == ["csv@1", "html@1"]
+    assert [row[0] for row in executions] == ["csv-exporter@1", "html-exporter@1"]
     assert all(row[1] == "succeeded" and len(row[2]) == 64 for row in executions)
 
 
@@ -137,8 +137,8 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
 
     graph = _build_graph(config)
 
-    assert [item.name for item in graph.plugins("reporter")] == ["console"]
-    assert [item.name for item in graph.plugins("exporter")] == ["html"]
+    assert [item.name for item in graph.plugins("reporter")] == ["console-reporter"]
+    assert [item.name for item in graph.plugins("exporter")] == ["html-exporter"]
     assert graph.plugin("exporter").config == {"output": str(tmp_path / "report.html")}
 
 
@@ -166,7 +166,7 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
     graph = _build_graph(config)
 
     assert config.results.remote_enabled
-    assert graph.plugin("result-sink").name == "mysql"
+    assert graph.plugin("result-sink").name == "mysql-result-sink"
     assert graph.plugin("result-sink").config == {"connect_timeout_s": 5.0}
     assert "secret" not in str(graph.plugin("result-sink").as_dict())
     assert "password" not in config.results.model_dump(mode="json")["sinks"][0]

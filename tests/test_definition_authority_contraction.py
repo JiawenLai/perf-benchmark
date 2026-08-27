@@ -144,18 +144,21 @@ def test_set_cannot_create_a_new_activation_index(tmp_path: Path) -> None:
         )
 
 
-def test_set_cannot_replace_activation_plugin_or_name(tmp_path: Path) -> None:
+def test_set_cannot_replace_activation_plugin(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
     with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
         load_effective_config(
             path,
             overrides=("activations.0.plugin=field-map-dataset",),
         )
-    with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
-        load_effective_config(
-            path,
-            overrides=("activations.2.name=renamed-workload",),
-        )
+    # Activation display name may be edited; Plugin identity may not.
+    config = load_effective_config(
+        path,
+        overrides=("activations.2.name=renamed-workload",),
+    )
+    workload = next(item for item in config.plugin_set if "workload" in item["provides"])
+    assert workload["name"] == "renamed-workload"
+    assert workload["plugin"] == "fixed-concurrency"
 
 
 def test_cli_web_headless_share_composition_root() -> None:

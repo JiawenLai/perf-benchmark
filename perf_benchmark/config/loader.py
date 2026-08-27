@@ -222,8 +222,8 @@ def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
 
 
 def _blocks_plugin_identity_override(keys: list[str]) -> bool:
-    """Reject overrides that select/replace Plugin identity on Activations."""
-    return len(keys) >= 2 and keys[0] == "activations" and keys[-1] in {"plugin", "name"}
+    """Reject overrides that select or replace Plugin identity on Activations."""
+    return len(keys) >= 2 and keys[0] == "activations" and keys[-1] == "plugin"
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:

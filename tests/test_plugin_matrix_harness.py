@@ -545,18 +545,37 @@ def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
 
 
 def test_user_docs_describe_final_definition_cancel_and_api_key_contracts() -> None:
+    from perf_benchmark.cli.direct_config import render_config_help
+    from perf_benchmark.plugins.catalog import frozen_catalog
+
     root = Path(__file__).resolve().parents[1]
     configuration = (root / "docs" / "configuration.md").read_text(encoding="utf-8")
     examples_readme = (root / "docs" / "examples" / "README.md").read_text(encoding="utf-8")
-    corpus = "\n".join((configuration, examples_readme))
+    features = (root / "docs" / "features.md").read_text(encoding="utf-8")
+    cli_help = render_config_help("activations")
+    catalog_plugins = {item["plugin"] for item in frozen_catalog().installed()}
+    corpus = "\n".join((configuration, examples_readme, features, cli_help))
     required = (
         "activations",
         "cancel.chunk",
+        "cancel.time",
         "PERF_TARGET_API_KEY",
         "PERF_TARGET_API_KEYS",
+        "retry",
     )
     missing = [token for token in required if token not in corpus]
-    assert not missing, f"docs missing contract terms: {missing}"
+    assert not missing, f"docs/CLI help missing contract terms: {missing}"
+    assert "openai-chat" in catalog_plugins
+    assert "fixed-concurrency" in catalog_plugins
+    assert "console-reporter" in catalog_plugins
+    # Web catalog exposes the same Catalog identities for protocols.
+    web_protocols = {
+        item["plugin"]
+        for item in frozen_catalog().installed()
+        if "protocol" in item["provides"]
+    }
+    assert web_protocols <= catalog_plugins
+    assert "openai-chat" in web_protocols
 
 
 def test_external_env_qualifications_reported_separately() -> None:

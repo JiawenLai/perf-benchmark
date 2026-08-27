@@ -45,7 +45,7 @@ def exporter_definitions() -> dict[str, PluginActivation]:
         plugin = item["plugin"]
         kind = plugin.rsplit("/", 1)[-1].removesuffix("-exporter")
         activation = catalog.activate(
-            {"name": kind, "plugin": plugin, "config": {"output": "unused"}},
+            {"name": plugin, "plugin": plugin, "config": {"output": "unused"}},
             expected_scope="execution",
         )
         result[kind] = activation
@@ -633,10 +633,11 @@ def configured_exporter_bindings(config, activations=None) -> tuple[PluginActiva
     catalog = frozen_catalog()
     bindings = []
     for item in config.results.exporters:
+        plugin = f"{item.kind}-exporter"
         activation = catalog.activate(
             {
-                "name": item.kind,
-                "plugin": f"{item.kind}-exporter",
+                "name": plugin,
+                "plugin": plugin,
                 "config": item.model_dump(mode="json", exclude={"kind"}),
             },
             expected_scope="execution",

@@ -9,7 +9,7 @@ def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginAct
     catalog = frozen_catalog()
     activation = catalog.activate(
         {
-            "name": plugin.removesuffix("-reporter").removesuffix("-result-sink"),
+            "name": plugin,
             "plugin": plugin,
             "config": config,
         },
