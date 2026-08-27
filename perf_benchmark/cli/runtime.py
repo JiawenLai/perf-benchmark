@@ -15,6 +15,7 @@ from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
+from perf_benchmark.cli.commands.observe import add_observe_parser, run_observe
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_overrides,
@@ -63,15 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_sync_arguments(subparsers)
     sync = subparsers.choices["sync"]
     _add_operational_arguments(sync)
+    observe = add_observe_parser(subparsers)
+    _add_operational_arguments(observe)
     web_parser = subparsers.add_parser("web", help="start the local Web control plane")
     web_parser.add_argument("--host", default="127.0.0.1")
     web_parser.add_argument("--port", type=int, default=8765)
     web_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-web"))
     _add_operational_arguments(web_parser)
-    tui_parser = subparsers.add_parser("tui", help="start the local TUI Run Host")
-    tui_parser.add_argument("--config", type=Path, help="optional Benchmark Definition YAML")
-    tui_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-tui"))
-    _add_operational_arguments(tui_parser)
     return parser
 
 
@@ -129,6 +128,7 @@ def _main(values: Sequence[str]) -> int:
         "export": run_export,
         "stats": run_stats,
         "sync": run_sync,
+        "observe": run_observe,
     }.get(args.command)
     if handler is not None:
         return handler(args)
@@ -139,10 +139,6 @@ def _main(values: Sequence[str]) -> int:
 
         run_web(host=args.host, port=args.port, state_dir=args.state_dir)
         return 0
-    if args.command == "tui":
-        from perf_benchmark.cli.commands.tui import run_tui_command
-
-        return run_tui_command(args)
     try:
         config = load_effective_config(
             args.config,
@@ -168,9 +164,6 @@ def _run_config(config) -> int:
     qualification_failed = (
         not all(point_qualification)
         if point_qualification
-        else any(
-            not trial.summary.sweep_guard.passed or not trial.summary.sweep_qualified
-            for trial in result.trials
-        )
+        else any(not trial.summary.sweep_qualified for trial in result.trials)
     )
     return 3 if qualification_failed else 0

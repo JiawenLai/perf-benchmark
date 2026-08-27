@@ -8,6 +8,7 @@
 - [x] `stats`：准备数据并生成分布统计，可输出 HTML。
 - [x] `export`：从 SQLite 导出单 Trial、单 Run 或多 Run 对比。
 - [x] `sync`：重试投递待处理的 MySQL outbox。
+- [x] `observe`：scrape Chassis Observation Exposition（`/metrics`）查看 Load Engine 自身观测。
 - [x] `web`：启动本地 Web 控制面，创建、查看和恢复 Run。
 - [x] YAML Benchmark Definition 和 `--set PATH=VALUE` 覆盖。
 - [x] 严格字段校验；未知字段直接失败。
@@ -26,24 +27,19 @@
 
 ## 数据输入与准备
 
-- [x] 本地 JSON、JSONL、CSV、XLSX、Parquet、Arrow。
+- [x] 本地 JSON、JSONL、CSV、XLSX、Parquet、Arrow（Loader Plugin 按后缀自动分派）。
 - [x] 目录批量发现同格式文件。
-- [x] Hugging Face 与 ModelScope 数据源 URI；对应依赖按需安装。
+- [x] Hugging Face 与 ModelScope Loader Plugin；对应依赖按需安装。
 - [x] `tokenizer-random`、`text-token-random`、`empirical-random` 合成数据。
 - [x] constant、uniform、normal、lognormal、poisson、zipf、weighted、mixture 长度分布。
 - [x] Prepared Dataset 缓存与 run-scoped 模式。
 - [x] 输入 token 范围 selection、user quota、固定 seed。
 - [x] request view 与 session view；完整 Execution Sequence 原子选择。
 - [x] image、audio、video locator 和媒体大小/数量边界。
-- [x] Dataset Preset：编译期命名捷径，补全缺省 `path` / `profile`；不是 Plugin。
 
-内置 Profile：
+内置 Dataset Plugin（Profile 身份，`-dataset` 后缀；`sharegpt-multi` → `sharegpt-dataset`；由 Chassis Profile 目录自动注册，工厂只编译配置）：
 
-`openai-messages`、`openai-conversation`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-audio`、`production-trace`、`swe`、`alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`、`sharegpt-multi`、`mt-bench`、`loogle`。
-
-内置 Dataset Preset（绑定同名 Profile，无默认 Hub 路径）：
-
-`alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`。
+`openai-messages-dataset`、`openai-conversation-dataset`、`openai-completions-dataset`、`openai-embeddings-dataset`、`openai-rerank-dataset`、`openai-audio-dataset`、`production-trace-dataset`、`field-map-dataset`、`swe-dataset`、`alpaca-dataset`、`gsm8k-dataset`、`humaneval-dataset`、`longalpaca-dataset`、`longbench_v1-dataset`、`mbpp-dataset`、`math500-dataset`、`openqa-dataset`、`sharegpt-single-dataset`、`sharegpt-dataset`、`mt-bench-dataset`、`loogle-dataset`、`generated-dataset`。
 
 ## 协议
 
@@ -77,7 +73,8 @@
 - [x] TTFT、TPOT、ITL、E2E、输入/输出吞吐、RPS、goodput、成功率和 token cache 指标。
 - [x] Session duration、turn count、首轮/后续 TTFT、Session 成功率。
 - [x] P1/P5/P10/P50/P90/P95/P99、均值、标准差、截尾均值等统计。
-- [x] steady occupancy、client health、sweep guard、goodput 和 capacity 质量判定。
+- [x] steady occupancy、client health、goodput、SLO 与 Sweep stop 质量判定。
+- [x] 可选 Observation Exposition（`quality.observation_exposition` + `observe` scrape `/metrics`）。
 - [x] console、HTML、CSV、request-level CSV、XLSX。
 - [x] 多 Run 对比与 run tag 分组。
 - [x] MySQL 结果投递和离线重试。

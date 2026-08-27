@@ -34,6 +34,7 @@ from perf_benchmark.results import (
     facts as result_facts,
     ingestion as fact_ingestion,
     models as result_models,
+    occupancy,
     reducer as metrics_reducer,
 )
 from perf_benchmark.plugins.contracts import FrozenWorkloadCompilation
@@ -96,6 +97,7 @@ class TrialPhaseExecutor:
         host_telemetry: TelemetryCollector | None = None,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
         server_diagnostics: tuple[object, ...] = (),
+        exposition=None,
     ) -> None:
         (
             self.run_id,
@@ -107,6 +109,7 @@ class TrialPhaseExecutor:
             self.host_telemetry,
             self.scheduling_resolutions,
             self.server_diagnostics,
+            self.exposition,
         ) = (
             run_id,
             config,
@@ -117,6 +120,7 @@ class TrialPhaseExecutor:
             host_telemetry,
             dict(scheduling_resolutions or {}),
             tuple(server_diagnostics),
+            exposition,
         )
 
     async def execute(
@@ -203,6 +207,7 @@ class TrialPhaseExecutor:
                 collector=self.host_telemetry,
                 ingestion=self.ingestion,
                 initial_phase="warmup" if has_warmup else "measured",
+                exposition=self.exposition,
             )
             publisher = engine_events.EventPublisher(
                 reducer.feed,
@@ -358,25 +363,11 @@ class TrialPhaseExecutor:
                 rss_bytes = process_metrics.process_rss_high_water_bytes()
                 health = client_health.evaluate(
                     self.config.quality.client_health,
-                    max_event_loop_lag_ms=engine_result.max_event_loop_lag_ns / 1e6,
-                    max_dispatch_lag_ms=engine_result.max_dispatch_lag_ns / 1e6,
                     process_cpu_utilization=process_cpu_s
                     / max(duration_ns / 1e9 * cpu_capacity, 1e-9),
                     rss_utilization=(
                         rss_bytes / memory_limit_bytes if memory_limit_bytes is not None else None
                     ),
-                    result_queue_utilization=(
-                        self.ingestion.queue_high_water / self.config.results.queue_size
-                    ),
-                    fd_utilization=process_resources["fd_peak_utilization"],
-                    unavailable_reasons={
-                        "fd_utilization": process_resources["fd_unavailable_reason"]
-                    },
-                    connector_utilization=connector_after.get("connector_utilization"),
-                    connection_acquisition_wait_ms=float(
-                        connector_after.get("connection_acquisition_wait_ms") or 0
-                    ),
-                    feed_starvation_ms=feed_diagnostics.feed_starvation_s * 1000,
                 )
                 diagnostics = {
                     "max_in_flight": engine_result.max_in_flight,
@@ -719,13 +710,15 @@ def _projection_policy(
         return result
 
     trials = workload_compilation.trials
+    steady = config.quality.steady.model_dump(mode="json")
+    if plan is not None:
+        signal, _target, _table = occupancy.resolve_binding(
+            plan.workload.kind, plan.workload.model_dump(mode="json")
+        )
+        steady = {**steady, "signal": signal}
     policy = {
         "goodput": criteria(config.quality.goodput),
-        "sweep_guard": criteria(config.quality.sweep_guard),
-        "sweep_guard_logic": config.quality.sweep_guard_logic.value,
-        "capacity": criteria(config.quality.capacity),
-        "capacity_logic": config.quality.capacity_logic.value,
-        "steady": config.quality.steady.model_dump(mode="json"),
+        "steady": steady,
         "client_health": config.quality.client_health.model_dump(mode="json"),
         "slo": (
             []

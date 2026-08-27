@@ -13,12 +13,18 @@ _Avoid_: Everything-is-a-Plugin core, default Plugin bundle, replaceable experim
 
 **Plugin**:
 An independently deployable, selectable, versioned in-process capability that owns one complete user-facing
-responsibility behind a stable Host contract. It may contain private Policies and Components, but activating
-it never requires the user or Host to select another concrete Plugin implementation. A Plugin may depend on
-stable Host Contracts, but never imports, resolves, or declares a dependency on another concrete Plugin.
-Its boundary follows one user capability, one configuration root, one lifecycle, and one failure fate; it may
-implement multiple Host Contracts only while all four remain inseparable.
-_Avoid_: Hook implementation, internal strategy, partial feature plugin, concrete plugin dependency
+responsibility behind a stable Host contract. Independence means one configuration root, no concrete
+Plugin-to-Plugin dependency, and handoff only through Chassis-owned Typed Host Contracts, artifacts, or Host
+Events—not that every executable line must live under `perf_benchmark/plugins/`. A Plugin may depend on stable
+Host Contracts, but never imports, resolves, or declares a dependency on another concrete Plugin. A Plugin's
+factory typically compiles Activation config into a Host Contract; Chassis Modules may interpret and execute that
+contract (Dataset Normalizers, Workload scheduling Policies, report renderers). Protocol Plugins are the main
+exception that also own substantial wire runtime code under the plugin package. A Plugin may contain private
+Policies and Components, but activating it never requires the user or Host to select another concrete Plugin
+implementation. Its boundary follows one user capability, one configuration root, one lifecycle, and one failure
+fate; it may implement multiple Host Contracts only while all four remain inseparable.
+_Avoid_: Hook implementation, internal strategy, partial feature plugin, concrete plugin dependency,
+requirement that runtime logic physically reside only under `plugins/`
 
 **Plugin Catalog**:
 The process-start registry of statically discoverable Plugin definitions and their minimal manifests. It is
@@ -34,16 +40,19 @@ runtime contracts and conformance rules.
 _Avoid_: Runtime Plugin bundle, implicit activation, bundle-level Plugin identity, official Plugin, third-party Plugin
 
 **Plugin Source Directory**:
-The chassis-owned `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}` directory that groups
-Plugin implementations by canonical identity. Directory grouping is a maintenance and packaging choice,
+The chassis-owned `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery,loader,observation}`
+tree that groups Plugin registration and factories. Directory grouping is a maintenance and packaging choice,
 not a runtime composition boundary; the Catalog still validates and binds each Activation independently.
-_Avoid_: Official Plugin directory, Plugin category, shared runtime component, hidden Plugin dependency
+Built-in Dataset Plugins need not use one subdirectory per Profile: `plugins/dataset/registry.py` may emit one
+descriptor per Chassis `ProfileDefinition` while Normalizer code stays in the Chassis Profile catalog.
+_Avoid_: Official Plugin directory, Plugin category, shared runtime component, hidden Plugin dependency,
+one-directory-per-Plugin as a runtime rule
 
-**Builtin Plugin Identity**:
-A canonical Plugin identity in the `builtin/` namespace, used to prevent identity collisions for Plugins shipped
-with this distribution. The namespace identifies provenance only and does not define a separate Plugin category,
-contract, discovery path, lifecycle, or conformance level.
-_Avoid_: Official Plugin, privileged Plugin, implicit Plugin, default Plugin
+**Plugin Identity**:
+The canonical string identity of one installed Plugin (for example `openai-chat` or
+`fixed-concurrency`). Identities are unique within one Catalog. A legacy `builtin/` prefix is
+accepted only as an optional resolve alias and is not part of the canonical identity.
+_Avoid_: Official Plugin, privileged Plugin, implicit Plugin, default Plugin, Plugin namespace category
 
 **Typed Host Contract**:
 A Chassis-owned Python Protocol or ABC with a canonical name, explicit contract version, and domain-owned
@@ -80,6 +89,13 @@ an immutable Host Event. Subscribers, metrics, fact ingestion, and reports consu
 Runtime state.
 _Avoid_: Event-driven state mutation, subscriber callback control, Plugin-owned scheduler state
 
+**Cross-process Runtime Protocol**:
+Transport-neutral `RuntimeCommand` / `RuntimeEvent` messages between a Coordinator and an out-of-process
+Runtime Adapter (START/HEALTH/EXECUTE/CANCEL/STOP and READY/…/EXITED). Distinct from Chassis
+Runtime Command/Event Flow and from Host Events; Adapter wire events must not replace `EventEnvelope`
+on the live load path (ADR 0086).
+_Avoid_: Host Event substitute, SchedulingCommand, in-process RuntimeAdapter wire format
+
 **Contract Slot**:
 The Host-owned binding rule for one Host Contract, including provider cardinality and invocation semantics.
 It refers to an activated Plugin only as a provider and never owns Plugin identity, configuration, version,
@@ -113,16 +129,16 @@ private Trial Components, but Trial is not a Plugin scope or composition boundar
 _Avoid_: Trial Plugin, per-Slot lifecycle, mixed-scope Plugin
 
 **Host Definition**:
-The process-level declaration of `host` scoped Plugin Activations used by a long-lived Web, TUI, or headless Host.
+The process-level declaration of `host` scoped Plugin Activations used by a long-lived Web or headless Host.
 It is loaded and frozen at process start; a Benchmark Definition never repeats or overrides Host Activations.
 _Avoid_: Benchmark Definition, Run Plugin Set, per-Run Host configuration
 
 **Run Host**:
-The common control-plane contract used by Web, TUI, and headless processes to validate definitions, resolve and freeze
+The common control-plane contract used by Web and headless processes to validate definitions, resolve and freeze
 Run dependencies, acquire resources, start or cancel Runs, and expose status. Adapters differ only in API/UI and
 process-lifecycle concerns; they use the same Run Control and benchmark execution path and never own a second Trial
 scheduler, Session state machine, or definition compiler.
-_Avoid_: Web runtime, CLI scheduler, duplicated benchmark runner, TUI-owned config compiler
+_Avoid_: Web runtime, CLI scheduler, duplicated benchmark runner
 
 **Plugin Criticality**:
 The failure contract of one Plugin Activation. A `required` activation failing terminates its owning scope;
@@ -153,10 +169,14 @@ templates. It is packaging input only; using a Bundle never implicitly activates
 _Avoid_: Runtime Plugin Set, transitive activation, Profile
 
 **Profile Package**:
-An installable or distributable package that publishes one or more Dataset Compatibility Profile Plugin
-definitions. It has no runtime identity or lifecycle; a Run freezes one explicit Profile Activation and produces
-a Prepared Dataset Artifact from it. Package presence never implicitly selects or activates a Profile.
-_Avoid_: profile runtime, Prepared Dataset, Plugin Set, automatic activation
+An optional installable or distributable package that may publish additional Dataset Compatibility Profile
+definitions for discovery. Built-in Profiles today live in the Chassis Profile catalog
+(`datasets.preparation.profiles` and related modules); matching Dataset Plugin identities are registered from
+that catalog. A Profile Package has no runtime identity or lifecycle of its own; a Run freezes one explicit
+Dataset Plugin Activation (which binds one Profile by Plugin identity) and produces a Prepared Dataset Artifact.
+Package presence never implicitly selects or activates a Profile.
+_Avoid_: profile runtime, Prepared Dataset, Plugin Set, automatic activation,
+requirement that each built-in Profile be a separate installable Plugin Package owning its Normalizer
 
 **Policy**:
 A typed decision rule used inside a Plugin or the fixed platform chassis. It may remain independently
@@ -171,11 +191,13 @@ boundary is the Typed Host Contract implemented by a Plugin; Runtime never binds
 _Avoid_: Component Plugin, public Slot implementation, installable feature
 
 **Workload Plugin**:
-A Run-scoped Plugin that owns one complete user-selectable load mode and its private arrival, admission,
-ready-selection, think-time, context, retry, error, and warmup Policies. It supplies a standard frozen workload
-plan and controlled scheduling decisions to the Benchmark Chassis rather than exposing those Policies as Plugins.
-One activation therefore represents the complete mode and its single configuration root; arrival, admission,
-think-time, context, retry, error, and warmup are not independently bindable Plugin Slots.
+A Run-scoped Plugin that owns one complete user-selectable load mode as a single configuration root and failure
+fate. Its factory compiles Activation config into a frozen `WorkloadCompilation` (or equivalent Host Contract).
+Arrival, admission, ready-selection, think-time, context, retry, error, and warmup remain private to that mode:
+they are not independently bindable Plugin Slots. Thickened modes (for example `fixed-concurrency`) own their
+controller resolution under `plugins/workload/<id>/policies.py` and register into Chassis `CONTROLLERS`;
+`LoadEngine` still interprets typed commands and runs the Trial. Remaining modes may still resolve inside
+`engine/workload_resolution.py` until migrated.
 _Avoid_: Workload Controller plus Policy Plugins, generic scheduling bundle, Trial Plugin
 
 **Protocol Plugin**:
@@ -198,15 +220,19 @@ than activated as a Runtime Plugin, so a Protocol Plugin never depends on a seco
 _Avoid_: Runtime Adapter Plugin, scheduler Plugin, protocol companion Plugin
 
 **Analyzer Plugin**:
-An execution-scoped optional Plugin that derives findings, baselines, or bottleneck explanations from
-read-only Persisted Run Facts and Result Projections. It cannot alter authoritative facts, metric definitions,
-or the projection it analyzes. Baseline analysis ships as a Chassis Module today; the Plugin Catalog does not
-bind an `analyzer` contract until a typed provider is published.
+An execution-scoped optional Catalog Plugin (`analyzer` → `AnalyzerDefinition`) that derives findings,
+baselines, or bottleneck explanations from read-only Persisted Run Facts and Result Projections. It cannot
+alter authoritative facts, metric definitions, or the projection it analyzes. Chassis `BaselineAnalyzer`
+remains the baseline analysis Module; Catalog analyzers compose it. Thickened analyzers (for example
+`bottleneck-analyzer`) own finding rules under `plugins/observation/<id>/` and emit typed `BottleneckAnalysis`
+using Chassis finding types.
 _Avoid_: Result Projection Plugin, report mutator, online metric authority, unbound analyzer object contract
 
 **Exporter Plugin**:
 An execution-scoped Plugin that converts a read-only Result Projection into one external artifact format.
 It owns artifact layout and delivery-local diagnostics but never recomputes or rewrites benchmark facts.
+Chassis `ReportQueryService` supplies typed projection queries; thickened exporters (for example
+`csv-exporter`) keep render implementations under `plugins/delivery/<id>/` rather than in `results.reports`.
 _Avoid_: Report Analyzer, Result Sink, mutable report model
 
 **Result Sink Plugin**:
@@ -233,38 +259,54 @@ cannot create an implicit concrete Plugin dependency.
 _Avoid_: Plugin dependency reference, activation injection, config pointer
 
 **Dataset Plugin**:
-A Run-scoped Plugin Activation that compiles one strict configuration root into the Chassis `DatasetConfig`
-Host Contract before any source I/O. It does not own physical Dataset Loading, Record Normalization, Route
-orchestration, or Prepared Dataset publication—those remain Chassis Modules and Dataset Compatibility Profile
-Normalizers. Format identity in the Activation (for example jsonl vs sharegpt) selects Chassis path defaults only.
-_Avoid_: Loader Plugin, Normalizer Plugin, Route Plugin, acquisition-inside-Plugin, Canonical-Artifact-from-factory
+A Run-scoped Plugin Activation that binds one Dataset Compatibility Profile by Plugin identity and compiles
+`path`, optional Hub `split`, and Profile-owned settings into the Chassis `DatasetConfig` Host Contract before
+any source I/O. Each source-backed Dataset Plugin identity adapts one dataset shape. The factory does not read
+source bytes; Chassis Dataset Loading still orchestrates I/O and Prepared Dataset publication. Record Normalizer
+ownership is migrating into per-shape plugin packages: thickened Profiles (for example `field-map` via
+`plugins/dataset/field_map/`) export `ProfileDefinition` + Normalizer and self-register their Activation
+descriptor; remaining built-ins may still be auto-registered from the Chassis Profile catalog via
+`plugins/dataset/registry.py` until migrated. Physical Dataset Loading uses host-discovered Loader Plugins
+auto-dispatched by locator (ADR-0087). Source-free generation uses a dedicated generated Dataset Plugin without
+a Profile. IO format names are Loader Plugin identities, not Dataset Activation identities.
+_Avoid_: user-selected `dataset.loader`, `jsonl-dataset` plus free `profile` string, Route Plugin,
+acquisition-inside-Dataset-Plugin, Canonical-Artifact-from-factory
 
-**Dataset Preset**:
-A named Chassis default binding of an optional Dataset Source locator and one Dataset Compatibility Profile
-identity, compiled into Dataset Plugin Configuration before source I/O. Catalog presence never activates a Run.
-_Avoid_: Dataset Plugin, Dataset Compatibility Profile, Corpus, Dataset identity alias on a Profile, automatic Profile detection
+**Loader Plugin**:
+A host-discovered physical-format or Hub-provider adapter (not a Benchmark Definition Activation). It claims
+suffixes and/or URI schemes, decodes source bytes into raw row batches, and never selects or implements a
+Dataset Compatibility Profile. Thickened loaders (for example `jsonl`) own format-specific decode under
+`plugins/loader/<id>/`; Chassis `DatasetLoader` / `LoaderCatalog` retain discovery, fail-closed dispatch, and
+shared loading infrastructure. The host freezes the catalog at startup and fails closed on zero or ambiguous
+matches (ADR-0087).
+_Avoid_: Activation-selected Loader, semantic Normalizer, Profile auto-detection
 
 **Selection Plugin**:
 A Run-scoped Plugin that applies one complete eligibility, ordering, quota, and randomness strategy to canonical
-candidates under a Chassis-supplied Selection Demand and returns an ordered, provenanced Selection. The Benchmark
-Chassis validates demand, complete-sequence atomicity, and Allocation and never exposes internal Orderer or
-Selector Plugins.
+candidates under a Chassis-supplied Selection Demand and returns an ordered, provenanced Selection. The default
+plugin owns deterministic policy application under `plugins/selection/default/strategy.py`; Chassis
+`SelectionAssemblyService` validates demand, complete-sequence atomicity, Allocation, and artifact materialization
+and never exposes internal Orderer or Selector Plugins as Slots.
 _Avoid_: Orderer Plugin, Selector Plugin, quota Plugin, Trial allocator
 
 **Telemetry Plugin**:
-A future optional Run-scoped Plugin that may supply one complete target or host telemetry integration behind a
-typed Host Contract. It is not currently published in the Plugin Catalog; Client Health and Host Telemetry are
-Chassis-injected today, and Target Diagnostics may be Chassis-configured without a Catalog Activation. When
-introduced, a Telemetry Plugin must not redefine authoritative benchmark facts or replace Client Health rules.
-_Avoid_: unbound telemetry catalog contract, Protocol diagnostics component, Trial Plugin, performance fact provider
+An optional Catalog Plugin (`telemetry` → `TelemetryDefinition`) that contributes extra sinks into the Chassis
+`TelemetryCollector`. Client Health and Host Telemetry remain required Chassis-injected contracts; Target
+Diagnostics may still be Chassis-configured without a Catalog Activation. A Telemetry Plugin must not redefine
+authoritative benchmark facts, replace Client Health / Host Telemetry Chassis injects, or own the Observation
+Exposition scrape surface.
+_Avoid_: unbound telemetry catalog contract, Protocol diagnostics component, Trial Plugin, performance fact provider,
+plugin-owned /metrics authority
 
 **Client Health Contract**:
-The Chassis-owned contract for benchmark-tool observations such as event-loop lag, process resource use,
-connection-pool pressure, queue pressure, and feed starvation. The execution PluginGraph injects a required
-Chassis provider; it is not selected through Benchmark Definition Activations. Its typed result may participate
-in Trial quality and qualification decisions, but it does not become a performance metric source or mutate
-Runtime state.
-_Avoid_: Host Telemetry Plugin, target counter, online metric authority, Catalog-selected Client Health Plugin
+The Chassis-owned contract for optional process CPU and RSS ceilings that may participate in Trial
+qualification. Tool self-bottleneck observations (event-loop lag, dispatch lag, result-queue pressure,
+FD pressure, connector pressure, feed starvation) are Chassis Online Observation and Trial diagnostics,
+not user-configured quality gates: saturation there means the benchmark tool itself is limiting the run.
+The execution PluginGraph injects a required Chassis provider; it is not selected through Benchmark
+Definition Activations. It does not become a performance metric source or mutate Runtime state.
+_Avoid_: Host Telemetry Plugin, target counter, online metric authority, Catalog-selected Client Health Plugin,
+configurable lag/queue/FD/connector/feed thresholds
 
 **Target Diagnostics Contract**:
 The contract for optional observations obtained from the measured inference service, such as bounded Prometheus
@@ -274,9 +316,10 @@ _Avoid_: Protocol response event, client health, server metric authority
 
 **Host Telemetry Contract**:
 The contract for host and accelerator resource samples, including CPU, memory, network, and GPU observations.
-The execution PluginGraph injects a required Chassis provider today. It shares the typed sampling-window envelope
-with other observations but owns separate provenance, availability, and failure semantics and cannot redefine
-benchmark metrics or Trial lifecycle state.
+The execution PluginGraph injects a required Chassis provider today. Catalog `telemetry` activations may extend
+collector sinks but do not Catalog-select or replace this required Host Telemetry provider. It shares the typed
+sampling-window envelope with other observations but owns separate provenance, availability, and failure
+semantics and cannot redefine benchmark metrics or Trial lifecycle state.
 _Avoid_: Target diagnostics, client quality gate, GPU scheduler, Catalog-selected Host Telemetry as default
 
 **Global Seed**:
@@ -349,8 +392,16 @@ _Avoid_: Result Projection, Post-process Execution, mutable projection
 **Online Observation**:
 A transient, non-authoritative view of in-progress Load Execution used for progress display, health alerts,
 and diagnostics. It cannot determine adaptive planning, formal quality, or report values, which require a
-Result Projection over complete persisted facts.
-_Avoid_: Result Projection, capacity evidence, final metric
+Result Projection over complete persisted facts. External live readers consume it through Observation
+Exposition rather than inventing a second formal metric authority.
+_Avoid_: Result Projection, capacity evidence, final metric, live authoritative percentile
+
+**Observation Exposition**:
+The Chassis-owned, opt-in Prometheus/OpenMetrics scrape surface that publishes Load Engine process Online
+Observation and related self-diagnostics for external readers such as a TUI or Grafana. It uses Gauge and
+Counter series with low-cardinality labels, keeps run/trial identity on info-style metrics, and never becomes
+Result Projection authority or a substitute for Target Diagnostics.
+_Avoid_: plugin-owned /metrics, TUI-private live protocol, high-cardinality attempt labels, live formal TTFT/E2E
 
 **Result Read Model**:
 The read-side separation in which Online Observation serves transient progress and diagnostics, while the
@@ -482,7 +533,8 @@ candidates grouped by explicit Session Membership and Turn order. For a multi-tu
 request projection uses the final user Turn's complete context prefix and does not emit intermediate Turns as
 additional independent Requests. These two views are stable Engine input kinds rather than a general Plugin
 Slot; source-specific variation belongs to Dataset Compatibility Profiles, and runtime variation belongs to the
-Workload Plugin's private Policies under Chassis LoadEngine scheduling.
+Workload mode's private Policies as compiled by the Workload Plugin and interpreted under Chassis LoadEngine
+scheduling.
 _Avoid_: Dataset format, Trial kind, Conversation Partition heuristic, Scheduling Plugin, View Plugin
 
 **Conversation Request Projection**:
@@ -647,7 +699,9 @@ _Avoid_: Warmup Unit, successful request
 
 **Resource Locator**:
 A dataset or tokenizer reference interpreted as an explicit local path, an existing relative path, or
-an otherwise unresolved `namespace/name` Hub identity, in that order.
+an otherwise unresolved `namespace/name` Hub identity, in that order. A Hub locator may use an optional
+provider prefix (`hf://`, `huggingface://`, `modelscope://`) and an optional `@revision` pin; omitting
+the pin uses the provider default.
 _Avoid_: File path, Hub ID, source kind
 
 **Bundled Resource**:
@@ -674,8 +728,9 @@ resource or a matched resource with failed integrity is terminal.
 _Avoid_: Provider slot list, Hub plugin sequence
 
 **Resolved Resource Revision**:
-The immutable provider commit that identifies one acquired dataset or tokenizer snapshot. A locator
-using the provider default may resolve to a newer revision on a later preparation.
+The immutable provider commit that identifies one acquired dataset or tokenizer snapshot when such
+evidence is available. A locator that omits `@revision` uses the provider default and may resolve to a
+newer revision on a later preparation; provenance then may omit `resolved_revision`.
 _Avoid_: Requested revision, cached latest version
 
 **Dataset Artifact**:
@@ -695,11 +750,11 @@ representation terminates preparation rather than stringifying values or trustin
 _Avoid_: Canonical workload schema, first-file schema, best-effort coercion
 
 **Dataset Loading**:
-The fixed Module that accepts a Resource Locator, resolves an existing local resource or downloads through
-its supported Provider when needed, and physically reads the result into bounded or memory-mapped Arrow
-batches with resolved provenance. It is not a Plugin Slot or public implementation choice; a recognized
-resource that fails acquisition, integrity, or loading is terminal.
-_Avoid_: Loader Plugin, Loader catalog, Dataset semantics, Profile-owned reader, Provider-specific row model, Load Execution, 买菜-as-run_trial
+The Chassis Module that accepts a Resource Locator, discovers installed Loader Plugins, auto-dispatches
+exactly one Plugin from local suffix or Hub scheme evidence, and returns bounded Arrow `ProfileInputBatch`
+rows plus provenance. Users never configure a Loader Activation. A recognized resource that fails
+acquisition, integrity, or loading is terminal (ADR-0087).
+_Avoid_: user-selected `dataset.loader`, Loader-as-Profile, Dataset semantics inside a Loader, Load Execution
 
 **Dataset Loading Concurrency**:
 The bounded internal parallelism used when a Dataset Selection Scope contains multiple independently
@@ -852,11 +907,14 @@ than a Plugin Slot.
 _Avoid_: Global tokenizer requirement, always-on token counting, Tokenizer Plugin, Provider Slot
 
 **Dataset Compatibility Profile**:
-The explicitly selected reusable compatibility definition for any source schema satisfying its contract.
-It declares the Record Normalizer mapping, semantic expansion, intentional filters, and whether the resulting
-workload is independent or conversational; it may accept Profile-owned typed schema mappings that preserve
-those semantics and identifies an interpretation rather than a particular dataset.
-_Avoid_: Automatic Profile detection, Dataset identity, Dataset name alias, raw dataset, Dataset Preset
+The reusable compatibility definition for any source schema satisfying its contract, selected by activating the
+matching Dataset Plugin. A Profile declares settings, Normalizer factory, and conversational vs independent
+semantics. Thickened Profiles live in their Dataset Plugin package and are included in the Chassis Profile
+catalog; remaining built-ins may still be Chassis-owned `ProfileDefinition` entries until migrated. Activating
+the matching Dataset Plugin binds that Profile by identity; Chassis runs normalization during Dataset
+Load/Normalization using the Profile's factory.
+_Avoid_: Automatic Profile detection, user-configured `profile` string beside a format Plugin, Dataset Preset,
+Loader-as-Profile
 
 **Historical Token Usage**:
 The source-observed prompt and completion token counts from an earlier execution, retained as immutable
@@ -1005,7 +1063,14 @@ _Avoid_: Scheduler cancellation, quality qualification, arbitrary early exit
 An optional metric threshold that ends adaptive seed expansion before a pass/fail bracket exists, or ends a
 fixed Sweep at the first triggering Point. It is a termination control rather than a replacement for SLO
 capacity qualification; once adaptive search has a bracket, the search completes before this criterion is used.
-_Avoid_: Capacity Criterion, Sweep Guard, client-health hard failure
+Omitted or empty stop criteria mean the stop rule is inactive.
+_Avoid_: Goodput Criterion, client-health hard failure, adaptive SLO
+
+**Goodput Criterion**:
+A per-request sample comparison that decides whether a succeeded request counts toward goodput metrics.
+It uses Metric Catalog latency/throughput sample names without a distribution statistic
+(`ttft`, `e2e`, `tpot`, `decode_throughput`). It does not fail the Run by itself.
+_Avoid_: Trial aggregate SLO, Sweep Stop Criterion
 
 **Metric Catalog**:
 The authoritative registry of reportable metric names, allowed statistics, units, workload applicability, and
@@ -1015,15 +1080,18 @@ canonical distribution metrics include `ttft`, `tpot`, `itl`, `e2e`, input/outpu
 throughput, and Session distributions. Their common statistics are `n`, `eligible_n`, `am`, `std`, `tm`,
 `p1`, `p5`, `p10`, `p50`, `p90`, `p95`, `p99`, `min`, and `max`; Prefill/Decode throughput add `hm` and
 `twm`, while TPOT adds `twm` only. Load, lifecycle, cache, goodput, and concurrency metrics use `value`.
-These formula-v6 names are the only Trial statistic contract; `e2el`, `mean`, `median`, and
-`trimmed_mean_10pct` are not aliases.
+These formula-v6 names are the only Trial statistic contract. Configuration may write the composite form
+`{metric}_{statistic}` (for example `ttft_p90`) and may spell arithmetic mean as `mean`/`avg`, which
+normalize to catalog `am`; `e2el`, `median`, and `trimmed_mean_10pct` remain invalid.
 _Avoid_: Metric string table, report-only enum, ad hoc criterion parser
 
 **Metric Criterion**:
-A typed comparison of one Metric Catalog name and one allowed statistic against a normalized threshold. A
-criterion set is an implicit AND and may reference each canonical metric at most once; SLO and stop sets are
-independent. Enum-like names are case-insensitive after whitespace trimming, while payload-like strings retain
-their declared case.
+A typed comparison of one Metric Catalog name and one allowed statistic against a normalized threshold.
+Configuration accepts either separate `metric` + `statistic` fields or one composite `metric` token such as
+`ttft_p90` / `ttft_mean` / `workload_rps`. Time thresholds use duration strings (`us`/`ms`/`s`/`m`/`h`);
+other units stay numeric. A criterion set is an implicit AND and may reference each canonical metric at most
+once; SLO and stop sets are independent. Enum-like names are case-insensitive after whitespace trimming, while
+payload-like strings retain their declared case.
 _Avoid_: Metric expression string, duplicate-statistic condition, free-form formula
 
 **Trial Candidate Demand**:
@@ -1254,5 +1322,5 @@ _Avoid_: Selection, runtime request encoding, source dataset copy
 - Fixed workloads validate initial dataset/session cardinality before network I/O.
 - Runtime tail underfill remains in overall facts and is excluded from occupancy steady windows.
 - Capacity and sweep points require both an available steady window and healthy client diagnostics.
-- Remote tokenizer/dataset resources are prepare-time, revision-pinned runtime-cache entries, never release assets.
+- Remote tokenizer/dataset resources are prepare-time Runtime Artifact Cache or Dataset Loading Hub acquisitions, never release assets; Hub dataset locators may omit `@revision` (ADR-0084).
 - LongAlpaca, legacy/swift ShareGPT and OpenAI Responses are canonical plugins; SWE-Smith is excluded.

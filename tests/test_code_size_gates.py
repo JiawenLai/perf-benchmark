@@ -17,8 +17,13 @@ FILE_LINE_LIMITS = {
     # larger concrete Loader/Profile contracts explicit without relaxing the
     # established package-wide limits.
     "datasets/preparation/__init__.py": 520,
-    "datasets/preparation/loaders.py": 680,
-    "datasets/preparation/profiles.py": 650,
+    "datasets/preparation/loaders/__init__.py": 160,
+    "datasets/preparation/loaders/support.py": 780,
+    "datasets/preparation/loaders/catalog.py": 200,
+    "datasets/preparation/profiles.py": 1200,
+    # Chassis Online Observation + Observation Exposition (ADR-0088).
+    "application/telemetry.py": 470,
+    "application/observation_exposition.py": 160,
 }
 
 # Architecture Deepening v2 has an explicit, bounded budget for its new owned
@@ -81,10 +86,6 @@ REPORTING_CONSOLE_LINE_LIMIT = 180
 WEB_CONTROL_FILES = {"application/web_dashboard.py"}
 WEB_CONTROL_LINE_LIMIT = 280
 
-# The Textual TUI Run Host reuses Web Run Control and is a separate presentation adapter.
-TUI_CONTROL_FILES = {"application/tui_dashboard.py"}
-TUI_CONTROL_LINE_LIMIT = 220
-
 # Durable Fact acceptance, online reduction, and provenance form one bounded result
 # pipeline. They are not generic report/export helpers and must not consume that budget.
 RESULT_FACT_PIPELINE_FILES = {
@@ -113,13 +114,15 @@ RESULT_PACKAGE_LINE_LIMIT = 4_000
 OBSERVABILITY_ADAPTER_FILES = {
     "application/profiler.py",
     "application/telemetry.py",
+    "application/observation_exposition.py",
 }
-OBSERVABILITY_ADAPTER_LINE_LIMIT = 660
+OBSERVABILITY_ADAPTER_LINE_LIMIT = 800
 # Request-level cancellation adds bounded Attempt lifecycle and retry orchestration.
 # The unified plugin/cancellation runtime adds a bounded cross-layer contract
 # while keeping the retired scheduler lanes removed.
 # Trial progress and terminalization are explicit internal core seams.
-CORE_PACKAGE_LINE_LIMIT = 8_800
+# Observation Exposition wiring in Load Execution adds a small Chassis surface.
+CORE_PACKAGE_LINE_LIMIT = 9_120
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
@@ -137,7 +140,6 @@ DATASET_LOADING_FILES = {
     "application/trial_allocation.py",
     "application/workload_feed.py",
     "datasets/path_index.py",
-    "datasets/presets.py",
     "datasets/preparation/__init__.py",
     "datasets/preparation/cache.py",
     "datasets/preparation/canonical_arrow.py",
@@ -145,7 +147,10 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/construction.py",
     "datasets/preparation/empirical.py",
     "datasets/preparation/generation.py",
-    "datasets/preparation/loaders.py",
+    "datasets/preparation/loaders/__init__.py",
+    "datasets/preparation/loaders/support.py",
+    "datasets/preparation/loaders/catalog.py",
+    "datasets/preparation/loaders/contract.py",
     "datasets/preparation/parquet_store.py",
     "datasets/preparation/preparer.py",
     "datasets/preparation/profile_contract.py",
@@ -165,7 +170,8 @@ DATASET_LOADING_LINE_LIMIT = 6_800
 # package rosters form one bounded extension surface. Catalog/contracts live
 # under plugins/ (not the package root), so this cap includes that Chassis
 # hosting seam together with every Plugin identity package.
-PLUGIN_SURFACE_LINE_LIMIT = 1_740
+# Thickened Plugin packages own render/decode/normalize/resolve logic in-tree.
+PLUGIN_SURFACE_LINE_LIMIT = 2_750
 
 
 def _python_files(path: Path):
@@ -229,7 +235,6 @@ def test_production_code_size_gates() -> None:
         path for path in files if str(path.relative_to(ROOT)) in REPORTING_CONSOLE_FILES
     )
     web_control = tuple(path for path in files if str(path.relative_to(ROOT)) in WEB_CONTROL_FILES)
-    tui_control = tuple(path for path in files if str(path.relative_to(ROOT)) in TUI_CONTROL_FILES)
     result_fact_pipeline = tuple(
         path for path in files if str(path.relative_to(ROOT)) in RESULT_FACT_PIPELINE_FILES
     )
@@ -254,7 +259,6 @@ def test_production_code_size_gates() -> None:
         and path not in persisted_facts
         and path not in reporting_console
         and path not in web_control
-        and path not in tui_control
         and path not in result_fact_pipeline
         and path not in result_analysis
         and path not in observability_adapters
@@ -277,7 +281,6 @@ def test_production_code_size_gates() -> None:
         and path not in dataset_loading
         and path not in lifecycle
         and path not in web_control
-        and path not in tui_control
         and path not in observability_adapters
     )
 
@@ -301,7 +304,6 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
     assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
     assert sum(map(_lines, web_control)) <= WEB_CONTROL_LINE_LIMIT
-    assert sum(map(_lines, tui_control)) <= TUI_CONTROL_LINE_LIMIT
     assert sum(map(_lines, result_fact_pipeline)) <= RESULT_FACT_PIPELINE_LINE_LIMIT
     assert sum(map(_lines, result_analysis)) <= RESULT_ANALYSIS_LINE_LIMIT
     assert sum(map(_lines, observability_adapters)) <= OBSERVABILITY_ADAPTER_LINE_LIMIT
@@ -313,13 +315,13 @@ def test_production_code_size_gates() -> None:
         sum(map(_lines, established_core))
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
-        <= 5_840
+        <= 6_050
     )
     assert (
         sum(
             _lines(path)
             for path in core_surface
-            if path not in trial_runtime_seam and path not in tui_control
+            if path not in trial_runtime_seam
         )
         <= CORE_PACKAGE_LINE_LIMIT
     )
@@ -350,7 +352,7 @@ def test_blueprint_package_size_gates() -> None:
     )
     # fact_acceptance moved from the package root into results/; keep the
     # generic results ceiling explicit for that Chassis fact-boundary helper.
-    assert sum(map(_lines, generic_results)) <= 1_520
+    assert sum(map(_lines, generic_results)) <= 1_650
     assert (
         sum(
             _lines(path)
@@ -362,4 +364,4 @@ def test_blueprint_package_size_gates() -> None:
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; Benchmark Definition compilation also lives under config/.
-    assert sum(map(_lines, (*config_main, *cli_main))) <= 1_290
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 1_310

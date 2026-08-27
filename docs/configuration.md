@@ -1,7 +1,8 @@
 # 配置
 
 每个 YAML 文件是一份 **Benchmark Definition**。它只包含底盘拥有的
-`benchmark` 与显式插件实例 `activations`：
+`benchmark` 与显式插件实例 `activations`。按 workload / protocol / 数据源互斥组合拆分的
+全量示例见 [examples/](examples/README.md)。
 
 ```yaml
 benchmark:
@@ -30,24 +31,23 @@ benchmark:
 
 activations:
   - name: production-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: requests.jsonl
-      profile: openai-messages
       work_dir: work/case
 
   - name: deterministic-selection
-    plugin: builtin/selection
+    plugin: selection
 
   - name: steady-load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 16
       measured_candidates_count: 1000
       max_duration: 5m
 
   - name: primary-api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://127.0.0.1:8000
       model: model-name
@@ -69,18 +69,88 @@ Exporter、Reporter 和 Result Sink 是独立的 execution 插件，可按声明
 
 ```yaml
   - name: html-report
-    plugin: builtin/html-exporter
+    plugin: html-exporter
     config:
       output: results/report.html
 
   - name: terminal-report
-    plugin: builtin/console-reporter
+    plugin: console-reporter
     config: {}
 ```
 
 同一个已安装插件可以有多个 Activation，但每个 `name` 必须唯一。exclusive Contract
 要求一个 provider；multi-provider Contract 使用 YAML 中的 Activation 顺序。插件之间
 不能相互导入或声明依赖，只有 Chassis 定义并版本化的 Host Contract 可以跨边界通信。
+
+## 质量判据（quality）
+
+质量门槛只保留三件套：
+
+| 字段 | 作用 |
+|---|---|
+| `benchmark.quality.goodput` | **单请求**样本门槛，只影响 goodput 计数 |
+| workload `slo` | 自适应并发搜索的通过/失败条件 |
+| workload `stop` | 可选提前结束 Sweep；**省略 / 为空 = 不生效** |
+
+`steady` / `client_health` 仍是可观测性与资格事实（例如 CLI exit 3 的 `sweep_qualified`），不是额外的指标门槛。
+`steady.name: fixed_target_occupancy` 表示：按固定目标占用率切稳态窗口；占用至少达到目标的 `min_ratio`，并持续 `min_duration_s`。
+占用信号仅由**闭环** load 自动决定：
+- `fixed-concurrency` → 在飞请求 vs `concurrency`
+- `fixed-active-sessions` → 活跃 Session vs `active_sessions`
+开环（`request-rate` / `historical-replay` / `session-request-rate` 等）**不切稳态窗**，投影为 `signal_not_applicable`。
+`client_health.name: resource_ceilings` **只**接受可选的 `max_cpu_utilization` / `max_rss_utilization`（省略 = 不检查）。
+event-loop / dispatch lag、结果队列、FD、连接池、feed starvation 是 Chassis Online Observation / Trial diagnostics，
+用来感知「是不是压测工具自己成为瓶颈」，**不是**用户可配的质量门槛。
+
+### Observation Exposition（可选）
+
+`quality.observation_exposition` **省略 = 关闭**（默认）。配置后 Chassis 在 Load Engine 进程内暴露 Prometheus/OpenMetrics `GET /metrics`，供本机 `observe` / Prometheus / Grafana scrape。这是诊断平面，**不是**正式结果投影权威。
+
+```yaml
+benchmark:
+  quality:
+    observation_exposition:
+      host: 127.0.0.1   # 默认；改 0.0.0.0 前请明确接受局域网暴露
+      port: 9108        # 默认；0 = 系统分配临时端口（仅测试）
+```
+
+启用后另开终端：
+
+```bash
+perf-benchmark observe --url http://127.0.0.1:9108/metrics
+```
+
+`observe` 只 scrape `/metrics`；exposition 未开或不可达会明确失败。Catalog `prometheus-telemetry` 仍是可选额外 sink，不拥有该 scrape 面。
+
+统一写法：SLO / stop 用 `指标_统计`（如 `ttft_p90`、`ttft_mean`、`workload_rps`），
+时间阈值用 duration 字符串（`1ms` / `1s` / `1m` / `1h`）。`mean`/`avg` 归一成目录里的 `am`。
+goodput 是单请求样本，**不要**写统计后缀：
+
+```yaml
+benchmark:
+  quality:
+    goodput:
+      - metric: ttft
+        operator: "<="
+        threshold: 2s
+```
+
+workload 侧：
+
+```yaml
+  - name: load
+    plugin: fixed-concurrency
+    config:
+      concurrency: [1, 2, 4, 8]
+      slo:
+        criteria:
+          - metric: ttft_p95
+            operator: "<="
+            threshold: 2s
+      # stop 省略 = 不提前停 Sweep
+```
+
+仍支持拆开的 `metric` + `statistic` 旧写法。
 
 ## 覆盖、路径和秘密
 
@@ -109,7 +179,7 @@ uv run perf-benchmark run --config case.yaml \
 
 ```yaml
   - name: cancellable-load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 16
       measured_candidates_count: 1000

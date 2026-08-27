@@ -16,7 +16,6 @@ def _successful_result():
     summary = SimpleNamespace(
         succeeded=1,
         failed=0,
-        sweep_guard=SimpleNamespace(passed=True),
         sweep_qualified=True,
     )
     return SimpleNamespace(
@@ -74,6 +73,7 @@ def test_cli_exposes_supported_commands() -> None:
         "export",
         "sync",
         "web",
+        "observe",
     }
 
 
@@ -194,20 +194,18 @@ def test_console_entrypoint_uses_perf_log_dir_by_default(
 
 
 @pytest.mark.parametrize(
-    ("succeeded", "failed", "guard_passed", "sweep_qualified", "expected"),
+    ("succeeded", "failed", "sweep_qualified", "expected"),
     (
-        (1, 0, True, True, 0),
-        (1, 0, False, True, 3),
-        (1, 0, True, False, 3),
-        (0, 1, True, True, 4),
-        (0, 0, True, True, 4),
+        (1, 0, True, 0),
+        (1, 0, False, 3),
+        (0, 1, True, 4),
+        (0, 0, True, 4),
     ),
 )
 def test_run_exit_code_reflects_trial_outcome(
     monkeypatch: pytest.MonkeyPatch,
     succeeded: int,
     failed: int,
-    guard_passed: bool,
     sweep_qualified: bool,
     expected: int,
 ) -> None:
@@ -215,7 +213,6 @@ def test_run_exit_code_reflects_trial_outcome(
         summary = SimpleNamespace(
             succeeded=succeeded,
             failed=failed,
-            sweep_guard=SimpleNamespace(passed=guard_passed),
             sweep_qualified=sweep_qualified,
         )
         return SimpleNamespace(trials=(SimpleNamespace(summary=summary),))
@@ -233,7 +230,6 @@ def test_persisted_sweep_point_qualification_is_authoritative_for_exit_code(
     summary = SimpleNamespace(
         succeeded=1,
         failed=0,
-        sweep_guard=SimpleNamespace(passed=False),
         sweep_qualified=False,
     )
     result = SimpleNamespace(
@@ -343,12 +339,10 @@ def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> Non
 def test_help_config_lists_installed_plugins(capsys) -> None:
     assert cli.main(["run", "--help-config", "activations"]) == 0
     output = capsys.readouterr().out
-    assert "builtin/jsonl-dataset" in output
-    assert "builtin/fixed-concurrency" in output
-    assert "builtin/openai-chat" in output
+    assert "openai-messages-dataset" in output
+    assert "fixed-concurrency" in output
+    assert "openai-chat" in output
     assert "no probability field" in output
-    assert "Dataset Presets" in output
-    assert "gsm8k" in output
 
 
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
@@ -362,18 +356,17 @@ benchmark:
     database: result.db
 activations:
   - name: corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: data.jsonl
-      profile: openai-messages
       work_dir: work
   - name: load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 1
       measured_candidates_count: 1
   - name: api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://localhost
 """,

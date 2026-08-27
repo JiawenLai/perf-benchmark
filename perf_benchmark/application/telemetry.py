@@ -17,6 +17,9 @@ from perf_benchmark.core.events import (
     ClientLagSampled,
     EventEnvelope,
     QueueSampled,
+    RequestCancelled,
+    RequestCompleted,
+    RequestFailed,
     RunPhase,
 )
 from perf_benchmark.engine.events import BestEffortSubscriber
@@ -351,17 +354,20 @@ class OnlineObservationTracker:
         ingestion,
         interval_s: float = 0.2,
         initial_phase: str = "measured",
+        exposition=None,
     ) -> None:
         self.run_id, self.trial_id = run_id, trial_id
         self.health_config, self.max_in_flight = health_config, max_in_flight
         self.collector, self.ingestion = collector, ingestion
         self.interval_s = interval_s
+        self._exposition = exposition
         self._phase = initial_phase
         self._in_flight: int | None = None
         self._dispatch_lag_ms: float | None = None
         self._feed = self._resources = self._client = None
         self._task: asyncio.Task[None] | None = None
         self._cpu_capacity: float | None = None
+        self._memory_limit_bytes: int | None = None
 
     def subscriber(self) -> BestEffortSubscriber:
         return BestEffortSubscriber("online-observation", "1", self.offer)
@@ -376,6 +382,9 @@ class OnlineObservationTracker:
             self._in_flight = payload.in_flight_count
         elif isinstance(payload, ClientLagSampled):
             self._dispatch_lag_ms = payload.dispatch_lag_ns / 1e6
+        elif isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
+            if self._exposition is not None and payload.logical_terminal:
+                self._exposition.note_finished(outcome=payload.result.outcome.value)
 
     def bind(
         self,
@@ -394,7 +403,9 @@ class OnlineObservationTracker:
     async def start(self) -> None:
         if self._task is not None:
             return
-        self._cpu_capacity = (await asyncio.to_thread(client_health.cgroup_resource_limits))[0]
+        self._cpu_capacity, self._memory_limit_bytes = await asyncio.to_thread(
+            client_health.cgroup_resource_limits
+        )
         self._task = asyncio.create_task(
             self._publish_loop(), name=f"online-observation:{self.run_id}:{self.trial_id}"
         )
@@ -411,11 +422,16 @@ class OnlineObservationTracker:
     async def _publish_loop(self) -> None:
         while True:
             try:
+                observation = await self.snapshot()
                 await asyncio.to_thread(
                     self.ingestion.patch_running_trial_diagnostics,
                     self.trial_id,
-                    {"online_observation": (await self.snapshot()).as_dict()},
+                    {"online_observation": observation.as_dict()},
                 )
+                if self._exposition is not None:
+                    self._exposition.update(observation)
+                    if self.collector is not None:
+                        self._exposition.note_telemetry_dropped(self.collector.stats.dropped)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -489,39 +505,24 @@ class OnlineObservationTracker:
             )
         health = client_health.evaluate(
             self.health_config,
-            unavailable_reasons={
-                key: unavailable[key]
-                for key in (
-                    "fd_utilization",
-                    "connector_utilization",
-                    "connection_acquisition_wait_ms",
-                    "feed_starvation_ms",
-                    "process_cpu_percent",
-                    "dispatch_lag_ms",
-                )
-                if key in unavailable
-            }
-            | (
+            unavailable_reasons=(
                 {"process_cpu_utilization": unavailable["process_cpu_percent"]}
                 if "process_cpu_percent" in unavailable
                 else {}
             )
             | (
-                {"max_dispatch_lag_ms": unavailable["dispatch_lag_ms"]}
-                if "dispatch_lag_ms" in unavailable
+                {"rss_utilization": "memory_limit_unavailable"}
+                if rss is not None and self._memory_limit_bytes in {None, 0}
                 else {}
             ),
-            max_event_loop_lag_ms=event_loop_lag_ms,
-            max_dispatch_lag_ms=dispatch,
             process_cpu_utilization=(
                 None if cpu is None else float(cpu) / 100.0 / max(self._cpu_capacity or 1.0, 1e-9)
             ),
-            rss_utilization=None,
-            result_queue_utilization=None,
-            fd_utilization=fd_util,
-            connector_utilization=connector_util,
-            connection_acquisition_wait_ms=None if wait_ms is None else float(wait_ms),
-            feed_starvation_ms=feed_ms,
+            rss_utilization=(
+                None
+                if rss is None or self._memory_limit_bytes in {None, 0}
+                else float(rss) / self._memory_limit_bytes
+            ),
         )
         return OnlineObservation(
             self.run_id,

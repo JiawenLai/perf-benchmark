@@ -24,6 +24,8 @@ from perf_benchmark.application.telemetry import (
     SystemTelemetrySampler,
     TelemetryCollector,
 )
+from perf_benchmark.application.observation_bindings import telemetry_sinks_from_bindings
+from perf_benchmark.application.observation_exposition import ObservationExposition
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -167,33 +169,41 @@ class LoadExecutor:
                 api_key=intent.target_api_key,
                 api_key_selector=intent.api_key_selector,
             )
-            phase_executor = TrialPhaseExecutor(
-                run_id=plan.run_id,
-                config=config,
-                ingestion=ingestion,
-                client=client,
-                plugin_graph=plugin_graph,
-                workload_compilation=plan.workload_compilation,
-                host_telemetry=TelemetryCollector(
-                    SystemTelemetrySampler(), (PrometheusTelemetrySink(),)
-                ),
-                scheduling_resolutions=scheduling_resolutions,
-                server_diagnostics=runtime_diagnostics,
-            )
-
-            while (entry := await run_blocking(plan.next_trial)) is not None:
-                trial = await phase_executor.execute(entry.plan, entry.selection)
-                complete = await run_blocking(
-                    _trial_facts_complete, ingestion.database, trial.trial_id
+            catalog_sinks = telemetry_sinks_from_bindings(plugin_graph.bindings)
+            exposition = ObservationExposition(config.quality.observation_exposition)
+            exposition.start()
+            try:
+                phase_executor = TrialPhaseExecutor(
+                    run_id=plan.run_id,
+                    config=config,
+                    ingestion=ingestion,
+                    client=client,
+                    plugin_graph=plugin_graph,
+                    workload_compilation=plan.workload_compilation,
+                    host_telemetry=TelemetryCollector(
+                        SystemTelemetrySampler(),
+                        catalog_sinks or (PrometheusTelemetrySink(),),
+                    ),
+                    scheduling_resolutions=scheduling_resolutions,
+                    server_diagnostics=runtime_diagnostics,
+                    exposition=exposition,
                 )
-                if complete and self._observe_trial is not None:
-                    try:
-                        observation = await self._observe_trial(facts, trial.trial_id)
-                    except BaseException as error:
-                        raise _ResultProcessingStopped(error) from error
-                    await run_blocking(plan.record_trial, entry, observation)
 
-            await run_blocking(complete_run_facts, ingestion.database, plan.run_id)
+                while (entry := await run_blocking(plan.next_trial)) is not None:
+                    trial = await phase_executor.execute(entry.plan, entry.selection)
+                    complete = await run_blocking(
+                        _trial_facts_complete, ingestion.database, trial.trial_id
+                    )
+                    if complete and self._observe_trial is not None:
+                        try:
+                            observation = await self._observe_trial(facts, trial.trial_id)
+                        except BaseException as error:
+                            raise _ResultProcessingStopped(error) from error
+                        await run_blocking(plan.record_trial, entry, observation)
+
+                await run_blocking(complete_run_facts, ingestion.database, plan.run_id)
+            finally:
+                exposition.stop()
         except BaseException as error:
             if isinstance(error, _ResultProcessingStopped):
                 error = error.cause
