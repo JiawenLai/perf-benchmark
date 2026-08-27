@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import inspect
+import json
 import sqlite3
 from pathlib import Path
 
@@ -171,3 +172,85 @@ def test_csv_exporter_plugin_owns_trial_statistics_csv_layout(tmp_path: Path) ->
         row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0"
         for row in rows[3:]
     )
+
+
+def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: Path) -> None:
+    from perf_benchmark.application.components import create_run_snapshot
+    from perf_benchmark.config.benchmark_definition import compile_mapping
+    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+
+    (tmp_path / "requests.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "request-1",
+                "messages": [{"role": "user", "content": "hello"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "token_name": "user-1",
+                "created": "2026-08-20T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config = compile_mapping(
+        {
+            "benchmark": {
+                "seed": 1,
+                "fact_store": {"database": str(tmp_path / "facts.sqlite")},
+            },
+            "activations": [
+                {
+                    "name": "corpus",
+                    "plugin": "openai-messages-dataset",
+                    "config": {"path": str(tmp_path / "requests.jsonl")},
+                },
+                {"name": "select", "plugin": "selection"},
+                {
+                    "name": "load",
+                    "plugin": "fixed-concurrency",
+                    "config": {
+                        "concurrency": 1,
+                        "measured_candidates_count": 1,
+                        "warmup": {"kind": "disabled"},
+                    },
+                },
+                {
+                    "name": "api",
+                    "plugin": "openai-chat",
+                    "config": {
+                        "base_url": "http://127.0.0.1:9",
+                        "model": "m",
+                        "stream": False,
+                    },
+                },
+                {
+                    "name": "html-first",
+                    "plugin": "html-exporter",
+                    "config": {"output": str(tmp_path / "a.html")},
+                },
+                {
+                    "name": "csv-second",
+                    "plugin": "csv-exporter",
+                    "config": {"output": str(tmp_path / "b.csv")},
+                },
+                {
+                    "name": "xlsx-third",
+                    "plugin": "xlsx-exporter",
+                    "config": {"output": str(tmp_path / "c.xlsx")},
+                },
+            ],
+        }
+    )
+    assert [item.kind for item in config.results.exporters] == ["html", "csv", "xlsx"]
+    profile = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
+    snapshot = create_run_snapshot(
+        config,
+        profile_binding=profile,
+        input_kind=profile.definition.capabilities.input_kinds[0],
+    )
+    delivery_names = [
+        item["name"]
+        for item in snapshot.plugin_set
+        if item["plugin"] in {"html-exporter", "csv-exporter", "xlsx-exporter"}
+    ]
+    assert delivery_names == ["html-first", "csv-second", "xlsx-third"]

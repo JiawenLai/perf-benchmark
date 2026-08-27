@@ -284,3 +284,20 @@ def test_session_workload_plugins_compile_the_complete_session_contract(
     if plugin == "session-request-rate":
         assert trials.arrival.value == "gamma"
         assert trials.burstiness == 2
+
+
+def test_private_workload_policies_are_not_public_plugin_activations() -> None:
+    installed = {item["plugin"] for item in _catalog().installed()}
+    private = {
+        "arrival-policy",
+        "admission-policy",
+        "ready-selection-policy",
+        "think-time-policy",
+        "context-policy",
+        "error-policy",
+        "retry-policy",
+        "warmup-planner",
+        "trial-planner",
+        "workload-controller",
+    }
+    assert installed.isdisjoint(private)

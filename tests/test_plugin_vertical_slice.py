@@ -253,3 +253,277 @@ async def test_session_plugins_execute_turns_and_persist_session_facts(tmp_path:
     assert session == ("conversation-1", "success", 2, 2)
     assert turns == (2, 1, 2)
     assert runtime == (1, 1)
+
+
+def _independent_records(tmp_path: Path, *, count: int = 2) -> Path:
+    path = tmp_path / "requests.jsonl"
+    path.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": f"request-{index}",
+                    "messages": [{"role": "user", "content": f"hello-{index}"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                    "token_name": "user-1",
+                    "created": f"2026-08-20T00:00:0{index}Z",
+                }
+            )
+            + "\n"
+            for index in range(count)
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _workload_definition(
+    tmp_path: Path,
+    base_url: str,
+    *,
+    plugin: str,
+    config: dict[str, object],
+    database_name: str,
+) -> dict[str, object]:
+    return {
+        "benchmark": {
+            "seed": 31,
+            "fact_store": {"database": str(tmp_path / database_name)},
+        },
+        "activations": [
+            {
+                "name": "corpus-under-test",
+                "plugin": "openai-messages-dataset",
+                "config": {"path": str(tmp_path / "requests.jsonl")},
+            },
+            {"name": "selection-under-test", "plugin": "selection"},
+            {"name": "load-under-test", "plugin": plugin, "config": config},
+            {
+                "name": "api-under-test",
+                "plugin": "openai-chat",
+                "config": {
+                    "base_url": base_url,
+                    "model": "local-model",
+                    "stream": False,
+                },
+            },
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin", "config", "expected_calls"),
+    (
+        (
+            "request-rate",
+            {
+                "request_rate": 1000,
+                "arrival": "deterministic",
+                "max_in_flight_requests": 2,
+                "measured_candidates_count": 2,
+                "warmup": {"kind": "disabled"},
+            },
+            2,
+        ),
+        (
+            "historical-replay",
+            {
+                "time_scale": 1_000_000_000,
+                "max_in_flight_requests": 2,
+                "measured_candidates_count": 2,
+                "warmup": {"kind": "disabled"},
+            },
+            2,
+        ),
+    ),
+)
+async def test_open_loop_workload_plugins_execute_local_runs(
+    tmp_path: Path,
+    plugin: str,
+    config: dict[str, object],
+    expected_calls: int,
+) -> None:
+    _independent_records(tmp_path)
+    async with _chat_server() as (base_url, calls):
+        compiled = compile_mapping(
+            _workload_definition(
+                tmp_path,
+                base_url,
+                plugin=plugin,
+                config=config,
+                database_name=f"{plugin}.sqlite",
+            )
+        )
+        result = await run_benchmark(compiled, run_id=f"{plugin}-run")
+
+    assert calls() == expected_calls
+    assert result.summary.offered == result.summary.succeeded == expected_calls
+    with sqlite3.connect(result.result_db) as connection:
+        run = connection.execute(
+            "SELECT status,provenance_json FROM runs WHERE run_id=?",
+            (f"{plugin}-run",),
+        ).fetchone()
+        attempts = connection.execute(
+            "SELECT COUNT(*) FROM request_results WHERE trial_id LIKE ?",
+            (f"{plugin}-run%",),
+        ).fetchone()[0]
+    provenance = json.loads(run[1])
+    assert run[0] == "completed"
+    assert attempts == expected_calls
+    workload = next(
+        item for item in provenance["plugin_bindings"] if item["name"] == "load-under-test"
+    )
+    assert workload["plugin"] == plugin
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_plugin_executes_local_run(tmp_path: Path) -> None:
+    (tmp_path / "sessions.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "conversation-1",
+                "conversations": [
+                    {"from": "human", "value": "first question"},
+                    {"from": "gpt", "value": "first answer"},
+                    {"from": "human", "value": "second question"},
+                    {"from": "gpt", "value": "second answer"},
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    definition = {
+        "benchmark": {
+            "seed": 37,
+            "fact_store": {"database": str(tmp_path / "session-rate.sqlite")},
+        },
+        "activations": [
+            {
+                "name": "conversation-corpus",
+                "plugin": "sharegpt-dataset",
+                "config": {"path": str(tmp_path / "sessions.jsonl")},
+            },
+            {"name": "session-selection", "plugin": "selection"},
+            {
+                "name": "session-load",
+                "plugin": "session-request-rate",
+                "config": {
+                    "request_rate": 1000,
+                    "arrival": "deterministic",
+                    "max_active_sessions": 1,
+                    "max_in_flight_requests": 1,
+                    "think_time": {"kind": "zero"},
+                    "context": {"kind": "recorded"},
+                    "skip_first_turn": False,
+                    "max_request_turns": 2,
+                    "error_policy": "end-session",
+                    "on_exhaustion": "stop",
+                    "ready_selection": "round-robin",
+                    "session_reselection_probability": 0,
+                    "session_admission": {
+                        "kind": "weighted-ready-vs-new",
+                        "ready_weight": 1,
+                        "new_session_weight": 1,
+                    },
+                    "measured_candidates_count": 1,
+                    "repetitions": 1,
+                    "allocation": {
+                        "points": "reuse",
+                        "repetitions": "disjoint",
+                        "on_exhaustion": "cycle",
+                    },
+                    "warmup": {"kind": "disabled"},
+                },
+            },
+            {
+                "name": "session-api",
+                "plugin": "openai-chat",
+                "config": {
+                    "base_url": "http://127.0.0.1:9",
+                    "model": "local-model",
+                    "stream": False,
+                },
+            },
+        ],
+    }
+    async with _chat_server() as (base_url, calls):
+        api = next(item for item in definition["activations"] if item["name"] == "session-api")
+        api["config"]["base_url"] = base_url
+        result = await run_benchmark(
+            compile_mapping(definition), run_id="session-request-rate-run"
+        )
+
+    assert calls() == 2
+    assert result.summary.offered == result.summary.succeeded == 2
+    with sqlite3.connect(result.result_db) as connection:
+        provenance = json.loads(
+            connection.execute(
+                "SELECT provenance_json FROM runs WHERE run_id='session-request-rate-run'"
+            ).fetchone()[0]
+        )
+        session = connection.execute(
+            "SELECT source_unit_id,outcome,turns_started,turns_completed FROM session_results"
+        ).fetchone()
+    workload = next(
+        item for item in provenance["plugin_bindings"] if item["name"] == "session-load"
+    )
+    assert workload["plugin"] == "session-request-rate"
+    assert session == ("conversation-1", "success", 2, 2)
+
+
+@pytest.mark.asyncio
+async def test_gsm8k_dataset_plugin_executes_local_run(tmp_path: Path) -> None:
+    (tmp_path / "gsm8k.jsonl").write_text(
+        json.dumps({"id": "q1", "question": "2+2?", "answer": "4"}) + "\n",
+        encoding="utf-8",
+    )
+    definition = {
+        "benchmark": {
+            "seed": 41,
+            "fact_store": {"database": str(tmp_path / "gsm8k.sqlite")},
+        },
+        "activations": [
+            {
+                "name": "gsm8k-corpus",
+                "plugin": "gsm8k-dataset",
+                "config": {"path": str(tmp_path / "gsm8k.jsonl")},
+            },
+            {"name": "selection-under-test", "plugin": "selection"},
+            {
+                "name": "load-under-test",
+                "plugin": "fixed-concurrency",
+                "config": {
+                    "concurrency": 1,
+                    "measured_candidates_count": 1,
+                    "warmup": {"kind": "disabled"},
+                },
+            },
+            {
+                "name": "api-under-test",
+                "plugin": "openai-chat",
+                "config": {
+                    "base_url": "http://127.0.0.1:9",
+                    "model": "local-model",
+                    "stream": False,
+                },
+            },
+        ],
+    }
+    async with _chat_server() as (base_url, calls):
+        api = next(item for item in definition["activations"] if item["name"] == "api-under-test")
+        api["config"]["base_url"] = base_url
+        result = await run_benchmark(compile_mapping(definition), run_id="gsm8k-run")
+
+    assert calls() == 1
+    assert result.summary.offered == result.summary.succeeded == 1
+    with sqlite3.connect(result.result_db) as connection:
+        provenance = json.loads(
+            connection.execute(
+                "SELECT provenance_json FROM runs WHERE run_id='gsm8k-run'"
+            ).fetchone()[0]
+        )
+    corpus = next(
+        item for item in provenance["plugin_bindings"] if item["name"] == "gsm8k-corpus"
+    )
+    assert corpus["plugin"] == "gsm8k-dataset"
