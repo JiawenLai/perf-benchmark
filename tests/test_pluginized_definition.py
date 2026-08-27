@@ -8,7 +8,9 @@ from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, comp
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.contracts import ProtocolProvider, WorkloadCompilation
-from perf_benchmark.plugins.dataset.jsonl import DESCRIPTOR as JSONL_DESCRIPTOR
+from perf_benchmark.plugins.dataset.openai_messages import (
+    DESCRIPTOR as MESSAGES_DESCRIPTOR,
+)
 from perf_benchmark.plugins.protocol.openai_chat import DESCRIPTOR as CHAT_DESCRIPTOR
 from perf_benchmark.plugins.selection.default import DESCRIPTOR as SELECTION_DESCRIPTOR
 from perf_benchmark.plugins.workload.fixed_concurrency import (
@@ -25,20 +27,19 @@ def _definition(tmp_path: Path) -> dict[str, object]:
         "activations": [
             {
                 "name": "dataset",
-                "plugin": "builtin/jsonl-dataset",
+                "plugin": "openai-messages-dataset",
                 "config": {
                     "path": str(tmp_path / "data.jsonl"),
-                    "profile": "openai-messages",
                 },
             },
             {
                 "name": "selection",
-                "plugin": "builtin/selection",
+                "plugin": "selection",
                 "config": {"minimum_input_tokens": 2},
             },
             {
                 "name": "workload",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {
                     "concurrency": 4,
                     "measured_candidates_count": 8,
@@ -47,7 +48,7 @@ def _definition(tmp_path: Path) -> dict[str, object]:
             },
             {
                 "name": "target",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {
                     "base_url": "http://127.0.0.1:8000",
                     "model": "model-a",
@@ -81,7 +82,7 @@ def test_activation_names_are_unique(tmp_path: Path) -> None:
 def test_definition_requires_explicit_selection_activation(tmp_path: Path) -> None:
     data = _definition(tmp_path)
     data["activations"] = [
-        item for item in data["activations"] if item["plugin"] != "builtin/selection"
+        item for item in data["activations"] if item["plugin"] != "selection"
     ]
     with pytest.raises(ValueError, match="selection.*requires 1..1 provider"):
         compile_mapping(data)
@@ -124,7 +125,7 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
         catalog.contract("dataset", "1", DatasetConfig)
         catalog.contract("workload", "1", WorkloadCompilation)
         catalog.contract("protocol", "1", ProtocolProvider)
-        catalog.register(replace(JSONL_DESCRIPTOR, plugin="acme/corpus-v9"))
+        catalog.register(replace(MESSAGES_DESCRIPTOR, plugin="acme/corpus-v9"))
         catalog.register(SELECTION_DESCRIPTOR)
         catalog.register(replace(FIXED_DESCRIPTOR, plugin="acme/closed-load-v9"))
         catalog.register(replace(CHAT_DESCRIPTOR, plugin="acme/chat-wire-v9"))
@@ -137,7 +138,8 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
 
     config = compile_mapping(data)
 
-    assert config.dataset.format == "jsonl"
+    assert config.dataset.format is None
+    assert config.dataset.profile == "openai-messages"
     assert config.trials.kind == "closed-loop"
     assert config.target.protocol.kind == "openai-chat"
 
@@ -156,19 +158,18 @@ benchmark:
     database: facts.sqlite
 activations:
   - name: dataset
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: data.jsonl
-      profile: openai-messages
   - name: workload
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 1
       measured_candidates_count: 1
   - name: selection
-    plugin: builtin/selection
+    plugin: selection
   - name: target
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://127.0.0.1:8000
 """,

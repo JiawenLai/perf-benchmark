@@ -80,6 +80,7 @@ class ResolvedSourceRoute:
     kind: PreparationRouteKind = PreparationRouteKind.SOURCE
     source_locator: str | None = None
     format: str | None = None
+    split: str = "train"
     input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
@@ -108,6 +109,7 @@ class ResolvedTextTokenRandomRoute:
     unit_kind: str
     tokenizer: object
     format: str | None = None
+    split: str = "train"
     memory_budget_mb: int = 512
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
 
@@ -124,6 +126,7 @@ class ResolvedEmpiricalRandomRoute:
     unit_kind: str
     tokenizer: object
     format: str | None = None
+    split: str = "train"
     memory_budget_mb: int = 512
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
 
@@ -208,6 +211,7 @@ def resolve_preparation_route(
             profile_binding,
             source_locator=intent.source_locator,
             format=intent.format,
+            split=intent.split,
             input_kind=input_kinds[0],
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
@@ -218,6 +222,7 @@ def resolve_preparation_route(
         profile=profile_binding,
         source_locator=intent.source_locator,
         format=intent.format,
+        split=intent.split,
         generation=generation,
         input_kind=generation.input_kind,
         unit_kind=intent.unit_kind,

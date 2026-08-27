@@ -71,7 +71,7 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
         profile_binding=resolve_profile_binding("sharegpt-multi", {}),
         input_kind=CanonicalInputKind.CHAT,
     )
-    assert graph.plugin("workload").name == "builtin/fixed-active-sessions"
+    assert graph.plugin("workload").name == "fixed-active-sessions"
     service = TrialAssemblyService(
         selection=config.selection,
         workload=workload,

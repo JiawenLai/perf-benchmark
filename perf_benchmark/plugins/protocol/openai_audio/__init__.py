@@ -25,7 +25,7 @@ class AudioProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-audio", AudioProtocolConfig, AudioProtocolFactory(), __name__
+    "openai-audio", AudioProtocolConfig, AudioProtocolFactory(), __name__
 )
 
 

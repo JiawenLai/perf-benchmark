@@ -11,4 +11,4 @@
 
 Session / Turn 是 Runtime 调度单位。Output Chunk 是协议解码出的观察单元，只用于观察或取消。
 
-Web、TUI、headless 都是 Run Host 适配器，共用同一条 Run Control 和 `BenchmarkDefinition.compile`。TUI 不拥有第二套调度器或编译器。
+Web、headless 都是 Run Host 适配器，共用同一条 Run Control 和 `BenchmarkDefinition.compile`。

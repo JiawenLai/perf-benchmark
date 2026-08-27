@@ -1,3 +1,10 @@
+---
+status: superseded
+superseded_by: ADR-0052
+---
+
+> Superseded: Prepared cache identity superseded by complete versioned artifact identities.
+
 # Use a best-effort Prepared Dataset cache key
 
 Prepared Dataset caching is an internal performance optimization keyed from normalized preparation

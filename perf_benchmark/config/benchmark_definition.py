@@ -30,6 +30,15 @@ from perf_benchmark.plugins.contracts import (
 from perf_benchmark.results.quality_config import QualityConfig
 
 
+def _delivery_kind(plugin: str) -> str:
+    """Map Delivery Plugin ids onto legacy ResultsConfig kind discriminators."""
+
+    for suffix in ("-exporter", "-reporter", "-result-sink"):
+        if plugin.endswith(suffix):
+            return plugin[: -len(suffix)]
+    return plugin
+
+
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -119,6 +128,8 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
             "exporter": (0, None),
             "reporter": (0, None),
             "result-sink": (0, None),
+            "telemetry": (0, None),
+            "analyzer": (0, None),
         },
     )
     context = DefinitionCompileContext(definition.benchmark.fact_store.database)
@@ -155,26 +166,40 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     reporter_activations = _providers(activations, "reporter")
     exporter_activations = _providers(activations, "exporter")
     sink_activations = _providers(activations, "result-sink")
+    telemetry_activations = _providers(activations, "telemetry")
+    analyzer_activations = _providers(activations, "analyzer")
     reporters = tuple(
-        TypeAdapter(ReporterPluginConfig).validate_python(dict(item.config))
+        TypeAdapter(ReporterPluginConfig).validate_python(
+            {"kind": _delivery_kind(item.plugin), **dict(item.config)}
+        )
         for item in reporter_activations
     )
     reporter_definitions = tuple(
         catalog.create_provider(item, "reporter", context) for item in reporter_activations
     )
     exporters = tuple(
-        TypeAdapter(ExporterPluginConfig).validate_python(dict(item.config))
+        TypeAdapter(ExporterPluginConfig).validate_python(
+            {"kind": _delivery_kind(item.plugin), **dict(item.config)}
+        )
         for item in exporter_activations
     )
     exporter_definitions = tuple(
         catalog.create_provider(item, "exporter", context) for item in exporter_activations
     )
     sinks = tuple(
-        TypeAdapter(ResultSinkPluginConfig).validate_python(dict(item.config))
+        TypeAdapter(ResultSinkPluginConfig).validate_python(
+            {"kind": _delivery_kind(item.plugin), **dict(item.config)}
+        )
         for item in sink_activations
     )
     sink_definitions = tuple(
         catalog.create_provider(item, "result-sink", context) for item in sink_activations
+    )
+    telemetry_definitions = tuple(
+        catalog.create_provider(item, "telemetry", context) for item in telemetry_activations
+    )
+    analyzer_definitions = tuple(
+        catalog.create_provider(item, "analyzer", context) for item in analyzer_activations
     )
     reporter_activations = tuple(
         replace(item, factory=provider)
@@ -188,8 +213,23 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         replace(item, factory=provider)
         for item, provider in zip(sink_activations, sink_definitions)
     )
+    telemetry_activations = tuple(
+        replace(item, factory=provider)
+        for item, provider in zip(telemetry_activations, telemetry_definitions)
+    )
+    analyzer_activations = tuple(
+        replace(item, factory=provider)
+        for item, provider in zip(analyzer_activations, analyzer_definitions)
+    )
     required_names.update(
-        item.name for item in (*reporter_activations, *exporter_activations, *sink_activations)
+        item.name
+        for item in (
+            *reporter_activations,
+            *exporter_activations,
+            *sink_activations,
+            *telemetry_activations,
+            *analyzer_activations,
+        )
     )
     for activation in activations:
         if activation.name not in required_names:
@@ -221,6 +261,8 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     object.__setattr__(config, "_reporter_activations", reporter_activations)
     object.__setattr__(config, "_exporter_activations", exporter_activations)
     object.__setattr__(config, "_sink_activations", sink_activations)
+    object.__setattr__(config, "_telemetry_activations", telemetry_activations)
+    object.__setattr__(config, "_analyzer_activations", analyzer_activations)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),

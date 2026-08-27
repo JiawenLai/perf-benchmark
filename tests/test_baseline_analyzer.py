@@ -67,7 +67,7 @@ def _add_trial(
         )
         connection.executemany(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,"
-            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady', ?, 'p95', ?, ?, ?)",
+            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'p95', ?, ?, ?)",
             (
                 (trial_id, "workload_rps", throughput, "requests/s", formula),
                 (trial_id, "ttft", ttft, "s", formula),
@@ -100,9 +100,9 @@ def test_multiple_historical_trials_produce_a_regression_with_auditable_evidence
     assert throughput.quality_rule == "higher_is_better"
     assert throughput.verdict == "regressed"
     assert throughput.evidence == (
-        f"metric-point:candidate:steady:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-a:steady:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-b:steady:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:baseline-b:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
     )
 
 
@@ -164,7 +164,7 @@ def test_quality_rules_do_not_treat_failures_or_session_duration_as_improvements
     with database.connect() as connection:
         connection.executemany(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,"
-            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady', ?, 'value', ?, ?, ?)",
+            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'value', ?, ?, ?)",
             (
                 ("baseline", "failed", 1, "requests", FORMULA_VERSION),
                 ("candidate", "failed", 2, "requests", FORMULA_VERSION),
@@ -196,8 +196,8 @@ def test_missing_point_from_one_historical_trial_makes_metric_unavailable(tmp_pa
     assert throughput.verdict == "unavailable"
     assert throughput.baseline is None
     assert throughput.evidence == (
-        f"metric-point:candidate:steady:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-a:steady:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
     )
 
 

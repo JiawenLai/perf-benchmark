@@ -29,7 +29,7 @@ class EmbeddingsProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-embeddings",
+    "openai-embeddings",
     EmbeddingsProtocolConfig,
     EmbeddingsProtocolFactory(),
     __name__,

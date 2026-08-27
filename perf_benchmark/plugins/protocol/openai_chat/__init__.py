@@ -62,7 +62,7 @@ class OpenAIChatPluginFactory:
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-chat", OpenAIChatPluginConfig, OpenAIChatPluginFactory(), __name__
+    "openai-chat", OpenAIChatPluginConfig, OpenAIChatPluginFactory(), __name__
 )
 
 

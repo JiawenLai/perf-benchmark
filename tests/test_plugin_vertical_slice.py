@@ -24,19 +24,18 @@ def _definition(tmp_path: Path, base_url: str) -> dict[str, object]:
         "activations": [
             {
                 "name": "corpus-under-test",
-                "plugin": "builtin/jsonl-dataset",
+                "plugin": "openai-messages-dataset",
                 "config": {
                     "path": str(tmp_path / "requests.jsonl"),
-                    "profile": "openai-messages",
                 },
             },
             {
                 "name": "selection-under-test",
-                "plugin": "builtin/selection",
+                "plugin": "selection",
             },
             {
                 "name": "load-under-test",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {
                     "concurrency": 1,
                     "measured_candidates_count": 1,
@@ -45,7 +44,7 @@ def _definition(tmp_path: Path, base_url: str) -> dict[str, object]:
             },
             {
                 "name": "api-under-test",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {
                     "base_url": base_url,
                     "model": "local-model",
@@ -65,13 +64,13 @@ def _session_definition(tmp_path: Path, base_url: str) -> dict[str, object]:
         "activations": [
             {
                 "name": "conversation-corpus",
-                "plugin": "builtin/sharegpt-dataset",
+                "plugin": "sharegpt-dataset",
                 "config": {"path": str(tmp_path / "sessions.jsonl")},
             },
-            {"name": "session-selection", "plugin": "builtin/selection"},
+            {"name": "session-selection", "plugin": "selection"},
             {
                 "name": "session-load",
-                "plugin": "builtin/fixed-active-sessions",
+                "plugin": "fixed-active-sessions",
                 "config": {
                     "active_sessions": 1,
                     "max_in_flight_requests": 1,
@@ -95,7 +94,7 @@ def _session_definition(tmp_path: Path, base_url: str) -> dict[str, object]:
             },
             {
                 "name": "session-api",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {
                     "base_url": base_url,
                     "model": "local-model",

@@ -70,7 +70,7 @@ class HistoricalReplayPluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/historical-replay",
+    plugin="historical-replay",
     version="1",
     scope="run",
     config_schema=HistoricalReplayPluginConfig,
@@ -84,9 +84,12 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
+from perf_benchmark.plugins.workload.historical_replay import policies as policies  # noqa: E402
+
 __all__ = [
     "DESCRIPTOR",
     "HistoricalReplayPluginConfig",
     "HistoricalReplayPluginFactory",
+    "policies",
     "register",
 ]

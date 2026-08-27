@@ -5,7 +5,10 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
-from perf_benchmark.results.reports import render_comparison_csv, render_csv
+from perf_benchmark.plugins.delivery.csv_exporter.render import (
+    render_comparison_csv,
+    render_csv,
+)
 
 
 class CsvExporterFactory(DeliveryPluginFactory):
@@ -19,7 +22,7 @@ class CsvExporterConfig(BaseModel):
 
 
 DESCRIPTOR = delivery_descriptor(
-    "builtin/csv-exporter",
+    "csv-exporter",
     CsvExporterConfig,
     "exporter",
     CsvExporterFactory(trial_renderer=render_csv, comparison_renderer=render_comparison_csv),

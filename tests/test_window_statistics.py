@@ -67,7 +67,7 @@ def test_empty_and_sub_ten_sample_distributions_do_not_invent_values_or_trim() -
     assert discrete_distribution(values)["tm"] == pytest.approx(np.mean(values))
 
 
-def test_measurement_windows_include_steady_core_time_trim() -> None:
+def test_measurement_windows_include_steady_strip_10pct_time_trim() -> None:
     bounds = measurement_window_bounds(
         (10_000_000_000, 110_000_000_000),
         (30_000_000_000, 90_000_000_000),
@@ -78,8 +78,8 @@ def test_measurement_windows_include_steady_core_time_trim() -> None:
         "overall": (10_000_000_000, 110_000_000_000),
         "last30s": (80_000_000_000, 110_000_000_000),
         "drop_first_20pct": (30_000_000_000, 110_000_000_000),
-        "steady": (30_000_000_000, 90_000_000_000),
-        "steady_core": (36_000_000_000, 84_000_000_000),
+        "steady_occupancy": (30_000_000_000, 90_000_000_000),
+        "steady_strip_10pct": (36_000_000_000, 84_000_000_000),
     }
 
 
@@ -88,6 +88,6 @@ def test_tail_windows_shorter_than_thirty_seconds_keep_full_measured_bounds() ->
         "overall": (5_000_000_000, 15_000_000_000),
         "last30s": (5_000_000_000, 15_000_000_000),
         "drop_first_20pct": (7_000_000_000, 15_000_000_000),
-        "steady": None,
-        "steady_core": None,
+        "steady_occupancy": None,
+        "steady_strip_10pct": None,
     }

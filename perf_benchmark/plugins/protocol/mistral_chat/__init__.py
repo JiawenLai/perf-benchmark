@@ -25,7 +25,7 @@ class MistralChatProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/mistral-chat", MistralChatProtocolConfig, MistralChatProtocolFactory(), __name__
+    "mistral-chat", MistralChatProtocolConfig, MistralChatProtocolFactory(), __name__
 )
 
 

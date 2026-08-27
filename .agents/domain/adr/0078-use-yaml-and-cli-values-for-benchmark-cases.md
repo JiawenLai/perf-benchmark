@@ -1,3 +1,7 @@
+---
+status: accepted
+---
+
 # Use YAML and CLI values for Benchmark Cases
 
 Benchmark Case files use only YAML because their nested configuration is easier to scan than TOML and one

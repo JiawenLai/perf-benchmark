@@ -3,7 +3,10 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
-from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
+from perf_benchmark.plugins.delivery.mysql_result_sink.sink import (
+    MySqlConnectionConfig,
+    MySqlResultSink,
+)
 
 
 def build_mysql_sink(config):
@@ -30,7 +33,7 @@ class MySqlResultSinkConfig(BaseModel):
 
 
 DESCRIPTOR = delivery_descriptor(
-    "builtin/mysql-result-sink",
+    "mysql-result-sink",
     MySqlResultSinkConfig,
     "result-sink",
     MySqlResultSinkFactory(builder=build_mysql_sink),
@@ -40,3 +43,14 @@ DESCRIPTOR = delivery_descriptor(
 
 def register(catalog) -> None:
     catalog.register(DESCRIPTOR)
+
+
+__all__ = [
+    "DESCRIPTOR",
+    "MySqlConnectionConfig",
+    "MySqlResultSink",
+    "MySqlResultSinkConfig",
+    "MySqlResultSinkFactory",
+    "build_mysql_sink",
+    "register",
+]

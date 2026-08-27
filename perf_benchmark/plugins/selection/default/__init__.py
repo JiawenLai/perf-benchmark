@@ -8,6 +8,7 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import SelectionCompilation
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.selection.default import strategy
 
 
 class SelectionPluginConfig(SelectionConfigModel):
@@ -28,7 +29,7 @@ class SelectionPluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/selection",
+    plugin="selection",
     version="1",
     scope="run",
     config_schema=SelectionPluginConfig,
@@ -42,4 +43,10 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
-__all__ = ["DESCRIPTOR", "SelectionPluginConfig", "SelectionPluginFactory", "register"]
+__all__ = [
+    "DESCRIPTOR",
+    "SelectionPluginConfig",
+    "SelectionPluginFactory",
+    "register",
+    "strategy",
+]

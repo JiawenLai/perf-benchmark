@@ -166,8 +166,7 @@ def _required_metrics(connection, trial_id: str) -> dict[tuple[str, str], str]:
     ).fetchone()[0] or "{}")
     return {
         _criterion_identity(criterion): _criterion_unit(criterion)
-        for family in ("capacity", "sweep_guard")
-        for criterion in policy.get(family) or ()
+        for criterion in policy.get("slo") or ()
     }
 
 

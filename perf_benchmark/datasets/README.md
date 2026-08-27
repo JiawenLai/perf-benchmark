@@ -11,9 +11,7 @@ Dataset Resource Locator
   -> Prepared Dataset
 ```
 
-The Dataset Compatibility Profile is the only repository-external preparation slot. Dataset Presets are
-Chassis-owned compile-time configuration sugar on Dataset Plugin Activation; they are not a preparation
-slot and do not run during Load/Normalization. Loading, generation, workload construction, frozen
+The Dataset Compatibility Profile is the only repository-external preparation slot. Loading, generation, workload construction, frozen
 Selection, prepared workload publication, media localization and serialization are fixed modules. Load
 Execution consumes the bounded feed in `application.workload_feed`; it does not reopen source data or
 invoke a Profile.

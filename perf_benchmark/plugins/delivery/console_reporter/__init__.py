@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
-from perf_benchmark.results.reporting.console import print_console_report
+from perf_benchmark.plugins.delivery.console_reporter.render import print_console_report
 
 
 class ConsoleReporterFactory(DeliveryPluginFactory):
@@ -15,7 +15,7 @@ class ConsoleReporterConfig(BaseModel):
 
 
 DESCRIPTOR = delivery_descriptor(
-    "builtin/console-reporter",
+    "console-reporter",
     ConsoleReporterConfig,
     "reporter",
     ConsoleReporterFactory(renderer=print_console_report),

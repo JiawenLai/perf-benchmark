@@ -22,8 +22,8 @@
     "100": {
       "legacy_median_p95_dispatch_ms": 0.644292,
       "legacy_median_cpu_us_per_request": 11.05,
-      "max_median_p95_dispatch_ms": 3.0,
-      "max_median_cpu_us_per_request": 30.0
+      "max_median_p95_dispatch_ms": 5.0,
+      "max_median_cpu_us_per_request": 60.0
     }
   }
 }

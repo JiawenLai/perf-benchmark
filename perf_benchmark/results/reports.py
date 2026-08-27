@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import csv
-import html
 import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
 from dataclasses import dataclass
-from itertools import groupby
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
@@ -17,9 +14,7 @@ from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts
 from perf_benchmark.results.evidence import SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS
-from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.run_status import (
-    audit_notice,
     run_ids_in_database_order,
     validate_run_ids,
 )
@@ -457,8 +452,8 @@ class ReportQueryService:
         self.max_rows_buffered = 0
         window_order = (
             "CASE p.window WHEN 'overall' THEN 0 WHEN 'last30s' THEN 1 "
-            "WHEN 'drop_first_20pct' THEN 2 WHEN 'steady' THEN 3 "
-            "WHEN 'steady_core' THEN 4 ELSE 5 END"
+            "WHEN 'drop_first_20pct' THEN 2 WHEN 'steady_occupancy' THEN 3 "
+            "WHEN 'steady_strip_10pct' THEN 4 ELSE 5 END"
         )
         with self._connect() as connection:
             cursor = connection.execute(
@@ -532,13 +527,6 @@ def _atomic_output(output: str | Path):
         temporary.unlink(missing_ok=True)
 
 
-def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
-    with output.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(COMPARISON_STATISTICS_COLUMNS)
-        writer.writerows(comparison_statistic_rows(report))
-
-
 def _comparison_statistic_key(item: ComparisonStatistic) -> tuple[str, ...]:
     key = (
         item.workload_kind,
@@ -603,147 +591,6 @@ def _comparison_repetition_index(policy_json: str | None) -> int:
     return value
 
 
-def render_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
-    trial = service.load_trial(trial_id)
-    with output.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
-        if trial.run_status == "interrupted":
-            writer.writerow(
-                (
-                    "AUDIT ONLY",
-                    "interrupted experiment; incomplete results are not valid performance conclusions",
-                )
-            )
-            writer.writerow(())
-        writer.writerow(STATISTICS_COLUMNS)
-        writer.writerows(service.statistics_rows(trial_id))
-
-
-def render_requests_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
-    with output.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(REQUEST_COLUMNS)
-        writer.writerows(service.request_rows(trial_id))
-
-
-def render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> None:
-    try:
-        import openpyxl
-    except ImportError as error:
-        raise RuntimeError("XLSX export requires the datasets extra") from error
-    workbook = openpyxl.Workbook(write_only=True)
-    trial = service.load_trial(trial_id)
-    if trial.run_status == "interrupted":
-        audit = workbook.create_sheet("AUDIT-ONLY")
-        audit.append(("Run status", "interrupted"))
-        audit.append(("Warning", "Incomplete results must not be used for performance conclusions"))
-    statistics = workbook.create_sheet("metric_statistics")
-    statistics.append(STATISTICS_COLUMNS)
-    for row in service.statistics_rows(trial_id):
-        statistics.append(row)
-    metadata = workbook.create_sheet("metadata")
-    metadata.append(("field", "value"))
-    metadata.append(("run_id", trial.run_id))
-    metadata.append(("trial_id", trial.trial_id))
-    metadata.append(("workload_kind", trial.workload_kind))
-    metadata.append(("workload_config", json.dumps(trial.workload_config, sort_keys=True)))
-    sheet_index = 1
-    sheet = workbook.create_sheet("request_details")
-    sheet.append(REQUEST_COLUMNS)
-    rows_on_sheet = 1
-    for row in service.request_rows(trial_id):
-        if rows_on_sheet >= service.xlsx_sheet_rows:
-            sheet_index += 1
-            sheet = workbook.create_sheet(f"request_details_{sheet_index}")
-            sheet.append(REQUEST_COLUMNS)
-            rows_on_sheet = 1
-        sheet.append(row)
-        rows_on_sheet += 1
-    workbook.save(output)
-
-
-def render_html(service: ReportQueryService, trial_id: str, output: Path) -> None:
-    output.write_text(render_trial_html(service.load_trial(trial_id)), encoding="utf-8")
-
-
-def render_comparison_csv(report: ComparisonReport, output: Path, _title: str | None) -> None:
-    _render_comparison_csv(report, output)
-
-
-def render_comparison_xlsx(report: ComparisonReport, output: Path, _title: str | None) -> None:
-    from perf_benchmark.results.report_xlsx import export_comparison_xlsx
-
-    export_comparison_xlsx(report, output)
-
-
-def render_comparison_html(report: ComparisonReport, output: Path, title: str | None) -> None:
-    with output.open("w", encoding="utf-8") as stream:
-        stream.writelines(_comparison_html_chunks(report, title))
-
-
-def _comparison_html_chunks(report: ComparisonReport, title: str | None = None):
-    yield from _comparison_statistics_html_chunks(report, title)
-
-
-def _comparison_statistics_html_chunks(report: ComparisonReport, title: str | None = None):
-    page_title = title or "Benchmark comparison"
-    run_headers = "".join(f"<th>{html.escape(run_id)}</th>" for run_id in report.run_ids)
-    yield f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(page_title)}</title>
-<style>
-body{{margin:0;padding:24px;color:#263238;background:#f4f6f8;font:13px/1.45 system-ui,sans-serif}}
-h1{{margin:0 0 6px;color:#174a68;font-size:24px;letter-spacing:0}}p{{color:#667085}}
-input{{width:min(420px,100%);margin:12px 0;padding:9px 11px;border:1px solid #aebbc6;border-radius:6px}}
-.wrap{{overflow:auto;border:1px solid #dfe5ec;background:#fff}}
-table{{width:100%;border-collapse:collapse}}th,td{{padding:8px 9px;border:1px solid #e5eaf0;white-space:nowrap;text-align:right}}
-th{{position:sticky;top:0;color:#fff;background:#174a68}}th:nth-child(-n+7),td:nth-child(-n+7){{text-align:left}}
-tbody tr:nth-child(even){{background:#f8fafc}}code{{font-size:11px}}.audit{{padding:10px;color:#8a1c1c;background:#ffebee}}
-</style></head><body><h1>{html.escape(page_title)}</h1>
-<p>{len(report.run_ids)} runs · first run is the comparison baseline · all metric points are shown</p>
-{audit_notice(report.run_ids, report.run_statuses)}
-    <input id="filter" type="search" placeholder="Filter workload, window, metric or statistic">"""
-    scopes = (
-        ("sweep-point", "Point Summary / Sweep Point robust evidence"),
-        ("trial", "Trial Statistics"),
-    )
-    for selected_scope, heading in scopes:
-        opened = False
-        selected = (item for item in report.statistics if item.scope == selected_scope)
-        for key, items in groupby(selected, key=_comparison_statistic_key):
-            if not opened:
-                opened = True
-                yield (
-                    f'<h2>{heading}</h2><div class="wrap"><table><thead><tr>'
-                    f"<th>Workload</th><th>Configuration</th><th>Point / Trial</th>"
-                    f"<th>Window</th><th>Metric</th><th>Statistic</th><th>Unit</th>"
-                    f"{run_headers}</tr></thead><tbody>"
-                )
-            kind, config, _scope, window, metric, statistic, unit, *_identity = key
-            values = {item.run_id: item for item in items}
-            cells = "".join(
-                f"<td>{'unavailable' if values.get(run_id) is None or values[run_id].value is None else html.escape(f'{values[run_id].value:.6g}')}</td>"
-                for run_id in report.run_ids
-            )
-            identities = " / ".join(
-                f"{run_id}: {item.scope_id if item.scope == 'sweep-point' else item.trial_id}"
-                for run_id in report.run_ids
-                if (item := values.get(run_id)) is not None
-            )
-            search = html.escape(" ".join((*key, identities)).casefold())
-            yield (
-                f'<tr data-search="{search}"><td>{html.escape(kind)}</td>'
-                f"<td><code>{html.escape(config)}</code></td>"
-                f"<td>{html.escape(identities)}</td><td>{html.escape(window)}</td>"
-                f"<td>{html.escape(metric)}</td><td>{html.escape(statistic)}</td>"
-                f"<td>{html.escape(unit)}</td>{cells}</tr>"
-            )
-        if opened:
-            yield "</tbody></table></div>"
-    yield """<script>
-const input=document.getElementById('filter');input.addEventListener('input',()=>{const q=input.value.trim().toLowerCase();document.querySelectorAll('tbody tr[data-search]').forEach(row=>row.hidden=q&&!row.dataset.search.includes(q));});
-</script></body></html>"""
-
-
 def exporter_bindings(
     formats: tuple[str, ...], *, comparison: bool = False
 ) -> tuple[PluginActivation, ...]:
@@ -789,7 +636,7 @@ def configured_exporter_bindings(config, activations=None) -> tuple[PluginActiva
         activation = catalog.activate(
             {
                 "name": item.kind,
-                "plugin": f"builtin/{item.kind}-exporter",
+                "plugin": f"{item.kind}-exporter",
                 "config": item.model_dump(mode="json", exclude={"kind"}),
             },
             expected_scope="execution",

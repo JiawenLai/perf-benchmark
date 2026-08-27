@@ -11,15 +11,8 @@ from pathlib import Path
 _CGROUP_UNLIMITED = "max"
 _FD_UNAVAILABLE_REASONS = ("fd_count_unavailable", "fd_limit_unavailable")
 _HEALTH_THRESHOLDS = {
-    "max_event_loop_lag_ms": "max_event_loop_lag_ms",
-    "max_dispatch_lag_ms": "max_dispatch_lag_ms",
     "process_cpu_utilization": "max_cpu_utilization",
     "rss_utilization": "max_rss_utilization",
-    "result_queue_utilization": "max_result_queue_utilization",
-    "fd_utilization": "max_fd_utilization",
-    "connector_utilization": "max_connector_utilization",
-    "connection_acquisition_wait_ms": "max_connection_acquisition_wait_ms",
-    "feed_starvation_ms": "max_feed_starvation_ms",
 }
 
 
@@ -40,7 +33,7 @@ def evaluate(
         for name, threshold in thresholds.items()
     }
     return {
-        "policy": "client_health_v1",
+        "policy": "resource_ceilings",
         "healthy": all(item["passed"] for item in checks.values()),
         "observed": dict(observed),
         "checks": checks,

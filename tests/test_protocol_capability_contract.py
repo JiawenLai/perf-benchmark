@@ -30,7 +30,7 @@ def _capabilities(plugin: str):
 
 
 def test_protocol_capabilities_are_queryable_and_frozen() -> None:
-    capabilities = _capabilities("builtin/openai-multimodal")
+    capabilities = _capabilities("openai-multimodal")
 
     assert capabilities["input_kinds"] == ("chat",)
     assert "image" in capabilities["media"]["kinds"]
@@ -42,12 +42,12 @@ def test_protocol_capabilities_are_queryable_and_frozen() -> None:
 def test_static_protocol_input_mismatch_is_rejected_before_io() -> None:
     with pytest.raises(ProtocolCompatibilityError):
         validate_protocol_input_kind(
-            CanonicalInputKind.EMBEDDING, "builtin/openai-chat", _capabilities("builtin/openai-chat")
+            CanonicalInputKind.EMBEDDING, "openai-chat", _capabilities("openai-chat")
         )
 
 
 def test_non_stream_protocol_declares_no_stream_events() -> None:
-    assert _capabilities("builtin/openai-embeddings")["output_chunks"] is False
+    assert _capabilities("openai-embeddings")["output_chunks"] is False
 
 
 @pytest.mark.parametrize(
@@ -84,8 +84,8 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
     with pytest.raises(ProtocolCompatibilityError, match=feature) as captured:
         validate_protocol_record(
             record,
-            "builtin/openai-responses",
-            _capabilities("builtin/openai-responses"),
+            "openai-responses",
+            _capabilities("openai-responses"),
             sequence_id="sequence-1",
             turn_ordinal=3,
             semantic_validator=OpenAIResponsesEncoder.validate_input,
@@ -93,7 +93,7 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
     assert captured.value.context == {
         "sequence_id": "sequence-1",
         "turn_ordinal": 3,
-        "capability_code": "builtin/openai-responses:request-semantics" if feature != "temperature" else "builtin/openai-responses:request-controls",
+        "capability_code": "openai-responses:request-semantics" if feature != "temperature" else "openai-responses:request-controls",
     }
 
 

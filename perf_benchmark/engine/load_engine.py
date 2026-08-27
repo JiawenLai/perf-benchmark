@@ -95,6 +95,9 @@ class _EventLoopLagProbe:
             due = now + self.interval_s
 
 
+_UNSET = object()
+
+
 class LoadEngine:
     def __init__(
         self,
@@ -133,6 +136,7 @@ class LoadEngine:
         if session_trial and arrival_mode not in {
             ArrivalMode.CAPACITY,
             ArrivalMode.PERMIT,
+            ArrivalMode.CANDIDATE_DUE,
         }:
             raise NotImplementedError(
                 "run_trial does not support candidate-driven Session workloads"
@@ -191,7 +195,7 @@ class LoadEngine:
                         await self._fill_trial_buffer(trial, runtime, session_trial=session_trial)
                         or should_rescan_completion
                     )
-                    if not session_trial and arrival_mode is ArrivalMode.CANDIDATE_DUE:
+                    if arrival_mode is ArrivalMode.CANDIDATE_DUE:
                         self._schedule_next_candidate_arrival(trial, runtime)
                     if should_rescan_completion:
                         completed = runtime.next_completion
@@ -232,6 +236,29 @@ class LoadEngine:
                     disposition = await self._apply_trial_admission(trial, runtime, now_ns)
                     if disposition is not _AdmissionDisposition.DEFERRED:
                         runtime.schedule_lag_sample(runtime.consume_candidate_arrival())
+                    continue
+
+                if (
+                    session_trial
+                    and arrival_mode is ArrivalMode.CANDIDATE_DUE
+                    and runtime.candidate_arrival_due(now_ns)
+                ):
+                    command, _activated = await self._apply_session_trial_decision(
+                        trial, runtime, now_ns
+                    )
+                    if isinstance(command, ActivateSession):
+                        runtime.schedule_lag_sample(runtime.consume_candidate_arrival())
+                    continue
+
+                if (
+                    session_trial
+                    and arrival_mode is ArrivalMode.CANDIDATE_DUE
+                    and runtime.view.ready
+                    and runtime.in_flight < trial.limits.max_in_flight
+                ):
+                    await self._apply_session_trial_decision(
+                        trial, runtime, now_ns, candidate=None
+                    )
                     continue
 
                 if (
@@ -484,11 +511,13 @@ class LoadEngine:
         now_ns: int,
         *,
         cause: SnapshotCause = SnapshotCause.SESSION_SELECTION,
-        candidate=None,
+        candidate=_UNSET,
         ready=None,
     ):
-        if candidate is None and cause is SnapshotCause.SESSION_SELECTION:
+        if candidate is _UNSET and cause is SnapshotCause.SESSION_SELECTION:
             candidate = runtime.view.candidate
+        elif candidate is _UNSET:
+            candidate = None
         selection = runtime.view
         command = await self._decide_trial_progress(
             trial,

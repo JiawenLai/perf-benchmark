@@ -8,31 +8,33 @@ perf_benchmark/
   application/    Preparation、Trial、Load Execution 编排及 bounded feed/allocation
   config/         严格配置模型、Benchmark Definition 与校验
   core/           纯领域模型、事件和运行时 DTO（仅标准库）
-  datasets/       canonical preparation、Profile、artifact 与 tokenization
-  engine/         唯一 Trial 调度循环、cancellation/retry 与状态机
+  datasets/       canonical preparation、Chassis Profile catalog / Normalizer、artifact 与 tokenization
+  engine/         唯一 Trial 调度循环、cancellation/retry 与状态机（解释 Workload 编译计划）
   scheduling/     selection/admission 规则、有界分布与确定性随机流
   protocols/      Transport Runtime、HTTP/SSE client 与媒体编解码
   results/        专用事实、投影、报告与同步
   resources/      运行时资源定位与 artifact 获取
-  plugins/        Plugin Catalog、Typed Host Contracts 与按能力分组的 Plugin 源码
+  plugins/        Plugin Catalog、Typed Host Contracts 与按能力分组的注册/工厂
     catalog.py
     contracts.py
-    dataset|workload|protocol|selection|delivery/
-      <plugin-identity>/   一 Plugin 一包：__init__.py（+ runtime.py）
+    dataset/       多为 registry 自动展开一 Profile 一身份；generated 例外；Normalizer 不在此
+    workload|protocol|selection|delivery|observation|loader/
+      <plugin-identity>/   注册 + factory（Protocol 可另有 runtime.py）
       common/              同能力目录内的 packaging helper（不是 Plugin）
 ```
 
 主要依赖方向为 `cli -> application/config`、`application -> datasets/engine/protocols/results/plugins`，
 以及 `datasets|engine|protocols|results|scheduling -> core`。`core` 只依赖标准库。
 `plugins/<capability>/<identity>/` 不得依赖另一 Plugin identity 包；共享实现只许放在同目录
-`common/` 或 Chassis（`protocols/`、`engine/` 等）。
+`common/` 或 Chassis（`protocols/`、`engine/`、`datasets/` 等）。
+**独立 = 配置与依赖独立**；多数工厂只编译 Host Contract，由 Chassis 执行（Protocol wire 逻辑例外）。
 
 | 职责 | canonical module | interface |
 |---|---|---|
 | Workload Preparation | `application.workload_preparer` | `WorkloadPreparer.prepare(...)` |
 | Preparation Route | `datasets.preparation` | `DatasetPreparer.prepare(...)` |
-| Profile discovery | `datasets.preparation.profiles` | `ProfileDefinition` / `ProfileCatalog` |
-| Dataset Preset catalog | `datasets.presets` | `DatasetPreset` / `resolve_dataset_preset` |
+| Profile catalog + Normalizer | `datasets.preparation.profiles` | `ProfileDefinition`；Dataset Plugin 身份由 `plugins/dataset/registry` 注册 |
+| Loader discovery | `datasets.preparation.loaders` + `plugins/loader` | `LoaderDefinition`；按后缀/URI 自动分派（非 Activation） |
 | Selection/Prepared Workload | `application.selection_assembly` | canonical Selection and Prepared Workload publication |
 | Trial Allocation | `application.trial_allocation` | `SelectionAllocator` |
 | Bounded runtime feed | `application.workload_feed` | async `WorkloadFeed` |

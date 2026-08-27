@@ -303,9 +303,9 @@ class DatasetConfig(StrictModel):
     path: Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
-    preset: str | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
+    split: StrictStr = "train"
     tokenizer: TokenizerConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
@@ -324,6 +324,13 @@ class DatasetConfig(StrictModel):
             raise ValueError("dataset.profile must not be empty")
         if value == "auto":
             raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
+        return value
+
+    @field_validator("split")
+    @classmethod
+    def validate_split(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("dataset.split must not be empty")
         return value
 
     def model_copy(self, *, update=None, deep=False):
@@ -386,15 +393,18 @@ class MetricCriterionConfig(StrictModel):
             raise ValueError("metric criterion must be an object")
         from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 
-        missing = [key for key in ("metric", "statistic", "operator", "threshold") if key not in value]
+        missing = [key for key in ("metric", "operator", "threshold") if key not in value]
         if missing:
             raise ValueError(f"metric criterion is missing {missing[0]!r}")
-        if any(not isinstance(value[key], str) for key in ("metric", "statistic", "operator")):
-            raise ValueError("metric criterion metric, statistic, and operator must be strings")
+        if not isinstance(value["metric"], str) or not isinstance(value["operator"], str):
+            raise ValueError("metric criterion metric and operator must be strings")
+        statistic = value.get("statistic")
+        if statistic is not None and not isinstance(statistic, str):
+            raise ValueError("metric criterion statistic must be a string when provided")
         try:
             spec = MetricCriterionSpec.parse(
                 metric=value["metric"],
-                statistic=value["statistic"],
+                statistic=statistic,
                 operator=value["operator"],
                 threshold=value["threshold"],
             )

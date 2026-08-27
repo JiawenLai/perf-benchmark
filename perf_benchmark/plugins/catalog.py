@@ -172,8 +172,9 @@ class IndependentPluginCatalog:
         self._descriptors[descriptor.plugin] = descriptor
 
     def resolve(self, plugin: str) -> PluginDescriptor:
+        key = plugin.removeprefix("builtin/") if plugin.startswith("builtin/") else plugin
         try:
-            return self._descriptors[plugin]
+            return self._descriptors[key]
         except KeyError as error:
             available = ", ".join(sorted(self._descriptors)) or "<none>"
             raise ValueError(f"unknown Plugin {plugin!r}; available: {available}") from error
@@ -251,7 +252,7 @@ class IndependentPluginCatalog:
                 f"Activation {activation.name!r} version no longer matches its Plugin descriptor"
             )
         model = TypeAdapter(descriptor.config_schema).validate_python(
-            dict(activation.config),
+            copy_value(activation.config, frozen=False),
             context={"normalized_duration_ns": True},
         )
         provider = activation.factory(model, context)

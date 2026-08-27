@@ -26,16 +26,18 @@ flowchart LR
 | --- | --- | --- |
 | `config` | 严格 YAML 模型、Benchmark Definition、默认值、跨字段校验 | CLI 展示、运行调度 |
 | `core` | 领域类型、事件、资源身份、运行协议 | HTTP、SQLite、文件格式、Pydantic |
-| `datasets` | 数据加载、Profile 归一化、prepared snapshot、selection | Trial 调度、报告 |
+| `datasets` | 固定 Loading、Chassis Profile Normalizer、prepared snapshot、selection | Trial 调度、报告 |
 | `scheduling` | selection/ready-selection 规则、有界分布、确定性随机流 | 网络执行 |
-| `engine` | Logical Request、Attempt、Permit、Session、cancellation/retry | payload 解析、结果报表 |
+| `engine` | Logical Request、Attempt、Permit、Session、cancellation/retry；解释 Workload 编译计划 | payload 解析、结果报表 |
 | `protocols` | Transport Runtime、请求编码、HTTP、SSE/非流式响应解码 | workload 选择、指标公式 |
 | `results` | SQLite 事实、投影、指标、报告、导出、MySQL outbox | 发起模型请求 |
-| `plugins` | Catalog、Typed Host Contracts、按能力分组的 Plugin 实现 | Chassis 生命周期、事实权威 |
+| `plugins` | Catalog、Typed Host Contracts；多数工厂只编译 Contract（Dataset 按身份绑定 Profile；Workload 编译调度计划）；Protocol 例外持有 wire 运行时 | Chassis 生命周期、事实权威、Profile Normalizer 执行、Trial 循环 |
 | `application` | 唯一组合根；连接准备、执行和结果处理 | 定义底层领域事实 |
 | `cli` | 命令解析、配置覆盖、终端展示、退出码 | 核心业务逻辑 |
 
 依赖方向由外向内：`cli -> application -> core`。`application` 可以组装其他模块，但 `core` 不反向依赖 CLI、HTTP、SQLite 或报告。
+
+**插件独立 ≠ 代码都在 `plugins/`**：插件互不 import、只经 Typed Host Contract 交接；多数插件工厂只编译配置，由 Chassis（`datasets` / `engine` / `results`）执行。Protocol 是主要例外，wire 编解码在插件包内。
 
 ## 三个生命周期阶段
 
@@ -43,9 +45,9 @@ flowchart LR
 
 `WorkloadPreparer.prepare()` 完成以下工作：
 
-1. 严格校验配置；Dataset Preset 在编译期展开后解析 Dataset Profile。
+1. 严格校验配置；按 Dataset Plugin 身份绑定 Profile，并解析 `path` 数据源定位。
 2. 解析并冻结 protocol、scheduler、middleware、observer、reporter 等组件绑定。
-3. 加载数据或生成数据，归一化为 Canonical Dataset；Dataset Plugin 的 `factory()` 不读源。
+3. 固定 Loading 按 path 加载（或 generation 合成），经 Profile Normalizer 得到 Canonical Dataset；Dataset Plugin 的 `factory()` 不读源。
 4. 通过 PyArrow 分批写入或复用 Parquet Prepared Dataset；DuckDB 只负责列式查询和临时 spill。
 5. 执行 selection，生成完整 Execution Sequence。
 6. 将 Selection 物化为 `units.parquet` 和 `turns.arrow` Prepared Workload，并为每个 Trial 分配独立的 warmup/measured candidate 集合。

@@ -11,12 +11,9 @@ if TYPE_CHECKING:
 def register(catalog: IndependentPluginCatalog) -> None:
     """Register all Plugins through the normal entry-point contract."""
 
-    from perf_benchmark.plugins.dataset.jsonl import register as register_jsonl_dataset
-    from perf_benchmark.plugins.dataset.openai_messages import (
-        register as register_openai_messages_dataset,
-    )
-    from perf_benchmark.plugins.dataset.sharegpt import register as register_sharegpt_dataset
+    from perf_benchmark.plugins.dataset import register as register_dataset
     from perf_benchmark.plugins.delivery import register as register_delivery
+    from perf_benchmark.plugins.observation import register as register_observation
     from perf_benchmark.plugins.protocol import register as register_protocols
     from perf_benchmark.plugins.selection.default import register as register_selection
     from perf_benchmark.plugins.workload.fixed_concurrency import (
@@ -33,9 +30,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
         register as register_session_request_rate,
     )
 
-    register_jsonl_dataset(catalog)
-    register_openai_messages_dataset(catalog)
-    register_sharegpt_dataset(catalog)
+    register_dataset(catalog)
     register_selection(catalog)
     register_fixed_concurrency(catalog)
     register_request_rate(catalog)
@@ -44,6 +39,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
     register_session_request_rate(catalog)
     register_protocols(catalog)
     register_delivery(catalog)
+    register_observation(catalog)
 
 
 __all__ = ["register"]

@@ -557,21 +557,6 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
                 {"metric": "ttft_ms", "operator": "<=", "threshold": 200},
                 {"metric": "decode_throughput", "operator": ">=", "threshold": 10},
             ],
-            "sweep_guard": [
-                {
-                    "metric": "ttft",
-                    "statistic": "p95",
-                    "operator": "<=",
-                    "threshold": "280ms",
-                },
-                {
-                    "metric": "decode_throughput",
-                    "statistic": "am",
-                    "operator": ">=",
-                    "threshold": 10,
-                },
-            ],
-            "sweep_guard_logic": "all",
         },
         trial_facts=trial_facts(),
     )
@@ -589,14 +574,6 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
     assert summary.goodput.qualified == 2
     assert summary.goodput.rate == pytest.approx(2.0)
     assert summary.goodput.percentage == pytest.approx(200 / 3)
-    assert summary.sweep_guard.passed is False
-    assert [
-        (item.metric, item.statistic, item.observed, item.passed)
-        for item in summary.sweep_guard.checks
-    ] == [
-            ("ttft", "p95", 300.0, False),
-        ("decode_throughput", "am", 10.0, True),
-    ]
 
 
 @pytest.mark.asyncio
@@ -608,17 +585,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         "run",
         workload_kind="fixed-concurrency",
         config={},
-        projection_policy={
-            "steady": STEADY_POLICY,
-            "sweep_guard": [
-                {
-                    "metric": "decode_throughput",
-                    "statistic": "p90",
-                    "operator": ">=",
-                    "threshold": 2,
-                }
-            ]
-        },
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     await store.start()
@@ -635,9 +602,9 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
 
     summary = _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
 
-    check = summary.sweep_guard.checks[0]
-    assert check.observed == pytest.approx(summary.decode_throughput.p90)
-    assert check.passed is True
+    assert trial_metric_values(summary)["decode_throughput.p90"] == pytest.approx(
+        summary.decode_throughput.p90
+    )
     assert trial_metric_values(summary)["decode_throughput.p99"] == pytest.approx(
         summary.decode_throughput.p99
     )
@@ -915,7 +882,7 @@ async def test_session_projection_separates_turn_metrics_and_requires_all_expect
     assert rendered.count('class="matrix-filter"') == 3
     assert rendered.count('class="table-scroll"') >= 3
     assert 'class="card matrix-section"' in rendered
-    assert 'data-search="ttft am overall last 30s drop first 20% steady steady core' in rendered
+    assert 'data-search="ttft am overall last 30s drop first 20% steady occupancy steady strip 10%' in rendered
     assert "input.closest('.matrix-section')" in rendered
 
 

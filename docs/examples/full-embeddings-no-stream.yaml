@@ -1,0 +1,54 @@
+# 非流式 embeddings：stream 固定 false；cancel 只能用 time，不能用 chunk
+# goodput 用 e2e；本例不做 slo / stop；steady 由 load=fixed-concurrency 自动用 concurrency
+
+benchmark:
+  seed: 3
+  fact_store:
+    database: results/embeddings.db
+  quality:
+    goodput:
+      - metric: e2e
+        operator: "<="
+        threshold: 5s
+    # signal 不写：由 load=fixed-concurrency 自动用 concurrency
+    steady:
+      name: fixed_target_occupancy
+      min_ratio: 0.9
+      min_duration_s: 1.0
+    client_health:
+      name: resource_ceilings
+      max_cpu_utilization: 0.95
+      max_rss_utilization: 0.90
+
+activations:
+  - name: corpus
+    plugin: openai-embeddings-dataset
+    config:
+      path: data/embeddings.jsonl
+      work_dir: work/embeddings
+      # Hub 语料：@revision 可选；split 默认 train
+
+  - name: select
+    plugin: selection
+    config: {}
+
+  - name: load
+    plugin: fixed-concurrency
+    config:
+      concurrency: 16
+      measured_candidates_count: 500
+      warmup:
+        kind: disabled
+      cancel:
+        time:
+          distribution: constant
+          value: 10s
+
+  - name: api
+    plugin: openai-embeddings
+    config:
+      base_url: http://127.0.0.1:8000
+      model: text-embedding-3-small
+      endpoint: /v1/embeddings
+      stream: false
+      timeout_s: 600

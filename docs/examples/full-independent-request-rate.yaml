@@ -1,0 +1,83 @@
+# 独立开环 request-rate（与 fixed-concurrency / historical-replay / session workloads 互斥）
+# 质量：goodput / slo / stop；开环无稳态窗（不配 steady）
+
+benchmark:
+  seed: 7
+  fact_store:
+    database: results/request-rate.db
+    queue_size: 2000
+    batch_size: 100
+    flush_interval_s: 0.1
+  quality:
+    goodput:
+      - metric: ttft
+        operator: "<="
+        threshold: 2s
+      - metric: e2e
+        operator: "<="
+        threshold: 5s
+    client_health:
+      name: resource_ceilings
+      max_cpu_utilization: 0.95
+      max_rss_utilization: 0.90
+
+activations:
+  - name: corpus
+    plugin: openai-messages-dataset
+    config:
+      path: data/requests.jsonl
+      work_dir: work/request-rate
+      cache_policy: run-scoped
+      # Hub 示例（@revision 可选）:
+      # path: openai/gsm8k
+      # plugin: gsm8k-dataset
+      # split: test
+      # path: modelscope://namespace/dataset
+      # path: hf://openai/gsm8k@optional_revision
+
+  - name: select
+    plugin: selection
+    config: {}
+
+  - name: load
+    plugin: request-rate
+    config:
+      request_rate: 20.0
+      arrival: gamma
+      burstiness: 1.5
+      max_in_flight_requests: 64
+      measured_candidates_count: 500
+      repetitions: 1
+      allocation:
+        points: reuse
+        repetitions: disjoint
+        on_exhaustion: cycle
+      max_duration: 2m
+      slo:
+        method: binary
+        concurrency_tolerance: 1
+        criteria:
+          - metric: e2e_p95
+            operator: "<="
+            threshold: 5s
+      # stop 省略 = 不提前停 Sweep
+      warmup:
+        kind: request-ratio
+        ratio: 0.1
+        concurrency: 4
+      cancel:
+        time:
+          distribution: uniform
+          min: 1s
+          max: 5s
+      retry:
+        max_retries: 1
+        reasons: [timeout]
+
+  - name: api
+    plugin: openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: your-model
+      stream: true
+      api_key_strategy: round-robin

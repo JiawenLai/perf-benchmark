@@ -33,7 +33,7 @@ class ResponsesProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-responses", ResponsesProtocolConfig, ResponsesProtocolFactory(), __name__
+    "openai-responses", ResponsesProtocolConfig, ResponsesProtocolFactory(), __name__
 )
 
 

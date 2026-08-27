@@ -35,7 +35,7 @@ class FixedActiveSessionsPluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/fixed-active-sessions",
+    plugin="fixed-active-sessions",
     version="1",
     scope="run",
     config_schema=FixedActiveSessionsPluginConfig,
@@ -49,9 +49,12 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
+from perf_benchmark.plugins.workload.fixed_active_sessions import policies as policies  # noqa: E402
+
 __all__ = [
     "DESCRIPTOR",
     "FixedActiveSessionsPluginConfig",
     "FixedActiveSessionsPluginFactory",
+    "policies",
     "register",
 ]

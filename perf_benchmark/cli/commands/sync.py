@@ -29,7 +29,7 @@ def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginActivation
     activation = catalog.activate(
         {
             "name": name,
-            "plugin": f"builtin/{name}-result-sink",
+            "plugin": f"{name}-result-sink",
             "config": {"connect_timeout_s": config.connect_timeout_s},
         },
         expected_scope="execution",

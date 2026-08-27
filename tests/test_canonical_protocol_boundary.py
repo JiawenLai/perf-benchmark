@@ -32,7 +32,7 @@ def test_static_input_kind_mismatch_fails_before_target_io():
     with pytest.raises(ProtocolCompatibilityError, match="canonical input kind.*chat"):
         validate_protocol_input_kind(
             CanonicalInputKind.CHAT,
-            "builtin/openai-embeddings",
+            "openai-embeddings",
             {"input_kinds": ("embedding",)},
         )
 

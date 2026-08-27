@@ -143,6 +143,7 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
         format=dataset.format,
         profile=profile,
         profile_settings=dataset.profile_settings,
+        split=dataset.split,
         tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,
         generation=(
             None

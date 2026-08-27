@@ -23,20 +23,19 @@ benchmark:
     database: {result_path}
 activations:
   - name: corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: {dataset_path}
       work_dir: {path.parent / "work"}
-      profile: openai-messages
   - name: selection
-    plugin: builtin/selection
+    plugin: selection
   - name: load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 2
       measured_candidates_count: 1
   - name: api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://127.0.0.1:8000
       model: model-a
@@ -166,7 +165,6 @@ def test_dataset_loading_exposes_only_memory_budget_and_optional_format(
             DatasetConfig.model_validate(
                 {
                     "path": tmp_path / "records.jsonl",
-                    "profile": "openai-messages",
                     "work_dir": tmp_path / "work",
                     retired: 1,
                 }

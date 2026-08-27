@@ -106,88 +106,6 @@ SessionRequestRateResolutionInput = NamedTuple(
 )
 
 
-@controller("fixed-concurrency", unit_kind="independent")
-def resolve_fixed_concurrency(value: FixedConcurrencyConfig) -> IndependentResolutionInput:
-    return IndependentResolutionInput(
-        "always-admit",
-        CapacityArrival(
-            value.concurrency,
-            None if value.duration_s is None else int(value.duration_s * 1e9),
-        ),
-        value.concurrency,
-        value.duration_s,
-        (("concurrency", value.concurrency), ("duration_s", value.duration_s)),
-    )
-
-
-@controller("request-rate", unit_kind="independent")
-def resolve_request_rate(value: RequestRateConfig) -> IndependentResolutionInput:
-    return IndependentResolutionInput(
-        "always-admit",
-        RequestRateArrival(value.request_rate, value.arrival, value.burstiness),
-        value.max_in_flight_requests,
-        value.duration_s,
-        (
-            ("request_rate", value.request_rate),
-            ("arrival", value.arrival.value),
-            ("burstiness", value.burstiness),
-            ("max_in_flight_requests", value.max_in_flight_requests),
-            ("duration_s", value.duration_s),
-        ),
-    )
-
-
-@controller("historical-replay", unit_kind="independent")
-def resolve_historical_replay(value: HistoricalReplayConfig) -> IndependentResolutionInput:
-    identity_items = (
-        ("time_scale", value.time_scale),
-        ("max_in_flight_requests", value.max_in_flight_requests),
-    )
-    if value.duration_s is not None:
-        identity_items += (("duration_s", value.duration_s),)
-    return IndependentResolutionInput(
-        "always-admit",
-        HistoricalArrival(value.time_scale),
-        value.max_in_flight_requests,
-        value.duration_s,
-        identity_items,
-    )
-
-
-@controller("fixed-active-sessions", unit_kind="conversation")
-def resolve_fixed_active_sessions(
-    value: FixedActiveSessionsConfig,
-) -> FixedActiveSessionsResolutionInput:
-    return FixedActiveSessionsResolutionInput(
-        value.active_sessions,
-        value.max_in_flight_requests,
-        value.skip_first_turn,
-        value.max_request_turns,
-        value.ready_selection,
-        value.session_reselection_probability,
-        value.duration_s,
-    )
-
-
-@controller("session-request-rate", unit_kind="conversation")
-def resolve_session_request_rate(
-    value: SessionRequestRateConfig,
-) -> SessionRequestRateResolutionInput:
-    return SessionRequestRateResolutionInput(
-        value.request_rate,
-        value.arrival,
-        value.max_active_sessions,
-        value.max_in_flight_requests,
-        value.session_admission.kind,
-        value.ready_selection,
-        value.session_reselection_probability,
-        value.burstiness,
-        value.skip_first_turn,
-        value.max_request_turns,
-        value.duration_s,
-    )
-
-
 ARRIVAL_POLICIES["capacity"] = lambda value: CapacityArrival(
     value["limit"],
     None if value.get("duration_s") is None else int(value["duration_s"] * 1_000_000_000),
@@ -500,3 +418,28 @@ def _ordered_bindings(
         )
         resolved.append(replace(source, config=config, order=index))
     return tuple(resolved)
+
+
+def _register_plugin_owned_controllers() -> None:
+    """Import Workload Plugin controllers so CONTROLLERS stays complete."""
+
+    from perf_benchmark.plugins.workload.fixed_active_sessions import (
+        policies as _fixed_active_sessions,
+    )
+    from perf_benchmark.plugins.workload.fixed_concurrency import policies as _fixed_concurrency
+    from perf_benchmark.plugins.workload.historical_replay import policies as _historical_replay
+    from perf_benchmark.plugins.workload.request_rate import policies as _request_rate
+    from perf_benchmark.plugins.workload.session_request_rate import (
+        policies as _session_request_rate,
+    )
+
+    del (
+        _fixed_active_sessions,
+        _fixed_concurrency,
+        _historical_replay,
+        _request_rate,
+        _session_request_rate,
+    )
+
+
+_register_plugin_owned_controllers()

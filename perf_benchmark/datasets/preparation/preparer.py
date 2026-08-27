@@ -158,12 +158,12 @@ class DatasetPreparer:
         profile_definition = route.profile.definition
         if not isinstance(profile_definition, ProfileDefinition):
             raise TypeError("resolved Profile Slot does not contain a Profile Definition")
-        ledger.diagnostic("loader", f"{DatasetLoader.name}@{DatasetLoader.version}")
         ledger.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
 
         loader = DatasetLoader(
             memory_bytes=route.memory_budget_mb * 1024 * 1024,
             format=route.format,
+            split=route.split,
         )
         cleanup = ExitStack()
         cleanup_failures: list[BaseException] = []
@@ -458,6 +458,10 @@ class DatasetPreparer:
             ledger.diagnostic(
                 "source_loading_provider_buffer_rows", plan.provider_buffer_rows
             )
+        loader_name = getattr(loader, "name", None)
+        loader_version = getattr(loader, "version", None)
+        if loader_name and loader_version:
+            ledger.diagnostic("loader", f"{loader_name}@{loader_version}")
 
     @staticmethod
     def _count_generated(records, ledger):

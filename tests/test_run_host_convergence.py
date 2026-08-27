@@ -32,16 +32,15 @@ def _definition(tmp_path: Path, base_url: str, database: str) -> dict[str, objec
         "activations": [
             {
                 "name": "corpus",
-                "plugin": "builtin/jsonl-dataset",
+                "plugin": "openai-messages-dataset",
                 "config": {
                     "path": str(tmp_path / "requests.jsonl"),
-                    "profile": "openai-messages",
                 },
             },
-            {"name": "selection", "plugin": "builtin/selection"},
+            {"name": "selection", "plugin": "selection"},
             {
                 "name": "load",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {
                     "concurrency": 1,
                     "measured_candidates_count": 1,
@@ -50,7 +49,7 @@ def _definition(tmp_path: Path, base_url: str, database: str) -> dict[str, objec
             },
             {
                 "name": "api",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {
                     "base_url": base_url,
                     "model": "local-model",

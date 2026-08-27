@@ -25,7 +25,7 @@ def _catalog() -> IndependentPluginCatalog:
     ("plugin", "config", "expected"),
     (
         (
-            "builtin/request-rate",
+            "request-rate",
             {
                 "request_rate": 12,
                 "max_in_flight_requests": 4,
@@ -34,7 +34,7 @@ def _catalog() -> IndependentPluginCatalog:
             OpenLoopTrialsConfig,
         ),
         (
-            "builtin/historical-replay",
+            "historical-replay",
             {
                 "max_in_flight_requests": "unlimited",
                 "measured_candidates_count": 8,
@@ -42,7 +42,7 @@ def _catalog() -> IndependentPluginCatalog:
             HistoricalTrialsConfig,
         ),
         (
-            "builtin/fixed-active-sessions",
+            "fixed-active-sessions",
             {
                 "active_sessions": 2,
                 "max_in_flight_requests": 2,
@@ -52,7 +52,7 @@ def _catalog() -> IndependentPluginCatalog:
             FixedActiveSessionsTrialsConfig,
         ),
         (
-            "builtin/session-request-rate",
+            "session-request-rate",
             {
                 "request_rate": 4,
                 "max_active_sessions": 2,
@@ -87,34 +87,34 @@ def test_workload_factory_returns_canonical_planner(plugin, config, expected) ->
 @pytest.mark.parametrize(
     "plugin",
     (
-        "builtin/fixed-concurrency",
-        "builtin/request-rate",
-        "builtin/historical-replay",
-        "builtin/fixed-active-sessions",
-        "builtin/session-request-rate",
+        "fixed-concurrency",
+        "request-rate",
+        "historical-replay",
+        "fixed-active-sessions",
+        "session-request-rate",
     ),
 )
 def test_workload_schemas_are_strict(plugin) -> None:
     catalog = _catalog()
     descriptor = catalog.resolve(plugin)
     valid = {
-        "builtin/fixed-concurrency": {"concurrency": 1, "measured_candidates_count": 1},
-        "builtin/request-rate": {
+        "fixed-concurrency": {"concurrency": 1, "measured_candidates_count": 1},
+        "request-rate": {
             "request_rate": 1,
             "max_in_flight_requests": 1,
             "measured_candidates_count": 1,
         },
-        "builtin/historical-replay": {
+        "historical-replay": {
             "max_in_flight_requests": "unlimited",
             "measured_candidates_count": 1,
         },
-        "builtin/fixed-active-sessions": {
+        "fixed-active-sessions": {
             "active_sessions": 1,
             "max_in_flight_requests": 1,
             "think_time": {"kind": "zero"},
             "measured_candidates_count": 1,
         },
-        "builtin/session-request-rate": {
+        "session-request-rate": {
             "request_rate": 1,
             "max_active_sessions": 1,
             "max_in_flight_requests": 1,
@@ -142,11 +142,11 @@ def test_workload_schemas_are_strict(plugin) -> None:
 def test_workload_roster_is_registered_as_executable_plugins() -> None:
     installed = {item["plugin"]: item for item in _catalog().installed()}
     expected = {
-        "builtin/fixed-concurrency",
-        "builtin/request-rate",
-        "builtin/historical-replay",
-        "builtin/fixed-active-sessions",
-        "builtin/session-request-rate",
+        "fixed-concurrency",
+        "request-rate",
+        "historical-replay",
+        "fixed-active-sessions",
+        "session-request-rate",
     }
     assert expected <= installed.keys()
     assert all(
@@ -159,7 +159,7 @@ def test_workload_roster_is_registered_as_executable_plugins() -> None:
     ("plugin", "config"),
     (
         (
-            "builtin/fixed-active-sessions",
+            "fixed-active-sessions",
             {
                 "active_sessions": 3,
                 "max_in_flight_requests": 2,
@@ -199,7 +199,7 @@ def test_workload_roster_is_registered_as_executable_plugins() -> None:
             },
         ),
         (
-            "builtin/session-request-rate",
+            "session-request-rate",
             {
                 "request_rate": 4,
                 "arrival": "gamma",
@@ -281,6 +281,6 @@ def test_session_workload_plugins_compile_the_complete_session_contract(
     assert compilation.cancel.time.distribution == "constant"
     assert compilation.retry.max_retries == 1
     assert compilation.retry.reasons == ("timeout",)
-    if plugin == "builtin/session-request-rate":
+    if plugin == "session-request-rate":
         assert trials.arrival.value == "gamma"
         assert trials.burstiness == 2

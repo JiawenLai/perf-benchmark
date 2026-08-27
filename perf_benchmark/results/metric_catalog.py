@@ -252,8 +252,58 @@ METRIC_UNITS: Mapping[str, str] = MappingProxyType(
     {name: definition.unit for name, definition in METRIC_CATALOG.items()}
 )
 OPERATORS = frozenset({"<", "<=", ">", ">="})
-_DURATION = re.compile(r"(?P<value>[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>us|ms|s)", re.I)
-_DURATION_TO_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0}
+_DURATION = re.compile(
+    r"(?P<value>[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>us|ms|s|m|h)", re.I
+)
+_DURATION_TO_MS = {
+    "us": 0.001,
+    "ms": 1.0,
+    "s": 1000.0,
+    "m": 60_000.0,
+    "h": 3_600_000.0,
+}
+# Config-facing statistic aliases; catalog storage remains the canonical token.
+_STATISTIC_ALIASES: Mapping[str, str] = MappingProxyType(
+    {
+        "mean": "am",
+        "avg": "am",
+    }
+)
+_METRICS_BY_LENGTH = tuple(sorted(METRIC_STATISTICS, key=len, reverse=True))
+
+
+def normalize_statistic(statistic: str) -> str:
+    token = statistic.strip().casefold()
+    return _STATISTIC_ALIASES.get(token, token)
+
+
+def split_metric_ref(ref: str) -> tuple[str, str]:
+    """Parse ``ttft_p90`` / ``ttft_mean`` / ``workload_rps`` into metric + statistic."""
+    token = ref.strip().casefold()
+    if not token:
+        raise ValueError("metric criterion metric must not be empty")
+    if token in METRIC_STATISTICS:
+        allowed = METRIC_STATISTICS[token]
+        if "value" in allowed:
+            return token, "value"
+        raise ValueError(
+            f"metric {ref!r} requires a statistic suffix "
+            f"(e.g. {token}_p90 or {token}_mean)"
+        )
+    for metric in _METRICS_BY_LENGTH:
+        prefix = f"{metric}_"
+        if not token.startswith(prefix):
+            continue
+        statistic = normalize_statistic(token[len(prefix) :])
+        if statistic in METRIC_STATISTICS[metric]:
+            return metric, statistic
+        raise ValueError(
+            f"unsupported statistic {token[len(prefix):]!r} for {metric}; "
+            f"allowed: {', '.join(sorted(METRIC_STATISTICS[metric]))}"
+        )
+    raise ValueError(
+        f"unknown metric {ref!r}; allowed: {', '.join(sorted(METRIC_STATISTICS))}"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,12 +319,28 @@ class MetricCriterionSpec:
         cls,
         *,
         metric: str,
-        statistic: str,
         operator: str,
         threshold: str | int | float,
+        statistic: str | None = None,
     ) -> "MetricCriterionSpec":
-        normalized_metric = metric.strip().casefold()
-        normalized_statistic = statistic.strip().casefold()
+        if statistic is None or (isinstance(statistic, str) and not statistic.strip()):
+            normalized_metric, normalized_statistic = split_metric_ref(metric)
+        else:
+            normalized_metric = metric.strip().casefold()
+            normalized_statistic = normalize_statistic(statistic)
+            if normalized_metric not in METRIC_STATISTICS:
+                try:
+                    normalized_metric, embedded = split_metric_ref(metric)
+                except ValueError as error:
+                    raise ValueError(
+                        f"unknown metric {metric!r}; "
+                        f"allowed: {', '.join(sorted(METRIC_STATISTICS))}"
+                    ) from error
+                if embedded != normalized_statistic:
+                    raise ValueError(
+                        f"metric {metric!r} embeds statistic {embedded!r} but "
+                        f"statistic={statistic!r} was also provided"
+                    )
         normalized_operator = operator.strip()
         if normalized_metric not in METRIC_STATISTICS:
             raise ValueError(
@@ -291,7 +357,7 @@ class MetricCriterionSpec:
                 f"unsupported operator {operator!r}; allowed: {', '.join(sorted(OPERATORS))}"
             )
         unit = criterion_unit(normalized_metric, normalized_statistic)
-        value = _threshold_value(threshold, unit)
+        value = normalize_threshold(threshold, unit)
         return cls(normalized_metric, normalized_statistic, normalized_operator, value, unit)
 
 
@@ -317,13 +383,17 @@ def validate_criteria_set(criteria: tuple[MetricCriterionSpec, ...]) -> tuple[Me
     return criteria
 
 
-def _threshold_value(threshold: str | int | float, unit: str) -> float:
+def normalize_threshold(threshold: str | int | float, unit: str) -> float:
     if unit in {"ms", "ms/token"}:
         if not isinstance(threshold, str):
-            raise ValueError("time metric threshold must be a duration string with us, ms, or s")
+            raise ValueError(
+                "time metric threshold must be a duration string with us, ms, s, m, or h"
+            )
         match = _DURATION.fullmatch(threshold.strip())
         if match is None:
-            raise ValueError("time metric threshold must be a duration string with us, ms, or s")
+            raise ValueError(
+                "time metric threshold must be a duration string with us, ms, s, m, or h"
+            )
         value = float(match.group("value")) * _DURATION_TO_MS[match.group("unit").casefold()]
     else:
         if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
@@ -345,6 +415,9 @@ __all__ = [
     "MetricDefinition",
     "MetricGroup",
     "criterion_unit",
+    "normalize_statistic",
+    "normalize_threshold",
+    "split_metric_ref",
     "truncated_mean",
     "validate_criteria_set",
 ]

@@ -23,7 +23,7 @@ def configured_reporter_bindings(config, activations=None) -> tuple[PluginActiva
     if activations is not None:
         return tuple(activations)
     return tuple(
-        _binding("reporter", f"builtin/{item.kind}-reporter", item.model_dump(mode="json", exclude={"kind"}))
+        _binding("reporter", f"{item.kind}-reporter", item.model_dump(mode="json", exclude={"kind"}))
         for item in config.results.reporters
     )
 
@@ -32,6 +32,6 @@ def configured_result_sink_bindings(config, activations=None) -> tuple[PluginAct
     if activations is not None:
         return tuple(activations)
     return tuple(
-        _binding("result-sink", f"builtin/{item.kind}-result-sink", item.model_dump(mode="json", exclude={"kind"}))
+        _binding("result-sink", f"{item.kind}-result-sink", item.model_dump(mode="json", exclude={"kind"}))
         for item in config.results.sinks
     )

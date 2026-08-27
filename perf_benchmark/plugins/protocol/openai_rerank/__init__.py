@@ -29,7 +29,7 @@ class RerankProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-rerank", RerankProtocolConfig, RerankProtocolFactory(), __name__
+    "openai-rerank", RerankProtocolConfig, RerankProtocolFactory(), __name__
 )
 
 

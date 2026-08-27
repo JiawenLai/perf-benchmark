@@ -45,7 +45,7 @@ class SessionRequestRatePluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/session-request-rate",
+    plugin="session-request-rate",
     version="1",
     scope="run",
     config_schema=SessionRequestRatePluginConfig,
@@ -59,9 +59,12 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
+from perf_benchmark.plugins.workload.session_request_rate import policies as policies  # noqa: E402
+
 __all__ = [
     "DESCRIPTOR",
     "SessionRequestRatePluginConfig",
     "SessionRequestRatePluginFactory",
+    "policies",
     "register",
 ]

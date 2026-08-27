@@ -97,13 +97,13 @@ def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Pat
         "activations": [
             {
                 "name": "dataset",
-                "plugin": "builtin/jsonl-dataset",
-                "config": {"path": str(tmp_path / "data.jsonl"), "profile": "openai-messages"},
+                "plugin": "openai-messages-dataset",
+                "config": {"path": str(tmp_path / "data.jsonl")},
             },
-            {"name": "selection", "plugin": "builtin/selection"},
+            {"name": "selection", "plugin": "selection"},
             {
                 "name": "workload",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {
                     "concurrency": 1,
                     "measured_candidates_count": 1,
@@ -115,7 +115,7 @@ def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Pat
             },
             {
                 "name": "target",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {"base_url": "http://localhost", "stream": True},
             },
         ],

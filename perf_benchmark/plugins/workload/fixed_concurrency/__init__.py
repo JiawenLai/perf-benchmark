@@ -69,7 +69,7 @@ class FixedConcurrencyPluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/fixed-concurrency",
+    plugin="fixed-concurrency",
     version="1",
     scope="run",
     config_schema=FixedConcurrencyPluginConfig,
@@ -83,9 +83,13 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
+# Ensure closed-loop controller is registered when the plugin package is imported.
+from perf_benchmark.plugins.workload.fixed_concurrency import policies as policies  # noqa: E402
+
 __all__ = [
     "DESCRIPTOR",
     "FixedConcurrencyPluginConfig",
     "FixedConcurrencyPluginFactory",
+    "policies",
     "register",
 ]

@@ -93,20 +93,19 @@ benchmark:
     database: results.db
 activations:
   - name: corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: owner/name
       work_dir: work
-      profile: openai-messages
   - name: selection
-    plugin: builtin/selection
+    plugin: selection
   - name: load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 1
       measured_candidates_count: 1
   - name: api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://localhost
 """,

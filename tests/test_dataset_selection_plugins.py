@@ -17,12 +17,12 @@ def _catalog() -> IndependentPluginCatalog:
 @pytest.mark.parametrize(
     ("plugin", "profile"),
     [
-        ("builtin/jsonl-dataset", "openai-messages"),
-        ("builtin/openai-messages-dataset", "openai-messages"),
-        ("builtin/sharegpt-dataset", "sharegpt-multi"),
+        ("openai-messages-dataset", "openai-messages"),
+        ("sharegpt-dataset", "sharegpt-multi"),
+        ("gsm8k-dataset", "gsm8k"),
     ],
 )
-def test_dataset_factories_normalize_profile_and_defaults(
+def test_dataset_factories_bind_profile_from_plugin_identity(
     tmp_path: Path, plugin: str, profile: str
 ) -> None:
     catalog = _catalog()
@@ -30,7 +30,7 @@ def test_dataset_factories_normalize_profile_and_defaults(
         {
             "name": "dataset",
             "plugin": plugin,
-            "config": {"path": str(tmp_path / "records.jsonl"), "profile": profile},
+            "config": {"path": str(tmp_path / "records.jsonl")},
         },
         expected_scope="run",
     )
@@ -42,15 +42,16 @@ def test_dataset_factories_normalize_profile_and_defaults(
     assert provider.profile == profile
     assert provider.memory_budget_mb == 512
     assert provider.prefetch_units == 256
+    assert provider.format is None
 
 
-def test_profile_specific_dataset_plugin_rejects_wrong_profile_before_io(tmp_path: Path) -> None:
+def test_dataset_plugin_rejects_explicit_profile_field(tmp_path: Path) -> None:
     catalog = _catalog()
-    with pytest.raises(ValueError, match="Input should be 'sharegpt-multi'"):
+    with pytest.raises(ValueError, match="profile|Extra"):
         catalog.activate(
             {
                 "name": "dataset",
-                "plugin": "builtin/sharegpt-dataset",
+                "plugin": "sharegpt-dataset",
                 "config": {
                     "path": str(tmp_path / "missing.jsonl"),
                     "profile": "openai-messages",
@@ -60,12 +61,12 @@ def test_profile_specific_dataset_plugin_rejects_wrong_profile_before_io(tmp_pat
         )
 
 
-def test_jsonl_dataset_factory_supports_source_free_generation(tmp_path: Path) -> None:
+def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Path) -> None:
     catalog = _catalog()
     activation = catalog.activate(
         {
             "name": "generated-dataset",
-            "plugin": "builtin/jsonl-dataset",
+            "plugin": "generated-dataset",
             "config": {
                 "generation": {
                     "kind": "tokenizer-random",
@@ -100,25 +101,21 @@ def test_selection_factory_returns_typed_compilation_and_forbids_unknown_fields(
     activation = catalog.activate(
         {
             "name": "selection",
-            "plugin": "builtin/selection",
-            "config": {"minimum_input_tokens": 4, "user_quota": 2},
+            "plugin": "selection",
+            "config": {"user_quota": 3},
         },
         expected_scope="run",
     )
     provider = catalog.create_provider(
         activation, "selection", DefinitionCompileContext(tmp_path / "facts.sqlite")
     )
-
     assert isinstance(provider, SelectionCompilation)
-    assert provider.config.minimum_input_tokens == 4
-    assert provider.config.user_quota == 2
-
-    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+    with pytest.raises(ValueError):
         catalog.activate(
             {
-                "name": "invalid-selection",
-                "plugin": "builtin/selection",
-                "config": {"unknown": True},
+                "name": "selection",
+                "plugin": "selection",
+                "config": {"user_quota": 3, "unknown": True},
             },
             expected_scope="run",
         )

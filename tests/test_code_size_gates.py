@@ -171,7 +171,7 @@ DATASET_LOADING_LINE_LIMIT = 6_800
 # under plugins/ (not the package root), so this cap includes that Chassis
 # hosting seam together with every Plugin identity package.
 # Thickened Plugin packages own render/decode/normalize/resolve logic in-tree.
-PLUGIN_SURFACE_LINE_LIMIT = 2_750
+PLUGIN_SURFACE_LINE_LIMIT = 3_700  # thickened Plugins own render/decode/normalize/resolve/sink/generate
 
 
 def _python_files(path: Path):

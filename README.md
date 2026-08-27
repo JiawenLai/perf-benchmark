@@ -91,15 +91,14 @@ benchmark:
     database: results/openqa.db
 activations:
   - name: openqa-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openqa-dataset
     config:
       path: open_qa.jsonl
       work_dir: work/openqa
-      profile: openqa
   - name: openqa-selection
-    plugin: builtin/selection
+    plugin: selection
   - name: openqa-load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 2
       measured_candidates_count: 10
@@ -112,7 +111,7 @@ activations:
         max_retries: 1
         reasons: [policy_cancelled]
   - name: openqa-api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://127.0.0.1:8000
       model: your-model

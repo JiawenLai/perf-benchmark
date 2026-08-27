@@ -5,7 +5,10 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
-from perf_benchmark.results.reports import render_comparison_xlsx, render_xlsx
+from perf_benchmark.plugins.delivery.xlsx_exporter.render import (
+    render_comparison_xlsx,
+    render_xlsx,
+)
 
 
 class XlsxExporterFactory(DeliveryPluginFactory):
@@ -19,7 +22,7 @@ class XlsxExporterConfig(BaseModel):
 
 
 DESCRIPTOR = delivery_descriptor(
-    "builtin/xlsx-exporter",
+    "xlsx-exporter",
     XlsxExporterConfig,
     "exporter",
     XlsxExporterFactory(trial_renderer=render_xlsx, comparison_renderer=render_comparison_xlsx),

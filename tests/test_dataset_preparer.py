@@ -246,7 +246,7 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         "source_session_population": 0,
     }
     assert ledger.diagnostics["route"] == "source"
-    assert ledger.diagnostics["loader"] == "duckdb-pyarrow@1"
+    assert ledger.diagnostics["loader"] == "jsonl@1"
     assert ledger.diagnostics["profile"] == "openai-messages@2"
     assert ledger.diagnostics["source_format"] == "jsonl"
     assert ledger.diagnostics["source_loading_memory_bytes"] == str(

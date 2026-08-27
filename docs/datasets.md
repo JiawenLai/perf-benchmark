@@ -3,13 +3,16 @@
 数据进入运行时前必须经过固定流水线：
 
 ```text
-Source -> Loader -> Dataset Profile -> Canonical Dataset
+Source -> Loader（固定 Module，按 path 自动识别）
+       -> Chassis Profile Normalizer（由 Dataset Plugin 身份绑定）
+       -> Canonical Dataset
        -> Workload View -> Selection -> Prepared Workload -> Trial Allocation
 ```
 
-## 数据源
+## 数据源与 Loading
 
 支持本地文件、同格式目录以及 Hub URI。内置格式是 JSON、JSONL、CSV、XLSX、Parquet 和 Arrow。
+**格式与 Loader 不对外配置 Activation**：底座发现全部 Loader Plugin，按 `path` 后缀或 Hub URI **自动分派**。Hugging Face / ModelScope 亦为 Loader Plugin。
 
 Hub 示例：
 
@@ -19,54 +22,47 @@ benchmark:
     database: results/gsm8k.db
 activations:
   - name: hub-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: gsm8k-dataset
     config:
       path: hf://namespace/dataset
-      profile: gsm8k
+      split: train
       work_dir: work/gsm8k
 ```
 
 Hugging Face 需要安装 `datasets` 可选依赖；ModelScope 需要运行环境提供对应 SDK。
+Hub locator 可用 `owner/name`、`hf://owner/name` 或 `modelscope://owner/name`；`@revision` 可选。
 
-## 三层扩展
+## Dataset Plugin = 一种数据形状
 
-| 层 | 何时新增 |
+每个源数据集形状对应一个 Dataset Plugin 身份（`plugins/dataset/registry.py` 从 Chassis Profile 目录自动注册；不必一形状一子目录）。
+Plugin 身份即 Profile 绑定；Activation **不写** `profile:` / `format:`。
+工厂只编译 `path` / `split` / `settings` → `DatasetConfig`，**不读源、不跑归一化**。
+
+| 数据形状 | Dataset Plugin |
 | --- | --- |
-| Dataset Plugin（`plugins/dataset/`） | 新的格式族 Activation UX，不是一个命名语料一个 Plugin |
-| Dataset Compatibility Profile | 新的来源字段语义；Preparation 之后只剩 Canonical Dataset |
-| Dataset Preset | 命名捷径：编译期补全缺省的 `path` / `profile` |
-
-## Dataset Preset
-
-Preset 不是 Plugin，也不是 Profile。它在编译 `DatasetConfig` 时展开，不读源文件。显式 `path` 和 `profile` 覆盖 Preset 默认值。v1 种子没有默认 Hub 路径，仍须提供 `path`：
+| OpenAI messages 请求记录 | `openai-messages-dataset` |
+| OpenAI 多轮 conversation | `openai-conversation-dataset` |
+| completions / embeddings / rerank / audio | `openai-*-dataset` |
+| 生产调用 trace | `production-trace-dataset` |
+| SWE agent trace | `swe-dataset` |
+| 公开数据集 | `openqa-dataset`、`gsm8k-dataset`、`sharegpt-dataset` 等 |
+| 临时字段映射 | `field-map-dataset`（`settings.prompt` 等） |
+| 无源合成 | `generated-dataset` |
 
 ```yaml
 activations:
   - name: hub-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: gsm8k-dataset
     config:
-      preset: gsm8k
-      path: hf://namespace/dataset
+      path: openai/gsm8k
+      split: test
       work_dir: work/gsm8k
 ```
 
-内置 Preset 名称见 [功能清单](features.md)。
+本地文件只需 `path`（+ Plugin 自带的可选 `settings`）；`split` 会被忽略。
 
-## Dataset Profile
-
-Profile 把来源字段转换成统一的 chat、completion、embedding、rerank 或 audio 输入，并声明是否支持 independent request、Session 和媒体。Profile 必须显式配置；`profile: auto` 已移除。
-
-常用选择：
-
-| 数据形状 | Profile |
-| --- | --- |
-| OpenAI messages 请求记录 | `openai-messages` |
-| OpenAI 多轮 conversation | `openai-conversation` |
-| completions / embeddings / rerank / audio | 对应 `openai-*` Profile |
-| 生产调用 trace | `production-trace` |
-| SWE agent trace | `swe` |
-| 公开数据集 | `openqa`、`gsm8k`、`sharegpt-*` 等内置 Profile |
-
+Profile Normalizer（Chassis `datasets.preparation.profiles`）把来源字段转换成统一的 chat、completion、embedding、rerank 或 audio
+`CanonicalWorkloadRecord`，并声明是否支持 independent request、Session 和媒体。
 完整名称见 [功能清单](features.md)。
 
 ## request view 与 session view
@@ -78,7 +74,7 @@ Profile 把来源字段转换成统一的 chat、completion、embedding、rerank
 
 ## 合成数据
 
-当 `dataset.generation` 存在时可以不配置 `dataset.path`：
+无源合成使用 `generated-dataset`（禁止 `path`）：
 
 ```yaml
 benchmark:
@@ -86,7 +82,7 @@ benchmark:
     database: results/generated.db
 activations:
   - name: generated-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: generated-dataset
     config:
       work_dir: work/generated
       tokenizer:
@@ -105,7 +101,8 @@ activations:
           value: 256
 ```
 
-`empirical-random` 从真实数据学习有限样本特征；`text-token-random` 从文本 token source 生成。
+`empirical-random` 从真实数据学习有限样本特征；`text-token-random` 从文本 token source 生成
+（仍选对应形状的 Dataset Plugin，并配置 `path` + `generation`）。
 
 ## 有界内存和缓存
 

@@ -59,7 +59,7 @@ _MEDIA_CAPABILITIES = {
 def _protocol_capabilities(plugin: str):
     catalog = frozen_catalog()
     activation = catalog.activate(
-        {"name": "protocol", "plugin": f"builtin/{plugin}", "config": {"base_url": "http://target"}},
+        {"name": "protocol", "plugin": f"{plugin}", "config": {"base_url": "http://target"}},
         expected_scope="run",
     )
     return catalog.create_provider(

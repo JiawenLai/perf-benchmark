@@ -74,11 +74,15 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
     )
     preparer = DatasetPreparer(config.work_dir)
 
-    monkeypatch.setattr("perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1)
+    monkeypatch.setattr(
+        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 1
+    )
     one = preparer.prepare_tokenizer_random(
         route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "one"
     )
-    monkeypatch.setattr("perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 4)
+    monkeypatch.setattr(
+        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 4
+    )
     many = preparer.prepare_tokenizer_random(
         route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "many"
     )

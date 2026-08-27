@@ -263,7 +263,7 @@ def test_each_point_metric_enforces_its_own_sample_minimum(tmp_path) -> None:
             policy = {
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": repetition,
-                "capacity": [
+                "slo": [
                     {
                         "metric": "request_throughput",
                         "statistic": "value",
@@ -307,7 +307,7 @@ def test_required_metric_absent_from_every_repetition_has_unavailable_evidence(
             policy = {
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": repetition,
-                "capacity": [
+                "slo": [
                     {
                         "metric": "request_throughput",
                         "statistic": "value",

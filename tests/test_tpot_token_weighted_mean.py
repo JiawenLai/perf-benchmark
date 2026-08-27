@@ -121,8 +121,8 @@ def test_tpot_token_weighted_mean_uses_decode_tokens_inside_each_window(
             "overall": 1_250,
             "last30s": 2_000 / 3,
             "drop_first_20pct": 8_000 / 7,
-            "steady": 1_250,
-            "steady_core": 1_250,
+            "steady_occupancy": 1_250,
+            "steady_strip_10pct": 1_250,
         }
     )
     assert summary.output_token_throughput == pytest.approx(27 / 100)
@@ -191,6 +191,6 @@ def test_tpot_token_weighted_mean_is_unavailable_without_positive_valid_weight(
         ("overall", None, "unavailable", "no_valid_samples"),
         ("last30s", None, "unavailable", "no_valid_samples"),
         ("drop_first_20pct", None, "unavailable", "no_valid_samples"),
-        ("steady", None, "unavailable", "not_applicable"),
-        ("steady_core", None, "unavailable", "not_applicable"),
+        ("steady_occupancy", None, "unavailable", "signal_not_applicable"),
+        ("steady_strip_10pct", None, "unavailable", "signal_not_applicable"),
     ]

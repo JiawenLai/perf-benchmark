@@ -75,7 +75,7 @@ class RequestRatePluginFactory:
 
 
 DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/request-rate",
+    plugin="request-rate",
     version="1",
     scope="run",
     config_schema=RequestRatePluginConfig,
@@ -89,4 +89,12 @@ def register(catalog: IndependentPluginCatalog) -> None:
     catalog.register(DESCRIPTOR)
 
 
-__all__ = ["DESCRIPTOR", "RequestRatePluginConfig", "RequestRatePluginFactory", "register"]
+from perf_benchmark.plugins.workload.request_rate import policies as policies  # noqa: E402
+
+__all__ = [
+    "DESCRIPTOR",
+    "RequestRatePluginConfig",
+    "RequestRatePluginFactory",
+    "policies",
+    "register",
+]

@@ -6,9 +6,12 @@ from collections.abc import Mapping as MappingABC
 from dataclasses import replace
 from typing import Mapping, NamedTuple
 
-from perf_benchmark.core.models import CriteriaLogic, MetricName
+from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import (
     FORMULA_VERSION,
+    STEADY_STRIP_10PCT_INVALID,
+    WINDOW_STEADY_OCCUPANCY,
+    WINDOW_STEADY_STRIP_10PCT,
     measurement_window_bounds,
     persisted_metric_values,
     workload_throughput_windows,
@@ -22,9 +25,8 @@ from perf_benchmark.results import occupancy
 from perf_benchmark.results.models import (
     MetricDistribution,
     TrialSummary,
-    metric_distribution_values,
 )
-from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
+from perf_benchmark.results.quality import MetricCriterion, calculate_goodput
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
 from perf_benchmark.results.trial_evidence import _TrialEvidenceReader
@@ -58,10 +60,17 @@ def _criteria(values: object, *, require_statistic: bool = False) -> tuple[Metri
             continue
         if not isinstance(item, MappingABC):
             raise TypeError("projection criterion must be an object")
-        if "statistic" in item:
+        if require_statistic or "statistic" in item:
+            statistic = item.get("statistic")
+            if (
+                require_statistic
+                and statistic is None
+                and "_" not in str(item.get("metric", ""))
+            ):
+                raise ValueError("trial metric criterion requires a canonical statistic")
             spec = MetricCriterionSpec.parse(
                 metric=str(item["metric"]),
-                statistic=str(item["statistic"]),
+                statistic=None if statistic is None else str(statistic),
                 operator=str(item["operator"]),
                 threshold=item["threshold"],
             )
@@ -69,11 +78,18 @@ def _criteria(values: object, *, require_statistic: bool = False) -> tuple[Metri
                 MetricCriterion(spec.metric, spec.operator, spec.threshold, spec.statistic)
             )
         else:
-            if require_statistic:
-                raise ValueError("trial metric criterion requires a canonical statistic")
+            metric = str(item["metric"]).strip().casefold()
+            # Accept short goodput names written into older/newer policy JSON.
+            aliases = {
+                "ttft": "ttft_ms",
+                "e2e": "e2e_ms",
+                "tpot": "tpot_ms",
+            }
             criteria.append(
                 MetricCriterion(
-                    str(item["metric"]), str(item["operator"]), float(item["threshold"])
+                    aliases.get(metric, metric),
+                    str(item["operator"]),
+                    float(item["threshold"]),
                 )
             )
     return tuple(criteria)
@@ -107,21 +123,7 @@ class TrialProjection:
             policy = json.loads(row[1])
             if not isinstance(policy, dict):
                 raise ValueError("trial projection policy must be a JSON object")
-            (
-                goodput_criteria,
-                sweep_guard_criteria,
-                sweep_guard_logic,
-                capacity_criteria,
-                capacity_logic,
-                threshold_tolerance_pct,
-            ) = (
-                _criteria(policy.get("goodput")),
-                _criteria(policy.get("sweep_guard"), require_statistic=True),
-                CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL)),
-                _criteria(policy.get("capacity"), require_statistic=True),
-                CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL)),
-                float(policy.get("threshold_tolerance_pct", 0)),
-            )
+            goodput_criteria = _criteria(policy.get("goodput"))
             workload_kind, workload_config = row[2], json.loads(row[3])
             measured_bounds = (
                 (int(row[4]), int(row[5]))
@@ -136,21 +138,31 @@ class TrialProjection:
                 workload_config,
                 policy["steady"],
             )
-            steady_bounds = occupancy_result["bounds_ns"]
-            window_bounds = measurement_window_bounds(measured_bounds, steady_bounds)
+            steady_occupancy_bounds = occupancy_result["bounds_ns"]
+            window_bounds = measurement_window_bounds(
+                measured_bounds, steady_occupancy_bounds
+            )
             unavailable_window_reasons: dict[str, str] = {}
-            if steady_bounds is None:
+            if steady_occupancy_bounds is None:
                 occupancy_diagnostics = occupancy_result["diagnostics"]
                 reason = (
                     str(occupancy_diagnostics.get("reason") or "steady_unavailable")
                     if isinstance(occupancy_diagnostics, Mapping)
                     else "steady_unavailable"
                 )
-                unavailable_window_reasons.update(steady=reason, steady_core=reason)
-            elif window_bounds["steady_core"] is None:
-                unavailable_window_reasons["steady_core"] = "steady_core_invalid"
+                unavailable_window_reasons.update(
+                    **{
+                        WINDOW_STEADY_OCCUPANCY: reason,
+                        WINDOW_STEADY_STRIP_10PCT: reason,
+                    }
+                )
+            elif window_bounds[WINDOW_STEADY_STRIP_10PCT] is None:
+                unavailable_window_reasons[WINDOW_STEADY_STRIP_10PCT] = (
+                    STEADY_STRIP_10PCT_INVALID
+                )
             quality_qualified = (
-                occupancy_result["threshold"] is None or steady_bounds is not None
+                occupancy_result["threshold"] is None
+                or steady_occupancy_bounds is not None
             )
             client_healthy = bool(
                 (diagnostics.get("client_health") or {}).get("healthy", True)
@@ -248,14 +260,6 @@ class TrialProjection:
                 name: _distribution(evidence, trial_id, name, measured_bounds)
                 for name in MetricName
             }
-            steady_distributions = (
-                {
-                    name: _distribution(evidence, trial_id, name, steady_bounds)
-                    for name in MetricName
-                }
-                if steady_bounds is not None
-                else None
-            )
             workload_windows = workload_throughput_windows(
                 (
                     (
@@ -281,62 +285,6 @@ class TrialProjection:
                 workload_config,
             )
             overall_metrics = window_metrics["overall"]
-            use_steady_quality = occupancy_result["threshold"] is not None
-            quality_window = workload_windows.get("steady") if use_steady_quality else None
-            quality_distributions = steady_distributions if quality_window is not None else distributions
-            tpot_distribution = (quality_distributions or {}).get(
-                MetricName.TPOT_MS, _empty_distribution()
-            )
-            decode_distribution = (quality_distributions or {}).get(
-                MetricName.DECODE_THROUGHPUT, _empty_distribution()
-            )
-            quality_metric_window = window_metrics[
-                "steady" if use_steady_quality and quality_window is not None else "overall"
-            ]
-            trial_values = {
-                "request_throughput": (
-                    quality_window or workload_windows.get("overall") or {}
-                ).get("rps"),
-                "output_token_throughput": (
-                    quality_window or workload_windows.get("overall") or {}
-                ).get("completion"),
-                **metric_distribution_values("ttft", (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution())),
-                **metric_distribution_values("e2e", (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution())),
-                **metric_distribution_values("itl", (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution())),
-                **metric_distribution_values(
-                    "tpot",
-                    tpot_distribution,
-                ),
-                **metric_distribution_values(
-                    MetricName.DECODE_THROUGHPUT.value,
-                    decode_distribution,
-                    descending=True,
-                ),
-                "tpot.twm": quality_metric_window.get("tpot", {}).get("twm"),
-                "decode_throughput.hm": quality_metric_window.get(
-                    "decode_throughput", {}
-                ).get("hm"),
-                "decode_throughput.twm": quality_metric_window.get(
-                    "decode_throughput", {}
-                ).get("twm"),
-            }
-            capacity_quality = evaluate_criteria(
-                trial_values,
-                capacity_criteria,
-                capacity_logic,
-                threshold_tolerance_pct=threshold_tolerance_pct,
-            )
-            sweep_quality = evaluate_criteria(
-                trial_values,
-                sweep_guard_criteria,
-                sweep_guard_logic,
-                threshold_tolerance_pct=threshold_tolerance_pct,
-            )
-            capacity_quality = capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks) if not quality_qualified and capacity_quality.checks else capacity_quality
-            sweep_quality = (
-                sweep_quality.__class__(False, sweep_quality.logic, sweep_quality.checks)
-                if not quality_qualified and sweep_quality.checks else sweep_quality
-            )
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
@@ -368,8 +316,6 @@ class TrialProjection:
                     succeeded=succeeded,
                     criteria=goodput_criteria,
                 ),
-                sweep_guard=sweep_quality,
-                capacity=capacity_quality,
                 total_prompt_tokens=token_row[3],
                 total_completion_tokens=token_row[4],
                 total_cached_tokens=overall_metrics["total_cached_tokens"]["value"],
@@ -430,9 +376,9 @@ class TrialProjection:
                 ),
                 steady_successful_concurrency=(
                     occupancy.concurrency(
-                        connection, trial_id, measured_bounds, "successful_requests", steady_bounds
+                        connection, trial_id, measured_bounds, "successful_requests", steady_occupancy_bounds
                     )
-                    if steady_bounds is not None
+                    if steady_occupancy_bounds is not None
                     else None
                 ),
                 overall_actual_in_flight_concurrency=occupancy.concurrency(
@@ -440,9 +386,9 @@ class TrialProjection:
                 ),
                 steady_actual_in_flight_concurrency=(
                     occupancy.concurrency(
-                        connection, trial_id, measured_bounds, "requests", steady_bounds
+                        connection, trial_id, measured_bounds, "requests", steady_occupancy_bounds
                     )
-                    if steady_bounds is not None
+                    if steady_occupancy_bounds is not None
                     else None
                 ),
                 overall_actual_active_sessions=(
@@ -452,19 +398,19 @@ class TrialProjection:
                 ),
                 steady_actual_active_sessions=(
                     occupancy.concurrency(
-                        connection, trial_id, measured_bounds, "sessions", steady_bounds
+                        connection, trial_id, measured_bounds, "sessions", steady_occupancy_bounds
                     )
-                    if steady_bounds is not None and workload_kind in _SESSION_WORKLOAD_KINDS
+                    if steady_occupancy_bounds is not None and workload_kind in _SESSION_WORKLOAD_KINDS
                     else None
                 ),
                 max_observed_occupancy=occupancy_result["maximum"],
                 steady_occupancy_threshold=occupancy_result["threshold"],
-                steady_state_available=steady_bounds is not None,
+                steady_state_available=steady_occupancy_bounds is not None,
                 capacity_qualified=quality_qualified and client_healthy,
                 sweep_qualified=quality_qualified and client_healthy,
                 steady_duration_s=(
-                    (steady_bounds[1] - steady_bounds[0]) / 1e9
-                    if steady_bounds is not None
+                    (steady_occupancy_bounds[1] - steady_occupancy_bounds[0]) / 1e9
+                    if steady_occupancy_bounds is not None
                     else None
                 ),
                 underfill_duration_s=occupancy_result["underfill_ns"] / 1e9,
@@ -537,7 +483,7 @@ class TrialProjection:
                 (
                     int(request.allow_incomplete),
                     persisted_diagnostics,
-                    (steady_bounds[1] - steady_bounds[0]) if steady_bounds is not None else None,
+                    (steady_occupancy_bounds[1] - steady_occupancy_bounds[0]) if steady_occupancy_bounds is not None else None,
                     FORMULA_VERSION,
                     trial_id,
                 ),

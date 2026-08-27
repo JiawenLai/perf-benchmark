@@ -9,8 +9,8 @@ from perf_benchmark.results.facts import (
 )
 
 STEADY_POLICY = {
-    "kind": "occupancy_v1",
-    "min_occupancy_ratio": 0.9,
+    "name": "fixed_target_occupancy",
+    "min_ratio": 0.9,
     "min_duration_s": 1.0,
 }
 

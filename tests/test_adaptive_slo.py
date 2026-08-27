@@ -161,7 +161,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
             slo={"criteria": [_criterion()]},
         ),
         warmup=DisabledWarmupPluginConfig(),
-        quality=QualityConfig(steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}),
+        quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
     binding = resolve_dataset_profile_binding(config.dataset)
@@ -220,7 +220,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
             slo={"criteria": [_criterion()]},
         ),
         warmup=DisabledWarmupPluginConfig(),
-        quality=QualityConfig(steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}),
+        quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
     binding = resolve_dataset_profile_binding(config.dataset)
@@ -478,7 +478,7 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
                 trials=trials,
                 warmup=DisabledWarmupPluginConfig(),
                 quality=QualityConfig(
-                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
                 ),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
@@ -534,7 +534,7 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
                 ),
                 warmup=DisabledWarmupPluginConfig(),
                 quality=QualityConfig(
-                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
                 ),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
@@ -614,7 +614,7 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
                 ),
                 warmup=DisabledWarmupPluginConfig(),
                 quality=QualityConfig(
-                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
                 ),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
@@ -678,7 +678,7 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
                 ),
                 warmup=RequestRatioWarmupPluginConfig(ratio=1, concurrency=1),
                 quality=QualityConfig(
-                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
                 ),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )

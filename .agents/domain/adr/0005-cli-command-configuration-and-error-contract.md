@@ -1,3 +1,10 @@
+---
+status: accepted
+partial_superseded_by: ADR-0078
+---
+
+> Partial supersession: Benchmark Case **TOML** and TOML override-order clauses are superseded by ADR-0078 (YAML-only Cases). Generation-as-Plugin clauses remain partially replaced by ADR-0034/0041/0045 as noted below. Remaining CLI/error contract stands.
+
 # CLI Command, Configuration, and Error Contract
 
 - 状态：Accepted

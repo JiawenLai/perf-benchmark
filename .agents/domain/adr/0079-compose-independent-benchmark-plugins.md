@@ -25,7 +25,14 @@ events, or artifact references. New Contracts are added by the Chassis first, no
 
 This deliberately does not copy Cordis's everything-is-a-plugin or dynamic service-injection model. There is no
 hot installation, unloading, permission system, external Plugin process runtime, or Plugin dependency resolver;
-catalog discovery occurs at process start and changes take effect only after restart. Dataset, Workload,
+catalog discovery occurs at process start and changes take effect only after restart. Dataset (Activation
+compiles to `DatasetConfig` only; Loading and Profile Normalizers stay Chassis/Profile-owned), Workload,
 Protocol, Selection, Telemetry, Analyzer, Exporter, Reporter, and Result Sink are Plugin boundaries when they
-meet the four boundary tests. The Transport Runtime and Authoritative Fact Store remain Chassis infrastructure;
-Result Sink Plugins deliver already committed projections and never own facts.
+meet the four boundary tests. The Transport Runtime, Dataset Loading Module, and Authoritative Fact Store remain
+Chassis infrastructure; Result Sink Plugins deliver already committed projections and never own facts.
+
+Current built-in Dataset Plugins are thin catalog descriptors: one Plugin identity per Chassis
+`ProfileDefinition`, often registered from `plugins/dataset/registry.py` rather than a per-shape package that
+embeds the Normalizer. Independence remains configuration- and dependency-level; it does not require every
+executable line to live under `plugins/`. Moving Normalizer ownership into per-shape plugin packages is
+deferred, not current law.

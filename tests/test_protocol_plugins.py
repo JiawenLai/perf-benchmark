@@ -17,16 +17,16 @@ def _catalog() -> IndependentPluginCatalog:
 
 
 PROTOCOL_CASES = [
-    ("builtin/openai-chat", "openai-chat", True),
-    ("builtin/openai-responses", "openai-responses", True),
-    ("builtin/kts", "kts", True),
-    ("builtin/mistral-chat", "mistral-chat", True),
-    ("builtin/openai-multimodal", "openai-multimodal", True),
-    ("builtin/mindie", "mindie", True),
-    ("builtin/openai-completions", "openai-completions", True),
-    ("builtin/openai-embeddings", "openai-embeddings", False),
-    ("builtin/openai-rerank", "openai-rerank", False),
-    ("builtin/openai-audio", "openai-audio", True),
+    ("openai-chat", "openai-chat", True),
+    ("openai-responses", "openai-responses", True),
+    ("kts", "kts", True),
+    ("mistral-chat", "mistral-chat", True),
+    ("openai-multimodal", "openai-multimodal", True),
+    ("mindie", "mindie", True),
+    ("openai-completions", "openai-completions", True),
+    ("openai-embeddings", "openai-embeddings", False),
+    ("openai-rerank", "openai-rerank", False),
+    ("openai-audio", "openai-audio", True),
 ]
 
 
@@ -50,7 +50,7 @@ def test_every_installed_protocol_has_executable_typed_factory(
     assert provider.target.protocol.kind == kind
     assert provider.target.protocol.stream is stream
     assert activation.manifest["source"] == (
-        f"perf_benchmark.plugins.protocol.{plugin.removeprefix('builtin/').replace('-', '_')}"
+        f"perf_benchmark.plugins.protocol.{plugin.removeprefix('').replace('-', '_')}"
     )
     assert activation.manifest["factory"].startswith(activation.manifest["source"] + ".")
 
@@ -72,7 +72,7 @@ def test_protocol_activation_rejects_unknown_fields_and_preserves_runtime_header
         catalog.activate(
             {
                 "name": "protocol",
-                "plugin": "builtin/openai-responses",
+                "plugin": "openai-responses",
                 "config": {"base_url": "http://target", "unknown": True},
             },
             expected_scope="run",
@@ -81,7 +81,7 @@ def test_protocol_activation_rejects_unknown_fields_and_preserves_runtime_header
     activation = catalog.activate(
         {
             "name": "protocol",
-            "plugin": "builtin/openai-responses",
+            "plugin": "openai-responses",
             "config": {
                 "base_url": "http://target",
                 "extra_headers": {"Authorization": "Bearer secret"},
@@ -100,7 +100,7 @@ def test_protocol_plugins_preserve_api_key_selection_policy(tmp_path: Path) -> N
     activation = catalog.activate(
         {
             "name": "protocol",
-            "plugin": "builtin/openai-responses",
+            "plugin": "openai-responses",
             "config": {
                 "base_url": "http://target",
                 "api_key_strategy": "random",

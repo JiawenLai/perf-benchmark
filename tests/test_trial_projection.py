@@ -26,8 +26,8 @@ from perf_benchmark.results.schema import ResultDatabase
 
 
 _STEADY_POLICY = {
-    "kind": "occupancy_v1",
-    "min_occupancy_ratio": 0.9,
+    "name": "fixed_target_occupancy",
+    "min_ratio": 0.9,
     "min_duration_s": 1.0,
 }
 
@@ -44,11 +44,11 @@ def test_projection_contract_has_one_typed_request_shape() -> None:
     (
         {},
         {"steady": {}},
-        {"steady": {"kind": "other"}},
+        {"steady": {"name": "other"}},
         {
             "steady": {
-                "kind": "occupancy_v1",
-                "min_occupancy_ratio": 2,
+                "name": "fixed_target_occupancy",
+                "min_ratio": 2,
                 "min_duration_s": 1,
             }
         },
@@ -70,7 +70,12 @@ def test_trial_rejects_missing_or_invalid_steady_policy(tmp_path: Path, policy) 
 
 
 def _started_trial(
-    path: Path, *, config: dict | None = None, workload_kind: str = "fixed-concurrency", **limits: int | float
+    path: Path,
+    *,
+    config: dict | None = None,
+    workload_kind: str = "fixed-concurrency",
+    projection_policy: dict | None = None,
+    **limits: int | float,
 ) -> tuple[PersistedFactIngestion, TrialProjection]:
     facts = PersistedFactIngestion(ResultDatabase(path), **limits)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
@@ -80,7 +85,7 @@ def _started_trial(
         workload_kind=workload_kind,
         config=config or {},
         trial_facts=trial_facts(),
-        projection_policy={"steady": _STEADY_POLICY},
+        projection_policy=projection_policy or {"steady": _STEADY_POLICY},
     )
     return facts, TrialProjection(facts.database)
 
@@ -149,23 +154,24 @@ def test_projection_commits_complete_empty_trial_result(tmp_path: Path) -> None:
     assert (summary.total, summary.succeeded, summary.failed) == (0, 0, 0)
     assert summary.ttft.count == 0
     assert tuple(summary.window_metrics) == (
-        "overall", "last30s", "drop_first_20pct", "steady", "steady_core"
+        "overall", "last30s", "drop_first_20pct", "steady_occupancy", "steady_strip_10pct"
     )
     assert summary.window_metrics["overall"]["ttft"]["am"] is None
-    assert summary.window_metadata["steady"] == {
+    assert summary.window_metadata["steady_occupancy"] == {
         "start_ns": None,
         "end_ns": None,
         "duration_ns": None,
         "available": False,
-        "unavailable_reason": "not_applicable",
+        "unavailable_reason": "signal_not_applicable",
     }
     assert status == "completed"
     assert json.loads(diagnostics) == {
         "projection": "complete",
         "steady_window": {
             "available": False,
-            "policy": "occupancy_v1",
-            "reason": "not_applicable",
+            "policy": "fixed_target_occupancy",
+            "signal": None,
+            "reason": "signal_not_applicable",
         },
     }
     assert completed_at is not None
@@ -192,14 +198,13 @@ def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
         trial_facts=trial_facts(),
         projection_policy={
             "steady": _STEADY_POLICY,
-            "capacity": [
+            "goodput": [
                 {
-                    "metric": "ttft",
-                    "statistic": "p95",
-                    "operator": ">=",
-                    "threshold": "1ms",
+                    "metric": "ttft_ms",
+                    "operator": "<=",
+                    "threshold": 1,
                 }
-            ]
+            ],
         },
     )
 
@@ -211,10 +216,32 @@ def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
         policy, duration_ns = connection.execute(
             "SELECT projection_policy_json, steady_duration_ns FROM trials WHERE trial_id='trial'"
         ).fetchone()
-    assert json.loads(policy)["capacity"][0]["threshold"] == "1ms"
+    assert json.loads(policy)["goodput"][0]["threshold"] == 1
     assert duration_ns is None
-    assert summary.capacity.passed is False
     assert summary.capacity_qualified is True
+
+
+def test_open_loop_request_rate_has_no_steady_window(tmp_path: Path) -> None:
+    facts, projection = _started_trial(
+        tmp_path / "request-rate-no-steady.db",
+        workload_kind="request-rate",
+        config={"request_rate": 10.0, "max_in_flight_requests": 2},
+    )
+    with facts.database.connect() as connection:
+        _insert_attempt(
+            connection, attempt_id="a", started_ns=0, completed_ns=2_000_000_000
+        )
+        _insert_attempt(
+            connection, attempt_id="b", started_ns=0, completed_ns=2_000_000_000
+        )
+
+    summary = projection.project(TrialProjectionRequest("trial", 2_000_000_000))
+
+    assert summary.steady_state_available is False
+    assert summary.window_metadata["steady_occupancy"]["unavailable_reason"] == (
+        "signal_not_applicable"
+    )
+    assert summary.sweep_qualified is True
 
 
 def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
@@ -252,37 +279,37 @@ def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
     assert summary.steady_actual_in_flight_concurrency == pytest.approx(7 / 3)
     assert summary.overall_actual_active_sessions is None
     assert summary.steady_actual_active_sessions is None
-    assert summary.window_metrics["steady"]["workload_rps"]["value"] is not None
-    assert summary.window_metadata["steady"] == {
+    assert summary.window_metrics["steady_occupancy"]["workload_rps"]["value"] is not None
+    assert summary.window_metadata["steady_occupancy"] == {
         "start_ns": 0,
         "end_ns": 3_000_000_000,
         "duration_ns": 3_000_000_000,
         "available": True,
         "unavailable_reason": None,
     }
-    assert summary.window_metadata["steady_core"] == {
+    assert summary.window_metadata["steady_strip_10pct"] == {
         "start_ns": 300_000_000,
         "end_ns": 2_700_000_000,
         "duration_ns": 2_400_000_000,
         "available": True,
         "unavailable_reason": None,
     }
-    assert summary.window_metrics["steady"]["ttft"]["n"] == 1
-    assert summary.window_metrics["steady_core"]["ttft"]["n"] == 0
+    assert summary.window_metrics["steady_occupancy"]["ttft"]["n"] == 1
+    assert summary.window_metrics["steady_strip_10pct"]["ttft"]["n"] == 0
     with facts.database.connect() as connection:
         windows = connection.execute(
             "SELECT window,start_ns,end_ns,duration_ns,available,unavailable_reason,"
             "formula_version FROM trial_windows WHERE trial_id='trial' "
-            "AND window IN ('steady','steady_core') ORDER BY window"
+            "AND window IN ('steady_occupancy','steady_strip_10pct') ORDER BY window"
         ).fetchall()
         inapplicable = connection.execute(
             "SELECT metric FROM metric_points WHERE trial_id='trial' "
             "AND metric IN ('target_active_sessions','actual_active_sessions')"
         ).fetchall()
     assert windows == [
-        ("steady", 0, 3_000_000_000, 3_000_000_000, 1, None, FORMULA_VERSION),
+        ("steady_occupancy", 0, 3_000_000_000, 3_000_000_000, 1, None, FORMULA_VERSION),
         (
-            "steady_core",
+            "steady_strip_10pct",
             300_000_000,
             2_700_000_000,
             2_400_000_000,
@@ -295,7 +322,7 @@ def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
     html = render_trial_html(ReportQueryService(facts.database.path).load_trial("trial"))
     assert (
         "<th>Overall</th><th>Last 30s</th><th>Drop first 20%</th>"
-        "<th>Steady</th><th>Steady core (-10%/-10%)</th>"
+        "<th>Steady occupancy</th><th>Steady strip 10%</th>"
     ) in html
 
 
@@ -335,17 +362,7 @@ def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path
         workload_kind="fixed-concurrency",
         config={"concurrency": 2},
         trial_facts=trial_facts(),
-        projection_policy={
-            "steady": _STEADY_POLICY,
-            "capacity": [
-                {
-                    "metric": "ttft",
-                    "statistic": "p95",
-                    "operator": ">=",
-                    "threshold": "0ms",
-                }
-            ]
-        },
+        projection_policy={"steady": _STEADY_POLICY},
     )
     with facts.database.connect() as connection:
         _insert_attempt(
@@ -365,23 +382,22 @@ def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path
     assert summary.steady_state_available is False
     assert summary.capacity_qualified is False
     assert summary.sweep_qualified is False
-    assert summary.capacity.passed is False
-    assert summary.window_metrics["steady"]["workload_rps"]["value"] is None
+    assert summary.window_metrics["steady_occupancy"]["workload_rps"]["value"] is None
     assert summary.request_throughput == pytest.approx(0.5)
-    assert summary.window_metadata["steady"]["unavailable_reason"] == "target_not_reached"
-    assert summary.window_metadata["steady_core"]["unavailable_reason"] == "target_not_reached"
+    assert summary.window_metadata["steady_occupancy"]["unavailable_reason"] == "target_not_reached"
+    assert summary.window_metadata["steady_strip_10pct"]["unavailable_reason"] == "target_not_reached"
     with facts.database.connect() as connection:
         assert connection.execute(
             "SELECT window,unavailable_reason FROM trial_windows WHERE trial_id='trial' "
-            "AND window IN ('steady','steady_core') ORDER BY window"
+            "AND window IN ('steady_occupancy','steady_strip_10pct') ORDER BY window"
         ).fetchall() == [
-            ("steady", "target_not_reached"),
-            ("steady_core", "target_not_reached"),
+            ("steady_occupancy", "target_not_reached"),
+            ("steady_strip_10pct", "target_not_reached"),
         ]
         unavailable_points = connection.execute(
             "SELECT window,value,availability,unavailable_reason,valid_sample_count,"
             "expected_sample_count,missing_sample_count FROM metric_points "
-            "WHERE trial_id='trial' AND window IN ('steady','steady_core')"
+            "WHERE trial_id='trial' AND window IN ('steady_occupancy','steady_strip_10pct')"
         ).fetchall()
         assert unavailable_points
         assert all(
@@ -418,15 +434,11 @@ def test_fixed_concurrency_without_steady_keeps_empty_quality_criteria_passing(
     assert summary.steady_state_available is False
     assert summary.capacity_qualified is False
     assert summary.sweep_qualified is False
-    assert summary.capacity.passed is True
-    assert summary.capacity.checks == ()
-    assert summary.sweep_guard.passed is True
-    assert summary.sweep_guard.checks == ()
-    assert summary.window_metadata["steady"]["unavailable_reason"] == "steady_too_short"
-    assert summary.window_metadata["steady_core"]["unavailable_reason"] == "steady_too_short"
+    assert summary.window_metadata["steady_occupancy"]["unavailable_reason"] == "steady_too_short"
+    assert summary.window_metadata["steady_strip_10pct"]["unavailable_reason"] == "steady_too_short"
 
 
-def test_invalid_steady_core_bounds_are_explicitly_unavailable(
+def test_invalid_steady_strip_10pct_bounds_are_explicitly_unavailable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -444,7 +456,8 @@ def test_invalid_steady_core_bounds_are_explicitly_unavailable(
             "target_concurrency": 1,
             "target_active_sessions": None,
             "diagnostics": {
-                "policy": "occupancy_v1",
+                "policy": "fixed_target_occupancy",
+                "signal": "in_flight_requests",
                 "available": True,
                 "reason": None,
             },
@@ -456,34 +469,34 @@ def test_invalid_steady_core_bounds_are_explicitly_unavailable(
             "overall": measured,
             "last30s": (70_000_000_000, 100_000_000_000),
             "drop_first_20pct": (20_000_000_000, 100_000_000_000),
-            "steady": steady,
-            "steady_core": None,
+            "steady_occupancy": steady,
+            "steady_strip_10pct": None,
         },
     )
 
     summary = projection.project(TrialProjectionRequest("trial", 100_000_000_000))
 
-    assert summary.window_metadata["steady"] == {
+    assert summary.window_metadata["steady_occupancy"] == {
         "start_ns": 10_000_000_000,
         "end_ns": 20_000_000_000,
         "duration_ns": 10_000_000_000,
         "available": True,
         "unavailable_reason": None,
     }
-    assert summary.window_metadata["steady_core"] == {
+    assert summary.window_metadata["steady_strip_10pct"] == {
         "start_ns": None,
         "end_ns": None,
         "duration_ns": None,
         "available": False,
-        "unavailable_reason": "steady_core_invalid",
+        "unavailable_reason": "steady_strip_10pct_invalid",
     }
     with facts.database.connect() as connection:
         assert connection.execute(
             "SELECT window,available,unavailable_reason FROM trial_windows "
-            "WHERE trial_id='trial' AND window IN ('steady','steady_core') ORDER BY window"
+            "WHERE trial_id='trial' AND window IN ('steady_occupancy','steady_strip_10pct') ORDER BY window"
         ).fetchall() == [
-            ("steady", 1, None),
-            ("steady_core", 0, "steady_core_invalid"),
+            ("steady_occupancy", 1, None),
+            ("steady_strip_10pct", 0, "steady_strip_10pct_invalid"),
         ]
 
 
@@ -556,13 +569,13 @@ def test_window_concurrency_clips_request_attempt_and_session_intervals(
         "overall": (1 / 4, 1 / 2, 13 / 10),
         "last30s": (1 / 6, 11 / 10, 5 / 3),
         "drop_first_20pct": (5 / 16, 5 / 8, 11 / 8),
-        "steady": (1 / 2, 37 / 30, 2),
-        "steady_core": (1 / 2, 31 / 24, 2),
+        "steady_occupancy": (1 / 2, 37 / 30, 2),
+        "steady_strip_10pct": (1 / 2, 31 / 24, 2),
     }
     assert summary.target_active_sessions == 2
     assert summary.target_concurrency is None
-    assert summary.window_metadata["steady"]["start_ns"] == 60_000_000_000
-    assert summary.window_metadata["steady"]["end_ns"] == 90_000_000_000
+    assert summary.window_metadata["steady_occupancy"]["start_ns"] == 60_000_000_000
+    assert summary.window_metadata["steady_occupancy"]["end_ns"] == 90_000_000_000
     for window, values in expected.items():
         metrics = summary.window_metrics[window]
         assert metrics["successful_concurrency"]["value"] == pytest.approx(values[0])
@@ -716,7 +729,7 @@ async def test_overall_ttft_statistics_flow_from_persisted_facts_to_report(
     report = ReportQueryService(facts.database.path).load_trial("trial")
     assert report.summary["window_metrics"]["overall"]["ttft"]["am"] == 5.5
     html = render_trial_html(report)
-    search_windows = "overall last 30s drop first 20% steady steady core (-10%/-10%)"
+    search_windows = "overall last 30s drop first 20% steady occupancy steady strip 10%"
     assert (
         f'<tr data-search="ttft n / eligible {search_windows}"><td>TTFT</td>'
         "<td>N / eligible</td>"
@@ -726,7 +739,7 @@ async def test_overall_ttft_statistics_flow_from_persisted_facts_to_report(
         f'<tr data-search="ttft am {search_windows}"><td>TTFT</td><td>AM</td><td>ms</td>'
         "<td>5.500</td>"
     ) in html
-    assert "not_applicable" in html
+    assert "signal_not_applicable" in html
 
 
 @pytest.mark.asyncio
@@ -848,7 +861,7 @@ def test_workload_throughput_uses_terminal_logical_requests_in_all_five_windows(
             "completion": 10 / 80,
             "total": 60 / 80,
         },
-        "steady": {
+        "steady_occupancy": {
             "rps": 3 / 100,
             "prompt": 60 / 100,
             "new_prompt": 45 / 100,
@@ -856,7 +869,7 @@ def test_workload_throughput_uses_terminal_logical_requests_in_all_five_windows(
             "completion": 12 / 100,
             "total": 72 / 100,
         },
-        "steady_core": {
+        "steady_strip_10pct": {
             "rps": 3 / 80,
             "prompt": 60 / 80,
             "new_prompt": 45 / 80,
@@ -962,19 +975,19 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
             "available": True,
             "unavailable_reason": None,
         },
-        "steady": {
+        "steady_occupancy": {
             "start_ns": None,
             "end_ns": None,
             "duration_ns": None,
             "available": False,
-            "unavailable_reason": "not_applicable",
+            "unavailable_reason": "signal_not_applicable",
         },
-        "steady_core": {
+        "steady_strip_10pct": {
             "start_ns": None,
             "end_ns": None,
             "duration_ns": None,
             "available": False,
-            "unavailable_reason": "not_applicable",
+            "unavailable_reason": "signal_not_applicable",
         },
     }
     assert summary.window_metrics["overall"]["ttft"]["n"] == 4
@@ -1002,7 +1015,7 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
         unavailable_steady = connection.execute(
             "SELECT metric,statistic,value,availability,unavailable_reason,"
             "valid_sample_count,expected_sample_count,missing_sample_count "
-            "FROM metric_points WHERE trial_id='trial' AND window='steady' "
+            "FROM metric_points WHERE trial_id='trial' AND window='steady_occupancy' "
             "AND scope='trial' ORDER BY metric,statistic"
         ).fetchall()
         connection.execute(
@@ -1018,7 +1031,7 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
     assert unavailable_tail == (None, "unavailable", "no_valid_samples", 0, 0, 0)
     assert {(row[0], row[1]) for row in unavailable_steady} == last30_contract
     assert all(
-        row[2:] == (None, "unavailable", "not_applicable", 0, 0, 0)
+        row[2:] == (None, "unavailable", "signal_not_applicable", 0, 0, 0)
         for row in unavailable_steady
     )
 
@@ -1026,12 +1039,12 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
     csv_output = service.export("trial", "csv", tmp_path / "unavailable-windows.csv")
     with csv_output.open(encoding="utf-8", newline="") as stream:
         csv_rows = list(csv.DictReader(stream))
-    steady_csv = [row for row in csv_rows if row["window"] == "steady"]
+    steady_csv = [row for row in csv_rows if row["window"] == "steady_occupancy"]
     assert {(row["metric"], row["statistic"]) for row in steady_csv} == last30_contract
     assert all(
         row["value"] == ""
         and row["availability"] == "unavailable"
-        and row["unavailable_reason"] == "not_applicable"
+        and row["unavailable_reason"] == "signal_not_applicable"
         for row in steady_csv
     )
 
@@ -1041,14 +1054,14 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
     workbook = load_workbook(xlsx_output, read_only=True, data_only=True)
     rows = list(workbook["metric_statistics"].iter_rows(values_only=True))
     header = {name: index for index, name in enumerate(rows[0])}
-    steady_xlsx = [row for row in rows[1:] if row[header["window"]] == "steady"]
+    steady_xlsx = [row for row in rows[1:] if row[header["window"]] == "steady_occupancy"]
     assert {
         (row[header["metric"]], row[header["statistic"]]) for row in steady_xlsx
     } == last30_contract
     assert all(
         row[header["value"]] is None
         and row[header["availability"]] == "unavailable"
-        and row[header["unavailable_reason"]] == "not_applicable"
+        and row[header["unavailable_reason"]] == "signal_not_applicable"
         for row in steady_xlsx
     )
 

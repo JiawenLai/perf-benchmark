@@ -192,7 +192,7 @@ def test_every_generation_route_is_worker_count_invariant(
     )
     preparer = DatasetPreparer(tmp_path / "work")
     monkeypatch.setattr(
-        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1
+        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 1
     )
     route = _route(config)
     prepare = {
@@ -208,7 +208,7 @@ def test_every_generation_route_is_worker_count_invariant(
     )
     first_records = _records(first)
     monkeypatch.setattr(
-        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 4
+        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 4
     )
     second = prepare(
         route,

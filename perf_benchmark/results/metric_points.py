@@ -1,24 +1,19 @@
 from __future__ import annotations
 
-import json
 import sqlite3
-from dataclasses import asdict, fields, replace
+from dataclasses import asdict, fields
 from typing import Any, Iterator, Mapping
 
 from perf_benchmark.core.models import MetricName
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_VERSION, WINDOW_STEADY_OCCUPANCY
 from perf_benchmark.results.models import (
-    CriteriaSummary,
     GoodputSummary,
     MetricDistribution,
     TrialSummary,
 )
-from perf_benchmark.core.models import CriteriaLogic
-from perf_benchmark.results.quality import MetricCriterion, evaluate_criteria
 from perf_benchmark.results.metric_catalog import (
     METRIC_UNITS,
     REPORT_METRICS_BY_GROUP,
-    MetricCriterionSpec,
 )
 
 
@@ -146,9 +141,7 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
                 continue
             unit = METRIC_UNITS.get(
                 metric,
-                {"goodput": "mixed", "sweep_guard": "boolean", "capacity": "boolean"}.get(
-                    metric, "count"
-                ),
+                {"goodput": "mixed"}.get(metric, "count"),
             )
             for statistic, nested in value.items():
                 if isinstance(nested, (int, float)) and not isinstance(nested, bool):
@@ -343,7 +336,10 @@ def load_trial_summary_from_metric_points(
 ) -> TrialSummary:
     canonical = load_summary_from_metric_points(connection, trial_id)
     windows = canonical["window_metrics"]
-    overall, steady = windows["overall"], windows.get("steady", {})
+    overall, steady_occupancy = (
+        windows["overall"],
+        windows.get(WINDOW_STEADY_OCCUPANCY, {}),
+    )
 
     def point(metric: str, *, window: Mapping[str, Any] = overall) -> Any:
         values = window.get(metric)
@@ -381,13 +377,17 @@ def load_trial_summary_from_metric_points(
         new_prompt_throughput=point("workload_new_prompt"),
         total_token_throughput=point("workload_total"),
         overall_successful_concurrency=point("successful_concurrency"),
-        steady_successful_concurrency=point("successful_concurrency", window=steady),
+        steady_successful_concurrency=point(
+            "successful_concurrency", window=steady_occupancy
+        ),
         overall_actual_in_flight_concurrency=point("actual_in_flight_concurrency"),
         steady_actual_in_flight_concurrency=point(
-            "actual_in_flight_concurrency", window=steady
+            "actual_in_flight_concurrency", window=steady_occupancy
         ),
         overall_actual_active_sessions=point("actual_active_sessions"),
-        steady_actual_active_sessions=point("actual_active_sessions", window=steady),
+        steady_actual_active_sessions=point(
+            "actual_active_sessions", window=steady_occupancy
+        ),
         goodput=GoodputSummary(
             int(point("goodput_qualified") or 0),
             point("goodput_rate") or 0.0,
@@ -409,10 +409,6 @@ def load_trial_summary_from_metric_points(
         "session_subsequent_turn_ttft",
     ):
         summary[name] = distribution(name)
-    for name in ("sweep_guard", "capacity"):
-        summary[name] = CriteriaSummary(
-            bool(overall.get(name, {}).get("passed", True)), CriteriaLogic.ALL, ()
-        )
     for name in (
         "total",
         "offered",
@@ -443,56 +439,7 @@ def load_trial_summary_from_metric_points(
         if name in summary:
             summary[name] = bool(summary[name])
     result = TrialSummary(**summary)
-    policy_row = connection.execute(
-        "SELECT projection_policy_json FROM trials WHERE trial_id=?", (trial_id,)
-    ).fetchone()
-    if policy_row is None:
-        return result
-    policy = json.loads(policy_row[0])
-    values = _projected_trial_metric_values(connection, trial_id)
-    decisions = {}
-    for name in ("sweep_guard", "capacity"):
-        criteria = tuple(
-            _trial_criterion(item)
-            for item in policy.get(name, ())
-        )
-        evaluated = evaluate_criteria(
-            values,
-            criteria,
-            CriteriaLogic(policy.get(f"{name}_logic", CriteriaLogic.ALL)),
-            threshold_tolerance_pct=float(policy.get("threshold_tolerance_pct", 0)),
-        )
-        decisions[name] = CriteriaSummary(
-            getattr(result, name).passed,
-            evaluated.logic,
-            evaluated.checks,
-        )
-    return replace(result, **decisions)
+    return result
 
 
-def _trial_criterion(item: Mapping[str, object]) -> MetricCriterion:
-    if "statistic" not in item:
-        raise ValueError("trial metric criterion requires a canonical statistic")
-    spec = MetricCriterionSpec.parse(
-        metric=str(item["metric"]),
-        statistic=str(item["statistic"]),
-        operator=str(item["operator"]),
-        threshold=item["threshold"],
-    )
-    return MetricCriterion(spec.metric, spec.operator, spec.threshold, spec.statistic)
 
-
-def _projected_trial_metric_values(
-    connection: sqlite3.Connection, trial_id: str
-) -> dict[str, float]:
-    values: dict[str, float] = {}
-    for metric, statistic, value in connection.execute(
-        "SELECT metric, statistic, value FROM metric_points "
-        "WHERE trial_id=? AND scope='trial' AND scope_id='' AND window='overall' "
-        "AND value IS NOT NULL",
-        (trial_id,),
-    ):
-        if statistic == "value":
-            continue
-        values[f"{metric}.{statistic}"] = float(value)
-    return values

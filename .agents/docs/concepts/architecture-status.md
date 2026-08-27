@@ -2,7 +2,7 @@
 
 > Agent 内部架构评估快照；公开架构以 `docs/architecture.md` 为准。
 
-本文记录 2026-08-10 工作树的架构状态。它面向维护者，结论以当前代码、架构门禁、
+本文记录 2026-08-26 工作树的架构状态（相对 2026-08-10 快照修订了命名与 schema 指针）。它面向维护者，结论以当前代码、架构门禁、
 全量测试和真实 Ollama E2E 为依据；代码是当前实现基线，
 其他文件保存规范性决策和仍有价值的验收证据。
 
@@ -14,7 +14,7 @@
 当前架构已经从“多个模式各自编排”收敛为一条可追溯主流程，核心模块的 seam 基本清晰：
 
 ```text
-EffectiveConfig + frozen ComponentGraph
+EffectiveConfig + frozen PluginGraph
   -> prepared dataset + frozen Selection
   -> Trial plan + frozen scheduling resolution
   -> TrialPhaseExecutor.execute(...)
@@ -52,6 +52,8 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 - 同 tick completion、timer、Permit 和 input 的顺序由 engine 固定，policy 只能返回 typed command。
 - SQLite 保存事实；报告、远端投影和质量判定从事实与 versioned metric points 读取。
 - 阻塞的 SQLite、prepared feed 和投影工作必须位于明确线程 seam。
+- Cross-process `RuntimeCommand`/`RuntimeEvent`（ADR 0086 + loopback 测试）是 Adapter 线协议；
+  live load path 仍用 in-process `RuntimeAdapter` + `EventEnvelope` Host Events。
 
 这些约束由 `tests/test_import_boundaries.py`、`tests/test_unified_load_engine.py`、
 `tests/test_prepared_workload_feed.py`、`tests/test_config_and_application.py`、
@@ -66,28 +68,29 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 
 | 范围 | 当前 | 门禁 | 余量 |
 |---|---:|---:|---:|
-| production 全包 | 12931 | 12950 | 19 |
-| 非 CLI command production | 11943 | 11950 | 7 |
-| CLI command adapters | 988 | 1005 | 17 |
-| core + engine + application | 4997 | 5050 | 53 |
-| datasets | 2900 | 2900 | 0 |
-| protocols | 879 | 900 | 21 |
-| results | 1850 | 1850 | 0 |
+| production 全包 | 见 `test_code_size_gates` | 12950 | 紧 |
+| datasets 非 loading | ~541 | 2900 | 大量 |
+| PLUGIN_SURFACE | ~1811 | 1820 | ~9（含 Catalog telemetry/analyzer） |
+| results 通用桶 | ~1512 | 1520 | ~8 |
+| results 包（除 trial_evidence） | ~3992 | 4000 | ~8 |
+
+> 上表为 2026-08-26 修订；勿再引用过时的 datasets/results「余量 0 / 门禁 1850」数字。
+> Cross-process Runtime Protocol loopback 与 Session `CANDIDATE_DUE` 已落地；Catalog `telemetry`/`analyzer` 为 typed 可选激活。
 
 独立总门禁为 12950，分桶门禁同时约束新增能力。export 和 generation-profile
 命令 adapter 已移入 `cli/commands`；model preflight 移到 application 准备阶段；无生产调用的
 protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。results/protocols 因此分别
 回收 66/35 行余量，后续功能仍须遵守 replace-don't-layer。
 
-### 2. schema v6 与重投影决策已关闭
+### 2. schema v12 与重投影决策已关闭
 
-当前 canonical v6 fail-fast，历史 schema 不升级或迁移；公式升级通过不同
-`formula_version` 的 metric points 并存。正式
-运行时投影只从 completed Trial 的冻结 policy、measured boundaries 和事实生成指标点。
+当前唯一可写 schema 为 `perf-benchmark-results-v12`（见 ADR-0003）；历史 schema 不升级或迁移。
+公式升级通过不同 `formula_version` 的 metric points 并存。正式运行时投影只从 completed Trial
+的冻结 policy、measured boundaries 和事实生成指标点。
 
 ### 3. Trial projection interface 已统一
 
-`TrialProjection.project(...)` 只接受 `TrialProjectionRequest`。goodput、sweep guard 和 capacity policy
+`TrialProjection.project(...)` 只接受 `TrialProjectionRequest`。goodput / slo / stop policy
 只从 Trial 开始时冻结的 `projection_policy_json` 读取，测试禁止恢复字符串/`**kwargs` 入口。
 
 ### 4. results 到 CLI 的反向依赖已删除

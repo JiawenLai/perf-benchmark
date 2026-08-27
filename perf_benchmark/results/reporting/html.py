@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 from typing import Any, Mapping
 
-from perf_benchmark.results.formulas import WINDOW_ORDER
+from perf_benchmark.results.formulas import WINDOW_LABELS, WINDOW_ORDER
 from perf_benchmark.results.metric_catalog import (
     REPORT_STATISTIC_ORDER,
     STATISTIC_LABELS,
@@ -35,15 +35,6 @@ _METADATA_LABELS = {
     "software_info": "软件信息",
     "hardware_info": "硬件信息",
 }
-_WINDOW_LABELS = {
-    "overall": "Overall",
-    "last30s": "Last 30s",
-    "drop_first_20pct": "Drop first 20%",
-    "steady": "Steady",
-    "steady_core": "Steady core (-10%/-10%)",
-}
-
-
 def render_trial_html(report: Any) -> str:
     config, run_facts, trial_facts = report.effective_config, report.run_facts, report.trial_facts
     target, dataset, runtime = (
@@ -68,7 +59,7 @@ def render_trial_html(report: Any) -> str:
         environment_rows=_environment_rows(report, target, dataset, runtime, run_facts, trial_facts),
         metadata_section=_metadata_section(_mapping(config.get("metadata"))),
         window_headers="".join(
-            f"<th>{_text(_WINDOW_LABELS[item])}</th>" for item in WINDOW_ORDER
+            f"<th>{_text(WINDOW_LABELS[item])}</th>" for item in WINDOW_ORDER
         ),
         load_overview_rows=_scalar_matrix_rows(report.summary, "load"),
         metric_statistics_rows=_distribution_matrix_rows(report.summary),
@@ -133,7 +124,7 @@ def _scalar_matrix_rows(
             for window in WINDOW_ORDER
         )
         search = _text(
-            f"{definition.label} value {' '.join(_WINDOW_LABELS.values())}".casefold()
+            f"{definition.label} value {' '.join(WINDOW_LABELS.values())}".casefold()
         )
         rows.append(
             f'<tr data-search="{search}">'
@@ -165,7 +156,7 @@ def _distribution_matrix_rows(summary: Mapping[str, Any]) -> str:
             )
             search_text = (
                 f"{definition.label} {statistic_label} "
-                f"{' '.join(_WINDOW_LABELS.values())}"
+                f"{' '.join(WINDOW_LABELS.values())}"
             )
             search = _text(search_text.casefold())
             rows.append(
@@ -218,7 +209,7 @@ def _window_notes(summary: Mapping[str, Any]) -> str:
             if values.get("available")
             else values.get("unavailable_reason") or "unavailable"
         )
-        items.append(f"{_WINDOW_LABELS[window]}: {duration}, {status}")
+        items.append(f"{WINDOW_LABELS[window]}: {duration}, {status}")
     return " · ".join(_text(item) for item in items)
 
 

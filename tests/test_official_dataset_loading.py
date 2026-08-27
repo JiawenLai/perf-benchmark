@@ -48,6 +48,26 @@ def test_pinned_huggingface_locator_streams_through_official_sdk(
     assert calls == [("load", ("owner/name", {"revision": "deadbeef", "split": "train", "streaming": True}))]
 
 
+def test_huggingface_locator_honors_configured_split(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, object]] = []
+
+    def load_dataset(repository, **options):
+        calls.append(("load", (repository, options)))
+        return iter((_openai("remote-1"),))
+
+    monkeypatch.setitem(
+        sys.modules,
+        "datasets",
+        SimpleNamespace(load_dataset=load_dataset),
+    )
+    loader = DatasetLoader(split="test")
+    batches = tuple(loader.load("hf://owner/name@deadbeef"))
+    assert sum(len(batch.records) for batch in batches) == 1
+    assert calls == [
+        ("load", ("owner/name", {"revision": "deadbeef", "split": "test", "streaming": True}))
+    ]
+
+
 def test_explicit_huggingface_failure_is_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -149,9 +169,26 @@ def test_provider_arrow_iteration_is_host_byte_bounded(
     assert calls == [("format", "arrow")]
 
 
-def test_remote_locator_must_pin_immutable_revision(tmp_path: Path) -> None:
-    with pytest.raises(LoaderError, match="immutable revision"):
-        tuple(DatasetLoader().load("hf://owner/name"))
+def test_remote_locator_allows_omitted_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, object]] = []
+
+    def load_dataset(repository, **options):
+        calls.append(("load", (repository, options)))
+        return iter((_openai("remote-1"),))
+
+    monkeypatch.setitem(
+        sys.modules,
+        "datasets",
+        SimpleNamespace(load_dataset=load_dataset),
+    )
+    loader = DatasetLoader()
+    batches = tuple(loader.load("hf://owner/name"))
+    assert sum(len(batch.records) for batch in batches) == 1
+    assert loader.last_acquired is not None
+    assert loader.last_acquired.resolved_revision is None
+    assert calls == [
+        ("load", ("owner/name", {"split": "train", "streaming": True}))
+    ]
 
 
 def test_explicit_huggingface_failure_does_not_fall_back_to_modelscope(
@@ -189,7 +226,11 @@ def test_pinned_modelscope_locator_uses_official_sdk(
         @staticmethod
         def load(dataset, **options):
             assert dataset == "owner/name"
-            assert options == {"revision": "fedcba", "use_streaming": True}
+            assert options == {
+                "revision": "fedcba",
+                "split": "train",
+                "use_streaming": True,
+            }
             return iter((_openai(),))
 
     monkeypatch.setitem(

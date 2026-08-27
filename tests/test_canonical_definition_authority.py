@@ -24,12 +24,12 @@ def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Pa
         "activations": [
             {
                 "name": "dataset",
-                "plugin": "builtin/jsonl-dataset",
-                "config": {"path": str(tmp_path / "data.jsonl"), "profile": "openai-messages"},
+                "plugin": "openai-messages-dataset",
+                "config": {"path": str(tmp_path / "data.jsonl")},
             },
             {
                 "name": "workload",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {"concurrency": 1, "measured_candidates_count": 1},
             },
         ],
@@ -40,14 +40,14 @@ def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Pa
     base["activations"].append(
         {
             "name": "protocol-a",
-            "plugin": "builtin/openai-chat",
+            "plugin": "openai-chat",
             "config": {"base_url": "http://a"},
         }
     )
     base["activations"].append(
         {
             "name": "protocol-b",
-            "plugin": "builtin/openai-chat",
+            "plugin": "openai-chat",
             "config": {"base_url": "http://b"},
         }
     )
@@ -66,19 +66,18 @@ benchmark:
     database: facts.sqlite
 activations:
   - name: dataset
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: data.jsonl
-      profile: openai-messages
   - name: workload
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 1
       measured_candidates_count: 1
   - name: selection
-    plugin: builtin/selection
+    plugin: selection
   - name: protocol
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://unused
 """,

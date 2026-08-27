@@ -123,7 +123,7 @@ def test_arrow_loader_rejects_a_wide_row_before_python_materialization(
         next(DatasetLoader(memory_bytes=1024).load(source))
 
 
-def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> None:
+def test_remote_loader_records_revision_when_present_and_allows_omission(monkeypatch) -> None:
     calls = []
     datasets = ModuleType("datasets")
 
@@ -146,8 +146,13 @@ def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> No
     assert loader.last_acquired is not None
     assert loader.last_acquired.resolved_revision == "deadbeef"
 
-    with pytest.raises(LoaderError, match="pin an immutable revision"):
-        next(DatasetLoader().load("hf://owner/dataset"))
+    calls.clear()
+    unpinned = DatasetLoader(memory_bytes=64 * 1024 * 1024)
+    batches = list(unpinned.load("hf://owner/dataset"))
+    assert calls == [("owner/dataset", {"split": "train", "streaming": True})]
+    assert sum(len(batch.records) for batch in batches) == 3
+    assert unpinned.last_acquired is not None
+    assert unpinned.last_acquired.resolved_revision is None
 
 
 def test_loader_python_memory_is_bounded_by_batches_not_dataset_size(

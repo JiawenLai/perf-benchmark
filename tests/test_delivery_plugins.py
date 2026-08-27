@@ -1,11 +1,25 @@
+from __future__ import annotations
+
+import csv
+import inspect
+import sqlite3
 from pathlib import Path
 
 import pytest
 
-from perf_benchmark.plugins.contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.contracts import (
+    DefinitionCompileContext,
+    ExporterDefinition,
+    ReporterDefinition,
+    SinkDefinition,
+)
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.reports import ReportQueryService, STATISTICS_COLUMNS
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -15,13 +29,52 @@ def _catalog() -> IndependentPluginCatalog:
     return catalog
 
 
+def _trial_database(path: Path, *, status: str = "completed") -> Path:
+    database = ResultDatabase(path)
+    ingestion = PersistedFactIngestion(database)
+    ingestion.begin_run(
+        "run-a",
+        effective_config={"target": {"model": "model-a"}},
+        run_facts=run_facts(route={"platform": "test", "tool_version": "delivery"}),
+    )
+    ingestion.begin_trial(
+        "run-a-trial-0001",
+        "run-a",
+        workload_kind="fixed-concurrency",
+        config={"concurrency": 2},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(selection_id="run-a-selection"),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE runs SET status=?, completed_at=CURRENT_TIMESTAMP WHERE run_id=?",
+            (status, "run-a"),
+        )
+        connection.execute(
+            "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP WHERE trial_id=?",
+            ("running" if status == "interrupted" else status, "run-a-trial-0001"),
+        )
+        connection.execute(
+            "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
+            ("run-a-trial-0001", FORMULA_VERSION),
+        )
+        connection.execute(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "availability,unavailable_reason) VALUES "
+            "(?,'trial','','overall','request_throughput','value',4.0,'req/s',?,'available',NULL)",
+            ("run-a-trial-0001", FORMULA_VERSION),
+        )
+    return path
+
+
 DELIVERY_CASES = [
-    ("builtin/console-reporter", "reporter", {}),
-    ("builtin/html-exporter", "exporter", {"output": "report.html"}),
-    ("builtin/csv-exporter", "exporter", {"output": "report.csv"}),
-    ("builtin/requests-csv-exporter", "exporter", {"output": "requests.csv"}),
-    ("builtin/xlsx-exporter", "exporter", {"output": "report.xlsx"}),
-    ("builtin/mysql-result-sink", "result-sink", {}),
+    ("console-reporter", "reporter", {}),
+    ("html-exporter", "exporter", {"output": "report.html"}),
+    ("csv-exporter", "exporter", {"output": "report.csv"}),
+    ("requests-csv-exporter", "exporter", {"output": "requests.csv"}),
+    ("xlsx-exporter", "exporter", {"output": "report.xlsx"}),
+    ("mysql-result-sink", "result-sink", {}),
 ]
 
 
@@ -53,7 +106,7 @@ def test_delivery_plugins_have_executable_factories(
     else:
         raise AssertionError(f"unexpected contract {contract!r}")
     source_module = (
-        f"perf_benchmark.plugins.delivery.{plugin.removeprefix('builtin/').replace('-', '_')}"
+        f"perf_benchmark.plugins.delivery.{plugin.removeprefix('').replace('-', '_')}"
     )
     assert activation.manifest["source"] == source_module
     assert activation.manifest["factory"].startswith(source_module + ".")
@@ -74,8 +127,47 @@ def test_delivery_activation_is_strict() -> None:
         catalog.activate(
             {
                 "name": "reporter",
-                "plugin": "builtin/console-reporter",
+                "plugin": "console-reporter",
                 "config": {"unknown": True},
             },
             expected_scope="execution",
         )
+
+
+def test_csv_exporter_plugin_owns_trial_statistics_csv_layout(tmp_path: Path) -> None:
+    """Seam: csv-exporter ExporterDefinition.trial_renderer owns CSV layout."""
+
+    catalog = _catalog()
+    activation = catalog.activate(
+        {
+            "name": "csv",
+            "plugin": "csv-exporter",
+            "config": {"output": str(tmp_path / "unused.csv")},
+        },
+        expected_scope="execution",
+    )
+    provider = catalog.create_provider(
+        activation, "exporter", DefinitionCompileContext(tmp_path / "facts.sqlite")
+    )
+    assert isinstance(provider, ExporterDefinition)
+    renderer_module = inspect.getmodule(provider.trial_renderer)
+    assert renderer_module is not None
+    assert renderer_module.__name__.startswith(
+        "perf_benchmark.plugins.delivery.csv_exporter"
+    ), "csv-exporter must own trial CSV layout inside its plugin package"
+
+    database = _trial_database(tmp_path / "results.db", status="interrupted")
+    output = tmp_path / "trial.csv"
+    provider.trial_renderer(ReportQueryService(database), "run-a-trial-0001", output)
+
+    rows = list(csv.reader(output.open(encoding="utf-8", newline="")))
+    assert rows[0] == [
+        "AUDIT ONLY",
+        "interrupted experiment; incomplete results are not valid performance conclusions",
+    ]
+    assert rows[1] == []
+    assert tuple(rows[2]) == STATISTICS_COLUMNS
+    assert any(
+        row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0"
+        for row in rows[3:]
+    )

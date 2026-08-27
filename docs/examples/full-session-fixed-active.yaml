@@ -1,0 +1,87 @@
+# Session fixed-active-sessions（与独立 workload 互斥；warmup 用 first-turn；禁止 slo）
+# goodput；steady 由 load 自动用 active_sessions（Session 稳态）
+
+benchmark:
+  seed: 42
+  fact_store:
+    database: results/session-fixed.db
+  quality:
+    goodput:
+      - metric: ttft
+        operator: "<="
+        threshold: 2s
+      - metric: e2e
+        operator: "<="
+        threshold: 30s
+    # signal 不写：由 load=fixed-active-sessions 自动用 active_sessions
+    steady:
+      name: fixed_target_occupancy
+      min_ratio: 0.9
+      min_duration_s: 1.0
+    client_health:
+      name: resource_ceilings
+      max_cpu_utilization: 0.95
+      max_rss_utilization: 0.90
+
+activations:
+  - name: corpus
+    plugin: sharegpt-dataset
+    config:
+      path: data/sharegpt.json
+      work_dir: work/session-fixed
+      # Hub 语料：@revision 可选；split 默认 train
+
+  - name: select
+    plugin: selection
+    config:
+      minimum_input_tokens: 0
+      maximum_input_tokens: null
+      user_quota: null
+
+  - name: load
+    plugin: fixed-active-sessions
+    config:
+      active_sessions: 16
+      max_in_flight_requests: 32
+      measured_candidates_count: 200
+      repetitions: 1
+      allocation:
+        points: reuse
+        repetitions: disjoint
+        on_exhaustion: cycle
+      max_duration: 15m
+      on_exhaustion: cycle
+      skip_first_turn: false
+      max_request_turns: 8
+      error_policy: end-session
+      ready_selection: round-robin
+      session_reselection_probability: 0.1
+      think_time:
+        kind: fixed
+        seconds: 0.5
+      context:
+        kind: append-actual-output
+        max_mb: 64
+      warmup:
+        kind: first-turn
+        count: 4
+        concurrency: 2
+      cancel:
+        chunk:
+          distribution: poisson
+          rate: 3
+          min: 1
+          max: 20
+        time:
+          distribution: constant
+          value: 30s
+      retry:
+        max_retries: 1
+        reasons: [policy_cancelled]
+
+  - name: api
+    plugin: openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: your-model
+      stream: true

@@ -230,7 +230,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     graph = _build_graph(config)
 
     assert graph.bindings
-    assert graph.plugin("workload").name == "builtin/fixed-concurrency"
+    assert graph.plugin("workload").name == "fixed-concurrency"
     assert not {
         "workload-controller",
         "arrival-policy",
@@ -255,7 +255,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         global_seed=config.seed,
         trial_identity="trial",
     )
-    assert trial.policy.manifest()["bindings"][0]["name"] == "builtin/fixed-concurrency"
+    assert trial.policy.manifest()["bindings"][0]["name"] == "fixed-concurrency"
     assert trial.policy.policy_hash
 
 

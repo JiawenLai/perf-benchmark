@@ -242,7 +242,7 @@ class WorkloadPreparer:
             protocol_activation = catalog.activate(
                 {
                     "name": config.target.protocol.kind,
-                    "plugin": f"builtin/{config.target.protocol.kind}",
+                    "plugin": f"{config.target.protocol.kind}",
                     "config": {
                         "base_url": config.target.base_url,
                         "model": config.target.model,

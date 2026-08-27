@@ -21,6 +21,12 @@ concept is missing or overloaded, record it for `/domain-modeling`.
 Surface conflicts with an existing ADR explicitly. Do not silently override an
 accepted decision.
 
+When two accepted ADRs conflict, the **higher ADR number** is authoritative.
+Update the losing ADR's header to `status: superseded` with `superseded_by: ADR-NNNN`
+(and optionally a one-line pointer). Do not delete the losing body; keep it for audit.
+An ADR without a status field is not "later" until it is marked `accepted`.
+Duplicate numbers must be renumbered before applying later-wins.
+
 ## Layout
 
 - Context discovery: `/CONTEXT-MAP.md`

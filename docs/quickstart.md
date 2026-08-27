@@ -30,17 +30,16 @@ benchmark:
 
 activations:
   - name: demo-corpus
-    plugin: builtin/jsonl-dataset
+    plugin: openai-messages-dataset
     config:
       path: requests.jsonl
-      profile: openai-messages
       work_dir: work/demo
 
   - name: demo-selection
-    plugin: builtin/selection
+    plugin: selection
 
   - name: demo-load
-    plugin: builtin/fixed-concurrency
+    plugin: fixed-concurrency
     config:
       concurrency: 4
       measured_candidates_count: 100
@@ -48,7 +47,7 @@ activations:
         kind: disabled
 
   - name: demo-api
-    plugin: builtin/openai-chat
+    plugin: openai-chat
     config:
       base_url: http://127.0.0.1:8000
       model: your-model
@@ -56,7 +55,7 @@ activations:
       stream: true
 
   - name: demo-html
-    plugin: builtin/html-exporter
+    plugin: html-exporter
     config:
       output: results/demo.html
 ```

@@ -6,9 +6,27 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
 
-FORMULA_VERSION = "6"
+FORMULA_VERSION = "7"
 
-WINDOW_ORDER = ("overall", "last30s", "drop_first_20pct", "steady", "steady_core")
+WINDOW_STEADY_OCCUPANCY = "steady_occupancy"
+WINDOW_STEADY_STRIP_10PCT = "steady_strip_10pct"
+STEADY_STRIP_10PCT_INVALID = "steady_strip_10pct_invalid"
+
+WINDOW_ORDER = (
+    "overall",
+    "last30s",
+    "drop_first_20pct",
+    WINDOW_STEADY_OCCUPANCY,
+    WINDOW_STEADY_STRIP_10PCT,
+)
+
+WINDOW_LABELS: dict[str, str] = {
+    "overall": "Overall",
+    "last30s": "Last 30s",
+    "drop_first_20pct": "Drop first 20%",
+    WINDOW_STEADY_OCCUPANCY: "Steady occupancy",
+    WINDOW_STEADY_STRIP_10PCT: "Steady strip 10%",
+}
 
 
 def discrete_distribution(values: Iterable[float]) -> dict[str, float | int | None]:
@@ -125,7 +143,7 @@ def workload_throughput_windows(
 
 def measurement_window_bounds(
     measured_bounds_ns: tuple[int, int],
-    steady_bounds_ns: tuple[int, int] | None,
+    steady_occupancy_bounds_ns: tuple[int, int] | None,
 ) -> dict[str, tuple[int, int] | None]:
     start_ns, end_ns = measured_bounds_ns
     span_ns = max(0, end_ns - start_ns)
@@ -135,16 +153,16 @@ def measurement_window_bounds(
         "overall": measured_bounds_ns if span_ns > 0 else None,
         "last30s": (last30_start, end_ns) if end_ns > last30_start else None,
         "drop_first_20pct": (drop_start, end_ns) if end_ns > drop_start else None,
-        "steady": steady_bounds_ns,
-        "steady_core": None,
+        WINDOW_STEADY_OCCUPANCY: steady_occupancy_bounds_ns,
+        WINDOW_STEADY_STRIP_10PCT: None,
     }
-    if steady_bounds_ns is not None:
-        steady_start, steady_end = steady_bounds_ns
-        steady_span = max(0, steady_end - steady_start)
-        core_start = steady_start + int(steady_span * 0.1)
-        core_end = steady_end - int(steady_span * 0.1)
-        if core_end > core_start:
-            windows["steady_core"] = (core_start, core_end)
+    if steady_occupancy_bounds_ns is not None:
+        occupancy_start, occupancy_end = steady_occupancy_bounds_ns
+        occupancy_span = max(0, occupancy_end - occupancy_start)
+        strip_start = occupancy_start + int(occupancy_span * 0.1)
+        strip_end = occupancy_end - int(occupancy_span * 0.1)
+        if strip_end > strip_start:
+            windows[WINDOW_STEADY_STRIP_10PCT] = (strip_start, strip_end)
     return windows
 
 

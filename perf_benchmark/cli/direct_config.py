@@ -4,7 +4,6 @@ import argparse
 from typing import Any
 
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition
-from perf_benchmark.datasets.presets import built_in_dataset_presets
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 
 def add_direct_config_arguments(parser: argparse.ArgumentParser) -> None:
@@ -56,10 +55,6 @@ def render_config_help(section: str | None = None) -> str:
                 f"  {item['plugin']}: scope={item['scope']}; "
                 f"provides={', '.join(item['provides'])}; schema={item['config_schema']}"
             )
-        lines.append(
-            "Dataset Presets (activations[].config.preset): "
-            + ", ".join(sorted(item.name for item in built_in_dataset_presets()))
-        )
     return "\n".join(lines)
 
 

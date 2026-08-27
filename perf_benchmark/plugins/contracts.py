@@ -423,6 +423,20 @@ class SinkDefinition:
         return self.builder(runtime_config)
 
 
+@dataclass(frozen=True, slots=True)
+class TelemetryDefinition:
+    """Catalog contribution: build an extra sink for the Chassis TelemetryCollector."""
+
+    build_sink: Callable[[], object]
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyzerDefinition:
+    """Catalog contribution: read-only findings over persisted baselines/projections."""
+
+    analyze: Callable[..., object]
+
+
 CANONICAL_CONTRACT_TYPES = {
     "dataset": DatasetConfig,
     "workload": WorkloadCompilation,
@@ -431,6 +445,8 @@ CANONICAL_CONTRACT_TYPES = {
     "exporter": ExporterDefinition,
     "reporter": ReporterDefinition,
     "result-sink": SinkDefinition,
+    "telemetry": TelemetryDefinition,
+    "analyzer": AnalyzerDefinition,
     "client-health": ClientHealthContract,
     "target-diagnostics": TargetDiagnosticsContract,
     "host-telemetry": HostTelemetryContract,

@@ -1015,7 +1015,7 @@ def test_comparison_html_and_xlsx_separate_point_and_trial_statistics(
                     "run-b-trial-0001",
                     "trial",
                     "",
-                    "steady_core",
+                    "steady_strip_10pct",
                     "tpot",
                     "twm",
                     8.0,

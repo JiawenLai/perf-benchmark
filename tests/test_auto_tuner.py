@@ -57,7 +57,7 @@ def test_interpolated_search_uses_tightest_multi_metric_boundary() -> None:
     assert search.next_concurrency() == 11
 
 
-def test_sweep_guard_failure_prunes_larger_unobserved_seeds() -> None:
+def test_stop_criterion_ends_seed_expansion_without_bracket() -> None:
     search = AdaptiveSloSearch((1, 4, 8), method="binary")
     assert search.next_concurrency() == 1
     search.record(1, TrialObservation(True, True, {}))

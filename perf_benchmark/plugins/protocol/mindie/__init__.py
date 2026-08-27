@@ -26,7 +26,7 @@ class MindIEProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/mindie", MindIEProtocolConfig, MindIEProtocolFactory(), __name__
+    "mindie", MindIEProtocolConfig, MindIEProtocolFactory(), __name__
 )
 
 

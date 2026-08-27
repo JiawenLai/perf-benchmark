@@ -184,7 +184,7 @@ class OpenAIChatDecoder:
         if not choices:
             return events
         delta = choices[0].get("delta") or {}
-        reasoning = delta.get("reasoning_content")
+        reasoning = delta.get("reasoning_content") or delta.get("reasoning")
         content = delta.get("content")
         tool_calls = delta.get("tool_calls") or []
         has_tool_output = any(

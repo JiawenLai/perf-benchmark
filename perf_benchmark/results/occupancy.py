@@ -4,6 +4,34 @@ import math
 import sqlite3
 from typing import Mapping
 
+_STEADY_NAME = "fixed_target_occupancy"
+_SIGNAL_IN_FLIGHT = "in_flight_requests"
+_SIGNAL_SESSIONS = "active_sessions"
+
+def resolve_binding(
+    workload_kind: str, workload_config: Mapping[str, object]
+) -> tuple[str | None, int | None, str | None]:
+    """Derive occupancy signal and target from closed-loop load workloads only.
+
+    - ``fixed-concurrency`` → in-flight requests vs ``concurrency``
+    - ``fixed-active-sessions`` → active sessions vs ``active_sessions``
+
+    Open-loop workloads (``request-rate``, ``historical-replay``,
+    ``session-request-rate``, …) have no fixed occupancy target and return
+    ``signal_not_applicable``.
+    """
+    if workload_kind == "fixed-concurrency":
+        configured = workload_config.get("concurrency")
+        if configured is not None:
+            return _SIGNAL_IN_FLIGHT, int(configured), "request_results"
+        return None, None, None
+    if workload_kind == "fixed-active-sessions":
+        configured = workload_config.get("active_sessions")
+        if configured is not None:
+            return _SIGNAL_SESSIONS, int(configured), "session_results"
+        return None, None, None
+    return None, None, None
+
 
 def project(
     connection: sqlite3.Connection,
@@ -13,13 +41,14 @@ def project(
     workload_config: Mapping[str, object],
     policy: Mapping[str, object],
 ) -> dict[str, object]:
-    if policy.get("kind") != "occupancy_v1":
-        raise ValueError("steady policy kind must be occupancy_v1")
+    if policy.get("name") != _STEADY_NAME:
+        raise ValueError(f"steady policy name must be {_STEADY_NAME}")
     measured_start_ns, measured_end_ns = measured_bounds
-    target, target_concurrency, target_sessions, table = _target(
-        workload_kind, workload_config
+    signal, target, table = resolve_binding(workload_kind, workload_config)
+    target_concurrency, target_sessions = _configured_targets(
+        workload_kind, workload_config, signal, target
     )
-    if target is None or table is None:
+    if signal is None or target is None or table is None:
         return {
             "bounds_ns": None,
             "maximum": None,
@@ -28,12 +57,13 @@ def project(
             "target_concurrency": target_concurrency,
             "target_active_sessions": target_sessions,
             "diagnostics": {
-                "policy": "occupancy_v1",
+                "policy": _STEADY_NAME,
+                "signal": None,
                 "available": False,
-                "reason": "not_applicable",
+                "reason": "signal_not_applicable",
             },
         }
-    ratio = float(policy["min_occupancy_ratio"])
+    ratio = float(policy["min_ratio"])
     minimum_ns = int(float(policy["min_duration_s"]) * 1e9)
     threshold = math.ceil(target * ratio)
     completed = "COALESCE(completed_ns, ?)" if table == "session_results" else "completed_ns"
@@ -91,11 +121,12 @@ def project(
         "target_concurrency": target_concurrency,
         "target_active_sessions": target_sessions,
         "diagnostics": {
-            "policy": "occupancy_v1",
+            "policy": _STEADY_NAME,
+            "signal": signal,
             "available": bounds is not None,
             "target": target,
             "threshold": threshold,
-            "min_occupancy_ratio": ratio,
+            "min_ratio": ratio,
             "min_duration_s": minimum_ns / 1e9,
             "start_ns": None if bounds is None else bounds[0],
             "end_ns": None if bounds is None else bounds[1],
@@ -135,17 +166,20 @@ def concurrency(
     return float(total) / max(1, end - start)
 
 
-def _target(
-    workload_kind: str, workload_config: Mapping[str, object]
-) -> tuple[int | None, int | None, int | None, str | None]:
+def _configured_targets(
+    workload_kind: str,
+    workload_config: Mapping[str, object],
+    signal: str | None,
+    target: int | None,
+) -> tuple[int | None, int | None]:
+    if signal == _SIGNAL_IN_FLIGHT:
+        return target, None
+    if signal == _SIGNAL_SESSIONS:
+        return None, target
     if workload_kind == "fixed-concurrency":
         configured = workload_config.get("concurrency")
-        if configured is not None:
-            target = int(configured)
-            return target, target, None, "request_results"
+        return (None if configured is None else int(configured), None)
     if workload_kind == "fixed-active-sessions":
         configured = workload_config.get("active_sessions")
-        if configured is not None:
-            target = int(configured)
-            return target, None, target, "session_results"
-    return None, None, None, None
+        return (None, None if configured is None else int(configured))
+    return None, None

@@ -83,6 +83,7 @@ class DatasetPreparationConfig(StrictModel):
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
+    split: str = "train"
     tokenizer: Path | None = None
     generation: GenerationConfig | None = None
     unit_kind: Literal["independent", "session"]
@@ -97,6 +98,13 @@ class DatasetPreparationConfig(StrictModel):
             raise ValueError("dataset.profile must not be empty")
         if value == "auto":
             raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
+        return value
+
+    @field_validator("split")
+    @classmethod
+    def validate_split(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("dataset.split must not be empty")
         return value
 
     @model_validator(mode="after")
@@ -126,6 +134,7 @@ class DatasetPreparationIntent:
     format: str | None
     profile: str | None
     profile_settings: Mapping[str, Any]
+    split: str
     tokenizer: Path | None
     generation: GenerationConfig | None
     unit_kind: str
@@ -140,6 +149,7 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
         format=config.format,
         profile=config.profile,
         profile_settings=dict(config.profile_settings),
+        split=config.split,
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
         generation=config.generation,
         unit_kind=config.unit_kind,

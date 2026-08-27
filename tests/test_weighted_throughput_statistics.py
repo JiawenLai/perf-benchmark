@@ -135,11 +135,11 @@ def test_prefill_and_decode_weighted_means_use_each_window_request_set(
             "prefill": (2, 15.0, 40 / 3, 18.0, 15.0),
             "decode": (2, 1.0, 1.0, 1.0, 1.0),
         },
-        "steady": {
+        "steady_occupancy": {
             "prefill": (3, 20.0, 180 / 11, 450 / 17, 20.0),
             "decode": (3, 4 / 3, 6 / 5, 53 / 47, 4 / 3),
         },
-        "steady_core": {
+        "steady_strip_10pct": {
             "prefill": (1, 10.0, 10.0, 10.0, 10.0),
             "decode": (1, 1.0, 1.0, 1.0, 1.0),
         },

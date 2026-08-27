@@ -29,7 +29,7 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
     protocol_activation = catalog.activate(
         {
             "name": config.target.protocol.kind,
-            "plugin": f"builtin/{config.target.protocol.kind}",
+            "plugin": f"{config.target.protocol.kind}",
             "config": {
                 "base_url": config.target.base_url,
                 "model": config.target.model,
@@ -48,7 +48,7 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
         (
             {
                 "name": "test-workload",
-                "plugin": f"builtin/{workload.kind}",
+                "plugin": f"{workload.kind}",
                 "version": "1",
                 "provides": ("workload",),
                 "criticality": "required",

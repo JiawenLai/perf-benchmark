@@ -34,9 +34,26 @@ def test_metric_criteria_normalize_names_and_duration_units() -> None:
     assert criterion.unit == "ms"
 
 
+def test_metric_criteria_accept_composite_refs_and_mean_alias() -> None:
+    criterion = MetricCriterionConfig.model_validate(
+        {"metric": "ttft_mean", "operator": "<=", "threshold": "1s"}
+    )
+    assert criterion.metric == "ttft"
+    assert criterion.statistic == "am"
+    assert criterion.threshold == pytest.approx(1000.0)
+    hour = MetricCriterionConfig.model_validate(
+        {"metric": "e2e_p90", "operator": "<=", "threshold": "1h"}
+    )
+    assert hour.threshold == pytest.approx(3_600_000.0)
+    scalar = MetricCriterionConfig.model_validate(
+        {"metric": "workload_rps", "operator": ">=", "threshold": 1.0}
+    )
+    assert (scalar.metric, scalar.statistic) == ("workload_rps", "value")
+
+
 @pytest.mark.parametrize(
     ("metric", "statistic"),
-    [("tpot", "hm"), ("ttft", "hm"), ("decode_throughput", "mean")],
+    [("tpot", "hm"), ("ttft", "hm"), ("decode_throughput", "median")],
 )
 def test_catalog_rejects_unsupported_metric_statistic_pairs(metric: str, statistic: str) -> None:
     with pytest.raises(ValueError, match="unsupported statistic"):
@@ -133,7 +150,6 @@ def test_trial_quality_criteria_use_canonical_metric_and_statistic_fields() -> N
 @pytest.mark.parametrize(
     "value",
     [
-        {"metric": "ttft_mean", "operator": "<=", "threshold": "1s"},
         {"metric": "ttft", "statistic": "mean", "operator": "<=", "threshold": 1},
         {"metric": "e2el", "statistic": "p50", "operator": "<=", "threshold": "1s"},
         {
@@ -142,11 +158,24 @@ def test_trial_quality_criteria_use_canonical_metric_and_statistic_fields() -> N
             "operator": "<=",
             "threshold": "1s",
         },
+        {"metric": "ttft_p90", "statistic": "am", "operator": "<=", "threshold": "1s"},
     ],
 )
-def test_trial_quality_criteria_reject_legacy_aliases_and_invalid_units(value) -> None:
+def test_trial_quality_criteria_reject_invalid_units_and_conflicts(value) -> None:
     with pytest.raises(ValueError):
         TrialMetricCriterionConfig.model_validate(value)
+
+
+def test_trial_quality_criteria_accept_composite_mean() -> None:
+    criterion = TrialMetricCriterionConfig.model_validate(
+        {"metric": "ttft_mean", "operator": "<=", "threshold": "1s"}
+    )
+    assert criterion.model_dump(mode="json") == {
+        "metric": "ttft",
+        "statistic": "am",
+        "operator": "<=",
+        "threshold": "1000ms",
+    }
 
 
 def test_one_criterion_set_rejects_duplicate_canonical_metrics() -> None:

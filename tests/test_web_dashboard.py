@@ -20,25 +20,24 @@ def _config(tmp_path: Path) -> dict[str, object]:
         "activations": [
             {
                 "name": "corpus",
-                "plugin": "builtin/jsonl-dataset",
+                "plugin": "openai-messages-dataset",
                 "config": {
                     "path": str(tmp_path / "data.jsonl"),
-                    "profile": "openqa",
                     "work_dir": str(tmp_path / "work"),
                 },
             },
             {
                 "name": "selection",
-                "plugin": "builtin/selection",
+                "plugin": "selection",
             },
             {
                 "name": "load",
-                "plugin": "builtin/fixed-concurrency",
+                "plugin": "fixed-concurrency",
                 "config": {"concurrency": 1, "measured_candidates_count": 1},
             },
             {
                 "name": "api",
-                "plugin": "builtin/openai-chat",
+                "plugin": "openai-chat",
                 "config": {"base_url": "http://127.0.0.1:9", "model": "model"},
             },
         ],
@@ -61,8 +60,9 @@ async def test_web_api_serves_dashboard_catalog_and_validates_runs(tmp_path: Pat
 
         catalog = await (await client.get("/api/catalog")).json()
         assert "openqa" in catalog["profiles"]
-        assert "gsm8k" in catalog["presets"]
-        assert "builtin/openai-chat" in catalog["protocols"]
+        assert "gsm8k" in catalog["profiles"]
+        assert "presets" not in catalog
+        assert "openai-chat" in catalog["protocols"]
         assert catalog["runtimes"] == ["python"]
         assert "html" in catalog["result_plugins"]["exporters"]
 
@@ -148,7 +148,6 @@ async def test_web_definition_resolves_relative_paths_from_state_root(tmp_path: 
     raw["benchmark"]["fact_store"]["database"] = "results.db"
     raw["activations"][0]["config"] = {
         "path": "data.jsonl",
-        "profile": "openqa",
         "work_dir": "work",
     }
     record = await WebRunManager(state, supervisor=Supervisor()).create(

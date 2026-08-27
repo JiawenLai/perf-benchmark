@@ -32,41 +32,31 @@ from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
-def test_client_health_thresholds_are_explicit_and_unavailable_facts_fail() -> None:
+def test_client_health_gates_only_cpu_and_rss_ceilings() -> None:
     health = evaluate(
-        ClientHealthConfig(max_event_loop_lag_ms=10, max_rss_utilization=0.8),
-        max_event_loop_lag_ms=11,
-        max_dispatch_lag_ms=0,
-        process_cpu_utilization=0.2,
+        ClientHealthConfig(max_cpu_utilization=0.5, max_rss_utilization=0.8),
+        process_cpu_utilization=0.6,
         rss_utilization=None,
-        result_queue_utilization=0.1,
     )
 
     assert health["healthy"] is False
-    assert health["checks"]["max_event_loop_lag_ms"]["passed"] is False
+    assert health["checks"]["process_cpu_utilization"]["passed"] is False
     assert health["checks"]["rss_utilization"]["passed"] is False
-    assert health["checks"]["max_dispatch_lag_ms"]["passed"] is True
+    assert set(health["checks"]) == {"process_cpu_utilization", "rss_utilization"}
 
 
-def test_extended_client_health_thresholds_are_independent() -> None:
+def test_client_health_rejects_tool_bottleneck_threshold_fields() -> None:
+    with pytest.raises(ValueError, match="max_event_loop_lag_ms"):
+        ClientHealthConfig(max_event_loop_lag_ms=10)
+
+
+def test_omitted_resource_ceilings_leave_client_healthy() -> None:
     health = evaluate(
-        ClientHealthConfig(
-            max_fd_utilization=0.5,
-            max_connector_utilization=0.8,
-            max_connection_acquisition_wait_ms=20,
-            max_feed_starvation_ms=10,
-        ),
-        fd_utilization=0.4,
-        connector_utilization=0.9,
-        connection_acquisition_wait_ms=21,
-        feed_starvation_ms=5,
+        ClientHealthConfig(),
+        process_cpu_utilization=0.99,
+        rss_utilization=0.99,
     )
-
-    assert health["healthy"] is False
-    assert health["checks"]["fd_utilization"]["passed"] is True
-    assert health["checks"]["connector_utilization"]["passed"] is False
-    assert health["checks"]["connection_acquisition_wait_ms"]["passed"] is False
-    assert health["checks"]["feed_starvation_ms"]["passed"] is True
+    assert health["healthy"] is True
 
 
 def test_process_fd_snapshot_is_bounded_and_reports_platform_availability() -> None:
@@ -122,15 +112,15 @@ async def test_measured_resource_observer_final_capture_does_not_mask_primary_fa
     assert observer.task.done()
 
 
-def test_fd_unavailability_has_an_explicit_health_reason() -> None:
+def test_rss_unavailability_has_an_explicit_health_reason() -> None:
     health = evaluate(
-        ClientHealthConfig(max_fd_utilization=0.5),
-        unavailable_reasons={"fd_utilization": "fd_limit_unavailable"},
-        fd_utilization=None,
+        ClientHealthConfig(max_rss_utilization=0.5),
+        unavailable_reasons={"rss_utilization": "memory_limit_unavailable"},
+        rss_utilization=None,
     )
 
     assert health["healthy"] is False
-    assert health["checks"]["fd_utilization"]["unavailable_reason"] == "fd_limit_unavailable"
+    assert health["checks"]["rss_utilization"]["unavailable_reason"] == "memory_limit_unavailable"
 
 
 @pytest.mark.asyncio

@@ -2,6 +2,8 @@
 
 Status: accepted
 
+> This ADR is authoritative over the dual PluginRegistry / fine-grained Policy Plugin era (later-wins). Older Slot/Policy-as-Plugin prose is obsolete without separate superseded files for every historical mention.
+
 The benchmark carried two plugin systems — a category-based `PluginRegistry` (`core/plugins.py`) and a
 contract-based `IndependentPluginCatalog` (`plugin_catalog.py`) — bridged by hand in `_workload_binding()`, plus
 ~15 further `PluginRegistry` instances that exposed private Policies and Components (arrival, admission,
@@ -23,5 +25,7 @@ plan; the fixed Chassis builds its own trial/warmup planners.
 ## Consequences
 
 - `core/plugins.py` shrinks to the `copy_value` deep-freeze utility, moved to a util module.
-- The five `object` Host Contracts (`telemetry`, `analyzer`, `exporter`, `reporter`, `result-sink`) become typed
-  as a byproduct of the migration.
+- Delivery Host Contracts (`exporter`, `reporter`, `result-sink`) become typed as a byproduct of the migration.
+  Catalog contracts `telemetry` and `analyzer` publish typed `TelemetryDefinition` / `AnalyzerDefinition`
+  providers (optional 0..N); Chassis observation contracts `client-health` / `host-telemetry` /
+  `target-diagnostics` remain separate required or Chassis-configured injects.

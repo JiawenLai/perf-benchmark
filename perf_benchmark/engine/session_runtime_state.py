@@ -61,6 +61,9 @@ SessionStateView = NamedTuple(
 _BufferedSession = NamedTuple(
     "_BufferedSession", [("candidate", CandidateRef), ("unit", ExecutionSequence)]
 )
+_ScheduledCandidateArrival = NamedTuple(
+    "_ScheduledCandidateArrival", (("due_offset_ns", int), ("candidate_generation", int))
+)
 
 
 _ActiveSession = make_dataclass(
@@ -104,6 +107,7 @@ class SessionTrialState(TrialRuntimeState):
         "_preferred_ready",
         "_replacement_sources",
         "_supply_exhausted",
+        "_scheduled_candidate_arrival",
     )
 
     def __init__(
@@ -124,6 +128,15 @@ class SessionTrialState(TrialRuntimeState):
         self._supply_exhausted = limits.session_supply_count == 0
         self._active_permit_offset_ns: int | None = None
         self._permit_turn_candidate: CandidateRef | None = None
+        self._scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
+
+    has_buffered = property(lambda self: bool(self._buffered))
+    head_candidate = property(
+        lambda self: None if not self._buffered else self._buffered[0].candidate
+    )
+    has_scheduled_candidate_arrival = property(
+        lambda self: self._scheduled_candidate_arrival is not None
+    )
 
     @property
     def buffer_capacity(self) -> tuple[int, int]:
@@ -507,6 +520,31 @@ class SessionTrialState(TrialRuntimeState):
         )
     )
 
+    def candidate_arrival_due(self, now_ns: int) -> bool:
+        scheduled = self._scheduled_candidate_arrival
+        return bool(scheduled and self._buffered) and (
+            len(self._active) < self._limits.max_active_sessions
+            and self._buffered[0].candidate.generation == scheduled.candidate_generation
+            and now_ns >= self.origin_ns + scheduled.due_offset_ns
+        )
+
+    def schedule_candidate_arrival(self, due_offset_ns: int) -> None:
+        if self._scheduled_candidate_arrival is None and self._buffered:
+            self._scheduled_candidate_arrival = _ScheduledCandidateArrival(
+                due_offset_ns,
+                self._buffered[0].candidate.generation,
+            )
+            self.observe_references()
+
+    def consume_candidate_arrival(self) -> int:
+        scheduled = self._scheduled_candidate_arrival
+        require(
+            scheduled is not None,
+            RuntimeError("Session candidate arrival is not scheduled"),
+        )
+        self._scheduled_candidate_arrival = None
+        return scheduled.due_offset_ns
+
     def next_progress_due_ns(self) -> int | None:
         due_ns = self.boundary_ns
         if self._next_permit_offset_ns is not None:
@@ -515,6 +553,15 @@ class SessionTrialState(TrialRuntimeState):
         if self._thinking:
             timer_ns = self._thinking[0][0]
             due_ns = timer_ns if due_ns is None else min(due_ns, timer_ns)
+        scheduled = self._scheduled_candidate_arrival
+        if (
+            scheduled is not None
+            and self._buffered
+            and len(self._active) < self._limits.max_active_sessions
+            and self._buffered[0].candidate.generation == scheduled.candidate_generation
+        ):
+            candidate_ns = self.origin_ns + scheduled.due_offset_ns
+            due_ns = candidate_ns if due_ns is None else min(due_ns, candidate_ns)
         return due_ns
 
     progress = property(
@@ -562,6 +609,7 @@ class SessionTrialState(TrialRuntimeState):
     def clear_transient_references(self) -> None:
         super().clear_transient_references()
         self.finish_permit()
+        self._scheduled_candidate_arrival = None
 
     def observe_references(self) -> None:
         _attempt_tasks, timer_references, session_references = self._reference_counts()
@@ -588,7 +636,8 @@ class SessionTrialState(TrialRuntimeState):
             len(self._attempts),
             len(self._thinking)
             + (self._next_permit_offset_ns is not None)
-            + (self._active_permit_offset_ns is not None),
+            + (self._active_permit_offset_ns is not None)
+            + (self._scheduled_candidate_arrival is not None),
             sum(
                 map(
                     len,

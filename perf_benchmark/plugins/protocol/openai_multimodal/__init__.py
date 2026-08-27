@@ -25,7 +25,7 @@ class MultimodalProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-multimodal",
+    "openai-multimodal",
     MultimodalProtocolConfig,
     MultimodalProtocolFactory(),
     __name__,

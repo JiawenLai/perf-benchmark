@@ -2159,6 +2159,38 @@ def _recording_historical_policy(*, time_scale: float, admission=None) -> Record
     return RecordingPolicy(resolved)
 
 
+def _recording_session_historical_policy(
+    *,
+    time_scale: float,
+    active_sessions: int = 2,
+    think_time=None,
+    session_options=None,
+) -> RecordingPolicy:
+    unused = NotApplicablePolicy("test")
+    resolved = ResolvedSchedulingPolicy(
+        (
+            PluginActivation(
+                name="session-historical-replay",
+                plugin="session-historical-replay",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
+        HistoricalArrival(time_scale),
+        unused,
+        ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),
+        think_time or ZeroThinkTime(),
+        RecordedContextPolicy(),
+        SessionErrorPolicy(),
+        max_active_sessions=active_sessions,
+        session_options=session_options or SessionExecutionOptions(),
+    )
+    return RecordingPolicy(resolved)
+
+
 def _persisted_contract_case(mode: str):
     clock = AdvancingClock()
     if mode == "fixed-concurrency":
@@ -4323,6 +4355,161 @@ async def test_historical_replay_completion_precedes_same_tick_due_request() -> 
         SnapshotCause.ATTEMPT_COMPLETION,
     ]
     assert summary.total == summary.admitted == summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_session_candidate_due_scales_absolute_schedule_without_permits() -> None:
+    epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(40)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(
+                session_count=2,
+                turns=1,
+                historical_starts=(epoch, epoch + timedelta(seconds=1)),
+            ),
+            _recording_session_historical_policy(time_scale=2, active_sessions=2),
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    assert client.dispatch_times == [0, 500_000_000]
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert not any(isinstance(event.payload, PermitCreated) for event in events)
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(0, 0),
+        ClientLagSampled(500_000_000, 0),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_session_candidate_due_lag_does_not_drift_later_due_times() -> None:
+    epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    clock = LaggingClock(lag_ns=7)
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(40)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(
+                session_count=2,
+                turns=1,
+                historical_starts=(epoch, epoch + timedelta(seconds=1)),
+            ),
+            _recording_session_historical_policy(time_scale=1, active_sessions=2),
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    assert client.dispatch_times == [0, 1_000_000_007]
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(0, 0),
+        ClientLagSampled(1_000_000_000, 7),
+    ]
+    assert summary.max_dispatch_lag_ns == 7
+
+
+@pytest.mark.asyncio
+async def test_session_candidate_due_duration_closes_before_later_session() -> None:
+    epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(40)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(
+                session_count=3,
+                turns=1,
+                historical_starts=(
+                    epoch,
+                    epoch + timedelta(seconds=1),
+                    epoch + timedelta(seconds=2),
+                ),
+            ),
+            _recording_session_historical_policy(time_scale=1, active_sessions=3),
+            active_sessions=3,
+            max_in_flight=3,
+            duration_ns=1_500_000_000,
+        )
+    )
+
+    assert client.dispatch_times == [0, 1_000_000_000]
+    assert any(isinstance(event.payload, TrialDraining) for event in events)
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert summary.remaining_timer_references == 0
+
+
+@pytest.mark.asyncio
+async def test_session_candidate_due_completion_precedes_same_tick_due_session() -> None:
+    epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    clock = ManualClock()
+    client = FirstControlledThenImmediateClient()
+    events = []
+    policy = _recording_session_historical_policy(time_scale=1, active_sessions=1)
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(40)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionFeed(
+                    session_count=2,
+                    turns=1,
+                    historical_starts=(epoch, epoch + timedelta(milliseconds=100)),
+                ),
+                policy,
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.now = 100_000_000
+    client.complete_first()
+    for _ in range(40):
+        await asyncio.sleep(0)
+        if len(client.records) == 2:
+            break
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    ordered = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (SessionCompleted, SessionStarted, RequestCompleted))
+    ]
+    first_completion = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, (SessionCompleted, RequestCompleted))
+    )
+    second_start = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionStarted) and index > 0
+    )
+    assert first_completion < second_start
+    assert summary.sessions_started == summary.sessions_completed == 2
 
 
 @pytest.mark.asyncio

@@ -30,7 +30,7 @@ class CompletionsProtocolFactory(ProtocolPluginFactory):
 
 
 DESCRIPTOR = protocol_descriptor(
-    "builtin/openai-completions",
+    "openai-completions",
     CompletionsProtocolConfig,
     CompletionsProtocolFactory(),
     __name__,

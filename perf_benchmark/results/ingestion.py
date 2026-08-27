@@ -193,11 +193,13 @@ class PersistedFactIngestion:
         if not isinstance(trial_facts, TrialFacts):
             raise TypeError("trial facts must be a TrialFacts value")
         steady = projection_policy.get("steady") if isinstance(projection_policy, dict) else None
-        if not isinstance(steady, dict) or steady.get("kind") != "occupancy_v1":
-            raise ValueError("projection policy requires steady kind occupancy_v1")
-        if not all(key in steady for key in ("min_occupancy_ratio", "min_duration_s")):
-            raise ValueError("steady policy requires occupancy ratio and duration")
-        OccupancyWindowConfig.model_validate(steady)
+        if not isinstance(steady, dict) or steady.get("name") != "fixed_target_occupancy":
+            raise ValueError("projection policy requires steady name fixed_target_occupancy")
+        if not all(key in steady for key in ("min_ratio", "min_duration_s")):
+            raise ValueError("steady policy requires min_ratio and min_duration_s")
+        OccupancyWindowConfig.model_validate(
+            {key: value for key, value in steady.items() if key != "signal"}
+        )
         allocation = trial_facts.allocation
         with self.database.connect() as connection:
             connection.execute(

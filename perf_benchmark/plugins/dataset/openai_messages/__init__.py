@@ -1,42 +1,38 @@
-"""OpenAI Messages Dataset Plugin using the strict messages Profile."""
+"""openai-messages Dataset Plugin: owns Normalizer and Activation descriptor."""
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Literal
-
-from perf_benchmark.config.models import DatasetConfig
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.dataset.common import DatasetPluginConfig, dataset_config
-
-
-class OpenAIMessagesDatasetPluginConfig(DatasetPluginConfig):
-    """Strict OpenAI Messages source configuration."""
-
-    path: Path | str
-    profile: Literal["openai-messages"] = "openai-messages"
+from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation.profiles import (
+    EmptyProfileSettings,
+    ProfileCapabilities,
+    ProfileDefinition,
+)
+from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.dataset.common import source_dataset_descriptor
+from perf_benchmark.plugins.dataset.openai_messages.normalizer import (
+    OpenAIMessagesRecordNormalizer,
+)
 
 
-class OpenAIMessagesDatasetPluginFactory:
-    """Compile and validate the bounded OpenAI Messages Dataset contract."""
+PROFILE_DEFINITION = ProfileDefinition(
+    name="openai-messages",
+    version="2",
+    capabilities=ProfileCapabilities(
+        input_kinds=(CanonicalInputKind.CHAT,),
+        unit_kinds=("independent", "session"),
+        media_kinds=("image", "audio", "video"),
+    ),
+    factory=OpenAIMessagesRecordNormalizer,
+    settings_model=EmptyProfileSettings,
+)
 
-    def __call__(
-        self,
-        config: OpenAIMessagesDatasetPluginConfig,
-        context: DefinitionCompileContext,
-    ) -> DatasetConfig:
-        return dataset_config(config, context)
-
-
-DESCRIPTOR = PluginDescriptor(
-    plugin="builtin/openai-messages-dataset",
-    version="1",
-    scope="run",
-    config_schema=OpenAIMessagesDatasetPluginConfig,
-    provides=("dataset",),
-    factory=OpenAIMessagesDatasetPluginFactory(),
+DESCRIPTOR = source_dataset_descriptor(
+    plugin="openai-messages-dataset",
+    profile="openai-messages",
+    settings_model=EmptyProfileSettings,
     source=__name__,
+    version="2",
 )
 
 
@@ -46,7 +42,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
 
 __all__ = [
     "DESCRIPTOR",
-    "OpenAIMessagesDatasetPluginConfig",
-    "OpenAIMessagesDatasetPluginFactory",
+    "OpenAIMessagesRecordNormalizer",
+    "PROFILE_DEFINITION",
     "register",
 ]

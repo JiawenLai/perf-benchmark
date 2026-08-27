@@ -20,12 +20,14 @@ from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 from perf_benchmark.protocols.api_keys import ApiKeySelector
 from perf_benchmark.application.telemetry import (
-    PrometheusTelemetrySink,
     SystemTelemetrySampler,
     TelemetryCollector,
 )
 from perf_benchmark.application.observation_bindings import telemetry_sinks_from_bindings
 from perf_benchmark.application.observation_exposition import ObservationExposition
+from perf_benchmark.plugins.observation.prometheus_telemetry.sink import (
+    PrometheusTelemetrySink,
+)
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]

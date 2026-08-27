@@ -24,7 +24,7 @@ class KtsProtocolFactory(ProtocolPluginFactory):
         ))
 
 
-DESCRIPTOR = protocol_descriptor("builtin/kts", KtsProtocolConfig, KtsProtocolFactory(), __name__)
+DESCRIPTOR = protocol_descriptor("kts", KtsProtocolConfig, KtsProtocolFactory(), __name__)
 
 
 def register(catalog) -> None:

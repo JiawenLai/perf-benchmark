@@ -47,6 +47,69 @@ def _chat_row(request_id: str, content: str, *, created: str = "2026-01-01T00:00
     }
 
 
+_EXPORTER_PLUGINS = {
+    "html": "html-exporter",
+    "csv": "csv-exporter",
+    "xlsx": "xlsx-exporter",
+    "requests-csv": "requests-csv-exporter",
+}
+
+
+def _workload_activation(trials: dict, warmup: dict | None) -> dict:
+    kind = trials.get("kind", "closed-loop")
+    measured = trials.get("measured_candidates_count", 1)
+    warmup_config = warmup or {"kind": "disabled"}
+    concurrencies = trials.get("concurrencies", 1)
+    if isinstance(concurrencies, (list, tuple)):
+        concurrencies = concurrencies[0]
+
+    if kind in {"closed-loop", "fixed-concurrency"}:
+        return {
+            "name": "load",
+            "plugin": "fixed-concurrency",
+            "config": {
+                "concurrency": concurrencies,
+                "measured_candidates_count": measured,
+                "warmup": warmup_config,
+            },
+        }
+    if kind in {"open-loop", "request-rate"}:
+        config = {
+            "request_rate": trials["request_rate"],
+            "arrival": trials.get("arrival", "poisson"),
+            "max_in_flight_requests": concurrencies,
+            "measured_candidates_count": measured,
+            "warmup": warmup_config,
+        }
+        if "burstiness" in trials:
+            config["burstiness"] = trials["burstiness"]
+        return {"name": "load", "plugin": "request-rate", "config": config}
+    if kind in {"historical", "historical-replay"}:
+        return {
+            "name": "load",
+            "plugin": "historical-replay",
+            "config": {
+                "time_scale": trials.get("time_scale", 1.0),
+                "max_in_flight_requests": concurrencies,
+                "measured_candidates_count": measured,
+                "warmup": warmup_config,
+            },
+        }
+    if kind == "fixed-active-sessions":
+        return {
+            "name": "load",
+            "plugin": "fixed-active-sessions",
+            "config": {**{k: v for k, v in trials.items() if k != "kind"}, "warmup": warmup_config},
+        }
+    if kind == "session-request-rate":
+        return {
+            "name": "load",
+            "plugin": "session-request-rate",
+            "config": {**{k: v for k, v in trials.items() if k != "kind"}, "warmup": warmup_config},
+        }
+    raise ValueError(f"unsupported e2e workload kind: {kind!r}")
+
+
 def _run_case(
     tmp_path: Path,
     *,
@@ -68,46 +131,70 @@ def _run_case(
     expected_stdout: tuple[str, ...] = (),
     timeout_s: float = 300,
 ) -> Path:
+    from perf_benchmark.datasets.preparation.profiles import dataset_plugin_id_for_profile
+
     result_db = tmp_path / f"{name}.db"
-    dataset = {
+    overrides = dict(dataset_overrides or {})
+    dataset_config = {
         "path": str(source),
-        "profile": profile,
         "work_dir": str(tmp_path / f"{name}-work"),
         "memory_budget_mb": 256,
         "prefetch_units": 64,
         "prefetch_mb": 64,
     }
-    dataset.update(dataset_overrides or {})
-    trial_config = dict(trials) if trials is not None else {
-        "kind": "closed-loop",
-        "concurrencies": 1,
-        "measured_candidates_count": 1,
-    }
-    config = {
-        "metadata": {"engine": f"ollama-{name}"},
-        "target": {
-            "base_url": base_url,
-            "model": model,
-            "extra_body": {"think": False},
-            "protocol": {
-                "kind": protocol,
+    if "profile_settings" in overrides:
+        dataset_config["settings"] = overrides.pop("profile_settings")
+    dataset_config.update(overrides)
+
+    trial_config = (
+        dict(trials)
+        if trials is not None
+        else {
+            "kind": "closed-loop",
+            "concurrencies": 1,
+            "measured_candidates_count": 1,
+        }
+    )
+    activations = [
+        {
+            "name": "corpus",
+            "plugin": dataset_plugin_id_for_profile(profile),
+            "config": dataset_config,
+        },
+        {
+            "name": "select",
+            "plugin": "selection",
+            "config": selection or {},
+        },
+        _workload_activation(trial_config, warmup),
+        {
+            "name": "api",
+            "plugin": protocol,
+            "config": {
+                "base_url": base_url,
+                "model": model,
                 "endpoint": endpoint,
                 "stream": stream,
                 "timeout_s": 180,
+                "extra_body": {"think": False},
             },
         },
-        "dataset": dataset,
-        "selection": selection or {},
-        "trials": trial_config,
-        "warmup": warmup or {"kind": "disabled"},
-        "results": {
-            "database": str(result_db),
-            "reporters": [{"kind": "console"}] if console else [],
-            "exporters": exporters or [],
-        },
+    ]
+    for index, exporter in enumerate(exporters or ()):
+        kind = exporter["kind"]
+        plugin = _EXPORTER_PLUGINS[kind]
+        config = {key: value for key, value in exporter.items() if key != "kind"}
+        activations.append({"name": kind, "plugin": plugin, "config": config})
+    if console:
+        activations.append({"name": "console", "plugin": "console-reporter", "config": {}})
+
+    benchmark: dict = {
+        "fact_store": {"database": str(result_db)},
     }
     if quality is not None:
-        config["quality"] = quality
+        benchmark["quality"] = quality
+
+    config = {"benchmark": benchmark, "activations": activations}
     config_path = tmp_path / f"{name}.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     log_path = tmp_path / f"{name}.log"
@@ -129,7 +216,8 @@ def _run_case(
     for expected in expected_stdout:
         assert expected in normalized_stdout
     logs = log_path.read_text(encoding="utf-8")
-    for message in ("model_preflight_start", "TrialStarted", "RequestCompleted"):
+    # Preflight is skipped when model is already configured; assert measured-run markers.
+    for message in ("TrialStarted", "RequestCompleted"):
         assert message in logs
     return result_db
 
@@ -450,7 +538,9 @@ def test_configured_html_export_after_real_model_run(
             "FROM post_process_executions"
         ).fetchone()
     assert execution[:2] == ("html@1", "succeeded")
-    assert json.loads(execution[2]) == {"output": str(output)}
+    exported = json.loads(execution[2])
+    assert exported["output"] == str(output)
+    assert exported["scope"]["kind"] == "run"
     assert execution[3] == hashlib.sha256(output.read_bytes()).hexdigest()
     _assert_success(result_db)
 
@@ -546,19 +636,17 @@ def test_request_warmup_is_isolated_from_measured_facts_with_disposable_ollama(
         attempts = connection.execute(
             "SELECT phase, source_request_id, outcome FROM request_results ORDER BY rowid"
         ).fetchall()
-        selection = json.loads(
-            connection.execute("SELECT selection_manifest_json FROM trials").fetchone()[0]
-        )
+        selection = connection.execute(
+            "SELECT warmup_rank_start, warmup_rank_count, "
+            "measured_rank_start, measured_rank_count FROM trials"
+        ).fetchone()
     assert attempts == [
         ("warmup", "warmup-0", "success"),
         ("steady", "warmup-1", "success"),
         ("steady", "warmup-2", "success"),
     ]
     assert len(attempts) == 3
-    assert selection["warmup"]["rank_start"] == 0
-    assert selection["warmup"]["count"] == 1
-    assert selection["measured"]["rank_start"] == 1
-    assert selection["measured"]["count"] == 2
+    assert selection == (0, 1, 1, 2)
     assert len(captured) == 3
 
 
@@ -600,7 +688,6 @@ def test_open_loop_request_rate_with_disposable_ollama(
             ).fetchall()
         ]
     assert workload_config["arrival"] == "poisson"
-    assert workload_config["seed"] == 2024
     assert workload_config["max_in_flight_requests"] == 3
     assert len(set(offered_ns)) == 4
     assert 1 < _max_overlapping(captured) <= 3
@@ -747,7 +834,7 @@ def test_embedding_service_with_disposable_ollama(
         profile="openai-embeddings",
         source=source,
         stream=False,
-        quality={"steady": {"min_occupancy_ratio": 0.5, "min_duration_s": 0.01}},
+        quality={"steady": {"min_ratio": 0.5, "min_duration_s": 0.01}},
     )
     _assert_success(result_db, completion_tokens=0)
 

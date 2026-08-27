@@ -23,7 +23,7 @@ def test_regression_finding_is_structured_and_traceable():
         _analysis(
             metrics=(
                 BaselineMetric(
-                    "ttft", "p95", "steady", 120, 100, 20, 20, "regressed", 5,
+                    "ttft", "p95", "steady_occupancy", 120, 100, 20, 20, "regressed", 5,
                     "lower_is_better", ("metric_points:ttft",),
                 ),
             )

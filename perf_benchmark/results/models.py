@@ -75,8 +75,6 @@ class TrialSummary:
     session_success_rate: float
     session_duration: MetricDistribution
     goodput: GoodputSummary
-    sweep_guard: CriteriaSummary
-    capacity: CriteriaSummary
     cancelled: int = 0
     policy_cancelled: int = 0
     total_prompt_tokens: int | None = None

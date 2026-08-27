@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> Terminology: `retry-turn` renamed to Logical Request retry per ADR-0085.
+
 # Separate Session reselection from ready selection
 
 Session continuation preference and ready-identity selection are separate scheduling controls. The
@@ -17,7 +19,7 @@ has two dispatch classes: Preferred Ready Sessions are considered before Normal 
 eligible Sessions within either class are resolved by the configured `round-robin` or `random` policy. One
 dispatch consumes the preference. Neither class can bypass an arrival Permit, request-rate, or the in-flight Turn
 limit. A newly admitted Session's first Turn enters Normal Ready; it has no preceding successful Turn from which
-to inherit continuity preference. `retry-turn` is not a next-Turn transition: it preserves the Logical Request,
+to inherit continuity preference. Logical Request retry is not a next-Turn transition: it preserves the Logical Request,
 creates a new Attempt, performs no reselection draw, and returns to Preferred Ready after its existing retry delay.
 It still requires a fresh Permit and in-flight slot. Exhausted retry follows the Session error policy and may
 release the Active Session place. `skip-turn` advances to a remaining Turn through the existing think-time path,

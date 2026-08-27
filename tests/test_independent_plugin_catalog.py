@@ -22,7 +22,7 @@ def test_builtin_catalog_activates_complete_protocol_plugin_once() -> None:
     activation = catalog.activate(
         {
             "name": "target",
-            "plugin": "builtin/openai-chat",
+            "plugin": "openai-chat",
             "config": {"base_url": "http://127.0.0.1:8000"},
         },
         expected_scope="run",
@@ -53,7 +53,7 @@ def test_catalog_rejects_unknown_contract_and_unfrozen_activation() -> None:
             )
         )
     with pytest.raises(RuntimeError, match="must be frozen"):
-        catalog.activate({"name": "x", "plugin": "builtin/openai-chat"})
+        catalog.activate({"name": "x", "plugin": "openai-chat"})
 
 
 def test_catalog_rejects_metadata_only_factory() -> None:
@@ -81,7 +81,7 @@ def test_contract_bindings_are_explicit_and_preserve_activation_order() -> None:
     first = catalog.activate(
         {
             "name": "first",
-            "plugin": "builtin/openai-chat",
+            "plugin": "openai-chat",
             "config": {"base_url": "http://first.invalid"},
         },
         expected_scope="run",
@@ -89,7 +89,7 @@ def test_contract_bindings_are_explicit_and_preserve_activation_order() -> None:
     second = catalog.activate(
         {
             "name": "second",
-            "plugin": "builtin/openai-chat",
+            "plugin": "openai-chat",
             "config": {"base_url": "http://second.invalid"},
         },
         expected_scope="run",
@@ -98,44 +98,77 @@ def test_contract_bindings_are_explicit_and_preserve_activation_order() -> None:
     assert [binding.activation_name for binding in bindings] == ["first", "second"]
 
 
+def test_catalog_resolves_legacy_builtin_prefix() -> None:
+    catalog = _catalog()
+    assert catalog.resolve("builtin/openai-chat").plugin == "openai-chat"
+
+
 def test_package_declares_startup_discovery_entry_point() -> None:
     entries = importlib.metadata.entry_points(group="perf_benchmark.plugins")
     assert any(item.value == "perf_benchmark.plugins:register" for item in entries)
 
 
 def test_vertical_slice_manifests_name_their_executable_factories() -> None:
+    from perf_benchmark.plugins.dataset.registry import profile_dataset_descriptors
+
     catalog = _catalog()
 
     installed = {item["plugin"]: item for item in catalog.installed()}
-
-    assert set(installed) == {
-        "builtin/jsonl-dataset",
-        "builtin/openai-messages-dataset",
-        "builtin/sharegpt-dataset",
-        "builtin/selection",
-        "builtin/fixed-concurrency",
-        "builtin/request-rate",
-        "builtin/historical-replay",
-        "builtin/fixed-active-sessions",
-        "builtin/session-request-rate",
-        "builtin/openai-chat",
-        "builtin/openai-responses",
-        "builtin/kts",
-        "builtin/mistral-chat",
-        "builtin/openai-multimodal",
-        "builtin/mindie",
-        "builtin/openai-completions",
-        "builtin/openai-embeddings",
-        "builtin/openai-rerank",
-        "builtin/openai-audio",
-        "builtin/console-reporter",
-        "builtin/html-exporter",
-        "builtin/csv-exporter",
-        "builtin/requests-csv-exporter",
-        "builtin/xlsx-exporter",
-        "builtin/mysql-result-sink",
+    dataset_plugins = {item.plugin for item in profile_dataset_descriptors()} | {
+        "generated-dataset",
+        # Self-owned Dataset Plugins register from their packages, not profile_dataset_descriptors().
+        "field-map-dataset",
+        "openai-messages-dataset",
+        "production-trace-dataset",
+        "openai-completions-dataset",
+        "openai-embeddings-dataset",
+        "openai-rerank-dataset",
+        "openai-audio-dataset",
+        "swe-dataset",
+        "sharegpt-dataset",
+        "mt-bench-dataset",
+        "loogle-dataset",
+        "openai-conversation-dataset",
+        "alpaca-dataset",
+        "gsm8k-dataset",
+        "humaneval-dataset",
+        "longalpaca-dataset",
+        "longbench_v1-dataset",
+        "mbpp-dataset",
+        "math500-dataset",
+        "openqa-dataset",
+        "sharegpt-single-dataset",
     }
-    assert installed["builtin/openai-chat"]["factory"].endswith(
+    other_plugins = {
+        "selection",
+        "fixed-concurrency",
+        "request-rate",
+        "historical-replay",
+        "fixed-active-sessions",
+        "session-request-rate",
+        "openai-chat",
+        "openai-responses",
+        "kts",
+        "mistral-chat",
+        "openai-multimodal",
+        "mindie",
+        "openai-completions",
+        "openai-embeddings",
+        "openai-rerank",
+        "openai-audio",
+        "console-reporter",
+        "html-exporter",
+        "csv-exporter",
+        "requests-csv-exporter",
+        "xlsx-exporter",
+        "mysql-result-sink",
+        "prometheus-telemetry",
+        "bottleneck-analyzer",
+    }
+
+    assert set(installed) == dataset_plugins | other_plugins
+    assert "jsonl-dataset" not in installed
+    assert installed["openai-chat"]["factory"].endswith(
         "openai_chat.OpenAIChatPluginFactory"
     )
-    assert installed["builtin/openai-chat"]["config_schema"] == (OpenAIChatPluginConfig.__name__)
+    assert installed["openai-chat"]["config_schema"] == (OpenAIChatPluginConfig.__name__)

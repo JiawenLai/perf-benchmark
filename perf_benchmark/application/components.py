@@ -16,6 +16,10 @@ from perf_benchmark.results.post_run import (
     configured_result_sink_bindings,
 )
 from perf_benchmark.results.reports import configured_exporter_bindings
+from perf_benchmark.application.observation_bindings import (
+    configured_analyzer_bindings,
+    configured_telemetry_bindings,
+)
 
 _SLOT_CARDINALITY = {
     "workload": (1, 1),
@@ -23,6 +27,8 @@ _SLOT_CARDINALITY = {
     "reporter": (0, None),
     "exporter": (0, None),
     "result-sink": (0, None),
+    "telemetry": (0, None),
+    "analyzer": (0, None),
     "client-health": (1, 1),
     "target-diagnostics": (0, None),
     "host-telemetry": (1, 1),
@@ -100,6 +106,8 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
             *configured_reporter_bindings(config, getattr(config, "_reporter_activations", None)),
             *configured_exporter_bindings(config, getattr(config, "_exporter_activations", None)),
             *configured_result_sink_bindings(config, getattr(config, "_sink_activations", None)),
+            *configured_telemetry_bindings(config, getattr(config, "_telemetry_activations", None)),
+            *configured_analyzer_bindings(config, getattr(config, "_analyzer_activations", None)),
         )
     )
     frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))

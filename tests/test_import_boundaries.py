@@ -188,12 +188,15 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
         for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             if path in {
                 PACKAGE_ROOT / "core/diagnostics.py",
+                PACKAGE_ROOT / "core/runtime_protocol.py",
+                PACKAGE_ROOT / "core/runtime_loopback.py",
                 PACKAGE_ROOT / "engine/cancellation.py",
                 PACKAGE_ROOT / "application/assembly.py",
                 PACKAGE_ROOT / "application/components.py",
                 PACKAGE_ROOT / "application/dataset_assembly.py",
                 PACKAGE_ROOT / "application/dataset_preparation.py",
                 PACKAGE_ROOT / "application/load_executor.py",
+                PACKAGE_ROOT / "application/observation_bindings.py",
                 PACKAGE_ROOT / "application/phase_execution.py",
                 PACKAGE_ROOT / "application/result_processor.py",
                 PACKAGE_ROOT / "application/scheduling.py",
@@ -203,7 +206,6 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
                 PACKAGE_ROOT / "application/trial_allocation.py",
                 PACKAGE_ROOT / "application/workload_feed.py",
                 PACKAGE_ROOT / "application/web_dashboard.py",
-                PACKAGE_ROOT / "application/tui_dashboard.py",
                 PACKAGE_ROOT / "application/telemetry.py",
             }:
                 continue
@@ -446,7 +448,13 @@ def test_report_query_service_does_not_own_renderer_implementations() -> None:
 
     assert ReportService is ReportQueryService
     assert not query_methods & renderers
-    assert {"render_csv", "render_xlsx", "render_html", "render_comparison_csv"} <= renderers
+    assert "render_xlsx" not in renderers
+    assert "render_comparison_xlsx" not in renderers
+    assert "render_csv" not in renderers
+    assert "render_comparison_csv" not in renderers
+    assert "render_html" not in renderers
+    assert "render_comparison_html" not in renderers
+    assert "render_requests_csv" not in renderers
 
 
 def test_results_use_focused_persistence_capabilities_without_wide_store() -> None:
