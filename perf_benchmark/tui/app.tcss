@@ -18,7 +18,7 @@ LiveStrip #live-progress { height: 3; }
 
 #picker {
     height: auto;
-    max-height: 10;
+    max-height: 14;
     margin: 0 1;
     border: solid $accent;
     display: none;

@@ -30,7 +30,11 @@ from perf_benchmark.tui.chrome import (
     status_bits,
     terminal_unicode_ok,
 )
-from perf_benchmark.tui.completion import direct_cli_completion_flags
+from perf_benchmark.tui.completion import (
+    SLASH_ARG_COMMANDS,
+    direct_cli_completion_flags,
+    slash_skills_matching,
+)
 from perf_benchmark.tui.definition import (
     dump_definition_yaml,
     lifecycle_cues,
@@ -60,8 +64,8 @@ from perf_benchmark.tui.wizard import (
 )
 
 HELP_TEXT = (
-    "/run starts Headless Run Service · Ctrl+R same · /abort cancels · "
-    "/edit reconfigures · /back one step · /save FILE writes YAML · "
+    "type / for built-in commands · /run starts Headless Run Service · Ctrl+R same · "
+    "/abort cancels · /edit reconfigures · /back one step · /save FILE writes YAML · "
     "/new resets · empty Enter at boot starts guided config · "
     "q / Ctrl+C / Ctrl+Q quit · INFO logs stay in the log file"
 )
@@ -114,6 +118,8 @@ class BenchTui(App):
         self._wizard = WizardState()
         self._wizard_i = 0
         self._picker_ids: list[str] = []
+        self._picker_kind = ""
+        self._slash_moved = False
 
     def plan_text(self) -> str:
         return self._plan
@@ -143,7 +149,7 @@ class BenchTui(App):
             with Horizontal(id="composer-box"):
                 yield Static(glyph("caret"), id="caret")
                 yield ComposerInput(
-                    placeholder="/run · --config case.yaml · /help",
+                    placeholder="type / for commands · --config case.yaml",
                 )
             yield Static(id="statusline")
 
@@ -234,6 +240,8 @@ class BenchTui(App):
         picker.clear_options()
         picker.display = False
         self._picker_ids = []
+        self._picker_kind = ""
+        self._slash_moved = False
 
     def _boot_prompt(self) -> None:
         body = Text.assemble(
@@ -249,7 +257,7 @@ class BenchTui(App):
         self.phase = Phase.BOOT
         self._guided = False
         self._effective = None
-        self._sync_composer(placeholder="--config FILE · empty Enter for guided · /help")
+        self._sync_composer(placeholder="--config FILE · empty Enter for guided · type /")
 
     def _show_ready(self) -> None:
         self._hide_picker()
@@ -331,10 +339,114 @@ class BenchTui(App):
         self.query_one("#transcript", RichLog).scroll_page_down(animate=False)
 
     def action_wizard_back(self) -> None:
+        if self._picker_kind == "slash":
+            self._hide_picker()
+            composer = self.query_one("#composer", Input)
+            if composer.value.startswith("/"):
+                composer.value = ""
+            if self.phase == Phase.CONFIG:
+                self._enter_wizard_step()
+            else:
+                self._focus_composer()
+            return
         self._wizard_back()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id != "composer":
+            return
+        if self._bind_guide is not None and not self._bind_guide.done():
+            return
+        raw = event.value
+        if raw.startswith("/") and " " not in raw:
+            self._show_slash_picker(raw)
+            return
+        if self._picker_kind == "slash":
+            self._hide_picker()
+            if self.phase == Phase.CONFIG and not raw.startswith("/"):
+                self._enter_wizard_step()
+
+    def _show_slash_picker(self, value: str) -> None:
+        matches = slash_skills_matching(value)
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        self._picker_ids = [cmd for cmd, _meaning in matches]
+        self._picker_kind = "slash"
+        self._slash_moved = False
+        if self.phase == Phase.CONFIG:
+            self._hide_ask()
+        if not matches:
+            picker.display = False
+            return
+        for i, (cmd, meaning) in enumerate(matches):
+            picker.add_option(Option(f"[{i + 1}] {cmd}  —  {meaning}"))
+        picker.highlighted = 0
+        picker.display = True
+
+    def nudge_slash_highlight(self, delta: int) -> bool:
+        if self._picker_kind != "slash":
+            return False
+        picker = self.query_one("#picker", OptionList)
+        if not picker.display or picker.option_count == 0:
+            return False
+        current = picker.highlighted if picker.highlighted is not None else 0
+        picker.highlighted = (current + delta) % picker.option_count
+        self._slash_moved = True
+        return True
+
+    def pick_slash_index(self, idx: int) -> bool:
+        if self._picker_kind != "slash" or not (0 <= idx < len(self._picker_ids)):
+            return False
+        self._apply_slash_pick(self._picker_ids[idx])
+        return True
+
+    def _apply_slash_pick(self, cmd: str) -> None:
+        if cmd in SLASH_ARG_COMMANDS:
+            self._hide_picker()
+            self._sync_composer(value=f"{cmd} ", focus=True)
+            return
+        self._hide_picker()
+        self._say("you", cmd)
+        self._dispatch_slash(cmd)
+        if self.phase == Phase.CONFIG and not self.query_one("#picker", OptionList).display:
+            self._enter_wizard_step()
+        elif self.phase == Phase.CONFIG:
+            self.set_focus(self.query_one("#picker", OptionList))
+        else:
+            self._focus_composer()
+
+    def _resolve_slash_submit(self, raw: str) -> str | None:
+        if not raw.startswith("/") or " " in raw:
+            return raw
+        if raw.casefold().startswith("/perf-benchmark"):
+            return raw
+        matches = slash_skills_matching(raw)
+        exact = next((cmd for cmd, _meaning in matches if cmd.casefold() == raw.casefold()), None)
+        if exact is not None:
+            return exact
+        if len(matches) == 1:
+            return matches[0][0]
+        if raw == "/" and self._slash_moved and self._picker_ids:
+            picker = self.query_one("#picker", OptionList)
+            idx = picker.highlighted if picker.highlighted is not None else 0
+            if 0 <= idx < len(self._picker_ids):
+                cmd = self._picker_ids[idx]
+                if cmd in SLASH_ARG_COMMANDS:
+                    self._apply_slash_pick(cmd)
+                    return None
+                return cmd
+        if matches or raw == "/":
+            self._say("bench", "pick a command · ↓ / 1 2 3")
+            return None
+        return raw
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         raw = event.value.strip()
+        if raw.startswith("/"):
+            resolved = self._resolve_slash_submit(raw)
+            if resolved is None:
+                self._focus_composer()
+                return
+            raw = resolved
         event.input.value = ""
         if not raw:
             self._say("you", "(empty)")
@@ -517,6 +629,7 @@ class BenchTui(App):
         picker = self.query_one("#picker", OptionList)
         picker.clear_options()
         self._picker_ids = [value for value, _desc in step.options]
+        self._picker_kind = "wizard"
         current = wizard_current_value(self._wizard, step.id) or step.default
         highlight = 0
         for i, (value, desc) in enumerate(step.options):
@@ -613,14 +726,23 @@ class BenchTui(App):
         self._say("bench", f"wrote Benchmark Definition · {path}")
 
     def on_key(self, event) -> None:
-        if self.phase == Phase.CONFIG and self.query_one("#picker", OptionList).display:
-            if event.character and event.character.isdigit():
-                idx = int(event.character) - 1
-                if 0 <= idx < len(self._picker_ids):
-                    event.stop()
-                    self._apply_wizard_value(self._picker_ids[idx])
+        picker = self.query_one("#picker", OptionList)
+        if not picker.display or not event.character or not event.character.isdigit():
+            return
+        idx = int(event.character) - 1
+        if self._picker_kind == "slash":
+            if self.pick_slash_index(idx):
+                event.stop()
+            return
+        if self.phase == Phase.CONFIG and 0 <= idx < len(self._picker_ids):
+            event.stop()
+            self._apply_wizard_value(self._picker_ids[idx])
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if self._picker_kind == "slash":
+            if 0 <= event.option_index < len(self._picker_ids):
+                self._apply_slash_pick(self._picker_ids[event.option_index])
+            return
         if self.phase != Phase.CONFIG:
             return
         step = self._current_step()

@@ -10,16 +10,18 @@ from pydantic import BaseModel
 from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
 from perf_benchmark.plugins.catalog import frozen_catalog
 
-SLASH_COMMANDS = (
-    "/abort",
-    "/back",
-    "/edit",
-    "/help",
-    "/new",
-    "/perf-benchmark",
-    "/run",
-    "/save",
+SLASH_SKILLS: tuple[tuple[str, str], ...] = (
+    ("/perf-benchmark", "compile Definition via Direct CLI"),
+    ("/run", "start Headless Run Service"),
+    ("/edit", "re-enter Catalog-guided config"),
+    ("/save", "write in-memory Definition YAML"),
+    ("/back", "reverse one guided step"),
+    ("/new", "reset this round"),
+    ("/abort", "cancel preparing or running"),
+    ("/help", "what these commands do"),
 )
+SLASH_COMMANDS = tuple(cmd for cmd, _meaning in SLASH_SKILLS)
+SLASH_ARG_COMMANDS = frozenset({"/perf-benchmark", "/save"})
 
 IDENTITY_FLAGS = (
     "--dataset-plugin",
@@ -85,6 +87,17 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
         for path in schema_field_paths(schema):
             flags.append(f"--activation.{hyphen_path(name)}.{hyphen_path(path)}")
     return tuple(dict.fromkeys(flags))
+
+
+def slash_skills_matching(value: str) -> tuple[tuple[str, str], ...]:
+    if not value.startswith("/") or " " in value:
+        return ()
+    if value == "/":
+        return SLASH_SKILLS
+    folded = value.casefold()
+    return tuple(
+        item for item in SLASH_SKILLS if item[0].casefold().startswith(folded)
+    )
 
 
 def slash_completions(value: str) -> list[str]:

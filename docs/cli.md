@@ -30,7 +30,7 @@ uv run perf-benchmark tui --config case.yaml --workload.concurrency=32
 
 ## TUI Host
 
-`perf-benchmark tui` 是 Chassis Run Host，需 TTY（否则码 `2`）。`--config` 或空 Enter 走 Catalog 引导；`/save [path]` 才写盘。Direct CLI 与 `run` 相同；live 条为 Exposition scrape 加 unofficial AM，SUMMARY / Sweep 对比只来自 Result Projection。
+`perf-benchmark tui` 是 Chassis Run Host，需 TTY（否则码 `2`）。`--config` 或空 Enter 走 Catalog 引导；composer 输入 `/` 列出全部内置指令。`/save [path]` 才写盘。Direct CLI 与 `run` 相同；live 条为 Exposition scrape 加 unofficial AM，SUMMARY / Sweep 对比只来自 Result Projection。
 
 ## 退出码
 

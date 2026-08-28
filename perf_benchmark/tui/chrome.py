@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any
 
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
@@ -101,6 +102,8 @@ class ComposerInput(Input):
     BINDINGS = [
         Binding("tab", "complete", "Complete", show=False, priority=True),
         Binding("shift+tab", "complete_prev", "Previous", show=False, priority=True),
+        Binding("down", "slash_move_down", "Next command", show=False, priority=True),
+        Binding("up", "slash_move_up", "Previous command", show=False, priority=True),
     ]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -110,6 +113,25 @@ class ComposerInput(Input):
         self.flag_source: Callable[[], Sequence[str]] = direct_cli_completion_flags
         self._cycle: list[str] = []
         self._cycle_i = -1
+
+    def on_key(self, event: events.Key) -> None:
+        if not event.character or not event.character.isdigit():
+            return
+        pick = getattr(self.app, "pick_slash_index", None)
+        if callable(pick) and pick(int(event.character) - 1):
+            event.prevent_default()
+            event.stop()
+
+    def action_slash_move_down(self) -> None:
+        self._nudge_slash(1)
+
+    def action_slash_move_up(self) -> None:
+        self._nudge_slash(-1)
+
+    def _nudge_slash(self, delta: int) -> None:
+        nudge = getattr(self.app, "nudge_slash_highlight", None)
+        if callable(nudge):
+            nudge(delta)
 
     def action_complete(self) -> None:
         self._apply_completion(delta=1)
@@ -262,7 +284,7 @@ def status_bits(phase: Phase, config: ConfigStatus | None = None) -> Text:
     if phase == Phase.BOOT:
         add("--config · --set")
         add("empty=guided")
-        add("/help")
+        add("type /")
         add("/new")
     elif phase == Phase.CONFIG and config is not None:
         add(f"{config.index + 1}/{config.total}", "cyan")
