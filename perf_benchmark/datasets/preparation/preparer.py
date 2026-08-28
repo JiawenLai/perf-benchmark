@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import logging
 import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -38,6 +39,8 @@ from perf_benchmark.datasets.preparation.routes import (
     route_profile_binding,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
+
+_LOG = logging.getLogger(__name__)
 
 
 class DatasetPreparer:
@@ -84,6 +87,11 @@ class DatasetPreparer:
             bypass=bypass_cache,
         )
         if lookup.reference is not None:
+            _LOG.debug(
+                "prepared_dataset_cache_hit status=%s location=%s",
+                lookup.status,
+                lookup.reference.location,
+            )
             return replace(lookup.reference, cache_status=lookup.status)
         if isinstance(route, ResolvedTokenizerRandomRoute):
             prepared = self.prepare_tokenizer_random(
@@ -111,6 +119,7 @@ class DatasetPreparer:
             )
         else:
             assert route.source_locator is not None
+            _LOG.debug("dataset_source_prepare_begin locator=%s", route.source_locator)
             prepared = self.prepare_source(
                 route.source_locator,
                 route,

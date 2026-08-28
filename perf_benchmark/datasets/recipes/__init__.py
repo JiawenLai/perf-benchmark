@@ -1,6 +1,5 @@
-# Dataset-specific prompt/answer recipes.
+# Shared contracts and helpers for plugin-owned prompt/answer recipes.
 
-from .catalog import DATASET_RECIPES
 from .spec import MappedDatasetSpec, MappedRecord
 
-__all__ = ["DATASET_RECIPES", "MappedDatasetSpec", "MappedRecord"]
+__all__ = ["MappedDatasetSpec", "MappedRecord"]

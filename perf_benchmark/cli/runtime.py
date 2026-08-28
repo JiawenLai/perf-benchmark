@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from perf_benchmark import __version__
-from perf_benchmark.application.benchmark import run_benchmark
+from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console
@@ -127,6 +127,7 @@ def _main(values: Sequence[str]) -> int:
             debug=args.debug,
             max_bytes=args.log_max_bytes,
             backup_count=args.log_backup_count,
+            stream=not bool(args.log_file),
         )
     except ValueError as error:
         raise CliInputError(str(error)) from error
@@ -148,7 +149,7 @@ def _main(values: Sequence[str]) -> int:
     if args.command == "web":
         if not 0 < args.port <= 65535:
             raise CliInputError("web --port must be between 1 and 65535")
-        from perf_benchmark.application.web_dashboard import run_web
+        from perf_benchmark.application.hosts.web_dashboard import run_web
 
         run_web(host=args.host, port=args.port, state_dir=args.state_dir)
         return 0

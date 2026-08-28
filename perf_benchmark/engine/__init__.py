@@ -1,1 +1,1 @@
-# Bounded benchmark scheduling engine.
+"""Trial execution kernel and policy packages."""

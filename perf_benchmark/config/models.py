@@ -31,7 +31,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.datasets import selection_config as _selection_config
 from perf_benchmark.results import quality_config as _quality_config
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     ContextConfig,
     RecordedContextConfig,
     SessionAdmissionConfig,

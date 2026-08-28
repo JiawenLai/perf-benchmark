@@ -1,6 +1,6 @@
 """Loader Plugin packaging helpers."""
 
-from perf_benchmark.plugins.loader.base import (
+from perf_benchmark.plugins.loader.contract import (
     BoundPhysicalLoader,
     LoaderPlugin,
     hub_definition,

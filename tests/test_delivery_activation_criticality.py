@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.application.assembly import PluginGraph, ResolvedSlot
-from perf_benchmark.application.benchmark import _post_process_projection
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.application.composition.assembly import PluginGraph, ResolvedSlot
+from perf_benchmark.application.run.benchmark import _post_process_projection
+from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.results.result_projection import ResultProjectionRef
 
 
@@ -81,7 +81,7 @@ async def test_required_exporter_failure_aborts_post_process(
         raise RuntimeError("required exporter failed")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.benchmark.ProjectionPostProcessor.execute",
+        "perf_benchmark.application.run.benchmark.ProjectionPostProcessor.execute",
         boom,
     )
     graph = _graph(
@@ -115,7 +115,7 @@ async def test_optional_exporter_failure_continues_without_fallback(
         return SimpleNamespace(execution_id="ok")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.benchmark.ProjectionPostProcessor.execute",
+        "perf_benchmark.application.run.benchmark.ProjectionPostProcessor.execute",
         execute,
     )
     graph = _graph(

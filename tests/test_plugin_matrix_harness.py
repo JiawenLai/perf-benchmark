@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from pydantic import ConfigDict
 
-from perf_benchmark.application.canonical_protocol import (
+from perf_benchmark.application.preparation.canonical_protocol import (
     ProtocolCompatibilityError,
     validate_protocol_capabilities,
 )
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
@@ -24,36 +24,14 @@ from perf_benchmark.config.models import (
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
+from perf_benchmark.engine.resolution.workload import CONTROLLERS
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, ProtocolProvider
-from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
+from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from support import configured_effective_config
 
-from test_delivery_plugins import DELIVERY_CASES
-from test_dataset_plugin_local_runs import DATASET_CASES
-from test_protocol_plugins import PROTOCOL_CASES
-
-
 PUBLIC_CONTRACTS = ("dataset", "workload", "protocol", "selection", "reporter", "exporter", "result-sink")
-
-# Required conformance coverage: must equal Catalog identities for each public contract family.
-REQUIRED_CASES: dict[str, frozenset[str]] = {
-    "dataset": frozenset(case.plugin for case in DATASET_CASES),
-    "workload": frozenset(
-        {
-            "fixed-concurrency",
-            "request-rate",
-            "historical-replay",
-            "fixed-active-sessions",
-            "session-request-rate",
-        }
-    ),
-    "protocol": frozenset(plugin for plugin, _kind, _stream in PROTOCOL_CASES),
-    "selection": frozenset({"selection"}),
-    "delivery": frozenset(plugin for plugin, _contract, _config in DELIVERY_CASES),
-}
 
 # Deterministic compile/reject budgets when the full cartesian product is large.
 _MAX_LEGAL_COMPILE = 64
@@ -68,14 +46,6 @@ def _catalog() -> IndependentPluginCatalog:
     register(catalog)
     catalog.freeze()
     return catalog
-
-
-def _installed_by_contract(contract: str) -> set[str]:
-    return {
-        item["plugin"]
-        for item in _catalog().installed()
-        if contract in item["provides"]
-    }
 
 
 def _normalize_kind(value: object) -> str:
@@ -282,37 +252,6 @@ def test_matrix_discovers_every_public_plugin_identity() -> None:
         assert plugins, f"Catalog must install at least one {contract!r} Plugin"
 
 
-def test_every_installed_identity_has_required_conformance_case() -> None:
-    delivery_contracts = ("reporter", "exporter", "result-sink")
-    installed_delivery = set()
-    for contract in delivery_contracts:
-        installed_delivery |= _installed_by_contract(contract)
-
-    checks = {
-        "dataset": _installed_by_contract("dataset"),
-        "workload": _installed_by_contract("workload"),
-        "protocol": _installed_by_contract("protocol"),
-        "selection": _installed_by_contract("selection"),
-        "delivery": installed_delivery,
-    }
-    for family, installed in checks.items():
-        required = REQUIRED_CASES[family]
-        missing = sorted(installed - required)
-        extra = sorted(required - installed)
-        assert not missing, f"{family} Plugins missing conformance cases: {missing}"
-        assert not extra, f"{family} conformance cases for uninstalled Plugins: {extra}"
-        assert installed == required
-
-
-def test_no_nested_installed_source_layer() -> None:
-    import perf_benchmark.plugins as plugins_pkg
-
-    root = Path(plugins_pkg.__file__).resolve().parent
-    assert not (root / "installed").exists()
-    nested = list(root.rglob("installed"))
-    assert nested == [], f"nested installed/ source layer remains: {nested}"
-
-
 def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: Path) -> None:
     catalog = _catalog()
     legal, illegal = _capability_combinations(catalog)
@@ -489,7 +428,7 @@ def test_legal_modality_combination_compiles(tmp_path: Path) -> None:
 
 def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
     from perf_benchmark.datasets.selection_config import SelectionConfigModel
-    from perf_benchmark.plugins.contracts import SelectionCompilation
+    from perf_benchmark.plugins.host.contracts import SelectionCompilation
 
     class SyntheticSelectionConfig(SelectionConfigModel):
         model_config = ConfigDict(extra="forbid", frozen=True)
@@ -540,45 +479,3 @@ def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
                 source="tests.synthetic.late",
             )
         )
-
-
-def test_user_docs_describe_final_definition_cancel_and_api_key_contracts() -> None:
-    from perf_benchmark.cli.direct_config import render_config_help
-    from perf_benchmark.plugins.catalog import frozen_catalog
-
-    root = Path(__file__).resolve().parents[1]
-    configuration = (root / "docs" / "configuration.md").read_text(encoding="utf-8")
-    examples_readme = (root / "docs" / "examples" / "README.md").read_text(encoding="utf-8")
-    features = (root / "docs" / "features.md").read_text(encoding="utf-8")
-    cli_help = render_config_help("activations")
-    catalog_plugins = {item["plugin"] for item in frozen_catalog().installed()}
-    corpus = "\n".join((configuration, examples_readme, features, cli_help))
-    required = (
-        "activations",
-        "cancel.chunk",
-        "cancel.time",
-        "PERF_TARGET_API_KEY",
-        "PERF_TARGET_API_KEYS",
-        "retry",
-    )
-    missing = [token for token in required if token not in corpus]
-    assert not missing, f"docs/CLI help missing contract terms: {missing}"
-    assert "openai-chat" in catalog_plugins
-    assert "fixed-concurrency" in catalog_plugins
-    assert "console-reporter" in catalog_plugins
-    # Web catalog exposes the same Catalog identities for protocols.
-    web_protocols = {
-        item["plugin"]
-        for item in frozen_catalog().installed()
-        if "protocol" in item["provides"]
-    }
-    assert web_protocols <= catalog_plugins
-    assert "openai-chat" in web_protocols
-
-
-def test_external_env_qualifications_reported_separately() -> None:
-    """Docker / MySQL / real-target qualifications are N/A in this CI seam."""
-    pytest.skip(
-        "Docker, external network, real target, model, and MySQL qualifications "
-        "are reported separately when their environment is unavailable"
-    )

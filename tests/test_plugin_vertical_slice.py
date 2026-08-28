@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import create_run_snapshot
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.composition.assembly import create_run_snapshot
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.results.reports import ReportQueryService
@@ -153,7 +153,7 @@ def test_definition_factories_freeze_normalized_plugin_provenance(tmp_path: Path
     ]
     assert snapshot.plugin_set[2]["config"]["concurrency"] == 1
     assert snapshot.plugin_set[3]["manifest"]["factory"].endswith(
-        "openai_chat.OpenAIChatProtocolPlugin"
+            "openai_chat.plugin.OpenAIChatProtocolPlugin"
     )
     assert {item["contract"] for item in snapshot.contract_bindings} == {
         "dataset",

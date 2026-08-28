@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.web_dashboard import WebRunManager, _definition_envelope
+from perf_benchmark.application.hosts.web_dashboard import WebRunManager, _definition_envelope
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition
 from perf_benchmark.core.diagnostics import sanitize_persisted
 

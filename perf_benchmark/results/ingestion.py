@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copyreg
 import json
+import logging
 import pickle
 import sqlite3
 import types
@@ -53,6 +54,9 @@ from perf_benchmark.results.facts import (
 
 
 copyreg.pickle(types.MappingProxyType, lambda value: (dict, (dict(value),)))
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class ResultPersistenceError(PersistenceError, RuntimeError):
@@ -131,6 +135,7 @@ class PersistedFactIngestion:
     def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
         if not isinstance(run_facts, RunFacts):
             raise TypeError("run facts must be a RunFacts value")
+        _LOG.info("facts_begin_run run_id=%s artifacts=%d", run_id, len(run_facts.artifacts))
         with self.database.connect() as connection:
             existing = connection.execute(
                 "SELECT status, effective_config_json FROM runs WHERE run_id=?",
@@ -352,6 +357,7 @@ class PersistedFactIngestion:
             ).rowcount
         if updated != 1:
             raise ValueError(f"cannot complete Trial {trial_id!r}")
+        _LOG.info("facts_trial_completed trial_id=%s", trial_id)
 
     def patch_running_trial_diagnostics(
         self, trial_id: str, patch: dict[str, object]
@@ -413,11 +419,13 @@ class PersistedFactIngestion:
                     trial_id,
                 ),
             )
+        _LOG.warning("facts_trial_failed trial_id=%s error_type=%s", trial_id, type(error).__name__)
 
     async def start(self) -> None:
         if self.worker is not None:
             raise RuntimeError("fact ingestion already started")
         self.worker = asyncio.create_task(self._write_events())
+        _LOG.info("facts_ingestion_started queue_size=%d batch_size=%d", self.queue.maxsize, self.batch_size)
         # Re-queue accepted events that were left in the WAL by a prior
         # process. The worker drains them in sequence order.
         pending = await asyncio.to_thread(_read_pending_wal, self.database)
@@ -449,6 +457,14 @@ class PersistedFactIngestion:
             ),
         ):
             return
+        if event.sequence < 10 or event.sequence % 100 == 0:
+            _LOG.debug(
+                "facts_event_accept sequence=%d run_id=%s trial_id=%s event_type=%s",
+                event.sequence,
+                event.run_id,
+                event.trial_id,
+                type(event.payload).__name__,
+            )
         async with self._acceptance_lifecycle.admitted():
             worker = self.worker
             if worker is None:
@@ -492,6 +508,7 @@ class PersistedFactIngestion:
             raise
         finally:
             await asyncio.shield(self._acceptance_lifecycle.finish_close())
+            _LOG.info("facts_ingestion_closed queue_high_water=%d", self._queue_high_water)
 
     async def _enqueue(
         self,

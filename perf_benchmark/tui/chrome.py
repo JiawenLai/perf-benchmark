@@ -258,6 +258,12 @@ class LiveStrip(Vertical):
         ]
         inflight_chart = render_inflight_chart(tuple(self._in_flight_ring))
         samples = render_self_observation(scrape)
+        progress = (
+            "preparing · Observation Exposition · /abort"
+            if scrape.phase in {"", "preparing"}
+            else "Load Execution in progress · /abort"
+        )
+        self.query_one("#live-progress", Static).update(progress)
         self.query_one("#chart-ttft", Static).update(charts[0])
         self.query_one("#chart-tpot", Static).update(charts[1])
         self.query_one("#chart-decode", Static).update(charts[2])
@@ -265,7 +271,7 @@ class LiveStrip(Vertical):
         self.query_one("#live-samples", Static).update(samples)
         self._displayed = "\n".join(
             [
-                "Load Execution in progress · /abort",
+                progress,
                 *(plain(item) for item in (*charts, inflight_chart, samples)),
             ]
         )

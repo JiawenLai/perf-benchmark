@@ -15,7 +15,7 @@ from perf_benchmark.results.result_projection import (
 )
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
+from perf_benchmark.application.execution.result_processor import ResultProcessingIntent, ResultProcessor
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.formulas import FORMULA_VERSION

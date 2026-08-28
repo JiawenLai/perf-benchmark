@@ -187,12 +187,12 @@ class ProfileCatalog:
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
-    from perf_benchmark.plugins.dataset import plugins as dataset_plugins
+    from perf_benchmark.plugins.host.discovery import iter_plugins
 
     return tuple(
         plugin.profile_definition
-        for plugin in dataset_plugins()
-        if plugin.profile_definition is not None
+        for plugin in iter_plugins(family="dataset")
+        if getattr(plugin, "profile_definition", None) is not None
     )
 
 
@@ -361,21 +361,12 @@ def dataset_plugin_id_for_profile(profile: str) -> str:
     return _PROFILE_PLUGIN_IDS.get(profile, f"{profile}-dataset")
 
 
-def __getattr__(name: str) -> object:
-    if name == "ProductionTraceSettings":
-        from perf_benchmark.plugins.dataset.production_trace import ProductionTraceSettings
-
-        return ProductionTraceSettings
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 __all__ = [
     "EmptyProfileSettings",
     "PROFILE_ENTRY_POINT_GROUP",
     "ProfileCapabilities",
     "ProfileCatalog",
     "ProfileDefinition",
-    "ProductionTraceSettings",
     "built_in_profile_definitions",
     "dataset_plugin_id_for_profile",
 ]

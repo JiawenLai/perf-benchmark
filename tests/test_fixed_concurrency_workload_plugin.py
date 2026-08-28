@@ -2,26 +2,12 @@
 
 from __future__ import annotations
 
-import inspect
-
-from perf_benchmark.engine.trial import CapacityArrival
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
-
-
-def test_fixed_concurrency_resolver_lives_in_workload_plugin_package() -> None:
-    from perf_benchmark.plugins.workload.fixed_concurrency import policies
-
-    module = inspect.getmodule(policies.resolve_fixed_concurrency)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.workload.fixed_concurrency"
-    ), "fixed-concurrency Plugin must own resolve_fixed_concurrency"
+from perf_benchmark.engine.kernel.trial import CapacityArrival
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 
 
 def test_fixed_concurrency_plugin_resolves_capacity_arrival_literals() -> None:
-    from perf_benchmark.plugins.workload.fixed_concurrency.policies import (
-        resolve_fixed_concurrency,
-    )
+    from perf_benchmark.engine.resolution.workload import resolve_fixed_concurrency
 
     resolved = resolve_fixed_concurrency(
         FixedConcurrencyConfig(concurrency=4, duration_s=1.5)

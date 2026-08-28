@@ -1,7 +1,7 @@
 """Shared factory support for Delivery Plugins."""
 
-from perf_benchmark.plugins.delivery.base import DeliveryPlugin
-from perf_benchmark.plugins.catalog import PluginDescriptor
+from perf_benchmark.plugins.delivery.contract import DeliveryPlugin
+from perf_benchmark.plugins.host.catalog import PluginDescriptor
 
 
 DeliveryPluginFactory = DeliveryPlugin

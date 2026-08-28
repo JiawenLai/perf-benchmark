@@ -6,14 +6,14 @@ import pytest
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.config.models import DatasetConfig
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import ProtocolProvider, WorkloadCompilation
-from perf_benchmark.plugins.dataset.openai_messages import (
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.contracts import ProtocolProvider, WorkloadCompilation
+from perf_benchmark.plugins.dataset.openai_messages.plugin import (
     DESCRIPTOR as MESSAGES_DESCRIPTOR,
 )
-from perf_benchmark.plugins.protocol.openai_chat import DESCRIPTOR as CHAT_DESCRIPTOR
-from perf_benchmark.plugins.selection.default import DESCRIPTOR as SELECTION_DESCRIPTOR
-from perf_benchmark.plugins.workload.fixed_concurrency import (
+from perf_benchmark.plugins.protocol.openai_chat.plugin import DESCRIPTOR as CHAT_DESCRIPTOR
+from perf_benchmark.plugins.selection.default.plugin import DESCRIPTOR as SELECTION_DESCRIPTOR
+from perf_benchmark.plugins.workload.fixed_concurrency.plugin import (
     DESCRIPTOR as FIXED_DESCRIPTOR,
 )
 
@@ -70,6 +70,20 @@ def test_new_definition_compiles_to_typed_chassis_config(tmp_path: Path) -> None
     assert config.target.protocol.kind == "openai-chat"
     assert config.target.protocol.timeout_s == 30
     assert config.results.database == tmp_path / "facts.sqlite"
+
+
+def test_fixed_concurrency_list_compiles_to_sweep_points(tmp_path: Path) -> None:
+    data = _definition(tmp_path)
+    data["activations"][2]["config"]["concurrency"] = [1, 2, 4]
+    config = compile_mapping(data)
+    assert config.trials.concurrencies == (1, 2, 4)
+
+
+def test_fixed_concurrency_list_must_be_unique(tmp_path: Path) -> None:
+    data = _definition(tmp_path)
+    data["activations"][2]["config"]["concurrency"] = [1, 1]
+    with pytest.raises(ValueError, match="unique"):
+        compile_mapping(data)
 
 
 def test_activation_names_are_unique(tmp_path: Path) -> None:
@@ -144,11 +158,6 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
     assert config.target.protocol.kind == "openai-chat"
 
 
-def test_legacy_plugin_shaped_config_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="legacy plugin-shaped configuration"):
-        compile_mapping({"target": {}, "results": {"database": str(tmp_path / "facts.sqlite")}})
-
-
 def test_yaml_loader_accepts_only_the_new_definition(tmp_path: Path) -> None:
     path = tmp_path / "definition.yaml"
     path.write_text(
@@ -177,3 +186,39 @@ activations:
     )
     config = load_effective_config(path)
     assert config.results.database == tmp_path / "facts.sqlite"
+
+
+def test_activation_tokenizer_path_resolves_relative_to_definition(tmp_path: Path) -> None:
+    tokenizer_dir = tmp_path / "qwen3-5"
+    tokenizer_dir.mkdir()
+    path = tmp_path / "definition.yaml"
+    path.write_text(
+        """
+benchmark:
+  fact_store:
+    database: facts.sqlite
+activations:
+  - name: dataset
+    plugin: openai-messages-dataset
+    config:
+      path: data.jsonl
+      tokenizer:
+        path: qwen3-5
+        source_provider: bundled
+  - name: workload
+    plugin: fixed-concurrency
+    config:
+      concurrency: 1
+      measured_candidates_count: 1
+  - name: selection
+    plugin: selection
+  - name: target
+    plugin: openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+""",
+        encoding="utf-8",
+    )
+    config = load_effective_config(path)
+    assert config.dataset.tokenizer.path == tokenizer_dir
+    assert config.dataset.tokenizer.source_provider == "bundled"

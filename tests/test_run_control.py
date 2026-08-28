@@ -4,13 +4,13 @@ import asyncio
 
 import pytest
 
-from perf_benchmark.application.run_control import RunControlService, RunControlState
-from perf_benchmark.application.resource_scheduler import (
+from perf_benchmark.application.run.run_control import RunControlService, RunControlState
+from perf_benchmark.application.run.resource_scheduler import (
     ResourceCapacity,
     ResourceRequest,
     ResourceScheduler,
 )
-from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 
 
 @pytest.mark.asyncio

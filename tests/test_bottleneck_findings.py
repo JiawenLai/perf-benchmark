@@ -4,7 +4,8 @@ from perf_benchmark.results.baseline import (
     BaselineSet,
     Comparability,
 )
-from perf_benchmark.results.findings import BottleneckAnalyzer, Finding
+from perf_benchmark.plugins.observation.bottleneck_analyzer.analyzer import BottleneckAnalyzer
+from perf_benchmark.results.findings import Finding
 
 
 def _analysis(*, comparable=True, metrics=()):

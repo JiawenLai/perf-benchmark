@@ -6,20 +6,20 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.preparation import prepared_workload as prepared_workload_module
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 
 
 def _selection(tmp_path: Path, write_jsonl):

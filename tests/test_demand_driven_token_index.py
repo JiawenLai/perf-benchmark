@@ -4,11 +4,11 @@ from support import configured_effective_config
 
 import pytest
 
-from perf_benchmark.application.workload_preparer import (
+from perf_benchmark.application.preparation.workload_preparer import (
     PreparationIntent,
     WorkloadPreparer,
 )
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -16,7 +16,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.application.dataset_preparation import PreparedDataset
+from perf_benchmark.application.preparation.dataset_preparation import PreparedDataset
 from perf_benchmark.core.models import (
     ChatInput,
     DatasetDiagnostics,

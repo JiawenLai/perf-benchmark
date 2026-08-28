@@ -66,10 +66,10 @@ flowchart LR
 | 场景 | 入口 |
 | --- | --- |
 | CLI | `perf_benchmark/cli/runtime.py` |
-| Run 编排 | `perf_benchmark/application/benchmark.py` |
+| Run 编排 | `perf_benchmark/application/run/benchmark.py` |
 | Definition | `perf_benchmark/config/benchmark_definition.py` |
-| 工作负载准备 | `perf_benchmark/application/workload_preparer.py` |
-| 统一调度 | `perf_benchmark/engine/load_engine.py` |
-| Plugin Catalog | `perf_benchmark/plugins/catalog.py` |
+| 工作负载准备 | `perf_benchmark/application/preparation/workload_preparer.py` |
+| 统一调度 | `perf_benchmark/engine/kernel/load_engine.py` |
+| Plugin Catalog | `perf_benchmark/plugins/host/catalog.py` |
 | SQLite schema | `perf_benchmark/results/schema.py` |
 | TUI Host | `perf_benchmark/tui/` |

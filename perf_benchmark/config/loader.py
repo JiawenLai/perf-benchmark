@@ -276,6 +276,10 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
                 if config.get(key) is not None:
                     path = Path(config[key])
                     config[key] = path if path.is_absolute() else base / path
+            tokenizer = config.get("tokenizer")
+            if isinstance(tokenizer, dict) and tokenizer.get("path") is not None:
+                path = Path(tokenizer["path"])
+                tokenizer["path"] = path if path.is_absolute() else base / path
         return
     dataset_path = data.get("dataset", {}).get("path")
     if dataset_path is not None:

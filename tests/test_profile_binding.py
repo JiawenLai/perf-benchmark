@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,

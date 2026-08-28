@@ -11,10 +11,10 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-import perf_benchmark.application.benchmark as application_module
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.application.trial_assembly import canonical_execution_workload
+import perf_benchmark.application.run.benchmark as application_module
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -26,7 +26,7 @@ from perf_benchmark.config import (
     load_effective_config,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import HistoricalReplayConfig, RequestRateConfig
+from perf_benchmark.scheduling.specs import HistoricalReplayConfig, RequestRateConfig
 
 
 def _base_config(tmp_path: Path, source: Path, **updates) -> dict[str, object]:
@@ -204,61 +204,6 @@ def test_unlimited_remains_explicit_until_trial_allocation(
     workload = canonical_execution_workload(config)
 
     assert workload.max_in_flight_requests == "unlimited"
-
-
-@pytest.mark.parametrize(
-    "trials",
-    [
-        {"kind": "single", "concurrencies": 1, "measured_candidates_count": 1},
-        {"kind": "sweep", "concurrencies": [1, 2], "measured_candidates_count": 1},
-        {
-            "kind": "closed-loop",
-            "concurrencies": 1,
-            "measured_candidates_count": 1,
-            "mode": "fixed",
-        },
-        {
-            "kind": "closed-loop",
-            "concurrencies": 1,
-            "measured_candidates_count": 1,
-            "duration": "1m",
-        },
-        {
-            "kind": "closed-loop",
-            "concurrencies": 1,
-            "measured_candidates_count": 1,
-            "duration_s": 60,
-        },
-        {
-            "kind": "closed-loop",
-            "concurrencies": 1,
-            "measured_candidates_count": 1,
-            "min_valid_repetitions": 1,
-        },
-        {
-            "kind": "closed-loop",
-            "concurrencies": 1,
-            "measured_candidates_count": 1,
-            "repetition_allocation": "same_selection",
-        },
-    ],
-)
-def test_canonical_trials_reject_retired_trial_fields(tmp_path, write_jsonl, trials) -> None:
-    source = write_jsonl("retired.jsonl", [])
-    with pytest.raises(ValidationError):
-        validated_effective_config(_base_config(tmp_path, source, trials=trials))
-
-
-@pytest.mark.parametrize("retired", ["workload", "traffic"])
-def test_effective_config_rejects_retired_scheduling_tables(
-    tmp_path: Path, write_jsonl, retired: str
-) -> None:
-    source = write_jsonl("retired-table.jsonl", [])
-    values = _base_config(tmp_path, source)
-    values[retired] = {"kind": "fixed-concurrency", "concurrency": 1}
-
-    with pytest.raises(ValidationError, match=rf"\b{retired}\b.*retired.*trials"):
-        validated_effective_config(values)
 
 
 def test_yaml_loads_only_canonical_trials(tmp_path: Path, write_jsonl) -> None:

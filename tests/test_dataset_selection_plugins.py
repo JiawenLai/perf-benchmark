@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, SelectionCompilation
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, SelectionCompilation
 
 
 def _catalog() -> IndependentPluginCatalog:

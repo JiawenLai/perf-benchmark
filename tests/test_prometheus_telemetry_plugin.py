@@ -2,21 +2,8 @@
 
 from __future__ import annotations
 
-import inspect
-
-
-def test_prometheus_telemetry_sink_lives_in_observation_plugin_package() -> None:
-    from perf_benchmark.plugins.observation.prometheus_telemetry import sink
-
-    module = inspect.getmodule(sink.PrometheusTelemetrySink)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.observation.prometheus_telemetry"
-    ), "prometheus-telemetry Plugin must own PrometheusTelemetrySink"
-
-
 def test_prometheus_telemetry_sink_renders_series() -> None:
-    from perf_benchmark.application.telemetry import TelemetrySample
+    from perf_benchmark.application.observability.telemetry import TelemetrySample
     from perf_benchmark.plugins.observation.prometheus_telemetry.sink import (
         PrometheusTelemetrySink,
     )

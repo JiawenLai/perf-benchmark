@@ -10,16 +10,16 @@ import sqlite3
 
 import pytest
 
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
-from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.application.selection_assembly import (
+from perf_benchmark.application.execution.phase_execution import TrialPhaseExecutor
+from perf_benchmark.application.preparation.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.preparation.trial_assembly import (
     TrialAssemblyService,
     resolve_warmup_config,
 )
@@ -31,7 +31,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding

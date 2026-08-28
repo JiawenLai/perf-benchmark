@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.application.ui_host import (
+from perf_benchmark.application.hosts.ui_host import (
     UIHostApi,
     UIPluginManifest,
     UIPluginRegistry,

@@ -3,13 +3,13 @@ from __future__ import annotations
 from pydantic import TypeAdapter
 
 from perf_benchmark.config.models import EffectiveConfig, TrialPlannerPluginConfig
-from perf_benchmark.plugins.contracts import (
+from perf_benchmark.plugins.host.contracts import (
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,
 )
-from perf_benchmark.plugins.catalog import frozen_catalog
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 
 def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:

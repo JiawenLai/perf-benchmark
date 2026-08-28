@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import uuid
@@ -16,6 +17,9 @@ from perf_benchmark.results.result_projection import (
     validate_result_projection,
 )
 from perf_benchmark.core.diagnostics import redacted_error, sanitize_persisted
+
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +102,12 @@ class ProjectionPostProcessor:
             implementation_identity,
             config_json,
         )
+        _LOG.info(
+            "projection_post_process_begin projection_id=%s kind=%s implementation=%s",
+            projection.projection_id,
+            kind,
+            implementation_identity,
+        )
         with sqlite3.connect(self.database) as connection:
             connection.execute(
                 "INSERT INTO post_process_executions VALUES (?, ?, ?, ?, ?, 'running', "
@@ -115,8 +125,20 @@ class ProjectionPostProcessor:
             artifact_identity = _artifact_identity(artifact)
         except BaseException as error:
             _finish(self.database, execution.execution_id, "failed", None, redacted_error(error))
+            _LOG.error(
+                "projection_post_process_failed projection_id=%s kind=%s error_type=%s",
+                projection.projection_id,
+                kind,
+                type(error).__name__,
+            )
             raise
         _finish(self.database, execution.execution_id, "succeeded", artifact_identity, None)
+        _LOG.info(
+            "projection_post_process_complete projection_id=%s kind=%s artifact=%s",
+            projection.projection_id,
+            kind,
+            artifact_identity is not None,
+        )
         return execution
 
     def enqueue_delivery(

@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.errors import ProfilePreparationError, SupplyCalibrationError
+from perf_benchmark.core.runtime import DrainTimeoutError
 
 
 def format_tui_error(
@@ -17,6 +18,23 @@ def format_tui_error(
     """Turn a run/config exception into TUI text with a next action when possible."""
 
     message = str(exc)
+    if isinstance(exc, DrainTimeoutError):
+        return "\n".join(
+            (
+                message,
+                f"The last in-flight request was still generating when the {exc.timeout_s:g}s trial drain ended.",
+                "This run did not send max_tokens, so the target keeps decoding until it stops on its own.",
+            )
+        )
+    if isinstance(exc, SupplyCalibrationError):
+        return "\n".join(
+            (
+                message,
+                "This is a client-side Data Supply Envelope check, not a target SLO.",
+                "The selected pool was larger than one prefetch window, so the feed had to sustain a 2× row/byte rate.",
+                "Raise dataset.prefetch_units / prefetch_mb so the selected pool fits, or lower concurrency.",
+            )
+        )
     if not isinstance(exc, ProfilePreparationError):
         return message
     identity = str(exc.context.get("profile_identity") or "")

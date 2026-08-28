@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from perf_benchmark.application.web_dashboard import WebRunManager, create_web_app
-from perf_benchmark.application.run_control import RunControlState
-from perf_benchmark.application.workload_preparer import PreparationIntent
+from perf_benchmark.application.hosts.web_dashboard import WebRunManager, create_web_app
+from perf_benchmark.application.run.run_control import RunControlState
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent
 
 
 def _config(tmp_path: Path) -> dict[str, object]:

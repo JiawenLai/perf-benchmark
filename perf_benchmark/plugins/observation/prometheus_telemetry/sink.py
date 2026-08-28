@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from perf_benchmark.application.telemetry import TelemetrySample
+    from perf_benchmark.application.observability.telemetry import TelemetrySample
 
 _UNDERSCORE = "_"
 

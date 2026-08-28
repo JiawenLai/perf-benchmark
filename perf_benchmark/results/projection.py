@@ -24,7 +24,7 @@ from perf_benchmark.results.metric_points import (
 from perf_benchmark.results import occupancy
 from perf_benchmark.results.models import (
     MetricDistribution,
-    TrialSummary,
+    TrialReportSummary,
 )
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
@@ -99,7 +99,7 @@ class TrialProjection:
     def __init__(self, database: ResultDatabase) -> None:
         self.database = database
 
-    def project(self, request: TrialProjectionRequest) -> TrialSummary:
+    def project(self, request: TrialProjectionRequest) -> TrialReportSummary:
         if not isinstance(request, TrialProjectionRequest):
             raise TypeError("projection requires a TrialProjectionRequest")
         trial_id, duration_ns = request.trial_id, request.duration_ns
@@ -285,7 +285,7 @@ class TrialProjection:
                 workload_config,
             )
             overall_metrics = window_metrics["overall"]
-            summary = TrialSummary(
+            summary = TrialReportSummary(
                 total=total,
                 succeeded=succeeded,
                 failed=total - succeeded - cancelled - rejected - expired,

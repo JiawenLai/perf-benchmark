@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 
 
 @pytest.mark.asyncio

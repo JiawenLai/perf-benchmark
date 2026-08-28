@@ -11,12 +11,12 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.workload_preparer import (
+from perf_benchmark.application.preparation.workload_preparer import (
     ExecutionPlan,
     PreparationIntent,
     WorkloadPreparer,
 )
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -26,7 +26,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
@@ -41,7 +41,7 @@ from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
     resolve_preparation_route,
 )
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.preparation.selection_assembly import SelectionAssemblyService
 
 
 def _config(tmp_path) -> EffectiveConfig:
@@ -285,7 +285,7 @@ async def test_cancellation_during_dataset_acquisition_releases_published_scope(
         return scope
 
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.PreparedDatasetScope.acquire",
+        "perf_benchmark.application.preparation.workload_preparer.PreparedDatasetScope.acquire",
         delayed_acquire,
     )
 
@@ -379,7 +379,7 @@ async def test_cancellation_during_trial_preparation_releases_published_artifact
         return PublishedTrialRun()
 
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.prepare_trial_run",
+        "perf_benchmark.application.preparation.workload_preparer.prepare_trial_run",
         delayed_prepare_trial_run,
     )
 

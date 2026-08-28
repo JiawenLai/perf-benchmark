@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from perf_benchmark.application.run_events import RunEventHub
+from perf_benchmark.application.run.run_events import RunEventHub
 
 
 @pytest.mark.asyncio

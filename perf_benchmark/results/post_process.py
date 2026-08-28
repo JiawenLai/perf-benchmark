@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.activation import PluginActivation
 
 
 @dataclass(frozen=True, slots=True)

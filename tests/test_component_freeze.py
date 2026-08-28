@@ -6,32 +6,32 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
-from perf_benchmark.application.assembly import (
+from perf_benchmark.application.composition.assembly import (
     PluginGraph,
     ResolvedSlot,
     RunSnapshot,
 )
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
-from perf_benchmark.application.scheduling import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.engine.resolution.workload import CONTROLLERS
+from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.application.trial_assembly import canonical_execution_workload
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.engine.observers import (
+from perf_benchmark.engine.support.observers import (
     build_response_observer,
     configured_response_observer_bindings,
 )

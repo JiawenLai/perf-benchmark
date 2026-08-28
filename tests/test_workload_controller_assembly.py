@@ -4,15 +4,15 @@ from support import workload_compilation_for
 
 import pytest
 
-from perf_benchmark.plugins.catalog import PluginActivation
-from perf_benchmark.application.components import PluginGraph
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
-from perf_benchmark.application.scheduling import (
+from perf_benchmark.plugins.host.catalog import PluginActivation
+from perf_benchmark.application.composition.assembly import PluginGraph
+from perf_benchmark.engine.resolution.workload import CONTROLLERS
+from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,

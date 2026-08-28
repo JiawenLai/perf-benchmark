@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.application.run_service import HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunService
 from perf_benchmark.cli.commands.tui import add_tui_parser, run_tui
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config.loader import load_effective_config
@@ -264,7 +264,7 @@ async def test_console_reporter_does_not_paint_stdout_during_tui(
 
 
 def test_shipped_catalog_registers_zero_ui_plugins() -> None:
-    from perf_benchmark.plugins.catalog import frozen_catalog
+    from perf_benchmark.plugins.host.catalog import frozen_catalog
 
     installed = frozen_catalog().installed()
     assert installed
