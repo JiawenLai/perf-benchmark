@@ -64,6 +64,8 @@ def media(*kinds: str, placement: str = "message-content", mixed: bool = True) -
 
 
 class ProtocolPluginFactory:
+    """Chassis compile helper used by ProtocolPlugin.create()."""
+
     def __init__(
         self,
         protocol_type: type,

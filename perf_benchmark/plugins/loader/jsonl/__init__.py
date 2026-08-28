@@ -2,28 +2,16 @@
 
 from __future__ import annotations
 
-from perf_benchmark.datasets.preparation.loaders.contract import (
-    LoaderContext,
-    LoaderDefinition,
-    LoaderHandler,
-)
-from perf_benchmark.plugins.loader import common as loader_common
+from perf_benchmark.plugins.loader.base import LoaderPlugin
 from perf_benchmark.plugins.loader.jsonl import decode as decode
 
 
-def _factory(context: LoaderContext) -> LoaderHandler:
-    return loader_common.BoundPhysicalLoader(
-        context, name="jsonl", format="jsonl", provider=None
-    )
+class JsonlLoaderPlugin(LoaderPlugin):
+    name = "jsonl"
+    suffixes = frozenset({".jsonl"})
 
 
-DEFINITION = LoaderDefinition(
-    name="jsonl",
-    version="1",
-    suffixes=frozenset({".jsonl"}),
-    schemes=frozenset(),
-    unprefixed_hub=False,
-    factory=_factory,
-)
+PLUGIN = JsonlLoaderPlugin()
+DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "decode"]
+__all__ = ["DEFINITION", "JsonlLoaderPlugin", "PLUGIN", "decode"]

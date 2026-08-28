@@ -15,13 +15,13 @@ from perf_benchmark.config.models import (
     TrialStopConfig,
     WarmupPlannerPluginConfig,
 )
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import (
     DefinitionCompileContext,
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,
 )
+from perf_benchmark.plugins.workload.base import WorkloadPlugin
 
 
 class FixedConcurrencyPluginConfig(BaseModel):
@@ -39,10 +39,11 @@ class FixedConcurrencyPluginConfig(BaseModel):
     retry: RequestRetryConfig | None = None
 
 
-class FixedConcurrencyPluginFactory:
-    """Compile one complete fixed-concurrency capability for the Chassis."""
+class FixedConcurrencyWorkloadPlugin(WorkloadPlugin):
+    plugin = "fixed-concurrency"
+    config_schema = FixedConcurrencyPluginConfig
 
-    def __call__(
+    def create(
         self,
         config: FixedConcurrencyPluginConfig,
         _context: DefinitionCompileContext,
@@ -68,28 +69,23 @@ class FixedConcurrencyPluginFactory:
         )
 
 
-DESCRIPTOR = PluginDescriptor(
-    plugin="fixed-concurrency",
-    version="1",
-    scope="run",
-    config_schema=FixedConcurrencyPluginConfig,
-    provides=("workload",),
-    factory=FixedConcurrencyPluginFactory(),
-    source=__name__,
-)
+PLUGIN = FixedConcurrencyWorkloadPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+FixedConcurrencyPluginFactory = FixedConcurrencyWorkloadPlugin
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
-# Ensure closed-loop controller is registered when the plugin package is imported.
 from perf_benchmark.plugins.workload.fixed_concurrency import policies as policies  # noqa: E402
 
 __all__ = [
     "DESCRIPTOR",
     "FixedConcurrencyPluginConfig",
     "FixedConcurrencyPluginFactory",
+    "FixedConcurrencyWorkloadPlugin",
+    "PLUGIN",
     "policies",
     "register",
 ]

@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.plugins.delivery.base import DeliveryPlugin
 from perf_benchmark.plugins.delivery.mysql_result_sink.sink import (
     MySqlConnectionConfig,
     MySqlResultSink,
@@ -22,27 +22,26 @@ def build_mysql_sink(config):
     )
 
 
-class MySqlResultSinkFactory(DeliveryPluginFactory):
-    pass
-
-
 class MySqlResultSinkConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connect_timeout_s: float = Field(default=5.0, gt=0)
 
 
-DESCRIPTOR = delivery_descriptor(
-    "mysql-result-sink",
-    MySqlResultSinkConfig,
-    "result-sink",
-    MySqlResultSinkFactory(builder=build_mysql_sink),
-    __name__,
-)
+class MySqlResultSinkPlugin(DeliveryPlugin):
+    plugin = "mysql-result-sink"
+    config_schema = MySqlResultSinkConfig
+    provides = ("result-sink",)
+    builder = staticmethod(build_mysql_sink)
+
+
+PLUGIN = MySqlResultSinkPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+MySqlResultSinkFactory = MySqlResultSinkPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)
 
 
 __all__ = [
@@ -51,6 +50,8 @@ __all__ = [
     "MySqlResultSink",
     "MySqlResultSinkConfig",
     "MySqlResultSinkFactory",
+    "MySqlResultSinkPlugin",
+    "PLUGIN",
     "build_mysql_sink",
     "register",
 ]

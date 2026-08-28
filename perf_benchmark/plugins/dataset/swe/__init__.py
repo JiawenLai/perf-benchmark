@@ -2,45 +2,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profiles import (
     EmptyProfileSettings,
     ProfileCapabilities,
-    ProfileDefinition,
 )
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.dataset.common import source_dataset_descriptor
+from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.swe.normalizer import SWEProfileNormalizer
 
 
-PROFILE_DEFINITION = ProfileDefinition(
-    name="swe",
-    version="1",
-    capabilities=ProfileCapabilities(
+class SweDatasetPlugin(SourceDatasetPlugin):
+    profile = "swe"
+    settings_model = EmptyProfileSettings
+    capabilities = ProfileCapabilities(
         (CanonicalInputKind.CHAT,),
         ("independent", "session"),
         allows_rejections=True,
-    ),
-    factory=SWEProfileNormalizer,
-    settings_model=EmptyProfileSettings,
-)
+    )
 
-DESCRIPTOR = source_dataset_descriptor(
-    plugin="swe-dataset",
-    profile="swe",
-    settings_model=EmptyProfileSettings,
-    source=__name__,
-    version="1",
-)
+    def create_normalizer(self, settings: Mapping[str, Any]) -> SWEProfileNormalizer:
+        return SWEProfileNormalizer(settings)
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+PLUGIN = SweDatasetPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+PROFILE_DEFINITION = PLUGIN.profile_definition
+
+
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 __all__ = [
     "DESCRIPTOR",
+    "PLUGIN",
     "PROFILE_DEFINITION",
     "SWEProfileNormalizer",
+    "SweDatasetPlugin",
     "register",
 ]

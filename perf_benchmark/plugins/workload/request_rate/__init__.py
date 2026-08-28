@@ -18,13 +18,13 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.core.models import ArrivalKind
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import (
     DefinitionCompileContext,
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,
 )
+from perf_benchmark.plugins.workload.base import WorkloadPlugin
 
 
 class RequestRatePluginConfig(BaseModel):
@@ -45,10 +45,11 @@ class RequestRatePluginConfig(BaseModel):
     retry: RequestRetryConfig | None = None
 
 
-class RequestRatePluginFactory:
-    """Compile a request-rate capability into the canonical open-loop planner."""
+class RequestRateWorkloadPlugin(WorkloadPlugin):
+    plugin = "request-rate"
+    config_schema = RequestRatePluginConfig
 
-    def __call__(
+    def create(
         self, config: RequestRatePluginConfig, _context: DefinitionCompileContext
     ) -> WorkloadCompilation:
         trials: TrialPlannerPluginConfig = OpenLoopTrialsConfig(
@@ -74,27 +75,23 @@ class RequestRatePluginFactory:
         )
 
 
-DESCRIPTOR = PluginDescriptor(
-    plugin="request-rate",
-    version="1",
-    scope="run",
-    config_schema=RequestRatePluginConfig,
-    provides=("workload",),
-    factory=RequestRatePluginFactory(),
-    source=__name__,
-)
+PLUGIN = RequestRateWorkloadPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+RequestRatePluginFactory = RequestRateWorkloadPlugin
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 from perf_benchmark.plugins.workload.request_rate import policies as policies  # noqa: E402
 
 __all__ = [
     "DESCRIPTOR",
+    "PLUGIN",
     "RequestRatePluginConfig",
     "RequestRatePluginFactory",
+    "RequestRateWorkloadPlugin",
     "policies",
     "register",
 ]

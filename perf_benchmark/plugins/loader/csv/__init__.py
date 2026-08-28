@@ -2,28 +2,16 @@
 
 from __future__ import annotations
 
-from perf_benchmark.datasets.preparation.loaders.contract import (
-    LoaderContext,
-    LoaderDefinition,
-    LoaderHandler,
-)
-from perf_benchmark.plugins.loader import common as loader_common
+from perf_benchmark.plugins.loader.base import LoaderPlugin
 from perf_benchmark.plugins.loader.csv import decode as decode
 
 
-def _factory(context: LoaderContext) -> LoaderHandler:
-    return loader_common.BoundPhysicalLoader(
-        context, name="csv", format="csv", provider=None
-    )
+class CsvLoaderPlugin(LoaderPlugin):
+    name = "csv"
+    suffixes = frozenset({".csv"})
 
 
-DEFINITION = LoaderDefinition(
-    name="csv",
-    version="1",
-    suffixes=frozenset({".csv"}),
-    schemes=frozenset(),
-    unprefixed_hub=False,
-    factory=_factory,
-)
+PLUGIN = CsvLoaderPlugin()
+DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "decode"]
+__all__ = ["DEFINITION", "CsvLoaderPlugin", "PLUGIN", "decode"]

@@ -153,7 +153,7 @@ def test_definition_factories_freeze_normalized_plugin_provenance(tmp_path: Path
     ]
     assert snapshot.plugin_set[2]["config"]["concurrency"] == 1
     assert snapshot.plugin_set[3]["manifest"]["factory"].endswith(
-        "openai_chat.OpenAIChatPluginFactory"
+        "openai_chat.OpenAIChatProtocolPlugin"
     )
     assert {item["contract"] for item in snapshot.contract_bindings} == {
         "dataset",

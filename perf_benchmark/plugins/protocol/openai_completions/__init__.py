@@ -1,13 +1,12 @@
 """OpenAI Completions Protocol Plugin."""
 
 from perf_benchmark.config.models import OpenAICompletionsProtocolPluginConfig
+from perf_benchmark.plugins.protocol.base import ProtocolPlugin
 from perf_benchmark.plugins.protocol.common import (
     ProtocolConfig,
-    ProtocolPluginFactory,
     ProtocolRuntimeDefinition,
     no_media,
     protocol_capabilities,
-    protocol_descriptor,
 )
 from perf_benchmark.plugins.protocol.openai_completions.runtime import (
     OpenAICompletionClient,
@@ -20,22 +19,23 @@ class CompletionsProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/completions"
 
 
-class CompletionsProtocolFactory(ProtocolPluginFactory):
-    def __init__(self) -> None:
-        super().__init__(OpenAICompletionsProtocolPluginConfig, ProtocolRuntimeDefinition(
-            OpenAICompletionClient, OpenAICompletionTarget, True,
-            frozenset(OpenAICompletionEncoder._RESERVED),
-            protocol_capabilities("completion", streaming=True, media=no_media()),
-        ))
+class CompletionsProtocolPlugin(ProtocolPlugin):
+    plugin = "openai-completions"
+    config_schema = CompletionsProtocolConfig
+    protocol_type = OpenAICompletionsProtocolPluginConfig
+    runtime = ProtocolRuntimeDefinition(
+        OpenAICompletionClient,
+        OpenAICompletionTarget,
+        True,
+        frozenset(OpenAICompletionEncoder._RESERVED),
+        protocol_capabilities("completion", streaming=True, media=no_media()),
+    )
 
 
-DESCRIPTOR = protocol_descriptor(
-    "openai-completions",
-    CompletionsProtocolConfig,
-    CompletionsProtocolFactory(),
-    __name__,
-)
+PLUGIN = CompletionsProtocolPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+CompletionsProtocolFactory = CompletionsProtocolPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

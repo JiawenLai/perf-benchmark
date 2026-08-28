@@ -2,26 +2,25 @@
 
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.plugins.delivery.base import DeliveryPlugin
 from perf_benchmark.plugins.delivery.console_reporter.render import print_console_report
-
-
-class ConsoleReporterFactory(DeliveryPluginFactory):
-    pass
 
 
 class ConsoleReporterConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-DESCRIPTOR = delivery_descriptor(
-    "console-reporter",
-    ConsoleReporterConfig,
-    "reporter",
-    ConsoleReporterFactory(renderer=print_console_report),
-    __name__,
-)
+class ConsoleReporterPlugin(DeliveryPlugin):
+    plugin = "console-reporter"
+    config_schema = ConsoleReporterConfig
+    provides = ("reporter",)
+    renderer = staticmethod(print_console_report)
+
+
+PLUGIN = ConsoleReporterPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+ConsoleReporterFactory = ConsoleReporterPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

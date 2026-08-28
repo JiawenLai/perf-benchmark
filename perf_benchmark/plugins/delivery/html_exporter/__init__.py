@@ -4,15 +4,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.plugins.delivery.base import DeliveryPlugin
 from perf_benchmark.plugins.delivery.html_exporter.render import (
     render_comparison_html,
     render_html,
 )
-
-
-class HtmlExporterFactory(DeliveryPluginFactory):
-    pass
 
 
 class HtmlExporterConfig(BaseModel):
@@ -21,14 +17,18 @@ class HtmlExporterConfig(BaseModel):
     output: Path
 
 
-DESCRIPTOR = delivery_descriptor(
-    "html-exporter",
-    HtmlExporterConfig,
-    "exporter",
-    HtmlExporterFactory(trial_renderer=render_html, comparison_renderer=render_comparison_html),
-    __name__,
-)
+class HtmlExporterPlugin(DeliveryPlugin):
+    plugin = "html-exporter"
+    config_schema = HtmlExporterConfig
+    provides = ("exporter",)
+    trial_renderer = staticmethod(render_html)
+    comparison_renderer = staticmethod(render_comparison_html)
+
+
+PLUGIN = HtmlExporterPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+HtmlExporterFactory = HtmlExporterPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

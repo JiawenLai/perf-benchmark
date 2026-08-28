@@ -17,9 +17,10 @@ perf_benchmark/
   plugins/        Plugin Catalog、Typed Host Contracts 与按能力分组的注册/工厂
     catalog.py
     contracts.py
-    dataset/       多为 registry 自动展开一 Profile 一身份；generated 例外；Normalizer 不在此
+    dataset/       一身份一包，继承 `dataset/base.py` 的 DatasetPlugin（及 recipe/conversation/independent 子类）
     workload|protocol|selection|delivery|observation|loader/
-      <plugin-identity>/   注册 + factory（Protocol 可另有 runtime.py）
+      base.py              该能力自己的抽象 Plugin 类（不是统一 Plugin ABC）
+      <plugin-identity>/   实例 Plugin：实现该家族抽象属性 + factory
       common/              同能力目录内的 packaging helper（不是 Plugin）
 ```
 
@@ -33,7 +34,7 @@ perf_benchmark/
 |---|---|---|
 | Workload Preparation | `application.workload_preparer` | `WorkloadPreparer.prepare(...)` |
 | Preparation Route | `datasets.preparation` | `DatasetPreparer.prepare(...)` |
-| Profile catalog + Normalizer | `datasets.preparation.profiles` | `ProfileDefinition`；Dataset Plugin 身份由 `plugins/dataset/registry` 注册 |
+| Profile catalog + Normalizer | `datasets.preparation.profiles` | `ProfileDefinition`；Dataset Plugin 身份由各 `plugins/dataset/<id>/` 包注册 |
 | Loader discovery | `datasets.preparation.loaders` + `plugins/loader` | `LoaderDefinition`；按后缀/URI 自动分派（非 Activation） |
 | Selection/Prepared Workload | `application.selection_assembly` | canonical Selection and Prepared Workload publication |
 | Trial Allocation | `application.trial_allocation` | `SelectionAllocator` |

@@ -8,11 +8,10 @@ Dataset Plugin Activation selects one Dataset Compatibility Profile by Plugin id
 (for example `gsm8k-dataset`, `openai-messages-dataset`). The factory freezes `path`,
 optional Hub `split`, and any Profile-owned `settings` into Chassis `DatasetConfig`
 before any source I/O. Preparation consumes that binding; the fixed loader never
-re-reads Activation YAML. Built-in identities are one Plugin per Profile shape; the
-Chassis Profile catalog owns Normalizer factories, and `plugins/dataset/registry.py`
-may auto-register descriptors from that catalog. A thin `plugins/dataset/` tree without
-per-shape packages is therefore expected under current law—the factory still does not
-read sources or run normalization.
+re-reads Activation YAML. Built-in identities are one Plugin per Profile shape.
+Each identity lives in its own package under `plugins/dataset/` and subclasses the
+Dataset family abstract class (ADR-0092). The factory still does not read sources
+or run normalization.
 
 Physical IO formats (jsonl, csv, xlsx, parquet, directory, Hub) are not Activation
 Plugins and are not user-selected. Dataset Loading is the fixed Module from ADR-0059:

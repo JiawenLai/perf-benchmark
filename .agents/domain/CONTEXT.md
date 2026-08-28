@@ -41,12 +41,14 @@ _Avoid_: Runtime Plugin bundle, implicit activation, bundle-level Plugin identit
 
 **Plugin Source Directory**:
 The chassis-owned `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery,loader,observation}`
-tree that groups Plugin registration and factories. Directory grouping is a maintenance and packaging choice,
-not a runtime composition boundary; the Catalog still validates and binds each Activation independently.
-Built-in Dataset Plugins need not use one subdirectory per Profile: `plugins/dataset/registry.py` may emit one
-descriptor per Chassis `ProfileDefinition` while Normalizer code stays in the Chassis Profile catalog.
-_Avoid_: Official Plugin directory, Plugin category, shared runtime component, hidden Plugin dependency,
-one-directory-per-Plugin as a runtime rule
+tree. Each Plugin identity occupies one Python package under its family directory
+(for example `plugins/dataset/gsm8k/`, `plugins/protocol/openai_chat/`). Each family
+owns its own abstract Plugin class with the abstract properties that family requires;
+the Chassis implements the corresponding compile envelope on that class. Directory grouping
+is not a runtime composition boundary; the Catalog still validates and binds each Activation
+independently.
+_Avoid_: Official Plugin directory, Plugin category, shared runtime component, hidden Plugin
+dependency, one-directory-per-Plugin as a runtime rule, a single unified Plugin ABC for every family
 
 **Plugin Identity**:
 The canonical string identity of one installed Plugin (for example `openai-chat` or
@@ -269,14 +271,13 @@ _Avoid_: Plugin dependency reference, activation injection, config pointer
 **Dataset Plugin**:
 A Run-scoped Plugin Activation that binds one Dataset Compatibility Profile by Plugin identity and compiles
 `path`, optional Hub `split`, and Profile-owned settings into the Chassis `DatasetConfig` Host Contract before
-any source I/O. Each source-backed Dataset Plugin identity adapts one dataset shape. The factory does not read
-source bytes; Chassis Dataset Loading still orchestrates I/O and Prepared Dataset publication. Record Normalizer
-ownership is migrating into per-shape plugin packages: thickened Profiles (for example `field-map` via
-`plugins/dataset/field_map/`) export `ProfileDefinition` + Normalizer and self-register their Activation
-descriptor; remaining built-ins may still be auto-registered from the Chassis Profile catalog via
-`plugins/dataset/registry.py` until migrated. Physical Dataset Loading uses host-discovered Loader Plugins
-auto-dispatched by locator (ADR-0087). Source-free generation uses a dedicated generated Dataset Plugin without
-a Profile. IO format names are Loader Plugin identities, not Dataset Activation identities.
+any source I/O. Each source-backed Dataset Plugin identity occupies one Python package that subclasses
+`plugins.dataset.base.DatasetPlugin` (or a family helper such as `MappedRecipeDatasetPlugin`) and implements
+that class's abstract properties (`profile`, `settings_model`, `capabilities`, `create_normalizer`, or the
+narrower recipe/conversation/independent variants). The factory does not read source bytes; Chassis Dataset
+Loading still orchestrates I/O and Prepared Dataset publication. Physical Dataset Loading uses host-discovered
+Loader Plugins auto-dispatched by locator (ADR-0087). Source-free generation uses a dedicated generated Dataset
+Plugin without a Profile. IO format names are Loader Plugin identities, not Dataset Activation identities.
 _Avoid_: user-selected `dataset.loader`, `jsonl-dataset` plus free `profile` string, Route Plugin,
 acquisition-inside-Dataset-Plugin, Canonical-Artifact-from-factory
 

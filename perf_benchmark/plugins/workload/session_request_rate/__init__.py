@@ -9,8 +9,8 @@ from perf_benchmark.config.models import (
     TrialPlannerPluginConfig,
 )
 from perf_benchmark.core.models import ArrivalKind
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import DefinitionCompileContext, WorkloadCompilation
+from perf_benchmark.plugins.workload.base import WorkloadPlugin
 from perf_benchmark.plugins.workload.session import (
     SessionWorkloadPluginConfig,
     compile_session_workload,
@@ -27,11 +27,14 @@ class SessionRequestRatePluginConfig(SessionWorkloadPluginConfig):
     session_admission: SessionAdmissionConfig
 
 
-class SessionRequestRatePluginFactory:
-    """Compile one Session request-rate capability for the canonical LoadEngine."""
+class SessionRequestRateWorkloadPlugin(WorkloadPlugin):
+    plugin = "session-request-rate"
+    config_schema = SessionRequestRatePluginConfig
 
-    def __call__(
-        self, config: SessionRequestRatePluginConfig, _context: DefinitionCompileContext
+    def create(
+        self,
+        config: SessionRequestRatePluginConfig,
+        _context: DefinitionCompileContext,
     ) -> WorkloadCompilation:
         trials: TrialPlannerPluginConfig = SessionRequestRateTrialsConfig(
             request_rate=config.request_rate,
@@ -44,27 +47,23 @@ class SessionRequestRatePluginFactory:
         return compile_session_workload(config, trials)
 
 
-DESCRIPTOR = PluginDescriptor(
-    plugin="session-request-rate",
-    version="1",
-    scope="run",
-    config_schema=SessionRequestRatePluginConfig,
-    provides=("workload",),
-    factory=SessionRequestRatePluginFactory(),
-    source=__name__,
-)
+PLUGIN = SessionRequestRateWorkloadPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+SessionRequestRatePluginFactory = SessionRequestRateWorkloadPlugin
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 from perf_benchmark.plugins.workload.session_request_rate import policies as policies  # noqa: E402
 
 __all__ = [
     "DESCRIPTOR",
+    "PLUGIN",
     "SessionRequestRatePluginConfig",
     "SessionRequestRatePluginFactory",
+    "SessionRequestRateWorkloadPlugin",
     "policies",
     "register",
 ]

@@ -2,28 +2,16 @@
 
 from __future__ import annotations
 
-from perf_benchmark.datasets.preparation.loaders.contract import (
-    LoaderContext,
-    LoaderDefinition,
-    LoaderHandler,
-)
-from perf_benchmark.plugins.loader import common as loader_common
+from perf_benchmark.plugins.loader.base import LoaderPlugin
 from perf_benchmark.plugins.loader.xlsx import decode as decode
 
 
-def _factory(context: LoaderContext) -> LoaderHandler:
-    return loader_common.BoundPhysicalLoader(
-        context, name="xlsx", format="xlsx", provider=None
-    )
+class XlsxLoaderPlugin(LoaderPlugin):
+    name = "xlsx"
+    suffixes = frozenset({".xlsx"})
 
 
-DEFINITION = LoaderDefinition(
-    name="xlsx",
-    version="1",
-    suffixes=frozenset({".xlsx"}),
-    schemes=frozenset(),
-    unprefixed_hub=False,
-    factory=_factory,
-)
+PLUGIN = XlsxLoaderPlugin()
+DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "decode"]
+__all__ = ["DEFINITION", "PLUGIN", "XlsxLoaderPlugin", "decode"]

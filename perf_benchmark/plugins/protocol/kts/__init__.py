@@ -1,31 +1,41 @@
 """KTS Protocol Plugin."""
 
 from perf_benchmark.config.models import KtsProtocolPluginConfig
+from perf_benchmark.plugins.protocol.base import ProtocolPlugin
 from perf_benchmark.plugins.protocol.common import (
     ProtocolConfig,
-    ProtocolPluginFactory,
     ProtocolRuntimeDefinition,
     no_media,
     protocol_capabilities,
-    protocol_descriptor,
 )
-from perf_benchmark.plugins.protocol.common.chat_runtime import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.common.chat_runtime import (
+    OpenAIChatClient,
+    OpenAIChatEncoder,
+    OpenAIChatTarget,
+)
 
 
 class KtsProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/chat/completions"
 
 
-class KtsProtocolFactory(ProtocolPluginFactory):
-    def __init__(self) -> None:
-        super().__init__(KtsProtocolPluginConfig, ProtocolRuntimeDefinition(
-            OpenAIChatClient, OpenAIChatTarget, True, frozenset(OpenAIChatEncoder._RESERVED_BODY),
-            protocol_capabilities("chat", streaming=True, media=no_media()),
-        ))
+class KtsProtocolPlugin(ProtocolPlugin):
+    plugin = "kts"
+    config_schema = KtsProtocolConfig
+    protocol_type = KtsProtocolPluginConfig
+    runtime = ProtocolRuntimeDefinition(
+        OpenAIChatClient,
+        OpenAIChatTarget,
+        True,
+        frozenset(OpenAIChatEncoder._RESERVED_BODY),
+        protocol_capabilities("chat", streaming=True, media=no_media()),
+    )
 
 
-DESCRIPTOR = protocol_descriptor("kts", KtsProtocolConfig, KtsProtocolFactory(), __name__)
+PLUGIN = KtsProtocolPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+KtsProtocolFactory = KtsProtocolPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

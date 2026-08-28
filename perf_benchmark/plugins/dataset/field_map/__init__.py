@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from perf_benchmark.datasets.preparation import CanonicalInputKind
-from perf_benchmark.datasets.preparation.profiles import (
-    ProfileCapabilities,
-    ProfileDefinition,
-)
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.dataset.common import source_dataset_descriptor
+from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
+from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.field_map.normalizer import FieldMapRecordNormalizer
 
 
@@ -24,31 +23,30 @@ class FieldMapSettings(BaseModel):
     id: StrictStr | None = None
 
 
-PROFILE_DEFINITION = ProfileDefinition(
-    name="field-map",
-    version="1",
-    capabilities=ProfileCapabilities((CanonicalInputKind.CHAT,), ("independent",)),
-    factory=FieldMapRecordNormalizer,
-    settings_model=FieldMapSettings,
-)
+class FieldMapDatasetPlugin(SourceDatasetPlugin):
+    profile = "field-map"
+    settings_model = FieldMapSettings
+    capabilities = ProfileCapabilities((CanonicalInputKind.CHAT,), ("independent",))
 
-DESCRIPTOR = source_dataset_descriptor(
-    plugin="field-map-dataset",
-    profile="field-map",
-    settings_model=FieldMapSettings,
-    source=__name__,
-    version="1",
-)
+    def create_normalizer(self, settings: Mapping[str, Any]) -> FieldMapRecordNormalizer:
+        return FieldMapRecordNormalizer(settings)
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+PLUGIN = FieldMapDatasetPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+PROFILE_DEFINITION = PLUGIN.profile_definition
+
+
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 __all__ = [
     "DESCRIPTOR",
+    "FieldMapDatasetPlugin",
     "FieldMapRecordNormalizer",
     "FieldMapSettings",
+    "PLUGIN",
     "PROFILE_DEFINITION",
     "register",
 ]

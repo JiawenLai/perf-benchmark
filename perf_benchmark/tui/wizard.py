@@ -17,8 +17,8 @@ from rich.text import Text
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.plugins.catalog import PluginDescriptor, frozen_catalog
+from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.common import (
-    BoundSourceDatasetFactory,
     dataset_plugin_for_alias,
     dataset_profile_used_as_locator,
 )
@@ -344,7 +344,7 @@ def _resolve(plugin: str) -> PluginDescriptor:
 
 
 def _is_source_dataset(plugin: str) -> bool:
-    return isinstance(_resolve(plugin).factory, BoundSourceDatasetFactory)
+    return isinstance(_resolve(plugin).factory, SourceDatasetPlugin)
 
 
 def wizard_steps(state: WizardState) -> list[WizardStep]:

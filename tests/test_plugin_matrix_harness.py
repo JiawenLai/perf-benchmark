@@ -23,13 +23,12 @@ from perf_benchmark.config.models import (
     TargetConfig,
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import DefinitionCompileContext, ProtocolProvider
-from perf_benchmark.plugins.dataset.common import BoundSourceDatasetFactory
+from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
 from support import configured_effective_config
 
 from test_delivery_plugins import DELIVERY_CASES
@@ -92,15 +91,14 @@ def _workload_unit_kind(plugin: str) -> str:
 def _dataset_capabilities(
     catalog: IndependentPluginCatalog,
 ) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
-    profiles = {item.name: item for item in built_in_profile_definitions()}
     out: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
     for item in catalog.installed():
         if "dataset" not in item["provides"]:
             continue
         descriptor = catalog.resolve(item["plugin"])
         factory = descriptor.factory
-        if isinstance(factory, BoundSourceDatasetFactory):
-            caps = profiles[factory.profile].capabilities
+        if isinstance(factory, SourceDatasetPlugin):
+            caps = factory.capabilities
             out[item["plugin"]] = (
                 frozenset(_normalize_kind(kind) for kind in caps.input_kinds),
                 frozenset(caps.unit_kinds),

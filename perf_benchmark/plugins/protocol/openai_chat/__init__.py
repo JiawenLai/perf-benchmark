@@ -10,14 +10,13 @@ from perf_benchmark.config.models import (
     ApiKeyWeight,
     OpenAIChatProtocolPluginConfig,
 )
+from perf_benchmark.plugins.protocol.base import ProtocolPlugin
 from perf_benchmark.plugins.protocol.common import (
     ProtocolRuntimeDefinition,
     media,
     protocol_capabilities,
-    protocol_descriptor,
 )
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatClient, OpenAIChatTarget
 
 
 class OpenAIChatPluginConfig(BaseModel):
@@ -34,37 +33,23 @@ class OpenAIChatPluginConfig(BaseModel):
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
 
-class OpenAIChatPluginFactory:
-    """Compile one complete OpenAI Chat wire capability for the Chassis."""
-
-    def __call__(
-        self,
-        config: OpenAIChatPluginConfig,
-        _context: DefinitionCompileContext,
-    ):
-        protocol = OpenAIChatProtocolPluginConfig(
-            endpoint=config.endpoint,
-            stream=config.stream,
-            timeout_s=config.timeout_s,
-            api_key_strategy=config.api_key_strategy,
-            api_key_weights=config.api_key_weights,
-        )
-        runtime = ProtocolRuntimeDefinition(
-            OpenAIChatClient,
-            OpenAIChatTarget,
-            True,
-            frozenset(OpenAIChatEncoder._RESERVED_BODY),
-            protocol_capabilities("chat", streaming=True, media=media("image")),
-        )
-        from perf_benchmark.plugins.protocol.common import ProtocolPluginFactory
-
-        return ProtocolPluginFactory(type(protocol), runtime)(config, _context)
+class OpenAIChatProtocolPlugin(ProtocolPlugin):
+    plugin = "openai-chat"
+    config_schema = OpenAIChatPluginConfig
+    protocol_type = OpenAIChatProtocolPluginConfig
+    runtime = ProtocolRuntimeDefinition(
+        OpenAIChatClient,
+        OpenAIChatTarget,
+        True,
+        frozenset(OpenAIChatEncoder._RESERVED_BODY),
+        protocol_capabilities("chat", streaming=True, media=media("image")),
+    )
 
 
-DESCRIPTOR = protocol_descriptor(
-    "openai-chat", OpenAIChatPluginConfig, OpenAIChatPluginFactory(), __name__
-)
+PLUGIN = OpenAIChatProtocolPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+OpenAIChatPluginFactory = OpenAIChatProtocolPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

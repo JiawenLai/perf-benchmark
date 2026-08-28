@@ -4,12 +4,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.plugins.delivery.base import DeliveryPlugin
 from perf_benchmark.plugins.delivery.requests_csv_exporter.render import render_requests_csv
-
-
-class RequestsCsvExporterFactory(DeliveryPluginFactory):
-    pass
 
 
 class RequestsCsvExporterConfig(BaseModel):
@@ -18,14 +14,17 @@ class RequestsCsvExporterConfig(BaseModel):
     output: Path
 
 
-DESCRIPTOR = delivery_descriptor(
-    "requests-csv-exporter",
-    RequestsCsvExporterConfig,
-    "exporter",
-    RequestsCsvExporterFactory(trial_renderer=render_requests_csv),
-    __name__,
-)
+class RequestsCsvExporterPlugin(DeliveryPlugin):
+    plugin = "requests-csv-exporter"
+    config_schema = RequestsCsvExporterConfig
+    provides = ("exporter",)
+    trial_renderer = staticmethod(render_requests_csv)
+
+
+PLUGIN = RequestsCsvExporterPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+RequestsCsvExporterFactory = RequestsCsvExporterPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

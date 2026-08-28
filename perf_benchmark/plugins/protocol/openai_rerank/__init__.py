@@ -3,15 +3,17 @@
 from typing import Literal
 
 from perf_benchmark.config.models import OpenAIRerankProtocolPluginConfig
+from perf_benchmark.plugins.protocol.base import ProtocolPlugin
 from perf_benchmark.plugins.protocol.common import (
     ProtocolConfig,
-    ProtocolPluginFactory,
     ProtocolRuntimeDefinition,
     no_media,
     protocol_capabilities,
-    protocol_descriptor,
 )
-from perf_benchmark.plugins.protocol.openai_rerank.runtime import OpenAIRerankClient, OpenAIRerankTarget
+from perf_benchmark.plugins.protocol.openai_rerank.runtime import (
+    OpenAIRerankClient,
+    OpenAIRerankTarget,
+)
 
 
 class RerankProtocolConfig(ProtocolConfig):
@@ -19,19 +21,24 @@ class RerankProtocolConfig(ProtocolConfig):
     stream: Literal[False] = False
 
 
-class RerankProtocolFactory(ProtocolPluginFactory):
-    def __init__(self) -> None:
-        super().__init__(OpenAIRerankProtocolPluginConfig, ProtocolRuntimeDefinition(
-            OpenAIRerankClient, OpenAIRerankTarget, False,
-            frozenset(("model", "query", "documents", "truncate_prompt_tokens")),
-            protocol_capabilities("rerank", streaming=False, media=no_media()),
-        ), fixed_stream=False)
+class RerankProtocolPlugin(ProtocolPlugin):
+    plugin = "openai-rerank"
+    config_schema = RerankProtocolConfig
+    protocol_type = OpenAIRerankProtocolPluginConfig
+    fixed_stream = False
+    runtime = ProtocolRuntimeDefinition(
+        OpenAIRerankClient,
+        OpenAIRerankTarget,
+        False,
+        frozenset(("model", "query", "documents", "truncate_prompt_tokens")),
+        protocol_capabilities("rerank", streaming=False, media=no_media()),
+    )
 
 
-DESCRIPTOR = protocol_descriptor(
-    "openai-rerank", RerankProtocolConfig, RerankProtocolFactory(), __name__
-)
+PLUGIN = RerankProtocolPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+RerankProtocolFactory = RerankProtocolPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

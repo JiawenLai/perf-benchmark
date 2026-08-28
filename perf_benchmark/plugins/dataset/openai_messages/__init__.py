@@ -2,47 +2,48 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profiles import (
     EmptyProfileSettings,
     ProfileCapabilities,
-    ProfileDefinition,
 )
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.dataset.common import source_dataset_descriptor
+from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.openai_messages.normalizer import (
     OpenAIMessagesRecordNormalizer,
 )
 
 
-PROFILE_DEFINITION = ProfileDefinition(
-    name="openai-messages",
-    version="2",
-    capabilities=ProfileCapabilities(
+class OpenAIMessagesDatasetPlugin(SourceDatasetPlugin):
+    profile = "openai-messages"
+    version = "2"
+    settings_model = EmptyProfileSettings
+    capabilities = ProfileCapabilities(
         input_kinds=(CanonicalInputKind.CHAT,),
         unit_kinds=("independent", "session"),
         media_kinds=("image", "audio", "video"),
-    ),
-    factory=OpenAIMessagesRecordNormalizer,
-    settings_model=EmptyProfileSettings,
-)
+    )
 
-DESCRIPTOR = source_dataset_descriptor(
-    plugin="openai-messages-dataset",
-    profile="openai-messages",
-    settings_model=EmptyProfileSettings,
-    source=__name__,
-    version="2",
-)
+    def create_normalizer(self, settings: Mapping[str, Any]) -> OpenAIMessagesRecordNormalizer:
+        return OpenAIMessagesRecordNormalizer(settings)
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+PLUGIN = OpenAIMessagesDatasetPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+PROFILE_DEFINITION = PLUGIN.profile_definition
+
+
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 __all__ = [
     "DESCRIPTOR",
+    "OpenAIMessagesDatasetPlugin",
     "OpenAIMessagesRecordNormalizer",
+    "PLUGIN",
     "PROFILE_DEFINITION",
     "register",
 ]

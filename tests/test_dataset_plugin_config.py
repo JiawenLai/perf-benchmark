@@ -9,10 +9,7 @@ from perf_benchmark.datasets.preparation.profiles import (
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.dataset.registry import (
-    SELF_OWNED_PROFILE_NAMES,
-    profile_dataset_descriptors,
-)
+from perf_benchmark.plugins.dataset import plugins as dataset_plugins
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -23,41 +20,24 @@ def _catalog() -> IndependentPluginCatalog:
 
 
 def test_each_profile_registers_exactly_one_dataset_plugin() -> None:
-    profiles = {item.name: dataset_plugin_id_for_profile(item.name) for item in built_in_profile_definitions()}
-    descriptors = {item.plugin: item for item in profile_dataset_descriptors()}
-    auto = {
-        plugin
-        for name, plugin in profiles.items()
-        if name not in SELF_OWNED_PROFILE_NAMES
+    profiles = {
+        item.name: dataset_plugin_id_for_profile(item.name)
+        for item in built_in_profile_definitions()
     }
-    assert set(descriptors) == auto
+    owned = {
+        plugin.plugin: plugin
+        for plugin in dataset_plugins()
+        if plugin.profile_definition is not None
+    }
+    assert set(owned) == set(profiles.values())
     catalog = _catalog()
     installed = {item["plugin"] for item in catalog.installed()}
     assert set(profiles.values()).issubset(installed)
     assert "generated-dataset" in installed
     assert "jsonl-dataset" not in installed
-    for name in SELF_OWNED_PROFILE_NAMES:
-        plugin = dataset_plugin_id_for_profile(name)
-        source = next(item["source"] for item in catalog.installed() if item["plugin"] == plugin)
-        package = {
-            "openai-completions": "independent",
-            "openai-embeddings": "independent",
-            "openai-rerank": "independent",
-            "openai-audio": "independent",
-            "sharegpt-multi": "conversation",
-            "mt-bench": "conversation",
-            "loogle": "conversation",
-            "openai-conversation": "conversation",
-            "alpaca": "recipes",
-            "gsm8k": "recipes",
-            "humaneval": "recipes",
-            "longalpaca": "recipes",
-            "longbench_v1": "recipes",
-            "mbpp": "recipes",
-            "math500": "recipes",
-            "openqa": "recipes",
-            "sharegpt-single": "recipes",
-        }.get(name, name.replace("-", "_"))
+    for name, plugin_id in profiles.items():
+        source = next(item["source"] for item in catalog.installed() if item["plugin"] == plugin_id)
+        package = name.replace("-", "_")
         assert source.startswith(f"perf_benchmark.plugins.dataset.{package}"), (
             name,
             source,

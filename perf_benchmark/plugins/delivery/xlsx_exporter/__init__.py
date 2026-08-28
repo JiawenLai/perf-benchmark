@@ -4,15 +4,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.plugins.delivery.base import DeliveryPlugin
 from perf_benchmark.plugins.delivery.xlsx_exporter.render import (
     render_comparison_xlsx,
     render_xlsx,
 )
-
-
-class XlsxExporterFactory(DeliveryPluginFactory):
-    pass
 
 
 class XlsxExporterConfig(BaseModel):
@@ -21,14 +17,18 @@ class XlsxExporterConfig(BaseModel):
     output: Path
 
 
-DESCRIPTOR = delivery_descriptor(
-    "xlsx-exporter",
-    XlsxExporterConfig,
-    "exporter",
-    XlsxExporterFactory(trial_renderer=render_xlsx, comparison_renderer=render_comparison_xlsx),
-    __name__,
-)
+class XlsxExporterPlugin(DeliveryPlugin):
+    plugin = "xlsx-exporter"
+    config_schema = XlsxExporterConfig
+    provides = ("exporter",)
+    trial_renderer = staticmethod(render_xlsx)
+    comparison_renderer = staticmethod(render_comparison_xlsx)
+
+
+PLUGIN = XlsxExporterPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+XlsxExporterFactory = XlsxExporterPlugin
 
 
 def register(catalog) -> None:
-    catalog.register(DESCRIPTOR)
+    PLUGIN.register(catalog)

@@ -154,7 +154,7 @@ activations:
 | 分派门面 | `datasets/preparation/loaders/__init__.py`（`DatasetLoader`） |
 | 物理解码实现 | `datasets/preparation/loaders/support.py` |
 | 每格式 Plugin 包 | `plugins/loader/<name>/` |
-| Dataset Plugin 注册（身份） | `plugins/dataset/registry.py`（+ `generated/`） |
+| Dataset Plugin 注册（身份） | `plugins/dataset/<id>/`（一数据集一包，继承 DatasetPlugin） |
 | Profile catalog / Normalizer 执行 | `datasets/preparation/profiles.py` |
 | ADR | `.agents/domain/adr/0087-…md` |
 
@@ -165,4 +165,4 @@ activations:
 - **行为**：不配 loader、按类型自动、raw 再 Profile —— 此前已对齐。
 - **结构（本次）**：从「固定 Module 内部分支」改为「每格式 Loader Plugin + Catalog 发现」（ADR-0087）。
 - **Profile 自动探测**：从未恢复；仍禁止（ADR-0060）。
-- **Dataset 插件目录很薄**：现行法是 Activation 编译 `DatasetConfig`；Normalizer 在 Chassis（ADR-0079 / 0084）。一 Profile 一 Plugin **身份**，不必一子目录一包。
+- **Dataset 插件目录**：现行法是一数据集一包，继承 Dataset 家族抽象类并实现其抽象属性（ADR-0092）；Activation 仍只编译 `DatasetConfig`，I/O 由 Chassis Loading 执行。

@@ -31,8 +31,11 @@ Protocol, Selection, Telemetry, Analyzer, Exporter, Reporter, and Result Sink ar
 meet the four boundary tests. The Transport Runtime, Dataset Loading Module, and Authoritative Fact Store remain
 Chassis infrastructure; Result Sink Plugins deliver already committed projections and never own facts.
 
-Current built-in Dataset Plugins are thin catalog descriptors: one Plugin identity per Chassis
-`ProfileDefinition`, often registered from `plugins/dataset/registry.py` rather than a per-shape package that
-embeds the Normalizer. Independence remains configuration- and dependency-level; it does not require every
-executable line to live under `plugins/`. Moving Normalizer ownership into per-shape plugin packages is
-deferred, not current law.
+Current built-in Dataset Plugins are one Python package per Profile shape. Each
+package subclasses the Dataset family abstract class and implements its required
+properties; the Chassis compiles Activation config into `DatasetConfig` and
+publishes the Profile Normalizer. Independence remains configuration- and
+dependency-level.
+
+> The previous closing paragraph (thin registry descriptors, deferred per-shape
+> packages) is superseded by ADR-0092.

@@ -17,13 +17,13 @@ from perf_benchmark.config.models import (
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
 )
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins.contracts import (
     DefinitionCompileContext,
     WorkloadCompilation,
     canonical_workload_from_trials,
     private_component_manifest,
 )
+from perf_benchmark.plugins.workload.base import WorkloadPlugin
 
 
 class HistoricalReplayPluginConfig(BaseModel):
@@ -42,10 +42,11 @@ class HistoricalReplayPluginConfig(BaseModel):
     retry: RequestRetryConfig | None = None
 
 
-class HistoricalReplayPluginFactory:
-    """Compile recorded candidate timestamps into the historical planner."""
+class HistoricalReplayWorkloadPlugin(WorkloadPlugin):
+    plugin = "historical-replay"
+    config_schema = HistoricalReplayPluginConfig
 
-    def __call__(
+    def create(
         self, config: HistoricalReplayPluginConfig, _context: DefinitionCompileContext
     ) -> WorkloadCompilation:
         trials: TrialPlannerPluginConfig = HistoricalTrialsConfig(
@@ -69,19 +70,13 @@ class HistoricalReplayPluginFactory:
         )
 
 
-DESCRIPTOR = PluginDescriptor(
-    plugin="historical-replay",
-    version="1",
-    scope="run",
-    config_schema=HistoricalReplayPluginConfig,
-    provides=("workload",),
-    factory=HistoricalReplayPluginFactory(),
-    source=__name__,
-)
+PLUGIN = HistoricalReplayWorkloadPlugin()
+DESCRIPTOR = PLUGIN.descriptor()
+HistoricalReplayPluginFactory = HistoricalReplayWorkloadPlugin
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    catalog.register(DESCRIPTOR)
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
 
 
 from perf_benchmark.plugins.workload.historical_replay import policies as policies  # noqa: E402
@@ -90,6 +85,8 @@ __all__ = [
     "DESCRIPTOR",
     "HistoricalReplayPluginConfig",
     "HistoricalReplayPluginFactory",
+    "HistoricalReplayWorkloadPlugin",
+    "PLUGIN",
     "policies",
     "register",
 ]

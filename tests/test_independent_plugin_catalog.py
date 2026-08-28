@@ -110,36 +110,12 @@ def test_package_declares_startup_discovery_entry_point() -> None:
 
 
 def test_vertical_slice_manifests_name_their_executable_factories() -> None:
-    from perf_benchmark.plugins.dataset.registry import profile_dataset_descriptors
+    from perf_benchmark.plugins.dataset import plugins as dataset_plugin_instances
 
     catalog = _catalog()
 
     installed = {item["plugin"]: item for item in catalog.installed()}
-    dataset_plugins = {item.plugin for item in profile_dataset_descriptors()} | {
-        "generated-dataset",
-        # Self-owned Dataset Plugins register from their packages, not profile_dataset_descriptors().
-        "field-map-dataset",
-        "openai-messages-dataset",
-        "production-trace-dataset",
-        "openai-completions-dataset",
-        "openai-embeddings-dataset",
-        "openai-rerank-dataset",
-        "openai-audio-dataset",
-        "swe-dataset",
-        "sharegpt-dataset",
-        "mt-bench-dataset",
-        "loogle-dataset",
-        "openai-conversation-dataset",
-        "alpaca-dataset",
-        "gsm8k-dataset",
-        "humaneval-dataset",
-        "longalpaca-dataset",
-        "longbench_v1-dataset",
-        "mbpp-dataset",
-        "math500-dataset",
-        "openqa-dataset",
-        "sharegpt-single-dataset",
-    }
+    dataset_plugins = {plugin.plugin for plugin in dataset_plugin_instances()}
     other_plugins = {
         "selection",
         "fixed-concurrency",
@@ -170,6 +146,6 @@ def test_vertical_slice_manifests_name_their_executable_factories() -> None:
     assert set(installed) == dataset_plugins | other_plugins
     assert "jsonl-dataset" not in installed
     assert installed["openai-chat"]["factory"].endswith(
-        "openai_chat.OpenAIChatPluginFactory"
+        "openai_chat.OpenAIChatProtocolPlugin"
     )
     assert installed["openai-chat"]["config_schema"] == (OpenAIChatPluginConfig.__name__)

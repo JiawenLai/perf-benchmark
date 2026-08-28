@@ -187,34 +187,12 @@ class ProfileCatalog:
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
-    from perf_benchmark.plugins.dataset.conversation import (
-        PROFILE_DEFINITIONS as conversation_profiles,
-    )
-    from perf_benchmark.plugins.dataset.field_map import PROFILE_DEFINITION as field_map_profile
-    from perf_benchmark.plugins.dataset.independent import (
-        PROFILE_DEFINITIONS as independent_profiles,
-    )
-    from perf_benchmark.plugins.dataset.openai_messages import (
-        PROFILE_DEFINITION as openai_messages_profile,
-    )
-    from perf_benchmark.plugins.dataset.production_trace import (
-        PROFILE_DEFINITION as production_trace_profile,
-    )
-    from perf_benchmark.plugins.dataset.recipes import (
-        PROFILE_DEFINITIONS as recipe_profiles,
-    )
-    from perf_benchmark.plugins.dataset.swe import (
-        PROFILE_DEFINITION as swe_profile,
-    )
+    from perf_benchmark.plugins.dataset import plugins as dataset_plugins
 
-    return (
-        openai_messages_profile,
-        *independent_profiles,
-        production_trace_profile,
-        field_map_profile,
-        swe_profile,
-        *conversation_profiles,
-        *recipe_profiles,
+    return tuple(
+        plugin.profile_definition
+        for plugin in dataset_plugins()
+        if plugin.profile_definition is not None
     )
 
 
