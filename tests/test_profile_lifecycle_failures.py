@@ -352,6 +352,18 @@ def test_cleanup_failure_does_not_replace_profile_primary_failure(tmp_path):
     assert any("cleanup failed" in note for note in error.__notes__)
 
 
+def test_profile_preparation_error_keeps_harmless_field_detail() -> None:
+    error = ProfilePreparationError(
+        "openai-messages@2",
+        ValueError("open_qa.jsonl:row-1: id must be non-empty text"),
+        code="profile_normalization_failed",
+        stage="profile_normalization",
+    )
+    assert error.context["summary"] == "ValueError (details redacted)"
+    assert "id must be non-empty text" in str(error)
+    assert "details redacted" not in str(error)
+
+
 def test_standalone_profile_cleanup_failure_retains_profile_diagnostics(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps({"id": "source-1"}) + "\n", encoding="utf-8")

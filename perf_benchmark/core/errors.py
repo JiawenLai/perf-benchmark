@@ -103,11 +103,12 @@ class ProfilePreparationError(DatasetPreparationError, ValueError):
         code: str,
         stage: str,
     ) -> None:
-        from perf_benchmark.core.diagnostics import redacted_error
+        from perf_benchmark.core.diagnostics import persisted_error, redacted_error
 
         summary = redacted_error(error)
+        detail = persisted_error(error)
         super().__init__(
-            f"Profile preparation failed for {profile_identity}; {summary}",
+            f"Profile preparation failed for {profile_identity}; {detail}",
             code=code,
             stage=stage,
             context={

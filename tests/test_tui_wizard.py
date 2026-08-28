@@ -20,6 +20,7 @@ from perf_benchmark.tui.wizard import (
     apply_wizard_value,
     catalog_dataset_plugin,
     first_invalid_wizard_index,
+    looks_like_source_locator,
     options_matching,
     parse_delivery_choice,
     pick_option_label,
@@ -379,6 +380,66 @@ async def test_field_step_shows_default_outside_composer() -> None:
         assert "mine.jsonl" in text
         assert f"mine.jsonl{DEFAULT_DATASET_PATH}" not in text
         assert f"{DEFAULT_DATASET_PATH}mine.jsonl" not in text
+
+
+def test_looks_like_source_locator_distinguishes_path_from_profile() -> None:
+    assert looks_like_source_locator("/Users/zcw/Downloads/open_qa.jsonl")
+    assert looks_like_source_locator("data/requests.jsonl")
+    assert looks_like_source_locator("hf://org/openqa")
+    assert not looks_like_source_locator("openqa")
+    assert not looks_like_source_locator("openqa-dataset")
+    assert not looks_like_source_locator("/back")
+    assert not looks_like_source_locator("/help")
+    assert not looks_like_source_locator("/")
+
+
+@pytest.mark.asyncio
+async def test_unix_path_on_dataset_pick_keeps_profile_options() -> None:
+    app = BenchTui()
+    path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        assert "openqa-dataset" in app.wizard_picker_ids()
+        app.query_one("#composer").value = path
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        assert "openqa-dataset" in app.wizard_picker_ids()
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        assert app._wizard.dataset_config["path"] == path
+        assert "openqa-dataset" in app.wizard_picker_ids()
+        assert "pick a Dataset Profile" in app.transcript_plain()
+        await pilot.press(*"openqa")
+        await pilot.pause(0.05)
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._wizard.dataset_plugin == "openqa-dataset"
+        assert app._current_step().id == "dataset.path"
+        assert app._wizard.dataset_config["path"] == path
+
+
+@pytest.mark.asyncio
+async def test_empty_enter_after_path_does_not_auto_pick_recommended_profile() -> None:
+    app = BenchTui()
+    path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        app.query_one("#composer").value = path
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        assert app._wizard.dataset_plugin == ""
+        assert "pick a Dataset Profile" in app.transcript_plain()
+        assert "openai-messages-dataset" in app.wizard_picker_ids()
 
 
 @pytest.mark.asyncio
