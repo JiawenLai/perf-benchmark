@@ -382,6 +382,53 @@ async def test_field_step_shows_default_outside_composer() -> None:
 
 
 @pytest.mark.asyncio
+async def test_dataset_path_field_accepts_unix_absolute_path() -> None:
+    app = BenchTui()
+    path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        composer = await _enter_dataset_path_field(pilot, app)
+        composer.value = path
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        text = app.transcript_plain()
+        assert "unknown command" not in text
+        assert path in text
+        assert app._wizard.dataset_config["path"] == path
+        assert app._current_step().id != "dataset.path"
+
+
+@pytest.mark.asyncio
+async def test_typing_unix_absolute_path_keeps_dataset_path_ask() -> None:
+    app = BenchTui()
+    path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        composer = await _enter_dataset_path_field(pilot, app)
+        composer.value = path
+        await pilot.pause(0.05)
+        ask = app.query_one("#ask")
+        assert ask.display is True
+        assert app._picker_kind != "slash"
+        assert composer.value == path
+
+
+@pytest.mark.asyncio
+async def test_dataset_path_field_still_runs_slash_commands() -> None:
+    app = BenchTui()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        await _enter_dataset_path_field(pilot, app)
+        assert app._current_step().id == "dataset.path"
+        app.query_one("#composer").value = "/back"
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app.phase == Phase.CONFIG
+        assert app._current_step().kind == "pick"
+        assert "unknown command" not in app.transcript_plain()
+
+
+@pytest.mark.asyncio
 async def test_field_step_empty_enter_keeps_default() -> None:
     app = BenchTui()
     async with app.run_test(size=(100, 40)) as pilot:

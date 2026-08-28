@@ -7,7 +7,11 @@ from textual.widgets import OptionList
 
 from perf_benchmark.tui import BenchTui, Phase
 from perf_benchmark.tui.chrome import ComposerInput
-from perf_benchmark.tui.completion import SLASH_COMMANDS, slash_skills_matching
+from perf_benchmark.tui.completion import (
+    SLASH_COMMANDS,
+    composer_slash_command,
+    slash_skills_matching,
+)
 
 
 def _picker_text(app: BenchTui) -> str:
@@ -24,6 +28,17 @@ def test_slash_skills_matching_lists_every_builtin_on_slash() -> None:
     assert "/perf-benchmark" in names
     assert slash_skills_matching("/r") == (("/run", "start Headless Run Service"),)
     assert slash_skills_matching("/save path") == ()
+
+
+def test_composer_slash_command_rejects_unix_absolute_paths() -> None:
+    assert composer_slash_command("/back") == "/back"
+    assert composer_slash_command("/help") == "/help"
+    assert composer_slash_command("/save") == "/save"
+    assert composer_slash_command("/save /tmp/bench.yaml") == "/save"
+    assert composer_slash_command("/perf-benchmark --config case.yaml") == "/perf-benchmark"
+    assert composer_slash_command("/Users/zcw/Downloads/open_qa.jsonl") is None
+    assert composer_slash_command("/tmp/data.jsonl") is None
+    assert composer_slash_command("/run/data.jsonl") is None
 
 
 @pytest.mark.asyncio
