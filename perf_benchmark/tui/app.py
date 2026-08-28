@@ -32,9 +32,11 @@ from perf_benchmark.tui.chrome import (
 )
 from perf_benchmark.tui.completion import direct_cli_completion_flags
 from perf_benchmark.tui.definition import (
+    dump_definition_yaml,
     lifecycle_cues,
     load_tui_definition,
     parse_composer_perf_benchmark,
+    write_observation_exposition,
 )
 from perf_benchmark.tui.exposition import (
     ensure_bound_exposition,
@@ -43,11 +45,12 @@ from perf_benchmark.tui.exposition import (
 )
 from perf_benchmark.tui.summary import PROJECTION_REQUIRED, render_summary
 from perf_benchmark.tui.sweep import render_frozen_unofficial, render_sweep_compare
+from perf_benchmark.plugins.delivery.console_reporter.render import suppress_stdout_report
 from perf_benchmark.tui.wizard import (
     WizardState,
     apply_wizard_value,
     compile_wizard_definition,
-    definition_yaml,
+    definition_mapping,
     hydrate_wizard,
     render_wizard_ask,
     render_wizard_fact,
@@ -100,6 +103,7 @@ class BenchTui(App):
         self._exposition_hook = exposition_hook
         self._bind_hook = bind_hook
         self._effective: EffectiveConfig | None = None
+        self._document: dict[str, Any] = {}
         self._plan = ""
         self._transcript: list[str] = []
         self._run_task: asyncio.Task[None] | None = None
@@ -300,11 +304,13 @@ class BenchTui(App):
             self._report_error(str(exc))
             self.phase = Phase.BOOT
             self._effective = None
+            self._document = {}
             self._plan = ""
             self._sync_composer(placeholder="/new · retry --config · /help")
             return False
         self.launch = opts
         self._effective = loaded.config
+        self._document = loaded.document
         self._plan = loaded.plan_text
         self._wizard = hydrate_wizard(loaded.config)
         self._guided = False
@@ -402,6 +408,7 @@ class BenchTui(App):
         self._stop_live_poll()
         self._cancel_run_task()
         self._effective = None
+        self._document = {}
         self._plan = ""
         self._ready_announced = False
         self._guided = False
@@ -421,6 +428,7 @@ class BenchTui(App):
         self._guided = True
         self._wizard = WizardState()
         self._effective = None
+        self._document = {}
         self._plan = ""
         self._ready_announced = False
         self._say("bench", "guided config · Catalog Plugins · /back · Esc")
@@ -574,7 +582,8 @@ class BenchTui(App):
     def _finish_guided(self) -> None:
         try:
             self._effective = compile_wizard_definition(self._wizard)
-            self._plan = definition_yaml(self._wizard)
+            self._document = definition_mapping(self._wizard)
+            self._plan = dump_definition_yaml(self._document)
         except Exception as exc:
             self._report_error(str(exc))
             steps = wizard_steps(self._wizard)
@@ -586,7 +595,7 @@ class BenchTui(App):
         self._show_ready()
 
     def _save_definition(self, raw: str) -> None:
-        if not self._plan:
+        if self._effective is None and not self._document:
             self._report_error(
                 "/save needs an in-memory Benchmark Definition (finish guided config or --config)"
             )
@@ -596,7 +605,8 @@ class BenchTui(App):
         try:
             path = resolve_save_path(rest or None, opened_config=self.launch.config)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(self._plan, encoding="utf-8")
+            body = dump_definition_yaml(self._document) if self._document else self._plan
+            path.write_text(body, encoding="utf-8")
         except Exception as exc:
             self._report_error(str(exc))
             return
@@ -646,6 +656,7 @@ class BenchTui(App):
                 binder=self._bind_hook,
                 guide=self._guide_exposition_bind,
                 commit=self._commit_definition,
+                persist_choice=self._persist_exposition_choice,
             )
             if self.phase != Phase.PREPARING:
                 return
@@ -657,7 +668,8 @@ class BenchTui(App):
             self._start_live_poll(config)
             self._refresh_status()
             await asyncio.sleep(0)
-            result = await self._run_service.execute(HeadlessRunRequest(config))
+            with suppress_stdout_report():
+                result = await self._run_service.execute(HeadlessRunRequest(config))
             self._stop_live_poll()
             self._show_summary(result)
         except asyncio.CancelledError:
@@ -693,6 +705,15 @@ class BenchTui(App):
 
     def _commit_definition(self, config: EffectiveConfig) -> None:
         self._effective = config
+
+    def _persist_exposition_choice(self, config: EffectiveConfig) -> None:
+        exposition = config.quality.observation_exposition
+        if exposition is None:
+            return
+        write_observation_exposition(
+            self._document, host=exposition.host, port=int(exposition.port)
+        )
+        self._plan = dump_definition_yaml(self._document)
 
     def _complete_bind_guide(self, raw: str) -> bool:
         pending = self._bind_guide

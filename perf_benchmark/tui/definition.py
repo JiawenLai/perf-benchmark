@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from perf_benchmark.config import load_effective_config
+from perf_benchmark.config.benchmark_definition import compile_mapping
+from perf_benchmark.config.loader import load_definition_document
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.results.quality_config import ObservationExpositionConfig
 from perf_benchmark.tui.chrome import LaunchOptions
@@ -24,6 +26,7 @@ class LoadedDefinition:
     config: EffectiveConfig
     plan_text: str
     source_path: str | None
+    document: dict[str, Any]
 
 
 def parse_composer_perf_benchmark(raw: str) -> LaunchOptions:
@@ -69,6 +72,24 @@ def overlay_observation_exposition(config: EffectiveConfig) -> EffectiveConfig:
     return overlaid
 
 
+def dump_definition_yaml(document: dict[str, Any]) -> str:
+    return yaml.safe_dump(_plain_yaml(document), sort_keys=False, allow_unicode=True)
+
+
+def write_observation_exposition(
+    document: dict[str, Any], *, host: str, port: int
+) -> None:
+    """Persist a user-chosen Observation Exposition onto the in-memory Definition."""
+
+    benchmark = document.setdefault("benchmark", {})
+    if not isinstance(benchmark, dict):
+        raise ValueError("benchmark must be a mapping")
+    quality = benchmark.setdefault("quality", {})
+    if not isinstance(quality, dict):
+        raise ValueError("benchmark.quality must be a mapping")
+    quality["observation_exposition"] = {"host": host, "port": int(port)}
+
+
 def load_tui_definition(
     path: str | Path | None,
     sets: Sequence[str] = (),
@@ -77,17 +98,14 @@ def load_tui_definition(
     from perf_benchmark.cli.direct_config import parse_direct_cli_tokens
 
     overlays = parse_direct_cli_tokens(direct_tokens) if direct_tokens else []
-    config = load_effective_config(path, overrides=sets, direct_overrides=overlays)
-    if path is not None:
-        plan = _plan_text(Path(path), sets)
-        if direct_tokens:
-            plan = plan.rstrip() + "\n# Direct CLI\n" + "\n".join(direct_tokens) + "\n"
-    else:
-        plan = _plan_from_effective(config)
+    data = load_definition_document(path, overrides=sets, direct_overrides=overlays)
+    config = compile_mapping(data)
+    document = deepcopy(data)
     return LoadedDefinition(
         config=config,
-        plan_text=plan,
+        plan_text=dump_definition_yaml(document),
         source_path=str(path) if path is not None else None,
+        document=document,
     )
 
 
@@ -102,42 +120,11 @@ def lifecycle_cues(config: EffectiveConfig) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _plan_from_effective(config: EffectiveConfig) -> str:
-    lines = [
-        f"seed: {config.seed}",
-        f"database: {config.results.database}",
-    ]
-    for item in config.plugin_set:
-        lines.append(f"{item['name']}: plugin={item['plugin']}")
-    return "\n".join(lines) + "\n"
-
-
-def _plan_text(path: Path, sets: Sequence[str]) -> str:
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
-    if loaded is None:
-        doc: dict[str, Any] = {}
-    elif isinstance(loaded, dict):
-        doc = loaded
-    else:
-        raise ValueError("configuration root must be a YAML mapping")
-    for assignment in sets:
-        _apply_set(doc, assignment)
-    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
-
-
-def _apply_set(doc: dict[str, Any], assignment: str) -> None:
-    if "=" not in assignment:
-        raise ValueError(f"override must be path=value: {assignment!r}")
-    path, raw = assignment.split("=", 1)
-    keys = [item for item in path.split(".") if item]
-    if not keys:
-        raise ValueError(f"override path is empty: {assignment!r}")
-    value = yaml.safe_load(raw)
-    cursor: Any = doc
-    for key in keys[:-1]:
-        cursor = cursor[int(key)] if key.isdigit() else cursor[key]
-    last = keys[-1]
-    if last.isdigit():
-        cursor[int(last)] = value
-    else:
-        cursor[last] = value
+def _plain_yaml(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _plain_yaml(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_yaml(child) for child in value]
+    return value

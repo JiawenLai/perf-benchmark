@@ -4,8 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from perf_benchmark.application.run_service import HeadlessRunService
+from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 
 
@@ -52,7 +54,7 @@ async def _wait_until(pilot, predicate, *, ticks: int = 40) -> None:
 
 
 @pytest.mark.asyncio
-async def test_first_bind_failure_guides_then_run_proceeds() -> None:
+async def test_first_bind_failure_guides_then_run_proceeds(tmp_path: Path) -> None:
     probes: list[tuple[str, int]] = []
 
     def bind_hook(host: str, port: int) -> None:
@@ -101,6 +103,17 @@ async def test_first_bind_failure_guides_then_run_proceeds() -> None:
         assert saved.port == GUIDED_PORT
         assert probes == [("127.0.0.1", 9108), ("127.0.0.1", GUIDED_PORT)]
         assert app.query_one("#ask").display is False
+        dest = tmp_path / "guided-expo.yaml"
+        app.query_one("#composer").value = f"/save {dest}"
+        await pilot.press("enter")
+        await _wait_until(pilot, dest.is_file)
+        payload = yaml.safe_load(dest.read_text(encoding="utf-8"))
+        expo = payload["benchmark"]["quality"]["observation_exposition"]
+        assert expo["host"] == "127.0.0.1"
+        assert expo["port"] == GUIDED_PORT
+        compiled = load_effective_config(dest)
+        assert compiled.quality.observation_exposition is not None
+        assert compiled.quality.observation_exposition.port == GUIDED_PORT
 
 
 @pytest.mark.asyncio

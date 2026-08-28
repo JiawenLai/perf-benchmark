@@ -12,12 +12,14 @@ from perf_benchmark.config.direct_cli import apply_direct_overrides
 from perf_benchmark.core.resource_locator import locate_resource
 
 
-def load_effective_config(
+def load_definition_document(
     path: str | Path | None = None,
     *,
     overrides: Iterable[str] = (),
     direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
-) -> EffectiveConfig:
+) -> dict[str, Any]:
+    """Compile Configuration Sources into a YAML-isomorphic Benchmark Definition mapping."""
+
     if path is None:
         data: dict[str, Any] = {}
         base = Path.cwd()
@@ -38,7 +40,20 @@ def load_effective_config(
     )
     _reject_secret_config(data)
     _resolve_paths(data, base)
-    return compile_mapping(data)
+    return data
+
+
+def load_effective_config(
+    path: str | Path | None = None,
+    *,
+    overrides: Iterable[str] = (),
+    direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
+) -> EffectiveConfig:
+    return compile_mapping(
+        load_definition_document(
+            path, overrides=overrides, direct_overrides=direct_overrides
+        )
+    )
 
 
 def resolve_definition_paths(data: dict[str, Any], *, base_dir: str | Path) -> None:

@@ -10,6 +10,7 @@ import pytest
 from perf_benchmark.application.run_service import HeadlessRunService
 from perf_benchmark.cli.commands.tui import add_tui_parser, run_tui
 from perf_benchmark.cli.errors import CliInputError
+from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 
 
@@ -186,3 +187,68 @@ async def test_composer_perf_benchmark_applies_direct_cli_concurrency() -> None:
         assert "concurrency: 4" in app.plan_text() or "--workload.concurrency=4" in app.plan_text()
         assert app._effective is not None
         assert app._effective.trials.concurrencies == (4,)
+
+
+@pytest.mark.asyncio
+async def test_save_does_not_persist_process_local_exposition_overlay(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "no-expo.yaml"
+    app = BenchTui(launch=LaunchOptions(config=str(EXAMPLE)))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        assert app.phase == Phase.READY
+        app.query_one("#composer").value = f"/save {dest}"
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+    text = dest.read_text(encoding="utf-8")
+    assert "observation_exposition" not in text
+    assert "9108" not in text
+    loaded = load_effective_config(dest)
+    assert loaded.quality.observation_exposition is None
+
+
+@pytest.mark.asyncio
+async def test_console_reporter_does_not_paint_stdout_during_tui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rich.console import Console as RichConsole
+
+    from perf_benchmark.plugins.delivery.console_reporter import render as reporter_render
+
+    constructed: list[bool] = []
+
+    def tracking_console(*args, **kwargs):
+        constructed.append(True)
+        return RichConsole(*args, **kwargs)
+
+    monkeypatch.setattr(reporter_render, "Console", tracking_console)
+
+    async def runner(config, run_id=None):
+        reporter_render.print_console_report(_projection_result(), config)
+        return _projection_result()
+
+    app = BenchTui(
+        launch=LaunchOptions(config=str(EXAMPLE), sets=(CONCURRENCY_SET,)),
+        run_service=HeadlessRunService(runner),
+        bind_hook=lambda host, port: None,
+    )
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press(*"/run")
+        await pilot.press("enter")
+        for _ in range(40):
+            await pilot.pause(0.05)
+            if app.phase == Phase.SUMMARY:
+                break
+        assert app.phase == Phase.SUMMARY
+        assert "Load Overview" in app.transcript_plain()
+    assert constructed == []
+
+
+def test_shipped_catalog_registers_zero_ui_plugins() -> None:
+    from perf_benchmark.plugins.catalog import frozen_catalog
+
+    installed = frozen_catalog().installed()
+    assert installed
+    assert all("ui" not in item.get("provides", ()) for item in installed)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +19,23 @@ from perf_benchmark.results.reporting.matrix import (
     visible_metric_definitions,
 )
 
+_SUPPRESS_STDOUT = ContextVar("suppress_console_reporter_stdout", default=False)
+
+
+@contextmanager
+def suppress_stdout_report():
+    """TUI Host already paints SUMMARY; skip the default stdout Console."""
+
+    token = _SUPPRESS_STDOUT.set(True)
+    try:
+        yield
+    finally:
+        _SUPPRESS_STDOUT.reset(token)
+
+
 def print_console_report(result, config, console: Console | None = None) -> None:
+    if console is None and _SUPPRESS_STDOUT.get():
+        return
     console = console or Console(width=max(Console().size.width, 140))
     _print_sweep_points(console, result)
     for trial in result.trials:

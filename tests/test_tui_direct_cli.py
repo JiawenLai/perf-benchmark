@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from perf_benchmark.cli.direct_config import parse_direct_cli_tokens
 from perf_benchmark.config.loader import load_effective_config
@@ -91,3 +92,28 @@ async def test_composer_rejects_dataset_profile_and_private_flags() -> None:
         text = app.transcript_plain().casefold()
         assert "concurrency" in text
         assert app.phase == Phase.BOOT
+
+
+@pytest.mark.asyncio
+async def test_save_persists_direct_cli_overlay_not_commented_tokens(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "overlaid.yaml"
+    app = BenchTui(
+        launch=LaunchOptions(
+            config=str(EXAMPLE),
+            direct_tokens=("--workload.concurrency=9",),
+        )
+    )
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.05)
+        assert app.phase == Phase.READY
+        assert "concurrency: 9" in app.plan_text()
+        app.query_one("#composer").value = f"/save {dest}"
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+    saved = dest.read_text(encoding="utf-8")
+    assert "# Direct CLI" not in saved
+    loaded = load_effective_config(dest)
+    assert loaded.trials.concurrencies == (9,)
+    assert yaml.safe_load(saved)["activations"][2]["config"]["concurrency"] == 9

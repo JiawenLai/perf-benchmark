@@ -88,6 +88,7 @@ async def ensure_bound_exposition(
     binder: BindHook | None = None,
     guide: GuideFn,
     commit: CommitFn,
+    persist_choice: CommitFn | None = None,
 ) -> EffectiveConfig:
     """Overlay omitted exposition, probe bind, guide once, retry once.
 
@@ -110,6 +111,8 @@ async def ensure_bound_exposition(
         chosen_host, chosen_port = parse_host_port(answer, default_host=host)
         config = set_observation_exposition(config, host=chosen_host, port=chosen_port)
         commit(config)
+        if persist_choice is not None:
+            persist_choice(config)
         try:
             probe(chosen_host, chosen_port)
         except (OSError, RuntimeError) as second:
