@@ -102,8 +102,8 @@ def test_cleanup_removes_only_disposable_resources(monkeypatch: pytest.MonkeyPat
         image_existed=False,
     )
 
-    assert ("docker", "stop", "container") in calls
-    assert ("docker", "rm", "container") in calls
+    assert ("docker", "rm", "-f", "container") in calls
+    assert ("docker", "stop", "container") not in calls
     assert ("docker", "volume", "rm", "volume") in calls
     assert ("docker", "image", "rm", "ollama/ollama:latest") in calls
 
@@ -130,3 +130,63 @@ def test_retained_container_also_retains_its_volume(monkeypatch: pytest.MonkeyPa
     )
 
     assert calls == []
+
+
+def test_disposable_container_run_uses_rm_and_owner_labels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(e2e_conftest.os, "getpid", lambda: 42)
+    command = e2e_conftest._container_run_command(
+        container="c1",
+        volume="v1",
+        image="ollama/ollama:latest",
+        policy=e2e_conftest.OllamaCleanupPolicy(),
+    )
+
+    assert command[:4] == ["docker", "run", "--detach", "--rm"]
+    assert "perf-benchmark.e2e.owner-pid=42" in command
+    assert "perf-benchmark.e2e.keep-container=false" in command
+
+
+def test_retained_container_run_omits_rm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(e2e_conftest.os, "getpid", lambda: 42)
+    command = e2e_conftest._container_run_command(
+        container="c1",
+        volume="v1",
+        image="ollama/ollama:latest",
+        policy=e2e_conftest.OllamaCleanupPolicy(keep_container=True),
+    )
+
+    assert "--rm" not in command
+    assert "perf-benchmark.e2e.keep-container=true" in command
+
+
+def test_prune_removes_orphans_but_spares_live_and_retained_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str, **kwargs):
+        calls.append(args)
+        if args[:3] == ("docker", "ps", "-a"):
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                stdout=(
+                    "dead\t1\tfalse\n"
+                    "live\t99\tfalse\n"
+                    "kept\t1\ttrue\n"
+                    "legacy\t\t\n"
+                ),
+                stderr="",
+            )
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(e2e_conftest, "_run", fake_run)
+    monkeypatch.setattr(e2e_conftest, "_pid_is_running", lambda pid: pid == 99)
+    e2e_conftest._prune_orphan_e2e_containers()
+
+    assert ("docker", "rm", "-f", "dead") in calls
+    assert ("docker", "rm", "-f", "legacy") in calls
+    assert ("docker", "rm", "-f", "live") not in calls
+    assert ("docker", "rm", "-f", "kept") not in calls
