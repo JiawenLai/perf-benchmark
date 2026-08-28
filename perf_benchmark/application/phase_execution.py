@@ -29,6 +29,7 @@ from perf_benchmark.core import (
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.engine.observers import configured_response_observer_bindings
 from perf_benchmark.application.telemetry import OnlineObservationTracker, TelemetryCollector
+from perf_benchmark.application.unofficial_live_series import UnofficialLiveSeries
 from perf_benchmark.application.workload_preparer import FrozenEffectiveConfig
 from perf_benchmark.results import (
     facts as result_facts,
@@ -209,10 +210,12 @@ class TrialPhaseExecutor:
                 initial_phase="warmup" if has_warmup else "measured",
                 exposition=self.exposition,
             )
+            unofficial_series = UnofficialLiveSeries()
+            unofficial_series.activate()
             publisher = engine_events.EventPublisher(
                 reducer.feed,
                 critical_sinks=(self.ingestion.ingest,),
-                best_effort=(observation.subscriber(),),
+                best_effort=(observation.subscriber(), unofficial_series.subscriber()),
                 default_phase=(
                     core_events.RunPhase.WARMUP if has_warmup else core_events.RunPhase.STEADY
                 ),
@@ -292,6 +295,7 @@ class TrialPhaseExecutor:
                     observation=observation,
                 )
             finally:
+                unofficial_series.discard()
                 await observation.stop()
                 process_resources = await resource_observer.stop()
                 telemetry_error = None

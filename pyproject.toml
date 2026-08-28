@@ -18,6 +18,7 @@ dependencies = [
   "pydantic>=2",
   "PyYAML>=6",
   "rich>=13",
+  "textual>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -57,6 +58,7 @@ perf_benchmark = [
   "application/web_assets/*.html",
   "application/web_assets/*.css",
   "application/web_assets/*.js",
+  "tui/*.tcss",
 ]
 
 [tool.setuptools.data-files]

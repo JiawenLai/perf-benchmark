@@ -1,20 +1,92 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from typing import Any
 
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition
+from perf_benchmark.config.loader import parse_config_value
 from perf_benchmark.plugins.catalog import IndependentPluginCatalog
 
+_DIRECT_ROOTS = frozenset(
+    {"benchmark", "dataset", "workload", "protocol", "selection", "activation"}
+)
+_PLUGIN_FLAGS = frozenset({"dataset-plugin", "workload-plugin", "protocol-plugin"})
+_REJECTED_FLAGS = {
+    "dataset-profile": (
+        "--dataset-profile is not Direct CLI; "
+        "Dataset Compatibility Profile is bound by Dataset Plugin identity"
+    ),
+    "concurrency": (
+        "--concurrency is not Direct CLI; use --workload.concurrency with a single integer"
+    ),
+}
+
+
 def add_direct_config_arguments(parser: argparse.ArgumentParser) -> None:
-    # Benchmark Definitions select Plugins explicitly. A direct CLI field would
-    # implicitly select or address an Activation, so configuration belongs in YAML.
     del parser
 
 
+def split_direct_cli_argv(argv: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
+    remaining: list[str] = []
+    tokens: list[str] = []
+    index = 0
+    values = list(argv)
+    while index < len(values):
+        item = values[index]
+        flag = item.split("=", 1)[0]
+        name = _flag_name(flag)
+        rejected = _REJECTED_FLAGS.get(name)
+        if rejected is not None:
+            raise ValueError(rejected)
+        if _is_direct_cli_flag(name):
+            if "=" in item:
+                tokens.append(item)
+                index += 1
+                continue
+            if index + 1 >= len(values) or values[index + 1].startswith("-"):
+                raise ValueError(f"Direct CLI flag requires a value: {flag}")
+            tokens.append(f"{item}={values[index + 1]}")
+            index += 2
+            continue
+        remaining.append(item)
+        index += 1
+    return remaining, tuple(tokens)
+
+
 def direct_config_overrides(args: argparse.Namespace) -> list[tuple[str, Any]]:
-    del args
-    return []
+    tokens = getattr(args, "direct_cli_tokens", None)
+    if not tokens:
+        return []
+    return parse_direct_cli_tokens(tokens)
+
+
+def parse_direct_cli_tokens(tokens: Sequence[str]) -> list[tuple[str, Any]]:
+    overlays: list[tuple[str, Any]] = []
+    for token in tokens:
+        if not token.startswith("--") or "=" not in token:
+            raise ValueError(f"invalid Direct CLI token: {token!r}")
+        raw_path, raw_value = token[2:].split("=", 1)
+        path = raw_path if raw_path in _PLUGIN_FLAGS else _canonical_direct_path(raw_path)
+        overlays.append((path, parse_config_value(raw_value)))
+    return overlays
+
+
+def _flag_name(flag: str) -> str:
+    if not flag.startswith("--"):
+        return ""
+    return flag[2:]
+
+
+def _is_direct_cli_flag(name: str) -> bool:
+    if name in _PLUGIN_FLAGS:
+        return True
+    root, separator, rest = name.partition(".")
+    return bool(separator) and bool(rest) and root in _DIRECT_ROOTS
+
+
+def _canonical_direct_path(raw_path: str) -> str:
+    return ".".join(segment.replace("-", "_") for segment in raw_path.split(".") if segment)
 
 
 def render_config_help(section: str | None = None) -> str:
@@ -23,6 +95,15 @@ def render_config_help(section: str | None = None) -> str:
     if section and not any(path == section or path.startswith(f"{section}.") for path in schemas):
         raise ValueError(f"unknown configuration section: {section}")
     lines = ["Benchmark Definition fields (use canonical paths with --set PATH=VALUE):"]
+    if not section:
+        lines = [
+            "Direct CLI contract paths (YAML literals; not a per-leaf flag catalog):",
+            "  --benchmark.seed --benchmark.fact-store.database",
+            "  --dataset.path --workload.concurrency --protocol.base-url --selection.minimum-input-tokens",
+            "  --activation.<name>.<field> --dataset-plugin --workload-plugin --protocol-plugin",
+            "Advanced index overlay: --set PATH=VALUE",
+            *lines,
+        ]
     for path, schema in schemas.items():
         if section and path != section and not path.startswith(f"{section}."):
             continue

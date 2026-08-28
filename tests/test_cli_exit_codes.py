@@ -74,6 +74,7 @@ def test_cli_exposes_supported_commands() -> None:
         "sync",
         "web",
         "observe",
+        "tui",
     }
 
 

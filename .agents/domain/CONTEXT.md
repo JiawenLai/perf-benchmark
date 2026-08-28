@@ -134,11 +134,19 @@ It is loaded and frozen at process start; a Benchmark Definition never repeats o
 _Avoid_: Benchmark Definition, Run Plugin Set, per-Run Host configuration
 
 **Run Host**:
-The common control-plane contract used by Web and headless processes to validate definitions, resolve and freeze
+The common control-plane contract used by Web, TUI, and headless processes to validate definitions, resolve and freeze
 Run dependencies, acquire resources, start or cancel Runs, and expose status. Adapters differ only in API/UI and
 process-lifecycle concerns; they use the same Run Control and benchmark execution path and never own a second Trial
 scheduler, Session state machine, or definition compiler.
 _Avoid_: Web runtime, CLI scheduler, duplicated benchmark runner
+
+**TUI Host**:
+A Run Host adapter that presents an interactive terminal control plane for composing a Benchmark Definition, starting
+and cancelling one Run at a time, scraping Observation Exposition for self-observation, showing unofficial in-trial
+progress, and freezing Result Projection tables after each Trial. It is Chassis, not a Catalog Plugin and not a
+reporter; extra panels, charts, table columns, and commands may be contributed through the UI Host contribution API
+without becoming Benchmark Plugins. Formal TTFT/TPOT/Decode percentiles never appear on the live strip.
+_Avoid_: TUI Plugin, reporter-as-TUI, Catalog-selected TUI, live authoritative percentile, second metric authority
 
 **Plugin Criticality**:
 The failure contract of one Plugin Activation. A `required` activation failing terminates its owning scope;
@@ -395,6 +403,12 @@ and diagnostics. It cannot determine adaptive planning, formal quality, or repor
 Result Projection over complete persisted facts. External live readers consume it through Observation
 Exposition rather than inventing a second formal metric authority.
 _Avoid_: Result Projection, capacity evidence, final metric, live authoritative percentile
+
+**Unofficial Live Series**:
+A transient, non-authoritative time series of in-trial arithmetic means for selected Metric Catalog sample
+names (`ttft`, `tpot`, decode throughput) used only by TUI Host live charts. It is discarded when that Trial's
+Load Execution ends and is never Persisted Run Facts, Result Projection, export, sync, or Run Provenance.
+_Avoid_: live percentile, Observation Exposition series, metric_points, fact-store result, formal AM in reports
 
 **Observation Exposition**:
 The Chassis-owned, opt-in Prometheus/OpenMetrics scrape surface that publishes Load Engine process Online
@@ -1242,9 +1256,13 @@ followed by the advanced path override and then the YAML document.
 _Avoid_: Configuration layer, fallback configuration, TOML configuration
 
 **Direct CLI Value**:
-A named command-line value for a commonly used Benchmark Definition field. It may be supplied without a YAML
-document and has precedence over every other Configuration Source.
-_Avoid_: CLI patch, environment override, command plan
+A command-line overlay for one Benchmark Definition field, addressed by a Chassis path, a required-slot
+Contract (`dataset`, `workload`, `protocol`, `selection`), or an Activation Name for multi-provider slots.
+The value uses the same YAML literal as the document field and is validated against the selected Plugin's
+Configuration Schema after Plugin identity is known. It may be supplied without a YAML document, cannot carry
+secrets, and has precedence over advanced path overrides and the YAML document. It is not a per-leaf argparse
+catalog and does not address Activations by list index.
+_Avoid_: CLI patch, environment override, command plan, Activation index path, implicit Plugin without an explicit plugin flag
 
 **API Key Set**:
 The request-time set of one or more target API keys supplied through the process environment. A single key uses

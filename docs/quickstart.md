@@ -70,6 +70,7 @@ export PERF_TARGET_API_KEY='your-api-key'
 
 ```bash
 uv run perf-benchmark run --config case.yaml
+uv run perf-benchmark tui --config case.yaml
 ```
 
 退出码：`0` 成功且质量门禁通过，`2` 输入错误，`3` 门禁未通过，`4` Trial 未成功，`1`

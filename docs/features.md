@@ -10,7 +10,8 @@
 - [x] `sync`：重试投递待处理的 MySQL outbox。
 - [x] `observe`：scrape Chassis Observation Exposition（`/metrics`）查看 Load Engine 自身观测。
 - [x] `web`：启动本地 Web 控制面，创建、查看和恢复 Run。
-- [x] YAML Benchmark Definition 和 `--set PATH=VALUE` 覆盖。
+- [x] `tui`：TTY 上的 TUI Host；Catalog 引导、`/save`、Exposition scrape 与 unofficial AM；正式表来自 Projection。
+- [x] YAML Benchmark Definition、`--set PATH=VALUE` 覆盖，以及合同路径 Direct CLI（`run` 与 `tui` 共用）。
 - [x] 严格字段校验；未知字段直接失败。
 
 ## 负载模型

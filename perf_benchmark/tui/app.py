@@ -1,0 +1,771 @@
+"""TUI Host session: YAML in, Headless Run Service out. No mock Trial ticks."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from io import StringIO
+from typing import Any
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Input, OptionList, RichLog, Static
+from textual.widgets.option_list import Option
+
+from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.config.models import EffectiveConfig
+from perf_benchmark.tui.chrome import (
+    ComposerInput,
+    ConfigStatus,
+    FrozenUnofficialDisplay,
+    LaunchOptions,
+    LiveStrip,
+    Phase,
+    SlashCommandSuggester,
+    glyph,
+    status_bits,
+    terminal_unicode_ok,
+)
+from perf_benchmark.tui.completion import direct_cli_completion_flags
+from perf_benchmark.tui.definition import (
+    lifecycle_cues,
+    load_tui_definition,
+    parse_composer_perf_benchmark,
+)
+from perf_benchmark.tui.exposition import (
+    ensure_bound_exposition,
+    render_bind_guide,
+    suggested_bind,
+)
+from perf_benchmark.tui.summary import PROJECTION_REQUIRED, render_summary
+from perf_benchmark.tui.sweep import render_frozen_unofficial, render_sweep_compare
+from perf_benchmark.tui.wizard import (
+    WizardState,
+    apply_wizard_value,
+    compile_wizard_definition,
+    definition_yaml,
+    hydrate_wizard,
+    render_wizard_ask,
+    render_wizard_fact,
+    resolve_save_path,
+    wizard_current_value,
+    wizard_steps,
+)
+
+HELP_TEXT = (
+    "/run starts Headless Run Service · Ctrl+R same · /abort cancels · "
+    "/edit reconfigures · /back one step · /save FILE writes YAML · "
+    "/new resets · empty Enter at boot starts guided config · "
+    "q / Ctrl+C / Ctrl+Q quit · INFO logs stay in the log file"
+)
+
+
+class BenchTui(App):
+    """Chat-style TUI Host. Layout matches the interaction prototype; Trial is real."""
+
+    CSS_PATH = "app.tcss"
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [
+        Binding("q", "quit", "Quit", show=False),
+        Binding("ctrl+c", "quit", "Quit", show=False),
+        Binding("ctrl+q", "quit", "Quit", show=False),
+        Binding("ctrl+r", "start_run", "Run", show=False),
+        Binding("escape", "wizard_back", "Back", show=False),
+        Binding("pageup", "scroll_up", "Hist↑", show=False),
+        Binding("pagedown", "scroll_down", "Hist↓", show=False),
+    ]
+
+    def __init__(
+        self,
+        launch: LaunchOptions | None = None,
+        *,
+        run_service: HeadlessRunService | None = None,
+        runner: Callable[..., Any] | None = None,
+        exposition_hook: Callable[[EffectiveConfig], EffectiveConfig | None] | None = None,
+        bind_hook: Callable[[str, int], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self.launch = launch or LaunchOptions()
+        self.phase = Phase.BOOT
+        if run_service is not None:
+            self._run_service = run_service
+        elif runner is not None:
+            self._run_service = HeadlessRunService(runner=runner)
+        else:
+            self._run_service = HeadlessRunService()
+        self._exposition_hook = exposition_hook
+        self._bind_hook = bind_hook
+        self._effective: EffectiveConfig | None = None
+        self._plan = ""
+        self._transcript: list[str] = []
+        self._run_task: asyncio.Task[None] | None = None
+        self._bind_guide: asyncio.Future[str] | None = None
+        self._live_timer = None
+        self._ready_announced = False
+        self._guided = False
+        self._wizard = WizardState()
+        self._wizard_i = 0
+        self._picker_ids: list[str] = []
+
+    def plan_text(self) -> str:
+        return self._plan
+
+    def transcript_plain(self) -> str:
+        return "\n".join(self._transcript)
+
+    def wizard_picker_ids(self) -> tuple[str, ...]:
+        return tuple(self._picker_ids)
+
+    def _direct_cli_completion_flags(self) -> tuple[str, ...]:
+        return direct_cli_completion_flags(self._effective)
+
+    def compose(self) -> ComposeResult:
+        yield RichLog(
+            id="transcript",
+            highlight=True,
+            markup=True,
+            wrap=True,
+            auto_scroll=True,
+            max_lines=4000,
+        )
+        yield LiveStrip(id="live")
+        yield Static(id="ask")
+        yield OptionList(id="picker", compact=True)
+        with Vertical(id="dock"):
+            with Horizontal(id="composer-box"):
+                yield Static(glyph("caret"), id="caret")
+                yield ComposerInput(
+                    placeholder="/run · --config case.yaml · /help",
+                )
+            yield Static(id="statusline")
+
+    def on_mount(self) -> None:
+        self.query_one("#transcript", RichLog).can_focus = False
+        self.query_one("#live", LiveStrip).can_focus = False
+        self.query_one("#ask", Static).can_focus = False
+        self.query_one("#caret", Static).can_focus = False
+        self.query_one("#statusline", Static).can_focus = False
+        self.query_one("#picker", OptionList).display = False
+        self.query_one("#ask", Static).display = False
+        self.query_one("#live", LiveStrip).hide()
+        composer = self.query_one("#composer", ComposerInput)
+        composer.flag_source = self._direct_cli_completion_flags
+        suggester = composer.suggester
+        if isinstance(suggester, SlashCommandSuggester):
+            suggester.flag_source = self._direct_cli_completion_flags
+        if terminal_unicode_ok():
+            self.query_one("#composer-box").add_class("rounded")
+        self._say("bench", "Tab completes /commands · errors stay in TUI", dim=True)
+        if self.launch.has_definition_input():
+            if self.launch.config:
+                self._say("bench", f"CLI tui --config {self.launch.config}")
+            self._apply_launch(self.launch)
+        else:
+            self._boot_prompt()
+            self._show_boot()
+        self.call_after_refresh(self._focus_composer)
+
+    def _focus_composer(self) -> None:
+        self.set_focus(self.query_one("#composer", ComposerInput))
+
+    def _refresh_status(self) -> None:
+        config = None
+        if self.phase == Phase.CONFIG:
+            steps = wizard_steps(self._wizard)
+            if steps:
+                step = steps[min(self._wizard_i, len(steps) - 1)]
+                config = ConfigStatus(
+                    index=self._wizard_i,
+                    total=len(steps),
+                    contract=step.contract,
+                    title=step.title,
+                    yaml_path=step.yaml_path,
+                    kind=step.kind,
+                )
+        self.query_one("#statusline", Static).update(status_bits(self.phase, config))
+
+    def _sync_composer(self, *, placeholder: str = "", value: str = "", focus: bool = True) -> None:
+        composer = self.query_one("#composer", Input)
+        composer.placeholder = placeholder
+        composer.value = value
+        self._refresh_status()
+        if focus:
+            self._focus_composer()
+
+    def _plain(self, renderable: Any) -> str:
+        if isinstance(renderable, str):
+            return renderable
+        buffer = StringIO()
+        Console(file=buffer, width=120, force_terminal=False, color_system=None).print(renderable)
+        return buffer.getvalue().rstrip()
+
+    def _say(self, who: str, text: str | Text, *, dim: bool = False) -> None:
+        if who in {"agent", "sys", "system"}:
+            who = "bench"
+        if who == "user":
+            who = "you"
+        label = "you" if who == "you" else "bench"
+        prefix_style = "cyan" if label == "you" else "green"
+        body = text if isinstance(text, Text) else Text(text, style="dim" if dim else "")
+        self._transcript.append(f"{label}: {body.plain if isinstance(body, Text) else text}")
+        self.query_one("#transcript", RichLog).write(
+            Text.assemble((f"{label}: ", prefix_style), body)
+        )
+
+    def _write(self, renderable: Any) -> None:
+        self._transcript.append(self._plain(renderable))
+        self.query_one("#transcript", RichLog).write(renderable)
+
+    def _hide_ask(self) -> None:
+        ask = self.query_one("#ask", Static)
+        ask.update("")
+        ask.display = False
+
+    def _hide_picker(self) -> None:
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        picker.display = False
+        self._picker_ids = []
+
+    def _boot_prompt(self) -> None:
+        body = Text.assemble(
+            ("/perf-benchmark --config case.yaml --set KEY=VALUE\n", "bold cyan"),
+            ("or empty Enter for Catalog-guided config", "bold yellow"),
+        )
+        self._say("bench", body)
+
+    def _show_boot(self) -> None:
+        self._hide_picker()
+        self._hide_ask()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.BOOT
+        self._guided = False
+        self._effective = None
+        self._sync_composer(placeholder="--config FILE · empty Enter for guided · /help")
+
+    def _show_ready(self) -> None:
+        self._hide_picker()
+        self._hide_ask()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.READY
+        self._write(
+            Panel(self._plan or "(no plan)", title="Benchmark Definition", border_style="cyan")
+        )
+        if not self._ready_announced:
+            if self._guided:
+                self._say("bench", "Definition ready · /run · /edit · /back · /save · /new")
+            else:
+                self._say("bench", "Definition ready · /run · /edit · /save · /new")
+            self._ready_announced = True
+        placeholder = (
+            "/run · /edit · /back · /save · /new"
+            if self._guided
+            else "/run · /edit · /save · /new · /help"
+        )
+        self._sync_composer(placeholder=placeholder)
+
+    def _report_error(self, message: str) -> None:
+        body = Text.assemble(
+            (message, "bold red"),
+            "\n",
+            (glyph("arrow"), "yellow"),
+            ("errors stay in TUI · /edit · /back · /new or retry --config", ""),
+        )
+        self._write(
+            Panel(
+                body,
+                title="error · TUI stays open",
+                subtitle="/edit · /back · /new · /help · /run · /abort",
+                border_style="red",
+                padding=(0, 1),
+            )
+        )
+
+    def _apply_launch(self, opts: LaunchOptions) -> bool:
+        if not opts.config and not opts.direct_tokens:
+            self._report_error("tui needs --config FILE or Direct CLI contract paths")
+            self._show_boot()
+            return False
+        try:
+            loaded = load_tui_definition(
+                opts.config,
+                opts.sets,
+                opts.direct_tokens,
+            )
+        except Exception as exc:
+            self._report_error(str(exc))
+            self.phase = Phase.BOOT
+            self._effective = None
+            self._plan = ""
+            self._sync_composer(placeholder="/new · retry --config · /help")
+            return False
+        self.launch = opts
+        self._effective = loaded.config
+        self._plan = loaded.plan_text
+        self._wizard = hydrate_wizard(loaded.config)
+        self._guided = False
+        self._ready_announced = False
+        self._show_ready()
+        return True
+
+    def action_start_run(self) -> None:
+        if self.phase in {Phase.READY, Phase.SUMMARY}:
+            self._start_run()
+        else:
+            self._report_error("/run needs a valid Benchmark Definition (--config or Direct CLI)")
+
+    def action_scroll_up(self) -> None:
+        self.query_one("#transcript", RichLog).scroll_page_up(animate=False)
+
+    def action_scroll_down(self) -> None:
+        self.query_one("#transcript", RichLog).scroll_page_down(animate=False)
+
+    def action_wizard_back(self) -> None:
+        self._wizard_back()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        raw = event.value.strip()
+        event.input.value = ""
+        if not raw:
+            self._say("you", "(empty)")
+            if self._bind_guide is not None and not self._bind_guide.done():
+                self._say("bench", "enter host:port for Observation Exposition")
+                self._focus_composer()
+            elif self.phase == Phase.BOOT:
+                self._start_guided()
+            elif self.phase == Phase.CONFIG:
+                self._apply_wizard_input("")
+            elif self.phase in {Phase.READY, Phase.SUMMARY}:
+                self._say("bench", "type /run to start")
+                self._focus_composer()
+            else:
+                self._say("bench", "pass --config FILE, /perf-benchmark …, or /help")
+                self._focus_composer()
+            return
+        self._say("you", raw)
+        if raw.startswith("/"):
+            if raw.casefold().startswith("/perf-benchmark"):
+                try:
+                    self._apply_launch(parse_composer_perf_benchmark(raw))
+                except Exception as exc:
+                    self._report_error(str(exc))
+                self._focus_composer()
+                return
+            if not self._dispatch_slash(raw):
+                self._say("bench", f"unknown command {raw} · try /help")
+            self._focus_composer()
+            return
+        if self._complete_bind_guide(raw):
+            return
+        if self.phase == Phase.BOOT:
+            self._apply_launch(LaunchOptions(config=raw, sets=self.launch.sets))
+            return
+        if self.phase == Phase.CONFIG:
+            self._apply_wizard_input(raw)
+            return
+        self._say("bench", "commands: /run · /edit · /back · /save · /new · /help")
+        self._focus_composer()
+
+    def _dispatch_slash(self, raw: str) -> bool:
+        low = raw.strip().casefold()
+        if low == "/run":
+            self.action_start_run()
+            return True
+        if low == "/abort":
+            if self.phase in {Phase.PREPARING, Phase.RUNNING}:
+                self._abort_run()
+            else:
+                self._say("bench", "/abort only while preparing or running")
+            return True
+        if low == "/new":
+            self._new_round()
+            return True
+        if low == "/edit":
+            self._edit_config()
+            return True
+        if low == "/back":
+            self._wizard_back()
+            return True
+        if low == "/save" or low.startswith("/save "):
+            self._save_definition(raw)
+            return True
+        if low == "/help":
+            self._say("bench", HELP_TEXT)
+            return True
+        return False
+
+    def _new_round(self) -> None:
+        self._stop_live_poll()
+        self._cancel_run_task()
+        self._effective = None
+        self._plan = ""
+        self._ready_announced = False
+        self._guided = False
+        self._wizard = WizardState()
+        self._wizard_i = 0
+        self.query_one("#live", LiveStrip).hide()
+        self._hide_picker()
+        self._say("bench", "── new round ── scroll up for history")
+        self._boot_prompt()
+        self._show_boot()
+
+    def _start_guided(self) -> None:
+        self._hide_picker()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.CONFIG
+        self._wizard_i = 0
+        self._guided = True
+        self._wizard = WizardState()
+        self._effective = None
+        self._plan = ""
+        self._ready_announced = False
+        self._say("bench", "guided config · Catalog Plugins · /back · Esc")
+        self._enter_wizard_step()
+
+    def _edit_config(self) -> None:
+        if self.phase in {Phase.PREPARING, Phase.RUNNING}:
+            self._report_error("preparing/running · /abort first · then /edit")
+            self._focus_composer()
+            return
+        if self._effective is not None:
+            self._wizard = hydrate_wizard(self._effective)
+        self._hide_picker()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.CONFIG
+        self._wizard_i = 0
+        self._guided = True
+        self._ready_announced = False
+        self._say("bench", "edit config · current values kept as defaults · /back · /new")
+        self._enter_wizard_step()
+
+    def _wizard_back(self) -> None:
+        if self.phase in {Phase.PREPARING, Phase.RUNNING}:
+            self._say("bench", "preparing/running · /abort first")
+            self._focus_composer()
+            return
+        if self.phase == Phase.SUMMARY:
+            self._say("bench", "summary · /edit · /run · /new")
+            self._focus_composer()
+            return
+        if self.phase == Phase.BOOT:
+            self._say("bench", "boot · empty Enter for guided · or --config")
+            self._focus_composer()
+            return
+        if self.phase == Phase.READY:
+            if not self._guided:
+                self._say(
+                    "bench", "opened from YAML · /edit keeps values and re-enters guided config"
+                )
+                self._focus_composer()
+                return
+            steps = wizard_steps(self._wizard)
+            self.phase = Phase.CONFIG
+            self._wizard_i = max(0, len(steps) - 1)
+            self._ready_announced = False
+            self._say("bench", "back · last guided step")
+            self._enter_wizard_step()
+            return
+        if self.phase != Phase.CONFIG:
+            self._focus_composer()
+            return
+        if self._wizard_i <= 0:
+            self._say("bench", "already at the first step · /edit restart · /new abandon")
+            self._enter_wizard_step()
+            return
+        self._wizard_i -= 1
+        steps = wizard_steps(self._wizard)
+        if self._wizard_i >= len(steps):
+            self._wizard_i = max(0, len(steps) - 1)
+        step = steps[self._wizard_i]
+        self._say("bench", f"back · {step.title}")
+        self._enter_wizard_step()
+
+    def _current_step(self):
+        steps = wizard_steps(self._wizard)
+        return steps[min(self._wizard_i, len(steps) - 1)]
+
+    def _enter_wizard_step(self) -> None:
+        steps = wizard_steps(self._wizard)
+        if self._wizard_i >= len(steps):
+            self._finish_guided()
+            return
+        step = steps[self._wizard_i]
+        if step.kind == "pick":
+            self._show_pick_step(step, index=self._wizard_i, total=len(steps))
+        else:
+            self._show_field_step(step, index=self._wizard_i, total=len(steps))
+
+    def _show_ask(self, step, *, index: int, total: int) -> None:
+        ask = self.query_one("#ask", Static)
+        ask.display = True
+        ask.update(render_wizard_ask(step, index=index, total=total))
+
+    def _show_pick_step(self, step, *, index: int, total: int) -> None:
+        self._show_ask(step, index=index, total=total)
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        self._picker_ids = [value for value, _desc in step.options]
+        current = wizard_current_value(self._wizard, step.id) or step.default
+        highlight = 0
+        for i, (value, desc) in enumerate(step.options):
+            mark = "* " if current and value == current else ""
+            picker.add_option(Option(f"[{i + 1}] {mark}{value}  —  {desc}", id=value))
+            if current and value == current:
+                highlight = i
+        self._sync_composer(
+            placeholder=f"{index + 1}/{total} {step.title} · ↑↓ / 1 2 3 · /back",
+            value="",
+            focus=False,
+        )
+        if picker.option_count:
+            picker.highlighted = highlight
+        picker.display = True
+        self.set_focus(picker)
+
+    def _show_field_step(self, step, *, index: int, total: int) -> None:
+        self._hide_picker()
+        self._show_ask(step, index=index, total=total)
+        current = wizard_current_value(self._wizard, step.id) or step.default
+        self._sync_composer(
+            placeholder=f"{index + 1}/{total} {step.yaml_path} · /back",
+            value=current or "",
+        )
+
+    def _apply_wizard_input(self, raw: str) -> None:
+        step = self._current_step()
+        if step.kind == "pick":
+            if raw.isdigit() and 1 <= int(raw) <= len(step.options):
+                value = step.options[int(raw) - 1][0]
+            elif not raw:
+                value = (
+                    wizard_current_value(self._wizard, step.id)
+                    or step.default
+                    or step.options[0][0]
+                )
+                if value not in {opt for opt, _ in step.options} and not step.allow_custom:
+                    value = step.options[0][0]
+            elif step.allow_custom:
+                value = raw
+            else:
+                matched = next((opt for opt, _desc in step.options if opt == raw), None)
+                if matched is None:
+                    self._say("bench", "pick a number or use ↑↓ in the list")
+                    picker = self.query_one("#picker", OptionList)
+                    if picker.display:
+                        self.set_focus(picker)
+                    return
+                value = matched
+        else:
+            value = raw or step.default or ""
+        self._apply_wizard_value(value)
+
+    def _apply_wizard_value(self, value: str) -> None:
+        step = self._current_step()
+        apply_wizard_value(self._wizard, step, value)
+        self._hide_picker()
+        self._write(render_wizard_fact(step, value))
+        self._wizard_i += 1
+        self._enter_wizard_step()
+
+    def _finish_guided(self) -> None:
+        try:
+            self._effective = compile_wizard_definition(self._wizard)
+            self._plan = definition_yaml(self._wizard)
+        except Exception as exc:
+            self._report_error(str(exc))
+            steps = wizard_steps(self._wizard)
+            self._wizard_i = max(0, len(steps) - 1)
+            self._enter_wizard_step()
+            return
+        self._guided = True
+        self._ready_announced = False
+        self._show_ready()
+
+    def _save_definition(self, raw: str) -> None:
+        if not self._plan:
+            self._report_error(
+                "/save needs an in-memory Benchmark Definition (finish guided config or --config)"
+            )
+            return
+        stripped = raw.strip()
+        rest = stripped[5:].strip() if stripped.casefold().startswith("/save") else ""
+        try:
+            path = resolve_save_path(rest or None, opened_config=self.launch.config)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self._plan, encoding="utf-8")
+        except Exception as exc:
+            self._report_error(str(exc))
+            return
+        self._say("bench", f"wrote Benchmark Definition · {path}")
+
+    def on_key(self, event) -> None:
+        if self.phase == Phase.CONFIG and self.query_one("#picker", OptionList).display:
+            if event.character and event.character.isdigit():
+                idx = int(event.character) - 1
+                if 0 <= idx < len(self._picker_ids):
+                    event.stop()
+                    self._apply_wizard_value(self._picker_ids[idx])
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if self.phase != Phase.CONFIG:
+            return
+        step = self._current_step()
+        if step.kind != "pick":
+            return
+        opt_id = getattr(event.option, "id", None) or event.option_id
+        if opt_id is None:
+            opt_id = self._picker_ids[event.option_index]
+        self._apply_wizard_value(str(opt_id))
+
+    def _start_run(self) -> None:
+        if self._effective is None:
+            self._report_error("/run needs a valid Benchmark Definition (--config or Direct CLI)")
+            return
+        self._stop_live_poll()
+        self._cancel_run_task()
+        self._hide_picker()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.PREPARING
+        self._say("bench", "Run start · Headless Run Service")
+        for title, detail in lifecycle_cues(self._effective):
+            self._say("bench", f"{title} · {detail}")
+        self._sync_composer(placeholder="preparing…  /abort")
+        self._run_task = asyncio.create_task(self._execute_run())
+
+    async def _execute_run(self) -> None:
+        try:
+            await asyncio.sleep(0)
+            if self.phase != Phase.PREPARING or self._effective is None:
+                return
+            config = await ensure_bound_exposition(
+                self._effective,
+                binder=self._bind_hook,
+                guide=self._guide_exposition_bind,
+                commit=self._commit_definition,
+            )
+            if self.phase != Phase.PREPARING:
+                return
+            if self._exposition_hook is not None:
+                hooked = self._exposition_hook(config)
+                if hooked is not None:
+                    config = hooked
+            self.phase = Phase.RUNNING
+            self._start_live_poll(config)
+            self._refresh_status()
+            await asyncio.sleep(0)
+            result = await self._run_service.execute(HeadlessRunRequest(config))
+            self._stop_live_poll()
+            self._show_summary(result)
+        except asyncio.CancelledError:
+            self._stop_live_poll()
+            self._hide_ask()
+            if self.phase in {Phase.PREPARING, Phase.RUNNING}:
+                self._finish_abort()
+            raise
+        except Exception as exc:
+            self._stop_live_poll()
+            self._hide_ask()
+            self.query_one("#live", LiveStrip).hide()
+            self._report_error(str(exc))
+            self.phase = Phase.READY
+            self._sync_composer(placeholder="/run · /new · /help")
+
+    def _start_live_poll(self, config: EffectiveConfig) -> None:
+        self._stop_live_poll()
+        live = self.query_one("#live", LiveStrip)
+        exposition = config.quality.observation_exposition
+        if exposition is not None:
+            live.bind_scrape_url(f"http://{exposition.host}:{int(exposition.port)}/metrics")
+        live.set_unofficial_freeze_handler(self._archive_unofficial)
+        live.show_running()
+        live.refresh_live()
+        self._live_timer = self.set_interval(0.5, live.refresh_live)
+
+    def _stop_live_poll(self) -> None:
+        timer = self._live_timer
+        self._live_timer = None
+        if timer is not None:
+            timer.stop()
+
+    def _commit_definition(self, config: EffectiveConfig) -> None:
+        self._effective = config
+
+    def _complete_bind_guide(self, raw: str) -> bool:
+        pending = self._bind_guide
+        if pending is None or pending.done():
+            return False
+        pending.set_result(raw)
+        return True
+
+    async def _guide_exposition_bind(self, host: str, port: int, error: str) -> str | None:
+        self._bind_guide = asyncio.get_running_loop().create_future()
+        self._hide_picker()
+        self._say("bench", f"Observation Exposition failed to bind {host}:{port}")
+        ask = self.query_one("#ask", Static)
+        ask.display = True
+        ask.update(render_bind_guide(host=host, port=port, error=error))
+        self._sync_composer(
+            placeholder="host:port · one retry · /abort",
+            value=suggested_bind(host, port),
+        )
+        try:
+            return await self._bind_guide
+        finally:
+            self._bind_guide = None
+            self._hide_ask()
+
+    def _archive_unofficial(self, frozen: FrozenUnofficialDisplay) -> None:
+        self._write(render_frozen_unofficial(frozen.display, frozen.snapshot))
+
+    def _show_summary(self, result: object) -> None:
+        self._stop_live_poll()
+        self._hide_ask()
+        live = self.query_one("#live", LiveStrip)
+        live.refresh_live()
+        live.freeze_remaining()
+        live.hide()
+        body = render_summary(result, self._effective)
+        trials = tuple(getattr(result, "trials", ()) or ())
+        if body == PROJECTION_REQUIRED:
+            self._say("bench", body)
+        else:
+            self._write(body)
+            if len(trials) > 1:
+                self._write(render_sweep_compare(trials))
+        self.phase = Phase.SUMMARY
+        if body != PROJECTION_REQUIRED and len(trials) > 1:
+            self._say(
+                "bench",
+                "Sweep compare from Projection · PageUp for each point · /run · /new",
+            )
+        else:
+            self._say("bench", "Summary above · PageUp for lifecycle · /run · /new")
+        self._sync_composer(placeholder="/run · /new · /help")
+
+    def _abort_run(self) -> None:
+        task = self._run_task
+        if task is not None and not task.done():
+            task.cancel()
+            return
+        self._finish_abort()
+
+    def _finish_abort(self) -> None:
+        if self.phase not in {Phase.PREPARING, Phase.RUNNING}:
+            return
+        was = self.phase
+        self._stop_live_poll()
+        self._hide_ask()
+        self.query_one("#live", LiveStrip).hide()
+        self.phase = Phase.SUMMARY
+        self._say("bench", f"aborted during {was.value}")
+        self._sync_composer(placeholder="/run · /new · /help")
+
+    def _cancel_run_task(self) -> None:
+        task = self._run_task
+        self._run_task = None
+        if task is not None and not task.done():
+            task.cancel()

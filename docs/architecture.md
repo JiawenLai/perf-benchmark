@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    A["YAML / CLI"] --> B["EffectiveConfig"]
+    A["YAML / CLI / TUI"] --> B["EffectiveConfig"]
     B --> C["Workload Preparation"]
     C --> D["Prepared Dataset"]
     D --> E["Selection + Trial Allocation"]
@@ -92,3 +92,4 @@ flowchart LR
 | SQLite schema | `perf_benchmark/results/schema.py` |
 | 指标目录 | `perf_benchmark/results/metric_catalog.py` |
 | Web 控制面 | `perf_benchmark/application/web_dashboard.py` |
+| TUI Host | `perf_benchmark/tui/` |

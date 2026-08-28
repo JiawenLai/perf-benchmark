@@ -154,12 +154,11 @@ workload 侧：
 
 ## 覆盖、路径和秘密
 
-YAML 是唯一的插件选择入口。`--set` 只覆盖已存在的值，不创建或自动选择插件：
+合同路径 Direct CLI 与 YAML 同构，`run` 和 `tui` 共用；值是 YAML 字面量，优先级 Direct CLI > `--set` > YAML。`--set activations.N.plugin` 仍禁止；改 Plugin Identity 用 `--dataset-plugin` 等，或 YAML / TUI 向导。
 
 ```bash
-uv run perf-benchmark run --config case.yaml \
-  --set activations.2.config.concurrency=32 \
-  --set activations.3.config.stream=false
+uv run perf-benchmark run --config case.yaml --workload.concurrency=32
+uv run perf-benchmark run --config case.yaml --set activations.2.config.concurrency=32
 ```
 
 相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的

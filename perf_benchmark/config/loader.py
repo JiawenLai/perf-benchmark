@@ -8,6 +8,7 @@ import yaml
 
 from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
 from perf_benchmark.config.benchmark_definition import compile_mapping
+from perf_benchmark.config.direct_cli import apply_direct_overrides
 from perf_benchmark.core.resource_locator import locate_resource
 
 
@@ -27,8 +28,14 @@ def load_effective_config(
     for override in overrides:
         _apply_override(data, override)
     items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
-    for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
-        _apply_path(data, dotted_path, value)
+    apply_direct_overrides(
+        data,
+        items,
+        apply_path=lambda dotted_path, value: _apply_path(
+            data, dotted_path, value, allow_plugin_identity=True
+        ),
+        default_selection=path is None,
+    )
     _reject_secret_config(data)
     _resolve_paths(data, base)
     return compile_mapping(data)
@@ -192,12 +199,18 @@ def _reject_secret_config(data: dict[str, Any]) -> None:
         )
 
 
-def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
+def _apply_path(
+    data: dict[str, Any],
+    path: str,
+    value: Any,
+    *,
+    allow_plugin_identity: bool = False,
+) -> None:
     target: dict[str, Any] | list[Any] = data
     keys = [item for item in path.split(".") if item]
     if not keys:
         raise ValueError(f"override path is empty: {path!r}")
-    if _blocks_plugin_identity_override(keys):
+    if _blocks_plugin_identity_override(keys) and not allow_plugin_identity:
         raise ValueError(
             "CLI overrides cannot create, select, or replace a Plugin; "
             "edit only existing Activation config fields"

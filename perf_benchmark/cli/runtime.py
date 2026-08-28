@@ -16,10 +16,12 @@ from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
 from perf_benchmark.cli.commands.observe import add_observe_parser, run_observe
+from perf_benchmark.cli.commands.tui import add_tui_parser, run_tui
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_overrides,
     render_config_help,
+    split_direct_cli_argv,
 )
 from perf_benchmark.cli.errors import CliInputError, redact_runtime_secrets
 from perf_benchmark.cli.logging_config import configure_logging, default_log_file
@@ -71,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--port", type=int, default=8765)
     web_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-web"))
     _add_operational_arguments(web_parser)
+    tui_parser = add_tui_parser(subparsers)
+    _add_operational_arguments(tui_parser)
     return parser
 
 
@@ -107,7 +111,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _main(values: Sequence[str]) -> int:
-    args = build_parser().parse_args(values)
+    argv = list(values)
+    direct_tokens: tuple[str, ...] = ()
+    if argv[:1] in (["run"], ["tui"]):
+        try:
+            argv, direct_tokens = split_direct_cli_argv(argv)
+        except ValueError as error:
+            raise CliInputError(str(error)) from error
+    args = build_parser().parse_args(argv)
+    if args.command in {"run", "tui"}:
+        args.direct_cli_tokens = direct_tokens
     try:
         configure_logging(
             args.log_file,
@@ -139,6 +152,8 @@ def _main(values: Sequence[str]) -> int:
 
         run_web(host=args.host, port=args.port, state_dir=args.state_dir)
         return 0
+    if args.command == "tui":
+        return run_tui(args)
     try:
         config = load_effective_config(
             args.config,
