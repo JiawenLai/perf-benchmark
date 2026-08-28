@@ -1,0 +1,3 @@
+# Persist every normalization rejection
+
+A Record Normalizer returns canonical records together with a `Normalization Rejection` for every intentional Profile filter, and the Preparation Journal persists every rejection as an independent fact using source identity, stable reason code, and Profile identity without retaining the source payload. Rejection counts are derived from these facts rather than stored in a central Dataset Manifest; unexpected parsing, schema, or execution failures terminate preparation instead of being downgraded to rejections, accepting additional disk use in exchange for a fully auditable benchmark population.

@@ -1,0 +1,3 @@
+# Reject conflicting Profile aliases
+
+Each Dataset Compatibility Profile binding declares exactly one source field path for each canonical fact and never resolves row-level aliases with `or`. The existing `openai-messages` Profile always selects `token_name` for User Key, `created` for its source timestamp, top-level `messages` for model input, and top-level `usage.prompt_tokens` and `usage.completion_tokens` for Historical Token Usage; `user_id`, `created_at`, `request_body.messages`, and `response_body.usage` are not fallback paths in that Profile. Another fixed schema may be expressed only through explicit Profile-owned settings already allowed by its contract or through another Profile when semantics differ.

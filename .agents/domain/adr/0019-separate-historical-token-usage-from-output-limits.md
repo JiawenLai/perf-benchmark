@@ -1,0 +1,3 @@
+# Separate historical token usage from output limits
+
+Dataset Compatibility Profiles map source `usage.prompt_tokens` and `usage.completion_tokens` into immutable Historical Token Usage, while an explicit source request limit or workload override maps independently to the Requested Output Limit used for a future Attempt. Neither `max_tokens` nor another request setting may overwrite observed completion usage, and observed completion usage does not silently become a request limit. This replaces the current `expected_output_tokens`/`max_output_tokens` conflation so selection, calibration, replay control, and provenance can each consume the fact with the correct meaning.

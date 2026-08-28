@@ -1,0 +1,3 @@
+# Stop source semantics at normalization
+
+A Record Normalizer converts loaded source batches once into the system's Canonical Workload Records, after which raw rows, source-schema paths, and Profile code cannot enter workload construction, ordering, selection, allocation, or Trial execution. Prepared Dataset storage contains canonical request input and independently typed historical facts rather than an embedded raw record, and Trial readers never import or rerun a Profile Normalizer. This makes Prepared Datasets immutable and self-contained, prevents Profile upgrades from changing existing snapshots, and leaves later stages with abstractions they can directly consume.

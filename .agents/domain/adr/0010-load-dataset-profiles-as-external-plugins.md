@@ -1,0 +1,3 @@
+# Load dataset profiles as external plugins
+
+Dataset Compatibility Profiles are genuine repository-external Plugins discovered through one fixed Python entry-point group before the Plugin catalog is frozen. Each Profile owns its strict configuration model, stable identity and version, typed capabilities, and Record Normalizer factory; the host supplies only a minimal typed preparation context, rejects duplicate identities, and does not permit runtime replacement. This keeps source-dataset compatibility independently installable without exposing the internal Dataset Loading Chain or WorkloadBuilder as extension Slots, accepting an explicit discovery and compatibility contract instead of a centrally compiled Profile list.

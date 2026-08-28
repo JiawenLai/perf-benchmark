@@ -348,16 +348,16 @@ def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
     adr_path = (
         PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md"
     )
-    if not (context_path.is_file() and spec_path.is_file() and adr_path.is_file()):
-        pytest.skip("internal .agents/.scratch docs are not in the published tree")
     context = context_path.read_text(encoding="utf-8")
     assert "**Runtime Artifact Cache**" in context
     assert "Trial Runtime" not in context
+    adr = adr_path.read_text(encoding="utf-8")
+    assert "duplicated scheduling paths are forbidden" in adr
+    if not spec_path.is_file():
+        pytest.skip("local .scratch spec is not in the published tree")
     spec = spec_path.read_text(encoding="utf-8")
     for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
         assert term in spec
-    adr = adr_path.read_text(encoding="utf-8")
-    assert "duplicated scheduling paths are forbidden" in adr
 
 
 def test_runtime_artifact_tests_use_public_seams() -> None:
