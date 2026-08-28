@@ -206,6 +206,8 @@ class DatasetLoader:
             yield from self._load_remote(source_text)
             return
         if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
             raise LoaderError(f"dataset source does not exist: {path}")
         if self.format is None:
             raise LoaderError(

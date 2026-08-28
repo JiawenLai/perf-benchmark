@@ -15,6 +15,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _parse_remote_locator,
 )
 from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.plugins.dataset.common import dataset_profile_used_as_locator
 
 
 class DatasetLoader:
@@ -49,18 +50,23 @@ class DatasetLoader:
 
     def load(self, source: str | Path) -> Iterator[ProfileInputBatch]:
         source_text = str(source)
+        confused = dataset_profile_used_as_locator(source_text)
+        if confused is not None:
+            raise _missing_local_source(source_text, Path(source_text).expanduser().resolve())
         path = Path(source_text).expanduser().resolve()
         context = LoaderContext(self.memory_bytes, self.split)
-        if not path.exists() and (
-            "/" in source_text
-            or source_text.startswith(("hf:", "huggingface:", "modelscope:"))
-        ):
+        remote_hint = source_text.startswith(("hf:", "huggingface:", "modelscope:")) or (
+            "/" in source_text and not path.suffix
+        )
+        if not path.exists() and remote_hint:
             if self.format is not None:
                 raise LoaderError("dataset.format applies only to local dataset sources")
             yield from self._load_remote(source_text, context)
             return
         if not path.exists():
-            raise LoaderError(f"dataset source does not exist: {path}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            raise _missing_local_source(source_text, path)
         definition = self.catalog.resolve_local(path, format_hint=self.format)
         handler = definition.factory(context)
         self.name = handler.name
@@ -103,6 +109,19 @@ class DatasetLoader:
             yield batch
         self.last_plan = getattr(handler, "last_plan", None)
         self.last_acquired = getattr(handler, "last_acquired", None)
+
+
+def _missing_local_source(source_text: str, path: Path) -> LoaderError:
+    plugin = dataset_profile_used_as_locator(source_text) or dataset_profile_used_as_locator(
+        path
+    )
+    if plugin is None:
+        return LoaderError(f"dataset source does not exist: {path}")
+    return LoaderError(
+        f"dataset source does not exist: {path}. "
+        f"{source_text.strip()!r} is Dataset Profile identity (plugin {plugin}), not a file. "
+        "Use a JSONL/dir/Hub locator such as data/openqa.jsonl or openai/gsm8k."
+    )
 
 __all__ = [
     "DatasetLoader",

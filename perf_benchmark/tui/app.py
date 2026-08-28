@@ -17,6 +17,7 @@ from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.tui.chrome import (
     ComposerInput,
@@ -56,10 +57,15 @@ from perf_benchmark.tui.wizard import (
     apply_wizard_value,
     compile_wizard_definition,
     definition_mapping,
+    first_invalid_wizard_index,
     hydrate_wizard,
+    options_matching,
+    pick_option_label,
+    pick_option_text,
     render_wizard_ask,
     render_wizard_fact,
     resolve_save_path,
+    validate_wizard_value,
     wizard_current_value,
     wizard_steps,
 )
@@ -83,6 +89,8 @@ class BenchTui(App):
         Binding("ctrl+q", "quit", "Quit", show=False),
         Binding("ctrl+r", "start_run", "Run", show=False),
         Binding("escape", "wizard_back", "Back", show=False),
+        Binding("up", "picker_up", "Up", show=False),
+        Binding("down", "picker_down", "Down", show=False),
         Binding("pageup", "scroll_up", "Hist↑", show=False),
         Binding("pagedown", "scroll_down", "Hist↓", show=False),
     ]
@@ -121,6 +129,9 @@ class BenchTui(App):
         self._picker_ids: list[str] = []
         self._picker_kind = ""
         self._slash_moved = False
+        self._multi_selected: list[str] = []
+        self._multi_step_id = ""
+        self._ignore_composer_change = False
 
     def plan_text(self) -> str:
         return self._plan
@@ -130,6 +141,9 @@ class BenchTui(App):
 
     def wizard_picker_ids(self) -> tuple[str, ...]:
         return tuple(self._picker_ids)
+
+    def wizard_checked_ids(self) -> tuple[str, ...]:
+        return tuple(self._multi_selected)
 
     def _direct_cli_completion_flags(self) -> tuple[str, ...]:
         return direct_cli_completion_flags(self._effective)
@@ -197,6 +211,7 @@ class BenchTui(App):
                     title=step.title,
                     yaml_path=step.yaml_path,
                     kind=step.kind,
+                    multi=step.multi,
                 )
         self.query_one("#statusline", Static).update(status_bits(self.phase, config))
 
@@ -351,6 +366,12 @@ class BenchTui(App):
     def action_scroll_down(self) -> None:
         self.query_one("#transcript", RichLog).scroll_page_down(animate=False)
 
+    def action_picker_up(self) -> None:
+        self.nudge_slash_highlight(-1)
+
+    def action_picker_down(self) -> None:
+        self.nudge_slash_highlight(1)
+
     def action_wizard_back(self) -> None:
         if self._picker_kind == "slash":
             self._hide_picker()
@@ -367,6 +388,8 @@ class BenchTui(App):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id != "composer":
             return
+        if self._ignore_composer_change:
+            return
         if self._bind_guide is not None and not self._bind_guide.done():
             return
         raw = event.value
@@ -375,8 +398,15 @@ class BenchTui(App):
             return
         if self._picker_kind == "slash":
             self._hide_picker()
-            if self.phase == Phase.CONFIG and not raw.startswith("/"):
-                self._enter_wizard_step()
+            if self.phase == Phase.CONFIG:
+                step = self._current_step()
+                if step.kind == "pick":
+                    self._enter_wizard_step(query=raw)
+                else:
+                    self._enter_wizard_step()
+            return
+        if self.phase == Phase.CONFIG and self._picker_kind == "wizard":
+            self._filter_pick_options(raw)
 
     def _show_slash_picker(self, value: str) -> None:
         matches = slash_skills_matching(value)
@@ -396,20 +426,46 @@ class BenchTui(App):
         picker.display = True
 
     def nudge_slash_highlight(self, delta: int) -> bool:
-        if self._picker_kind != "slash":
+        if self._picker_kind not in {"slash", "wizard"}:
             return False
         picker = self.query_one("#picker", OptionList)
         if not picker.display or picker.option_count == 0:
             return False
-        current = picker.highlighted if picker.highlighted is not None else 0
-        picker.highlighted = (current + delta) % picker.option_count
-        self._slash_moved = True
+        if picker.highlighted is None:
+            picker.highlighted = 0 if delta > 0 else picker.option_count - 1
+        elif delta > 0:
+            picker.action_cursor_down()
+        else:
+            picker.action_cursor_up()
+        if self._picker_kind == "slash":
+            self._slash_moved = True
         return True
 
     def pick_slash_index(self, idx: int) -> bool:
-        if self._picker_kind != "slash" or not (0 <= idx < len(self._picker_ids)):
+        if not (0 <= idx < len(self._picker_ids)):
             return False
-        self._apply_slash_pick(self._picker_ids[idx])
+        if self._picker_kind == "slash":
+            self._apply_slash_pick(self._picker_ids[idx])
+            return True
+        if self._picker_kind == "wizard":
+            option_id = self._picker_ids[idx]
+            if self._current_step().multi:
+                self._toggle_multi_id(option_id)
+                return True
+            self._apply_wizard_value(option_id)
+            return True
+        return False
+
+    def toggle_picker_option(self) -> bool:
+        if self._picker_kind != "wizard" or self.phase != Phase.CONFIG:
+            return False
+        step = self._current_step()
+        if not step.multi:
+            return False
+        highlighted = self._highlighted_picker_id()
+        if not highlighted:
+            return False
+        self._toggle_multi_id(highlighted)
         return True
 
     def _apply_slash_pick(self, cmd: str) -> None:
@@ -420,12 +476,8 @@ class BenchTui(App):
         self._hide_picker()
         self._say("you", cmd)
         self._dispatch_slash(cmd)
-        if self.phase == Phase.CONFIG and not self.query_one("#picker", OptionList).display:
-            self._enter_wizard_step()
-        elif self.phase == Phase.CONFIG:
-            self.set_focus(self.query_one("#picker", OptionList))
-        else:
-            self._focus_composer()
+        self._restore_wizard_picker_if_needed()
+        self.call_after_refresh(self._focus_composer)
 
     def _resolve_slash_submit(self, raw: str) -> str | None:
         if not raw.startswith("/") or " " in raw:
@@ -460,7 +512,11 @@ class BenchTui(App):
                 self._focus_composer()
                 return
             raw = resolved
-        event.input.value = ""
+        self._ignore_composer_change = True
+        try:
+            event.input.value = ""
+        finally:
+            self._ignore_composer_change = False
         if not raw:
             self._say("you", "(empty)")
             if self._bind_guide is not None and not self._bind_guide.done():
@@ -488,7 +544,8 @@ class BenchTui(App):
                 return
             if not self._dispatch_slash(raw):
                 self._say("bench", f"unknown command {raw} · try /help")
-            self._focus_composer()
+            self._restore_wizard_picker_if_needed()
+            self.call_after_refresh(self._focus_composer)
             return
         if self._complete_bind_guide(raw):
             return
@@ -617,89 +674,217 @@ class BenchTui(App):
         self._say("bench", f"back · {step.title}")
         self._enter_wizard_step()
 
+    def _restore_wizard_picker_if_needed(self) -> None:
+        if self.phase != Phase.CONFIG:
+            return
+        picker = self.query_one("#picker", OptionList)
+        if picker.display or self._picker_kind:
+            return
+        self._enter_wizard_step()
+
     def _current_step(self):
         steps = wizard_steps(self._wizard)
         return steps[min(self._wizard_i, len(steps) - 1)]
 
-    def _enter_wizard_step(self) -> None:
+    def _enter_wizard_step(self, query: str = "") -> None:
         steps = wizard_steps(self._wizard)
         if self._wizard_i >= len(steps):
             self._finish_guided()
             return
         step = steps[self._wizard_i]
         if step.kind == "pick":
-            self._show_pick_step(step, index=self._wizard_i, total=len(steps))
+            self._show_pick_step(step, index=self._wizard_i, total=len(steps), query=query)
         else:
             self._show_field_step(step, index=self._wizard_i, total=len(steps))
 
-    def _show_ask(self, step, *, index: int, total: int) -> None:
+    def _show_ask(self, step, *, index: int, total: int, filled: str | None = None) -> None:
         ask = self.query_one("#ask", Static)
         ask.display = True
-        ask.update(render_wizard_ask(step, index=index, total=total))
+        ask.update(render_wizard_ask(step, index=index, total=total, filled=filled))
 
-    def _show_pick_step(self, step, *, index: int, total: int) -> None:
+    def _show_pick_step(self, step, *, index: int, total: int, query: str = "") -> None:
         self._show_ask(step, index=index, total=total)
+        self._picker_kind = "wizard"
+        if step.multi:
+            if self._multi_step_id != step.id:
+                self._multi_step_id = step.id
+                raw = wizard_current_value(self._wizard, step.id) or step.default or ""
+                self._multi_selected = [
+                    item for item in raw.split(",") if item and item != "none"
+                ]
+        else:
+            self._multi_step_id = ""
+            self._multi_selected = []
+        self._render_pick_options(step, query)
+        hint = (
+            "space toggles · Enter submits · type to search · /back"
+            if step.multi
+            else "type to search · ↑↓ / 1 2 3 · /back"
+        )
+        self._sync_composer(
+            placeholder=f"{index + 1}/{total} {step.title} · {hint}",
+            value=query,
+        )
+
+    def _filter_pick_options(self, query: str) -> None:
+        if self.phase != Phase.CONFIG:
+            return
+        step = self._current_step()
+        if step.kind != "pick":
+            return
+        self._render_pick_options(step, query)
+
+    def _render_pick_options(self, step, query: str) -> None:
         picker = self.query_one("#picker", OptionList)
+        keep_id = None
+        if picker.option_count and picker.highlighted is not None:
+            if 0 <= picker.highlighted < len(self._picker_ids):
+                keep_id = self._picker_ids[picker.highlighted]
+        matches = options_matching(query, step.options)
         picker.clear_options()
-        self._picker_ids = [value for value, _desc in step.options]
+        self._picker_ids = [value for value, _desc in matches]
         self._picker_kind = "wizard"
         current = wizard_current_value(self._wizard, step.id) or step.default
         highlight = 0
-        for i, (value, desc) in enumerate(step.options):
-            mark = "* " if current and value == current else ""
-            picker.add_option(Option(f"[{i + 1}] {mark}{value}  —  {desc}", id=value))
-            if current and value == current:
+        checked = set(self._multi_selected)
+        for i, (value, desc) in enumerate(matches):
+            if step.multi:
+                mark = "[x] " if value in checked else "[ ] "
+            else:
+                mark = "* " if current and value == current else ""
+            picker.add_option(Option(f"[{i + 1}] {mark}{pick_option_text(value, desc)}", id=value))
+            if keep_id and value == keep_id:
                 highlight = i
-        self._sync_composer(
-            placeholder=f"{index + 1}/{total} {step.title} · ↑↓ / 1 2 3 · /back",
-            value="",
-            focus=False,
-        )
+            elif not keep_id and step.multi and value in checked:
+                highlight = i
+            elif not keep_id and not step.multi and current and value == current:
+                highlight = i
         if picker.option_count:
             picker.highlighted = highlight
         picker.display = True
-        self.set_focus(picker)
+        if picker.option_count and picker.highlighted is None:
+            picker.highlighted = highlight
+
+    def _highlighted_picker_id(self) -> str | None:
+        picker = self.query_one("#picker", OptionList)
+        if not picker.display or picker.option_count == 0:
+            return None
+        idx = picker.highlighted if picker.highlighted is not None else 0
+        if 0 <= idx < len(self._picker_ids):
+            return self._picker_ids[idx]
+        return None
+
+    def _toggle_multi_id(self, option_id: str) -> None:
+        selected = [item for item in self._multi_selected]
+        if option_id == "keep":
+            self._multi_selected = [] if "keep" in selected else ["keep"]
+        elif option_id == "none":
+            self._multi_selected = []
+        else:
+            selected = [item for item in selected if item not in {"keep", "none"}]
+            if option_id in selected:
+                selected.remove(option_id)
+            else:
+                selected.append(option_id)
+            self._multi_selected = selected
+        step = self._current_step()
+        query = self.query_one("#composer", Input).value
+        if query.startswith("/"):
+            query = ""
+        self._render_pick_options(step, query)
+        self._focus_composer()
 
     def _show_field_step(self, step, *, index: int, total: int) -> None:
         self._hide_picker()
-        self._show_ask(step, index=index, total=total)
-        current = wizard_current_value(self._wizard, step.id) or step.default
+        current = wizard_current_value(self._wizard, step.id) or step.default or ""
+        self._show_ask(step, index=index, total=total, filled=current or None)
         self._sync_composer(
-            placeholder=f"{index + 1}/{total} {step.yaml_path} · /back",
-            value=current or "",
+            placeholder=current or f"{index + 1}/{total} {step.yaml_path} · /back",
+            value="",
         )
 
     def _apply_wizard_input(self, raw: str) -> None:
         step = self._current_step()
+        if step.kind == "pick" and step.multi:
+            chosen = list(self._multi_selected)
+            self._apply_wizard_value(",".join(chosen) if chosen else "none")
+            return
         if step.kind == "pick":
-            if raw.isdigit() and 1 <= int(raw) <= len(step.options):
-                value = step.options[int(raw) - 1][0]
-            elif not raw:
-                value = (
-                    wizard_current_value(self._wizard, step.id)
-                    or step.default
-                    or step.options[0][0]
-                )
-                if value not in {opt for opt, _ in step.options} and not step.allow_custom:
-                    value = step.options[0][0]
-            elif step.allow_custom:
-                value = raw
-            else:
-                matched = next((opt for opt, _desc in step.options if opt == raw), None)
-                if matched is None:
-                    self._say("bench", "pick a number or use ↑↓ in the list")
-                    picker = self.query_one("#picker", OptionList)
-                    if picker.display:
-                        self.set_focus(picker)
-                    return
-                value = matched
+            value = self._resolve_pick_input(step, raw)
+            if value is None:
+                composer = self.query_one("#composer", Input)
+                if composer.value != raw:
+                    composer.value = raw
+                self._focus_composer()
+                return
         else:
-            value = raw or step.default or ""
+            value = (
+                raw
+                or wizard_current_value(self._wizard, step.id)
+                or step.default
+                or ""
+            )
         self._apply_wizard_value(value)
+
+    def _resolve_pick_input(self, step, raw: str) -> str | None:
+        visible = self._picker_ids or [opt for opt, _desc in step.options]
+        text = raw.strip()
+        if text.isdigit() and 1 <= int(text) <= len(visible):
+            return visible[int(text) - 1]
+        matches = options_matching(text, step.options)
+        if not text:
+            highlighted = self._highlighted_picker_id()
+            if highlighted:
+                return highlighted
+            value = (
+                wizard_current_value(self._wizard, step.id)
+                or step.default
+                or (visible[0] if visible else "")
+            )
+            if value not in {opt for opt, _ in step.options} and not step.allow_custom:
+                return visible[0] if visible else None
+            return value
+        if len(matches) == 1:
+            return matches[0][0]
+        folded = text.casefold()
+        exact = next((opt for opt, _desc in matches if opt.casefold() == folded), None)
+        if exact is None:
+            exact = next(
+                (
+                    opt
+                    for opt, _desc in matches
+                    if pick_option_label(opt).casefold() == folded
+                ),
+                None,
+            )
+        if exact is not None:
+            return exact
+        highlighted = self._highlighted_picker_id()
+        if highlighted and highlighted in {opt for opt, _desc in matches}:
+            return highlighted
+        if matches:
+            return matches[0][0]
+        if step.allow_custom:
+            return text
+        self._say("bench", "no matching option · type to search or use ↑↓")
+        return None
 
     def _apply_wizard_value(self, value: str) -> None:
         step = self._current_step()
+        error = validate_wizard_value(self._wizard, step, value)
+        if error:
+            self._report_error(error)
+            composer = self.query_one("#composer", Input)
+            self._ignore_composer_change = True
+            try:
+                composer.value = value
+            finally:
+                self._ignore_composer_change = False
+            self._focus_composer()
+            return
         apply_wizard_value(self._wizard, step, value)
+        self._multi_selected = []
+        self._multi_step_id = ""
         self._hide_picker()
         self._write(render_wizard_fact(step, value))
         self._wizard_i += 1
@@ -713,8 +898,18 @@ class BenchTui(App):
         except Exception as exc:
             self._report_error(str(exc))
             steps = wizard_steps(self._wizard)
-            self._wizard_i = max(0, len(steps) - 1)
+            invalid = first_invalid_wizard_index(self._wizard)
+            self._wizard_i = invalid if invalid is not None else max(0, len(steps) - 1)
             self._enter_wizard_step()
+            step = self._current_step()
+            typed = wizard_current_value(self._wizard, step.id)
+            if typed:
+                composer = self.query_one("#composer", Input)
+                self._ignore_composer_change = True
+                try:
+                    composer.value = typed
+                finally:
+                    self._ignore_composer_change = False
             return
         self._guided = True
         self._ready_announced = False
@@ -739,6 +934,10 @@ class BenchTui(App):
         self._say("bench", f"wrote Benchmark Definition · {path}")
 
     def on_key(self, event) -> None:
+        if getattr(event, "key", "") == "space" or event.character == " ":
+            if self.toggle_picker_option():
+                event.stop()
+            return
         picker = self.query_one("#picker", OptionList)
         if not picker.display or not event.character or not event.character.isdigit():
             return
@@ -747,9 +946,16 @@ class BenchTui(App):
             if self.pick_slash_index(idx):
                 event.stop()
             return
+        composer = self.query_one("#composer", Input)
+        if composer.value.strip():
+            return
         if self.phase == Phase.CONFIG and 0 <= idx < len(self._picker_ids):
             event.stop()
-            self._apply_wizard_value(self._picker_ids[idx])
+            option_id = self._picker_ids[idx]
+            if self._current_step().multi:
+                self._toggle_multi_id(option_id)
+                return
+            self._apply_wizard_value(option_id)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if self._picker_kind == "slash":
@@ -764,9 +970,34 @@ class BenchTui(App):
         opt_id = getattr(event.option, "id", None) or event.option_id
         if opt_id is None:
             opt_id = self._picker_ids[event.option_index]
+        if step.multi:
+            self._toggle_multi_id(str(opt_id))
+            return
         self._apply_wizard_value(str(opt_id))
 
     def _start_run(self) -> None:
+        if self._effective is None and not self._document:
+            self._report_error("/run needs a valid Benchmark Definition (--config or Direct CLI)")
+            return
+        try:
+            if self._guided:
+                self._effective = compile_wizard_definition(self._wizard)
+                self._document = definition_mapping(self._wizard)
+                self._plan = dump_definition_yaml(self._document)
+            elif self._document:
+                self._effective = compile_mapping(self._document)
+        except Exception as exc:
+            self._report_error(str(exc))
+            if self._guided:
+                self.phase = Phase.CONFIG
+                steps = wizard_steps(self._wizard)
+                idx = next((i for i, s in enumerate(steps) if s.id == "dataset.path"), None)
+                if idx is None:
+                    idx = first_invalid_wizard_index(self._wizard)
+                if idx is not None:
+                    self._wizard_i = idx
+                    self._enter_wizard_step()
+            return
         if self._effective is None:
             self._report_error("/run needs a valid Benchmark Definition (--config or Direct CLI)")
             return

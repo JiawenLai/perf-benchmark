@@ -62,6 +62,7 @@ class ConfigStatus:
     title: str
     yaml_path: str
     kind: str
+    multi: bool = False
 
 
 STARTUP_LOGO = Path(__file__).with_name("logo.txt").read_text(encoding="utf-8").rstrip("\n")
@@ -111,8 +112,8 @@ class ComposerInput(Input):
     BINDINGS = [
         Binding("tab", "complete", "Complete", show=False, priority=True),
         Binding("shift+tab", "complete_prev", "Previous", show=False, priority=True),
-        Binding("down", "slash_move_down", "Next command", show=False, priority=True),
-        Binding("up", "slash_move_up", "Previous command", show=False, priority=True),
+        Binding("down", "slash_move_down", "Next command", show=False),
+        Binding("up", "slash_move_up", "Previous command", show=False),
     ]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -124,7 +125,16 @@ class ComposerInput(Input):
         self._cycle_i = -1
 
     def on_key(self, event: events.Key) -> None:
+        if event.key == "space" or event.character == " ":
+            toggle = getattr(self.app, "toggle_picker_option", None)
+            if callable(toggle) and toggle():
+                event.prevent_default()
+                event.stop()
+            return
         if not event.character or not event.character.isdigit():
+            return
+        picker_kind = getattr(self.app, "_picker_kind", "")
+        if picker_kind == "wizard" and self.value:
             return
         pick = getattr(self.app, "pick_slash_index", None)
         if callable(pick) and pick(int(event.character) - 1):
@@ -301,7 +311,11 @@ def status_bits(phase: Phase, config: ConfigStatus | None = None) -> Text:
         add(config.title)
         add(config.yaml_path)
         if config.kind == "pick":
-            add("↑↓  1 2 3  enter")
+            add("type to search")
+            if config.multi:
+                add("space  enter")
+            else:
+                add("↑↓  1 2 3  enter")
         else:
             add("enter = default")
         add("/back")

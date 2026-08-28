@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from perf_benchmark.config.models import DatasetConfig, GenerationConfig, TokenizerConfig
 from perf_benchmark.core.models import CachePolicy
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.plugins.catalog import PluginDescriptor
+from perf_benchmark.plugins.catalog import PluginDescriptor, frozen_catalog
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
@@ -78,6 +78,13 @@ def source_dataset_config(
 ) -> DatasetConfig:
     settings = dict(profile_settings or {})
     resolve_profile_binding(profile, settings)
+    plugin = dataset_profile_used_as_locator(config.path)
+    if plugin is not None:
+        raise ValueError(
+            f"dataset path {str(config.path)!r} is Dataset Profile {profile} "
+            f"(plugin {plugin}), not a source locator. "
+            "Set path to a file, directory, or Hub id such as openai/gsm8k."
+        )
     return DatasetConfig(
         path=config.path,
         format=None,
@@ -155,6 +162,50 @@ class BoundSourceDatasetFactory:
         )
 
 
+def dataset_plugin_for_alias(alias: str) -> str | None:
+    """Resolve a typed name to an installed Dataset Plugin (plugin id or bound Profile)."""
+
+    text = alias.strip().casefold()
+    if not text:
+        return None
+    catalog = frozen_catalog()
+    for item in catalog.installed():
+        if "dataset" not in tuple(item.get("provides") or ()):
+            continue
+        plugin = str(item["plugin"])
+        names = {plugin.casefold()}
+        profile = getattr(catalog.resolve(plugin).factory, "profile", None)
+        if profile:
+            names.add(str(profile).casefold())
+        if text in names:
+            return plugin
+    return None
+
+
+def dataset_profile_used_as_locator(locator: str | Path) -> str | None:
+    """Return the Dataset Plugin if `locator` is a Profile/plugin id, not a source path.
+
+    Bare names such as ``openqa`` are Plugin identities. Hub locators (``openai/gsm8k``)
+    and files (``data/openqa.jsonl``) are real sources.
+    """
+
+    text = str(locator).strip()
+    if not text:
+        return None
+    normalized = text.replace("\\", "/")
+    if "://" in normalized or normalized.startswith(("hf:", "huggingface:", "modelscope:")):
+        return None
+    path = Path(text)
+    if path.suffix:
+        return None
+    if path.is_absolute():
+        return dataset_plugin_for_alias(path.name)
+    parts = [item for item in path.parts if item not in {".", ""}]
+    if len(parts) != 1:
+        return None
+    return dataset_plugin_for_alias(parts[0])
+
+
 def source_dataset_descriptor(
     *,
     plugin: str,
@@ -181,6 +232,8 @@ __all__ = [
     "DatasetResourceBounds",
     "GeneratedDatasetPluginConfig",
     "SourceDatasetPluginConfig",
+    "dataset_plugin_for_alias",
+    "dataset_profile_used_as_locator",
     "generated_dataset_config",
     "settings_from_config",
     "source_config_schema",

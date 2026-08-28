@@ -109,6 +109,25 @@ def test_gsm8k_dataset_accepts_hub_split(tmp_path: Path) -> None:
     assert provider.profile == "gsm8k"
 
 
+def test_dataset_plugin_rejects_profile_name_as_path(tmp_path: Path) -> None:
+    catalog = _catalog()
+    activation = catalog.activate(
+        {
+            "name": "dataset",
+            "plugin": "openqa-dataset",
+            "config": {
+                "path": "openqa",
+                "work_dir": str(tmp_path / "work"),
+            },
+        },
+        expected_scope="run",
+    )
+    with pytest.raises(ValueError, match="not a source locator"):
+        catalog.create_provider(
+            activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
+        )
+
+
 def test_dataset_plugin_rejects_profile_and_preset_fields(tmp_path: Path) -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="profile|preset|Extra"):
