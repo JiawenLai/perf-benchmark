@@ -1,3 +1,0 @@
-# Publish profile definitions through Python entry points
-
-Each Dataset Compatibility Profile has one code-defined, typed `ProfileDefinition` containing its identity, version, strict settings model, capabilities, probe, and Record Normalizer factory, and an external distribution publishes that definition through the fixed Python entry-point group. A separate YAML manifest is neither required nor authoritative because it would duplicate executable metadata and create version drift; user TOML, generated inspection output, examples, and conformance fixtures consume the definition but do not register the Profile. This keeps one source of truth while still allowing CLI documentation and diagnostics to be generated without importing dataset-specific knowledge into the host.

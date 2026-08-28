@@ -13,3 +13,7 @@ build/
 *.db-wal
 .DS_Store
 .idea/
+.agent/
+.agents/
+.scratch/
+archify/

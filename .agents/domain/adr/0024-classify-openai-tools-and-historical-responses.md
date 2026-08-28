@@ -1,3 +1,0 @@
-# Classify OpenAI tools and historical responses
-
-In the existing `openai-messages` Profile, an optional top-level `tools` value is request input and an optional top-level `response_body_content` string is a Historical Response. The Profile preserves the tools structure and message order without validating Provider-specific tool semantics; a Protocol validates and encodes the canonical carrier when producing a request body. Absence explicitly means no tools rather than triggering a fallback. Historical Response is retained independently for an explicit recorded-context, evaluation, or audit consumer and is never appended to messages or resent implicitly. Neither optional field participates in the six required paths used to establish Profile compatibility.

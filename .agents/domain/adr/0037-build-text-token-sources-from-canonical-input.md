@@ -1,3 +1,0 @@
-# Build text-token sources from canonical model input
-
-Text-token-random preparation uses Loader and Profile Slots and runs Profile-owned normalization before extracting any corpus text. Its fixed Canonical Text Extractor visits only textual canonical model-input content in record, message, and Content Part order; it excludes identities, partition keys, timestamps, usage, Historical Responses, tools, structured metadata, and media. This prevents a second raw-schema interpreter and avoids borrowing Protocol-specific serialization rules merely to create a token corpus. Preparation fails when extraction and tokenization yield no usable tokens.

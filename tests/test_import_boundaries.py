@@ -343,17 +343,20 @@ def test_architecture_deepening_has_no_retired_facades_or_tuple_preparation_seam
 
 
 def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
-    context = (PACKAGE_ROOT.parent / ".agents/domain/CONTEXT.md").read_text(encoding="utf-8")
+    context_path = PACKAGE_ROOT.parent / ".agents/domain/CONTEXT.md"
+    spec_path = PACKAGE_ROOT.parent / ".scratch/architecture-deepening/spec.md"
+    adr_path = (
+        PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md"
+    )
+    if not (context_path.is_file() and spec_path.is_file() and adr_path.is_file()):
+        pytest.skip("internal .agents/.scratch docs are not in the published tree")
+    context = context_path.read_text(encoding="utf-8")
     assert "**Runtime Artifact Cache**" in context
     assert "Trial Runtime" not in context
-    spec = (PACKAGE_ROOT.parent / ".scratch/architecture-deepening/spec.md").read_text(
-        encoding="utf-8"
-    )
+    spec = spec_path.read_text(encoding="utf-8")
     for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
         assert term in spec
-    adr = (
-        PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md"
-    ).read_text(encoding="utf-8")
+    adr = adr_path.read_text(encoding="utf-8")
     assert "duplicated scheduling paths are forbidden" in adr
 
 
@@ -530,9 +533,9 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     assert not hasattr(scheduling, "PolicyParts")
     assert not hasattr(phase_execution, "FirstTurnPreparation")
     assert private_test_seams == []
-    assert "Trial Runtime" not in PACKAGE_ROOT.parent.joinpath(
-        ".agents/domain/CONTEXT.md"
-    ).read_text(encoding="utf-8")
+    context_path = PACKAGE_ROOT.parent / ".agents/domain/CONTEXT.md"
+    if context_path.is_file():
+        assert "Trial Runtime" not in context_path.read_text(encoding="utf-8")
     assert inspect.iscoroutinefunction(phase_execution.TrialPhaseExecutor.execute)
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_units_async)
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_turn_async)

@@ -1,3 +1,0 @@
-# Declare generated canonical input kinds explicitly
-
-Every random Generation Mode explicitly declares the canonical `input_kind` it emits, initially `chat`, `completion`, `embedding`, or `rerank`. The shared Random Generator directly constructs that canonical ModelInput instead of fabricating an OpenAI raw record and passing it through an implicit Profile. Generation does not infer input shape from the selected target Protocol, so a Prepared Dataset remains reusable across compatible Protocols; Run assembly later validates their static compatibility. Conversation remains a workload unit kind rather than another input kind, and token-based random generation cannot claim pure-media input support without real media content.
