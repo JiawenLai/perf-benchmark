@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from rich.text import Text
@@ -63,12 +64,20 @@ class ConfigStatus:
     kind: str
 
 
+STARTUP_LOGO = Path(__file__).with_name("logo.txt").read_text(encoding="utf-8").rstrip("\n")
+ASCII_STARTUP_LOGO = "perf-benchmark"
+
+
 def terminal_unicode_ok() -> bool:
     flag = os.environ.get("PERF_TUI_ASCII", "").strip().lower()
     if flag in {"1", "true", "yes", "on"}:
         return False
     encoding = (getattr(sys.stdout, "encoding", None) or "").replace("-", "").lower()
     return encoding in {"utf8", "utf8sig"} or bool(os.environ.get("WT_SESSION"))
+
+
+def startup_logo() -> str:
+    return STARTUP_LOGO if terminal_unicode_ok() else ASCII_STARTUP_LOGO
 
 
 def glyph(name: str) -> str:

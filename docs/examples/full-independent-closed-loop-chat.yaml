@@ -1,6 +1,6 @@
 # 独立闭环 + 流式 Chat：尽量铺满 dataset / workload / protocol 与可选交付/观察插件。
 # 鉴权：export PERF_TARGET_API_KEY=...
-# MySQL sink：export PERF_MYSQL_HOST / USER / PASSWORD / DATABASE
+# MySQL sink：export PERF_MYSQL_HOST / USER / PASSWORD / PERF_MYSQL_DB
 #
 # 质量三件套：goodput / slo / stop；steady 信号由 load 自动推断（本例 fixed-concurrency → 并发稳态）
 
