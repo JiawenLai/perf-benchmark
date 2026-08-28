@@ -13,10 +13,10 @@ from typing import Callable
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 
 
 class _ReversibleTokenizer:
@@ -506,7 +506,7 @@ async def test_dataset_plugin_completes_local_run(
 ) -> None:
     if case.plugin == "generated-dataset":
         monkeypatch.setattr(
-            "perf_benchmark.application.dataset_preparation._load_tokenizer",
+            "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
             lambda _config: _ReversibleTokenizer(),
         )
     dataset_config = case.prepare(tmp_path)

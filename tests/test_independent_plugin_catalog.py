@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.protocol.openai_chat import OpenAIChatPluginConfig
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.protocol.openai_chat.plugin import OpenAIChatPluginConfig
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -110,12 +110,12 @@ def test_package_declares_startup_discovery_entry_point() -> None:
 
 
 def test_vertical_slice_manifests_name_their_executable_factories() -> None:
-    from perf_benchmark.plugins.dataset import plugins as dataset_plugin_instances
+    from perf_benchmark.plugins.host.discovery import iter_plugins
 
     catalog = _catalog()
 
     installed = {item["plugin"]: item for item in catalog.installed()}
-    dataset_plugins = {plugin.plugin for plugin in dataset_plugin_instances()}
+    dataset_plugins = {plugin.plugin for plugin in iter_plugins(family="dataset")}
     other_plugins = {
         "selection",
         "fixed-concurrency",
@@ -146,6 +146,6 @@ def test_vertical_slice_manifests_name_their_executable_factories() -> None:
     assert set(installed) == dataset_plugins | other_plugins
     assert "jsonl-dataset" not in installed
     assert installed["openai-chat"]["factory"].endswith(
-        "openai_chat.OpenAIChatProtocolPlugin"
+        "openai_chat.plugin.OpenAIChatProtocolPlugin"
     )
     assert installed["openai-chat"]["config_schema"] == (OpenAIChatPluginConfig.__name__)

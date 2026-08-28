@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.tui.errors import format_tui_error, suggest_profile_from_source
 
 
@@ -44,3 +45,12 @@ def test_format_tui_error_guides_openqa_mismatch(tmp_path) -> None:
     assert "openqa" in text
     assert "/edit" in text
     assert "openai-messages" in text
+
+
+def test_format_tui_error_explains_drain_timeout() -> None:
+    text = format_tui_error(DrainTimeoutError(1, 60.0))
+    assert "drain timed out after 60.0s with 1 requests in flight" in text
+    assert "still generating" in text
+    assert "max_tokens" in text
+    assert "Ollama" not in text
+    assert "OLLAMA" not in text

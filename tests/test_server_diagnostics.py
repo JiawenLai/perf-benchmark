@@ -11,8 +11,8 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,

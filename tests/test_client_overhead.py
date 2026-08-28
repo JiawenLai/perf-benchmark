@@ -20,12 +20,12 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.engine.admission import AlwaysAdmit
-from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.load_engine import LoadEngine
-from perf_benchmark.engine.trial import (
+from perf_benchmark.engine.policies.admission import AlwaysAdmit
+from perf_benchmark.engine.support.events import EventPublisher
+from perf_benchmark.engine.kernel.load_engine import LoadEngine
+from perf_benchmark.engine.kernel.trial import (
     CapacityArrival,
     NotApplicablePolicy,
     ResolvedSchedulingPolicy,

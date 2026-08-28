@@ -7,13 +7,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.application.run_service import HeadlessRunService
-from perf_benchmark.application.unofficial_live_series import UnofficialLiveSeries
+from perf_benchmark.application.run.run_service import HeadlessRunService
+from perf_benchmark.application.observability.unofficial_live_series import UnofficialLiveSeries
 from perf_benchmark.core.events import EventEnvelope, RequestCompleted, RunPhase
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 from perf_benchmark.tui.chrome import LiveStrip
+from perf_benchmark.tui.live import (
+    parse_exposition_text,
+    plain,
+    render_inflight_chart,
+    render_self_observation,
+    render_unofficial_chart,
+)
 
 EXAMPLE = (
     Path(__file__).resolve().parents[1]
@@ -125,6 +132,13 @@ async def test_live_strip_self_observation_follows_scrape_fixture() -> None:
         assert "in_flight" in first
         assert "3" in first
         assert "4096" in first
+        for _ in range(20):
+            await pilot.pause(0.05)
+            if "scrape http://" in app.query_one("#composer").placeholder:
+                break
+        assert "running" in app.query_one("#composer").placeholder
+        assert "scrape http://" in app.query_one("#composer").placeholder
+        assert "/abort" in app.query_one("#composer").placeholder
         cpu_line = next(
             line for line in first.splitlines() if "process_cpu_percent" in line
         )
@@ -244,3 +258,25 @@ async def test_live_strip_charts_unofficial_am_not_percentiles() -> None:
     finally:
         series.discard()
         assert UnofficialLiveSeries.active() is None
+
+
+def test_empty_live_charts_wait_for_samples() -> None:
+    unofficial = plain(render_unofficial_chart("TTFT", "ms", ()))
+    inflight = plain(render_inflight_chart(()))
+    assert "waiting for completed requests" in unofficial
+    assert "waiting for Observation Exposition" in inflight
+    assert "unofficial am · waiting" in unofficial.casefold()
+    assert "unavailable" not in unofficial
+    assert "unavailable" not in inflight
+
+
+def test_preparing_scrape_marks_missing_gauges_waiting() -> None:
+    scrape = parse_exposition_text(
+        'perf_benchmark_trial_info{trial_id="",phase="preparing"} 1\n'
+        'perf_benchmark_in_flight{phase="preparing"} 0\n'
+    )
+    text = plain(render_self_observation(scrape))
+    assert scrape.phase == "preparing"
+    assert "in_flight" in text and "0" in text
+    assert "waiting" in text
+    assert "unavailable" not in text

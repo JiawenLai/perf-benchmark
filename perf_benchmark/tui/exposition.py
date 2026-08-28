@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from rich.panel import Panel
 from rich.text import Text
 
-from perf_benchmark.application.observation_exposition import ObservationExposition
+from perf_benchmark.application.observability.observation_exposition import ObservationExposition
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.results.quality_config import ObservationExpositionConfig
 from perf_benchmark.tui.definition import overlay_observation_exposition

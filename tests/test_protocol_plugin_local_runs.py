@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 
 
 REQUIRED_PROTOCOL_PLUGINS = frozenset(

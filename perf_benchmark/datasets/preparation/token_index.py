@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -17,6 +19,7 @@ from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedData
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
+_LOG = logging.getLogger(__name__)
 TOKEN_COUNT_CONTRACT_VERSION = "candidate-token-count-v1"
 TOKEN_COUNT_SOURCE_POLICY = "historical-prompt-tokens-then-prepared-count-then-current-tokenizer-v1"
 FACTS_NAME, METADATA_NAME, _BATCH_ROWS = "facts.parquet", "metadata.json", 512
@@ -110,32 +113,39 @@ class CandidateTokenIndexStore:
         target = root / identity
         existing = cls._open_if_matching(target, identity)
         if existing is not None:
+            _LOG.debug(
+                "candidate_token_index_cache_hit identity=%s count=%s",
+                identity[:12],
+                existing.candidate_count,
+            )
             return existing
+        _LOG.debug(
+            "candidate_token_index_build_begin identity=%s tokenizer=%s",
+            identity[:12],
+            tid or "none",
+        )
+        started = time.perf_counter()
         root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{identity}.", dir=root))
         rows = []
         count = 0
+        tokenizer_counts = 0
         writer = None
         try:
             writer = pq.ParquetWriter(staging / FACTS_NAME, FACTS_SCHEMA)
             for record in PreparedDatasetStore.open_records(prepared):
                 if record.request_projection_id is None:
                     continue
-                value, origin = (
-                    (record.historical_usage.prompt_tokens, SelectionInputTokenOrigin.SOURCE_USAGE)
-                    if record.historical_usage.prompt_tokens is not None
-                    else (
-                        (
-                            record.prepared_input_token_count,
-                            SelectionInputTokenOrigin.CURRENT_TOKENIZER,
-                        )
-                        if record.prepared_input_token_count is not None
-                        else (
-                            tokenizer.count(extract_canonical_text(record)),
-                            SelectionInputTokenOrigin.CURRENT_TOKENIZER,
-                        )
-                    )
-                )
+                if record.historical_usage.prompt_tokens is not None:
+                    value = record.historical_usage.prompt_tokens
+                    origin = SelectionInputTokenOrigin.SOURCE_USAGE
+                elif record.prepared_input_token_count is not None:
+                    value = record.prepared_input_token_count
+                    origin = SelectionInputTokenOrigin.CURRENT_TOKENIZER
+                else:
+                    value = tokenizer.count(extract_canonical_text(record))
+                    origin = SelectionInputTokenOrigin.CURRENT_TOKENIZER
+                    tokenizer_counts += 1
                 rows.append(
                     {
                         "candidate_id": record.request_projection_id,
@@ -147,6 +157,12 @@ class CandidateTokenIndexStore:
                 if len(rows) >= _BATCH_ROWS:
                     writer.write_table(pa.Table.from_pylist(rows, schema=FACTS_SCHEMA))
                     rows.clear()
+                    _LOG.debug(
+                        "candidate_token_index_progress counted=%s tokenizer_counts=%s elapsed_s=%.1f",
+                        count,
+                        tokenizer_counts,
+                        time.perf_counter() - started,
+                    )
             if rows:
                 writer.write_table(pa.Table.from_pylist(rows, schema=FACTS_SCHEMA))
             writer.close()
@@ -176,6 +192,12 @@ class CandidateTokenIndexStore:
                 writer.close()
             shutil.rmtree(staging, ignore_errors=True)
             raise
+        _LOG.debug(
+            "candidate_token_index_build_complete count=%s tokenizer_counts=%s elapsed_s=%.1f",
+            count,
+            tokenizer_counts,
+            time.perf_counter() - started,
+        )
         return CandidateTokenIndexRef(target, identity, count)
 
     @staticmethod
@@ -226,12 +248,20 @@ def candidate_tokenizer_required(
 ) -> bool:
     if construction.workload_view is not WorkloadView.REQUEST:
         raise ValueError("input-token Selection bounds support only independent-request candidates")
-    return any(
+    _LOG.debug("candidate_tokenizer_scan_begin")
+    started = time.perf_counter()
+    required = any(
         r.request_projection_id is not None
         and r.historical_usage.prompt_tokens is None
         and r.prepared_input_token_count is None
         for r in PreparedDatasetStore.open_records(prepared)
     )
+    _LOG.debug(
+        "candidate_tokenizer_scan_complete required=%s elapsed_s=%.3f",
+        required,
+        time.perf_counter() - started,
+    )
+    return required
 
 
 __all__ = [

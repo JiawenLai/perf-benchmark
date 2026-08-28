@@ -2,26 +2,12 @@
 
 from __future__ import annotations
 
-import inspect
-
-from perf_benchmark.engine.trial import HistoricalArrival
-from perf_benchmark.scheduling.models import HistoricalReplayConfig
-
-
-def test_historical_replay_resolver_lives_in_workload_plugin_package() -> None:
-    from perf_benchmark.plugins.workload.historical_replay import policies
-
-    module = inspect.getmodule(policies.resolve_historical_replay)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.workload.historical_replay"
-    )
+from perf_benchmark.engine.kernel.trial import HistoricalArrival
+from perf_benchmark.scheduling.specs import HistoricalReplayConfig
 
 
 def test_historical_replay_plugin_resolves_time_scale_literals() -> None:
-    from perf_benchmark.plugins.workload.historical_replay.policies import (
-        resolve_historical_replay,
-    )
+    from perf_benchmark.engine.resolution.workload import resolve_historical_replay
 
     resolved = resolve_historical_replay(
         HistoricalReplayConfig(

@@ -5,11 +5,11 @@ import asyncio
 import pytest
 from dataclasses import replace
 
-from perf_benchmark.application.observation_bindings import telemetry_sinks_from_bindings
-from perf_benchmark.application.telemetry import TelemetryCollector
+from perf_benchmark.application.observability.observation_bindings import telemetry_sinks_from_bindings
+from perf_benchmark.application.observability.telemetry import TelemetryCollector
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import (
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.contracts import (
     AnalyzerDefinition,
     DefinitionCompileContext,
     TelemetryDefinition,
@@ -56,7 +56,7 @@ def test_observation_plugins_have_executable_factories(
     else:
         raise AssertionError(f"unexpected contract {contract!r}")
     source_module = (
-        f"perf_benchmark.plugins.observation.{plugin.removeprefix('').replace('-', '_')}"
+        f"perf_benchmark.plugins.observation.{plugin.removeprefix('').replace('-', '_')}.plugin"
     )
     assert activation.manifest["source"] == source_module
 

@@ -21,7 +21,7 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
-from perf_benchmark.application.trial_assembly import canonical_execution_workload
+from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
 
@@ -44,8 +44,19 @@ class _ProgressSnapshot:
 class _RateColumn(ProgressColumn):
     def render(self, task: Task) -> Text:
         unit = task.fields.get("unit", "item")
-        value = "-" if task.speed is None else f"{task.speed:.2f}"
+        speed = task.speed
+        if speed is None:
+            elapsed = getattr(task, "elapsed", None) or 0.0
+            speed = task.completed / elapsed if elapsed > 0 else 0.0
+        value = f"{speed:.2f}"
         return Text(f"{value} {unit}/s", style="progress.data.speed")
+
+
+class _CompletionColumn(MofNCompleteColumn):
+    def render(self, task: Task) -> Text:
+        if task.total is None:
+            return Text(f"{task.completed}/∞", style="progress.data.completed")
+        return super().render(task)
 
 
 class _OutcomeColumn(ProgressColumn):
@@ -68,8 +79,8 @@ def run_with_console(config, runner):
 
 def headless_run_runner(run_benchmark):
     """Return a runner that executes one headless Run through shared Run Control."""
-    from perf_benchmark.application.run_control import RunControlService, RunControlState
-    from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+    from perf_benchmark.application.run.run_control import RunControlService, RunControlState
+    from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 
     service = RunControlService(HeadlessRunService(runner=run_benchmark))
 
@@ -96,7 +107,7 @@ async def _run(config, runner):
     progress = Progress(
         SpinnerColumn(style="cyan"),
         BarColumn(),
-        MofNCompleteColumn(),
+        _CompletionColumn(),
         _OutcomeColumn(),
         _RateColumn(),
         _ObservationColumn(),

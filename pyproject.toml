@@ -55,9 +55,9 @@ include = ["perf_benchmark*"]
 [tool.setuptools.package-data]
 perf_benchmark = [
   "results/reporting/report_template.html",
-  "application/web_assets/*.html",
-  "application/web_assets/*.css",
-  "application/web_assets/*.js",
+  "application/hosts/web_assets/*.html",
+  "application/hosts/web_assets/*.css",
+  "application/hosts/web_assets/*.js",
   "tui/*.tcss",
   "tui/logo.txt",
 ]
@@ -75,10 +75,13 @@ perf_benchmark = [
 "repository/tokenizer/qwen3-5" = ["repository/tokenizer/qwen3-5/*.json", "repository/tokenizer/qwen3-5/*.jinja", "repository/tokenizer/qwen3-5/*.txt", "repository/tokenizer/qwen3-5/LICENSE"]
 
 [tool.pytest.ini_options]
-addopts = "-ra"
+addopts = "-ra -m 'not e2e and not qualification'"
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = ["e2e: requires Docker, network access, and disposable model downloads"]
+markers = [
+  "e2e: requires Docker, network access, and disposable model downloads",
+  "qualification: resource-intensive memory and scale qualification",
+]
 
 [tool.ruff]
 target-version = "py310"

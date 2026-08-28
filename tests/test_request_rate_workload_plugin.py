@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import inspect
-
 from perf_benchmark.core.models import ArrivalKind
-from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.scheduling.models import RequestRateConfig
-
-
-def test_request_rate_resolver_lives_in_workload_plugin_package() -> None:
-    from perf_benchmark.plugins.workload.request_rate import policies
-
-    module = inspect.getmodule(policies.resolve_request_rate)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.workload.request_rate"
-    )
+from perf_benchmark.engine.policies.arrival import RequestRateArrival
+from perf_benchmark.scheduling.specs import RequestRateConfig
 
 
 def test_request_rate_plugin_resolves_poisson_arrival_literals() -> None:
-    from perf_benchmark.plugins.workload.request_rate.policies import resolve_request_rate
+    from perf_benchmark.engine.resolution.workload import resolve_request_rate
 
     resolved = resolve_request_rate(
         RequestRateConfig(

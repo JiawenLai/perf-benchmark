@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
-from perf_benchmark.application.canonical_protocol import ProtocolCompatibilityError
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.canonical_protocol import ProtocolCompatibilityError
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -88,7 +88,7 @@ async def test_generated_route_uses_its_output_kind_for_protocol_compatibility(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setattr(
-        "perf_benchmark.application.dataset_preparation._load_tokenizer",
+        "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
         lambda _config: ReversibleTokenizer(),
     )
 
@@ -125,7 +125,7 @@ async def test_route_protocol_mismatch_fails_before_target_io_or_trial_creation(
         raise AssertionError("static protocol mismatch must precede Trial preparation")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.PreparedDatasetScope.acquire",
+        "perf_benchmark.application.preparation.workload_preparer.PreparedDatasetScope.acquire",
         unexpected_acquisition,
     )
 
@@ -159,11 +159,11 @@ async def test_missing_model_preflight_precedes_model_dependent_tokenizer_resolu
         return "discovered-model"
 
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.resolve_dataset_tokenizer",
+        "perf_benchmark.application.preparation.workload_preparer.resolve_dataset_tokenizer",
         resolve_tokenizer,
     )
     monkeypatch.setattr(
-        "perf_benchmark.application.dataset_preparation._load_tokenizer",
+        "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
         lambda _config: ReversibleTokenizer(),
     )
 
@@ -211,11 +211,11 @@ async def test_failed_preflight_creates_no_dataset_scope_or_trial_artifacts(
         raise RuntimeError("target unavailable")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.PreparedDatasetScope.acquire",
+        "perf_benchmark.application.preparation.workload_preparer.PreparedDatasetScope.acquire",
         unexpected_scope,
     )
     monkeypatch.setattr(
-        "perf_benchmark.application.workload_preparer.prepare_trial_run",
+        "perf_benchmark.application.preparation.workload_preparer.prepare_trial_run",
         unexpected_trial,
     )
 

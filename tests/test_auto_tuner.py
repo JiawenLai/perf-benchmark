@@ -3,18 +3,18 @@ from __future__ import annotations
 import pytest
 from types import SimpleNamespace
 
-from perf_benchmark.application.tuner import (
+from perf_benchmark.application.execution.tuner import (
     AdaptiveSloSearch,
     TrialObservation,
 )
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.preparation.trial_assembly import (
     ExecutableTrialEntry,
     ExecutableTrialPlan,
     PreparedTrialRun,
     WarmupPlan,
 )
 from perf_benchmark.config import MetricCriterionConfig
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.core.models import WarmupKind
 
 

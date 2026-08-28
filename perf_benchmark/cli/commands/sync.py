@@ -10,7 +10,8 @@ from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.plugins.catalog import frozen_catalog, PluginActivation
+from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.activation import PluginActivation
 from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (

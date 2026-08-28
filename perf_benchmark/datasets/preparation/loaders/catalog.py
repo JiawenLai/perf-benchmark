@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+import logging
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation.loaders.contract import (
@@ -11,6 +12,9 @@ from perf_benchmark.datasets.preparation.loaders.contract import (
 )
 from perf_benchmark.datasets.preparation.loaders.support import LoaderError
 from perf_benchmark.datasets.path_index import iter_disk_sorted_files
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class LoaderCatalog:
@@ -38,13 +42,21 @@ class LoaderCatalog:
 
             register_loaders(_Collector(definitions))
         else:
-            for point in points:
+            # Entry-point ordering is implementation-defined.  Sort by the
+            # canonical name so the loader catalog and ambiguity diagnostics
+            # are reproducible across environments.
+            for point in sorted(points, key=lambda item: item.name):
                 loaded = point.load()
                 if not callable(loaded):
                     raise TypeError(
                         f"loader entry point {point.name!r} must be a register callable"
                     )
                 loaded(_Collector(definitions))
+        _LOG.info(
+            "loader_catalog_discovery_complete definitions=%d names=%s",
+            len(definitions),
+            tuple(sorted(item.name for item in definitions)),
+        )
         return cls(definitions)
 
     def all(self) -> tuple[LoaderDefinition, ...]:

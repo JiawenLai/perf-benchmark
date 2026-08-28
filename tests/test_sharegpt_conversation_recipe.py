@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
     RecordedContextConfig,
     ZeroThinkTimeConfig,

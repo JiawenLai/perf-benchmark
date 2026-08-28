@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pathlib import Path
 
-from perf_benchmark.application.canonical_protocol import (
+from perf_benchmark.application.preparation.canonical_protocol import (
     ProtocolCompatibilityError,
     validate_protocol_input_kind,
     validate_protocol_record,
@@ -14,8 +14,8 @@ from perf_benchmark.datasets.preparation import (
     CanonicalWorkloadRecord,
 )
 from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesEncoder
-from perf_benchmark.plugins.catalog import frozen_catalog
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 
 def _capabilities(plugin: str):

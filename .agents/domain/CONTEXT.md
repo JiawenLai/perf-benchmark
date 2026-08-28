@@ -204,10 +204,9 @@ _Avoid_: Component Plugin, public Slot implementation, installable feature
 A Run-scoped Plugin that owns one complete user-selectable load mode as a single configuration root and failure
 fate. Its factory compiles Activation config into a frozen `WorkloadCompilation` (or equivalent Host Contract).
 Arrival, admission, ready-selection, think-time, context, retry, error, and warmup remain private to that mode:
-they are not independently bindable Plugin Slots. Thickened modes (for example `fixed-concurrency`) own their
-controller resolution under `plugins/workload/<id>/policies.py` and register into Chassis `CONTROLLERS`;
-`LoadEngine` still interprets typed commands and runs the Trial. Remaining modes may still resolve inside
-`engine/workload_resolution.py` until migrated.
+they are not independently bindable Plugin Slots. The Chassis resolves these private policy components through
+the typed workload resolution seam in `engine/resolution/workload.py`; concrete Workload Plugin identities are
+not imported by the Engine. `LoadEngine` still interprets typed commands and runs the Trial.
 _Avoid_: Workload Controller plus Policy Plugins, generic scheduling bundle, Trial Plugin
 
 **Protocol Plugin**:

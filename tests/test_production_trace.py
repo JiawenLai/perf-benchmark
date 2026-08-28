@@ -9,9 +9,9 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
@@ -22,7 +22,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.core.models import WorkloadView

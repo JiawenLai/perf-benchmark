@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
-
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profile_contract import (
@@ -15,19 +13,6 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-
-
-def test_field_map_normalizer_lives_in_dataset_plugin_package() -> None:
-    definition = next(
-        item for item in built_in_profile_definitions() if item.name == "field-map"
-    )
-    factory_module = inspect.getmodule(definition.factory)
-    assert factory_module is not None
-    assert factory_module.__name__.startswith(
-        "perf_benchmark.plugins.dataset.field_map"
-    ), "field-map Dataset Plugin must own its Record Normalizer"
 
 
 def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
@@ -63,17 +48,3 @@ def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
     assert record.model_input == ChatInput((Message("user", "What is 2+2?"),))
     assert record.historical_response == "4"
     assert record.metadata == {"profile": "field-map", "prompt_field": "question"}
-
-
-def test_field_map_dataset_plugin_catalog_source_is_plugin_package() -> None:
-    catalog = IndependentPluginCatalog()
-    register(catalog)
-    catalog.freeze()
-    installed = {
-        item["plugin"]: item["source"]
-        for item in catalog.installed()
-        if item["plugin"] == "field-map-dataset"
-    }
-    assert installed["field-map-dataset"].startswith(
-        "perf_benchmark.plugins.dataset.field_map"
-    )

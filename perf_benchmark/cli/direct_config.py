@@ -6,7 +6,7 @@ from typing import Any
 
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition
 from perf_benchmark.config.loader import parse_config_value
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 
 _DIRECT_ROOTS = frozenset(
     {"benchmark", "dataset", "workload", "protocol", "selection", "activation"}

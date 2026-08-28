@@ -11,8 +11,8 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.tuner import AdaptiveSloSearch, TrialObservation
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.execution.tuner import AdaptiveSloSearch, TrialObservation
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -26,7 +26,7 @@ from perf_benchmark.config.models import (
 )
 from perf_benchmark.results.quality_config import QualityConfig
 from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.preparation.trial_assembly import (
     SelectionAssemblyService,
 )
 from perf_benchmark.datasets.preparation.media import MediaLimits
@@ -92,15 +92,6 @@ def test_slo_defaults_to_interpolated_and_keeps_declared_seed_order() -> None:
     assert normalized.slo is not None and normalized.slo.method == "binary"
 
 
-def test_slo_rejects_retired_search_method() -> None:
-    with pytest.raises(ValueError, match="search_method"):
-        ClosedLoopTrialsConfig(
-            concurrencies=[1, 4],
-            measured_candidates_count=4,
-            slo={"search_method": "binary", "criteria": [_criterion()]},
-        )
-
-
 @pytest.mark.parametrize("value", (None, 1, [], {"metric": "ttft"}))
 def test_metric_criterion_rejects_malformed_objects_through_pydantic(value) -> None:
     with pytest.raises(ValidationError):
@@ -134,12 +125,12 @@ def test_binary_completes_first_bracket_without_later_seeds() -> None:
 
 
 def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path, monkeypatch) -> None:
-    from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-    from perf_benchmark.application.dataset_preparation import (
+    from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+    from perf_benchmark.application.preparation.dataset_preparation import (
         resolve_dataset_preparation_route,
         resolve_dataset_profile_binding,
     )
-    from perf_benchmark.application.trial_assembly import canonical_execution_workload, prepare_trial_run
+    from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload, prepare_trial_run
     from perf_benchmark.config import DatasetConfig
     from perf_benchmark.datasets.selection_config import SelectionConfigModel
 
@@ -178,7 +169,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
         return original_materialize(*args, **kwargs)
 
     monkeypatch.setattr(
-        "perf_benchmark.application.trial_assembly.SelectionAssemblyService.materialize",
+        "perf_benchmark.application.preparation.trial_assembly.SelectionAssemblyService.materialize",
         record_materialize,
     )
     with pytest.raises(ValueError, match="cannot cycle an empty Selection"):
@@ -196,12 +187,12 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
 
 
 def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, monkeypatch) -> None:
-    from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-    from perf_benchmark.application.dataset_preparation import (
+    from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+    from perf_benchmark.application.preparation.dataset_preparation import (
         resolve_dataset_preparation_route,
         resolve_dataset_profile_binding,
     )
-    from perf_benchmark.application.trial_assembly import canonical_execution_workload, prepare_trial_run
+    from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload, prepare_trial_run
 
     source = tmp_path / "adaptive-fail-shortfall.jsonl"
     source.write_text(

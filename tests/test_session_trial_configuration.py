@@ -7,9 +7,9 @@ import logging
 
 import pytest
 
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.trial_assembly import (
     TrialAssemblyService,
     canonical_execution_workload,
     resolve_warmup_config,
@@ -21,7 +21,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
+from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 
 
 def _config(tmp_path: Path, trials: dict, *, warmup=None):

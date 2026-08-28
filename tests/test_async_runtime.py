@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from perf_benchmark.application.async_runtime import run_blocking
+from perf_benchmark.application.run.async_runtime import run_blocking
 
 
 @pytest.mark.asyncio

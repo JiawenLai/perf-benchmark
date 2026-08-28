@@ -8,7 +8,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalWorkloadRecord,
     MediaLocator,
 )
-from perf_benchmark.application.canonical_protocol import (
+from perf_benchmark.application.preparation.canonical_protocol import (
     ProtocolCompatibilityError,
     encode_canonical_record,
     validate_protocol_input_kind,

@@ -16,7 +16,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
-from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.tui.chrome import (
@@ -791,7 +791,7 @@ class BenchTui(App):
         checked = set(self._multi_selected)
         for i, (value, desc) in enumerate(matches):
             if step.multi:
-                mark = "[x] " if value in checked else "[ ] "
+                mark = "[*] " if value in checked else "[ ] "
             else:
                 mark = "* " if current and value == current else ""
             picker.add_option(Option(f"[{i + 1}] {mark}{pick_option_text(value, desc)}", id=value))
@@ -1112,11 +1112,19 @@ class BenchTui(App):
                 if hooked is not None:
                     config = hooked
             self.phase = Phase.RUNNING
-            self._start_live_poll(config)
             self._refresh_status()
-            await asyncio.sleep(0)
             with suppress_stdout_report():
-                result = await self._run_service.execute(HeadlessRunRequest(config))
+                execute = asyncio.create_task(
+                    self._run_service.execute(HeadlessRunRequest(config))
+                )
+                try:
+                    await asyncio.sleep(0)
+                    self._start_live_poll(config)
+                    result = await execute
+                except BaseException:
+                    if not execute.done():
+                        execute.cancel()
+                    raise
             self._stop_live_poll()
             self._show_summary(result)
         except asyncio.CancelledError:
@@ -1146,12 +1154,19 @@ class BenchTui(App):
         self._stop_live_poll()
         live = self.query_one("#live", LiveStrip)
         exposition = config.quality.observation_exposition
+        scrape_url = ""
         if exposition is not None:
-            live.bind_scrape_url(f"http://{exposition.host}:{int(exposition.port)}/metrics")
+            scrape_url = f"http://{exposition.host}:{int(exposition.port)}/metrics"
+            live.bind_scrape_url(scrape_url)
         live.set_unofficial_freeze_handler(self._archive_unofficial)
         live.show_running()
         live.refresh_live()
         self._live_timer = self.set_interval(0.5, live.refresh_live)
+        self._sync_composer(
+            placeholder=(
+                f"running · scrape {scrape_url} · /abort" if scrape_url else "running · /abort"
+            )
+        )
 
     def _stop_live_poll(self) -> None:
         timer = self._live_timer

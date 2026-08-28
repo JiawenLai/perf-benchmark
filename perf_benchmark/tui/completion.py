@@ -8,7 +8,7 @@ from typing import Any, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
-from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.host.catalog import frozen_catalog
 
 SLASH_SKILLS: tuple[tuple[str, str], ...] = (
     ("/perf-benchmark", "compile Definition via Direct CLI"),

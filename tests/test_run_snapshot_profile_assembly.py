@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from perf_benchmark.application.components import create_run_snapshot
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.composition.assembly import create_run_snapshot
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,

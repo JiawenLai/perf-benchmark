@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from perf_benchmark.datasets.preparation.loaders.support import (
-    LoaderError,
     _InputBatchBuilder,
     _profile_limits,
 )

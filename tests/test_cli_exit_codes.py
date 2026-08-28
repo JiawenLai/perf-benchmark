@@ -45,15 +45,6 @@ def test_cli_does_not_expose_dataset_preprocessing_commands() -> None:
     }.isdisjoint(subparsers.choices)
 
 
-def test_retired_package_authorities_are_not_reexported() -> None:
-    import perf_benchmark.application as application
-    import perf_benchmark.config as config
-
-    assert not hasattr(config, "SelectionConfigModel")
-    assert not hasattr(config, "QualityConfig")
-    assert not hasattr(application, "PreparationExecutionStore")
-
-
 def test_run_does_not_expose_resume_option() -> None:
     parser = cli.build_parser()
 

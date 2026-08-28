@@ -176,8 +176,8 @@ endpoint route assignment。它们是 envelope 的扩展，不再是有界 JSONL
 
 - `perf_benchmark/core/models.py:18-22`
 - `perf_benchmark/config/models.py:430-674`
-- `perf_benchmark/engine/load_engine.py:161-295,341-460`
-- `perf_benchmark/application/trial_assembly.py`
+- `perf_benchmark/engine/kernel/load_engine.py:161-295,341-460`
+- `perf_benchmark/application/preparation/trial_assembly.py`
 
 #### 真正差距：ramp
 
@@ -699,14 +699,14 @@ Docker/Helm 同步增加了 Runtime Artifact Cache 持久目录，但未修改�
 - selection 冻结：通过 Prepared Workload path 发布。
 - 有界只读 feed：`perf_benchmark/datasets/pipeline/feed.py:32-219`
 - run manifest：`perf_benchmark/application/__init__.py:193-244`
-- 统一调度与 arrival facts：`perf_benchmark/engine/load_engine.py:161-295,341-460`
+- 统一调度与 arrival facts：`perf_benchmark/engine/kernel/load_engine.py:161-295,341-460`
 - 结果 schema：`perf_benchmark/results/schema.py:41-183,211-230`
 - 公式和投影：`perf_benchmark/results/formulas.py:7-90`、`perf_benchmark/results/projection.py:88-225`
 - ingestion：`perf_benchmark/results/ingestion.py:41-64,170-270`
 - 报告流式查询：`perf_benchmark/results/reports.py:152-181,290-300`
 - HTML 当前图表边界：`perf_benchmark/results/reporting/html.py:16-80,192-202`
-- sweep 单点 trial：`perf_benchmark/application/trial_assembly.py:244-274`
-- 插件冻结：`perf_benchmark/core/plugins.py:77-137`、`perf_benchmark/application/components.py:176`
+- sweep 单点 trial：`perf_benchmark/application/preparation/trial_assembly.py:244-274`
+- 插件冻结：`perf_benchmark/plugins/host/catalog.py`、`perf_benchmark/application/composition/assembly.py`
 - 代码量门禁：`tests/test_code_size_gates.py`
 
 ### 12.2 vLLM

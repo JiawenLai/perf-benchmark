@@ -22,13 +22,16 @@ def configure_logging(
     debug: bool,
     max_bytes: int,
     backup_count: int,
+    stream: bool = True,
 ) -> None:
     if max_bytes <= 0:
         raise ValueError("--log-max-bytes must be positive")
     if backup_count < 0:
         raise ValueError("--log-backup-count must not be negative")
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    handlers: list[logging.Handler] = []
+    if stream or not log_file:
+        handlers.append(logging.StreamHandler())
     if log_file:
         path = Path(log_file).expanduser()
         path.parent.mkdir(parents=True, exist_ok=True)

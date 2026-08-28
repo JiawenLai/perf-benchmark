@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
-
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profile_contract import (
@@ -15,19 +13,6 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-
-
-def test_openai_messages_normalizer_lives_in_dataset_plugin_package() -> None:
-    definition = next(
-        item for item in built_in_profile_definitions() if item.name == "openai-messages"
-    )
-    module = inspect.getmodule(definition.factory)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.dataset.openai_messages"
-    )
 
 
 def test_openai_messages_plugin_normalizes_exact_schema() -> None:
@@ -72,15 +57,3 @@ def test_openai_messages_plugin_normalizes_exact_schema() -> None:
     assert isinstance(record.model_input, ChatInput)
     assert record.user_key == "user-7"
     assert record.historical_response == "historical answer"
-
-
-def test_openai_messages_dataset_catalog_source_is_plugin_package() -> None:
-    catalog = IndependentPluginCatalog()
-    register(catalog)
-    catalog.freeze()
-    source = next(
-        item["source"]
-        for item in catalog.installed()
-        if item["plugin"] == "openai-messages-dataset"
-    )
-    assert source.startswith("perf_benchmark.plugins.dataset.openai_messages")

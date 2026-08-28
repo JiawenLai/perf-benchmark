@@ -16,9 +16,9 @@ from rich.text import Text
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
-from perf_benchmark.plugins.catalog import PluginDescriptor, frozen_catalog
-from perf_benchmark.plugins.dataset.base import SourceDatasetPlugin
-from perf_benchmark.plugins.dataset.common import (
+from perf_benchmark.plugins.host.catalog import PluginDescriptor, frozen_catalog
+from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
+from perf_benchmark.plugins.host.dataset_aliases import (
     dataset_plugin_for_alias,
     dataset_profile_used_as_locator,
 )
@@ -90,7 +90,8 @@ _OBJECT_DEFAULTS: dict[str, object] = {
 _FIELD_COPY: dict[str, tuple[str, str]] = {
     "concurrency": (
         "In-flight requests held by this Workload (the load knob).",
-        "Not the trial size. measured_candidates_count is how many samples to collect.",
+        "Not the trial size. measured_candidates_count is how many samples to collect. "
+        "YAML may use a unique list such as [1, 2, 4] for a fixed sweep.",
     ),
     "measured_candidates_count": (
         "How many measured samples this trial collects.",

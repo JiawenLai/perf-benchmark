@@ -13,7 +13,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from perf_benchmark.application.unofficial_live_series import UnofficialLiveSeries
+from perf_benchmark.application.observability.unofficial_live_series import UnofficialLiveSeries
 from perf_benchmark.core.models import MetricName
 
 MVP_GAUGES = (
@@ -26,6 +26,7 @@ MVP_GAUGES = (
     "client_healthy",
 )
 UNAVAILABLE = "unavailable"
+WAITING = "waiting"
 UNOFFICIAL_CHARTS = (
     ("ttft", "TTFT", "ms"),
     ("tpot", "TPOT", "ms"),
@@ -37,6 +38,7 @@ UNOFFICIAL_CHARTS = (
 class ExpositionScrape:
     gauges: Mapping[str, float | None]
     finished: Mapping[str, int]
+    phase: str = ""
 
 
 def parse_exposition_text(body: str) -> ExpositionScrape:
@@ -45,18 +47,21 @@ def parse_exposition_text(body: str) -> ExpositionScrape:
     }
     finished: dict[str, int] = {}
     prefix = "perf_benchmark_attempts_finished_total"
+    phase = ""
     for line in body.splitlines():
+        if line.startswith("perf_benchmark_trial_info") and 'phase="' in line:
+            phase = line.split('phase="', 1)[1].split('"', 1)[0]
         if not line.startswith(prefix):
             continue
         outcome = "unknown"
-        if "outcome=" in line:
-            outcome = line[line.find("outcome=") + 8 :].split('"', 2)[0]
+        if 'outcome="' in line:
+            outcome = line.split('outcome="', 1)[1].split('"', 1)[0]
         try:
             count = int(float(line.rsplit(" ", 1)[1]))
         except (IndexError, ValueError):
             continue
         finished[outcome] = count
-    return ExpositionScrape(gauges=gauges, finished=finished)
+    return ExpositionScrape(gauges=gauges, finished=finished, phase=phase)
 
 
 def _metric_value(body: str, name: str) -> float | None:
@@ -98,16 +103,17 @@ def render_self_observation(scrape: ExpositionScrape) -> Table:
     )
     table.add_column("Gauge", style="dim")
     table.add_column("Value", justify="right")
+    preparing = scrape.phase in {"", "preparing"}
     for name in MVP_GAUGES:
-        table.add_row(name, _format_gauge(name, scrape.gauges.get(name)))
+        table.add_row(name, _format_gauge(name, scrape.gauges.get(name), preparing=preparing))
     for outcome, count in sorted(scrape.finished.items()):
         table.add_row(f"finished_{outcome}", str(count))
     return table
 
 
-def _format_gauge(name: str, value: float | None) -> str:
+def _format_gauge(name: str, value: float | None, *, preparing: bool = False) -> str:
     if value is None:
-        return UNAVAILABLE
+        return WAITING if preparing else UNAVAILABLE
     if name == "client_healthy":
         return "healthy" if value else "unhealthy"
     if float(value).is_integer():
@@ -120,8 +126,8 @@ def render_unofficial_chart(label: str, unit: str, points: tuple[float, ...]) ->
         last = f"{points[-1]:.4g} {unit}"
         spark = _sparkline(points)
     else:
-        last = UNAVAILABLE
-        spark = "(no unofficial samples)"
+        last = WAITING
+        spark = "(waiting for completed requests)"
     return Panel(
         Text(spark),
         title=f"{label} unofficial AM · {last}",
@@ -135,8 +141,8 @@ def render_inflight_chart(points: tuple[float, ...]) -> Panel:
         last = f"{points[-1]:.4g}"
         spark = _sparkline(points)
     else:
-        last = UNAVAILABLE
-        spark = "(no scrape samples)"
+        last = WAITING
+        spark = "(waiting for Observation Exposition)"
     return Panel(
         Text(spark),
         title=f"in-flight · Observation Exposition · {last}",

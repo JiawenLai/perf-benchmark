@@ -116,7 +116,7 @@ Delivery / Observation Plugin 只做渲染、外发或旁路观测，**不改写
 
 ### 4.1 编排
 
-`application/benchmark.py`：
+`application/run/benchmark.py`：
 
 ```text
 LoadExecutor → PersistedRunFactsRef
@@ -138,7 +138,7 @@ LoadExecutor → PersistedRunFactsRef
 | `requests-csv-exporter` | `exporter` | 按请求明细 CSV |
 | `mysql-result-sink` | `result-sink` | `benchmark_runs` / `benchmark_trials` |
 
-契约类型：`ExporterDefinition` / `ReporterDefinition` / `SinkDefinition`（`plugins/contracts.py`）。  
+契约类型：`ExporterDefinition` / `ReporterDefinition` / `SinkDefinition`（`plugins/host/contracts.py`）。
 底座查询面：`ReportService` / `ReportQueryService`（`results/reports.py`）；执行：`execute_export`、`ProjectionPostProcessor`。
 
 远程失败：事实写入 `result_outbox`，`perf-benchmark sync` 重试，不回头改投影口径。
@@ -215,7 +215,7 @@ RequestResult
 | 占用 / 重复 | `results/occupancy.py`, `repetitions.py` |
 | 在线缩略 | `results/reducer.py` |
 | 报表 / 导出 | `results/reports.py`, `export_execution.py`, `projection_post_process.py` |
-| 编排 | `application/benchmark.py`, `result_processor.py` |
+| 编排 | `application/run/benchmark.py`, `application/execution/result_processor.py` |
 | Delivery | `plugins/delivery/*` |
 | Observation | `plugins/observation/*` |
 | Outbox 重试 | `cli/commands/sync.py` |

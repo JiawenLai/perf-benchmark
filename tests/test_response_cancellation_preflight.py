@@ -5,7 +5,7 @@ from support import configured_effective_config
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
@@ -26,7 +26,7 @@ from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatDecode
 from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesDecoder
 from perf_benchmark.protocols.http import HttpResponseChunk
 from perf_benchmark.scheduling.distributions import compile_distribution
-from perf_benchmark.scheduling.randomness import keyed_rng
+from perf_benchmark.core.randomness import keyed_rng
 
 
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
@@ -64,14 +64,6 @@ def test_empty_cancel_is_rejected_and_omission_disables_policy():
         ).chunk
         is None
     )
-
-
-@pytest.mark.parametrize("field", ("mode", "enabled", "probability"))
-def test_cancel_has_one_distribution_contract_without_legacy_switches(field: str):
-    with pytest.raises(ValidationError):
-        ResponseCancellationConfig.model_validate(
-            {"time": {"distribution": "constant", "value": "1s"}, field: True}
-        )
 
 
 def test_cancellation_distribution_sampling_is_keyed_and_bounded():

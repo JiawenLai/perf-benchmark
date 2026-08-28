@@ -21,7 +21,7 @@ from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatDecoder
 from perf_benchmark.plugins.protocol.openai_completions.runtime import OpenAICompletionDecoder
 from perf_benchmark.protocols.sse import SSEFramer
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.core.errors import LifecycleCleanupError
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.resource_identity import ResolvedHubRevision

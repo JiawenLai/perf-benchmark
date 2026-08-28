@@ -10,7 +10,7 @@ from perf_benchmark.cli.commands.dataset_stats import (
     render_html,
     standalone_stats_inputs,
 )
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 
 
 def test_openai_dataset_stats_are_bounded_and_report_lengths(

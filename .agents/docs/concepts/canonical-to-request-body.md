@@ -2,7 +2,7 @@
 
 > 从 Profile 归一化后的统一记录，到真正 HTTP `json_body` / `multipart_body` 之前的数据流。  
 > 重点：每个类型/阶段的**作用**、**角色**、**为什么要这样**；以及**底座模块 vs Plugin** 谁处理、产物是什么。  
-> 代码权威：`datasets/preparation/`、`application/selection_assembly.py`、`application/workload_feed.py`、`application/canonical_protocol.py`、`plugins/protocol/`。  
+> 代码权威：`datasets/preparation/`、`application/preparation/selection_assembly.py`、`application/preparation/workload_feed.py`、`application/preparation/canonical_protocol.py`、`plugins/protocol/`.
 > 图（模块归属 + 产物）：本地 `archify/canonical-to-request-body.html`（生成图，不入库）。
 
 ## 1. 命名澄清

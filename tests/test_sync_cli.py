@@ -5,14 +5,14 @@ import sqlite3
 from argparse import Namespace
 from pathlib import Path
 
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.cli.commands.sync import run_sync
 from perf_benchmark.cli import main
 from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.results.mysql import write_canonical_projection
+from perf_benchmark.plugins.delivery.mysql_result_sink.sink import write_canonical_projection
 from perf_benchmark.results.run_projection import complete_run_projection
 
 
