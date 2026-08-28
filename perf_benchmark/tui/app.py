@@ -45,6 +45,7 @@ from perf_benchmark.tui.definition import (
     parse_composer_perf_benchmark,
     write_observation_exposition,
 )
+from perf_benchmark.tui.errors import format_tui_error
 from perf_benchmark.tui.exposition import (
     ensure_bound_exposition,
     render_bind_guide,
@@ -55,11 +56,13 @@ from perf_benchmark.tui.sweep import render_frozen_unofficial, render_sweep_comp
 from perf_benchmark.plugins.delivery.console_reporter.render import suppress_stdout_report
 from perf_benchmark.tui.wizard import (
     WizardState,
+    WizardStep,
     apply_wizard_value,
     compile_wizard_definition,
     definition_mapping,
     first_invalid_wizard_index,
     hydrate_wizard,
+    looks_like_source_locator,
     options_matching,
     pick_option_label,
     pick_option_text,
@@ -394,7 +397,7 @@ class BenchTui(App):
         if self._bind_guide is not None and not self._bind_guide.done():
             return
         raw = event.value
-        if raw.startswith("/") and " " not in raw:
+        if raw.startswith("/") and " " not in raw and slash_skills_matching(raw):
             self._show_slash_picker(raw)
             return
         if self._picker_kind == "slash":
@@ -402,7 +405,8 @@ class BenchTui(App):
             if self.phase == Phase.CONFIG:
                 step = self._current_step()
                 if step.kind == "pick":
-                    self._enter_wizard_step(query=raw)
+                    query = "" if looks_like_source_locator(raw) else raw
+                    self._enter_wizard_step(query=query)
                 else:
                     self._enter_wizard_step()
             return
@@ -447,7 +451,8 @@ class BenchTui(App):
             filled=(current or None) if step.kind == "field" else None,
         )
         if step.kind == "pick":
-            self._render_pick_options(step, value)
+            query = "" if looks_like_source_locator(value) else value
+            self._render_pick_options(step, query)
             return
         self._picker_kind = ""
 
@@ -769,7 +774,7 @@ class BenchTui(App):
         step = self._current_step()
         if step.kind != "pick":
             return
-        self._render_pick_options(step, query)
+        self._render_pick_options(step, "" if looks_like_source_locator(query) else query)
 
     def _render_pick_options(self, step, query: str) -> None:
         picker = self.query_one("#picker", OptionList)
@@ -842,6 +847,25 @@ class BenchTui(App):
 
     def _apply_wizard_input(self, raw: str) -> None:
         step = self._current_step()
+        if step.kind == "pick" and looks_like_source_locator(raw):
+            if step.id == "dataset":
+                self._keep_dataset_path_for_profile_pick(raw.strip())
+                return
+            self._say("bench", "not a Plugin option · type to search or use ↑↓")
+            composer = self.query_one("#composer", Input)
+            if composer.value != raw:
+                composer.value = raw
+            self._focus_composer()
+            return
+        if (
+            step.kind == "pick"
+            and step.id == "dataset"
+            and not raw.strip()
+            and looks_like_source_locator(str(self._wizard.dataset_config.get("path") or ""))
+        ):
+            self._say("bench", "pick a Dataset Profile · type to search or 1 2 3")
+            self._enter_wizard_step()
+            return
         if step.kind == "pick" and step.multi:
             chosen = list(self._multi_selected)
             self._apply_wizard_value(",".join(chosen) if chosen else "none")
@@ -862,6 +886,26 @@ class BenchTui(App):
                 or ""
             )
         self._apply_wizard_value(value)
+
+    def _keep_dataset_path_for_profile_pick(self, path: str) -> None:
+        """Accept a source locator without consuming the Dataset Profile pick."""
+
+        self._wizard.dataset_config["path"] = path
+        self._write(
+            render_wizard_fact(
+                WizardStep(
+                    id="dataset.path",
+                    contract="dataset",
+                    title="path",
+                    prompt="Dataset path",
+                    kind="field",
+                    yaml_path="activations[corpus].config.path",
+                ),
+                path,
+            )
+        )
+        self._say("bench", "pick a Dataset Profile")
+        self._enter_wizard_step()
 
     def _resolve_pick_input(self, step, raw: str) -> str | None:
         visible = self._picker_ids or [opt for opt, _desc in step.options]
@@ -1085,7 +1129,16 @@ class BenchTui(App):
             self._stop_live_poll()
             self._hide_ask()
             self.query_one("#live", LiveStrip).hide()
-            self._report_error(str(exc))
+            path = str(self._wizard.dataset_config.get("path") or "")
+            if not path and self._effective is not None and self._effective.dataset.path:
+                path = str(self._effective.dataset.path)
+            self._report_error(
+                format_tui_error(
+                    exc,
+                    dataset_plugin=self._wizard.dataset_plugin,
+                    dataset_path=path,
+                )
+            )
             self.phase = Phase.READY
             self._sync_composer(placeholder="/run · /new · /help")
 

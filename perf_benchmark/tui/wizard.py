@@ -22,6 +22,7 @@ from perf_benchmark.plugins.dataset.common import (
     dataset_plugin_for_alias,
     dataset_profile_used_as_locator,
 )
+from perf_benchmark.tui.completion import composer_slash_command, slash_skills_matching
 
 DEFAULT_SAVE_PATH = "benchmark.yaml"
 DEFAULT_DATASET_PATH = "data/requests.jsonl"
@@ -246,6 +247,32 @@ def _dataset_path_plugin_alias(raw: str) -> str | None:
     """Bare names that match an installed Dataset Plugin/Profile are not source paths."""
 
     return dataset_profile_used_as_locator(raw)
+
+
+def looks_like_source_locator(raw: str) -> bool:
+    """True for file/Hub locators, false for Profile names and slash skills.
+
+    ``/Users/me/open_qa.jsonl`` is a path. ``openqa`` is a Dataset Profile.
+    ``/back`` is a command even though ``Path('/back').is_absolute()``.
+    """
+
+    text = raw.strip()
+    if not text:
+        return False
+    if composer_slash_command(text) is not None or slash_skills_matching(text):
+        return False
+    if dataset_plugin_for_alias(text) or dataset_profile_used_as_locator(text):
+        return False
+    normalized = text.replace("\\", "/")
+    if "://" in normalized or normalized.startswith(
+        ("hf:", "huggingface:", "modelscope:", "~/", "./", "../")
+    ):
+        return True
+    path = Path(text)
+    if path.suffix or path.is_absolute():
+        return True
+    parts = [item for item in path.parts if item not in {".", ""}]
+    return len(parts) > 1
 
 
 def schema_choice_options(
