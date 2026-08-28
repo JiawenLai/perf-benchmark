@@ -89,6 +89,27 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
     return tuple(dict.fromkeys(flags))
 
 
+def composer_slash_command(raw: str) -> str | None:
+    """Canonical built-in if `raw` is a command; None for values such as Unix paths.
+
+    ``/save FILE`` and ``/perf-benchmark …`` keep arguments. ``/Users/me/data.jsonl``
+    is not a command: only exact skills and those two argument forms match.
+    """
+
+    text = raw.strip()
+    if not text.startswith("/"):
+        return None
+    folded = text.casefold()
+    if folded == "/perf-benchmark" or folded.startswith("/perf-benchmark "):
+        return "/perf-benchmark"
+    if folded == "/save" or folded.startswith("/save "):
+        return "/save"
+    for cmd in SLASH_COMMANDS:
+        if folded == cmd.casefold():
+            return cmd
+    return None
+
+
 def slash_skills_matching(value: str) -> tuple[tuple[str, str], ...]:
     if not value.startswith("/") or " " in value:
         return ()

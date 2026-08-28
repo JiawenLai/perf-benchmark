@@ -34,6 +34,7 @@ from perf_benchmark.tui.chrome import (
 )
 from perf_benchmark.tui.completion import (
     SLASH_ARG_COMMANDS,
+    composer_slash_command,
     direct_cli_completion_flags,
     slash_skills_matching,
 )
@@ -410,6 +411,9 @@ class BenchTui(App):
 
     def _show_slash_picker(self, value: str) -> None:
         matches = slash_skills_matching(value)
+        if not matches:
+            self._restore_after_non_command_slash(value)
+            return
         picker = self.query_one("#picker", OptionList)
         picker.clear_options()
         self._picker_ids = [cmd for cmd, _meaning in matches]
@@ -417,13 +421,35 @@ class BenchTui(App):
         self._slash_moved = False
         if self.phase == Phase.CONFIG:
             self._hide_ask()
-        if not matches:
-            picker.display = False
-            return
         for i, (cmd, meaning) in enumerate(matches):
             picker.add_option(Option(f"[{i + 1}] {cmd}  —  {meaning}"))
         picker.highlighted = 0
         picker.display = True
+
+    def _restore_after_non_command_slash(self, value: str) -> None:
+        """Keep composer text; `/Users/...` is a path, not an unknown command prefix."""
+
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        picker.display = False
+        self._picker_ids = []
+        self._slash_moved = False
+        if self.phase != Phase.CONFIG:
+            self._picker_kind = ""
+            return
+        step = self._current_step()
+        steps = wizard_steps(self._wizard)
+        current = wizard_current_value(self._wizard, step.id) or step.default or ""
+        self._show_ask(
+            step,
+            index=self._wizard_i,
+            total=len(steps),
+            filled=(current or None) if step.kind == "field" else None,
+        )
+        if step.kind == "pick":
+            self._render_pick_options(step, value)
+            return
+        self._picker_kind = ""
 
     def nudge_slash_highlight(self, delta: int) -> bool:
         if self._picker_kind not in {"slash", "wizard"}:
@@ -534,8 +560,9 @@ class BenchTui(App):
                 self._focus_composer()
             return
         self._say("you", raw)
-        if raw.startswith("/"):
-            if raw.casefold().startswith("/perf-benchmark"):
+        command = composer_slash_command(raw)
+        if command is not None:
+            if command == "/perf-benchmark":
                 try:
                     self._apply_launch(parse_composer_perf_benchmark(raw))
                 except Exception as exc:
@@ -544,6 +571,11 @@ class BenchTui(App):
                 return
             if not self._dispatch_slash(raw):
                 self._say("bench", f"unknown command {raw} · try /help")
+            self._restore_wizard_picker_if_needed()
+            self.call_after_refresh(self._focus_composer)
+            return
+        if raw.startswith("/") and not self._slash_can_be_value():
+            self._say("bench", f"unknown command {raw} · try /help")
             self._restore_wizard_picker_if_needed()
             self.call_after_refresh(self._focus_composer)
             return
@@ -557,6 +589,11 @@ class BenchTui(App):
             return
         self._say("bench", "commands: /run · /edit · /back · /save · /new · /help")
         self._focus_composer()
+
+    def _slash_can_be_value(self) -> bool:
+        if self._bind_guide is not None and not self._bind_guide.done():
+            return True
+        return self.phase in {Phase.BOOT, Phase.CONFIG}
 
     def _dispatch_slash(self, raw: str) -> bool:
         low = raw.strip().casefold()
