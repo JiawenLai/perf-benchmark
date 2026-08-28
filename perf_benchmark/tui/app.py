@@ -27,6 +27,7 @@ from perf_benchmark.tui.chrome import (
     Phase,
     SlashCommandSuggester,
     glyph,
+    startup_logo,
     status_bits,
     terminal_unicode_ok,
 )
@@ -169,6 +170,7 @@ class BenchTui(App):
             suggester.flag_source = self._direct_cli_completion_flags
         if terminal_unicode_ok():
             self.query_one("#composer-box").add_class("rounded")
+        self._write_logo()
         self._say("bench", "Tab completes /commands · errors stay in TUI", dim=True)
         if self.launch.has_definition_input():
             if self.launch.config:
@@ -229,6 +231,17 @@ class BenchTui(App):
     def _write(self, renderable: Any) -> None:
         self._transcript.append(self._plain(renderable))
         self.query_one("#transcript", RichLog).write(renderable)
+
+    def _write_logo(self) -> None:
+        logo = startup_logo()
+        width = max((len(line) for line in logo.splitlines()), default=0)
+        self._transcript.append(logo)
+        self.query_one("#transcript", RichLog).write(
+            Text(logo, style="bold cyan", no_wrap=True, overflow="ignore"),
+            width=width or None,
+            expand=False,
+            shrink=False,
+        )
 
     def _hide_ask(self) -> None:
         ask = self.query_one("#ask", Static)

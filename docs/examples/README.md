@@ -12,7 +12,7 @@
 ```bash
 export PERF_TARGET_API_KEY='sk-xxx'
 # 若启用 mysql-result-sink：
-# export PERF_MYSQL_HOST=127.0.0.1 PERF_MYSQL_USER=bench PERF_MYSQL_PASSWORD=secret PERF_MYSQL_DATABASE=perf
+# export PERF_MYSQL_HOST=127.0.0.1 PERF_MYSQL_USER=bench PERF_MYSQL_PASSWORD=secret PERF_MYSQL_DB=perf
 
 uv run perf-benchmark run --config docs/examples/full-independent-closed-loop-chat.yaml
 ```

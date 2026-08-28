@@ -59,6 +59,7 @@ perf_benchmark = [
   "application/web_assets/*.css",
   "application/web_assets/*.js",
   "tui/*.tcss",
+  "tui/logo.txt",
 ]
 
 [tool.setuptools.data-files]

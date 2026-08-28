@@ -6,22 +6,24 @@
 uv run perf-benchmark web --host 127.0.0.1 --port 8765
 ```
 
-默认状态目录是 `.perf-benchmark-web`。Web worker 仍使用同一套 `WorkloadPreparer`、`ExecutionPlan` 和结果链路，不是另一套压测实现。
+默认状态目录 `.perf-benchmark-web`。Web worker 使用同一套 `WorkloadPreparer`、`ExecutionPlan` 和结果链路。
+
+## TUI 与观测
+
+```bash
+uv run perf-benchmark tui --config case.yaml
+uv run perf-benchmark observe --url http://127.0.0.1:9108/metrics
+```
+
+`tui` 需 TTY；启动后先打印 logo。非 UTF-8 或 `PERF_TUI_ASCII=1` 时打印 `perf-benchmark`。`observe` 只 scrape `/metrics`，Exposition 未开则失败。
 
 ## 日志
 
-所有命令支持：
-
-```bash
---debug
---log-file PATH
---log-max-bytes 10485760
---log-backup-count 5
-```
-
-设置 `PERF_LOG_DIR` 可以改变默认日志目录。日志会做秘密脱敏；不要主动打印 prompt、响应正文或 token。
+全部子命令支持 `--debug`、`--log-file`、`--log-max-bytes`、`--log-backup-count`。`PERF_LOG_DIR` 改变默认日志目录。日志会脱敏；不要打印 prompt、响应正文或 token。
 
 ## Docker
+
+镜像 entrypoint 已是 `perf-benchmark`（版本 `0.4.0`）。配置和源数据只读挂载；prepared、日志和结果必须可写。
 
 ```bash
 docker build -t perf-benchmark:0.4.0 .
@@ -35,33 +37,33 @@ docker run --rm \
   --set benchmark.fact_store.database=/data/results.db
 ```
 
-容器 entrypoint 已经是 `perf-benchmark`。配置和源数据可以只读挂载；prepared、日志和结果目录必须可写。
+容器默认识别 `PERF_OUTPUT_DIR=/data/output`、`PERF_LOG_DIR=/data/logs`、`PERF_RESOURCE_CACHE=/data/resources`。目标服务在宿主机时加 `--add-host host.docker.internal:host-gateway`，并把 `base_url` 指到该主机。
 
 ## Helm
 
-Chart 位于 `helm/perf-benchmark`：
+Chart 在 `helm/perf-benchmark`。默认 toolbox Pod（`sleep infinity`）加 PVC，复制配置后再 `kubectl exec` 跑 CLI。
 
 ```bash
 helm upgrade --install perf-benchmark ./helm/perf-benchmark \
   -f ./helm/perf-benchmark/values-amd64.yaml
 ```
 
-ARM64 使用 `values-arm64.yaml`。Chart 默认提供持久卷和常驻 toolbox Pod，便于复制配置后执行 CLI。生产环境应显式设置镜像仓库、资源、storage class 和 `envFromSecret`。
+ARM64 用 `values-arm64.yaml`。生产环境应设置镜像仓库、资源、storage class 和 `envFromSecret`。卸载不会自动删 PVC。
 
 ## 可选依赖
 
 ```bash
-uv sync --extra datasets      # XLSX 等数据能力已在 dev 中，运行发行环境按需安装
 uv sync --extra tokenizers    # transformers / tiktoken
 uv sync --extra huggingface   # Hugging Face datasets
-uv sync --extra mysql         # MySQL sink/sync
+uv sync --extra mysql         # MySQL sink / sync
+uv sync --extra datasets      # 发行环境的 XLSX 等
 ```
 
-## 故障定位顺序
+## 故障定位
 
-1. `run --help-config` 确认字段和枚举。
-2. `stats --config ...` 单独验证数据准备。
-3. 检查 Profile 与 protocol 的 input capability 是否匹配。
-4. 检查 work dir、SQLite 和 exporter output 是否可写。
-5. 使用 `--debug` 查看脱敏堆栈。
-6. 客户端健康不达标时，先看 event-loop lag、CPU/RSS、连接获取、feed starvation 和 result queue diagnostics。
+1. `run --help-config` 核对字段。
+2. `stats --config ...` 单独验证准备。
+3. 核对 Profile 与 protocol 的 input capability。
+4. 核对 work dir、SQLite、exporter output 可写。
+5. `--debug` 看脱敏堆栈。
+6. 客户端不健康时先看 event-loop lag、CPU/RSS、连接、feed starvation 和 result queue。

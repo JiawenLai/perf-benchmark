@@ -12,6 +12,7 @@ from perf_benchmark.cli.commands.tui import add_tui_parser, run_tui
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
+from perf_benchmark.tui.chrome import STARTUP_LOGO
 
 
 EXAMPLE = (
@@ -56,6 +57,22 @@ def _empty_result():
         result_projection=None,
         capacity_search=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_tui_prints_startup_logo_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("perf_benchmark.tui.chrome.terminal_unicode_ok", lambda: True)
+    app = BenchTui()
+    async with app.run_test(size=(200, 40)) as pilot:
+        await pilot.pause(0.05)
+        text = app.transcript_plain()
+        assert text.startswith(STARTUP_LOGO)
+        assert text.index("Tab completes /commands") > 0
+
+
+def test_readme_logo_matches_tui_startup_logo() -> None:
+    readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
+    assert STARTUP_LOGO in readme
 
 
 @pytest.mark.asyncio
