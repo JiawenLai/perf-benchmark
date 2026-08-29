@@ -5,16 +5,14 @@ import pytest
 
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
-from perf_benchmark.config.models import DatasetConfig
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.host.contracts import ProtocolProvider, WorkloadCompilation
+from perf_benchmark.plugins.host.registry import PluginRegistry
 from perf_benchmark.plugins.dataset.openai_messages.plugin import (
-    DESCRIPTOR as MESSAGES_DESCRIPTOR,
+    SPEC as MESSAGES_SPEC,
 )
-from perf_benchmark.plugins.protocol.openai_chat.plugin import DESCRIPTOR as CHAT_DESCRIPTOR
-from perf_benchmark.plugins.selection.default.plugin import DESCRIPTOR as SELECTION_DESCRIPTOR
+from perf_benchmark.plugins.protocol.openai_chat.plugin import SPEC as CHAT_SPEC
+from perf_benchmark.plugins.selection.default.plugin import SPEC as SELECTION_SPEC
 from perf_benchmark.plugins.workload.fixed_concurrency.plugin import (
-    DESCRIPTOR as FIXED_DESCRIPTOR,
+    SPEC as FIXED_SPEC,
 )
 
 
@@ -24,7 +22,7 @@ def _definition(tmp_path: Path) -> dict[str, object]:
             "seed": 17,
             "fact_store": {"database": str(tmp_path / "facts.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -74,31 +72,31 @@ def test_new_definition_compiles_to_typed_chassis_config(tmp_path: Path) -> None
 
 def test_fixed_concurrency_list_compiles_to_sweep_points(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["activations"][2]["config"]["concurrency"] = [1, 2, 4]
+    data["plugins"][2]["config"]["concurrency"] = [1, 2, 4]
     config = compile_mapping(data)
     assert config.trials.concurrencies == (1, 2, 4)
 
 
 def test_fixed_concurrency_list_must_be_unique(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["activations"][2]["config"]["concurrency"] = [1, 1]
+    data["plugins"][2]["config"]["concurrency"] = [1, 1]
     with pytest.raises(ValueError, match="unique"):
         compile_mapping(data)
 
 
 def test_activation_names_are_unique(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["activations"] = [*data["activations"], data["activations"][0]]
-    with pytest.raises(ValueError, match="activation names must be unique"):
+    data["plugins"] = [*data["plugins"], data["plugins"][0]]
+    with pytest.raises(ValueError, match="plugin names must be unique"):
         BenchmarkDefinition.model_validate(data)
 
 
 def test_definition_requires_explicit_selection_activation(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["activations"] = [
-        item for item in data["activations"] if item["plugin"] != "selection"
+    data["plugins"] = [
+        item for item in data["plugins"] if item["plugin"] != "selection"
     ]
-    with pytest.raises(ValueError, match="selection.*requires 1..1 provider"):
+    with pytest.raises(ValueError, match="exactly one 'selection' plugin"):
         compile_mapping(data)
 
 
@@ -111,10 +109,10 @@ def test_chassis_selection_fallback_is_removed(tmp_path: Path) -> None:
 
 def test_contract_provider_does_not_depend_on_activation_name(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["activations"][0]["name"] = "corpus-a"
-    data["activations"][1]["name"] = "selection-plan"
-    data["activations"][2]["name"] = "load-plan"
-    data["activations"][3]["name"] = "primary-api"
+    data["plugins"][0]["name"] = "corpus-a"
+    data["plugins"][1]["name"] = "selection-plan"
+    data["plugins"][2]["name"] = "load-plan"
+    data["plugins"][3]["name"] = "primary-api"
 
     config = compile_mapping(data)
 
@@ -124,7 +122,7 @@ def test_contract_provider_does_not_depend_on_activation_name(tmp_path: Path) ->
         "load-plan",
         "primary-api",
     ]
-    assert {item["contract"] for item in config.contract_bindings} == {
+    assert {item["kind"] for item in config.plugin_set} == {
         "dataset",
         "selection",
         "workload",
@@ -135,20 +133,17 @@ def test_contract_provider_does_not_depend_on_activation_name(tmp_path: Path) ->
 def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def discover(catalog: IndependentPluginCatalog) -> None:
-        catalog.contract("dataset", "1", DatasetConfig)
-        catalog.contract("workload", "1", WorkloadCompilation)
-        catalog.contract("protocol", "1", ProtocolProvider)
-        catalog.register(replace(MESSAGES_DESCRIPTOR, plugin="acme/corpus-v9"))
-        catalog.register(SELECTION_DESCRIPTOR)
-        catalog.register(replace(FIXED_DESCRIPTOR, plugin="acme/closed-load-v9"))
-        catalog.register(replace(CHAT_DESCRIPTOR, plugin="acme/chat-wire-v9"))
+    def discover(catalog: PluginRegistry) -> None:
+        catalog.register(replace(MESSAGES_SPEC, name="acme/corpus-v9"))
+        catalog.register(SELECTION_SPEC)
+        catalog.register(replace(FIXED_SPEC, name="acme/closed-load-v9"))
+        catalog.register(replace(CHAT_SPEC, name="acme/chat-wire-v9"))
 
-    monkeypatch.setattr(IndependentPluginCatalog, "discover_entry_points", discover)
+    monkeypatch.setattr(PluginRegistry, "discover", discover)
     data = _definition(tmp_path)
-    data["activations"][0]["plugin"] = "acme/corpus-v9"
-    data["activations"][2]["plugin"] = "acme/closed-load-v9"
-    data["activations"][3]["plugin"] = "acme/chat-wire-v9"
+    data["plugins"][0]["plugin"] = "acme/corpus-v9"
+    data["plugins"][2]["plugin"] = "acme/closed-load-v9"
+    data["plugins"][3]["plugin"] = "acme/chat-wire-v9"
 
     config = compile_mapping(data)
 
@@ -165,7 +160,7 @@ def test_yaml_loader_accepts_only_the_new_definition(tmp_path: Path) -> None:
 benchmark:
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:
@@ -197,7 +192,7 @@ def test_activation_tokenizer_path_resolves_relative_to_definition(tmp_path: Pat
 benchmark:
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:

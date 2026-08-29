@@ -23,7 +23,7 @@ class FixedActiveSessionsPluginConfig(SessionWorkloadPluginConfig):
 
 class FixedActiveSessionsWorkloadPlugin(WorkloadPlugin):
     plugin = "fixed-active-sessions"
-    config_schema = FixedActiveSessionsPluginConfig
+    config_model = FixedActiveSessionsPluginConfig
 
     def create(
         self,
@@ -38,7 +38,7 @@ class FixedActiveSessionsWorkloadPlugin(WorkloadPlugin):
 
 
 PLUGIN = FixedActiveSessionsWorkloadPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 FixedActiveSessionsPluginFactory = FixedActiveSessionsWorkloadPlugin
 
 
@@ -47,7 +47,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "FixedActiveSessionsPluginConfig",
     "FixedActiveSessionsPluginFactory",
     "FixedActiveSessionsWorkloadPlugin",

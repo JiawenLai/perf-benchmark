@@ -27,12 +27,12 @@ from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import (
@@ -113,16 +113,16 @@ def _normalize_record(normalizer, record):
         for item in built_in_profile_definitions()
         if item.name == "production-trace"
     )
-    batch = ProfileInputBatch(
+    batch = InputBatch(
         source_record_batch([record]),
-        ProfileBatchContext(
+        BatchContext(
             ("trace.jsonl:1",),
             (0,),
             1,
-            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         normalizer,
         batch,
         "production-trace@2",

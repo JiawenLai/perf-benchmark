@@ -23,7 +23,7 @@ from perf_benchmark.scheduling.specs import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.application.preparation.workload_feed import WorkloadFeed
 from perf_benchmark.engine.policies.cancellation import CancellationPlan
 from perf_benchmark.engine.policies.retry import RequestRetryPlan, RetryPolicy
@@ -62,7 +62,7 @@ class SchedulingResolution:
 
     workload_kind: str
     plan: ResolutionPlan
-    workload_binding: PluginBinding
+    workload_binding: PluginInstance
     policies: tuple[PolicyBinding, ...]
     workload: SchedulingWorkload
     cancellation: ResponseCancellationConfig | None = None
@@ -70,7 +70,7 @@ class SchedulingResolution:
 
     def apply_to(self, graph: PluginGraph) -> PluginGraph:
         # Scheduling Components belong to the Workload Plugin, not the public graph.
-        return graph.with_slot_bindings({"workload": (self.workload_binding,)})
+        return graph.with_slot_plugins({"workload": (self.workload_binding,)})
 
 
 def resolve_trial_input(

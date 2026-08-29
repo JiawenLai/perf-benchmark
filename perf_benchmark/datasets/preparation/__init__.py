@@ -1,7 +1,7 @@
 """Canonical dataset preparation contracts and the published record store.
 
 The preparation package is deliberately independent of source formats and protocol encoders.  A
-``CanonicalWorkloadRecord`` is the only record shape allowed beyond normalization; the physical source
+``Sample`` is the only record shape allowed beyond normalization; the physical source
 and preparation ledger are separate concerns.
 """
 
@@ -32,7 +32,7 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.datasets.preparation.parquet_store import PreparedDatasetStore
 
-class CanonicalInputKind(str, Enum):
+class InputKind(str, Enum):
     CHAT = "chat"
     COMPLETION = "completion"
     EMBEDDING = "embedding"
@@ -103,12 +103,12 @@ class HistoricalTokenUsage:
 
 
 @dataclass(frozen=True, slots=True)
-class CanonicalWorkloadRecord:
+class Sample:
     """Source-format-independent workload facts produced by a Dataset Profile."""
 
     source_request_id: str
     model_input: ModelInput
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     source_order: int
     request_projection_id: str | None = None
     user_key: str | None = None
@@ -156,7 +156,7 @@ class NormalizationRejection:
 
 
 @dataclass(frozen=True, slots=True)
-class PreparedDatasetRef:
+class Corpus:
     """Minimal locator for a published prepared result."""
 
     location: Path
@@ -391,7 +391,7 @@ def _from_jsonable(value: Any) -> Any:
 def _input_to_obj(value: ModelInput) -> dict[str, Any]:
     if isinstance(value, ChatInput):
         return {
-            "kind": CanonicalInputKind.CHAT.value,
+            "kind": InputKind.CHAT.value,
             "messages": [
                 {"role": item.role, "content": _jsonable(item.content), "extra": _jsonable(item.extra)}
                 for item in value.messages
@@ -400,19 +400,19 @@ def _input_to_obj(value: ModelInput) -> dict[str, Any]:
             "tool_choice": _jsonable(value.tool_choice),
         }
     if isinstance(value, CompletionInput):
-        return {"kind": CanonicalInputKind.COMPLETION.value, "prompt": value.prompt}
+        return {"kind": InputKind.COMPLETION.value, "prompt": value.prompt}
     if isinstance(value, EmbeddingInput):
-        return {"kind": CanonicalInputKind.EMBEDDING.value, "texts": _jsonable(value.texts)}
+        return {"kind": InputKind.EMBEDDING.value, "texts": _jsonable(value.texts)}
     if isinstance(value, RerankInput):
-        return {"kind": CanonicalInputKind.RERANK.value, "query": value.query, "documents": _jsonable(value.documents)}
+        return {"kind": InputKind.RERANK.value, "query": value.query, "documents": _jsonable(value.documents)}
     if isinstance(value, AudioInput):
-        return {"kind": CanonicalInputKind.AUDIO.value, "media": _jsonable(value.media)}
+        return {"kind": InputKind.AUDIO.value, "media": _jsonable(value.media)}
     raise TypeError(f"unsupported model input: {type(value)!r}")
 
 
 def _input_from_obj(value: Mapping[str, Any]) -> ModelInput:
     kind = value["kind"]
-    if kind == CanonicalInputKind.CHAT.value:
+    if kind == InputKind.CHAT.value:
         return ChatInput(
             messages=tuple(
                 Message(
@@ -423,19 +423,19 @@ def _input_from_obj(value: Mapping[str, Any]) -> ModelInput:
             tools=tuple(_from_jsonable(value.get("tools") or ())),
             tool_choice=_from_jsonable(value.get("tool_choice")),
         )
-    if kind == CanonicalInputKind.COMPLETION.value:
+    if kind == InputKind.COMPLETION.value:
         return CompletionInput(value["prompt"])
-    if kind == CanonicalInputKind.EMBEDDING.value:
+    if kind == InputKind.EMBEDDING.value:
         return EmbeddingInput(tuple(_from_jsonable(value["texts"])))
-    if kind == CanonicalInputKind.RERANK.value:
+    if kind == InputKind.RERANK.value:
         return RerankInput(value["query"], tuple(_from_jsonable(value["documents"])))
-    if kind == CanonicalInputKind.AUDIO.value:
+    if kind == InputKind.AUDIO.value:
         media = _from_jsonable(value["media"])
         return AudioInput(media)
     raise ValueError(f"unsupported canonical input kind: {kind!r}")
 
 
-def record_to_obj(record: CanonicalWorkloadRecord) -> dict[str, Any]:
+def record_to_obj(record: Sample) -> dict[str, Any]:
     usage = record.historical_usage
     return {
         "source_request_id": record.source_request_id,
@@ -459,11 +459,11 @@ def record_to_obj(record: CanonicalWorkloadRecord) -> dict[str, Any]:
     }
 
 
-def record_from_obj(value: Mapping[str, Any]) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+def record_from_obj(value: Mapping[str, Any]) -> Sample:
+    return Sample(
         source_request_id=str(value["source_request_id"]),
         model_input=_input_from_obj(value["model_input"]),
-        input_kind=CanonicalInputKind(value["input_kind"]),
+        input_kind=InputKind(value["input_kind"]),
         source_order=int(value["source_order"]),
         user_key=value.get("user_key"),
         request_projection_id=value.get("request_projection_id"),
@@ -482,18 +482,18 @@ def record_from_obj(value: Mapping[str, Any]) -> CanonicalWorkloadRecord:
     )
 
 
-def record_to_json(record: CanonicalWorkloadRecord) -> str:
+def record_to_json(record: Sample) -> str:
     return json.dumps(record_to_obj(record), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def record_from_json(value: str) -> CanonicalWorkloadRecord:
+def record_from_json(value: str) -> Sample:
     return record_from_obj(json.loads(value))
 
 
 __all__ = [
-    "CanonicalInputKind", "CanonicalWorkloadRecord", "HistoricalTokenUsage",
+    "InputKind", "Sample", "HistoricalTokenUsage",
     "MediaLocator", "NormalizationRejection", "PreparationLedger",
-    "PreparedDatasetRef",
+    "Corpus",
     "PreparedDatasetStore", "ToolCall", "ToolDefinition", "record_from_json", "record_to_json",
     "record_from_obj", "record_to_obj",
 ]

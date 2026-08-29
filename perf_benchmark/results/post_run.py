@@ -1,23 +1,20 @@
 from __future__ import annotations
 
-from perf_benchmark.plugins.host.activation import PluginBinding
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import PluginInstance
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 
-def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginBinding:
-    catalog = frozen_catalog()
-    activation = catalog.activate(
-        {
-            "name": plugin,
-            "plugin": plugin,
-            "config": config,
-        },
-        expected_scope="execution",
+def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginInstance:
+    return plugin_registry().create(
+        contract,
+        plugin,
+        config,
+        context=None,
+        instance_name=plugin,
     )
-    return catalog.bind(activation, contract, None)
 
 
-def configured_reporter_bindings(config, bindings=None) -> tuple[PluginBinding, ...]:
+def configured_reporter_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
     if bindings is not None:
         return tuple(bindings)
     return tuple(
@@ -26,7 +23,7 @@ def configured_reporter_bindings(config, bindings=None) -> tuple[PluginBinding, 
     )
 
 
-def configured_result_sink_bindings(config, bindings=None) -> tuple[PluginBinding, ...]:
+def configured_result_sink_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
     if bindings is not None:
         return tuple(bindings)
     return tuple(

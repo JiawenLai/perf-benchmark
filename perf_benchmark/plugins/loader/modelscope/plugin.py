@@ -12,6 +12,5 @@ class ModelScopeLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = ModelScopeLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "ModelScopeLoaderPlugin", "PLUGIN", "decode"]
+__all__ = ["ModelScopeLoaderPlugin", "PLUGIN", "decode"]

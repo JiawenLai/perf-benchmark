@@ -15,7 +15,7 @@ from perf_benchmark.config.benchmark_definition import (
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 
 
 PRIVATE_POLICY_PLUGIN_NAMES = frozenset(
@@ -34,8 +34,8 @@ PRIVATE_POLICY_PLUGIN_NAMES = frozenset(
 )
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
@@ -47,7 +47,7 @@ def _definition(tmp_path: Path) -> dict[str, object]:
             "seed": 11,
             "fact_store": {"database": str(tmp_path / "facts.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -73,7 +73,7 @@ def _definition(tmp_path: Path) -> dict[str, object]:
 
 
 def test_private_policy_plugin_names_are_not_installable() -> None:
-    installed = {item["plugin"] for item in _catalog().installed()}
+    installed = {item.name for item in _catalog().all()}
     assert installed.isdisjoint(PRIVATE_POLICY_PLUGIN_NAMES)
 
 
@@ -81,14 +81,14 @@ def test_private_policy_plugin_names_are_not_installable() -> None:
 def test_missing_required_contract_fails_explicitly(tmp_path: Path, contract: str) -> None:
     data = _definition(tmp_path)
     if contract == "protocol":
-        data["activations"] = [
-            item for item in data["activations"] if item["name"] != "target"
+        data["plugins"] = [
+            item for item in data["plugins"] if item["name"] != "target"
         ]
     else:
-        data["activations"] = [
-            item for item in data["activations"] if item["name"] != contract
+        data["plugins"] = [
+            item for item in data["plugins"] if item["name"] != contract
         ]
-    with pytest.raises(ValueError, match=rf"{contract}.*requires 1\.\.1 provider"):
+    with pytest.raises(ValueError, match=rf"exactly one '{contract}' plugin"):
         compile_mapping(data)
 
 
@@ -98,7 +98,7 @@ def _write_minimal_definition(path: Path) -> Path:
 benchmark:
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:
@@ -122,10 +122,10 @@ activations:
 
 def test_set_cannot_create_a_new_activation_index(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
-    with pytest.raises(ValueError, match="override path has no Activation index"):
+    with pytest.raises(ValueError, match="override path has no Plugin instance index"):
         load_effective_config(
             path,
-            overrides=("activations.4.config.concurrency=1",),
+            overrides=("plugins.4.config.concurrency=1",),
         )
 
 
@@ -134,14 +134,14 @@ def test_set_cannot_replace_activation_plugin(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
         load_effective_config(
             path,
-            overrides=("activations.0.plugin=field-map-dataset",),
+            overrides=("plugins.0.plugin=field-map-dataset",),
         )
-    # Activation display name may be edited; Plugin identity may not.
+    # Plugin instance display name may be edited; Plugin identity may not.
     config = load_effective_config(
         path,
-        overrides=("activations.2.name=renamed-workload",),
+        overrides=("plugins.2.name=renamed-workload",),
     )
-    workload = next(item for item in config.plugin_set if "workload" in item["provides"])
+    workload = next(item for item in config.plugin_set if item["kind"] == "workload")
     assert workload["name"] == "renamed-workload"
     assert workload["plugin"] == "fixed-concurrency"
 

@@ -8,34 +8,34 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
 
 
-def _batch(row: dict[str, object], source_order: int = 3) -> ProfileInputBatch:
-    return ProfileInputBatch(
+def _batch(row: dict[str, object], source_order: int = 3) -> InputBatch:
+    return InputBatch(
         source_record_batch([row]),
-        ProfileBatchContext(
+        BatchContext(
             ("conversation.jsonl:1",),
             (source_order,),
             1,
-            ProfileBatchLimits(16, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(16, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
 
 
 def _records(profile: str, row: dict[str, object]):
     definition = next(item for item in built_in_profile_definitions() if item.name == profile)
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         definition.create({}),
         _batch(row),
         f"{definition.name}@{definition.version}",
@@ -47,16 +47,16 @@ def _records(profile: str, row: dict[str, object]):
 
 def _records_batch(profile: str, rows: list[dict[str, object]], unit_kind: str):
     definition = next(item for item in built_in_profile_definitions() if item.name == profile)
-    batch = ProfileInputBatch(
+    batch = InputBatch(
         source_record_batch(rows),
-        ProfileBatchContext(
+        BatchContext(
             tuple(f"fixture:{index}" for index in range(len(rows))),
             tuple(range(len(rows))),
             1,
-            ProfileBatchLimits(16, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(16, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         definition.create({}),
         batch,
         f"{definition.name}@{definition.version}",
@@ -159,7 +159,7 @@ def test_session_preparation_reopens_complete_candidates_without_source_schema(t
         resolve_source_route(profile="sharegpt-multi"),
         unit_kind="session",
     )
-    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
     from perf_benchmark.datasets.preparation import PreparedDatasetStore
 
     construction = WorkloadConstruction(WorkloadView.SESSION)
@@ -184,7 +184,7 @@ def _trace_records(row: dict[str, object]):
             "hmac_key": "secret",
         }
     )
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         normalizer,
         _batch(row),
         "production-trace@2",

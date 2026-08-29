@@ -116,4 +116,4 @@ async def test_save_persists_direct_cli_overlay_not_commented_tokens(
     assert "# Direct CLI" not in saved
     loaded = load_effective_config(dest)
     assert loaded.trials.concurrencies == (9,)
-    assert yaml.safe_load(saved)["activations"][2]["config"]["concurrency"] == 9
+    assert yaml.safe_load(saved)["plugins"][2]["config"]["concurrency"] == 9

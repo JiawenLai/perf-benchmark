@@ -9,8 +9,8 @@ import pytest
 from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.path_index import iter_disk_sorted_files
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     NormalizationRejection,
     PreparationLedger,
     PreparedDatasetStore,
@@ -25,11 +25,11 @@ def _record(
     request_projection_id: str | None,
     session_key: str | None = None,
     turn_ordinal: int | None = None,
-) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+) -> Sample:
+    return Sample(
         source_request_id=source_request_id,
         model_input=ChatInput((Message("user", source_request_id),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=source_order,
         request_projection_id=request_projection_id,
         session_key=session_key,
@@ -124,7 +124,7 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
     assert not tuple(tmp_path.glob(".preparation-rejections-*"))
     metadata = json.loads((prepared.location / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["rejection_counts"] == {"filtered": 25}
-    assert "source_rows=25 accepted_canonical_records=0 rejected_records=25" in caplog.text
+    assert "corpus_published source_rows=25 accepted_samples=0 rejected_records=25" in caplog.text
     assert 'rejection_counts={"filtered":25}' in caplog.text
 
 

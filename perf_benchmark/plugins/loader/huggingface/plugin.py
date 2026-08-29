@@ -13,6 +13,5 @@ class HuggingFaceLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = HuggingFaceLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "HuggingFaceLoaderPlugin", "PLUGIN", "decode"]
+__all__ = ["HuggingFaceLoaderPlugin", "PLUGIN", "decode"]

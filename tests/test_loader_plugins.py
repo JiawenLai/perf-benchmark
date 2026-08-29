@@ -2,12 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderCatalog, LoaderError
+from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 
-def test_loader_catalog_registers_one_plugin_per_format() -> None:
-    catalog = LoaderCatalog.discover()
-    names = {item.name for item in catalog.all()}
+def test_common_registry_owns_one_plugin_per_loader() -> None:
+    names = {item.name for item in plugin_registry().all("loader")}
     assert names == {
         "json",
         "jsonl",

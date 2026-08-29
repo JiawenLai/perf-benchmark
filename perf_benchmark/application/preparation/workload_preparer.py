@@ -11,7 +11,7 @@ from typing import Awaitable, Callable
 
 from pydantic import BaseModel
 
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 from perf_benchmark.application.run.async_runtime import run_blocking
@@ -264,23 +264,17 @@ class WorkloadPreparer:
             config = config.model_copy(
                 update={"target": config.target.model_copy(update={"model": model})}
             )
-            catalog = frozen_catalog()
-            protocol_activation = catalog.activate(
+            provider = plugin_registry().create(
+                "protocol",
+                config.target.protocol.kind,
                 {
-                    "name": config.target.protocol.kind,
-                    "plugin": f"{config.target.protocol.kind}",
-                    "config": {
-                        "base_url": config.target.base_url,
-                        "model": config.target.model,
-                        **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
-                        "extra_headers": config.target.extra_headers,
-                        "extra_body": config.target.extra_body,
-                    },
+                    "base_url": config.target.base_url,
+                    "model": config.target.model,
+                    **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
+                    "extra_headers": config.target.extra_headers,
+                    "extra_body": config.target.extra_body,
                 },
-                expected_scope="run",
-            )
-            provider = catalog.bind(
-                protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
+                context=DefinitionCompileContext(config.results.database),
             ).provider
             object.__setattr__(config, "_protocol_provider", provider)
             run_snapshot = create_run_snapshot(

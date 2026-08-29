@@ -10,22 +10,20 @@ from perf_benchmark.application.preparation.canonical_protocol import (
 )
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
 )
 from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesEncoder
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 
 def _capabilities(plugin: str):
-    catalog = frozen_catalog()
-    activation = catalog.activate(
-        {"name": "protocol", "plugin": plugin, "config": {"base_url": "http://target"}},
-        expected_scope="run",
-    )
-    return catalog.bind(
-        activation, "protocol", DefinitionCompileContext(Path("facts.sqlite"))
+    return plugin_registry().create(
+        "protocol",
+        plugin,
+        {"base_url": "http://target"},
+        context=DefinitionCompileContext(Path("facts.sqlite")),
     ).provider.capabilities
 
 
@@ -42,7 +40,7 @@ def test_protocol_capabilities_are_queryable_and_frozen() -> None:
 def test_static_protocol_input_mismatch_is_rejected_before_io() -> None:
     with pytest.raises(ProtocolCompatibilityError):
         validate_protocol_input_kind(
-            CanonicalInputKind.EMBEDDING, "openai-chat", _capabilities("openai-chat")
+            InputKind.EMBEDDING, "openai-chat", _capabilities("openai-chat")
         )
 
 
@@ -73,10 +71,10 @@ def test_non_stream_protocol_declares_no_stream_events() -> None:
 def test_selected_record_semantics_require_explicit_protocol_capabilities(
     model_input, metadata, feature
 ) -> None:
-    record = CanonicalWorkloadRecord(
+    record = Sample(
         source_request_id="selected",
         model_input=model_input,
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=0,
         metadata=metadata,
     )
@@ -98,10 +96,10 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
 
 
 def test_selected_record_honors_declared_request_controls() -> None:
-    record = CanonicalWorkloadRecord(
+    record = Sample(
         source_request_id="selected",
         model_input=ChatInput((Message("user", "hello"),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=0,
         metadata={"request_controls": {"temperature": 0.2}},
     )

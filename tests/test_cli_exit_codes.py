@@ -322,14 +322,14 @@ def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> Non
     assert cli.main(["run", "--help-config", "benchmark"]) == 0
     output = capsys.readouterr().out
     assert "benchmark.fact_store.database" in output
-    assert "activations" not in output
+    assert "plugins" not in output
 
     assert cli.main(["run", "--help-config", "missing"]) == 2
     assert "unknown configuration section" in capsys.readouterr().err
 
 
 def test_help_config_lists_installed_plugins(capsys) -> None:
-    assert cli.main(["run", "--help-config", "activations"]) == 0
+    assert cli.main(["run", "--help-config", "plugins"]) == 0
     output = capsys.readouterr().out
     assert "openai-messages-dataset" in output
     assert "fixed-concurrency" in output
@@ -346,7 +346,7 @@ def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -
 benchmark:
   fact_store:
     database: result.db
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -371,7 +371,7 @@ activations:
             "--config",
             str(config),
             "--set",
-            "activations.2.config.api_key=ultra-private-marker",
+            "plugins.2.config.api_key=ultra-private-marker",
         ]
     ) == 2
     captured = capsys.readouterr()

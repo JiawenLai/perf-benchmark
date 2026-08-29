@@ -16,7 +16,7 @@ class SharegptSingleDatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = SharegptSingleDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -26,7 +26,7 @@ def register(catalog) -> None:
 
 __all__ = [
     "SharegptSingleDatasetPlugin",
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PROFILE_DEFINITION",
     "register",

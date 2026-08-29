@@ -58,7 +58,7 @@ class UIHostApi:
 
 @dataclass(frozen=True, slots=True)
 class UIPluginManifest:
-    """Validated UI plugin metadata; activation remains a Host decision."""
+    """Validated UI plugin metadata; plugin_instance remains a Host decision."""
 
     plugin_id: str
     version: str

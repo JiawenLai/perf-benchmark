@@ -899,7 +899,7 @@ class BenchTui(App):
                     title="path",
                     prompt="Dataset path",
                     kind="field",
-                    yaml_path="activations[corpus].config.path",
+                    yaml_path="plugins[corpus].config.path",
                 ),
                 path,
             )

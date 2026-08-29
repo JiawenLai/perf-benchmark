@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
 
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.plugins.protocol.common import (
     ProtocolPluginFactory,
@@ -17,7 +17,7 @@ from perf_benchmark.plugins.protocol.common import (
 class ProtocolPlugin(ABC):
     """Abstract Protocol Plugin: one wire protocol, one package.
 
-    Concrete Plugins declare identity, Activation schema, protocol config type,
+    Concrete Plugins declare identity, configuration model, protocol config type,
     and the runtime (client/target/streaming/capabilities). The Chassis compiles
     that into ``ProtocolProvider``.
     """
@@ -32,8 +32,8 @@ class ProtocolPlugin(ABC):
 
     @property
     @abstractmethod
-    def config_schema(self) -> type[BaseModel]:
-        """Strict Activation schema (base URL, endpoint, stream, keys, extras)."""
+    def config_model(self) -> type[BaseModel]:
+        """Strict configuration model (base URL, endpoint, stream, keys, extras)."""
 
     @property
     @abstractmethod
@@ -59,19 +59,18 @@ class ProtocolPlugin(ABC):
     ) -> ProtocolProvider:
         return self.create(config, context)
 
-    def descriptor(self) -> PluginDescriptor:
-        return PluginDescriptor(
-            plugin=self.plugin,
+    def spec(self) -> PluginSpec:
+        return PluginSpec(
+            name=self.plugin,
+            kind="protocol",
             version=self.version,
-            scope="run",
-            config_schema=self.config_schema,
-            provides=("protocol",),
+            config_model=self.config_model,
             factory=self,
             source=type(self).__module__,
         )
 
-    def register(self, catalog: IndependentPluginCatalog) -> None:
-        catalog.register(self.descriptor())
+    def register(self, registry: PluginRegistry) -> None:
+        registry.register(self.spec())
 
 
 __all__ = ["ProtocolPlugin", "ProtocolRuntimeDefinition"]

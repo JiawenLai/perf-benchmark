@@ -8,8 +8,8 @@ from pathlib import Path
 import duckdb
 
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
 )
 from perf_benchmark.datasets.preparation.canonical_arrow import canonical_record
@@ -24,10 +24,10 @@ from perf_benchmark.datasets.preparation.generation import (
 
 @dataclass(frozen=True, slots=True)
 class EmpiricalArchetype:
-    records: tuple[CanonicalWorkloadRecord, ...]
+    records: tuple[Sample, ...]
 
     @property
-    def input_kind(self) -> CanonicalInputKind:
+    def input_kind(self) -> InputKind:
         return self.records[0].input_kind
 
 
@@ -56,7 +56,7 @@ class EmpiricalStructureFeatures:
 @dataclass(frozen=True, slots=True)
 class EmpiricalWorkloadModel:
     version: str
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: WorkloadUnitKind
     archetypes: tuple[EmpiricalArchetype, ...]
     sample_limit: int
@@ -67,7 +67,7 @@ class EmpiricalWorkloadModel:
         cls,
         canonical_path: Path,
         *,
-        input_kind: CanonicalInputKind,
+        input_kind: InputKind,
         unit_kind: WorkloadUnitKind,
         sample_limit: int,
         max_turns: int,
@@ -121,7 +121,7 @@ class EmpiricalWorkloadModel:
                 )
         if not archetypes:
             raise ValueError("empirical model has no bounded workload archetypes")
-        if input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}:
+        if input_kind in {InputKind.CHAT, InputKind.COMPLETION}:
             missing = [
                 record.source_request_id
                 for archetype in archetypes
@@ -148,14 +148,14 @@ class EmpiricalWorkloadModel:
 
     def generate(
         self, *, count: int, global_seed: int, tokenizer
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    ) -> Iterator[Sample]:
         yield from self.generate_ordinals(
             range(count), global_seed=global_seed, tokenizer=tokenizer
         )
 
     def generate_ordinals(
         self, ordinals, *, global_seed: int, tokenizer
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    ) -> Iterator[Sample]:
         for unit_ordinal in ordinals:
             rng = random.Random(
                 derive_generation_seed(
@@ -174,12 +174,12 @@ class EmpiricalWorkloadModel:
                 )
                 output_limit = (
                     source.historical_usage.completion_tokens
-                    if self.input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}
+                    if self.input_kind in {InputKind.CHAT, InputKind.COMPLETION}
                     else None
                 )
                 text = extract_canonical_text(source)
                 prepared_count = len(tokenizer.encode(text, add_special_tokens=False)) if text else 0
-                yield CanonicalWorkloadRecord(
+                yield Sample(
                     source_request_id=request_id,
                     request_projection_id=None if session else request_id,
                     model_input=source.model_input,

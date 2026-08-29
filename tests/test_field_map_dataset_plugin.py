@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import ChatInput, Message
-from perf_benchmark.datasets.preparation import CanonicalInputKind
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
@@ -19,18 +19,18 @@ def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
     definition = next(
         item for item in built_in_profile_definitions() if item.name == "field-map"
     )
-    batch = ProfileInputBatch(
+    batch = InputBatch(
         source_record_batch(
             [{"qid": "q-7", "question": "What is 2+2?", "gold": "4"}]
         ),
-        ProfileBatchContext(
+        BatchContext(
             ("rows.jsonl:1",),
             (2,),
             1,
-            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         definition.create({"prompt": "question", "answer": "gold", "id": "qid"}),
         batch,
         f"{definition.name}@{definition.version}",
@@ -44,7 +44,7 @@ def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
     record = records[0]
     assert record.source_request_id == "q-7"
     assert record.source_order == 2
-    assert record.input_kind == CanonicalInputKind.CHAT
+    assert record.input_kind == InputKind.CHAT
     assert record.model_input == ChatInput((Message("user", "What is 2+2?"),))
     assert record.historical_response == "4"
     assert record.metadata == {"profile": "field-map", "prompt_field": "question"}

@@ -8,8 +8,8 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     PreparationLedger,
     PreparedDatasetStore,
 )
@@ -32,11 +32,11 @@ def _record(
     generated_session: bool = False,
     request_projection_id: str | None = None,
     session_key: str | None = None,
-) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+) -> Sample:
+    return Sample(
         source_request_id=request_id,
         model_input=ChatInput((Message("user", request_id),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=order,
         request_projection_id=request_projection_id,
         session_key=session_key,
@@ -86,7 +86,7 @@ def test_materialization_validates_every_candidate_before_publishing_units():
     malformed = candidates[1].__class__(
         candidate_id="second",
         workload_view=WorkloadView.REQUEST,
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         record_ids=("missing",),
         source_order=1,
         turn_count=1,
@@ -208,10 +208,10 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
 
     def records():
         for ordinal in range(10_000):
-            yield CanonicalWorkloadRecord(
+            yield Sample(
                 source_request_id=f"turn-{ordinal}",
                 model_input=ChatInput((Message("user", payload),)),
-                input_kind=CanonicalInputKind.CHAT,
+                input_kind=InputKind.CHAT,
                 source_order=ordinal,
                 conversation_key="one-large-session",
                 session_key="one-large-session",

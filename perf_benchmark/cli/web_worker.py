@@ -22,10 +22,10 @@ def _runtime_definition(config_path: Path) -> BenchmarkDefinition:
     definition = envelope["definition"]
     resolve_definition_paths(definition, base_dir=config_path.parent)
     runtime_headers = json.loads(os.environ.get(_RUNTIME_HEADERS_ENV, "{}"))
-    by_name = {item["name"]: item for item in definition["activations"]}
+    by_name = {item["name"]: item for item in definition["plugins"]}
     for name, headers in runtime_headers.items():
         if name not in by_name or not isinstance(headers, dict):
-            raise ValueError(f"runtime headers reference unknown Activation {name!r}")
+            raise ValueError(f"runtime headers reference unknown Plugin instance {name!r}")
         by_name[name]["config"]["extra_headers"] = headers
     return BenchmarkDefinition.model_validate(definition)
 

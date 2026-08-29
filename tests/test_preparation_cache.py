@@ -7,8 +7,8 @@ import pytest
 
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     CompletionInput,
     PreparationLedger,
     PreparedDatasetStore,
@@ -20,11 +20,11 @@ def _publish(path: Path):
     return PreparedDatasetStore.publish(
         path,
         records=(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id="one",
                 request_projection_id="one",
                 model_input=CompletionInput("hello"),
-                input_kind=CanonicalInputKind.COMPLETION,
+                input_kind=InputKind.COMPLETION,
                 source_order=0,
             ),
         ),

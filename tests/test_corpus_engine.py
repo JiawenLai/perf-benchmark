@@ -15,7 +15,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation.routes import (
     resolve_profile_binding,
@@ -95,7 +95,7 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
         work_dir=tmp_path / "work",
     )
 
-    prepared = DatasetPreparer(tmp_path / "work").prepare(
+    prepared = CorpusEngine(tmp_path / "work").prepare(
         config,
         route=_resolved_route(config),
         global_seed=2024,
@@ -164,7 +164,7 @@ def test_concurrent_run_scoped_preparations_have_independent_lifecycles(tmp_path
         cache_policy="run-scoped",
     )
     route = _resolved_route(config)
-    preparer = DatasetPreparer(config.work_dir)
+    preparer = CorpusEngine(config.work_dir)
 
     def prepare():
         return preparer.prepare(config, route=route, global_seed=2024)
@@ -197,7 +197,7 @@ def test_openai_messages_route_rejects_non_text_historical_response_atomically(t
     )
 
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare(
+        CorpusEngine(tmp_path / "work").prepare(
             config,
             route=_resolved_route(config),
             global_seed=2024,
@@ -229,7 +229,7 @@ def test_openai_messages_on_openqa_rows_names_missing_field(tmp_path):
         work_dir=tmp_path / "work",
     )
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare(
+        CorpusEngine(tmp_path / "work").prepare(
             config,
             route=_resolved_route(config),
             global_seed=2024,
@@ -249,7 +249,7 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     )
     route = resolve_source_route(profile="openai-messages")
 
-    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
     source.unlink()
 
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -300,7 +300,7 @@ def test_duplicate_source_request_identities_fail_atomically(tmp_path):
     destination = tmp_path / "work" / "prepared"
 
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare_source(
+        CorpusEngine(tmp_path / "work").prepare_source(
             source,
             resolve_source_route(profile="openai-messages"),
             destination=destination,
@@ -325,7 +325,7 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     destination = tmp_path / "work" / "prepared"
 
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare_source(
+        CorpusEngine(tmp_path / "work").prepare_source(
             source,
             resolve_source_route(profile="openai-messages"),
             destination=destination,
@@ -335,7 +335,7 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     assert not destination.exists()
 
 
-def test_dataset_preparer_executes_resolved_route_from_strict_configuration(tmp_path):
+def test_corpus_engine_executes_resolved_route_from_strict_configuration(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
 
@@ -347,7 +347,7 @@ def test_dataset_preparer_executes_resolved_route_from_strict_configuration(tmp_
         unit_kind="independent",
         work_dir=tmp_path / "work",
     )
-    prepared = DatasetPreparer(tmp_path / "work").prepare(
+    prepared = CorpusEngine(tmp_path / "work").prepare(
         config,
         route=_resolved_route(config),
         global_seed=2024,
@@ -375,7 +375,7 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         unit_kind="session",
     )
 
-    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
 
     construction = WorkloadConstruction(WorkloadView.SESSION)
     candidates = tuple(PreparedDatasetStore.open_candidates(prepared, construction))
@@ -421,7 +421,7 @@ def test_session_configuration_freezes_session_view_before_preparation(tmp_path)
         unit_kind="session",
         work_dir=tmp_path / "work",
     )
-    prepared = DatasetPreparer(tmp_path / "work").prepare(
+    prepared = CorpusEngine(tmp_path / "work").prepare(
         config,
         route=_resolved_route(config),
         global_seed=2024,
@@ -460,7 +460,7 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
     )
 
     with pytest.raises(ValueError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare_source(
+        CorpusEngine(tmp_path / "work").prepare_source(
             source,
             route,
             destination=destination,
@@ -474,7 +474,7 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
     assert not destination.exists()
 
 
-def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
+def test_corpus_engine_reuses_cache_for_explicit_profile(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
     from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
@@ -485,7 +485,7 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
         unit_kind="independent",
         work_dir=tmp_path / "work",
     )
-    preparer = DatasetPreparer(tmp_path / "work")
+    preparer = CorpusEngine(tmp_path / "work")
     route = _resolved_route(config)
 
     first = preparer.prepare(config, route=route, global_seed=2024)
@@ -505,8 +505,8 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
 
 def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample(tmp_path):
     from perf_benchmark.datasets.preparation import (
-        CanonicalInputKind,
-        CanonicalWorkloadRecord,
+        InputKind,
+        Sample,
         CompletionInput,
         NormalizationRejection,
         PreparationLedger,
@@ -521,10 +521,10 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
     prepared = PreparedDatasetStore.publish(
         tmp_path / "facts",
         records=(
-            CanonicalWorkloadRecord(
+            Sample(
                 "kept",
                 CompletionInput("hello"),
-                CanonicalInputKind.COMPLETION,
+                InputKind.COMPLETION,
                 0,
             ),
         ),

@@ -177,18 +177,18 @@ def _validate_yaml_data(value: Any, *, path: str = "$", active: set[int] | None 
 
 
 def _reject_secret_config(data: dict[str, Any]) -> None:
-    if "activations" in data:
-        for activation in data["activations"] or ():
-            if isinstance(activation, dict):
-                config = activation.get("config")
+    if "plugins" in data:
+        for plugin_instance in data["plugins"] or ():
+            if isinstance(plugin_instance, dict):
+                config = plugin_instance.get("config")
                 if not isinstance(config, dict):
                     continue
                 if "api_key" in config:
                     raise ValueError(
-                        f"secret configuration field activations.{activation.get('name', '<unnamed>')}.config.api_key "
+                        f"secret configuration field plugins.{plugin_instance.get('name', '<unnamed>')}.config.api_key "
                         "is not allowed; use PERF_TARGET_API_KEY"
                     )
-                if activation.get("plugin", "").rsplit("/", 1)[-1] == "mysql-result-sink":
+                if plugin_instance.get("plugin", "").rsplit("/", 1)[-1] == "mysql-result-sink":
                     secret_fields = {"host", "port", "user", "password", "database"}
                     if secret_fields.intersection(config):
                         raise ValueError(
@@ -227,12 +227,12 @@ def _apply_path(
     if _blocks_plugin_identity_override(keys) and not allow_plugin_identity:
         raise ValueError(
             "CLI overrides cannot create, select, or replace a Plugin; "
-            "edit only existing Activation config fields"
+            "edit only existing Plugin instance config fields"
         )
     for key in keys[:-1]:
         if isinstance(target, list):
             if not key.isdecimal() or int(key) >= len(target):
-                raise ValueError(f"override path has no Activation index {key!r}")
+                raise ValueError(f"override path has no Plugin instance index {key!r}")
             child = target[int(key)]
         else:
             child = target.setdefault(key, {})
@@ -242,7 +242,7 @@ def _apply_path(
     last = keys[-1]
     if isinstance(target, list):
         if not last.isdecimal() or int(last) >= len(target):
-            raise ValueError(f"override path has no Activation index {last!r}")
+            raise ValueError(f"override path has no Plugin instance index {last!r}")
         target[int(last)] = value
     else:
         target[last] = value
@@ -250,19 +250,19 @@ def _apply_path(
 
 def _blocks_plugin_identity_override(keys: list[str]) -> bool:
     """Reject overrides that select or replace Plugin identity on Activations."""
-    return len(keys) >= 2 and keys[0] == "activations" and keys[-1] == "plugin"
+    return len(keys) >= 2 and keys[0] == "plugins" and keys[-1] == "plugin"
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:
-    if "activations" in data:
+    if "plugins" in data:
         fact_store = data.get("benchmark", {}).get("fact_store")
         if isinstance(fact_store, dict) and fact_store.get("database") is not None:
             path = Path(fact_store["database"])
             fact_store["database"] = path if path.is_absolute() else base / path
-        for activation in data.get("activations", ()):
-            if not isinstance(activation, dict) or not isinstance(activation.get("config"), dict):
+        for plugin_instance in data.get("plugins", ()):
+            if not isinstance(plugin_instance, dict) or not isinstance(plugin_instance.get("config"), dict):
                 continue
-            config = activation["config"]
+            config = plugin_instance["config"]
             if config.get("path") is not None:
                 located = locate_resource(
                     config["path"],

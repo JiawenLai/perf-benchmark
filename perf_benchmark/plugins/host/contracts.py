@@ -80,7 +80,7 @@ class WorkloadCompilation:
     The Chassis may retain the normalized trial planner configuration for
     preparation, but execution consumes ``workload`` and the private
     component manifest produced here.  No runtime path needs to reopen the
-    Activation or reinterpret its raw configuration.
+    Plugin instance or reinterpret its raw configuration.
     """
 
     workload: SchedulingWorkload
@@ -369,7 +369,7 @@ def private_component_manifest(
 
 @dataclass(frozen=True, slots=True)
 class SelectionCompilation:
-    """Chassis-owned Selection contract produced by one Activation."""
+    """Chassis-owned Selection contract produced by one Plugin instance."""
 
     config: SelectionConfigModel
 

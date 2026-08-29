@@ -12,6 +12,5 @@ class XlsxLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = XlsxLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "PLUGIN", "XlsxLoaderPlugin", "decode"]
+__all__ = ["PLUGIN", "XlsxLoaderPlugin", "decode"]

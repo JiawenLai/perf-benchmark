@@ -25,8 +25,8 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
     PreparationLedger,
     PreparedDatasetStore,
@@ -60,11 +60,11 @@ def _prepared(tmp_path, texts: tuple[str, ...]) -> PreparedDataset:
     return _prepared_records(
         tmp_path,
         tuple(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id=f"request-{index}",
                 request_projection_id=f"request-{index}",
                 model_input=ChatInput((Message("user", text),)),
-                input_kind=CanonicalInputKind.CHAT,
+                input_kind=InputKind.CHAT,
                 source_order=index,
             )
             for index, text in enumerate(texts)
@@ -74,7 +74,7 @@ def _prepared(tmp_path, texts: tuple[str, ...]) -> PreparedDataset:
 
 def _prepared_records(
     tmp_path,
-    records: tuple[CanonicalWorkloadRecord, ...],
+    records: tuple[Sample, ...],
     *,
     construction: WorkloadConstruction | None = None,
 ) -> PreparedDataset:
@@ -203,11 +203,11 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
     tmp_path,
 ) -> None:
     records = tuple(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id=f"request-{index}",
                 request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", text),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=index,
             historical_usage=HistoricalTokenUsage(prompt_tokens=historical),
         )
@@ -245,11 +245,11 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
     tmp_path,
 ) -> None:
     records = tuple(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id=f"request-{index}",
                 request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", "ignored by source usage"),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=index,
             historical_usage=HistoricalTokenUsage(prompt_tokens=count),
         )
@@ -347,10 +347,10 @@ def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path)
 
 def test_conversation_candidates_reject_single_value_token_bounds(tmp_path) -> None:
     records = tuple(
-        CanonicalWorkloadRecord(
+        Sample(
             source_request_id=f"turn-{index}",
             model_input=ChatInput((Message("user", "turn"),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=index,
             conversation_key="conversation-1",
             session_key="conversation-1",

@@ -9,16 +9,26 @@ from perf_benchmark.config.models import (
     OpenLoopTrialsConfig,
     SessionRequestRateTrialsConfig,
 )
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, WorkloadCompilation
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
+
+
+def _workload(catalog, plugin, config):
+    return catalog.create(
+        "workload",
+        plugin,
+        config,
+        context=DefinitionCompileContext(Path("facts.sqlite")),
+        instance_name="load",
+    ).provider
 
 
 @pytest.mark.parametrize(
@@ -71,12 +81,7 @@ def _catalog() -> IndependentPluginCatalog:
 )
 def test_workload_factory_returns_canonical_planner(plugin, config, expected) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {"name": "load", "plugin": plugin, "config": config}, expected_scope="run"
-    )
-    compilation = catalog.bind(
-        activation, "workload", DefinitionCompileContext(Path("facts.sqlite"))
-    ).provider
+    compilation = _workload(catalog, plugin, config)
 
     assert isinstance(compilation, WorkloadCompilation)
     assert isinstance(compilation.trials, expected)
@@ -96,7 +101,7 @@ def test_workload_factory_returns_canonical_planner(plugin, config, expected) ->
 )
 def test_workload_schemas_are_strict(plugin) -> None:
     catalog = _catalog()
-    descriptor = catalog.resolve(plugin)
+    descriptor = catalog.resolve("workload", plugin)
     valid = {
         "fixed-concurrency": {"concurrency": 1, "measured_candidates_count": 1},
         "request-rate": {
@@ -129,9 +134,7 @@ def test_workload_schemas_are_strict(plugin) -> None:
     }[plugin]
     invalid = {**valid, "unknown": True}
     with pytest.raises(ValidationError) as error:
-        catalog.activate(
-            {"name": "load", "plugin": plugin, "config": invalid}, expected_scope="run"
-        )
+        _workload(catalog, plugin, invalid)
     assert any(
         item["type"] == "extra_forbidden" and item["loc"][-1] == "unknown"
         for item in error.value.errors()
@@ -140,7 +143,7 @@ def test_workload_schemas_are_strict(plugin) -> None:
 
 
 def test_workload_roster_is_registered_as_executable_plugins() -> None:
-    installed = {item["plugin"]: item for item in _catalog().installed()}
+    installed = {item.name: item for item in _catalog().all("workload")}
     expected = {
         "fixed-concurrency",
         "request-rate",
@@ -150,7 +153,7 @@ def test_workload_roster_is_registered_as_executable_plugins() -> None:
     }
     assert expected <= installed.keys()
     assert all(
-        installed[name]["source"].startswith("perf_benchmark.plugins.workload.")
+        str(installed[name].source).startswith("perf_benchmark.plugins.workload.")
         for name in expected
     )
 
@@ -253,13 +256,7 @@ def test_session_workload_plugins_compile_the_complete_session_contract(
     config: dict[str, object],
 ) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {"name": "session-load", "plugin": plugin, "config": config},
-        expected_scope="run",
-    )
-    compilation = catalog.bind(
-        activation, "workload", DefinitionCompileContext(Path("facts.sqlite"))
-    ).provider
+    compilation = _workload(catalog, plugin, config)
     trials = compilation.trials
 
     assert trials.context.kind == "append-actual-output"
@@ -287,7 +284,7 @@ def test_session_workload_plugins_compile_the_complete_session_contract(
 
 
 def test_private_workload_policies_are_not_public_plugin_activations() -> None:
-    installed = {item["plugin"] for item in _catalog().installed()}
+    installed = {item.name for item in _catalog().all()}
     private = {
         "arrival-policy",
         "admission-policy",

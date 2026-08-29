@@ -37,7 +37,7 @@ def set_observation_exposition(
         }
     )
     overlaid = config.model_copy(update={"quality": quality})
-    overlaid.attach_plugin_provenance(config.plugin_set, config.contract_bindings)
+    overlaid.attach_plugin_provenance(config.plugin_set)
     return overlaid
 
 

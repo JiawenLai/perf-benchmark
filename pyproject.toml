@@ -46,9 +46,6 @@ perf-benchmark = "perf_benchmark.cli.entrypoint:console_main"
 [project.entry-points."perf_benchmark.plugins"]
 builtin = "perf_benchmark.plugins:register"
 
-[project.entry-points."perf_benchmark.dataset_loaders"]
-builtin = "perf_benchmark.plugins.loader:register_loaders"
-
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
 

@@ -6,12 +6,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import AudioInput
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
     MediaLocator,
 )
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus.normalization import InputBatch
 from perf_benchmark.plugins.dataset.contract import IndependentDatasetPlugin
 from perf_benchmark.plugins.dataset.independent_support import (
     canonical_record,
@@ -23,12 +23,12 @@ from perf_benchmark.plugins.dataset.independent_support import (
 
 class OpenAIAudioDatasetPlugin(IndependentDatasetPlugin):
     profile = "openai-audio"
-    input_kind = CanonicalInputKind.AUDIO
+    input_kind = InputKind.AUDIO
     media_kinds = ("audio",)
 
     def normalize_row(
-        self, batch: ProfileInputBatch, index: int
-    ) -> CanonicalWorkloadRecord:
+        self, batch: InputBatch, index: int
+    ) -> Sample:
         source_ref, row, body = source_row(batch, index)
         locator = body.get("audio_path")
         if not isinstance(locator, str) or not locator:
@@ -47,7 +47,7 @@ class OpenAIAudioDatasetPlugin(IndependentDatasetPlugin):
             index,
             row,
             AudioInput(media),
-            CanonicalInputKind.AUDIO,
+            InputKind.AUDIO,
             requested_output_limit=optional_non_negative_int(
                 body.get("max_tokens"), source_ref
             ),
@@ -55,7 +55,7 @@ class OpenAIAudioDatasetPlugin(IndependentDatasetPlugin):
 
 
 PLUGIN = OpenAIAudioDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -65,7 +65,7 @@ def register(catalog) -> None:
 
 __all__ = [
     "OpenAIAudioDatasetPlugin",
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PROFILE_DEFINITION",
     "register",

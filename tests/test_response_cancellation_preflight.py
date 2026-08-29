@@ -86,7 +86,7 @@ def test_cancellation_distribution_sampling_is_keyed_and_bounded():
 def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Path):
     data = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",

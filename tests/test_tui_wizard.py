@@ -221,7 +221,7 @@ def test_dataset_path_rejects_catalog_profile_name() -> None:
         title="path",
         prompt="Dataset path",
         kind="field",
-        yaml_path="activations[corpus].config.path",
+        yaml_path="plugins[corpus].config.path",
         default="data/requests.jsonl",
     )
     error = validate_wizard_value(state, step, "openqa")
@@ -253,7 +253,7 @@ def test_render_wizard_ask_fills_field_with_default() -> None:
         title="path",
         prompt="Dataset path",
         kind="field",
-        yaml_path="activations[corpus].config.path",
+        yaml_path="plugins[corpus].config.path",
         default=DEFAULT_DATASET_PATH,
     )
     panel = render_wizard_ask(step, index=1, total=8, filled=DEFAULT_DATASET_PATH)
@@ -439,7 +439,7 @@ def _workload_field_step(field: str) -> WizardStep:
         title=field,
         prompt=f"fixed-concurrency {field}",
         kind="field",
-        yaml_path=f"activations[load].config.{field}",
+        yaml_path=f"plugins[load].config.{field}",
         default="8" if field == "concurrency" else "200",
     )
 
@@ -528,7 +528,7 @@ def test_apply_wizard_value_records_multiple_deliveries() -> None:
         title="Optional Delivery Plugins",
         prompt="",
         kind="pick",
-        yaml_path="activations[]",
+        yaml_path="plugins[]",
         options=(
             ("html-exporter", "exporter"),
             ("csv-exporter", "exporter"),

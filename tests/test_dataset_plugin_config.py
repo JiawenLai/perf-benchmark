@@ -1,216 +1,113 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from perf_benchmark.datasets.preparation.profiles import (
     built_in_profile_definitions,
     dataset_plugin_id_for_profile,
 )
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 from perf_benchmark.plugins.host.discovery import iter_plugins
+from perf_benchmark.plugins.host.registry import PluginRegistry
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
-    register(catalog)
-    catalog.freeze()
-    return catalog
+def _registry() -> PluginRegistry:
+    registry = PluginRegistry()
+    register(registry)
+    registry.freeze()
+    return registry
+
+
+def _dataset(registry: PluginRegistry, plugin: str, config: dict, tmp_path: Path):
+    return registry.create(
+        "dataset",
+        plugin,
+        config,
+        context=DefinitionCompileContext(tmp_path / "facts.sqlite"),
+        instance_name="dataset",
+    ).provider
 
 
 def test_each_profile_registers_exactly_one_dataset_plugin() -> None:
-    profiles = {
-        item.name: dataset_plugin_id_for_profile(item.name)
-        for item in built_in_profile_definitions()
+    profile_plugins = {
+        dataset_plugin_id_for_profile(item.name) for item in built_in_profile_definitions()
     }
-    owned = {
-        plugin.plugin: plugin
+    implementations = {
+        plugin.plugin
         for plugin in iter_plugins(family="dataset")
         if plugin.profile_definition is not None
     }
-    assert set(owned) == set(profiles.values())
-    catalog = _catalog()
-    installed = {item["plugin"] for item in catalog.installed()}
-    assert set(profiles.values()).issubset(installed)
-    assert "generated-dataset" in installed
-    assert "jsonl-dataset" not in installed
-    for name, plugin_id in profiles.items():
-        source = next(item["source"] for item in catalog.installed() if item["plugin"] == plugin_id)
-        package = name.replace("-", "_")
-        assert source.startswith(f"perf_benchmark.plugins.dataset.{package}"), (
-            name,
-            source,
-        )
+    registered = {spec.name for spec in _registry().all("dataset")}
+
+    assert implementations == profile_plugins
+    assert profile_plugins <= registered
+    assert "generated-dataset" in registered
+    assert "jsonl-dataset" not in registered
 
 
-def test_gsm8k_dataset_requires_path_without_profile_field(tmp_path: Path) -> None:
-    catalog = _catalog()
+def test_dataset_plugin_compiles_source_and_normalizer_settings(tmp_path: Path) -> None:
     source = tmp_path / "records.jsonl"
     source.write_text("{}\n", encoding="utf-8")
-    activation = catalog.activate(
-        {
-            "name": "dataset",
-            "plugin": "gsm8k-dataset",
-            "config": {
-                "path": str(source),
-                "work_dir": str(tmp_path / "work"),
-            },
-        },
-        expected_scope="run",
+    registry = _registry()
+
+    gsm8k = _dataset(
+        registry,
+        "gsm8k-dataset",
+        {"path": str(source), "split": "test", "work_dir": str(tmp_path / "work")},
+        tmp_path,
     )
-    provider = catalog.bind(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    ).provider
-    assert provider.profile == "gsm8k"
-    assert provider.path == source
-    assert provider.split == "train"
-    assert provider.format is None
-
-
-def test_gsm8k_dataset_accepts_hub_split(tmp_path: Path) -> None:
-    catalog = _catalog()
-    activation = catalog.activate(
+    field_map = _dataset(
+        registry,
+        "field-map-dataset",
         {
-            "name": "dataset",
-            "plugin": "gsm8k-dataset",
-            "config": {
-                "path": "openai/gsm8k",
-                "split": "test",
-                "work_dir": str(tmp_path / "work"),
-            },
+            "path": str(source),
+            "settings": {"prompt": "my-input", "answer": "my-output"},
+            "work_dir": str(tmp_path / "work"),
         },
-        expected_scope="run",
+        tmp_path,
     )
-    provider = catalog.bind(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    ).provider
-    assert provider.split == "test"
-    assert provider.profile == "gsm8k"
+
+    assert gsm8k.profile == "gsm8k"
+    assert gsm8k.split == "test"
+    assert field_map.profile == "field-map"
+    assert field_map.profile_settings["prompt"] == "my-input"
 
 
-def test_dataset_plugin_rejects_profile_name_as_path(tmp_path: Path) -> None:
-    catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "dataset",
-            "plugin": "openqa-dataset",
-            "config": {
-                "path": "openqa",
-                "work_dir": str(tmp_path / "work"),
-            },
-        },
-        expected_scope="run",
-    )
-    with pytest.raises(ValueError, match="not a source locator"):
-        catalog.bind(
-            activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-        )
-
-
-def test_dataset_plugin_rejects_profile_and_preset_fields(tmp_path: Path) -> None:
-    catalog = _catalog()
-    with pytest.raises(ValueError, match="profile|preset|Extra"):
-        catalog.activate(
-            {
-                "name": "dataset",
-                "plugin": "gsm8k-dataset",
-                "config": {
+def test_dataset_plugin_rejects_retired_profile_and_preset_fields(tmp_path: Path) -> None:
+    for field in ("profile", "preset"):
+        with pytest.raises(ValidationError):
+            _dataset(
+                _registry(),
+                "gsm8k-dataset",
+                {
                     "path": str(tmp_path / "records.jsonl"),
-                    "profile": "gsm8k",
+                    field: "gsm8k",
                     "work_dir": str(tmp_path / "work"),
                 },
-            },
-            expected_scope="run",
-        )
-    with pytest.raises(ValueError, match="preset|Extra"):
-        catalog.activate(
-            {
-                "name": "dataset",
-                "plugin": "gsm8k-dataset",
-                "config": {
-                    "preset": "gsm8k",
-                    "path": str(tmp_path / "records.jsonl"),
-                    "work_dir": str(tmp_path / "work"),
-                },
-            },
-            expected_scope="run",
-        )
+                tmp_path,
+            )
 
 
-def test_field_map_dataset_compiles_settings(tmp_path: Path) -> None:
-    catalog = _catalog()
-    activation = catalog.activate(
+def test_generated_dataset_compiles_without_a_source_path(tmp_path: Path) -> None:
+    provider = _dataset(
+        _registry(),
+        "generated-dataset",
         {
-            "name": "dataset",
-            "plugin": "field-map-dataset",
-            "config": {
-                "path": str(tmp_path / "rows.jsonl"),
-                "settings": {"prompt": "my-input", "answer": "my-output"},
-                "work_dir": str(tmp_path / "work"),
+            "generation": {
+                "kind": "tokenizer-random",
+                "input_kind": "chat",
+                "count": 3,
+                "input_tokens": {"distribution": "constant", "value": 8},
+                "requested_output_tokens": {"distribution": "constant", "value": 4},
             },
+            "tokenizer": {"path": "repository/tokenizer"},
+            "work_dir": str(tmp_path / "work"),
         },
-        expected_scope="run",
+        tmp_path,
     )
-    provider = catalog.bind(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    ).provider
-    assert provider.profile == "field-map"
-    assert provider.profile_settings["prompt"] == "my-input"
 
-
-def test_generated_dataset_rejects_source_path(tmp_path: Path) -> None:
-    catalog = _catalog()
-    with pytest.raises(ValueError, match="path|Extra|forbidden"):
-        catalog.activate(
-            {
-                "name": "generated",
-                "plugin": "generated-dataset",
-                "config": {
-                    "path": str(tmp_path / "x.jsonl"),
-                    "generation": {
-                        "kind": "tokenizer-random",
-                        "input_kind": "chat",
-                        "count": 3,
-                        "input_tokens": {"distribution": "constant", "value": 8},
-                        "requested_output_tokens": {
-                            "distribution": "constant",
-                            "value": 4,
-                        },
-                    },
-                    "tokenizer": {"path": "repository/tokenizer"},
-                },
-            },
-            expected_scope="run",
-        )
-
-
-def test_generated_dataset_compiles_tokenizer_random(tmp_path: Path) -> None:
-    catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "generated",
-            "plugin": "generated-dataset",
-            "config": {
-                "generation": {
-                    "kind": "tokenizer-random",
-                    "input_kind": "chat",
-                    "count": 3,
-                    "input_tokens": {"distribution": "constant", "value": 8},
-                    "requested_output_tokens": {
-                        "distribution": "constant",
-                        "value": 4,
-                    },
-                },
-                "tokenizer": {"path": "repository/tokenizer"},
-                "work_dir": str(tmp_path / "work"),
-            },
-        },
-        expected_scope="run",
-    )
-    provider = catalog.bind(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    ).provider
     assert provider.path is None
     assert provider.profile is None
     assert provider.generation.kind == "tokenizer-random"

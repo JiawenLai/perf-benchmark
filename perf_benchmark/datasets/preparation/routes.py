@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import InputKind
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     ProfileDefinition,
@@ -81,7 +81,7 @@ class ResolvedSourceRoute:
     source_locator: str | None = None
     format: str | None = None
     split: str = "train"
-    input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
+    input_kind: InputKind = InputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
     memory_budget_mb: int = 512
@@ -93,7 +93,7 @@ class ResolvedSourceRoute:
 @dataclass(frozen=True, slots=True)
 class ResolvedTokenizerRandomRoute:
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     memory_budget_mb: int = 512
@@ -105,7 +105,7 @@ class ResolvedTextTokenRandomRoute:
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     format: str | None = None
@@ -122,7 +122,7 @@ class ResolvedEmpiricalRandomRoute:
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     format: str | None = None

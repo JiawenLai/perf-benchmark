@@ -21,7 +21,7 @@ def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
 benchmark:
   fact_store:
     database: {result_path}
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -54,9 +54,9 @@ def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     config = load_effective_config(
         config_path,
         overrides=[
-            "activations.2.config.concurrency=4",
-            "activations.2.config.max_duration=2s",
-            "activations.3.config.stream=true",
+            "plugins.2.config.concurrency=4",
+            "plugins.2.config.max_duration=2s",
+            "plugins.3.config.stream=true",
         ],
     )
 

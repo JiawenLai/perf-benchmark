@@ -35,7 +35,7 @@ class OpenAIChatPluginConfig(BaseModel):
 
 class OpenAIChatProtocolPlugin(ProtocolPlugin):
     plugin = "openai-chat"
-    config_schema = OpenAIChatPluginConfig
+    config_model = OpenAIChatPluginConfig
     protocol_type = OpenAIChatProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIChatClient,
@@ -47,7 +47,7 @@ class OpenAIChatProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = OpenAIChatProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 OpenAIChatPluginFactory = OpenAIChatProtocolPlugin
 
 

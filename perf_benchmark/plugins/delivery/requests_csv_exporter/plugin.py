@@ -16,13 +16,13 @@ class RequestsCsvExporterConfig(BaseModel):
 
 class RequestsCsvExporterPlugin(DeliveryPlugin):
     plugin = "requests-csv-exporter"
-    config_schema = RequestsCsvExporterConfig
+    config_model = RequestsCsvExporterConfig
     provides = ("exporter",)
     trial_renderer = staticmethod(render_requests_csv)
 
 
 PLUGIN = RequestsCsvExporterPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 RequestsCsvExporterFactory = RequestsCsvExporterPlugin
 
 

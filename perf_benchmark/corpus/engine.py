@@ -12,15 +12,15 @@ from pathlib import Path
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
-    CanonicalWorkloadRecord,
+    Sample,
     PreparationLedger,
-    PreparedDatasetRef,
+    Corpus,
 )
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
-from perf_benchmark.datasets.preparation.profile_contract import (
+from perf_benchmark.corpus.normalization import (
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
 )
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
@@ -43,7 +43,7 @@ from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 _LOG = logging.getLogger(__name__)
 
 
-class DatasetPreparer:
+class CorpusEngine:
     """Execute resolved flat preparation routes and atomically publish canonical data."""
 
     def __init__(
@@ -63,8 +63,13 @@ class DatasetPreparer:
         global_seed: int,
         tokenizer: object | None = None,
         cache_policy: str | None = None,
-    ) -> PreparedDatasetRef:
+    ) -> Corpus:
         """Execute one already resolved closed preparation route."""
+        _LOG.info(
+            "corpus_prepare_begin route=%s cache_policy=%s",
+            route.kind.value,
+            cache_policy or config.cache_policy,
+        )
         if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
         normalized_config = config.model_dump(mode="json")
@@ -88,7 +93,7 @@ class DatasetPreparer:
         )
         if lookup.reference is not None:
             _LOG.debug(
-                "prepared_dataset_cache_hit status=%s location=%s",
+                "corpus_cache_hit status=%s location=%s",
                 lookup.status,
                 lookup.reference.location,
             )
@@ -119,7 +124,7 @@ class DatasetPreparer:
             )
         else:
             assert route.source_locator is not None
-            _LOG.debug("dataset_source_prepare_begin locator=%s", route.source_locator)
+            _LOG.info("corpus_source_begin locator=%s", route.source_locator)
             prepared = self.prepare_source(
                 route.source_locator,
                 route,
@@ -139,7 +144,7 @@ class DatasetPreparer:
         return prepared
 
     @staticmethod
-    def release(reference: PreparedDatasetRef, *, cache_policy: str = "reuse") -> None:
+    def release(reference: Corpus, *, cache_policy: str = "reuse") -> None:
         """Release a run-scoped artifact without touching reusable cache entries."""
         if hasattr(cache_policy, "value"):
             cache_policy = cache_policy.value
@@ -156,7 +161,7 @@ class DatasetPreparer:
         *,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
-    ) -> PreparedDatasetRef:
+    ) -> Corpus:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         ledger = PreparationLedger(work_dir=self.work_dir)
@@ -198,7 +203,7 @@ class DatasetPreparer:
                     code="profile_construction_failed",
                     stage="profile_construction",
                 ) from None
-            records = self._canonical_records(
+            records = self._samples(
                 source,
                 loader=loader,
                 normalizer=normalizer,
@@ -253,7 +258,7 @@ class DatasetPreparer:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
-    ) -> PreparedDatasetRef:
+    ) -> Corpus:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         ledger = PreparationLedger(work_dir=self.work_dir)
@@ -287,7 +292,7 @@ class DatasetPreparer:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
-    ) -> PreparedDatasetRef:
+    ) -> Corpus:
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         source_destination = target.parent / f".{target.name}-normalized-source"
         source_ref = self.prepare_source(
@@ -336,7 +341,7 @@ class DatasetPreparer:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
-    ) -> PreparedDatasetRef:
+    ) -> Corpus:
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         source_destination = target.parent / f".{target.name}-empirical-source"
         source_ref = self.prepare_source(
@@ -394,7 +399,7 @@ class DatasetPreparer:
 
                 shutil.rmtree(source_destination)
 
-    def _canonical_records(
+    def _samples(
         self,
         source: str | os.PathLike[str],
         *,
@@ -404,12 +409,12 @@ class DatasetPreparer:
         capabilities: object,
         unit_kind: str,
         ledger: PreparationLedger,
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    ) -> Iterator[Sample]:
         previous_source_order = -1
         for input_batch in loader.load(source):
             ledger.increment("source_rows", input_batch.records.num_rows)
             try:
-                normalized = normalize_profile_batch(
+                normalized = normalize_batch(
                     normalizer,
                     input_batch,
                     profile_identity,
@@ -423,7 +428,7 @@ class DatasetPreparer:
                     for record in canonical_records(output_batch):
                         if record.source_order < previous_source_order:
                             raise ValueError(
-                                "Profile output source order must be deterministic across batches"
+                                "Normalizer output source order must be deterministic across batches"
                             )
                         previous_source_order = record.source_order
                         ledger.increment("accepted_canonical_records")
@@ -490,7 +495,7 @@ class DatasetPreparer:
     ) -> None:
         close = getattr(instance, "close", None)
         if callable(close):
-            DatasetPreparer._register_cleanup(cleanup, failures, close)
+            CorpusEngine._register_cleanup(cleanup, failures, close)
 
     @staticmethod
     def _register_cleanup(
@@ -510,4 +515,4 @@ class DatasetPreparer:
         cleanup.callback(run)
 
 
-__all__ = ["DatasetPreparer"]
+__all__ = ["CorpusEngine"]

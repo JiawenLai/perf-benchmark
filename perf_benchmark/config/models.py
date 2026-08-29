@@ -833,23 +833,15 @@ class EffectiveConfig(_GlobalSeedConfig):
     )
     results: ResultsConfig
     _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
-    _contract_bindings: tuple[dict[str, Any], ...] = PrivateAttr(default=())
 
     @property
     def plugin_set(self) -> tuple[dict[str, Any], ...]:
         return self._plugin_set
 
-    @property
-    def contract_bindings(self) -> tuple[dict[str, Any], ...]:
-        return self._contract_bindings
-
     def attach_plugin_provenance(
-        self,
-        plugin_set: tuple[dict[str, Any], ...],
-        contract_bindings: tuple[dict[str, Any], ...],
+        self, plugin_set: tuple[dict[str, Any], ...]
     ) -> "EffectiveConfig":
         self._plugin_set = plugin_set
-        self._contract_bindings = contract_bindings
         return self
 
     @model_validator(mode="before")

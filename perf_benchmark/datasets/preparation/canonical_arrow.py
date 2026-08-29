@@ -9,7 +9,7 @@ import pyarrow as pa
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord
+    from perf_benchmark.datasets.preparation import Sample
 
 
 _DYNAMIC_VALUE_TYPE = pa.list_(
@@ -75,14 +75,14 @@ CANONICAL_SCHEMA = pa.schema(
 )
 
 
-def canonical_record_batch(records: Iterable[CanonicalWorkloadRecord]) -> pa.RecordBatch:
+def canonical_record_batch(records: Iterable[Sample]) -> pa.RecordBatch:
     return pa.RecordBatch.from_pylist(
         [canonical_record_row(record) for record in records],
         schema=CANONICAL_SCHEMA,
     )
 
 
-def canonical_records(batch: pa.RecordBatch) -> Iterator[CanonicalWorkloadRecord]:
+def canonical_records(batch: pa.RecordBatch) -> Iterator[Sample]:
     if not isinstance(batch, pa.RecordBatch):
         raise TypeError("canonical output must be an Arrow RecordBatch")
     if not batch.schema.equals(CANONICAL_SCHEMA, check_metadata=True):
@@ -91,7 +91,7 @@ def canonical_records(batch: pa.RecordBatch) -> Iterator[CanonicalWorkloadRecord
         yield canonical_record(batch, index)
 
 
-def canonical_record(batch: pa.RecordBatch, index: int) -> CanonicalWorkloadRecord:
+def canonical_record(batch: pa.RecordBatch, index: int) -> Sample:
     from perf_benchmark.datasets.preparation import record_from_obj
 
     def value(name: str):
@@ -124,7 +124,7 @@ def canonical_record(batch: pa.RecordBatch, index: int) -> CanonicalWorkloadReco
     )
 
 
-def canonical_record_row(record: CanonicalWorkloadRecord) -> Mapping[str, Any]:
+def canonical_record_row(record: Sample) -> Mapping[str, Any]:
     from perf_benchmark.datasets.preparation import record_to_obj
 
     value = record_to_obj(record)

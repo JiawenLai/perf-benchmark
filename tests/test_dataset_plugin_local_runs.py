@@ -16,7 +16,7 @@ from aiohttp import web
 from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 
 
 class _ReversibleTokenizer:
@@ -32,8 +32,8 @@ class _ReversibleTokenizer:
         return [ord(character) for character in text]
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
@@ -363,11 +363,7 @@ DATASET_CASES: tuple[DatasetCase, ...] = (
 
 
 def test_matrix_covers_every_installed_dataset_plugin() -> None:
-    installed = {
-        item["plugin"]
-        for item in _catalog().installed()
-        if "dataset" in item["provides"]
-    }
+    installed = {item.name for item in _catalog().all("dataset")}
     covered = {case.plugin for case in DATASET_CASES}
     missing = sorted(installed - covered)
     assert not missing, f"installed Dataset Plugins missing from test matrix: {missing}"
@@ -395,7 +391,7 @@ def _definition(
             "seed": 47,
             "fact_store": {"database": str(tmp_path / f"{case.plugin}.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus-under-test",
                 "plugin": case.plugin,

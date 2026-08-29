@@ -4,8 +4,8 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, Message, TextPart
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     MediaLocator,
 )
 from perf_benchmark.application.preparation.canonical_protocol import (
@@ -16,11 +16,11 @@ from perf_benchmark.application.preparation.canonical_protocol import (
 from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatTarget
 
 
-def _record(content="hello") -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+def _record(content="hello") -> Sample:
+    return Sample(
         source_request_id="source-1",
         model_input=ChatInput((Message("user", content),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=0,
         requested_output_limit=17,
     )
@@ -31,7 +31,7 @@ def test_static_input_kind_mismatch_fails_before_target_io():
 
     with pytest.raises(ProtocolCompatibilityError, match="canonical input kind.*chat"):
         validate_protocol_input_kind(
-            CanonicalInputKind.CHAT,
+            InputKind.CHAT,
             "openai-embeddings",
             {"input_kinds": ("embedding",)},
         )

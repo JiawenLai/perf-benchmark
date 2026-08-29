@@ -9,8 +9,7 @@ from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.plugins.host.catalog import frozen_catalog
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -24,17 +23,14 @@ from perf_benchmark.results.schema import ResultDatabase
 
 
 
-def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginBinding:
-    catalog = frozen_catalog()
-    activation = catalog.activate(
-        {
-            "name": name,
-            "plugin": f"{name}-result-sink",
-            "config": {"connect_timeout_s": config.connect_timeout_s},
-        },
-        expected_scope="execution",
+def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginInstance:
+    return plugin_registry().create(
+        "result-sink",
+        f"{name}-result-sink",
+        {"connect_timeout_s": config.connect_timeout_s},
+        context=None,
+        instance_name=name,
     )
-    return catalog.bind(activation, "result-sink", None)
 
 def add_sync_arguments(subparsers) -> None:
     parser = subparsers.add_parser("sync", help="deliver pending MySQL outbox entries")

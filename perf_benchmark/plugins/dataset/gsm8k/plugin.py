@@ -16,7 +16,7 @@ class Gsm8kDatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = Gsm8kDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -24,4 +24,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["Gsm8kDatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["Gsm8kDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

@@ -8,8 +8,7 @@ from perf_benchmark.plugins.host.contracts import (
     canonical_workload_from_trials,
     private_component_manifest,
 )
-from perf_benchmark.plugins.host.activation import PluginBinding
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 from perf_benchmark.engine.policy_binding import PolicyBinding
 
@@ -27,24 +26,19 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
         ),
     )
     object.__setattr__(config, "_workload_compilation", compilation)
-    catalog = frozen_catalog()
-    protocol_activation = catalog.activate(
+    protocol_instance = plugin_registry().create(
+        "protocol",
+        config.target.protocol.kind,
         {
-            "name": config.target.protocol.kind,
-            "plugin": f"{config.target.protocol.kind}",
-            "config": {
-                "base_url": config.target.base_url,
-                "model": config.target.model,
-                **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
-                "extra_headers": config.target.extra_headers,
-                "extra_body": config.target.extra_body,
-            },
+            "base_url": config.target.base_url,
+            "model": config.target.model,
+            **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
+            "extra_headers": config.target.extra_headers,
+            "extra_body": config.target.extra_body,
         },
-        expected_scope="run",
+        context=DefinitionCompileContext(config.results.database),
     )
-    provider = catalog.bind(
-        protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
-    ).provider
+    provider = protocol_instance.provider
     object.__setattr__(config, "_protocol_provider", provider)
     config.attach_plugin_provenance(
         (
@@ -52,14 +46,10 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
                 "name": "test-workload",
                 "plugin": f"{workload.kind}",
                 "version": "1",
-                "provides": ("workload",),
+                "kind": "workload",
                 "criticality": "required",
             },
-            protocol_activation.as_dict(),
-        ),
-        (
-            {"contract": "workload", "activation": "test-workload"},
-            {"contract": "protocol", "activation": config.target.protocol.kind},
+            protocol_instance.manifest(),
         ),
     )
     return config
@@ -122,11 +112,11 @@ def runtime_binding(
     criticality: str = "required",
     capabilities: dict[str, object] | None = None,
     order: int = 0,
-) -> PluginBinding:
-    return PluginBinding.synthetic(
+) -> PluginInstance:
+    return PluginInstance.builtin(
         name=name,
         plugin=plugin,
-        contract=contract,
+        kind=contract,
         provider=object() if provider is None else provider,
         version=version,
         config={} if config is None else config,

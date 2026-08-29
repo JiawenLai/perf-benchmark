@@ -105,7 +105,7 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
 
     assert [item.name for item in middleware] == ["timeout", "request-headers"]
     assert [item.name for item in observers] == ["first-output"]
-    categories = [item.category for item in graph.bindings]
+    categories = [item.kind for item in graph.instances]
     assert "request-middleware" not in categories
     assert "response-observer" not in categories
     assert "protocol" in categories
@@ -131,7 +131,7 @@ def test_explicit_empty_middleware_and_observer_configurations_produce_no_privat
 
     assert configured_request_middleware_bindings(target, None) == ()
     assert configured_response_observer_bindings(target) == ()
-    categories = [item.category for item in graph.bindings]
+    categories = [item.kind for item in graph.instances]
     assert "request-middleware" not in categories
     assert "response-observer" not in categories
 

@@ -29,7 +29,7 @@ def _definition(tmp_path: Path, base_url: str, database: str) -> dict[str, objec
             "seed": 17,
             "fact_store": {"database": str(tmp_path / database)},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus",
                 "plugin": "openai-messages-dataset",

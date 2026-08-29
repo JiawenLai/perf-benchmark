@@ -6,15 +6,15 @@ from dataclasses import fields
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind, NormalizationRejection
+from perf_benchmark.datasets.preparation import InputKind, NormalizationRejection
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
-    ProfileNormalizationResult,
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
+    NormalizationResult,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
     source_value,
 )
@@ -25,7 +25,7 @@ from perf_benchmark.datasets.preparation.profiles import (
 
 
 _TEST_CAPABILITIES = ProfileCapabilities(
-    input_kinds=tuple(CanonicalInputKind),
+    input_kinds=tuple(InputKind),
     unit_kinds=("independent", "session"),
     media_kinds=("image", "audio", "video"),
     allows_rejections=True,
@@ -42,13 +42,13 @@ def _input_batch(
 ):
     orders = tuple(source_orders or range(len(rows)))
     records = source_record_batch(rows)
-    return ProfileInputBatch(
+    return InputBatch(
         records,
-        ProfileBatchContext(
+        BatchContext(
             tuple(f"fixture.jsonl:row-{index + 1}" for index in range(len(rows))),
             orders,
             len(json.dumps(rows).encode()),
-            ProfileBatchLimits(max_rows, max_bytes, max_memory_bytes),
+            BatchLimits(max_rows, max_bytes, max_memory_bytes),
         ),
     )
 
@@ -58,7 +58,7 @@ def _definition(name):
 
 
 def _normalize(normalizer, source, identity="external-profile@1"):
-    return normalize_profile_batch(
+    return normalize_batch(
         normalizer,
         source,
         identity,
@@ -77,7 +77,7 @@ def test_loader_supplies_bounded_arrow_batches_with_aligned_source_facts(tmp_pat
         DatasetLoader(memory_bytes=128 * 1024 * 1024).load(source)
     )
 
-    assert all(isinstance(batch, ProfileInputBatch) for batch in batches)
+    assert all(isinstance(batch, InputBatch) for batch in batches)
     assert sum(batch.records.num_rows for batch in batches) == 5
     assert tuple(
         order for batch in batches for order in batch.context.source_orders
@@ -93,7 +93,7 @@ def test_loader_supplies_bounded_arrow_batches_with_aligned_source_facts(tmp_pat
 
 
 def test_profile_input_exposes_only_host_owned_arrow_and_source_facts():
-    assert tuple(field.name for field in fields(ProfileInputBatch)) == (
+    assert tuple(field.name for field in fields(InputBatch)) == (
         "records",
         "context",
     )
@@ -113,7 +113,7 @@ def test_loader_source_order_is_stable_across_multiple_files(tmp_path):
         )
 
     assert loaded() == loaded() == ((0, "a"), (1, "b"))
-    assert tuple(field.name for field in fields(ProfileBatchContext)) == (
+    assert tuple(field.name for field in fields(BatchContext)) == (
         "source_references",
         "source_orders",
         "source_bytes",
@@ -166,7 +166,7 @@ def test_profile_contract_accepts_rejected_empty_output():
 
     class RejectingNormalizer:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter(()),
                 {},
                 (
@@ -190,7 +190,7 @@ def test_profile_contract_requires_complete_source_coverage():
 
     class EmptyNormalizer:
         def normalize(self, batch):
-            return ProfileNormalizationResult(iter(()), {})
+            return NormalizationResult(iter(()), {})
 
     with pytest.raises(ValueError, match="cover every input source reference"):
         _normalize(EmptyNormalizer(), source)
@@ -201,7 +201,7 @@ def test_profile_contract_rejects_missing_accepted_output_rows():
 
     class DroppingNormalizer:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter(()),
                 {ref: 1 for ref in batch.context.source_references},
             )
@@ -220,16 +220,16 @@ def test_profile_contract_rejects_malformed_results_at_the_host_boundary():
 
     class NonStreamingBatches:
         def normalize(self, batch):
-            return ProfileNormalizationResult((), {source_ref: 1})
+            return NormalizationResult((), {source_ref: 1})
 
     class WrongSchema:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter((pa.RecordBatch.from_pylist([{"id": "request-1"}]),)),
                 {source_ref: 1},
             )
 
-    with pytest.raises(TypeError, match="ProfileNormalizationResult"):
+    with pytest.raises(TypeError, match="NormalizationResult"):
         _normalize(WrongReturnType(), source)
     with pytest.raises(TypeError, match="streaming iterator"):
         _normalize(NonStreamingBatches(), source)
@@ -242,7 +242,7 @@ def test_profile_contract_rejects_unknown_sources_and_wrong_profile_identity():
 
     class UnknownRejectionSource:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter(()),
                 {},
                 (NormalizationRejection("other:row-1", "filtered", "excluded", "external-profile@1"),),
@@ -250,7 +250,7 @@ def test_profile_contract_rejects_unknown_sources_and_wrong_profile_identity():
 
     class WrongProfileIdentity:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter(()),
                 {},
                 (
@@ -290,7 +290,7 @@ def test_profile_contract_rejects_nondeterministic_output_order():
 
     class ReversingNormalizer:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter((canonical.take(pa.array([1, 0])),)),
                 {batch.context.source_references[0]: 2},
             )
@@ -315,7 +315,7 @@ def test_profile_contract_rejects_input_and_output_over_batch_limits():
 
     class OversizedNormalizer:
         def normalize(self, batch):
-            return ProfileNormalizationResult(
+            return NormalizationResult(
                 iter((canonical,)), {batch.context.source_references[0]: 1}
             )
 
@@ -332,12 +332,12 @@ def test_profile_contract_rejects_input_and_output_over_batch_limits():
 
     records = source_record_batch([{"payload": "too large"}])
     with pytest.raises(ValueError, match="input batch exceeds its byte limit"):
-        ProfileInputBatch(
+        InputBatch(
             records,
-            ProfileBatchContext(
+            BatchContext(
                 ("fixture:row-1",),
                 (0,),
                 1,
-                ProfileBatchLimits(1, records.nbytes - 1, records.nbytes * 2),
+                BatchLimits(1, records.nbytes - 1, records.nbytes * 2),
             ),
         )

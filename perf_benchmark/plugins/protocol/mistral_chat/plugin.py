@@ -21,7 +21,7 @@ class MistralChatProtocolConfig(ProtocolConfig):
 
 class MistralChatProtocolPlugin(ProtocolPlugin):
     plugin = "mistral-chat"
-    config_schema = MistralChatProtocolConfig
+    config_model = MistralChatProtocolConfig
     protocol_type = MistralChatProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIChatClient,
@@ -33,7 +33,7 @@ class MistralChatProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = MistralChatProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 MistralChatProtocolFactory = MistralChatProtocolPlugin
 
 

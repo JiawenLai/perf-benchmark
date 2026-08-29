@@ -24,7 +24,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import InputKind
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
@@ -175,7 +175,7 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     assert discoveries == 1
     assert source_reads == 1
     assert plan.route.kind is PreparationRouteKind.SOURCE
-    assert plan.route.input_kind is CanonicalInputKind.CHAT
+    assert plan.route.input_kind is InputKind.CHAT
     assert plan.prepared_dataset_identity == plan.prepared.snapshot_id
     assert plan.prepared_workload_identities == tuple(
         item.prepared_workload.artifact_identity

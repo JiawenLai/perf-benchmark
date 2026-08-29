@@ -8,7 +8,7 @@ from typing import Any, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 SLASH_SKILLS: tuple[tuple[str, str], ...] = (
     ("/perf-benchmark", "compile Definition via Direct CLI"),
@@ -34,7 +34,7 @@ CONTRACT_ROOTS = (
     "--workload.",
     "--protocol.",
     "--selection.",
-    "--activation.",
+    "--plugin.",
 )
 CHASSIS_FLAGS = (
     "--benchmark.seed",
@@ -66,10 +66,10 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
     flags.extend(CHASSIS_FLAGS)
     flags.extend(CONTRACT_ROOTS)
     selected = _selected_contract_plugins(config)
-    catalog = frozen_catalog()
+    registry = plugin_registry()
     for contract, plugin in selected.items():
-        descriptor = catalog.resolve(plugin)
-        schema = descriptor.config_schema
+        descriptor = registry.resolve_plugin(plugin)
+        schema = descriptor.config_model
         if not isinstance(schema, type) or not issubclass(schema, BaseModel):
             continue
         for path in schema_field_paths(schema):
@@ -79,13 +79,13 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
         plugin = str(item.get("plugin") or "")
         if not name or not plugin:
             continue
-        flags.append(f"--activation.{hyphen_path(name)}.plugin")
-        descriptor = catalog.resolve(plugin)
-        schema = descriptor.config_schema
+        flags.append(f"--plugin.{hyphen_path(name)}.plugin")
+        descriptor = registry.resolve_plugin(plugin)
+        schema = descriptor.config_model
         if not isinstance(schema, type) or not issubclass(schema, BaseModel):
             continue
         for path in schema_field_paths(schema):
-            flags.append(f"--activation.{hyphen_path(name)}.{hyphen_path(path)}")
+            flags.append(f"--plugin.{hyphen_path(name)}.{hyphen_path(path)}")
     return tuple(dict.fromkeys(flags))
 
 
@@ -170,11 +170,9 @@ def _selected_contract_plugins(config: object | None) -> dict[str, str]:
     selected: dict[str, str] = {}
     for item in _plugin_set(config):
         plugin = str(item.get("plugin") or "")
-        provides = item.get("provides") or ()
-        for contract in provides:
-            name = str(contract)
-            if name in CONTRACT_SLOTS and name not in selected and plugin:
-                selected[name] = plugin
+        kind = str(item.get("kind") or "")
+        if kind in CONTRACT_SLOTS and kind not in selected and plugin:
+            selected[kind] = plugin
     return selected
 
 

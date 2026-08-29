@@ -23,7 +23,7 @@ class RerankProtocolConfig(ProtocolConfig):
 
 class RerankProtocolPlugin(ProtocolPlugin):
     plugin = "openai-rerank"
-    config_schema = RerankProtocolConfig
+    config_model = RerankProtocolConfig
     protocol_type = OpenAIRerankProtocolPluginConfig
     fixed_stream = False
     runtime = ProtocolRuntimeDefinition(
@@ -36,7 +36,7 @@ class RerankProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = RerankProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 RerankProtocolFactory = RerankProtocolPlugin
 
 

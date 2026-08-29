@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from perf_benchmark.core.events import FirstOutputReceived
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,15 +128,14 @@ def build_response_observer(
 
 def response_observer_bindings(
     names: tuple[str, ...] = ("first-output",),
-) -> tuple[PluginBinding, ...]:
+) -> tuple[PluginInstance, ...]:
     return tuple(
-        PluginBinding.synthetic(
+        PluginInstance.builtin(
             name=name,
             version="1",
-            scope="execution",
+            kind="response-observer",
             config={},
             criticality="hot-path",
-            contract="response-observer",
             provider=factory,
             order=order,
         )
@@ -154,5 +153,5 @@ def response_observer_factories(names=("first-output",)):
     return tuple(result)
 
 
-def configured_response_observer_bindings(target) -> tuple[PluginBinding, ...]:
+def configured_response_observer_bindings(target) -> tuple[PluginInstance, ...]:
     return response_observer_bindings(tuple(item.kind for item in target.observers))

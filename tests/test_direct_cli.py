@@ -19,7 +19,7 @@ benchmark:
   seed: 11
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:
@@ -55,13 +55,13 @@ def test_workload_concurrency_beats_set_beats_yaml(tmp_path: Path) -> None:
 
     set_overlay = load_effective_config(
         path,
-        overrides=("activations.2.config.concurrency=8",),
+        overrides=("plugins.2.config.concurrency=8",),
     )
     assert set_overlay.trials.concurrencies == (8,)
 
     direct = load_effective_config(
         path,
-        overrides=("activations.2.config.concurrency=8",),
+        overrides=("plugins.2.config.concurrency=8",),
         direct_overrides=_overlays("--workload.concurrency=32"),
     )
     assert direct.trials.concurrencies == (32,)
@@ -74,13 +74,13 @@ def test_dataset_plugin_changes_identity_set_plugin_still_fails(tmp_path: Path) 
         path,
         direct_overrides=_overlays("--dataset-plugin=openai-completions-dataset"),
     )
-    dataset = next(item for item in config.plugin_set if "dataset" in item["provides"])
+    dataset = next(item for item in config.plugin_set if item["kind"] == "dataset")
     assert dataset["plugin"] == "openai-completions-dataset"
 
     with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
         load_effective_config(
             path,
-            overrides=("activations.0.plugin=openai-completions-dataset",),
+            overrides=("plugins.0.plugin=openai-completions-dataset",),
         )
 
 
@@ -96,7 +96,7 @@ def test_activation_name_overlays_html_exporter_output(tmp_path: Path) -> None:
     )
     config = load_effective_config(
         path,
-        direct_overrides=_overlays("--activation.html.output=overlay.html"),
+        direct_overrides=_overlays("--plugin.html.output=overlay.html"),
     )
     html = next(item for item in config.results.exporters if item.kind == "html")
     assert html.output == tmp_path / "overlay.html"

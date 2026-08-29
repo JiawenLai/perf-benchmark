@@ -13,7 +13,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
     resolve_profile_binding,
@@ -90,7 +90,7 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
         derive_preparation_intent(config), profile_binding=None
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+    prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
     candidates = tuple(
@@ -139,7 +139,7 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
         profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
+    prepared = CorpusEngine(config.work_dir).prepare_text_token_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=19
     )
     candidates = tuple(

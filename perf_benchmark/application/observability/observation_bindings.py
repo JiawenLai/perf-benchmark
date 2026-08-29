@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.plugins.host.contracts import AnalyzerDefinition, TelemetryDefinition
 
 
-def configured_telemetry_bindings(config, bindings=None) -> tuple[PluginBinding, ...]:
+def configured_telemetry_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
     del config
     return () if bindings is None else tuple(bindings)
 
 
-def configured_analyzer_bindings(config, bindings=None) -> tuple[PluginBinding, ...]:
+def configured_analyzer_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
     del config
     return () if bindings is None else tuple(bindings)
 
 
-def telemetry_sinks_from_bindings(bindings: tuple[PluginBinding, ...]) -> tuple[object, ...]:
+def telemetry_sinks_from_bindings(bindings: tuple[PluginInstance, ...]) -> tuple[object, ...]:
     sinks = []
     for binding in bindings:
-        if "telemetry" not in binding.provides:
+        if binding.kind != "telemetry":
             continue
         definition = binding.provider
         if not isinstance(definition, TelemetryDefinition):
@@ -29,11 +29,11 @@ def telemetry_sinks_from_bindings(bindings: tuple[PluginBinding, ...]) -> tuple[
 
 
 def analyzer_definitions_from_bindings(
-    bindings: tuple[PluginBinding, ...],
+    bindings: tuple[PluginInstance, ...],
 ) -> tuple[AnalyzerDefinition, ...]:
     definitions = []
     for binding in bindings:
-        if "analyzer" not in binding.provides:
+        if binding.kind != "analyzer":
             continue
         definition = binding.provider
         if not isinstance(definition, AnalyzerDefinition):

@@ -16,7 +16,7 @@ class AlpacaDatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = AlpacaDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -24,4 +24,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["AlpacaDatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["AlpacaDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

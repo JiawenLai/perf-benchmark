@@ -21,7 +21,7 @@ class MindIEProtocolConfig(ProtocolConfig):
 
 class MindIEProtocolPlugin(ProtocolPlugin):
     plugin = "mindie"
-    config_schema = MindIEProtocolConfig
+    config_model = MindIEProtocolConfig
     protocol_type = MindIEProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIChatClient,
@@ -34,7 +34,7 @@ class MindIEProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = MindIEProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 MindIEProtocolFactory = MindIEProtocolPlugin
 
 

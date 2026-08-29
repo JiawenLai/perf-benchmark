@@ -9,13 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import Corpus, PreparedDatasetStore
 
 
 @dataclass(frozen=True, slots=True)
 class CacheLookup:
     status: str
-    reference: PreparedDatasetRef | None = None
+    reference: Corpus | None = None
     key: str = ""
 
 
@@ -58,7 +58,7 @@ class PreparedDatasetCache:
         resource_locator: str,
         seed: int,
         profile_binding,
-        reference: PreparedDatasetRef,
+        reference: Corpus,
     ) -> str:
         key = self.key(
             normalized_startup_config, resource_locator, seed, profile_binding

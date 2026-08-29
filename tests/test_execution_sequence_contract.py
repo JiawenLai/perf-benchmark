@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from perf_benchmark.core.models import ChatInput, ExecutionSequence, Message
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
 )
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
@@ -18,11 +18,11 @@ def _record(
     request_projection_id: str | None,
     session_key: str | None,
     turn_ordinal: int | None,
-) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+) -> Sample:
+    return Sample(
         source_request_id=source_request_id,
         model_input=ChatInput((Message("user", source_request_id),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=source_order,
         request_projection_id=request_projection_id,
         session_key=session_key,

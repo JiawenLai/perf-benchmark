@@ -9,7 +9,7 @@ from perf_benchmark.config.loader import load_effective_config
 def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Path) -> None:
     base = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -25,14 +25,14 @@ def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Pa
     with pytest.raises(ValueError, match="'protocol'.*got 0"):
         compile_mapping(base)
 
-    base["activations"].append(
+    base["plugins"].append(
         {
             "name": "protocol-a",
             "plugin": "openai-chat",
             "config": {"base_url": "http://a"},
         }
     )
-    base["activations"].append(
+    base["plugins"].append(
         {
             "name": "protocol-b",
             "plugin": "openai-chat",
@@ -52,7 +52,7 @@ def test_loader_normalizes_only_definition_owned_paths(tmp_path: Path) -> None:
 benchmark:
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:

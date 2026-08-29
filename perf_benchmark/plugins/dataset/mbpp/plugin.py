@@ -16,7 +16,7 @@ class MbppDatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = MbppDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -24,4 +24,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["MbppDatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["MbppDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

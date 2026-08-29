@@ -21,7 +21,7 @@ benchmark:
       max_cpu_utilization: 0.95
       max_rss_utilization: 0.90
 
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:

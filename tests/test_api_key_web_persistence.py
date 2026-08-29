@@ -15,7 +15,7 @@ def _definition_with_secrets(tmp_path: Path) -> dict[str, object]:
         "benchmark": {
             "fact_store": {"database": str(tmp_path / "results.db")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus",
                 "plugin": "openai-messages-dataset",
@@ -55,7 +55,7 @@ def test_definition_envelope_keeps_header_names_without_values(tmp_path: Path) -
     assert "runtime-key-value" not in persisted
     assert "Bearer" not in persisted
 
-    api_config = envelope["definition"]["activations"][3]["config"]
+    api_config = envelope["definition"]["plugins"][3]["config"]
     assert "extra_headers" not in api_config
     assert api_config["extra_header_names"] == ["Authorization", "X-Api-Key"]
     assert envelope["runtime"]["extra_header_names"]["api"] == [
@@ -99,7 +99,7 @@ async def test_web_manager_persists_secret_free_definition_and_injects_worker_en
 
     assert "super-secret-token" not in text
     assert "runtime-key-value" not in text
-    api = next(item for item in envelope["definition"]["activations"] if item["name"] == "api")
+    api = next(item for item in envelope["definition"]["plugins"] if item["name"] == "api")
     assert "extra_headers" not in api["config"]
     assert api["config"]["extra_header_names"] == ["Authorization", "X-Api-Key"]
     assert envelope["runtime"]["extra_header_names"]["api"] == [

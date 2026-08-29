@@ -19,14 +19,14 @@ class CsvExporterConfig(BaseModel):
 
 class CsvExporterPlugin(DeliveryPlugin):
     plugin = "csv-exporter"
-    config_schema = CsvExporterConfig
+    config_model = CsvExporterConfig
     provides = ("exporter",)
     trial_renderer = staticmethod(render_csv)
     comparison_renderer = staticmethod(render_comparison_csv)
 
 
 PLUGIN = CsvExporterPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 CsvExporterFactory = CsvExporterPlugin
 
 

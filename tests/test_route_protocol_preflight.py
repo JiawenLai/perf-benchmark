@@ -16,7 +16,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import InputKind
 
 
 class ReversibleTokenizer:
@@ -103,7 +103,7 @@ async def test_generated_route_uses_its_output_kind_for_protocol_compatibility(
         probe_server_diagnostics=probe_server_diagnostics,
     ).prepare(PreparationIntent(_config(tmp_path, protocol="openai-embeddings")))
     try:
-        assert plan.route.input_kind is CanonicalInputKind.EMBEDDING
+        assert plan.route.input_kind is InputKind.EMBEDDING
         assert plan.plugin_graph.plugin("protocol").name == "openai-embeddings"
     finally:
         plan.trial_run.release_artifacts()

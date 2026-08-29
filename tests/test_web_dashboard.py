@@ -17,7 +17,7 @@ def _config(tmp_path: Path) -> dict[str, object]:
         "benchmark": {
             "fact_store": {"database": str(tmp_path / "results.db")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus",
                 "plugin": "openai-messages-dataset",
@@ -146,7 +146,7 @@ async def test_web_definition_resolves_relative_paths_from_state_root(tmp_path: 
 
     raw = _config(tmp_path)
     raw["benchmark"]["fact_store"]["database"] = "results.db"
-    raw["activations"][0]["config"] = {
+    raw["plugins"][0]["config"] = {
         "path": "data.jsonl",
         "work_dir": "work",
     }
@@ -156,7 +156,7 @@ async def test_web_definition_resolves_relative_paths_from_state_root(tmp_path: 
 
     assert record.database == (state / "results.db").resolve()
     persisted = json.loads((state / f"{record.run_id}.config.json").read_text(encoding="utf-8"))
-    assert persisted["definition"]["activations"][0]["config"]["path"] == str(
+    assert persisted["definition"]["plugins"][0]["config"]["path"] == str(
         (state / "data.jsonl").resolve()
     )
 

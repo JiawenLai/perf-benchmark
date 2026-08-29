@@ -21,7 +21,7 @@ class AudioProtocolConfig(ProtocolConfig):
 
 class AudioProtocolPlugin(ProtocolPlugin):
     plugin = "openai-audio"
-    config_schema = AudioProtocolConfig
+    config_model = AudioProtocolConfig
     protocol_type = OpenAIAudioProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIAudioClient,
@@ -35,7 +35,7 @@ class AudioProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = AudioProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 AudioProtocolFactory = AudioProtocolPlugin
 
 

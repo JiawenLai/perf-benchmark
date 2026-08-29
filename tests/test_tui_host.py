@@ -21,7 +21,7 @@ EXAMPLE = (
     / "examples"
     / "full-independent-closed-loop-chat.yaml"
 )
-CONCURRENCY_SET = "activations.2.config.concurrency=4"
+CONCURRENCY_SET = "plugins.2.config.concurrency=4"
 
 
 def _projection_result():
@@ -264,8 +264,8 @@ async def test_console_reporter_does_not_paint_stdout_during_tui(
 
 
 def test_shipped_catalog_registers_zero_ui_plugins() -> None:
-    from perf_benchmark.plugins.host.catalog import frozen_catalog
+    from perf_benchmark.plugins.host.registry import plugin_registry
 
-    installed = frozen_catalog().installed()
+    installed = plugin_registry().all()
     assert installed
-    assert all("ui" not in item.get("provides", ()) for item in installed)
+    assert all(item.kind != "ui" for item in installed)

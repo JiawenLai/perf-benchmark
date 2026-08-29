@@ -21,7 +21,7 @@ def _definition(tmp_path: Path, base_url: str) -> dict[str, object]:
             "seed": 19,
             "fact_store": {"database": str(tmp_path / "facts.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus-under-test",
                 "plugin": "openai-messages-dataset",
@@ -61,7 +61,7 @@ def _session_definition(tmp_path: Path, base_url: str) -> dict[str, object]:
             "seed": 23,
             "fact_store": {"database": str(tmp_path / "session-facts.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "conversation-corpus",
                 "plugin": "sharegpt-dataset",
@@ -152,10 +152,9 @@ def test_definition_factories_freeze_normalized_plugin_provenance(tmp_path: Path
         "api-under-test",
     ]
     assert snapshot.plugin_set[2]["config"]["concurrency"] == 1
-    assert snapshot.plugin_set[3]["manifest"]["factory"].endswith(
-            "openai_chat.plugin.OpenAIChatProtocolPlugin"
-    )
-    assert {item["contract"] for item in snapshot.contract_bindings} == {
+    assert snapshot.plugin_set[3]["plugin"] == "openai-chat"
+    assert snapshot.plugin_set[3]["kind"] == "protocol"
+    assert {item["kind"] for item in snapshot.plugin_set} >= {
         "dataset",
         "selection",
         "workload",
@@ -289,7 +288,7 @@ def _workload_definition(
             "seed": 31,
             "fact_store": {"database": str(tmp_path / database_name)},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus-under-test",
                 "plugin": "openai-messages-dataset",
@@ -398,7 +397,7 @@ async def test_session_request_rate_plugin_executes_local_run(tmp_path: Path) ->
             "seed": 37,
             "fact_store": {"database": str(tmp_path / "session-rate.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "conversation-corpus",
                 "plugin": "sharegpt-dataset",
@@ -448,7 +447,7 @@ async def test_session_request_rate_plugin_executes_local_run(tmp_path: Path) ->
         ],
     }
     async with _chat_server() as (base_url, calls):
-        api = next(item for item in definition["activations"] if item["name"] == "session-api")
+        api = next(item for item in definition["plugins"] if item["name"] == "session-api")
         api["config"]["base_url"] = base_url
         result = await run_benchmark(
             compile_mapping(definition), run_id="session-request-rate-run"
@@ -483,7 +482,7 @@ async def test_gsm8k_dataset_plugin_executes_local_run(tmp_path: Path) -> None:
             "seed": 41,
             "fact_store": {"database": str(tmp_path / "gsm8k.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "gsm8k-corpus",
                 "plugin": "gsm8k-dataset",
@@ -511,7 +510,7 @@ async def test_gsm8k_dataset_plugin_executes_local_run(tmp_path: Path) -> None:
         ],
     }
     async with _chat_server() as (base_url, calls):
-        api = next(item for item in definition["activations"] if item["name"] == "api-under-test")
+        api = next(item for item in definition["plugins"] if item["name"] == "api-under-test")
         api["config"]["base_url"] = base_url
         result = await run_benchmark(compile_mapping(definition), run_id="gsm8k-run")
 

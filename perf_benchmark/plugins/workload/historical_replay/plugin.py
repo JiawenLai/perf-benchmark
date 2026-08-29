@@ -44,7 +44,7 @@ class HistoricalReplayPluginConfig(BaseModel):
 
 class HistoricalReplayWorkloadPlugin(WorkloadPlugin):
     plugin = "historical-replay"
-    config_schema = HistoricalReplayPluginConfig
+    config_model = HistoricalReplayPluginConfig
 
     def create(
         self, config: HistoricalReplayPluginConfig, _context: DefinitionCompileContext
@@ -71,7 +71,7 @@ class HistoricalReplayWorkloadPlugin(WorkloadPlugin):
 
 
 PLUGIN = HistoricalReplayWorkloadPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 HistoricalReplayPluginFactory = HistoricalReplayWorkloadPlugin
 
 
@@ -80,7 +80,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "HistoricalReplayPluginConfig",
     "HistoricalReplayPluginFactory",
     "HistoricalReplayWorkloadPlugin",

@@ -105,9 +105,9 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
     assert graph.manifest() == original_manifest
     assert graph.manifest_hash() == original_hash
     with pytest.raises(TypeError):
-        graph.bindings[0].config["options"]["labels"][0] = "changed"
+        graph.instances[0].config["options"]["labels"][0] = "changed"
     with pytest.raises(TypeError):
-        graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
+        graph.instances[0].capabilities["limits"]["tokens"] += (3,)
 
 
 def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
@@ -131,7 +131,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     with pytest.raises(TypeError):
         snapshot.configuration["runtime"]["options"]["limit"] = 2
 
-    replacement = graph.with_slot_bindings(
+    replacement = graph.with_slot_plugins(
         {
             "runtime-adapter": (
                 runtime_binding("replacement", "runtime-adapter", version="2"),
@@ -166,7 +166,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
 
     graph = _build_graph(config)
 
-    assert graph.bindings
+    assert graph.instances
     assert graph.plugin("workload").name == "test-workload"
     assert isinstance(graph.plugin("workload").provider, WorkloadCompilation)
     assert not {
@@ -181,7 +181,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         "warmup-planner",
     }.intersection(item["slot"] for item in graph.manifest())
     assert not {"dataset-reader", "record-normalizer", "workload-builder"}.intersection(
-        item.category for item in graph.bindings
+        item.kind for item in graph.instances
     )
     assert graph.manifest_hash() == _build_graph(config).manifest_hash()
     workload = canonical_execution_workload(config)

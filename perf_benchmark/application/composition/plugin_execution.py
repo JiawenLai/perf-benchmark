@@ -6,11 +6,11 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance
 
 
 def reconstruct_plugin_config(
-    binding: PluginBinding,
+    binding: PluginInstance,
     config_type: Any,
 ) -> BaseModel:
     """Rebuild strict Plugin config from the immutable binding."""
@@ -20,6 +20,6 @@ def reconstruct_plugin_config(
         model = TypeAdapter(config_type).validate_python(payload)
     except Exception as error:
         raise ValueError(
-            f"frozen Plugin binding {binding.category}/{binding.name} has invalid config"
+            f"frozen Plugin binding {binding.kind}/{binding.name} has invalid config"
         ) from error
     return model

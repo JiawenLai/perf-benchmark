@@ -5,7 +5,7 @@ from typing import Any
 
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
+from perf_benchmark.corpus import InputKind, Sample
 
 _ANY_RECORD_CONTROL = "*"
 
@@ -28,15 +28,15 @@ class ProtocolCompatibilityError(ProtocolError, ValueError):
 
 
 def validate_protocol_input_kind(
-    input_kind: CanonicalInputKind, protocol: str, capabilities
+    input_kind: InputKind, protocol: str, capabilities
 ) -> None:
     validate_protocol_capabilities(input_kind, protocol, capabilities)
 
 
 def validate_protocol_capabilities(
-    input_kind: CanonicalInputKind, protocol: str, capabilities
+    input_kind: InputKind, protocol: str, capabilities
 ) -> None:
-    supported = tuple(CanonicalInputKind(value) for value in capabilities.get("input_kinds", ()))
+    supported = tuple(InputKind(value) for value in capabilities.get("input_kinds", ()))
     if input_kind not in supported:
         names = ", ".join(value.value for value in supported) or "none"
         raise ProtocolCompatibilityError(
@@ -46,7 +46,7 @@ def validate_protocol_capabilities(
 
 
 def validate_protocol_record(
-    record: CanonicalWorkloadRecord,
+    record: Sample,
     protocol: str,
     capabilities,
     *,
@@ -93,7 +93,7 @@ def validate_protocol_record(
 
 
 def encode_canonical_record(
-    record: CanonicalWorkloadRecord,
+    record: Sample,
     *,
     protocol: str,
     capabilities,

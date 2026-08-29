@@ -18,8 +18,8 @@ from perf_benchmark.core.models import (
     TextPart,
 )
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
     record_from_json,
     record_to_json,
@@ -36,7 +36,7 @@ _WORKER_CONTEXT = None
 
 def generate_tokenizer_random_records(
     route, tokenizer, *, global_seed: int
-) -> Iterator[CanonicalWorkloadRecord]:
+) -> Iterator[Sample]:
     batches = _ordinal_batches(route.generation.count)
     workers = _bounded_worker_count(route)
     for records in ordered_parallel_batches(
@@ -52,7 +52,7 @@ def generate_tokenizer_random_records(
 
 def _generate_tokenizer_ordinals(
     config, tokenizer, ordinals, *, global_seed: int
-) -> Iterator[CanonicalWorkloadRecord]:
+) -> Iterator[Sample]:
     session_config = getattr(config, "session", None)
     for unit_ordinal in ordinals:
         unit_turns = (
@@ -114,7 +114,7 @@ def _generate_tokenizer_ordinals(
                 if generated_session
                 else f"generated-{unit_ordinal}"
             )
-            yield CanonicalWorkloadRecord(
+            yield Sample(
                 source_request_id=request_id,
                 request_projection_id=None if generated_session else request_id,
                 model_input=model_input,
@@ -133,7 +133,7 @@ def _generate_tokenizer_ordinals(
             )
 
 
-def extract_canonical_text(record: CanonicalWorkloadRecord) -> str:
+def extract_canonical_text(record: Sample) -> str:
     """Extract ordered textual model input without consulting source or protocol fields."""
     value = record.model_input
     if isinstance(value, ChatInput):
@@ -156,7 +156,7 @@ def extract_canonical_text(record: CanonicalWorkloadRecord) -> str:
 
 def generate_text_token_records(
     route, records, tokenizer, *, global_seed: int
-) -> Iterator[CanonicalWorkloadRecord]:
+) -> Iterator[Sample]:
     corpus_path, token_count = _spool_canonical_tokens(records, tokenizer)
     try:
         workers = _bounded_worker_count(route)
@@ -180,7 +180,7 @@ def generate_text_token_records(
 
 def generate_empirical_records(
     route, model, tokenizer, *, global_seed: int
-) -> Iterator[CanonicalWorkloadRecord]:
+) -> Iterator[Sample]:
     workers = _bounded_worker_count(route)
     for generated in ordered_parallel_batches(
         _ordinal_batches(route.generation.count),
@@ -343,7 +343,7 @@ def _text_token_batch(ordinals):
                     else f"text-window-{unit_ordinal}"
                 )
                 records.append(
-                    CanonicalWorkloadRecord(
+                    Sample(
                         source_request_id=request_id,
                         request_projection_id=None if generated_session else request_id,
                         model_input=model_input,
@@ -408,7 +408,7 @@ def _restore_empirical_payload(context):
 
     return EmpiricalWorkloadModel(
         str(context["version"]),
-        CanonicalInputKind(str(context["input_kind"])),
+        InputKind(str(context["input_kind"])),
         WorkloadUnitKind(str(context["unit_kind"])),
         tuple(
             EmpiricalArchetype(tuple(record_from_json(record) for record in records))
@@ -465,14 +465,14 @@ def _bounded_worker_count(route) -> int:
     return min(route.generation.count, cpu_bound, memory_bound)
 
 
-def _model_input(kind: CanonicalInputKind, text: str):
-    if kind is CanonicalInputKind.CHAT:
+def _model_input(kind: InputKind, text: str):
+    if kind is InputKind.CHAT:
         return ChatInput((Message("user", text),))
-    if kind is CanonicalInputKind.COMPLETION:
+    if kind is InputKind.COMPLETION:
         return CompletionInput(text)
-    if kind is CanonicalInputKind.EMBEDDING:
+    if kind is InputKind.EMBEDDING:
         return EmbeddingInput((text,))
-    if kind is CanonicalInputKind.RERANK:
+    if kind is InputKind.RERANK:
         return RerankInput(text, ("",))
     raise ValueError(f"unsupported tokenizer-random input kind: {kind.value}")
 

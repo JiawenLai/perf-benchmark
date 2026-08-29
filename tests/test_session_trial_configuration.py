@@ -19,7 +19,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 
@@ -69,7 +69,7 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
     graph = build_plugin_graph(
         config,
         profile_binding=resolve_profile_binding("sharegpt-multi", {}),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
     )
     assert graph.plugin("workload").provider.workload.kind == "fixed-active-sessions"
     service = TrialAssemblyService(

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from perf_benchmark.config.models import DatasetConfig, GenerationConfig, TokenizerConfig
 from perf_benchmark.core.models import CachePolicy
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.plugins.host.catalog import PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 from perf_benchmark.plugins.host.dataset_aliases import dataset_profile_used_as_locator
 
@@ -33,7 +33,7 @@ class DatasetResourceBounds(BaseModel):
 
 
 class SourceDatasetPluginConfig(DatasetResourceBounds):
-    """Source-backed Dataset Activation: path + optional Hub split (no format/profile)."""
+    """Source-backed Dataset Plugin instance: path + optional Hub split (no format/profile)."""
 
     path: Path | str
     split: str = "train"
@@ -41,7 +41,7 @@ class SourceDatasetPluginConfig(DatasetResourceBounds):
 
 
 class GeneratedDatasetPluginConfig(DatasetResourceBounds):
-    """Source-free generation Activation: no path and no Profile."""
+    """Source-free generation Plugin instance: no path and no Profile."""
 
     generation: GenerationConfig
     tokenizer: TokenizerConfig | None = None
@@ -123,11 +123,11 @@ def settings_from_config(config: BaseModel) -> dict[str, Any]:
     raise TypeError("dataset settings must be a mapping")
 
 
-def source_config_schema(
+def source_config_model(
     profile: str,
     settings_model: type[BaseModel],
 ) -> type[BaseModel]:
-    """Build a strict Activation schema for one Profile-bound Dataset Plugin."""
+    """Build a strict configuration model for one Profile-bound Dataset Plugin."""
 
     safe = "".join(ch if ch.isalnum() else "_" for ch in profile).title().replace("_", "")
     name = f"{safe}DatasetPluginConfig"
@@ -141,7 +141,7 @@ def source_config_schema(
 
 
 class BoundSourceDatasetFactory:
-    """Compile Activation config into DatasetConfig with a frozen Profile identity."""
+    """Compile plugin configuration into DatasetConfig with a frozen Profile identity."""
 
     def __init__(self, profile: str) -> None:
         self.profile = profile
@@ -159,21 +159,20 @@ class BoundSourceDatasetFactory:
         )
 
 
-def source_dataset_descriptor(
+def source_dataset_spec(
     *,
     plugin: str,
     profile: str,
     settings_model: type[BaseModel],
     source: str,
     version: str = "1",
-) -> PluginDescriptor:
-    schema = source_config_schema(profile, settings_model)
-    return PluginDescriptor(
-        plugin=plugin,
+) -> PluginSpec:
+    schema = source_config_model(profile, settings_model)
+    return PluginSpec(
+        name=plugin,
+        kind="dataset",
         version=version,
-        scope="run",
-        config_schema=schema,
-        provides=("dataset",),
+        config_model=schema,
         factory=BoundSourceDatasetFactory(profile),
         source=source,
     )
@@ -186,7 +185,7 @@ __all__ = [
     "SourceDatasetPluginConfig",
     "generated_dataset_config",
     "settings_from_config",
-    "source_config_schema",
+    "source_config_model",
     "source_dataset_config",
-    "source_dataset_descriptor",
+    "source_dataset_spec",
 ]

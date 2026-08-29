@@ -16,7 +16,7 @@ from rich.text import Text
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
-from perf_benchmark.plugins.host.catalog import PluginDescriptor, frozen_catalog
+from perf_benchmark.plugins.host.registry import PluginSpec, plugin_registry
 from perf_benchmark.plugins.host.dataset_aliases import (
     dataset_plugin_for_alias,
     dataset_profile_used_as_locator,
@@ -160,52 +160,35 @@ class WizardState:
     kept_deliveries: list[dict[str, Any]] = field(default_factory=list)
 
 
-def catalog_descriptors(contract: str) -> tuple[PluginDescriptor, ...]:
+def catalog_descriptors(contract: str) -> tuple[PluginSpec, ...]:
     """Installed Plugins for one Host Contract. Loader Plugins are never listed."""
 
-    catalog = frozen_catalog()
-    found: list[PluginDescriptor] = []
-    for item in catalog.installed():
-        provides = tuple(item["provides"])
-        if contract not in provides:
-            continue
-        if EXCLUDED_CONTRACTS.intersection(provides):
-            continue
-        found.append(catalog.resolve(str(item["plugin"])))
+    found = list(plugin_registry().all(contract))
     recommended = RECOMMENDED_PLUGINS.get(contract, ())
-    preferred = [item for item in found if item.plugin in recommended]
-    preferred.sort(key=lambda item: recommended.index(item.plugin))
+    preferred = [item for item in found if item.name in recommended]
+    preferred.sort(key=lambda item: recommended.index(item.name))
     rest = sorted(
-        (item for item in found if item.plugin not in recommended),
-        key=lambda item: item.plugin,
+        (item for item in found if item.name not in recommended),
+        key=lambda item: item.name,
     )
     return tuple(preferred + rest)
 
 
-def delivery_descriptors() -> tuple[PluginDescriptor, ...]:
-    catalog = frozen_catalog()
-    found: list[PluginDescriptor] = []
-    for item in catalog.installed():
-        provides = tuple(item["provides"])
-        if not DELIVERY_CONTRACTS.intersection(provides):
-            continue
-        if EXCLUDED_CONTRACTS.intersection(provides):
-            continue
-        found.append(catalog.resolve(str(item["plugin"])))
-    return tuple(sorted(found, key=lambda item: item.plugin))
+def delivery_descriptors() -> tuple[PluginSpec, ...]:
+    found = [spec for spec in plugin_registry().all() if spec.kind in DELIVERY_CONTRACTS]
+    return tuple(sorted(found, key=lambda item: item.name))
 
 
 def _plugin_options(contract: str) -> tuple[tuple[str, str], ...]:
     options: list[tuple[str, str]] = []
     recommended = RECOMMENDED_PLUGINS.get(contract, ())
     for descriptor in catalog_descriptors(contract):
-        contracts = ", ".join(descriptor.provides)
-        mark = " [recommended]" if descriptor.plugin in recommended[:1] else ""
-        profile = _plugin_profile(descriptor.plugin)
+        mark = " [recommended]" if descriptor.name in recommended[:1] else ""
+        profile = _plugin_profile(descriptor.name)
         if profile:
-            options.append((descriptor.plugin, f"profile {profile}{mark}"))
+            options.append((descriptor.name, f"profile {profile}{mark}"))
         else:
-            options.append((descriptor.plugin, f"provides {contracts}{mark}"))
+            options.append((descriptor.name, f"kind {descriptor.kind}{mark}"))
     return tuple(options)
 
 
@@ -366,8 +349,8 @@ def _delivery_choice(plugins: list[str]) -> str:
     return ",".join(plugins) if plugins else "none"
 
 
-def _resolve(plugin: str) -> PluginDescriptor:
-    return frozen_catalog().resolve(plugin)
+def _resolve(plugin: str) -> PluginSpec:
+    return plugin_registry().resolve_plugin(plugin)
 
 
 def _is_source_dataset(plugin: str) -> bool:
@@ -385,7 +368,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             title="Dataset Plugin",
             prompt="Select the Dataset Plugin. Profiles are bound 1:1 and listed from installed Plugins.",
             kind="pick",
-            yaml_path="activations[corpus].plugin",
+            yaml_path="plugins[corpus].plugin",
             options=_plugin_options("dataset"),
             default=state.dataset_plugin or None,
             meaning="Type to search. Next step is a file or Hub path, not the Profile name.",
@@ -398,9 +381,9 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             id="selection",
             contract="selection",
             title="Selection Plugin",
-            prompt="Selection is an exclusive required Activation; config may be empty.",
+            prompt="Selection is an exclusive required Plugin instance; config may be empty.",
             kind="pick",
-            yaml_path="activations[select].plugin",
+            yaml_path="plugins[select].plugin",
             options=_plugin_options("selection"),
             default=state.selection_plugin or "selection",
             meaning="plugin: selection · config: {} is enough for a compiling Definition",
@@ -413,7 +396,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             title="Workload Plugin",
             prompt="Select how load is applied. Parameters such as concurrency come next.",
             kind="pick",
-            yaml_path="activations[load].plugin",
+            yaml_path="plugins[load].plugin",
             options=_plugin_options("workload"),
             default=state.workload_plugin or None,
             meaning="Plugin = load model · concurrency = in-flight for fixed-concurrency, not a second Workload",
@@ -428,7 +411,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             title="Protocol Plugin",
             prompt="Select the unique Protocol Plugin.",
             kind="pick",
-            yaml_path="activations[api].plugin",
+            yaml_path="plugins[api].plugin",
             options=_plugin_options("protocol"),
             default=state.protocol_plugin or None,
         )
@@ -446,7 +429,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
                     title="model",
                     prompt="Model id. May be empty.",
                     kind="field",
-                    yaml_path="activations[api].config.model",
+                    yaml_path="plugins[api].config.model",
                     default=(
                         str(current_model) if current_model not in {None, ""} else None
                     ),
@@ -475,7 +458,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             )
         )
     extra_opts.extend(
-        (item.plugin, f"provides {', '.join(item.provides)}") for item in delivery_descriptors()
+        (item.name, f"kind {item.kind}") for item in delivery_descriptors()
     )
     steps.append(
         WizardStep(
@@ -484,7 +467,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             title="Optional Delivery Plugins",
             prompt="Exporter / reporter / sink Activations are opt-in (0..N).",
             kind="pick",
-            yaml_path="activations[]",
+            yaml_path="plugins[]",
             options=tuple(extra_opts),
             default=_delivery_choice(state.delivery_plugins),
             required=False,
@@ -508,7 +491,7 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
                 title="path",
                 prompt="Dataset path (file, directory, or Hub locator). Not a Profile name.",
                 kind="field",
-                yaml_path="activations[corpus].config.path",
+                yaml_path="plugins[corpus].config.path",
                 default=str(state.dataset_config.get("path") or DEFAULT_DATASET_PATH),
                 meaning="Profile is already bound to the Dataset Plugin. Type /back to pick a different Profile.",
             )
@@ -520,7 +503,7 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
             title="tokenizer.path",
             prompt="Tokenizer path for generated-dataset.",
             kind="field",
-            yaml_path="activations[corpus].config.tokenizer.path",
+            yaml_path="plugins[corpus].config.tokenizer.path",
             default=str(
                 (state.dataset_config.get("tokenizer") or {}).get("path")
                 or "/models/tokenizer"
@@ -532,7 +515,7 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
 
 def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[WizardStep]:
     descriptor = _resolve(plugin)
-    schema = descriptor.config_schema
+    schema = descriptor.config_model
     if not isinstance(schema, type) or not issubclass(schema, BaseModel):
         return []
     config = _config_for(state, contract, plugin)
@@ -549,7 +532,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
             continue
         step_id = f"delivery.{plugin}.{name}" if contract == "delivery" else f"{contract}.{name}"
         prompt, meaning = _FIELD_COPY.get(name, (f"{plugin} {name}", None))
-        yaml_path = f"activations[{slot}].config.{name}"
+        yaml_path = f"plugins[{slot}].config.{name}"
         current = config.get(name)
         closed = schema_choice_options(info.annotation)
         if closed is not None:
@@ -585,7 +568,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
                     title=name,
                     prompt=prompt,
                     kind="field",
-                    yaml_path=f"activations[{slot}].config.{name}",
+                    yaml_path=f"plugins[{slot}].config.{name}",
                     default=default,
                     meaning=meaning,
                 )
@@ -604,7 +587,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
                 title=name,
                 prompt=prompt,
                 kind="field",
-                yaml_path=f"activations[{slot}].config.{name}",
+                yaml_path=f"plugins[{slot}].config.{name}",
                 default=default or None,
                 meaning=meaning,
             )
@@ -671,7 +654,7 @@ def _step_schema_field(
         field_name = "path"
     if not plugin or not field_name or "." in field_name:
         return None
-    schema = _resolve(plugin).config_schema
+    schema = _resolve(plugin).config_model
     if not isinstance(schema, type) or not issubclass(schema, BaseModel):
         return None
     if field_name not in schema.model_fields:
@@ -788,7 +771,7 @@ def apply_wizard_value(state: WizardState, step: WizardStep, value: str) -> None
 
 
 def definition_mapping(state: WizardState) -> dict[str, Any]:
-    activations: list[dict[str, Any]] = [
+    plugins: list[dict[str, Any]] = [
         {
             "name": _SLOT_NAMES["dataset"],
             "plugin": state.dataset_plugin,
@@ -811,10 +794,10 @@ def definition_mapping(state: WizardState) -> dict[str, Any]:
         },
     ]
     if state.delivery_plugins == ["keep"]:
-        activations.extend(_plain(item) for item in state.kept_deliveries)
+        plugins.extend(_plain(item) for item in state.kept_deliveries)
     else:
         for plugin in state.delivery_plugins:
-            activations.append(
+            plugins.append(
                 {
                     "name": plugin,
                     "plugin": plugin,
@@ -826,7 +809,7 @@ def definition_mapping(state: WizardState) -> dict[str, Any]:
             "seed": state.seed,
             "fact_store": {"database": state.fact_store},
         },
-        "activations": activations,
+        "plugins": plugins,
     }
 
 
@@ -845,26 +828,26 @@ def hydrate_wizard(config: EffectiveConfig) -> WizardState:
     )
     kept: list[dict[str, Any]] = []
     for item in config.plugin_set:
-        provides = tuple(item.get("provides") or ())
+        kind = str(item.get("kind") or "")
         plugin = str(item["plugin"])
         payload = {
             "name": item.get("name") or plugin,
             "plugin": plugin,
             "config": _plain(item.get("config") or {}),
         }
-        if "dataset" in provides:
+        if kind == "dataset":
             state.dataset_plugin = plugin
             state.dataset_config = dict(payload["config"])
-        elif "selection" in provides:
+        elif kind == "selection":
             state.selection_plugin = plugin
             state.selection_config = dict(payload["config"])
-        elif "workload" in provides:
+        elif kind == "workload":
             state.workload_plugin = plugin
             state.workload_config = dict(payload["config"])
-        elif "protocol" in provides:
+        elif kind == "protocol":
             state.protocol_plugin = plugin
             state.protocol_config = dict(payload["config"])
-        elif DELIVERY_CONTRACTS.intersection(provides):
+        elif kind in DELIVERY_CONTRACTS:
             kept.append(payload)
     if kept:
         state.kept_deliveries = kept

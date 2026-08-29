@@ -21,7 +21,7 @@ class KtsProtocolConfig(ProtocolConfig):
 
 class KtsProtocolPlugin(ProtocolPlugin):
     plugin = "kts"
-    config_schema = KtsProtocolConfig
+    config_model = KtsProtocolConfig
     protocol_type = KtsProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIChatClient,
@@ -33,7 +33,7 @@ class KtsProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = KtsProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 KtsProtocolFactory = KtsProtocolPlugin
 
 

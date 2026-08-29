@@ -117,7 +117,7 @@ class PreparedDatasetStore:
         ledger,
         memory_budget_mb: int = 128,
     ):
-        from perf_benchmark.datasets.preparation import PreparedDatasetRef
+        from perf_benchmark.datasets.preparation import Corpus
 
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -180,7 +180,7 @@ class PreparedDatasetStore:
             _write_json(staging / cls.METADATA_NAME, metadata)
             _publish_directory(staging, target)
             logger.info(
-                "prepared_dataset_published source_rows=%d accepted_canonical_records=%d "
+                "corpus_published source_rows=%d accepted_samples=%d "
                 "rejected_records=%d request_projection_candidates=%d "
                 "source_session_population=%d executable_session_population=%d "
                 "rejection_counts=%s",
@@ -197,7 +197,7 @@ class PreparedDatasetStore:
             raise
         finally:
             ledger.close()
-        return PreparedDatasetRef(
+        return Corpus(
             target,
             cls.SCHEMA_VERSION,
             cls.RECORD_FORMAT,
@@ -267,7 +267,7 @@ class PreparedDatasetStore:
 
     @classmethod
     def reference(cls, location):
-        from perf_benchmark.datasets.preparation import PreparedDatasetRef
+        from perf_benchmark.datasets.preparation import Corpus
 
         target = Path(location).resolve()
         metadata = cls._read_metadata(target)
@@ -279,7 +279,7 @@ class PreparedDatasetStore:
             raise ValueError("unsupported prepared dataset identity")
         if not identity or identity != cls._artifact_identity(target, metadata):
             raise ValueError("prepared dataset artifact identity mismatch")
-        return PreparedDatasetRef(
+        return Corpus(
             target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT, identity
         )
 
@@ -373,7 +373,7 @@ class PreparedDatasetStore:
         if batch is None or batch.num_rows == 0:
             raise KeyError(candidate_id)
         from perf_benchmark.core.models import WorkloadView
-        from perf_benchmark.datasets.preparation import CanonicalInputKind
+        from perf_benchmark.datasets.preparation import InputKind
         from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
         values = tuple(column[0].as_py() for column in batch.columns)
@@ -381,7 +381,7 @@ class PreparedDatasetStore:
         return WorkloadCandidate(
             str(candidate),
             WorkloadView(workload_view),
-            CanonicalInputKind(str(input_kind)),
+            InputKind(str(input_kind)),
             _CanonicalMembership(path, str(candidate), int(count), workload_view),
             int(source_order),
             user_key,
@@ -468,7 +468,7 @@ def _iter_canonical_path(path: Path):
 
 def _iter_candidates(path: Path, workload_view: str, construction_identity: str):
     from perf_benchmark.core.models import WorkloadView
-    from perf_benchmark.datasets.preparation import CanonicalInputKind
+    from perf_benchmark.datasets.preparation import InputKind
     from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
     if workload_view == "request":
@@ -500,7 +500,7 @@ def _iter_candidates(path: Path, workload_view: str, construction_identity: str)
                 yield WorkloadCandidate(
                     candidate_id,
                     WorkloadView(workload_view),
-                    CanonicalInputKind(value("input_kind")),
+                    InputKind(value("input_kind")),
                     _CanonicalMembership(path, candidate_id, count, workload_view),
                     int(value("source_order")),
                     value("user_key"),

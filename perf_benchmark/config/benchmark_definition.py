@@ -15,10 +15,7 @@ from perf_benchmark.config.models import (
     ResultSinkPluginConfig,
     ResultsConfig,
 )
-from perf_benchmark.plugins.host.catalog import (
-    frozen_catalog,
-)
-from perf_benchmark.plugins.host.activation import ContractBinding, PluginActivation
+from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 from perf_benchmark.plugins.host.contracts import (
     DefinitionCompileContext,
     SelectionCompilation,
@@ -52,16 +49,16 @@ class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class ActivationDefinition(_StrictModel):
+class PluginDefinition(_StrictModel):
     name: str = Field(min_length=1)
     plugin: str = Field(min_length=1)
     config: dict[str, Any] = Field(default_factory=dict)
     criticality: str = "required"
 
     @model_validator(mode="after")
-    def validate_criticality(self) -> "ActivationDefinition":
+    def validate_criticality(self) -> "PluginDefinition":
         if self.criticality not in {"required", "optional"}:
-            raise ValueError("activation criticality must be required or optional")
+            raise ValueError("plugin criticality must be required or optional")
         return self
 
 
@@ -80,150 +77,90 @@ class BenchmarkChassisDefinition(_StrictModel):
 
 class BenchmarkDefinition(_StrictModel):
     benchmark: BenchmarkChassisDefinition
-    activations: tuple[ActivationDefinition, ...] = Field(min_length=1)
+    plugins: tuple[PluginDefinition, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_names(self) -> "BenchmarkDefinition":
-        names = [item.name for item in self.activations]
+        names = [item.name for item in self.plugins]
         if len(names) != len(set(names)):
-            raise ValueError("activation names must be unique")
+            raise ValueError("plugin names must be unique")
         return self
 
 
-def _bound_activation(
-    activations: tuple[PluginActivation, ...],
-    bindings: tuple[ContractBinding, ...],
-    contract: str,
-) -> PluginActivation:
-    contract_bindings = tuple(item for item in bindings if item.contract == contract)
-    if len(contract_bindings) != 1:
+def _one(instances: tuple[PluginInstance, ...], kind: str) -> PluginInstance:
+    matches = tuple(item for item in instances if item.kind == kind)
+    if len(matches) != 1:
         raise ValueError(
-            f"Benchmark Definition requires exactly one {contract!r} Plugin Activation, "
-            f"got {len(contract_bindings)}"
+            f"Benchmark Definition requires exactly one {kind!r} plugin, got {len(matches)}"
         )
-    activation_name = contract_bindings[0].activation_name
-    return next(item for item in activations if item.name == activation_name)
+    return matches[0]
 
 
-def _providers(
-    activations: tuple[PluginActivation, ...], contract: str
-) -> tuple[PluginActivation, ...]:
-    return tuple(item for item in activations if contract in item.provides)
+def _plugins(instances: tuple[PluginInstance, ...], kind: str) -> tuple[PluginInstance, ...]:
+    return tuple(item for item in instances if item.kind == kind)
 
 
 def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     """Compile one new Definition into the Chassis's internal typed run input."""
 
-    catalog = frozen_catalog()
-    required_contracts = {"dataset", "workload", "protocol", "selection"}
-    activations = tuple(
-        catalog.activate(
-            item.model_dump(mode="python"),
-            expected_scope=(
-                "run"
-                if required_contracts.intersection(catalog.resolve(item.plugin).provides)
-                else None
-            ),
-        )
-        for item in definition.activations
-    )
-    bindings = catalog.bindings(
-        activations,
-        {
-            "dataset": (1, 1),
-            "workload": (1, 1),
-            "protocol": (1, 1),
-            "selection": (1, 1),
-            "exporter": (0, None),
-            "reporter": (0, None),
-            "result-sink": (0, None),
-            "telemetry": (0, None),
-            "analyzer": (0, None),
-        },
-    )
+    registry = plugin_registry()
     context = DefinitionCompileContext(definition.benchmark.fact_store.database)
-    dataset_activation = _bound_activation(activations, bindings, "dataset")
-    dataset = catalog.bind(dataset_activation, "dataset", context).provider
-    workload_activation = _bound_activation(activations, bindings, "workload")
-    workload = catalog.bind(workload_activation, "workload", context).provider
+    instances = tuple(
+        registry.create(
+            registry.resolve_plugin(item.plugin).kind,
+            item.plugin,
+            item.config,
+            context=context,
+            instance_name=item.name,
+            criticality=item.criticality,
+        ).with_order(order)
+        for order, item in enumerate(definition.plugins)
+    )
+    dataset_instance = _one(instances, "dataset")
+    dataset = dataset_instance.provider
+    workload_instance = _one(instances, "workload")
+    workload = workload_instance.provider
     if not isinstance(workload, WorkloadCompilation):
         raise TypeError("workload Plugin did not return the typed Workload Host Contract")
-    protocol_activation = _bound_activation(activations, bindings, "protocol")
-    protocol = catalog.bind(protocol_activation, "protocol", context).provider
+    protocol_instance = _one(instances, "protocol")
+    protocol = protocol_instance.provider
     if not isinstance(protocol, ProtocolProvider):
         raise TypeError("protocol Plugin did not return the typed Protocol Host Contract")
     target = protocol.target
 
-    required_names = {
-        dataset_activation.name,
-        workload_activation.name,
-        protocol_activation.name,
-    }
-
-    selection_activation = _bound_activation(activations, bindings, "selection")
-    selection_provider = catalog.bind(selection_activation, "selection", context).provider
+    selection_instance = _one(instances, "selection")
+    selection_provider = selection_instance.provider
     if not isinstance(selection_provider, SelectionCompilation):
         raise TypeError("selection Plugin did not return the typed Selection Host Contract")
     selection = selection_provider.config
-    required_names.add(selection_activation.name)
-
     trials = workload.trials
     warmup = workload.warmup
     cancellation = workload.cancel
     retry = workload.retry
 
-    reporter_activations = _providers(activations, "reporter")
-    exporter_activations = _providers(activations, "exporter")
-    sink_activations = _providers(activations, "result-sink")
-    telemetry_activations = _providers(activations, "telemetry")
-    analyzer_activations = _providers(activations, "analyzer")
+    reporter_instances = _plugins(instances, "reporter")
+    exporter_instances = _plugins(instances, "exporter")
+    sink_instances = _plugins(instances, "result-sink")
+    telemetry_instances = _plugins(instances, "telemetry")
+    analyzer_instances = _plugins(instances, "analyzer")
     reporters = tuple(
         TypeAdapter(ReporterPluginConfig).validate_python(
             {"kind": _delivery_kind(item.plugin), **dict(item.config)}
         )
-        for item in reporter_activations
-    )
-    reporter_bindings = tuple(
-        catalog.bind(item, "reporter", context) for item in reporter_activations
+        for item in reporter_instances
     )
     exporters = tuple(
         TypeAdapter(ExporterPluginConfig).validate_python(
             {"kind": _delivery_kind(item.plugin), **dict(item.config)}
         )
-        for item in exporter_activations
-    )
-    exporter_bindings = tuple(
-        catalog.bind(item, "exporter", context) for item in exporter_activations
+        for item in exporter_instances
     )
     sinks = tuple(
         TypeAdapter(ResultSinkPluginConfig).validate_python(
             {"kind": _delivery_kind(item.plugin), **dict(item.config)}
         )
-        for item in sink_activations
+        for item in sink_instances
     )
-    sink_bindings = tuple(
-        catalog.bind(item, "result-sink", context) for item in sink_activations
-    )
-    telemetry_bindings = tuple(
-        catalog.bind(item, "telemetry", context) for item in telemetry_activations
-    )
-    analyzer_bindings = tuple(
-        catalog.bind(item, "analyzer", context) for item in analyzer_activations
-    )
-    required_names.update(
-        item.name
-        for item in (
-            *reporter_bindings,
-            *exporter_bindings,
-            *sink_bindings,
-            *telemetry_bindings,
-            *analyzer_bindings,
-        )
-    )
-    for activation in activations:
-        if activation.name not in required_names:
-            for contract in activation.provides:
-                catalog.bind(activation, contract, context)
     results = ResultsConfig(
         database=definition.benchmark.fact_store.database,
         queue_size=definition.benchmark.fact_store.queue_size,
@@ -247,18 +184,15 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     )
     object.__setattr__(config, "_workload_compilation", workload)
     object.__setattr__(config, "_protocol_provider", protocol)
-    object.__setattr__(config, "_reporter_bindings", reporter_bindings)
-    object.__setattr__(config, "_exporter_bindings", exporter_bindings)
-    object.__setattr__(config, "_sink_bindings", sink_bindings)
-    object.__setattr__(config, "_telemetry_bindings", telemetry_bindings)
-    object.__setattr__(config, "_analyzer_bindings", analyzer_bindings)
-    return config.attach_plugin_provenance(
-        tuple(item.as_dict() for item in activations),
-        tuple(item.as_dict() for item in bindings),
-    )
+    object.__setattr__(config, "_reporter_bindings", reporter_instances)
+    object.__setattr__(config, "_exporter_bindings", exporter_instances)
+    object.__setattr__(config, "_sink_bindings", sink_instances)
+    object.__setattr__(config, "_telemetry_bindings", telemetry_instances)
+    object.__setattr__(config, "_analyzer_bindings", analyzer_instances)
+    return config.attach_plugin_provenance(tuple(item.manifest() for item in instances))
 
 
 def compile_mapping(data: Mapping[str, object]) -> EffectiveConfig:
     if any(key in data for key in ("target", "dataset", "trials", "results", "warmup")):
-        raise ValueError("legacy plugin-shaped configuration is retired; use benchmark.activations")
+        raise ValueError("legacy plugin-shaped configuration is retired; use benchmark.plugins")
     return compile_definition(BenchmarkDefinition.model_validate(data))

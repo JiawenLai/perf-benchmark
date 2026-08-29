@@ -12,6 +12,5 @@ class ParquetLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = ParquetLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "PLUGIN", "ParquetLoaderPlugin", "decode"]
+__all__ = ["PLUGIN", "ParquetLoaderPlugin", "decode"]

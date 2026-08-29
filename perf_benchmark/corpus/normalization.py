@@ -11,8 +11,8 @@ if TYPE_CHECKING:
     from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
 
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+    InputKind,
+    Sample,
     MediaLocator,
     NormalizationRejection,
 )
@@ -31,11 +31,11 @@ from perf_benchmark.datasets.preparation.canonical_arrow import (
 )
 
 
-PROFILE_CONTRACT_VERSION = "dataset-profile-arrow-v1"
+NORMALIZATION_CONTRACT_VERSION = "corpus-arrow-v1"
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileBatchLimits:
+class BatchLimits:
     max_rows: int
     max_bytes: int
     max_memory_bytes: int
@@ -46,17 +46,17 @@ class ProfileBatchLimits:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileBatchContext:
+class BatchContext:
     source_references: tuple[str, ...]
     source_orders: tuple[int, ...]
     source_bytes: int
-    limits: ProfileBatchLimits
-    contract_version: str = PROFILE_CONTRACT_VERSION
+    limits: BatchLimits
+    contract_version: str = NORMALIZATION_CONTRACT_VERSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source_references", tuple(self.source_references))
         object.__setattr__(self, "source_orders", tuple(self.source_orders))
-        if self.contract_version != PROFILE_CONTRACT_VERSION:
+        if self.contract_version != NORMALIZATION_CONTRACT_VERSION:
             raise ValueError("unsupported Profile Arrow contract version")
         if not self.source_references or any(not value for value in self.source_references):
             raise ValueError("Profile source references must not be empty")
@@ -78,9 +78,9 @@ class ProfileBatchContext:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileInputBatch:
+class InputBatch:
     records: pa.RecordBatch
-    context: ProfileBatchContext
+    context: BatchContext
 
     def __post_init__(self) -> None:
         if not isinstance(self.records, pa.RecordBatch):
@@ -94,7 +94,7 @@ class ProfileInputBatch:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileNormalizationResult:
+class NormalizationResult:
     batches: Iterator[pa.RecordBatch]
     accepted_source_counts: Mapping[str, int]
     rejections: tuple[NormalizationRejection, ...] = ()
@@ -104,11 +104,11 @@ class ProfileNormalizationResult:
         object.__setattr__(self, "rejections", tuple(self.rejections))
 
 
-class ProfileNormalizer(Protocol):
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult: ...
+class Normalizer(Protocol):
+    def normalize(self, batch: InputBatch) -> NormalizationResult: ...
 
 
-def source_value(batch: ProfileInputBatch, index: int, name: str, default: Any = None) -> Any:
+def source_value(batch: InputBatch, index: int, name: str, default: Any = None) -> Any:
     """Read one source field from the host-owned Arrow batch."""
     column_index = batch.records.schema.get_field_index(name)
     if column_index < 0:
@@ -122,7 +122,7 @@ def source_value(batch: ProfileInputBatch, index: int, name: str, default: Any =
     return value
 
 
-def source_values(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+def source_values(batch: InputBatch, index: int) -> dict[str, Any]:
     """Build one transient source mapping for existing semantic Profile code."""
     return {
         name: source_value(batch, index, name)
@@ -153,13 +153,13 @@ def source_record_batch(rows: Sequence[Mapping[str, Any]]) -> pa.RecordBatch:
 
 
 def canonical_result(
-    source: ProfileInputBatch,
-    records: Iterable[CanonicalWorkloadRecord],
+    source: InputBatch,
+    records: Iterable[Sample],
     *,
     accepted_source_counts: Mapping[str, int],
     rejections: Iterable[NormalizationRejection] = (),
-) -> ProfileNormalizationResult:
-    return ProfileNormalizationResult(
+) -> NormalizationResult:
+    return NormalizationResult(
         _canonical_batches(records, source.context.limits),
         accepted_source_counts,
         tuple(rejections),
@@ -167,9 +167,9 @@ def canonical_result(
 
 
 def _canonical_batches(
-    records: Iterable[CanonicalWorkloadRecord], limits: ProfileBatchLimits
+    records: Iterable[Sample], limits: BatchLimits
 ) -> Iterator[pa.RecordBatch]:
-    buffered: list[CanonicalWorkloadRecord] = []
+    buffered: list[Sample] = []
     buffered_batch: pa.RecordBatch | None = None
     for record in records:
         candidate = [*buffered, record]
@@ -190,26 +190,26 @@ def _canonical_batches(
         yield buffered_batch
 
 
-def _within_limits(batch: pa.RecordBatch, limits: ProfileBatchLimits) -> bool:
+def _within_limits(batch: pa.RecordBatch, limits: BatchLimits) -> bool:
     return (
         batch.nbytes <= limits.max_bytes
         and batch.nbytes <= limits.max_memory_bytes
     )
 
 
-def normalize_profile_batch(
-    normalizer: ProfileNormalizer,
-    batch: ProfileInputBatch,
+def normalize_batch(
+    normalizer: Normalizer,
+    batch: InputBatch,
     profile_identity: str,
     *,
     capabilities: ProfileCapabilities,
     unit_kind: str,
-) -> ProfileNormalizationResult:
-    if not isinstance(batch, ProfileInputBatch):
-        raise TypeError("Profile normalizers accept only ProfileInputBatch")
+) -> NormalizationResult:
+    if not isinstance(batch, InputBatch):
+        raise TypeError("Profile normalizers accept only InputBatch")
     result = normalizer.normalize(batch)
-    if not isinstance(result, ProfileNormalizationResult):
-        raise TypeError("Profile normalizer must return ProfileNormalizationResult")
+    if not isinstance(result, NormalizationResult):
+        raise TypeError("Profile normalizer must return NormalizationResult")
     if not isinstance(result.batches, Iterator):
         raise TypeError("Profile output batches must be a streaming iterator")
     accepted = result.accepted_source_counts
@@ -236,7 +236,7 @@ def normalize_profile_batch(
         for count in accepted.values()
     ):
         raise ValueError("Profile accepted source counts must be positive integers")
-    return ProfileNormalizationResult(
+    return NormalizationResult(
         _validated_batches(
             result.batches,
             batch.context.limits,
@@ -250,7 +250,7 @@ def normalize_profile_batch(
 
 def _validated_batches(
     batches: Iterator[pa.RecordBatch],
-    limits: ProfileBatchLimits,
+    limits: BatchLimits,
     *,
     expected_output_rows: int,
     capabilities: ProfileCapabilities,
@@ -282,7 +282,7 @@ def _validated_batches(
 
 
 def _validate_capabilities(
-    record: CanonicalWorkloadRecord,
+    record: Sample,
     capabilities: ProfileCapabilities,
 ) -> None:
     model_input_kind = _model_input_kind(record.model_input)
@@ -300,7 +300,7 @@ def _validate_capabilities(
         )
 
 
-def _record_media_kinds(record: CanonicalWorkloadRecord) -> set[str]:
+def _record_media_kinds(record: Sample) -> set[str]:
     model_input = record.model_input
     if isinstance(model_input, AudioInput):
         return {model_input.media.kind}
@@ -315,13 +315,13 @@ def _record_media_kinds(record: CanonicalWorkloadRecord) -> set[str]:
     }
 
 
-def _model_input_kind(model_input: object) -> CanonicalInputKind:
+def _model_input_kind(model_input: object) -> InputKind:
     for model_type, input_kind in (
-        (ChatInput, CanonicalInputKind.CHAT),
-        (CompletionInput, CanonicalInputKind.COMPLETION),
-        (EmbeddingInput, CanonicalInputKind.EMBEDDING),
-        (RerankInput, CanonicalInputKind.RERANK),
-        (AudioInput, CanonicalInputKind.AUDIO),
+        (ChatInput, InputKind.CHAT),
+        (CompletionInput, InputKind.COMPLETION),
+        (EmbeddingInput, InputKind.EMBEDDING),
+        (RerankInput, InputKind.RERANK),
+        (AudioInput, InputKind.AUDIO),
     ):
         if isinstance(model_input, model_type):
             return input_kind
@@ -329,15 +329,15 @@ def _model_input_kind(model_input: object) -> CanonicalInputKind:
 
 
 __all__ = [
-    "PROFILE_CONTRACT_VERSION",
-    "ProfileBatchContext",
-    "ProfileBatchLimits",
-    "ProfileInputBatch",
-    "ProfileNormalizationResult",
-    "ProfileNormalizer",
+    "NORMALIZATION_CONTRACT_VERSION",
+    "BatchContext",
+    "BatchLimits",
+    "InputBatch",
+    "NormalizationResult",
+    "Normalizer",
     "canonical_records",
     "canonical_result",
-    "normalize_profile_batch",
+    "normalize_batch",
     "source_record_batch",
     "source_value",
     "source_values",

@@ -17,7 +17,7 @@ EXAMPLE = (
     / "examples"
     / "full-independent-closed-loop-chat.yaml"
 )
-CONCURRENCY_SET = "activations.2.config.concurrency=4"
+CONCURRENCY_SET = "plugins.2.config.concurrency=4"
 GUIDED_PORT = 19119
 
 

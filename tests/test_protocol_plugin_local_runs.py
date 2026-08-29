@@ -12,7 +12,7 @@ from aiohttp import web
 from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 
 
 REQUIRED_PROTOCOL_PLUGINS = frozenset(
@@ -43,8 +43,8 @@ PRIVATE_PROTOCOL_COMPONENTS = frozenset(
 )
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
@@ -52,10 +52,9 @@ def _catalog() -> IndependentPluginCatalog:
 
 def _installed_protocol_plugins() -> set[str]:
     return {
-        item["plugin"]
-        for item in _catalog().installed()
-        if "protocol" in item["provides"]
-        and str(item["source"]).startswith("perf_benchmark.plugins.protocol.")
+        item.name
+        for item in _catalog().all("protocol")
+        if str(item.source).startswith("perf_benchmark.plugins.protocol.")
     }
 
 
@@ -120,7 +119,7 @@ def _definition(
             "seed": 41,
             "fact_store": {"database": str(tmp_path / f"{protocol}.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus-under-test",
                 "plugin": dataset_plugin,
@@ -334,14 +333,10 @@ def test_protocol_local_run_matrix_covers_every_installed_protocol() -> None:
 
 def test_middleware_and_observers_are_not_public_plugin_activations() -> None:
     catalog = _catalog()
-    installed = {item["plugin"] for item in catalog.installed()}
-    provides = {
-        contract
-        for item in catalog.installed()
-        for contract in item["provides"]
-    }
+    installed = {item.name for item in catalog.all()}
+    kinds = {item.kind for item in catalog.all()}
     assert installed.isdisjoint(PRIVATE_PROTOCOL_COMPONENTS)
-    assert provides.isdisjoint(
+    assert kinds.isdisjoint(
         {"request-middleware", "response-observer", "protocol-diagnostics"}
     )
 

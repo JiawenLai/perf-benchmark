@@ -1,4 +1,4 @@
-"""Delivery Activation criticality is honored during post-process projection."""
+"""Delivery Plugin instance criticality is honored during post-process projection."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from support import runtime_binding
 
 from perf_benchmark.application.composition.assembly import PluginGraph, ResolvedSlot
 from perf_benchmark.application.run.benchmark import _post_process_projection
-from perf_benchmark.plugins.host.activation import PluginBinding
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.results.result_projection import ResultProjectionRef
 
 
-def _exporter(name: str, *, criticality: str, output: Path) -> PluginBinding:
+def _exporter(name: str, *, criticality: str, output: Path) -> PluginInstance:
     return runtime_binding(
         name,
         "exporter",
@@ -24,7 +24,7 @@ def _exporter(name: str, *, criticality: str, output: Path) -> PluginBinding:
     )
 
 
-def _graph(*exporters: PluginBinding) -> PluginGraph:
+def _graph(*exporters: PluginInstance) -> PluginGraph:
     bindings = tuple(item.with_order(index) for index, item in enumerate(exporters))
     return PluginGraph(
         bindings,

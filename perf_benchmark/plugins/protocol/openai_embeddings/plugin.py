@@ -23,7 +23,7 @@ class EmbeddingsProtocolConfig(ProtocolConfig):
 
 class EmbeddingsProtocolPlugin(ProtocolPlugin):
     plugin = "openai-embeddings"
-    config_schema = EmbeddingsProtocolConfig
+    config_model = EmbeddingsProtocolConfig
     protocol_type = OpenAIEmbeddingsProtocolPluginConfig
     fixed_stream = False
     runtime = ProtocolRuntimeDefinition(
@@ -36,7 +36,7 @@ class EmbeddingsProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = EmbeddingsProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 EmbeddingsProtocolFactory = EmbeddingsProtocolPlugin
 
 

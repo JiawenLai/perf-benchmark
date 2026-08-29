@@ -215,7 +215,7 @@ benchmark:
   seed: 42
   fact_store:
     database: results.db
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:

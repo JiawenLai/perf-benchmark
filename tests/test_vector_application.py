@@ -17,7 +17,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
@@ -147,5 +147,5 @@ def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> No
             profile_binding=resolve_profile_binding(
                 config.dataset.profile, config.dataset.profile_settings
             ),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
         )

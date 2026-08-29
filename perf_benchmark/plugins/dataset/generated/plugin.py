@@ -19,7 +19,7 @@ class GeneratedDatasetPlugin(GeneratedDatasetPluginBase):
 
 
 PLUGIN = GeneratedDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 
 
 def register(catalog) -> None:
@@ -30,7 +30,7 @@ GeneratedDatasetPluginFactory = GeneratedDatasetPlugin
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "GeneratedDatasetPlugin",
     "GeneratedDatasetPluginConfig",
     "GeneratedDatasetPluginFactory",

@@ -91,7 +91,7 @@ def test_config_loader_preserves_hub_id_but_resolves_existing_relative_path(
 benchmark:
   fact_store:
     database: results.db
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -115,7 +115,7 @@ activations:
     hub = load_effective_config(config_path)
     local_config = load_effective_config(
         config_path,
-        direct_overrides=(("activations.0.config.path", "local/dataset.jsonl"),),
+        direct_overrides=(("plugins.0.config.path", "local/dataset.jsonl"),),
     )
 
     assert hub.dataset.path == Path("owner/name")

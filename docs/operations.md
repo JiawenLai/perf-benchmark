@@ -33,7 +33,7 @@ docker run --rm \
   -v "$PWD/.perf-benchmark-data:/data" \
   perf-benchmark:0.4.0 \
   run --config /work/case.yaml \
-  --set activations.0.config.work_dir=/data/work \
+  --set plugins.0.config.work_dir=/data/work \
   --set benchmark.fact_store.database=/data/results.db
 ```
 

@@ -21,7 +21,7 @@ class CompletionsProtocolConfig(ProtocolConfig):
 
 class CompletionsProtocolPlugin(ProtocolPlugin):
     plugin = "openai-completions"
-    config_schema = CompletionsProtocolConfig
+    config_model = CompletionsProtocolConfig
     protocol_type = OpenAICompletionsProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAICompletionClient,
@@ -33,7 +33,7 @@ class CompletionsProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = CompletionsProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 CompletionsProtocolFactory = CompletionsProtocolPlugin
 
 

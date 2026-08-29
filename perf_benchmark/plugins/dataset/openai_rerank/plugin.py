@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import RerankInput
-from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus import InputKind, Sample
+from perf_benchmark.corpus.normalization import InputBatch
 from perf_benchmark.plugins.dataset.contract import IndependentDatasetPlugin
 from perf_benchmark.plugins.dataset.independent_support import canonical_record, source_row
 
 
 class OpenAIRerankDatasetPlugin(IndependentDatasetPlugin):
     profile = "openai-rerank"
-    input_kind = CanonicalInputKind.RERANK
+    input_kind = InputKind.RERANK
 
     def normalize_row(
-        self, batch: ProfileInputBatch, index: int
-    ) -> CanonicalWorkloadRecord:
+        self, batch: InputBatch, index: int
+    ) -> Sample:
         source_ref, row, body = source_row(batch, index)
         query = body.get("query")
         documents = body.get("documents")
@@ -32,12 +32,12 @@ class OpenAIRerankDatasetPlugin(IndependentDatasetPlugin):
             index,
             row,
             RerankInput(query, tuple(documents)),
-            CanonicalInputKind.RERANK,
+            InputKind.RERANK,
         )
 
 
 PLUGIN = OpenAIRerankDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -47,7 +47,7 @@ def register(catalog) -> None:
 
 __all__ = [
     "OpenAIRerankDatasetPlugin",
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PROFILE_DEFINITION",
     "register",

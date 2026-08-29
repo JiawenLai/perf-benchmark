@@ -16,7 +16,7 @@ class OpenqaDatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = OpenqaDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -24,4 +24,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["OpenqaDatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["OpenqaDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

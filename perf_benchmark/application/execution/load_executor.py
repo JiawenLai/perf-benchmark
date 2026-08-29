@@ -92,16 +92,8 @@ class LoadExecutor:
         initial_plans = preparation.initial_plans
         scheduling_resolutions = dict(plan.scheduling_resolutions)
         plugin_set = plan.run_snapshot.plugin_set or tuple(plugin_graph.manifest())
-        contract_bindings = plan.run_snapshot.contract_bindings
-        plugin_graph_hash = canonical_hash(
-            {
-                "plugins": [dict(item) for item in plugin_set],
-                "contracts": [dict(item) for item in contract_bindings],
-            }
-        )
-        protocol_plugins = tuple(
-            item for item in plugin_set if "protocol" in item.get("provides", ())
-        )
+        plugin_graph_hash = canonical_hash({"plugins": [dict(item) for item in plugin_set]})
+        protocol_plugins = tuple(item for item in plugin_set if item.get("kind") == "protocol")
         await run_blocking(
             ingestion.begin_run,
             plan.run_id,
@@ -116,7 +108,6 @@ class LoadExecutor:
                 component_graph_hash=plugin_graph_hash,
                 provenance=RunProvenance(
                     plugin_bindings=plugin_set,
-                    contract_bindings=contract_bindings,
                     cancellation_policy=(
                         None
                         if compilation is None or compilation.cancel is None
@@ -138,10 +129,7 @@ class LoadExecutor:
                         {"plugins": [dict(item) for item in protocol_plugins]}
                     ),
                     runtime_fingerprint=canonical_hash(
-                        {
-                            "plugins": [dict(item) for item in plugin_set],
-                            "contracts": [dict(item) for item in contract_bindings],
-                        }
+                        {"plugins": [dict(item) for item in plugin_set]}
                     ),
                     global_seed=config.seed,
                 ),
@@ -185,7 +173,7 @@ class LoadExecutor:
                 api_key=intent.target_api_key,
                 api_key_selector=intent.api_key_selector,
             )
-            catalog_sinks = telemetry_sinks_from_bindings(plugin_graph.bindings)
+            catalog_sinks = telemetry_sinks_from_bindings(plugin_graph.instances)
             owned_exposition = intent.exposition is None
             exposition = intent.exposition or ObservationExposition(
                 config.quality.observation_exposition

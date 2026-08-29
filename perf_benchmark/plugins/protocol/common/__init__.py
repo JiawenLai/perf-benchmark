@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping
 from pydantic import BaseModel, ConfigDict, Field
 
 from perf_benchmark.config.models import ApiKeyWeight, TargetConfig
-from perf_benchmark.plugins.host.catalog import PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.protocols.api_keys import ApiKeySelector
 from perf_benchmark.protocols.http import RequestHeaderMiddleware, configured_request_middleware_bindings
@@ -145,15 +145,14 @@ class ProtocolPluginFactory:
         )
 
 
-def protocol_descriptor(
-    plugin: str, config_schema: type[BaseModel], factory: object, source: str
-) -> PluginDescriptor:
-    return PluginDescriptor(
-        plugin=plugin,
+def protocol_spec(
+    plugin: str, config_model: type[BaseModel], factory: object, source: str
+) -> PluginSpec:
+    return PluginSpec(
+        name=plugin,
+        kind="protocol",
         version="1",
-        scope="run",
-        config_schema=config_schema,
-        provides=("protocol",),
+        config_model=config_model,
         factory=factory,
         source=source,
     )
@@ -166,5 +165,5 @@ __all__ = [
     "media",
     "no_media",
     "protocol_capabilities",
-    "protocol_descriptor",
+    "protocol_spec",
 ]
