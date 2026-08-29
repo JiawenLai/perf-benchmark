@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.freeze import copy_value
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginBinding
 from perf_benchmark.core.provenance import canonical_hash
 
 
@@ -45,7 +45,7 @@ class ResolvedSlot:
 class PluginGraph:
     # All resolved Plugin bindings for one Run, validated and deeply frozen.
 
-    bindings: tuple[PluginActivation, ...]
+    bindings: tuple[PluginBinding, ...]
     slots: tuple[ResolvedSlot, ...] = ()
     _slots_by_name: Mapping[str, ResolvedSlot] = field(init=False, repr=False, compare=False)
 
@@ -75,12 +75,12 @@ class PluginGraph:
             slot.validate_count(sum(binding.category == slot.name for binding in self.bindings))
         object.__setattr__(self, "_slots_by_name", MappingProxyType(definitions))
 
-    def plugins(self, slot_name: str) -> tuple[PluginActivation, ...]:
+    def plugins(self, slot_name: str) -> tuple[PluginBinding, ...]:
         if slot_name not in self._slots_by_name:
             raise ValueError(f"unknown Slot {slot_name!r}")
         return tuple(binding for binding in self.bindings if binding.category == slot_name)
 
-    def plugin(self, slot_name: str) -> PluginActivation:
+    def plugin(self, slot_name: str) -> PluginBinding:
         bindings = self.plugins(slot_name)
         if len(bindings) != 1:
             raise ValueError(
@@ -90,7 +90,7 @@ class PluginGraph:
 
     def with_slot_bindings(
         self,
-        replacements: Mapping[str, Sequence[PluginActivation]],
+        replacements: Mapping[str, Sequence[PluginBinding]],
     ) -> "PluginGraph":
         # Return a graph view with selected Slot bindings replaced.
         replacement_categories = set(replacements)
@@ -102,7 +102,7 @@ class PluginGraph:
         ]
         for category, bindings in replacements.items():
             merged.extend(bindings)
-        frozen = tuple(replace(binding, order=index) for index, binding in enumerate(merged))
+        frozen = tuple(binding.with_order(index) for index, binding in enumerate(merged))
         return PluginGraph(frozen, self.slots)
 
     def manifest(self) -> list[dict[str, object]]:

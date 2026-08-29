@@ -1,13 +1,5 @@
 """Host-discovered physical Loader Plugins (not Benchmark Activations)."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation.loaders.contract import LoaderDefinition
-
-
 def register_loaders(catalog: object) -> None:
     """Register built-in Loader Plugins onto a catalog with ``register``."""
 

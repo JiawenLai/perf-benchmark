@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginBinding
 from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -30,7 +30,7 @@ def file_sha256(path: Path) -> str:
 
 def execute_export(
     database: str | Path,
-    binding: PluginActivation,
+    binding: PluginBinding,
     output: str | Path,
     *,
     trial_id: str | None = None,

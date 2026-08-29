@@ -3,12 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import replace
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from perf_benchmark.plugins.catalog import PluginActivation, frozen_catalog
+from perf_benchmark.plugins.catalog import PluginActivation, PluginBinding, frozen_catalog
 from perf_benchmark.plugins.contracts import ExporterDefinition
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
@@ -36,7 +35,7 @@ def exporter_formats() -> tuple[str, ...]:
 
 
 
-def exporter_definitions() -> dict[str, PluginActivation]:
+def exporter_definitions() -> dict[str, PluginBinding]:
     catalog = frozen_catalog()
     result = {}
     for item in catalog.installed():
@@ -48,11 +47,11 @@ def exporter_definitions() -> dict[str, PluginActivation]:
             {"name": plugin, "plugin": plugin, "config": {"output": "unused"}},
             expected_scope="execution",
         )
-        result[kind] = activation
+        result[kind] = catalog.bind(activation, "exporter", None)
     return result
 
 
-def _default_exporter_binding(format: str) -> PluginActivation:
+def _default_exporter_binding(format: str) -> PluginBinding:
     return exporter_bindings((format,))[0]
 
 REQUEST_COLUMNS = (
@@ -208,7 +207,7 @@ class ReportQueryService:
         trial_id: str,
         format: str,
         output: str | Path,
-        plugin: PluginActivation | None = None,
+        plugin: PluginBinding | None = None,
         *,
         include_interrupted: bool = False,
     ) -> Path:
@@ -228,7 +227,7 @@ class ReportQueryService:
         output: str | Path,
         *,
         title: str | None = None,
-        plugin: PluginActivation | None = None,
+        plugin: PluginBinding | None = None,
         include_interrupted: bool = False,
     ) -> Path:
         report = self.build_comparison(
@@ -593,7 +592,7 @@ def _comparison_repetition_index(policy_json: str | None) -> int:
 
 def exporter_bindings(
     formats: tuple[str, ...], *, comparison: bool = False
-) -> tuple[PluginActivation, ...]:
+) -> tuple[PluginBinding, ...]:
     installed = {
         item["plugin"]: item
         for item in frozen_catalog().installed()
@@ -616,18 +615,17 @@ def exporter_bindings(
     )
 
 
-def _activate_exporter(activation: PluginActivation) -> PluginActivation:
-    provider = frozen_catalog().create_provider(activation, "exporter", None)
-    return replace(activation, factory=provider)
+def _activate_exporter(activation: PluginActivation) -> PluginBinding:
+    return frozen_catalog().bind(activation, "exporter", None)
 
 
-def _exporter_definition(binding: PluginActivation) -> ExporterDefinition:
-    if binding.category != "exporter" or not isinstance(binding.factory, ExporterDefinition):
+def _exporter_definition(binding: PluginBinding) -> ExporterDefinition:
+    if binding.category != "exporter" or not isinstance(binding.provider, ExporterDefinition):
         raise ValueError("export requires a resolved Exporter Plugin binding")
-    return binding.factory
+    return binding.provider
 
 
-def configured_exporter_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
+def configured_exporter_bindings(config, activations=None) -> tuple[PluginBinding, ...]:
     if activations is not None:
         return tuple(activations)
     catalog = frozen_catalog()

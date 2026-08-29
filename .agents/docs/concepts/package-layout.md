@@ -15,7 +15,7 @@ perf_benchmark/
   results/        专用事实、投影、报告与同步
   resources/      运行时资源定位与 artifact 获取
   plugins/        Plugin Catalog、Typed Host Contracts 与按能力分组的注册/工厂
-    catalog.py
+    catalog.py          安装态 Descriptor、配置态 Activation、运行态 PluginBinding
     contracts.py
     dataset/       一身份一包，继承 `dataset/base.py` 的 DatasetPlugin（及 recipe/conversation/independent 子类）
     workload|protocol|selection|delivery|observation|loader/
@@ -40,6 +40,7 @@ perf_benchmark/
 | Trial Allocation | `application.trial_allocation` | `SelectionAllocator` |
 | Bounded runtime feed | `application.workload_feed` | async `WorkloadFeed` |
 | Load loop | `engine.load_engine` | `LoadEngine.run_trial(...)` |
+| Scheduler private policy | `engine.policy_binding` + `engine.workload_resolution` | `PolicyBinding`；不是 Plugin |
 | Transport Runtime | `protocols.transport` | Chassis-owned request dispatch/cancellation |
 | Plugin Catalog | `plugins.catalog` | `IndependentPluginCatalog` |
 | Persisted facts | `results.ingestion` | `PersistedFactIngestion` |

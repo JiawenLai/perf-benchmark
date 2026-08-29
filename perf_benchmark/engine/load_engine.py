@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 import secrets
 from datetime import datetime, timezone
@@ -69,6 +70,9 @@ from perf_benchmark.engine.trial import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def _string_enum(name: str, members: str):
     return Enum(name, {member: member.lower() for member in members.split()}, type=str)
 
@@ -133,6 +137,14 @@ class LoadEngine:
     async def run_trial(self, trial: TrialInput) -> TrialSummary:
         arrival_mode = trial.policy.arrival_mode
         session_trial = trial.limits.max_active_sessions > 0
+        logger.info(
+            "trial_engine_started run_id=%s trial_id=%s mode=%s session=%s max_in_flight=%d",
+            trial.run_id,
+            trial.trial_id,
+            arrival_mode.value,
+            session_trial,
+            trial.limits.max_in_flight,
+        )
         if session_trial and arrival_mode not in {
             ArrivalMode.CAPACITY,
             ArrivalMode.PERMIT,
@@ -292,9 +304,25 @@ class LoadEngine:
             await self._finish_trial_lag_probe(runtime, lag_probe, lag_task)
             cleanup = await runtime.cleanup()
             await self._terminalization.cleanup(trial, runtime, cleanup, error)
+            logger.exception(
+                "trial_engine_failed run_id=%s trial_id=%s error=%s",
+                trial.run_id,
+                trial.trial_id,
+                type(error).__name__,
+            )
             raise
         await self._finish_trial_lag_probe(runtime, lag_probe, lag_task)
-        return (await runtime.cleanup()).snapshot
+        summary = (await runtime.cleanup()).snapshot
+        logger.info(
+            "trial_engine_stopped run_id=%s trial_id=%s total=%d succeeded=%d failed=%d max_in_flight=%d",
+            trial.run_id,
+            trial.trial_id,
+            summary.total,
+            summary.succeeded,
+            summary.failed,
+            summary.max_in_flight,
+        )
+        return summary
 
     @staticmethod
     def _schedule_next_candidate_arrival(trial, runtime) -> None:

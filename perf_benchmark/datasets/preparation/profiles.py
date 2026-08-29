@@ -361,21 +361,12 @@ def dataset_plugin_id_for_profile(profile: str) -> str:
     return _PROFILE_PLUGIN_IDS.get(profile, f"{profile}-dataset")
 
 
-def __getattr__(name: str) -> object:
-    if name == "ProductionTraceSettings":
-        from perf_benchmark.plugins.dataset.production_trace import ProductionTraceSettings
-
-        return ProductionTraceSettings
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 __all__ = [
     "EmptyProfileSettings",
     "PROFILE_ENTRY_POINT_GROUP",
     "ProfileCapabilities",
     "ProfileCatalog",
     "ProfileDefinition",
-    "ProductionTraceSettings",
     "built_in_profile_definitions",
     "dataset_plugin_id_for_profile",
 ]

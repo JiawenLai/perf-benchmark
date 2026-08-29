@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import platform
 import resource
@@ -24,6 +25,8 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.engine.events import BestEffortSubscriber
 
+
+logger = logging.getLogger(__name__)
 
 _MEMORY_KEYS = frozenset(("MemTotal", "MemAvailable"))
 _LIVE_FIELDS = (
@@ -199,6 +202,13 @@ class TelemetryCollector:
         self._sink_task = asyncio.create_task(
             self._sink_loop(), name=f"telemetry-sink:{run_id}:{trial_id}"
         )
+        logger.info(
+            "telemetry_started run_id=%s trial_id=%s interval_s=%s sinks=%d",
+            run_id,
+            trial_id,
+            self.interval_s,
+            len(self.sinks),
+        )
         return self._window
 
     async def stop(self, *, end_ns: int | None = None) -> TelemetryStats:
@@ -224,7 +234,17 @@ class TelemetryCollector:
         self._sample_task = self._sink_task = None
         for sink in self.sinks:
             await sink.close()
-        return self.stats
+        stats = self.stats
+        logger.info(
+            "telemetry_stopped run_id=%s trial_id=%s sampled=%d delivered=%d dropped=%d errors=%d",
+            self._window.run_id,
+            self._window.trial_id,
+            stats.sampled,
+            stats.delivered,
+            stats.dropped + stats.sink_dropped,
+            stats.errors,
+        )
+        return stats
 
     @property
     def latest_sample(self) -> TelemetrySample | None:
@@ -277,8 +297,10 @@ class TelemetryCollector:
                     self._dropped += 1
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 self._errors += 1
+                if self._errors == 1:
+                    logger.warning("telemetry_sample_failed error=%s", type(error).__name__)
             await asyncio.sleep(max(0.0, self.interval_s - (time.monotonic() - started)))
 
     async def _sink_loop(self) -> None:
@@ -293,8 +315,14 @@ class TelemetryCollector:
         for sink in self.sinks:
             try:
                 await sink.publish(sample)
-            except Exception:
+            except Exception as error:
                 self._errors += 1
+                if self._errors == 1:
+                    logger.warning(
+                        "telemetry_sink_failed sink=%s error=%s",
+                        type(sink).__name__,
+                        type(error).__name__,
+                    )
         self._delivered += 1
 
 
@@ -607,16 +635,6 @@ def _gpu_tool_version(tool: str | None) -> str | None:
         return None
 
 
-def __getattr__(name: str):
-    if name == "PrometheusTelemetrySink":
-        from perf_benchmark.plugins.observation.prometheus_telemetry.sink import (
-            PrometheusTelemetrySink,
-        )
-
-        return PrometheusTelemetrySink
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 __all__ = [
     "OnlineObservation",
     "OnlineObservationTracker",
@@ -626,5 +644,4 @@ __all__ = [
     "TelemetryStats",
     "TelemetryWindow",
     "SystemTelemetrySampler",
-    "PrometheusTelemetrySink",
 ]

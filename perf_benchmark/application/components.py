@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 from perf_benchmark.application.assembly import PluginGraph, ResolvedSlot, RunSnapshot
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginBinding
 from perf_benchmark.plugins.contracts import ClientHealthContract, HostTelemetryContract
 from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
 from perf_benchmark.results.post_run import (
@@ -82,37 +80,35 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
         (
             _workload_binding(config, workload),
             _protocol_binding(config, protocol),
-            PluginActivation(
+            PluginBinding.synthetic(
                 name="chassis/client-health",
-                plugin="chassis/client-health",
                 version="1",
                 scope="execution",
                 config=config.quality.client_health.model_dump(mode="json"),
                 criticality="best-effort",
-                provides=("client-health",),
-                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
-                factory=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
+                contract="client-health",
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
+                provider=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
             ),
             *configured_target_diagnostics_bindings(config.target),
-            PluginActivation(
+            PluginBinding.synthetic(
                 name="chassis/system-telemetry",
-                plugin="chassis/system-telemetry",
                 version="1",
                 scope="execution",
                 config={"sampling": "bounded-trial-window"},
                 criticality="best-effort",
-                provides=("host-telemetry",),
-                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
-                factory=HostTelemetryContract("system", "bounded-trial-window"),
+                contract="host-telemetry",
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
+                provider=HostTelemetryContract("system", "bounded-trial-window"),
             ),
-            *configured_reporter_bindings(config, getattr(config, "_reporter_activations", None)),
-            *configured_exporter_bindings(config, getattr(config, "_exporter_activations", None)),
-            *configured_result_sink_bindings(config, getattr(config, "_sink_activations", None)),
-            *configured_telemetry_bindings(config, getattr(config, "_telemetry_activations", None)),
-            *configured_analyzer_bindings(config, getattr(config, "_analyzer_activations", None)),
+            *configured_reporter_bindings(config, getattr(config, "_reporter_bindings", None)),
+            *configured_exporter_bindings(config, getattr(config, "_exporter_bindings", None)),
+            *configured_result_sink_bindings(config, getattr(config, "_sink_bindings", None)),
+            *configured_telemetry_bindings(config, getattr(config, "_telemetry_bindings", None)),
+            *configured_analyzer_bindings(config, getattr(config, "_analyzer_bindings", None)),
         )
     )
-    frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
+    frozen_bindings = tuple(binding.with_order(order) for order, binding in enumerate(bindings))
     slots = tuple(
         ResolvedSlot(name, (name,), minimum, maximum)
         for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
@@ -169,14 +165,15 @@ def _workload_binding(config, workload):
     )
     if activation is None:
         raise ValueError("Workload Activation is required before Run assembly")
-    return PluginActivation(
+    return PluginBinding.synthetic(
         name=str(activation["plugin"]),
         plugin=str(activation["plugin"]),
         version=str(activation["version"]),
         scope="execution",
         config=compilation.identity,
         criticality=str(activation.get("criticality", "required")),
-        provides=("workload",),
+        contract="workload",
+        provider=compilation,
     )
 
 
@@ -196,16 +193,16 @@ def _protocol_provider(config):
     return provider
 
 
-def _protocol_binding(config, provider) -> PluginActivation:
+def _protocol_binding(config, provider) -> PluginBinding:
     activation = _protocol_activation(config)
-    return PluginActivation(
+    return PluginBinding.synthetic(
         name=str(activation["name"]),
         plugin=str(activation["plugin"]),
         version=str(activation["version"]),
         scope="run",
         config=activation["config"],
         criticality=str(activation.get("criticality", "required")),
-        provides=("protocol",),
-        manifest={**activation["manifest"], "capabilities": dict(provider.capabilities)},
-        factory=provider,
+        contract="protocol",
+        capabilities=dict(provider.capabilities),
+        provider=provider,
     )

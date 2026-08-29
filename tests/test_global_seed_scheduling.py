@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 from types import SimpleNamespace
 
@@ -11,7 +11,6 @@ from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.application.assembly import PluginGraph
 from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.phase_execution import _scheduling_trial_identity
@@ -40,15 +39,11 @@ class _EmptyFeed:
 def _graph(workload):
     return PluginGraph(
         (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
+            runtime_binding(
+                f"test/{workload.kind}",
+                "workload",
+                provider=CONTROLLERS[workload.kind],
                 config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
             ),
         )
     )

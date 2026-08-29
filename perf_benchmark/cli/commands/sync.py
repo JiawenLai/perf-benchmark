@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from dataclasses import replace
 from pathlib import Path
 
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.plugins.catalog import frozen_catalog, PluginActivation
+from perf_benchmark.plugins.catalog import frozen_catalog, PluginBinding
 from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -24,7 +23,7 @@ from perf_benchmark.results.schema import ResultDatabase
 
 
 
-def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginActivation:
+def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginBinding:
     catalog = frozen_catalog()
     activation = catalog.activate(
         {
@@ -34,7 +33,7 @@ def result_sink_binding(name: str, config: RemoteSyncConfig) -> PluginActivation
         },
         expected_scope="execution",
     )
-    return replace(activation, factory=catalog.create_provider(activation, "result-sink", None))
+    return catalog.bind(activation, "result-sink", None)
 
 def add_sync_arguments(subparsers) -> None:
     parser = subparsers.add_parser("sync", help="deliver pending MySQL outbox entries")

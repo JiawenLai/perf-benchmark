@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from perf_benchmark.application.components import PluginGraph
+from perf_benchmark.engine.policy_binding import PolicyBinding
 from perf_benchmark.engine.workload_resolution import (
     _ResolutionPlan,
     _binding_categories,
@@ -21,7 +22,7 @@ from perf_benchmark.scheduling.models import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginBinding
 from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.engine.cancellation import CancellationPlan
 from perf_benchmark.engine.retry import RequestRetryPlan, RetryPolicy
@@ -58,20 +59,15 @@ class SchedulingResolution:
 
     workload_kind: str
     plan: _ResolutionPlan
-    bindings: tuple[PluginActivation, ...]
+    workload_binding: PluginBinding
+    policies: tuple[PolicyBinding, ...]
     workload: SchedulingWorkload
     cancellation: ResponseCancellationConfig | None = None
     retry: RequestRetryConfig | None = None
 
     def apply_to(self, graph: PluginGraph) -> PluginGraph:
         # Scheduling Components belong to the Workload Plugin, not the public graph.
-        workload = next(
-            (binding for binding in self.bindings if binding.category == "workload"),
-            None,
-        )
-        if workload is None:
-            raise ValueError("SchedulingResolution requires a Workload binding")
-        return graph.with_slot_bindings({"workload": (workload,)})
+        return graph.with_slot_bindings({"workload": (self.workload_binding,)})
 
 
 def resolve_trial_input(
@@ -152,33 +148,21 @@ def resolve_trial_input(
 def _resolved_bindings(
     plan: _ResolutionPlan,
     resolution: SchedulingResolution,
-) -> tuple[PluginActivation, ...]:
-    sources = {
-        binding.category: binding
-        for binding in resolution.bindings
-        if binding.category in _binding_categories(plan)
-    }
+) -> tuple[PolicyBinding, ...]:
+    sources = {binding.category: binding for binding in resolution.policies}
     missing = set(_binding_categories(plan)).difference(sources)
     if missing:
         raise ValueError(
             f"Scheduling Resolution is missing private Component(s): {sorted(missing)!r}"
         )
     private = _ordered_bindings(plan, sources, identity_items=plan.identity_items)
-    workload = next(
-        (binding for binding in resolution.bindings if binding.category == "workload"),
-        None,
-    )
-    if workload is None:
-        raise ValueError("Scheduling Resolution is missing the complete Workload binding")
-    return (replace(workload, order=0),) + tuple(
-        replace(binding, order=index + 1) for index, binding in enumerate(private)
-    )
+    return tuple(replace(binding, order=index) for index, binding in enumerate(private))
 
 
 def _policy_components(
     workload: SchedulingWorkload,
     plan: _ResolutionPlan,
-    bindings: tuple[PluginActivation, ...],
+    bindings: tuple[PolicyBinding, ...],
     *,
     global_seed: int,
     trial_identity: str,
@@ -253,11 +237,11 @@ def _policy_components(
     )
 
 
-def _binding(bindings: tuple[PluginActivation, ...], category: str) -> PluginActivation:
+def _binding(bindings: tuple[PolicyBinding, ...], category: str) -> PolicyBinding:
     return next(binding for binding in bindings if binding.category == category)
 
 
-def _frozen_policy_config(binding: PluginActivation, configured: BaseModel) -> object:
+def _frozen_policy_config(binding: PolicyBinding, configured: BaseModel) -> object:
     if binding.name == configured.kind:
         return type(configured).model_validate(
             dict(binding.config), context={"normalized_duration_ns": True}
@@ -265,10 +249,10 @@ def _frozen_policy_config(binding: PluginActivation, configured: BaseModel) -> o
     return binding.config
 
 
-def _build_policy(binding: PluginActivation, config: object, label: str) -> Any:
-    if not callable(binding.factory):
+def _build_policy(binding: PolicyBinding, config: object, label: str) -> Any:
+    if not callable(binding.build):
         raise TypeError(f"{label} has no factory")
-    return binding.factory(config)
+    return binding.build(config)
 
 
 def _bind_randomness(
@@ -321,10 +305,8 @@ def resolve_scheduling_resolution(
     return SchedulingResolution(
         workload.kind,
         resolution.plan,
-        (replace(workload_binding, order=0),)
-        + tuple(
-            replace(item, order=index + 1) for index, item in enumerate(resolution.private_bindings)
-        ),
+        workload_binding.with_order(0),
+        tuple(replace(item, order=index) for index, item in enumerate(resolution.private_bindings)),
         workload,
         workload_compilation.cancel,
         workload_compilation.retry,

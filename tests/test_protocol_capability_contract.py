@@ -24,9 +24,9 @@ def _capabilities(plugin: str):
         {"name": "protocol", "plugin": plugin, "config": {"base_url": "http://target"}},
         expected_scope="run",
     )
-    return catalog.create_provider(
+    return catalog.bind(
         activation, "protocol", DefinitionCompileContext(Path("facts.sqlite"))
-    ).capabilities
+    ).provider.capabilities
 
 
 def test_protocol_capabilities_are_queryable_and_frozen() -> None:

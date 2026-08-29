@@ -3,7 +3,6 @@ from pathlib import Path
 import asyncio
 
 import pytest
-from dataclasses import replace
 
 from perf_benchmark.application.observation_bindings import telemetry_sinks_from_bindings
 from perf_benchmark.application.telemetry import TelemetryCollector
@@ -42,9 +41,9 @@ def test_observation_plugins_have_executable_factories(
         {"name": plugin.rsplit("/", 1)[-1], "plugin": plugin, "config": config},
         expected_scope="execution",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, contract, DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
 
     if contract == "telemetry":
         assert isinstance(provider, TelemetryDefinition)
@@ -94,10 +93,9 @@ async def test_catalog_telemetry_sink_receives_collector_samples(tmp_path: Path)
         },
         expected_scope="execution",
     )
-    definition = catalog.create_provider(
+    binding = catalog.bind(
         activation, "telemetry", DefinitionCompileContext(tmp_path / "facts.sqlite")
     )
-    binding = replace(activation, factory=definition)
     sink = telemetry_sinks_from_bindings((binding,))[0]
 
     class Sampler:
@@ -127,9 +125,9 @@ def test_catalog_analyzer_emits_bottleneck_analysis(tmp_path: Path) -> None:
         },
         expected_scope="execution",
     )
-    definition = catalog.create_provider(
+    definition = catalog.bind(
         activation, "analyzer", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert isinstance(definition, AnalyzerDefinition)
     analysis = definition.analyze(
         database,

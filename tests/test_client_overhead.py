@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from support import policy_binding
 
 from perf_benchmark.core.models import (
     ChatInput,
@@ -20,7 +21,6 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.events import EventPublisher
@@ -109,15 +109,7 @@ async def _measure_once(count: int) -> tuple[float, float]:
         feed,
         ResolvedSchedulingPolicy(
             (
-                PluginActivation(
-                    name="fixed-concurrency",
-                    plugin="fixed-concurrency",
-                    version="1",
-                    scope="execution",
-                    config={},
-                    criticality="required",
-                    provides=("workload-controller",),
-                ),
+                policy_binding("fixed-concurrency"),
             ),
             CapacityArrival(16),
             AlwaysAdmit(),

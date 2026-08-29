@@ -129,7 +129,7 @@ class ProtocolPluginFactory:
         common.update(self._runtime.target_overrides)
         request_id_header = dict(self._runtime.target_overrides).get("request_id_header")
         middlewares = tuple(
-            item.factory for item in configured_request_middleware_bindings(target, request_id_header)
+            item.provider for item in configured_request_middleware_bindings(target, request_id_header)
         )
         runtime_middlewares = tuple(
             middleware.with_api_key_selector(api_key_selector).with_api_key(api_key)

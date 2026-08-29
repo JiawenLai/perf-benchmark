@@ -62,9 +62,9 @@ def _protocol_capabilities(plugin: str):
         {"name": "protocol", "plugin": f"{plugin}", "config": {"base_url": "http://target"}},
         expected_scope="run",
     )
-    return catalog.create_provider(
+    return catalog.bind(
         activation, "protocol", DefinitionCompileContext(Path("facts.sqlite"))
-    ).capabilities
+    ).provider.capabilities
 
 
 def _acquire(dataset, workload):

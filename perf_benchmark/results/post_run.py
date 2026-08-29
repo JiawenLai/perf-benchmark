@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
-from perf_benchmark.plugins.catalog import PluginActivation, frozen_catalog
+from perf_benchmark.plugins.catalog import PluginBinding, frozen_catalog
 
 
-def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginActivation:
+def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginBinding:
     catalog = frozen_catalog()
     activation = catalog.activate(
         {
@@ -15,11 +13,10 @@ def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginAct
         },
         expected_scope="execution",
     )
-    provider = catalog.create_provider(activation, contract, None)
-    return replace(activation, factory=provider)
+    return catalog.bind(activation, contract, None)
 
 
-def configured_reporter_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
+def configured_reporter_bindings(config, activations=None) -> tuple[PluginBinding, ...]:
     if activations is not None:
         return tuple(activations)
     return tuple(
@@ -28,7 +25,7 @@ def configured_reporter_bindings(config, activations=None) -> tuple[PluginActiva
     )
 
 
-def configured_result_sink_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
+def configured_result_sink_bindings(config, activations=None) -> tuple[PluginBinding, ...]:
     if activations is not None:
         return tuple(activations)
     return tuple(

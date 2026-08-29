@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
 from perf_benchmark.application.telemetry import (
     OnlineObservationTracker,
-    PrometheusTelemetrySink,
     SystemTelemetrySampler,
     TelemetryCollector,
     TelemetrySample,
 )
+from perf_benchmark.plugins.observation.prometheus_telemetry import PrometheusTelemetrySink
 from perf_benchmark.results.quality_config import ClientHealthConfig
 
 
@@ -59,6 +60,20 @@ async def test_collector_associates_window_and_publishes_without_blocking() -> N
     assert collector.provenance["tool_version"] == "test-1"
     assert collector.latest_sample is not None
     assert collector.latest_sample.values["process_rss_bytes"] == 2048.0
+
+
+@pytest.mark.asyncio
+async def test_collector_logs_window_summary(caplog: pytest.LogCaptureFixture) -> None:
+    collector = TelemetryCollector(Sampler(), interval_s=0.001)
+
+    with caplog.at_level(logging.INFO, logger="perf_benchmark.application.telemetry"):
+        await collector.start(run_id="run-log", trial_id="trial-log")
+        await asyncio.sleep(0.003)
+        await collector.stop()
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("telemetry_started run_id=run-log trial_id=trial-log" in item for item in messages)
+    assert any("telemetry_stopped run_id=run-log trial_id=trial-log" in item for item in messages)
 
 
 def test_sample_rejects_outside_time_window() -> None:

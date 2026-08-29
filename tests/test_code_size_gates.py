@@ -43,6 +43,7 @@ DEEPENING_LINE_LIMIT = 780
 # Trial Progress and Terminalization own runtime decisions, precedence, retry
 # identity, cleanup, and terminal facts as one bounded internal seam.
 TRIAL_RUNTIME_SEAM_FILES = {
+    "engine/policy_binding.py",
     "engine/terminalization.py",
     "engine/trial_progress.py",
 }

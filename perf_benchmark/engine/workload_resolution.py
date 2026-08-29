@@ -22,9 +22,8 @@ from perf_benchmark.core.models import (
     ReadyDispatch,
     SessionErrorAction,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
-
 from perf_benchmark.engine.admission import AlwaysAdmit
+from perf_benchmark.engine.policy_binding import PolicyBinding
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
@@ -182,28 +181,18 @@ _ResolutionPlan = NamedTuple(
 @dataclass(frozen=True, slots=True)
 class WorkloadResolution:
     plan: _ResolutionPlan
-    private_bindings: tuple[PluginActivation, ...]
+    private_bindings: tuple[PolicyBinding, ...]
 
 
 def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
     def binding(category, factories, name, config, order=None):
-        return PluginActivation(
-            name=name,
-            plugin=name,
-            version="1",
-            scope="execution",
-            config=config,
-            criticality="required",
-            provides=(category,),
-            factory=factories[name],
-            order=0 if order is None else order,
-        )
+        return PolicyBinding(category, name, config, factories[name], 0 if order is None else order)
 
     controller = binding(
         "workload-controller", CONTROLLERS, workload.kind, workload.model_dump(mode="json"), 0
     )
     sources = {"workload-controller": controller}
-    factory = controller.factory
+    factory = controller.build
     if not callable(factory):
         raise TypeError(f"{workload.kind} controller must be callable")
     plan = _resolution_plan(workload, factory(workload))
@@ -236,15 +225,7 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
             {"session_reselection_probability": plan.session_reselection_probability},
         )
         if plan.ready_selection is not None
-        else PluginActivation(
-            name="not-applicable",
-            plugin="not-applicable",
-            version="1",
-            scope="execution",
-            config={},
-            criticality="required",
-            provides=("ready-selection-policy",),
-        )
+        else PolicyBinding("ready-selection-policy", "not-applicable", {}, None)
     )
     if plan.session_options is not None:
         sources.update(
@@ -272,15 +253,7 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
     else:
         sources.update(
             {
-                category: PluginActivation(
-                    name="not-applicable",
-                    plugin="not-applicable",
-                    version="1",
-                    scope="execution",
-                    config={},
-                    criticality="required",
-                    provides=(category,),
-                )
+                category: PolicyBinding(category, "not-applicable", {}, None)
                 for category in ("think-time-policy", "context-policy", "error-policy")
             }
         )
@@ -292,14 +265,8 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
             dict(plan.admission_manifest),
         )
     else:
-        sources["admission-policy"] = PluginActivation(
-            name="not-applicable",
-            plugin="not-applicable",
-            version="1",
-            scope="execution",
-            config={},
-            criticality="required",
-            provides=("admission-policy",),
+        sources["admission-policy"] = PolicyBinding(
+            "admission-policy", "not-applicable", {}, None
         )
     private_bindings = _ordered_bindings(plan, sources, identity_items=plan.identity_items)
     return WorkloadResolution(plan, private_bindings)
@@ -406,10 +373,10 @@ def _binding_categories(plan: _ResolutionPlan) -> tuple[str, ...]:
 
 def _ordered_bindings(
     plan: _ResolutionPlan,
-    sources: dict[str, PluginActivation],
+    sources: dict[str, PolicyBinding],
     *,
     identity_items: tuple[tuple[str, object], ...] | None = None,
-) -> tuple[PluginActivation, ...]:
+) -> tuple[PolicyBinding, ...]:
     resolved = []
     for index, category in enumerate(_binding_categories(plan)):
         source = sources[category]

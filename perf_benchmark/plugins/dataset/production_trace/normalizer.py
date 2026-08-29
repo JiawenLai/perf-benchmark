@@ -35,7 +35,7 @@ class ProductionTraceSettings(BaseModel):
     @field_validator("body_allowlist", "header_allowlist", mode="before")
     @classmethod
     def _tuple_allowlists(cls, value: object) -> object:
-        # Catalog Activation dumps JSON (lists); create_provider re-validates.
+        # Catalog Activation dumps JSON (lists); provider binding re-validates.
         if isinstance(value, list):
             return tuple(value)
         return value

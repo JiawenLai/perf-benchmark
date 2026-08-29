@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import logging
 from typing import Any, Mapping, Protocol
 
 from pydantic import BaseModel, TypeAdapter
 
 from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.plugins.contracts import CANONICAL_CONTRACT_TYPES
+
+
+logger = logging.getLogger(__name__)
 
 
 class HostContract(Protocol):
@@ -34,6 +38,7 @@ class PluginDescriptor:
     config_schema: type[BaseModel] | Any
     provides: tuple[str, ...]
     factory: object
+    capabilities: Mapping[str, object] = field(default_factory=dict)
     source: str | None = None
     content_digest: str | None = None
 
@@ -52,6 +57,7 @@ class PluginDescriptor:
             raise ValueError(f"Plugin {self.plugin!r} must own a strict Pydantic config schema")
         if not callable(self.factory):
             raise ValueError(f"Plugin {self.plugin!r} must declare an executable factory")
+        object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))
 
     def manifest(self) -> dict[str, object]:
         return {
@@ -59,6 +65,7 @@ class PluginDescriptor:
             "version": self.version,
             "scope": self.scope,
             "provides": list(self.provides),
+            "capabilities": copy_value(self.capabilities, frozen=False),
             "config_schema": getattr(self.config_schema, "__name__", str(self.config_schema)),
             "source": self.source,
             "content_digest": self.content_digest,
@@ -76,7 +83,6 @@ class PluginActivation:
     criticality: str = "required"
     provides: tuple[str, ...] = ()
     manifest: Mapping[str, object] = field(default_factory=dict)
-    factory: object | None = field(default=None, repr=False, compare=False)
     order: int = 0
 
     def __post_init__(self) -> None:
@@ -109,6 +115,76 @@ class PluginActivation:
             "provides": list(self.provides),
             "manifest": copy_value(self.manifest, frozen=False),
         }
+
+
+@dataclass(frozen=True, slots=True)
+class PluginBinding:
+    """One typed provider bound to one validated Plugin Activation.
+
+    Activation is compile-time identity and normalized configuration. Binding is
+    the runtime hand-off. Keeping the provider here avoids the old phase change
+    where ``PluginActivation.factory`` meant a builder before compilation and a
+    provider afterwards.
+    """
+
+    activation: PluginActivation
+    contract: str
+    provider: object = field(repr=False, compare=False)
+    order: int = 0
+
+    def __post_init__(self) -> None:
+        if self.contract not in self.activation.provides:
+            raise ValueError(
+                f"Activation {self.activation.name!r} does not provide Host Contract "
+                f"{self.contract!r}"
+            )
+
+    name = property(lambda self: self.activation.name)
+    plugin = property(lambda self: self.activation.plugin)
+    version = property(lambda self: self.activation.version)
+    scope = property(lambda self: self.activation.scope)
+    config = property(lambda self: self.activation.config)
+    criticality = property(lambda self: self.activation.criticality)
+    manifest = property(lambda self: self.activation.manifest)
+    provides = property(lambda self: (self.contract,))
+    category = property(lambda self: self.contract)
+    capabilities = property(lambda self: self.activation.capabilities)
+
+    def with_order(self, order: int) -> "PluginBinding":
+        return replace(self, order=order)
+
+    def as_dict(self) -> dict[str, object]:
+        value = self.activation.as_dict()
+        value["contract"] = self.contract
+        value["order"] = self.order
+        return value
+
+    @classmethod
+    def synthetic(
+        cls,
+        *,
+        name: str,
+        plugin: str | None = None,
+        contract: str,
+        provider: object,
+        config: Mapping[str, object],
+        version: str = "1",
+        scope: str = "execution",
+        criticality: str = "required",
+        capabilities: Mapping[str, object] | None = None,
+        order: int = 0,
+    ) -> "PluginBinding":
+        activation = PluginActivation(
+            name=name,
+            plugin=name if plugin is None else plugin,
+            version=version,
+            scope=scope,
+            config=config,
+            criticality=criticality,
+            provides=(contract,),
+            manifest={"capabilities": dict(capabilities or {})},
+        )
+        return cls(activation, contract, provider, order)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,16 +302,15 @@ class IndependentPluginCatalog:
             criticality=raw.get("criticality", "required"),
             provides=descriptor.provides,
             manifest=descriptor.manifest(),
-            factory=descriptor.factory,
         )
 
-    def create_provider(
+    def bind(
         self,
         activation: PluginActivation,
         contract: str,
         context: object,
-    ) -> object:
-        """Execute an Activation's factory against a typed Host Contract boundary."""
+    ) -> PluginBinding:
+        """Build and type-check one provider, then detach it from the Catalog."""
 
         if not self._frozen:
             raise RuntimeError("Plugin catalog must be frozen before provider creation")
@@ -243,8 +318,6 @@ class IndependentPluginCatalog:
             raise ValueError(
                 f"Activation {activation.name!r} does not provide Host Contract {contract!r}"
             )
-        if activation.factory is None or not callable(activation.factory):
-            raise ValueError(f"Activation {activation.name!r} has no executable Plugin factory")
         descriptor = self.resolve(activation.plugin)
         if descriptor.version != activation.version:
             raise ValueError(
@@ -254,14 +327,21 @@ class IndependentPluginCatalog:
             copy_value(activation.config, frozen=False),
             context={"normalized_duration_ns": True},
         )
-        provider = activation.factory(model, context)
+        provider = descriptor.factory(model, context)
         contract_type = self._contracts[contract].provider_type
         if contract_type is not None and not _accepts_contract(provider, contract_type):
             raise TypeError(
                 f"Plugin {activation.plugin!r} factory returned {type(provider).__name__}, "
                 f"not the typed {contract!r} Host Contract"
             )
-        return provider
+        logger.info(
+            "plugin_bound activation=%s plugin=%s contract=%s provider=%s",
+            activation.name,
+            activation.plugin,
+            contract,
+            type(provider).__name__,
+        )
+        return PluginBinding(activation, contract, provider)
 
     def bindings(
         self,
@@ -334,6 +414,7 @@ def frozen_catalog() -> IndependentPluginCatalog:
         catalog = IndependentPluginCatalog()
         catalog.discover_entry_points()
         catalog.freeze()
+        logger.info("plugin_catalog_ready plugins=%d", len(catalog._descriptors))
         _FROZEN_CATALOG = catalog
         _FROZEN_CATALOG_DISCOVERY = discovery
     return _FROZEN_CATALOG

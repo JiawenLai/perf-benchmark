@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from perf_benchmark.core.events import FirstOutputReceived
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.catalog import PluginBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +116,7 @@ def build_response_observer(
     resolved = (
         response_observer_factories(names)
         if plugins is None
-        else tuple(plugin.factory for plugin in plugins)
+        else tuple(plugin.provider for plugin in plugins)
     )
     return CompositeResponseObserver(
         tuple(factory(context) for factory in resolved),
@@ -128,17 +128,16 @@ def build_response_observer(
 
 def response_observer_bindings(
     names: tuple[str, ...] = ("first-output",),
-) -> tuple[PluginActivation, ...]:
+) -> tuple[PluginBinding, ...]:
     return tuple(
-        PluginActivation(
+        PluginBinding.synthetic(
             name=name,
-            plugin=name,
             version="1",
             scope="execution",
             config={},
             criticality="hot-path",
-            provides=("response-observer",),
-            factory=factory,
+            contract="response-observer",
+            provider=factory,
             order=order,
         )
         for order, (name, factory) in enumerate(zip(names, response_observer_factories(names)))
@@ -155,5 +154,5 @@ def response_observer_factories(names=("first-output",)):
     return tuple(result)
 
 
-def configured_response_observer_bindings(target) -> tuple[PluginActivation, ...]:
+def configured_response_observer_bindings(target) -> tuple[PluginBinding, ...]:
     return response_observer_bindings(tuple(item.kind for item in target.observers))

@@ -91,9 +91,9 @@ def test_delivery_plugins_have_executable_factories(
         {"name": plugin.rsplit("/", 1)[-1], "plugin": plugin, "config": config},
         expected_scope="execution",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, contract, DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
 
     if contract == "exporter":
         assert isinstance(provider, ExporterDefinition)
@@ -147,9 +147,9 @@ def test_csv_exporter_plugin_owns_trial_statistics_csv_layout(tmp_path: Path) ->
         },
         expected_scope="execution",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "exporter", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert isinstance(provider, ExporterDefinition)
     renderer_module = inspect.getmodule(provider.trial_renderer)
     assert renderer_module is not None

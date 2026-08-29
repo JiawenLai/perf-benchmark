@@ -120,7 +120,7 @@ def _protocol_input_kinds(catalog: IndependentPluginCatalog) -> dict[str, frozen
             {"name": "target", "plugin": item["plugin"], "config": {"base_url": "http://matrix"}},
             expected_scope="run",
         )
-        provider = catalog.create_provider(activation, "protocol", context)
+        provider = catalog.bind(activation, "protocol", context).provider
         assert isinstance(provider, ProtocolProvider)
         out[item["plugin"]] = frozenset(
             _normalize_kind(kind) for kind in provider.capabilities.get("input_kinds", ())
@@ -519,11 +519,11 @@ def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
     assert activation.plugin == "acme-synthetic-selection"
     assert activation.provides == ("selection",)
     assert activation.manifest["source"] == "tests.synthetic.third_party"
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation,
         "selection",
         DefinitionCompileContext(Path("facts.sqlite")),
-    )
+    ).provider
     assert isinstance(provider, SelectionCompilation)
     assert "acme-synthetic-selection" in {item["plugin"] for item in catalog.installed()}
     with pytest.raises(ValueError, match="unknown Plugin"):

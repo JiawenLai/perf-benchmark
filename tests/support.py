@@ -8,8 +8,9 @@ from perf_benchmark.plugins.contracts import (
     canonical_workload_from_trials,
     private_component_manifest,
 )
-from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.catalog import PluginBinding, frozen_catalog
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.engine.policy_binding import PolicyBinding
 
 
 def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
@@ -40,9 +41,9 @@ def _attach_workload(config: EffectiveConfig) -> EffectiveConfig:
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
-    )
+    ).provider
     object.__setattr__(config, "_protocol_provider", provider)
     config.attach_plugin_provenance(
         (
@@ -107,3 +108,32 @@ def workload_compilation_for(workload) -> WorkloadCompilation:
         retry=None,
         component_manifest=private_component_manifest(workload, planner, None),
     )
+
+
+def runtime_binding(
+    name: str,
+    contract: str,
+    *,
+    provider: object | None = None,
+    plugin: str | None = None,
+    version: str = "1",
+    config: dict[str, object] | None = None,
+    criticality: str = "required",
+    capabilities: dict[str, object] | None = None,
+    order: int = 0,
+) -> PluginBinding:
+    return PluginBinding.synthetic(
+        name=name,
+        plugin=plugin,
+        contract=contract,
+        provider=object() if provider is None else provider,
+        version=version,
+        config={} if config is None else config,
+        criticality=criticality,
+        capabilities=capabilities,
+        order=order,
+    )
+
+
+def policy_binding(name: str, *, category: str = "workload-controller") -> PolicyBinding:
+    return PolicyBinding(category, name, {}, None)

@@ -4,7 +4,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.catalog import (
+    IndependentPluginCatalog,
+    PluginBinding,
+    PluginDescriptor,
+)
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 from perf_benchmark.plugins.protocol.openai_chat import OpenAIChatPluginConfig
@@ -30,13 +34,26 @@ def test_builtin_catalog_activates_complete_protocol_plugin_once() -> None:
     assert activation.name == "target"
     assert activation.provides == ("protocol",)
     assert activation.config["timeout_s"] == 21600
-    provider = catalog.create_provider(
+    binding = catalog.bind(
         activation,
         "protocol",
         DefinitionCompileContext(Path("facts.sqlite")),
     )
-    assert provider.target.base_url == "http://127.0.0.1:8000"
-    assert provider.target.protocol.kind == "openai-chat"
+    assert isinstance(binding, PluginBinding)
+    assert binding.activation is activation
+    assert binding.contract == "protocol"
+    assert binding.provider.target.base_url == "http://127.0.0.1:8000"
+    assert binding.provider.target.protocol.kind == "openai-chat"
+    assert not hasattr(activation, "factory")
+
+
+def test_dataset_capabilities_are_manifest_data_not_factory_introspection() -> None:
+    descriptor = _catalog().resolve("openai-messages-dataset")
+
+    assert descriptor.capabilities == {
+        "dataset": {"profile": "openai-messages", "source_backed": True}
+    }
+    assert descriptor.manifest()["capabilities"] == descriptor.capabilities
 
 
 def test_catalog_rejects_unknown_contract_and_unfrozen_activation() -> None:

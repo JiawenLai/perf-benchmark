@@ -18,9 +18,9 @@ def test_console_reporter_renderer_lives_in_plugin_package() -> None:
         {"name": "console", "plugin": "console-reporter", "config": {}},
         expected_scope="execution",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "reporter", DefinitionCompileContext(Path("facts.sqlite"))
-    )
+    ).provider
     assert isinstance(provider, ReporterDefinition)
     module = inspect.getmodule(provider.renderer)
     assert module is not None

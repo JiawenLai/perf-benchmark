@@ -17,7 +17,7 @@ from perf_benchmark.core.models import (
     SessionErrorAction,
     WorkloadView,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.engine.policy_binding import PolicyBinding
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.engine.admission import (
     AdmissionReason,
@@ -392,7 +392,7 @@ class _ContextAdapter:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSchedulingPolicy:
-    bindings: InitVar[tuple[PluginActivation, ...]]
+    bindings: InitVar[tuple[PolicyBinding, ...]]
     arrival: InitVar[ArrivalPolicy]
     admission: AdmissionPolicy
     ready_selection: ReadyPolicy
@@ -412,7 +412,7 @@ class ResolvedSchedulingPolicy:
 
     def __post_init__(
         self,
-        bindings: tuple[PluginActivation, ...],
+        bindings: tuple[PolicyBinding, ...],
         arrival: ArrivalPolicy,
         context: ResolvedContextPolicy,
     ) -> None:
@@ -427,7 +427,15 @@ class ResolvedSchedulingPolicy:
         if is_session != (self.session_options is not None):
             raise ValueError("Session options must match the active Session limit")
         self._validate_components(is_session)
-        payload = [item.as_dict() for item in bindings]
+        payload = [
+            {
+                "kind": item.category,
+                "name": item.name,
+                "config": item.config,
+                "order": item.order,
+            }
+            for item in bindings
+        ]
         identity = {"bindings": payload}
         if self.randomness is not None:
             identity["randomness"] = self.randomness.manifest()

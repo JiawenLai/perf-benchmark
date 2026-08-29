@@ -49,11 +49,10 @@ def load_effective_config(
     overrides: Iterable[str] = (),
     direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
 ) -> EffectiveConfig:
-    return compile_mapping(
-        load_definition_document(
-            path, overrides=overrides, direct_overrides=direct_overrides
-        )
+    data = load_definition_document(
+        path, overrides=overrides, direct_overrides=direct_overrides
     )
+    return compile_mapping(data)
 
 
 def resolve_definition_paths(data: dict[str, Any], *, base_dir: str | Path) -> None:

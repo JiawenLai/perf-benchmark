@@ -194,7 +194,7 @@ async def _post_process_projection(
                 kind=REPORT_POST_PROCESS_KIND,
                 implementation_identity=f"{reporter.name}@{reporter.version}",
                 config=reporter.config,
-                operation=lambda projection, binding=reporter: binding.factory(
+                operation=lambda projection, binding=reporter: binding.provider(
                     _projection_report_result(projection), config
                 ),
             )
@@ -290,7 +290,7 @@ async def _probe_server_diagnostics(
     bindings = plugin_graph.plugins("target-diagnostics")
     probes: dict[str, object] = {}
     for binding in bindings:
-        collector = binding.factory.with_api_key(target_api_key)
+        collector = binding.provider.with_api_key(target_api_key)
         try:
             probes[binding.name] = await collector.probe()
         except Exception as error:

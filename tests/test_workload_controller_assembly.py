@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 import pytest
 
-from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.application.components import PluginGraph
 from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.scheduling import (
@@ -58,15 +57,11 @@ def _workloads():
 def _graph(workload):
     return PluginGraph(
         (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
+            runtime_binding(
+                f"test/{workload.kind}",
+                "workload",
+                provider=CONTROLLERS[workload.kind],
                 config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
             ),
         )
     )
@@ -77,12 +72,12 @@ def test_workload_resolution_keeps_private_components_out_of_public_graph(worklo
     resolution = resolve_scheduling_resolution(
         workload_compilation_for(workload), plugin_graph=_graph(workload)
     )
-    graph = PluginGraph(resolution.bindings[:1])
+    graph = PluginGraph((resolution.workload_binding,))
 
     assert graph.plugin("workload").name == f"test/{workload.kind}"
     assert [item["slot"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload == workload
-    assert resolution.bindings[0].category == "workload"
+    assert resolution.workload_binding.category == "workload"
 
 
 def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:

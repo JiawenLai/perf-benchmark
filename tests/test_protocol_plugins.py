@@ -42,9 +42,9 @@ def test_every_installed_protocol_has_executable_typed_factory(
         {"name": "protocol", "plugin": plugin, "config": {"base_url": "http://target"}},
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
 
     assert isinstance(provider, ProtocolProvider)
     assert provider.target.protocol.kind == kind
@@ -89,9 +89,9 @@ def test_protocol_activation_rejects_unknown_fields_and_preserves_runtime_header
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.target.extra_headers == {"Authorization": "Bearer secret"}
 
 
@@ -109,8 +109,8 @@ def test_protocol_plugins_preserve_api_key_selection_policy(tmp_path: Path) -> N
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.target.protocol.api_key_strategy == "random"
     assert provider.target.protocol.api_key_weights == (1, 3)

@@ -22,9 +22,9 @@ def test_requests_csv_exporter_renderer_lives_in_plugin_package(tmp_path: Path) 
         },
         expected_scope="execution",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "exporter", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert isinstance(provider, ExporterDefinition)
     module = inspect.getmodule(provider.trial_renderer)
     assert module is not None

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 from dataclasses import FrozenInstanceError
 
 import pytest
 
-from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.application.assembly import PluginGraph
 from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.scheduling import (
@@ -60,15 +59,11 @@ def _workloads():
 def _graph(workload):
     return PluginGraph(
         (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
+            runtime_binding(
+                f"test/{workload.kind}",
+                "workload",
+                provider=CONTROLLERS[workload.kind],
                 config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
             ),
         )
     )
@@ -88,7 +83,7 @@ def test_trial_input_is_built_from_one_frozen_workload_resolution(workload) -> N
         trial_identity="trial",
     )
 
-    assert trial.policy.manifest()["bindings"][0]["provides"] == ["workload"]
+    assert trial.policy.manifest()["bindings"][0]["kind"] == "workload-controller"
     assert trial.policy.manifest()["scheduling_policy_hash"] == trial.policy.policy_hash
     assert trial.limits.max_in_flight > 0
 
@@ -98,7 +93,7 @@ def test_private_component_manifest_is_not_a_public_graph_manifest() -> None:
     resolution = resolve_scheduling_resolution(
         workload_compilation_for(workload), plugin_graph=_graph(workload)
     )
-    graph = PluginGraph((resolution.bindings[0],))
+    graph = PluginGraph((resolution.workload_binding,))
 
     assert [item["slot"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload_kind == workload.kind
