@@ -5,7 +5,7 @@ from dataclasses import asdict, fields
 from typing import Any, Iterator, Mapping
 
 from perf_benchmark.core.models import MetricName
-from perf_benchmark.results.formulas import FORMULA_VERSION, WINDOW_STEADY_OCCUPANCY
+from perf_benchmark.results.formulas import FORMULA_ID, WINDOW_STEADY_OCCUPANCY
 from perf_benchmark.results.models import (
     GoodputSummary,
     MetricDistribution,
@@ -116,7 +116,7 @@ def _iter_summary_metric_point_rows(summary: TrialReportSummary) -> Iterator[tup
                     statistic,
                     float(value),
                     unit if statistic not in {"n", "eligible_n"} else "samples",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                 )
     for metric, value in data.items():
         if (
@@ -136,7 +136,7 @@ def _iter_summary_metric_point_rows(summary: TrialReportSummary) -> Iterator[tup
                                 f"turn_{turn}_{statistic}",
                                 float(nested),
                                 "ratio" if "rate" in statistic else "requests",
-                                FORMULA_VERSION,
+                                FORMULA_ID,
                             )
                 continue
             unit = METRIC_UNITS.get(
@@ -148,11 +148,11 @@ def _iter_summary_metric_point_rows(summary: TrialReportSummary) -> Iterator[tup
                     persisted_statistic = _TYPED_DISTRIBUTION_STATISTICS.get(
                         statistic, statistic
                     )
-                    yield "overall", metric, persisted_statistic, float(nested), unit, FORMULA_VERSION
+                    yield "overall", metric, persisted_statistic, float(nested), unit, FORMULA_ID
                 elif isinstance(nested, bool):
-                    yield "overall", metric, statistic, float(nested), "boolean", FORMULA_VERSION
+                    yield "overall", metric, statistic, float(nested), "boolean", FORMULA_ID
         elif isinstance(value, bool):
-            yield "overall", metric, "value", float(value), "boolean", FORMULA_VERSION
+            yield "overall", metric, "value", float(value), "boolean", FORMULA_ID
         elif isinstance(value, (int, float)):
             yield (
                 "overall",
@@ -160,7 +160,7 @@ def _iter_summary_metric_point_rows(summary: TrialReportSummary) -> Iterator[tup
                 "value",
                 float(value),
                 _SUMMARY_FIELD_UNITS.get(metric, "count"),
-                FORMULA_VERSION,
+                FORMULA_ID,
             )
 
 
@@ -173,19 +173,19 @@ def insert_summary_metric_points(
     )
     connection.executemany(
         "INSERT INTO metric_points("
-        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_id"
         ") VALUES (?, 'trial', '', ?, ?, ?, ?, ?, ?)",
         ((trial_id, *row) for row in _iter_summary_metric_point_rows(summary)),
     )
     connection.executemany(
         "UPDATE metric_points SET valid_sample_count=?,expected_sample_count=?,"
         "missing_sample_count=? WHERE trial_id=? AND scope='trial' AND scope_id='' "
-        "AND window=? AND metric=? AND statistic=? AND formula_version=?",
+        "AND window=? AND metric=? AND statistic=? AND formula_id=?",
         _iter_distribution_sample_count_rows(trial_id, summary),
     )
     connection.executemany(
         "INSERT INTO metric_points("
-        "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+        "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
         "availability,unavailable_reason,valid_sample_count,expected_sample_count,"
         "missing_sample_count) VALUES (?, 'trial', '', ?, ?, ?, NULL, ?, ?, "
         "'unavailable', ?, ?, ?, ?)",
@@ -219,7 +219,7 @@ def _iter_distribution_sample_count_rows(
                     window,
                     metric,
                     statistic,
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                 )
 
 
@@ -272,7 +272,7 @@ def _iter_unavailable_metric_point_rows(
                     metric,
                     statistic,
                     unit,
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     reason,
                     valid,
                     expected,
@@ -283,12 +283,12 @@ def _iter_unavailable_metric_point_rows(
 def load_summary_from_metric_points(
     connection: sqlite3.Connection, trial_id: str
 ) -> dict[str, Any]:
-    formula_version = _projection_formula_version(connection)
+    formula_id = _projection_formula_id(connection)
     rows = connection.execute(
         "SELECT window,metric,statistic,value,availability,unavailable_reason "
         "FROM metric_points "
-        "WHERE trial_id=? AND scope='trial' AND scope_id='' AND formula_version=?",
-        (trial_id, formula_version),
+        "WHERE trial_id=? AND scope='trial' AND scope_id='' AND formula_id=?",
+        (trial_id, formula_id),
     ).fetchall()
     summary: dict[str, Any] = {
         "window_metrics": {},
@@ -312,8 +312,8 @@ def load_summary_from_metric_points(
         }
         for window, start_ns, end_ns, duration_ns, available, reason in connection.execute(
             "SELECT window,start_ns,end_ns,duration_ns,available,unavailable_reason "
-            "FROM trial_windows WHERE trial_id=? AND formula_version=? ORDER BY rowid",
-            (trial_id, formula_version),
+            "FROM trial_windows WHERE trial_id=? AND formula_id=? ORDER BY rowid",
+            (trial_id, formula_id),
         )
     }
     for window in summary["window_metadata"]:
@@ -321,14 +321,14 @@ def load_summary_from_metric_points(
     return summary
 
 
-def _projection_formula_version(connection: sqlite3.Connection) -> str:
+def _projection_formula_id(connection: sqlite3.Connection) -> str:
     if connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projection_metadata'"
     ).fetchone():
         row = connection.execute("SELECT formula_identity FROM projection_metadata").fetchone()
         if row is not None:
             return str(row[0])
-    return FORMULA_VERSION
+    return FORMULA_ID
 
 
 def load_trial_report_summary_from_metric_points(

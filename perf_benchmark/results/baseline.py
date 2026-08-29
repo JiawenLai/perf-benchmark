@@ -5,11 +5,11 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from .formulas import FORMULA_VERSION
+from .formulas import FORMULA_ID
 from .schema import ResultDatabase
 
 
-ANALYZER_VERSION = "baseline-analyzer-v1"
+ANALYZER_ID = "baseline-analyzer-v1"
 _LOWER_IS_BETTER = frozenset(
     (
         "failed rejected expired ttft tpot itl e2e session_duration "
@@ -65,7 +65,7 @@ class BaselineMetric:
 
 @dataclass(frozen=True, slots=True)
 class BaselineAnalysis:
-    analyzer_version: str
+    analyzer_id: str
     formula_identity: str
     baseline_set: BaselineSet
     comparability: Comparability
@@ -98,7 +98,7 @@ class BaselineAnalyzer:
             formula = candidate["formula"]
             if not comparability.comparable:
                 return BaselineAnalysis(
-                    ANALYZER_VERSION, formula, baseline_set, comparability,
+                    ANALYZER_ID, formula, baseline_set, comparability,
                     verdict="incomparable",
                     evidence={"candidate": candidate["evidence"], "baselines": [b["evidence"] for b in baselines]},
                 )
@@ -120,7 +120,7 @@ class BaselineAnalyzer:
             "qualified" if metrics and all(item.verdict in {"unchanged", "improved"} for item in metrics) else "unavailable"
         )
         return BaselineAnalysis(
-            ANALYZER_VERSION, formula, baseline_set, comparability, metrics, verdict,
+            ANALYZER_ID, formula, baseline_set, comparability, metrics, verdict,
             {"candidate": candidate["evidence"], "baselines": [b["evidence"] for b in baselines]},
         )
 
@@ -128,7 +128,7 @@ class BaselineAnalyzer:
     def _trial_record(connection, trial_id: str) -> dict[str, Any] | None:
         row = connection.execute(
             "SELECT t.run_id,t.status,t.workload_kind,t.workload_config_json,t.prepared_dataset_identity,"
-            "t.prepared_workload_identity,t.selection_policy_identity,t.projection_formula_version,"
+            "t.prepared_workload_identity,t.selection_policy_identity,t.projection_formula_id,"
             "r.route_facts_json,r.effective_config_json,r.provenance_json,r.diagnostics_json,r.component_graph_hash "
             "FROM trials t JOIN runs r ON r.run_id=t.run_id WHERE t.trial_id=?", (trial_id,)
         ).fetchone()
@@ -140,7 +140,7 @@ class BaselineAnalyzer:
             parsed = json.loads(value)
             return parsed
         config, provenance, diagnostics = obj(row[9]), obj(row[10]), obj(row[11])
-        formula = str(row[7] or FORMULA_VERSION)
+        formula = str(row[7] or FORMULA_ID)
         context = _comparison_context(
             workload=(row[2], obj(row[3]), row[4], row[5], row[6]),
             config=config,
@@ -160,7 +160,7 @@ class BaselineAnalyzer:
     def _metric_points(connection, trial_ids: tuple[str, ...], formula: str) -> dict[tuple[str, str, str, str], float | None]:
         marks = ",".join("?" for _ in trial_ids)
         return {(r[0], r[1], r[2], r[3]): (None if r[4] is None else float(r[4])) for r in connection.execute(
-            f"SELECT trial_id,metric,statistic,window,value FROM metric_points WHERE scope='trial' AND trial_id IN ({marks}) AND formula_version=?", (*trial_ids, formula)
+            f"SELECT trial_id,metric,statistic,window,value FROM metric_points WHERE scope='trial' AND trial_id IN ({marks}) AND formula_id=?", (*trial_ids, formula)
         )}
 
 def analyze_baseline(
@@ -240,4 +240,4 @@ def _metric_result(key, candidate, baseline, threshold, baseline_set, formula, p
     return BaselineMetric(metric, statistic, window, candidate, baseline, difference, relative, verdict, limit, "lower_is_better" if lower_is_better else "higher_is_better", evidence)
 
 
-__all__ = ["ANALYZER_VERSION", "BaselineSet", "Comparability", "BaselineMetric", "BaselineAnalysis", "BaselineAnalyzer", "analyze_baseline"]
+__all__ = ["ANALYZER_ID", "BaselineSet", "Comparability", "BaselineMetric", "BaselineAnalysis", "BaselineAnalyzer", "analyze_baseline"]

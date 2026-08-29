@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.reporting.html import render_trial_html
@@ -97,9 +97,9 @@ def _attempt(
 
 def _goodput_sample(connection, attempt_id: str, ttft_ms: float = 100) -> None:
     connection.execute(
-        "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_version) "
+        "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_id) "
         "VALUES ('trial',?,'ttft_ms',?,?)",
-        (attempt_id, ttft_ms, FORMULA_VERSION),
+        (attempt_id, ttft_ms, FORMULA_ID),
     )
 
 
@@ -270,7 +270,7 @@ def test_window_session_and_cache_statistics_preserve_unknown_usage(tmp_path: Pa
             )
             connection.execute(
                 "INSERT INTO metric_points("
-                "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
+                "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id) "
                 "VALUES ('trial','session',?,'overall','session_expected_turns','value',"
                 "?,'turns','event-v1')",
                 (session_id, expected),
@@ -347,7 +347,7 @@ def test_window_session_and_cache_statistics_preserve_unknown_usage(tmp_path: Pa
     with facts.database.connect() as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM metric_points WHERE trial_id='trial' AND scope='session' "
-            "AND metric='session_expected_turns' AND formula_version='event-v1'"
+            "AND metric='session_expected_turns' AND formula_id='event-v1'"
         ).fetchone() == (5,)
 
 

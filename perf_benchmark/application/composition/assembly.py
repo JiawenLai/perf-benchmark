@@ -6,8 +6,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from dataclasses import dataclass
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.freeze import copy_value
@@ -24,101 +23,54 @@ from perf_benchmark.application.observability.server_diagnostics import (
 _LOG = logging.getLogger(__name__)
 
 
-def _validate_binding_count(
-    *, slot_name: str, minimum: int, maximum: int | None, count: int
-) -> None:
-    if count < minimum:
-        raise ValueError(f"Slot {slot_name!r} requires at least {minimum} binding(s), got {count}")
-    if maximum is not None and count > maximum:
-        raise ValueError(f"Slot {slot_name!r} allows at most {maximum} binding(s), got {count}")
-
-
-@dataclass(frozen=True, slots=True)
-class ResolvedSlot:
-    # Registry-free Slot contract retained by a resolved Run graph.
-
-    name: str
-    config_path: tuple[str, ...]
-    minimum: int
-    maximum: int | None
-
-    def validate_count(self, count: int) -> None:
-        _validate_binding_count(
-            slot_name=self.name,
-            minimum=self.minimum,
-            maximum=self.maximum,
-            count=count,
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class PluginGraph:
     # All resolved Plugin instances for one Run, validated and deeply frozen.
 
     instances: tuple[PluginInstance, ...]
-    slots: tuple[ResolvedSlot, ...] = ()
-    _slots_by_name: Mapping[str, ResolvedSlot] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if not self.slots:
-            categories = tuple(dict.fromkeys(plugin.kind for plugin in self.instances))
-            inferred = tuple(
-                ResolvedSlot(
-                    category,
-                    (category,),
-                    sum(plugin.kind == category for plugin in self.instances),
-                    sum(plugin.kind == category for plugin in self.instances),
-                )
-                for category in categories
-            )
-            object.__setattr__(self, "slots", inferred)
-        definitions = {slot.name: slot for slot in self.slots}
-        if len(definitions) != len(self.slots):
-            raise ValueError("PluginGraph Slot names must be unique")
-        unknown = {plugin.kind for plugin in self.instances}.difference(definitions)
-        if unknown:
-            raise ValueError(f"PluginGraph contains unknown Slot bindings: {sorted(unknown)!r}")
         orders = tuple(plugin.order for plugin in self.instances)
         if orders != tuple(range(len(self.instances))):
             raise ValueError("PluginGraph instance order must be contiguous from zero")
-        for slot in self.slots:
-            slot.validate_count(sum(plugin.kind == slot.name for plugin in self.instances))
-        object.__setattr__(self, "_slots_by_name", MappingProxyType(definitions))
+        names = tuple(plugin.name for plugin in self.instances)
+        if len(names) != len(set(names)):
+            raise ValueError("PluginGraph instance names must be unique")
 
-    def plugins(self, slot_name: str) -> tuple[PluginInstance, ...]:
-        if slot_name not in self._slots_by_name:
-            raise ValueError(f"unknown Slot {slot_name!r}")
-        return tuple(plugin for plugin in self.instances if plugin.kind == slot_name)
+    def plugins(self, kind: str) -> tuple[PluginInstance, ...]:
+        return tuple(plugin for plugin in self.instances if plugin.kind == kind)
 
-    def plugin(self, slot_name: str) -> PluginInstance:
-        bindings = self.plugins(slot_name)
+    def plugin(self, kind: str) -> PluginInstance:
+        bindings = self.plugins(kind)
         if len(bindings) != 1:
             raise ValueError(
-                f"Slot {slot_name!r} requires exactly one resolved binding, got {len(bindings)}"
+                f"plugin kind {kind!r} requires exactly one instance, got {len(bindings)}"
             )
         return bindings[0]
 
-    def with_slot_plugins(
+    def with_plugins(
         self,
         replacements: Mapping[str, Sequence[PluginInstance]],
     ) -> "PluginGraph":
-        # Return a graph view with selected Slot bindings replaced.
-        replacement_categories = set(replacements)
-        unknown = replacement_categories.difference(self._slots_by_name)
+        replacement_kinds = set(replacements)
+        unknown = replacement_kinds.difference(plugin.kind for plugin in self.instances)
         if unknown:
-            raise ValueError(f"unknown replacement Slot(s): {sorted(unknown)!r}")
-        merged = [plugin for plugin in self.instances if plugin.kind not in replacement_categories]
-        for category, bindings in replacements.items():
+            raise ValueError(f"unknown replacement plugin kinds: {sorted(unknown)!r}")
+        for kind, bindings in replacements.items():
+            if any(binding.kind != kind for binding in bindings):
+                raise ValueError(f"replacement instances must use plugin kind {kind!r}")
+        merged = [plugin for plugin in self.instances if plugin.kind not in replacement_kinds]
+        for bindings in replacements.values():
             merged.extend(bindings)
         frozen = tuple(binding.with_order(index) for index, binding in enumerate(merged))
-        return PluginGraph(frozen, self.slots)
+        return PluginGraph(frozen)
 
     def manifest(self) -> list[dict[str, object]]:
         manifest = []
         for binding in self.instances:
             manifest.append(
                 {
-                    "slot": binding.kind,
+                    "kind": binding.kind,
                     "plugin": binding.name,
                     "version": binding.version,
                     "config": sanitize_persisted(copy_value(binding.config, frozen=False)),
@@ -146,7 +98,6 @@ class RunSnapshot:
     later installs or configures another plugin.
     """
 
-    profile: Mapping[str, object] | None
     configuration: Mapping[str, object]
     plugin_graph: PluginGraph
     graph_hash: str
@@ -156,7 +107,6 @@ class RunSnapshot:
     def __post_init__(self) -> None:
         if not self.graph_hash or not self.snapshot_hash:
             raise ValueError("Run Snapshot identities must not be empty")
-        object.__setattr__(self, "profile", copy_value(self.profile, frozen=True))
         object.__setattr__(self, "configuration", copy_value(self.configuration, frozen=True))
         object.__setattr__(
             self, "plugin_set", tuple(copy_value(item, frozen=True) for item in self.plugin_set)
@@ -170,13 +120,11 @@ class RunSnapshot:
         """Finalize identity after non-plugin resources are resolved."""
         configuration = sanitize_persisted(configuration)
         identity = {
-            "profile": copy_value(self.profile, frozen=False),
             "configuration": copy_value(configuration, frozen=False),
             "plugin_graph": self.plugin_graph.manifest(),
             "plugin_set": [copy_value(item, frozen=False) for item in self.plugin_set],
         }
         return RunSnapshot(
-            profile=self.profile,
             configuration=configuration,
             plugin_graph=self.plugin_graph,
             graph_hash=self.graph_hash,
@@ -185,41 +133,18 @@ class RunSnapshot:
         )
 
 
-# Contract cardinality for public Host Contracts only (workload / protocol /
-# delivery / observation). Private workload policies are not Slot providers.
-_SLOT_CARDINALITY = {
-    "workload": (1, 1),
-    "protocol": (1, 1),
-    "reporter": (0, None),
-    "exporter": (0, None),
-    "result-sink": (0, None),
-    "telemetry": (0, None),
-    "analyzer": (0, None),
-    "client-health": (1, 1),
-    "target-diagnostics": (0, None),
-    "host-telemetry": (1, 1),
-}
-
-
-def build_plugin_graph(
-    compiled: BenchmarkCompilation, *, profile_binding, input_kind: InputKind
-) -> PluginGraph:
+def build_plugin_graph(compiled: BenchmarkCompilation, *, input_kind: InputKind) -> PluginGraph:
     dataset = compiled.dataset
     workload_compilation = compiled.workload
     protocol_instance = compiled.plugin("protocol")
     protocol = compiled.protocol
     target = protocol.target
     _LOG.info(
-        "plugin_graph_build_begin input_kind=%s dataset_profile=%s configured_plugins=%d",
+        "plugin_graph_build_begin input_kind=%s dataset_plugin=%s configured_plugins=%d",
         input_kind.value,
-        dataset.profile,
+        compiled.plugin("dataset").plugin,
         len(compiled.instances),
     )
-    profile = None if profile_binding is None else profile_binding.definition
-    if (profile is None) != (dataset.profile is None) or (
-        profile is not None and profile.name != dataset.profile
-    ):
-        raise ValueError("resolved Profile binding does not match dataset.profile")
     workload = workload_compilation.workload
     unit_kind = (
         "conversation"
@@ -231,10 +156,10 @@ def build_plugin_graph(
         else "independent"
     )
     canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind
-    if profile is not None and canonical_unit_kind not in profile.capabilities.unit_kinds:
+    if dataset.capabilities is not None and canonical_unit_kind not in dataset.capabilities.unit_kinds:
         raise ValueError(
             f"workload {workload.kind!r} requires {unit_kind!r} units, but "
-            f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
+            f"Dataset Provider supports {dataset.capabilities.unit_kinds!r}"
         )
     protocol_name = protocol_instance.plugin
     validate_protocol_capabilities(input_kind, protocol_name, protocol.capabilities)
@@ -287,11 +212,7 @@ def build_plugin_graph(
         )
     )
     frozen_bindings = tuple(binding.with_order(order) for order, binding in enumerate(bindings))
-    slots = tuple(
-        ResolvedSlot(name, (name,), minimum, maximum)
-        for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
-    )
-    graph = PluginGraph(frozen_bindings, slots)
+    graph = PluginGraph(frozen_bindings)
     _LOG.info(
         "plugin_graph_build_complete instances=%d graph_hash=%s",
         len(frozen_bindings),
@@ -303,7 +224,6 @@ def build_plugin_graph(
 def create_run_snapshot(
     compiled: BenchmarkCompilation,
     *,
-    profile_binding,
     input_kind: InputKind,
     graph_builder=None,
 ) -> RunSnapshot:
@@ -311,18 +231,8 @@ def create_run_snapshot(
     _LOG.info("run_snapshot_create_begin input_kind=%s", input_kind.value)
     graph = (build_plugin_graph if graph_builder is None else graph_builder)(
         compiled,
-        profile_binding=profile_binding,
         input_kind=input_kind,
     )
-    profile = None
-    if profile_binding is not None:
-        definition = profile_binding.definition
-        profile = {
-            "name": definition.name,
-            "version": definition.version,
-            "contract": profile_binding.contract_version,
-            "settings": dict(profile_binding.settings),
-        }
     configuration = sanitize_persisted(
         {
             "benchmark": compiled.chassis.model_dump(mode="json"),
@@ -331,13 +241,11 @@ def create_run_snapshot(
     )
     plugin_set = tuple(sanitize_persisted(item) for item in compiled.manifest())
     identity = {
-        "profile": profile,
         "configuration": configuration,
         "plugin_graph": graph.manifest(),
         "plugin_set": list(plugin_set),
     }
     snapshot = RunSnapshot(
-        profile=profile,
         configuration=configuration,
         plugin_graph=graph,
         graph_hash=graph.manifest_hash(),

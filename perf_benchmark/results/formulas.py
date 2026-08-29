@@ -6,7 +6,7 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
 
-FORMULA_VERSION = "7"
+FORMULA_ID = "7"
 
 WINDOW_STEADY_OCCUPANCY = "steady_occupancy"
 WINDOW_STEADY_STRIP_10PCT = "steady_strip_10pct"
@@ -195,12 +195,12 @@ def persisted_metric_values(
             "WHERE requests.trial_id=? AND requests.phase != 'warmup' "
             "AND requests.outcome='success' "
             "UNION ALL SELECT value FROM metric_samples "
-            "WHERE trial_id=? AND metric=? AND formula_version=?",
+            "WHERE trial_id=? AND metric=? AND formula_id=?",
             (
                 trial_id,
                 trial_id,
                 metric.value,
-                FORMULA_VERSION,
+                FORMULA_ID,
             ),
         )
     fact = _FACT_QUERIES.get(metric)
@@ -208,18 +208,18 @@ def persisted_metric_values(
         return (
             f"SELECT value FROM ({fact}) WHERE trial_id=? "
             "AND NOT EXISTS (SELECT 1 FROM metric_samples "
-            "WHERE trial_id=? AND metric=? AND formula_version=?) "
+            "WHERE trial_id=? AND metric=? AND formula_id=?) "
             "UNION ALL SELECT value FROM metric_samples "
-            "WHERE trial_id=? AND metric=? AND formula_version=?",
+            "WHERE trial_id=? AND metric=? AND formula_id=?",
             (
-                trial_id, trial_id, metric.value, FORMULA_VERSION,
-                trial_id, metric.value, FORMULA_VERSION,
+                trial_id, trial_id, metric.value, FORMULA_ID,
+                trial_id, metric.value, FORMULA_ID,
             ),
         )
     return (
         "SELECT value FROM metric_samples "
-        "WHERE trial_id=? AND metric=? AND formula_version=?",
-        (trial_id, metric.value, FORMULA_VERSION),
+        "WHERE trial_id=? AND metric=? AND formula_id=?",
+        (trial_id, metric.value, FORMULA_ID),
     )
 
 

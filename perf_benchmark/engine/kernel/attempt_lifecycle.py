@@ -205,8 +205,10 @@ class AttemptLifecycle:
                 None,
                 self.publisher.monotonic_ns() - self.publisher.origin_ns,
             )
-            await self.publisher.publish(run_id, trial_id, RequestCancelled(spec.request_id, result))
-            raise
+            lifecycle.transition(RequestLifecycleState.CANCELLED)
+            if publish_result:
+                await self._publish_result(run_id, trial_id, result)
+            return result
         except BaseException:
             await observer.cancel()
             await self.publish_cancelled(run_id, trial_id, spec, lifecycle)

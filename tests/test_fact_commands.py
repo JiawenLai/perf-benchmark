@@ -21,7 +21,6 @@ def _event(event_id: str, payload: object, sequence: int) -> EventEnvelope:
     return EventEnvelope(
         event_id,
         sequence,
-        1,
         "run",
         "trial",
         RunPhase.STEADY,

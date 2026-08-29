@@ -17,7 +17,7 @@ from perf_benchmark.results.result_projection import (
     ProjectionContract,
     ResultProjector,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.schema import ResultDatabase
 
 
@@ -68,7 +68,7 @@ def run_sync(args) -> int:
                 PersistedRunFactsRef(path, run_id),
                 ProjectionContract(
                     "run-result-v1",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     delivery_kinds=(MYSQL_POST_PROCESS_KIND,),
                 ),
             )

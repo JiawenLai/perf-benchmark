@@ -8,7 +8,15 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 from typing import Annotated
 
 from perf_benchmark.core.models import ChatInput
@@ -21,7 +29,30 @@ from perf_benchmark.corpus.normalization import (
     NormalizationResult,
     canonical_result,
 )
-from perf_benchmark.datasets.preparation import profiles as profile_support
+from perf_benchmark.plugins.dataset import support as dataset_support
+
+
+_CANONICAL_BODY = frozenset({"messages", "model", "max_tokens", "tools", "tool_choice"})
+_RESERVED_BODY = frozenset(
+    {*_CANONICAL_BODY, "stream", "stream_options", "tool_choice", "tools"}
+)
+_RESERVED_HEADERS = frozenset(
+    {
+        "authorization",
+        "connection",
+        "content-length",
+        "content-type",
+        "cookie",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "set-cookie",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
 
 
 class ProductionTraceSettings(BaseModel):
@@ -40,58 +71,34 @@ class ProductionTraceSettings(BaseModel):
             return tuple(value)
         return value
 
-
-class ProductionTraceRecordNormalizer:
-    _CANONICAL_BODY = frozenset(
-        {"messages", "model", "max_tokens", "tools", "tool_choice"}
-    )
-    _RESERVED_BODY = frozenset(
-        {
-            *_CANONICAL_BODY,
-            "stream",
-            "stream_options",
-            "tool_choice",
-            "tools",
-        }
-    )
-    _RESERVED_HEADERS = frozenset(
-        {
-            "authorization",
-            "connection",
-            "content-length",
-            "content-type",
-            "cookie",
-            "keep-alive",
-            "proxy-authenticate",
-            "proxy-authorization",
-            "set-cookie",
-            "te",
-            "trailer",
-            "transfer-encoding",
-            "upgrade",
-        }
-    )
-
-    def __init__(self, settings: Mapping[str, Any]) -> None:
-        body_allowlist = tuple(settings["body_allowlist"])
-        header_allowlist = tuple(item.lower() for item in settings["header_allowlist"])
-        if any(not name for name in body_allowlist) or len(body_allowlist) != len(
-            set(body_allowlist)
-        ):
+    @model_validator(mode="after")
+    def _validate_allowlists(self):
+        body = self.body_allowlist
+        headers = tuple(item.lower() for item in self.header_allowlist)
+        if any(not name for name in body) or len(body) != len(set(body)):
             raise ValueError("production trace body allowlist names must be unique and non-empty")
-        if any(not name for name in header_allowlist) or len(header_allowlist) != len(
-            set(header_allowlist)
-        ):
+        if any(not name for name in headers) or len(headers) != len(set(headers)):
             raise ValueError("production trace header allowlist names must be unique and non-empty")
-        forbidden_body = self._RESERVED_BODY.intersection(body_allowlist).union(
-            name for name in body_allowlist if _sensitive_control_name(name)
+        forbidden_body = _RESERVED_BODY.intersection(body).union(
+            name for name in body if _sensitive_control_name(name)
         )
-        forbidden_headers = self._RESERVED_HEADERS.intersection(header_allowlist)
+        forbidden_headers = _RESERVED_HEADERS.intersection(headers)
         if forbidden_body or forbidden_headers:
             raise ValueError(
                 "production trace allowlist contains reserved fields: "
                 f"body={sorted(forbidden_body)}, headers={sorted(forbidden_headers)}"
             )
+        self.header_allowlist = headers
+        return self
+
+
+class ProductionTraceRecordNormalizer:
+    _CANONICAL_BODY = _CANONICAL_BODY
+    _RESERVED_HEADERS = _RESERVED_HEADERS
+
+    def __init__(self, settings: Mapping[str, Any]) -> None:
+        body_allowlist = tuple(settings["body_allowlist"])
+        header_allowlist = tuple(settings["header_allowlist"])
         self.body_allowlist = frozenset(body_allowlist)
         self.header_allowlist = frozenset(header_allowlist)
         self.max_record_bytes = settings["max_record_bytes"]
@@ -101,12 +108,12 @@ class ProductionTraceRecordNormalizer:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
-            accepted_source_counts=profile_support._accepted_one_per_source(batch),
+            accepted_source_counts=dataset_support._accepted_one_per_source(batch),
         )
 
     def _normalize(self, batch: InputBatch, index: int) -> Sample:
         source_ref = batch.context.source_references[index]
-        row = profile_support._row(batch, index)
+        row = dataset_support._row(batch, index)
         encoded = json.dumps(
             row,
             ensure_ascii=False,
@@ -159,13 +166,12 @@ class ProductionTraceRecordNormalizer:
                 f"not_allowlisted={sorted(unknown_headers)}"
             )
 
-        request_id = profile_support._required_text(row, "request_id", source_ref)
-        created = profile_support._required_datetime(row, "timestamp", source_ref)
+        request_id = dataset_support._required_text(row, "request_id", source_ref)
+        created = dataset_support._required_datetime(row, "timestamp", source_ref)
         model = body.get("model")
         if model is not None and (not isinstance(model, str) or not model):
             raise ValueError(f"{source_ref}: model must be non-empty text")
         metadata: dict[str, Any] = {
-            "trace_schema_version": "1",
             "trace_redaction_policy": "trace-envelope-v1",
             "trace_digest": hashlib.sha256(encoded).hexdigest(),
             "trace_header_digests": {
@@ -199,7 +205,7 @@ class ProductionTraceRecordNormalizer:
             input_kind=InputKind.CHAT,
             source_order=batch.context.source_orders[index],
             source_created_at=created,
-            requested_output_limit=profile_support._optional_non_negative_int(
+            requested_output_limit=dataset_support._optional_non_negative_int(
                 body.get("max_tokens"), source_ref
             ),
             model_input=ChatInput(
@@ -230,7 +236,7 @@ def _trace_message(value: object, source_ref: str):
     content = value.get("content")
     if not isinstance(role, str) or not role:
         raise ValueError(f"{source_ref}: trace message role must be non-empty text")
-    return Message(role, profile_support._content(content, source_ref), extras)
+    return Message(role, dataset_support._content(content, source_ref), extras)
 
 
 def _trace_json(value: object, source_ref: str) -> Any:

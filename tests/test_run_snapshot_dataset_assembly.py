@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -18,7 +20,6 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _config(
@@ -34,10 +35,9 @@ def _config(
                 "timeout_s": timeout_s,
             },
         ),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=tmp_path / "requests.jsonl",
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(
             measured_candidates_count=1,
@@ -51,28 +51,21 @@ def _config(
 
 
 def _snapshot(config: BenchmarkCompilation):
-    profile = resolve_profile_binding(
-        config.dataset.profile,
-        config.dataset.profile_settings,
-    )
     return create_run_snapshot(
         config,
-        profile_binding=profile,
-        input_kind=profile.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
 
 
-def test_profile_assembly_produces_stable_frozen_run_snapshot(tmp_path) -> None:
+def test_dataset_assembly_produces_stable_frozen_run_snapshot(tmp_path) -> None:
     config = _config(tmp_path)
 
     first = _snapshot(config)
     second = _snapshot(config)
 
-    assert first.profile is not None
-    assert first.profile["name"] == "openai-messages"
-    assert first.profile["version"]
-    assert first.profile["contract"] == "dataset-profile-v1"
-    assert first.profile["settings"] == {}
+    dataset_manifest = next(item for item in first.plugin_set if item["kind"] == "dataset")
+    assert dataset_manifest["plugin"] == "openai-messages-dataset"
+    assert dataset_manifest["version"]
     assert first.plugin_graph.plugin("protocol").name == "openai-chat"
     assert first.graph_hash == first.plugin_graph.manifest_hash()
     assert second.graph_hash == first.graph_hash

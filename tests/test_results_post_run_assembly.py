@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import sqlite3
@@ -17,15 +19,12 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _build_graph(config):
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     return build_plugin_graph(
         config,
-        profile_binding=binding,
-        input_kind=binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
 
 
@@ -70,10 +69,9 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
                     model="m",
                     protocol={"kind": "openai-chat", "endpoint": "/chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(
                     concurrencies=1,
@@ -121,10 +119,9 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
     source.touch()
     config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(
             concurrencies=1,
@@ -148,10 +145,9 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
     source.touch()
     config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(
             concurrencies=1,

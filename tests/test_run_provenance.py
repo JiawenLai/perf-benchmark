@@ -16,7 +16,7 @@ def _provenance() -> RunProvenance:
     return RunProvenance(
         plugin_bindings=(
             {
-                "slot": "protocol",
+                "kind": "protocol",
                 "plugin": "openai",
                 "version": "1",
                 "contract": "protocol/v1",
@@ -26,7 +26,7 @@ def _provenance() -> RunProvenance:
             },
         ),
         graph_hash="graph-1",
-        profile_identity="profile-1",
+        dataset_identity="dataset-plugin-1",
         data_fingerprint="dataset-1",
         protocol_fingerprint="protocol-1",
         runtime_fingerprint="runtime-1",

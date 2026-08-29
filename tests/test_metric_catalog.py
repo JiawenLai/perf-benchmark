@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from perf_benchmark.config.models import MetricCriterionConfig
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.metric_catalog import (
     METRIC_CATALOG,
     METRIC_STATISTICS,
@@ -197,16 +197,16 @@ def test_criteria_read_only_available_current_formula_points(tmp_path) -> None:
     with database.connect() as connection:
         connection.execute(
             "CREATE VIEW projected_metric_points AS SELECT trial_id,scope,scope_id,window,"
-            "metric,statistic,value,unit,formula_version,availability FROM metric_points"
+            "metric,statistic,value,unit,formula_id,availability FROM metric_points"
         )
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
             "availability,unavailable_reason) VALUES "
             "('trial','trial','','overall','ttft','am',?,'ms',?,?,?)",
             (
                 (1.0, "5", "available", None),
-                (999.0, FORMULA_VERSION, "unavailable", "no_valid_samples"),
+                (999.0, FORMULA_ID, "unavailable", "no_valid_samples"),
             ),
         )
         criterion = ({"metric": "ttft", "statistic": "am", "operator": "<=", "threshold": 10},)
@@ -219,8 +219,8 @@ def test_criteria_read_only_available_current_formula_points(tmp_path) -> None:
 
         connection.execute(
             "UPDATE metric_points SET value=5, availability='available', unavailable_reason=NULL "
-            "WHERE trial_id='trial' AND formula_version=?",
-            (FORMULA_VERSION,),
+            "WHERE trial_id='trial' AND formula_id=?",
+            (FORMULA_ID,),
         )
         persisted = evaluate_persisted_criteria(connection, "trial", criterion)
         projected = evaluate_projected_criteria(connection, "trial", criterion)

@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
+from support import dataset_plugin
 
 from perf_benchmark.core.models import ChatInput, WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
@@ -18,9 +19,6 @@ from perf_benchmark.corpus.normalization import (
     normalize_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-
-
 def _batch(row: dict[str, object], source_order: int = 3) -> InputBatch:
     return InputBatch(
         source_record_batch([row]),
@@ -33,20 +31,29 @@ def _batch(row: dict[str, object], source_order: int = 3) -> InputBatch:
     )
 
 
-def _records(profile: str, row: dict[str, object]):
-    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+def _instance(plugin: str, settings=None):
+    config = {"path": "conversation.jsonl"}
+    if settings is not None:
+        config["settings"] = settings
+    return dataset_plugin(plugin, **config)
+
+
+def _records(plugin: str, row: dict[str, object]):
+    instance = _instance(plugin)
+    provider = instance.provider
     normalized = normalize_batch(
-        definition.create({}),
+        provider.create_normalizer(),
         _batch(row),
-        f"{definition.name}@{definition.version}",
-        capabilities=definition.capabilities,
-        unit_kind="session" if "session" in definition.capabilities.unit_kinds else "independent",
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
+        unit_kind="session" if "session" in provider.capabilities.unit_kinds else "independent",
     )
     return tuple(record for batch in normalized.batches for record in canonical_records(batch))
 
 
-def _records_batch(profile: str, rows: list[dict[str, object]], unit_kind: str):
-    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+def _records_batch(plugin: str, rows: list[dict[str, object]], unit_kind: str):
+    instance = _instance(plugin)
+    provider = instance.provider
     batch = InputBatch(
         source_record_batch(rows),
         BatchContext(
@@ -57,18 +64,18 @@ def _records_batch(profile: str, rows: list[dict[str, object]], unit_kind: str):
         ),
     )
     normalized = normalize_batch(
-        definition.create({}),
+        provider.create_normalizer(),
         batch,
-        f"{definition.name}@{definition.version}",
-        capabilities=definition.capabilities,
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
         unit_kind=unit_kind,
     )
     return tuple(record for output in normalized.batches for record in canonical_records(output))
 
 
-def test_conversation_profile_requires_explicit_identity_and_preserves_session_facts():
+def test_conversation_dataset_requires_explicit_identity_and_preserves_session_facts():
     records = _records(
-        "sharegpt-multi",
+        "sharegpt-dataset",
         {
             "id": "conversation-1",
             "user_key": "user-1",
@@ -111,7 +118,7 @@ def test_conversation_profile_requires_explicit_identity_and_preserves_session_f
 
 
 @pytest.mark.parametrize("identity", ["title", "conversation_id"])
-def test_conversation_profile_does_not_fallback_to_identity_aliases(identity):
+def test_conversation_dataset_does_not_fallback_to_identity_aliases(identity):
     row = {
         identity: "conversation-1",
         "conversations": [
@@ -120,10 +127,10 @@ def test_conversation_profile_does_not_fallback_to_identity_aliases(identity):
         ],
     }
     with pytest.raises(ValueError, match="conversation identity is required"):
-        _records("sharegpt-multi", row)
+        _records("sharegpt-dataset", row)
 
 
-def test_conversation_profile_rejects_mixed_user_keys():
+def test_conversation_dataset_rejects_mixed_user_keys():
     row = {
         "id": "conversation-1",
         "user_key": ["user-1", "user-2"],
@@ -133,7 +140,7 @@ def test_conversation_profile_rejects_mixed_user_keys():
         ],
     }
     with pytest.raises(ValueError, match="user_key"):
-        _records("sharegpt-multi", row)
+        _records("sharegpt-dataset", row)
 
 
 def test_session_preparation_reopens_complete_candidates_without_source_schema(tmp_path):
@@ -155,11 +162,16 @@ def test_session_preparation_reopens_complete_candidates_without_source_schema(t
         + "\n",
         encoding="utf-8",
     )
+    instance = dataset_plugin("sharegpt-dataset", path=source)
     route = replace(
-        resolve_source_route(profile="sharegpt-multi"),
+        resolve_source_route(dataset=instance.provider),
         unit_kind="session",
     )
-    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(
+        source,
+        route,
+        dataset_identity=f"{instance.plugin}@{instance.version}",
+    )
     from perf_benchmark.datasets.preparation import PreparedDatasetStore
 
     construction = WorkloadConstruction(WorkloadView.SESSION)
@@ -176,19 +188,20 @@ def test_session_preparation_reopens_complete_candidates_without_source_schema(t
 
 
 def _trace_records(row: dict[str, object]):
-    definition = next(item for item in built_in_profile_definitions() if item.name == "production-trace")
-    normalizer = definition.create(
+    instance = _instance(
+        "production-trace-dataset",
         {
             "body_allowlist": ("temperature",),
             "header_allowlist": ("x-tenant",),
             "hmac_key": "secret",
         }
     )
+    provider = instance.provider
     normalized = normalize_batch(
-        normalizer,
+        provider.create_normalizer(),
         _batch(row),
-        "production-trace@2",
-        capabilities=definition.capabilities,
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
         unit_kind="independent",
     )
     return tuple(record for batch in normalized.batches for record in canonical_records(batch))
@@ -334,8 +347,8 @@ def test_production_trace_rejects_nested_credential_controls():
 )
 def test_production_trace_rejects_credential_like_allowlisted_controls(control):
     with pytest.raises(ValueError, match="reserved fields"):
-        definition = next(item for item in built_in_profile_definitions() if item.name == "production-trace")
-        definition.create(
+        _instance(
+            "production-trace-dataset",
             {
                 "body_allowlist": (control,),
                 "header_allowlist": (),
@@ -344,21 +357,20 @@ def test_production_trace_rejects_credential_like_allowlisted_controls(control):
         )
 
 
-def test_conversation_profile_rejects_malformed_loogle_pairs():
+def test_conversation_dataset_rejects_malformed_loogle_pairs():
     with pytest.raises(ValueError, match="loogle QA pair must be an object"):
         _records(
-            "loogle",
+            "loogle-dataset",
             {"id": "doc-1", "input": "document", "qa_pairs": [{"Q": "ok", "A": "yes"}, "bad"]},
         )
 
 
-@pytest.mark.parametrize("profile", ["sharegpt-multi", "loogle"])
-def test_conversation_profiles_publish_both_explicit_workload_views(profile):
-    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
-    assert definition.capabilities.unit_kinds == ("independent", "session")
+@pytest.mark.parametrize("plugin", ["sharegpt-dataset", "loogle-dataset"])
+def test_conversation_plugins_publish_both_explicit_workload_views(plugin):
+    assert _instance(plugin).provider.capabilities.unit_kinds == ("independent", "session")
 
 
-def test_swe_profile_preserves_per_turn_snapshots_and_created_order():
+def test_swe_dataset_preserves_per_turn_snapshots_and_created_order():
     rows = [
         {
             "id": "turn-1",
@@ -387,7 +399,7 @@ def test_swe_profile_preserves_per_turn_snapshots_and_created_order():
             "temperature": 0.7,
         },
     ]
-    records = _records_batch("swe", rows, "session")
+    records = _records_batch("swe-dataset", rows, "session")
 
     assert [record.session_key for record in records] == ["swe-task", "swe-task"]
     assert [record.turn_ordinal for record in records] == [0, 1]
@@ -417,14 +429,14 @@ def test_swe_profile_preserves_per_turn_snapshots_and_created_order():
     assert session_candidates[0].record_ids == ("turn-1", "turn-2")
 
 
-def test_swe_profile_rejects_ambiguous_or_non_increasing_created_order():
+def test_swe_dataset_rejects_ambiguous_or_non_increasing_created_order():
     row = {
         "token_name": "swe-task",
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
         "messages": [{"role": "user", "content": "prompt"}],
     }
     assert _records_batch(
-        "swe",
+        "swe-dataset",
         [
             {**row, "id": "turn-1", "created": 100},
             {**row, "id": "turn-2", "created": 100},

@@ -38,10 +38,9 @@ from perf_benchmark.results.fact_acceptance import (
     SessionFactCommand,
     classify_fact_batch,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.results.formulas import FORMULA_ID, request_metric_samples
 from perf_benchmark.results.quality_config import OccupancyWindowConfig
 from perf_benchmark.results.schema import (
-    PROJECTION_CONTRACT_VERSION,
     ResultDatabase,
     canonical_json,
 )
@@ -209,8 +208,8 @@ class PersistedFactIngestion:
         with self.database.connect() as connection:
             connection.execute(
                 "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
-                "workload_config_json, projection_policy_json, projection_contract_version, "
-                "projection_formula_version, selection_id, prepared_dataset_identity, "
+                "workload_config_json, projection_policy_json, "
+                "projection_formula_id, selection_id, prepared_dataset_identity, "
                 "prepared_workload_identity, selected_ids_hash, "
                 "selection_policy_identity, selection_diagnostics_json, workload_view, context_mode, "
                 "turn_shape, selection_policy_json, selection_demand_json, "
@@ -218,16 +217,17 @@ class PersistedFactIngestion:
                 "output_tokens, eligible_count, "
                 "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
                 "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash) "
-                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, 'running', "
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     run_id,
                     workload_kind,
                     canonical_json(sanitize_persisted(config)),
                     canonical_json(sanitize_persisted(projection_policy)),
-                    PROJECTION_CONTRACT_VERSION,
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     trial_facts.selection_id,
                     trial_facts.prepared_dataset_identity,
                     trial_facts.prepared_workload_identity,
@@ -320,14 +320,12 @@ class PersistedFactIngestion:
             raise TypeError("scheduling facts must be a SchedulingFacts value")
         with self.database.connect() as connection:
             stored = connection.execute(
-                "INSERT INTO scheduling_facts(trial_id, execution, contract_version, "
-                "policy_json, policy_hash) "
-                "SELECT ?, ?, ?, ?, ? WHERE EXISTS ("
+                "INSERT INTO scheduling_facts(trial_id, execution, policy_json, policy_hash) "
+                "SELECT ?, ?, ?, ? WHERE EXISTS ("
                 "SELECT 1 FROM trials WHERE trial_id=? AND status='running')",
                 (
                     trial_id,
                     scheduling_facts.execution.value,
-                    scheduling_facts.contract_version,
                     canonical_json(sanitize_persisted(scheduling_facts.policy)),
                     scheduling_facts.policy_hash,
                     trial_id,
@@ -750,7 +748,7 @@ def _write_request_fact_commands(
         logical_request_events.append(command)
         if command.phase is not RunPhase.WARMUP:
             metric_rows.extend(
-                (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
+                (spec.trial_id, spec.attempt_id, metric, value, FORMULA_ID)
                 for metric, value in request_metric_samples(result)
                 if metric is not MetricName.ITL_MS
             )
@@ -816,7 +814,7 @@ def _write_request_fact_commands(
             ),
         )
     connection.executemany(
-        "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+        "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_id) "
         "VALUES (?, ?, ?, ?, ?)",
         metric_rows,
     )
@@ -860,7 +858,7 @@ def _write_session_fact_commands(
             if payload.expected_turns is not None and command.phase is not RunPhase.WARMUP:
                 connection.execute(
                     "INSERT INTO metric_points("
-                    "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+                    "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_id"
                     ") VALUES (?, 'session', ?, 'overall', 'session_expected_turns', 'value', ?, 'turns', 'event-v1')",
                     (command.trial_id, payload.session_id, payload.expected_turns),
                 )
@@ -868,7 +866,7 @@ def _write_session_fact_commands(
         expected = connection.execute(
             "SELECT value FROM metric_points WHERE trial_id=? AND scope='session' "
             "AND scope_id=? AND metric='session_expected_turns' "
-            "AND statistic='value' AND formula_version='event-v1'",
+            "AND statistic='value' AND formula_id='event-v1'",
             (command.trial_id, payload.session_id),
         ).fetchone()
         completed_as_planned = isinstance(payload, SessionCompleted) and (
@@ -906,14 +904,14 @@ def _write_session_fact_commands(
         if command.phase is RunPhase.WARMUP:
             continue
         connection.execute(
-            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_id) "
             "VALUES (?, ?, ?, ?, ?)",
             (
                 command.trial_id,
                 payload.session_id,
                 MetricName.SESSION_DURATION_MS.value,
                 (command.monotonic_offset_ns - started[0]) / 1_000_000,
-                FORMULA_VERSION,
+                FORMULA_ID,
             ),
         )
 

@@ -26,7 +26,6 @@ def _envelope(payload, *, phase=RunPhase.STEADY, sequence=1) -> EventEnvelope:
     return EventEnvelope(
         f"e{sequence}",
         sequence,
-        1,
         "run",
         "trial",
         phase,

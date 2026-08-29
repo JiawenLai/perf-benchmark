@@ -35,9 +35,6 @@ from perf_benchmark.engine.policies.ready_selection import ReadySelectionPolicy 
 from perf_benchmark.engine.policy_binding import PolicyBinding
 
 
-SCHEDULING_CONTRACT_VERSION = "2"
-
-
 class CandidateKind(str, Enum):
     INDEPENDENT = "independent"
     SESSION = "session"
@@ -408,7 +405,6 @@ class ResolvedSchedulingPolicy:
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
     _identity_json: str = field(init=False, repr=False)
-    _bindings_json: str = field(init=False, repr=False)
 
     def __post_init__(
         self,
@@ -444,11 +440,6 @@ class ResolvedSchedulingPolicy:
         )
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "_identity_json", identity_json)
-        object.__setattr__(
-            self,
-            "_bindings_json",
-            json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")),
-        )
         arrival_mode = (
             ArrivalMode.CAPACITY
             if isinstance(arrival, CapacityArrival)
@@ -461,11 +452,7 @@ class ResolvedSchedulingPolicy:
         object.__setattr__(self, "arrival_mode", arrival_mode)
 
     def manifest(self) -> dict[str, object]:
-        manifest = {
-            "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
-            "scheduling_policy_hash": self.policy_hash,
-            "bindings": json.loads(self._bindings_json),
-        }
+        manifest = {"scheduling_policy_hash": self.policy_hash}
         if self.randomness is not None:
             manifest["randomness"] = self.randomness.manifest()
         return manifest

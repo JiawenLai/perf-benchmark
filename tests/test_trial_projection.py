@@ -17,7 +17,7 @@ from perf_benchmark.core.events import RequestCompleted
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.support.events import EventPublisher
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.reporting.html import render_trial_html
@@ -147,7 +147,7 @@ def test_projection_commits_complete_empty_trial_result(tmp_path: Path) -> None:
             "SELECT status, diagnostics_json, completed_at FROM trials WHERE trial_id='trial'"
         ).fetchone()
         points = connection.execute(
-            "SELECT window, metric, statistic, value, unit, formula_version "
+            "SELECT window, metric, statistic, value, unit, formula_id "
             "FROM metric_points WHERE trial_id='trial' ORDER BY window, metric, statistic"
         ).fetchall()
 
@@ -175,7 +175,7 @@ def test_projection_commits_complete_empty_trial_result(tmp_path: Path) -> None:
         },
     }
     assert completed_at is not None
-    assert all(point[-1] == FORMULA_VERSION for point in points)
+    assert all(point[-1] == FORMULA_ID for point in points)
     point_values = {
         (metric, statistic): value
         for window, metric, statistic, value, _, _ in points
@@ -299,7 +299,7 @@ def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
     with facts.database.connect() as connection:
         windows = connection.execute(
             "SELECT window,start_ns,end_ns,duration_ns,available,unavailable_reason,"
-            "formula_version FROM trial_windows WHERE trial_id='trial' "
+            "formula_id FROM trial_windows WHERE trial_id='trial' "
             "AND window IN ('steady_occupancy','steady_strip_10pct') ORDER BY window"
         ).fetchall()
         inapplicable = connection.execute(
@@ -307,7 +307,7 @@ def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
             "AND metric IN ('target_active_sessions','actual_active_sessions')"
         ).fetchall()
     assert windows == [
-        ("steady_occupancy", 0, 3_000_000_000, 3_000_000_000, 1, None, FORMULA_VERSION),
+        ("steady_occupancy", 0, 3_000_000_000, 3_000_000_000, 1, None, FORMULA_ID),
         (
             "steady_strip_10pct",
             300_000_000,
@@ -315,7 +315,7 @@ def test_fixed_concurrency_tail_underfill_stays_overall_but_not_steady(
             2_400_000_000,
             1,
             None,
-            FORMULA_VERSION,
+            FORMULA_ID,
         ),
     ]
     assert inapplicable == []
@@ -683,8 +683,8 @@ async def test_overall_ttft_statistics_flow_from_persisted_facts_to_report(
         rows = connection.execute(
             "SELECT statistic,value,unit,availability FROM metric_points "
             "WHERE trial_id='trial' AND scope='trial' AND window='overall' "
-            "AND metric='ttft' AND formula_version=? ORDER BY statistic",
-            (FORMULA_VERSION,),
+            "AND metric='ttft' AND formula_id=? ORDER BY statistic",
+            (FORMULA_ID,),
         ).fetchall()
         connection.execute(
             "UPDATE request_results SET first_output_ns=started_ns+999000000 "
@@ -692,7 +692,7 @@ async def test_overall_ttft_statistics_flow_from_persisted_facts_to_report(
         )
         connection.execute(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES ('trial','trial','','overall','ttft','am',999,'ms','5')"
         )
 
@@ -997,7 +997,7 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
     with facts.database.connect() as connection:
         persisted_windows = connection.execute(
             "SELECT window,start_ns,end_ns,duration_ns,available,unavailable_reason,"
-            "formula_version FROM trial_windows WHERE trial_id='trial' ORDER BY rowid"
+            "formula_id FROM trial_windows WHERE trial_id='trial' ORDER BY rowid"
         ).fetchall()
         unavailable_tail = connection.execute(
             "SELECT value,availability,unavailable_reason,valid_sample_count,"
@@ -1023,10 +1023,10 @@ def test_tail_windows_include_only_requests_fully_inside_their_wall_clock_bounds
             "WHERE run_id='run'"
         )
 
-    assert all(row[-1] == FORMULA_VERSION for row in persisted_windows)
+    assert all(row[-1] == FORMULA_ID for row in persisted_windows)
     assert persisted_windows[1] == (
         "last30s", 70_000_000_000, 100_000_000_000, 30_000_000_000, 1, None,
-        FORMULA_VERSION,
+        FORMULA_ID,
     )
     assert unavailable_tail == (None, "unavailable", "no_valid_samples", 0, 0, 0)
     assert {(row[0], row[1]) for row in unavailable_steady} == last30_contract
@@ -1214,11 +1214,11 @@ def test_projection_failure_rolls_back_every_derived_trial_fact(tmp_path: Path) 
         )
         connection.execute(
             "INSERT INTO metric_points("
-            "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+            "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_id"
             ") VALUES ('trial', 'trial', '', 'overall', 'sentinel', 'value', 7, 'count', '1')"
         )
         connection.execute(
-            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_id) "
             "VALUES ('trial', 'request', 'ttft_ms', 1, '1')"
         )
         connection.execute(

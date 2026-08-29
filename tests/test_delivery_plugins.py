@@ -16,7 +16,7 @@ from perf_benchmark.plugins.host.contracts import (
     ReporterDefinition,
     SinkDefinition,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import ReportQueryService, STATISTICS_COLUMNS
 from perf_benchmark.results.schema import ResultDatabase
@@ -66,14 +66,14 @@ def _trial_database(path: Path, *, status: str = "completed") -> Path:
         )
         connection.execute(
             "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
-            ("run-a-trial-0001", FORMULA_VERSION),
+            ("run-a-trial-0001", FORMULA_ID),
         )
         connection.execute(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
             "availability,unavailable_reason) VALUES "
             "(?,'trial','','overall','request_throughput','value',4.0,'req/s',?,'available',NULL)",
-            ("run-a-trial-0001", FORMULA_VERSION),
+            ("run-a-trial-0001", FORMULA_ID),
         )
     return path
 
@@ -163,7 +163,6 @@ def test_csv_exporter_renders_trial_statistics_layout(tmp_path: Path) -> None:
 def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: Path) -> None:
     from perf_benchmark.application.composition.assembly import create_run_snapshot
     from perf_benchmark.config.benchmark_definition import compile_mapping
-    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
     (tmp_path / "requests.jsonl").write_text(
         json.dumps(
@@ -232,11 +231,9 @@ def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: P
         "csv-exporter",
         "xlsx-exporter",
     ]
-    profile = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     snapshot = create_run_snapshot(
         config,
-        profile_binding=profile,
-        input_kind=profile.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
     delivery_names = [
         item["name"]

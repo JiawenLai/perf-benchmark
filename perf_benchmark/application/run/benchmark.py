@@ -28,7 +28,7 @@ from perf_benchmark.results.result_projection import (
     ResultProjectionRef,
     ResultProjector,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.application.execution.tuner import CapacitySearchSnapshot
 from perf_benchmark.application.execution.phase_execution import (
@@ -79,14 +79,15 @@ async def run_benchmark(
     primary_error: BaseException | None = None
     chassis = compiled.chassis
     target = compiled.protocol.target
-    dataset = compiled.dataset
+    dataset = compiled.dataset.config
+    dataset_plugin = compiled.plugin("dataset").plugin
     workload = compiled.workload
     result_sinks = compiled.plugins("result-sink")
     exposition = ObservationExposition(chassis.quality.observation_exposition)
     _LOG.info(
         "benchmark_run_begin requested_run_id=%s dataset=%s workload=%s target=%s",
         run_id,
-        dataset.profile,
+        dataset_plugin,
         workload.workload.kind,
         target.base_url,
     )
@@ -124,7 +125,7 @@ async def run_benchmark(
                     facts,
                     ProjectionContract(
                         "trial-result-v1",
-                        FORMULA_VERSION,
+                        FORMULA_ID,
                         scope="trial",
                     ),
                     trial_id=trial_id,
@@ -149,7 +150,7 @@ async def run_benchmark(
                 load_facts,
                 ProjectionContract(
                     "run-result-v1",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     delivery_kinds=(MYSQL_POST_PROCESS_KIND,) if result_sinks else (),
                 ),
             )

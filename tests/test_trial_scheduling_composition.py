@@ -73,9 +73,10 @@ def test_trial_input_is_built_from_one_frozen_workload_resolution(workload) -> N
         trial_identity="trial",
     )
 
-    assert trial.policy.manifest()["bindings"][0]["kind"] == "workload-controller"
-    assert trial.policy.manifest()["bindings"][0]["name"] == workload.kind
-    assert trial.policy.manifest()["scheduling_policy_hash"] == trial.policy.policy_hash
+    manifest = trial.policy.manifest()
+    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash
+    assert "bindings" not in manifest
+    assert "scheduling_contract_version" not in manifest
     assert trial.limits.max_in_flight > 0
 
 
@@ -86,7 +87,7 @@ def test_private_component_manifest_is_not_a_public_graph_manifest() -> None:
     )
     graph = PluginGraph((resolution.workload_binding,))
 
-    assert [item["slot"] for item in graph.manifest()] == ["workload"]
+    assert [item["kind"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload_kind == workload.kind
 
 

@@ -8,7 +8,7 @@ import pytest
 
 from perf_benchmark.config import ClosedLoopTrialsConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.reports import ReportService
@@ -41,11 +41,11 @@ def _point_database(tmp_path, values, *, unqualified=()):
             connection.executemany(
                 "INSERT INTO metric_points("
                 "trial_id, scope, scope_id, window, metric, statistic, value, unit, "
-                "formula_version) VALUES (?, 'trial', '', 'overall', ?, ?, ?, ?, ?)",
+                "formula_id) VALUES (?, 'trial', '', 'overall', ?, ?, ?, ?, ?)",
                 (
-                    (trial_id, "request_throughput", "value", value, "req/s", FORMULA_VERSION),
-                    (trial_id, "capacity_qualified", "value", qualified, "boolean", FORMULA_VERSION),
-                    (trial_id, "sweep_qualified", "value", qualified, "boolean", FORMULA_VERSION),
+                    (trial_id, "request_throughput", "value", value, "req/s", FORMULA_ID),
+                    (trial_id, "capacity_qualified", "value", qualified, "boolean", FORMULA_ID),
+                    (trial_id, "sweep_qualified", "value", qualified, "boolean", FORMULA_ID),
                 ),
             )
     return database
@@ -152,7 +152,7 @@ def test_remote_projection_rejects_invalid_typed_sweep_point_evidence(tmp_path) 
     )
     with database.connect() as connection:
         connection.execute(
-            "UPDATE metric_points SET formula_version='unsupported' "
+            "UPDATE metric_points SET formula_id='unsupported' "
             "WHERE scope='sweep-point' AND metric='request_throughput'"
         )
 
@@ -237,9 +237,9 @@ def test_point_qualification_reports_specific_invalid_trial_reason(tmp_path, met
     with database.connect() as connection:
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, statistic, "
-            "value, unit, formula_version) VALUES "
+            "value, unit, formula_id) VALUES "
             "('run-point-0001-rep-003', 'trial', '', 'overall', ?, 'value', 0, 'boolean', ?)",
-            (metric, FORMULA_VERSION),
+            (metric, FORMULA_ID),
         )
 
     aggregate_repetitions(database, "run", expected_repetitions=3)

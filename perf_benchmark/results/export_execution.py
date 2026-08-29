@@ -14,7 +14,7 @@ from perf_benchmark.results.result_projection import (
     ProjectionContract,
     ResultProjector,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.run_status import validate_run_ids
 from perf_benchmark.results.schema import ResultDatabase
@@ -56,7 +56,7 @@ def execute_export(
             PersistedRunFactsRef(Path(database), run_id),
             ProjectionContract(
                 "run-result-v1",
-                FORMULA_VERSION,
+                FORMULA_ID,
                 diagnostic=include_interrupted,
             ),
         )

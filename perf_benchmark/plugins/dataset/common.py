@@ -10,10 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from perf_benchmark.config.models import DatasetConfig, GenerationConfig, TokenizerConfig
 from perf_benchmark.core.models import CachePolicy
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.plugins.host.registry import PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.host.dataset_aliases import dataset_profile_used_as_locator
+from perf_benchmark.plugins.host.dataset_aliases import dataset_plugin_used_as_locator
 
 
 class DatasetResourceBounds(BaseModel):
@@ -33,15 +32,16 @@ class DatasetResourceBounds(BaseModel):
 
 
 class SourceDatasetPluginConfig(DatasetResourceBounds):
-    """Source-backed Dataset Plugin instance: path + optional Hub split (no format/profile)."""
+    """Source-backed Dataset Plugin instance with optional derived generation."""
 
     path: Path | str
     split: str = "train"
+    generation: GenerationConfig | None = None
     tokenizer: TokenizerConfig | None = None
 
 
 class GeneratedDatasetPluginConfig(DatasetResourceBounds):
-    """Source-free generation Plugin instance: no path and no Profile."""
+    """Source-free generation Plugin instance: no path and no normalizer."""
 
     generation: GenerationConfig
     tokenizer: TokenizerConfig | None = None
@@ -70,25 +70,20 @@ def source_dataset_config(
     config: SourceDatasetPluginConfig,
     context: DefinitionCompileContext,
     *,
-    profile: str,
-    profile_settings: Mapping[str, Any] | None = None,
+    plugin: str,
 ) -> DatasetConfig:
-    settings = dict(profile_settings or {})
-    resolve_profile_binding(profile, settings)
-    plugin = dataset_profile_used_as_locator(config.path)
-    if plugin is not None:
+    locator_plugin = dataset_plugin_used_as_locator(config.path)
+    if locator_plugin is not None:
         raise ValueError(
-            f"dataset path {str(config.path)!r} is Dataset Profile {profile} "
-            f"(plugin {plugin}), not a source locator. "
+            f"dataset path {str(config.path)!r} names Dataset Plugin {locator_plugin}, "
+            f"not a source locator for {plugin}. "
             "Set path to a file, directory, or Hub id such as openai/gsm8k."
         )
     return DatasetConfig(
         path=config.path,
         format=None,
-        profile=profile,
-        profile_settings=settings,
         split=config.split,
-        generation=None,
+        generation=config.generation,
         tokenizer=getattr(config, "tokenizer", None),
         work_dir=_work_dir(config, context),
         **_bounds_kwargs(config),
@@ -102,8 +97,6 @@ def generated_dataset_config(
     return DatasetConfig(
         path=None,
         format=None,
-        profile=None,
-        profile_settings={},
         split="train",
         generation=config.generation,
         tokenizer=config.tokenizer,
@@ -123,13 +116,10 @@ def settings_from_config(config: BaseModel) -> dict[str, Any]:
     raise TypeError("dataset settings must be a mapping")
 
 
-def source_config_model(
-    profile: str,
-    settings_model: type[BaseModel],
-) -> type[BaseModel]:
-    """Build a strict configuration model for one Profile-bound Dataset Plugin."""
+def source_config_model(plugin: str, settings_model: type[BaseModel]) -> type[BaseModel]:
+    """Build a strict configuration model for one source-backed Dataset Plugin."""
 
-    safe = "".join(ch if ch.isalnum() else "_" for ch in profile).title().replace("_", "")
+    safe = "".join(ch if ch.isalnum() else "_" for ch in plugin).title().replace("_", "")
     name = f"{safe}DatasetPluginConfig"
     if not settings_model.model_fields:
         return create_model(name, __base__=SourceDatasetPluginConfig)
@@ -140,46 +130,7 @@ def source_config_model(
     )
 
 
-class BoundSourceDatasetFactory:
-    """Compile plugin configuration into DatasetConfig with a frozen Profile identity."""
-
-    def __init__(self, profile: str) -> None:
-        self.profile = profile
-
-    def __call__(
-        self,
-        config: SourceDatasetPluginConfig,
-        context: DefinitionCompileContext,
-    ) -> DatasetConfig:
-        return source_dataset_config(
-            config,
-            context,
-            profile=self.profile,
-            profile_settings=settings_from_config(config),
-        )
-
-
-def source_dataset_spec(
-    *,
-    plugin: str,
-    profile: str,
-    settings_model: type[BaseModel],
-    source: str,
-    version: str = "1",
-) -> PluginSpec:
-    schema = source_config_model(profile, settings_model)
-    return PluginSpec(
-        name=plugin,
-        kind="dataset",
-        version=version,
-        config_model=schema,
-        factory=BoundSourceDatasetFactory(profile),
-        source=source,
-    )
-
-
 __all__ = [
-    "BoundSourceDatasetFactory",
     "DatasetResourceBounds",
     "GeneratedDatasetPluginConfig",
     "SourceDatasetPluginConfig",
@@ -187,5 +138,4 @@ __all__ = [
     "settings_from_config",
     "source_config_model",
     "source_dataset_config",
-    "source_dataset_spec",
 ]

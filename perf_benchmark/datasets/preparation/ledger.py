@@ -70,7 +70,7 @@ class PreparationLedger:
                     (
                         pa.field("ordinal", pa.int64(), nullable=False),
                         pa.field("source_ref", pa.string(), nullable=False),
-                        pa.field("profile_identity", pa.string(), nullable=False),
+                        pa.field("dataset_identity", pa.string(), nullable=False),
                         pa.field("code", pa.string(), nullable=False),
                         pa.field("message", pa.string(), nullable=False),
                     )
@@ -80,7 +80,7 @@ class PreparationLedger:
             {
                 "ordinal": sum(self._rejection_counts.values()),
                 "source_ref": rejection.source_ref,
-                "profile_identity": rejection.profile_identity,
+                "dataset_identity": rejection.dataset_identity,
                 "code": rejection.code,
                 "message": rejection.message,
             }
@@ -112,7 +112,7 @@ class PreparationLedger:
                     row["source_ref"],
                     row["code"],
                     row["message"],
-                    row["profile_identity"],
+                    row["dataset_identity"],
                 )
 
     @property

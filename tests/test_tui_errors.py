@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 
-from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.errors import DatasetProviderError
 from perf_benchmark.core.runtime import DrainTimeoutError
-from perf_benchmark.tui.errors import format_tui_error, suggest_profile_from_source
+from perf_benchmark.tui.errors import format_tui_error, suggest_dataset_plugin_from_source
 
 
-def test_suggest_profile_from_openqa_jsonl(tmp_path) -> None:
+def test_suggest_dataset_plugin_from_openqa_jsonl(tmp_path) -> None:
     source = tmp_path / "open_qa.jsonl"
     source.write_text(
         json.dumps(
@@ -20,7 +20,7 @@ def test_suggest_profile_from_openqa_jsonl(tmp_path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    assert suggest_profile_from_source(str(source)) == "openqa"
+    assert suggest_dataset_plugin_from_source(str(source)) == "openqa-dataset"
 
 
 def test_format_tui_error_guides_openqa_mismatch(tmp_path) -> None:
@@ -29,11 +29,11 @@ def test_format_tui_error_guides_openqa_mismatch(tmp_path) -> None:
         json.dumps({"question": "q", "chatgpt_answers": ["c"]}) + "\n",
         encoding="utf-8",
     )
-    error = ProfilePreparationError(
+    error = DatasetProviderError(
         "openai-messages@2",
         ValueError(f"{source}:row-1: id must be non-empty text"),
-        code="profile_normalization_failed",
-        stage="profile_normalization",
+        code="dataset_normalization_failed",
+        stage="dataset_normalization",
     )
     text = format_tui_error(
         error,

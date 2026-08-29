@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class AlpacaDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "alpaca"
+    plugin = "alpaca-dataset"
 
     @property
     def recipe(self):
@@ -17,11 +17,10 @@ class AlpacaDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = AlpacaDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["AlpacaDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["AlpacaDatasetPlugin", "SPEC", "PLUGIN", "register"]

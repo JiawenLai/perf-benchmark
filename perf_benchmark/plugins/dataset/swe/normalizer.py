@@ -20,7 +20,7 @@ from perf_benchmark.corpus.normalization import (
     canonical_result,
     source_values,
 )
-from perf_benchmark.datasets.preparation import profiles as profile_support
+from perf_benchmark.plugins.dataset import support as dataset_support
 
 
 class SWENormalizer:
@@ -60,7 +60,7 @@ class SWENormalizer:
                             batch.context.source_references[index],
                             "ambiguous-turn-order",
                             f"SWE Session {session_key!r} has ambiguous created Turn order",
-                            "swe@1",
+                            "swe-dataset@1",
                         )
                     )
                 continue
@@ -88,8 +88,8 @@ class SWENormalizer:
     ) -> tuple[str, datetime, Sample]:
         source_ref = batch.context.source_references[index]
         row = source_values(batch, index)
-        request_id = profile_support._required_text(row, "id", source_ref)
-        session_key = profile_support._required_text(row, "token_name", source_ref)
+        request_id = dataset_support._required_text(row, "id", source_ref)
+        session_key = dataset_support._required_text(row, "token_name", source_ref)
         created = _swe_datetime(row.get("created"), source_ref)
         messages_value = row.get("messages")
         if not isinstance(messages_value, list) or not messages_value:
@@ -107,7 +107,7 @@ class SWENormalizer:
         if not isinstance(usage, Mapping):
             raise ValueError(f"{source_ref}: usage must be an object")
         controls = {
-            str(key): profile_support._copy_json(value)
+            str(key): dataset_support._copy_json(value)
             for key, value in row.items()
             if key not in self._SOURCE_FIELDS
         }
@@ -115,10 +115,10 @@ class SWENormalizer:
             source_request_id=request_id,
             model_input=ChatInput(
                 messages=tuple(
-                    profile_support._message(value, source_ref) for value in messages_value
+                    dataset_support._message(value, source_ref) for value in messages_value
                 ),
                 tools=tuple(dict(item) for item in tools_value),
-                tool_choice=profile_support._copy_json(row.get("tool_choice")),
+                tool_choice=dataset_support._copy_json(row.get("tool_choice")),
             ),
             input_kind=InputKind.CHAT,
             source_order=batch.context.source_orders[index],
@@ -127,18 +127,18 @@ class SWENormalizer:
             session_key=session_key,
             source_created_at=created,
             historical_usage=HistoricalTokenUsage(
-                profile_support._optional_non_negative_int(
+                dataset_support._optional_non_negative_int(
                     usage.get("prompt_tokens"), source_ref
                 ),
-                profile_support._optional_non_negative_int(
+                dataset_support._optional_non_negative_int(
                     usage.get("completion_tokens"), source_ref
                 ),
             ),
-            requested_output_limit=profile_support._optional_non_negative_int(
+            requested_output_limit=dataset_support._optional_non_negative_int(
                 row.get("max_tokens"), source_ref
             ),
-            historical_response=profile_support._copy_json(row.get("response_body_content")),
-            metadata={"profile": "swe", "request_controls": controls},
+            historical_response=dataset_support._copy_json(row.get("response_body_content")),
+            metadata={"dataset_plugin": "swe-dataset", "request_controls": controls},
         )
         return session_key, created, record
 
@@ -148,7 +148,7 @@ def _swe_datetime(value: object, source_ref: str) -> datetime:
         raise ValueError(f"{source_ref}: created must be an epoch timestamp")
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, tz=timezone.utc)
-    parsed = profile_support._optional_datetime(value, source_ref)
+    parsed = dataset_support._optional_datetime(value, source_ref)
     if parsed is None:
         raise ValueError(f"{source_ref}: created must be an epoch or ISO-8601 timestamp")
     return parsed

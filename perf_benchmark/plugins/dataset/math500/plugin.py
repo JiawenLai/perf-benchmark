@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class Math500DatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "math500"
+    plugin = "math500-dataset"
 
     @property
     def recipe(self):
@@ -17,11 +17,10 @@ class Math500DatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = Math500DatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["Math500DatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["Math500DatasetPlugin", "SPEC", "PLUGIN", "register"]

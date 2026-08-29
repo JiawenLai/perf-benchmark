@@ -18,6 +18,7 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
@@ -44,6 +45,61 @@ class HostContract(Protocol):
 @dataclass(frozen=True, slots=True)
 class DefinitionCompileContext:
     fact_store_database: Path
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetCapabilities:
+    input_kinds: tuple[InputKind, ...]
+    unit_kinds: tuple[str, ...]
+    media_kinds: tuple[str, ...] = ()
+    allows_rejections: bool = False
+    tokenizer_required: bool = False
+    tokenizer_supported: bool = False
+    live_text_continuation: bool = False
+
+    def __post_init__(self) -> None:
+        input_kinds = tuple(self.input_kinds)
+        unit_kinds = tuple(self.unit_kinds)
+        media_kinds = tuple(self.media_kinds)
+        if not input_kinds or any(not isinstance(value, InputKind) for value in input_kinds):
+            raise ValueError("Dataset capability input kinds must use InputKind")
+        if not unit_kinds or any(value not in {"independent", "session"} for value in unit_kinds):
+            raise ValueError("Dataset capability unit kind is invalid")
+        if any(value not in {"image", "audio", "video"} for value in media_kinds):
+            raise ValueError("Dataset capability media kind is invalid")
+        if any(len(values) != len(set(values)) for values in (input_kinds, unit_kinds, media_kinds)):
+            raise ValueError("Dataset capabilities must not contain duplicate values")
+        object.__setattr__(self, "input_kinds", input_kinds)
+        object.__setattr__(self, "unit_kinds", unit_kinds)
+        object.__setattr__(self, "media_kinds", media_kinds)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "input_kinds": [value.value for value in self.input_kinds],
+            "unit_kinds": list(self.unit_kinds),
+            "media_kinds": list(self.media_kinds),
+            "allows_rejections": self.allows_rejections,
+            "tokenizer_required": self.tokenizer_required,
+            "tokenizer_supported": self.tokenizer_supported,
+            "live_text_continuation": self.live_text_continuation,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetProvider:
+    """Complete preparation capability supplied by one Dataset Plugin."""
+
+    config: DatasetConfig
+    capabilities: DatasetCapabilities | None = None
+    create_normalizer: Callable[[], object] | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.config, DatasetConfig):
+            raise TypeError("Dataset Provider config must use DatasetConfig")
+        if (self.capabilities is None) != (self.create_normalizer is None):
+            raise ValueError(
+                "source-backed Dataset Providers require capabilities and a normalizer factory"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,90 +320,90 @@ def private_component_manifest(
 
     if isinstance(workload, FixedConcurrencyConfig):
         arrival = {
-            "slot": "arrival-policy",
+            "kind": "arrival-policy",
             "plugin": "capacity",
             "config": {"limit": workload.concurrency},
         }
-        admission = {"slot": "admission-policy", "plugin": "always-admit", "config": {}}
+        admission = {"kind": "admission-policy", "plugin": "always-admit", "config": {}}
         session = ()
     elif isinstance(workload, RequestRateConfig):
         arrival = {
-            "slot": "arrival-policy",
+            "kind": "arrival-policy",
             "plugin": workload.arrival.value,
             "config": {"rate": workload.request_rate, "burstiness": workload.burstiness},
         }
-        admission = {"slot": "admission-policy", "plugin": "always-admit", "config": {}}
+        admission = {"kind": "admission-policy", "plugin": "always-admit", "config": {}}
         session = ()
     elif isinstance(workload, HistoricalReplayConfig):
         arrival = {
-            "slot": "arrival-policy",
+            "kind": "arrival-policy",
             "plugin": "historical",
             "config": {"time_scale": workload.time_scale},
         }
-        admission = {"slot": "admission-policy", "plugin": "always-admit", "config": {}}
+        admission = {"kind": "admission-policy", "plugin": "always-admit", "config": {}}
         session = ()
     elif isinstance(workload, FixedActiveSessionsConfig):
         arrival = {
-            "slot": "arrival-policy",
+            "kind": "arrival-policy",
             "plugin": "capacity",
             "config": {"limit": workload.active_sessions},
         }
-        admission = {"slot": "admission-policy", "plugin": "not-applicable", "config": {}}
+        admission = {"kind": "admission-policy", "plugin": "not-applicable", "config": {}}
         session = (
             {
-                "slot": "ready-selection-policy",
+                "kind": "ready-selection-policy",
                 "plugin": workload.ready_selection.value,
                 "config": {
                     "session_reselection_probability": workload.session_reselection_probability
                 },
             },
             {
-                "slot": "think-time-policy",
+                "kind": "think-time-policy",
                 "plugin": workload.think_time.kind,
                 "config": workload.think_time.model_dump(mode="json"),
             },
             {
-                "slot": "context-policy",
+                "kind": "context-policy",
                 "plugin": workload.context.kind,
                 "config": workload.context.model_dump(mode="json"),
             },
-            {"slot": "error-policy", "plugin": workload.error_policy.value, "config": {}},
+            {"kind": "error-policy", "plugin": workload.error_policy.value, "config": {}},
         )
     else:
         assert isinstance(workload, SessionRequestRateConfig)
         arrival = {
-            "slot": "arrival-policy",
+            "kind": "arrival-policy",
             "plugin": workload.arrival.value,
             "config": {"rate": workload.request_rate, "burstiness": workload.burstiness},
         }
         admission = {
-            "slot": "admission-policy",
+            "kind": "admission-policy",
             "plugin": workload.session_admission.kind,
             "config": workload.session_admission.model_dump(mode="json"),
         }
         session = (
             {
-                "slot": "ready-selection-policy",
+                "kind": "ready-selection-policy",
                 "plugin": workload.ready_selection.value,
                 "config": {
                     "session_reselection_probability": workload.session_reselection_probability
                 },
             },
             {
-                "slot": "think-time-policy",
+                "kind": "think-time-policy",
                 "plugin": workload.think_time.kind,
                 "config": workload.think_time.model_dump(mode="json"),
             },
             {
-                "slot": "context-policy",
+                "kind": "context-policy",
                 "plugin": workload.context.kind,
                 "config": workload.context.model_dump(mode="json"),
             },
-            {"slot": "error-policy", "plugin": workload.error_policy.value, "config": {}},
+            {"kind": "error-policy", "plugin": workload.error_policy.value, "config": {}},
         )
     return (
         {
-            "slot": "workload-controller",
+            "kind": "workload-controller",
             "plugin": workload.kind,
             "config": {"kind": workload.kind},
         },
@@ -355,12 +411,12 @@ def private_component_manifest(
         admission,
         *session,
         {
-            "slot": "trial-planner",
+            "kind": "trial-planner",
             "plugin": trials.kind,
             "config": trials.model_dump(mode="json", exclude={"kind"}),
         },
         {
-            "slot": "warmup-planner",
+            "kind": "warmup-planner",
             "plugin": "disabled" if warmup is None else warmup.kind,
             "config": {} if warmup is None else warmup.model_dump(mode="json", exclude={"kind"}),
         },
@@ -443,7 +499,7 @@ class AnalyzerDefinition:
 
 
 CANONICAL_CONTRACT_TYPES = {
-    "dataset": DatasetConfig,
+    "dataset": DatasetProvider,
     "workload": WorkloadCompilation,
     "selection": SelectionCompilation,
     "protocol": ProtocolProvider,

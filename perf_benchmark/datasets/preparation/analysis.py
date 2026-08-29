@@ -44,7 +44,7 @@ def build_analysis_artifact(report: Any) -> dict[str, Any]:
         "distributions": distributions,
         "missing": dict(sorted(report.missing.items())),
         "analyzer": {
-            "identity": str(analysis.get("plugin_identity", "canonical-dataset-profile")),
+            "identity": str(analysis.get("plugin_identity", "canonical-dataset-provider")),
             "algorithm": str(analysis.get("algorithm", "dataset-stats-v2")),
             "config": analysis.get("config", {}),
             "input_fingerprint": analysis.get("input_fingerprint", ""),

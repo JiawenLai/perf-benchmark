@@ -17,7 +17,7 @@ from perf_benchmark.corpus.normalization import (
     canonical_result,
     source_values,
 )
-from perf_benchmark.datasets.preparation import profiles as profile_support
+from perf_benchmark.plugins.dataset import support as dataset_support
 
 
 class OpenAIMessagesRecordNormalizer:
@@ -28,7 +28,7 @@ class OpenAIMessagesRecordNormalizer:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
-            accepted_source_counts=profile_support._accepted_one_per_source(batch),
+            accepted_source_counts=dataset_support._accepted_one_per_source(batch),
         )
 
     def _normalize(self, batch: InputBatch, index: int) -> Sample:
@@ -37,16 +37,16 @@ class OpenAIMessagesRecordNormalizer:
         if not isinstance(row, Mapping):
             raise ValueError(f"{source_ref}: expected an object")
 
-        request_id = profile_support._required_text(row, "id", source_ref)
-        token_name = profile_support._required_text(row, "token_name", source_ref)
-        created = profile_support._required_datetime(row, "created", source_ref)
+        request_id = dataset_support._required_text(row, "id", source_ref)
+        token_name = dataset_support._required_text(row, "token_name", source_ref)
+        created = dataset_support._required_datetime(row, "created", source_ref)
         usage = row.get("usage")
         if not isinstance(usage, Mapping):
             raise ValueError(f"{source_ref}: usage must be an object")
-        prompt_tokens = profile_support._required_non_negative_int(
+        prompt_tokens = dataset_support._required_non_negative_int(
             usage, "prompt_tokens", source_ref
         )
-        completion_tokens = profile_support._required_non_negative_int(
+        completion_tokens = dataset_support._required_non_negative_int(
             usage, "completion_tokens", source_ref
         )
 
@@ -54,7 +54,7 @@ class OpenAIMessagesRecordNormalizer:
         if not isinstance(messages_value, list) or not messages_value:
             raise ValueError(f"{source_ref}: messages must be a non-empty array")
         messages = tuple(
-            profile_support._message(value, source_ref) for value in messages_value
+            dataset_support._message(value, source_ref) for value in messages_value
         )
 
         tools_value = row.get("tools", ())
@@ -94,11 +94,11 @@ class OpenAIMessagesRecordNormalizer:
             conversation_key=conversation_key,
             turn_ordinal=sequence,
             source_created_at=created,
-            source_completed_at=profile_support._optional_datetime(
+            source_completed_at=dataset_support._optional_datetime(
                 row.get("response_completed_at"), source_ref
             ),
             historical_usage=HistoricalTokenUsage(prompt_tokens, completion_tokens),
-            requested_output_limit=profile_support._optional_non_negative_int(
+            requested_output_limit=dataset_support._optional_non_negative_int(
                 row.get("max_tokens"), source_ref
             ),
             historical_response=historical_response,

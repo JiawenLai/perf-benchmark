@@ -4,7 +4,7 @@ import pytest
 
 from perf_benchmark.results.baseline import BaselineAnalyzer, BaselineSet, analyze_baseline
 from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunFacts
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.provenance import RunProvenance
 from perf_benchmark.results.schema import ResultDatabase
@@ -22,7 +22,7 @@ def _add_trial(
     hardware: str | None = "gpu-a",
     telemetry: str | None = "prometheus-v1",
     workload_kind: str = "fixed-concurrency",
-    formula: str = FORMULA_VERSION,
+    formula: str = FORMULA_ID,
 ) -> None:
     run_id = f"run-{trial_id}"
     ingestion = PersistedFactIngestion(database)
@@ -33,7 +33,7 @@ def _add_trial(
         provenance=RunProvenance(
             plugin_bindings=(),
             graph_hash=f"graph-{runtime}-{protocol}",
-            profile_identity="profile-v1",
+            dataset_identity="dataset-plugin-v1",
             data_fingerprint="dataset-v1",
             protocol_fingerprint=protocol,
             runtime_fingerprint=runtime,
@@ -62,12 +62,12 @@ def _add_trial(
     ingestion.complete_trial(trial_id, diagnostics={})
     with database.connect() as connection:
         connection.execute(
-            "UPDATE trials SET projection_formula_version=? WHERE trial_id=?",
+            "UPDATE trials SET projection_formula_id=? WHERE trial_id=?",
             (formula, trial_id),
         )
         connection.executemany(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,"
-            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'p95', ?, ?, ?)",
+            "value,unit,formula_id) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'p95', ?, ?, ?)",
             (
                 (trial_id, "workload_rps", throughput, "requests/s", formula),
                 (trial_id, "ttft", ttft, "s", formula),
@@ -90,7 +90,7 @@ def test_multiple_historical_trials_produce_a_regression_with_auditable_evidence
 
     assert result.baseline_set == BaselineSet("candidate", ("baseline-a", "baseline-b"))
     assert result.comparability.comparable
-    assert result.formula_identity == FORMULA_VERSION
+    assert result.formula_identity == FORMULA_ID
     assert result.verdict == "regressed"
     throughput = next(item for item in result.metrics if item.metric == "workload_rps")
     assert throughput.baseline == 110
@@ -100,9 +100,9 @@ def test_multiple_historical_trials_produce_a_regression_with_auditable_evidence
     assert throughput.quality_rule == "higher_is_better"
     assert throughput.verdict == "regressed"
     assert throughput.evidence == (
-        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-b:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_ID}",
+        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_ID}",
+        f"metric-point:baseline-b:steady_occupancy:workload_rps:p95:{FORMULA_ID}",
     )
 
 
@@ -164,12 +164,12 @@ def test_quality_rules_do_not_treat_failures_or_session_duration_as_improvements
     with database.connect() as connection:
         connection.executemany(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,"
-            "value,unit,formula_version) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'value', ?, ?, ?)",
+            "value,unit,formula_id) VALUES (?, 'trial', '', 'steady_occupancy', ?, 'value', ?, ?, ?)",
             (
-                ("baseline", "failed", 1, "requests", FORMULA_VERSION),
-                ("candidate", "failed", 2, "requests", FORMULA_VERSION),
-                ("baseline", "session_duration", 10, "ms", FORMULA_VERSION),
-                ("candidate", "session_duration", 12, "ms", FORMULA_VERSION),
+                ("baseline", "failed", 1, "requests", FORMULA_ID),
+                ("candidate", "failed", 2, "requests", FORMULA_ID),
+                ("baseline", "session_duration", 10, "ms", FORMULA_ID),
+                ("candidate", "session_duration", 12, "ms", FORMULA_ID),
             ),
         )
 
@@ -196,8 +196,8 @@ def test_missing_point_from_one_historical_trial_makes_metric_unavailable(tmp_pa
     assert throughput.verdict == "unavailable"
     assert throughput.baseline is None
     assert throughput.evidence == (
-        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
-        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_VERSION}",
+        f"metric-point:candidate:steady_occupancy:workload_rps:p95:{FORMULA_ID}",
+        f"metric-point:baseline-a:steady_occupancy:workload_rps:p95:{FORMULA_ID}",
     )
 
 

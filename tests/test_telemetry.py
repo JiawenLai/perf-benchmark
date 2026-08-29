@@ -125,7 +125,6 @@ def _envelope(payload, *, offset_ns=0) -> EventEnvelope:
     return EventEnvelope(
         event_id="e1",
         sequence=0,
-        schema_version=1,
         run_id="run-1",
         trial_id="trial-1",
         phase=RunPhase.STEADY,

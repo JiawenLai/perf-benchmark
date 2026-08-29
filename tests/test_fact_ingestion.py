@@ -30,7 +30,7 @@ from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.results import ingestion as ingestion_module
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID, ResultDatabase
+from perf_benchmark.results.schema import SCHEMA_ID, ResultDatabase
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
@@ -84,7 +84,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
     facts.record_trial_scheduling(
         "failed-trial",
         scheduling_facts=SchedulingFacts(
-            SchedulingExecution.MEASURED, "2", {"scheduling_contract_version": "2", "seed": 7}
+            SchedulingExecution.MEASURED, {"seed": 7}
         ),
     )
     facts.fail_trial("failed-trial", RuntimeError("engine stopped"))
@@ -103,10 +103,10 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
             "selection_id, selected_ids_hash, error FROM trials"
         ).fetchone()
         scheduling = connection.execute(
-            "SELECT execution, contract_version, policy_json FROM scheduling_facts "
+            "SELECT execution, policy_json FROM scheduling_facts "
             "WHERE trial_id='failed-trial'"
         ).fetchone()
-        schema = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
+        schema = connection.execute("SELECT schema_id FROM schema_info").fetchone()
 
     assert runs == [
         (
@@ -126,8 +126,8 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "selection-1-ids",
         "engine stopped",
     )
-    assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
-    assert schema == (CURRENT_SCHEMA_VERSION, SCHEMA_ID)
+    assert scheduling == ("measured", '{"seed":7}')
+    assert schema == (SCHEMA_ID,)
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(

@@ -34,7 +34,7 @@ def _database(tmp_path):
     with database.connect() as connection:
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, statistic, "
-            "value, unit, formula_version) VALUES ('trial', 'trial', '', 'overall', "
+            "value, unit, formula_id) VALUES ('trial', 'trial', '', 'overall', "
             "'request_throughput', 'value', 2, 'req/s', 'formula-v1')"
         )
     complete_run_projection(database, "run")
@@ -85,7 +85,7 @@ def test_remote_projection_reads_persisted_provenance_without_workload_artifacts
     provenance = RunProvenance(
         plugin_bindings=({"plugin": "test", "api_key": "private-secret"},),
         graph_hash="graph-1",
-        profile_identity="profile-1",
+        dataset_identity="dataset-plugin-1",
         data_fingerprint="dataset-1",
         protocol_fingerprint="protocol-1",
         runtime_fingerprint="runtime-1",
@@ -115,7 +115,7 @@ def test_remote_projection_reads_persisted_provenance_without_workload_artifacts
     with database.connect() as connection:
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, statistic, "
-            "value, unit, formula_version) VALUES ('trial', 'trial', '', 'overall', "
+            "value, unit, formula_id) VALUES ('trial', 'trial', '', 'overall', "
             "'request_throughput', 'value', 1, 'req/s', 'formula-v1')"
         )
     complete_run_projection(database, "run", ("remote",))

@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping
 
-ANALYZER_VERSION = "bottleneck-finding-v1"
+ANALYZER_ID = "bottleneck-finding-v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,13 +67,13 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class BottleneckAnalysis:
-    analyzer_version: str
+    analyzer_id: str
     findings: tuple[Finding, ...]
     provenance: Mapping[str, object]
 
 
 __all__ = [
-    "ANALYZER_VERSION",
+    "ANALYZER_ID",
     "EvidenceRef",
     "Finding",
     "BottleneckAnalysis",

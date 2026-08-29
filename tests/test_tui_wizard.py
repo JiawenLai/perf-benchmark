@@ -20,7 +20,6 @@ from perf_benchmark.tui.wizard import (
     WizardState,
     WizardStep,
     apply_wizard_value,
-    catalog_dataset_plugin,
     first_invalid_wizard_index,
     looks_like_source_locator,
     options_matching,
@@ -181,17 +180,14 @@ def test_options_matching_ranks_prefix_then_substring() -> None:
     ]
 
 
-def test_catalog_dataset_plugin_resolves_profile_from_installed_plugins() -> None:
-    assert catalog_dataset_plugin("openqa") == "openqa-dataset"
-    assert catalog_dataset_plugin("openqa-dataset") == "openqa-dataset"
-    assert catalog_dataset_plugin("not-a-plugin") is None
-    assert pick_option_label("openqa-dataset") == "openqa"
-    assert pick_option_text("openqa-dataset", "profile openqa [recommended]") == (
-        "openqa  —  openqa-dataset [recommended]"
+def test_dataset_plugin_options_use_installed_plugin_ids() -> None:
+    assert pick_option_label("openqa-dataset") == "openqa-dataset"
+    assert pick_option_text("openqa-dataset", "kind dataset [recommended]") == (
+        "openqa-dataset  —  kind dataset [recommended]"
     )
 
 
-def test_options_matching_finds_dataset_profile_label() -> None:
+def test_options_matching_finds_dataset_plugin_id() -> None:
     options = wizard_steps(WizardState())[0].options
     assert [item[0] for item in options_matching("openqa", options)] == ["openqa-dataset"]
 
@@ -213,7 +209,7 @@ def test_schema_choice_options_reads_plugin_annotations() -> None:
     assert schema_choice_options(str) is None
 
 
-def test_dataset_path_rejects_catalog_profile_name() -> None:
+def test_dataset_path_rejects_dataset_plugin_id() -> None:
     state = WizardState(dataset_plugin="openqa-dataset")
     step = WizardStep(
         id="dataset.path",
@@ -224,7 +220,7 @@ def test_dataset_path_rejects_catalog_profile_name() -> None:
         yaml_path="plugins[corpus].config.path",
         default="data/requests.jsonl",
     )
-    error = validate_wizard_value(state, step, "openqa")
+    error = validate_wizard_value(state, step, "openqa-dataset")
     assert error is not None
     assert "openqa-dataset" in error
     assert validate_wizard_value(state, step, "data/openqa.jsonl") is None
@@ -287,7 +283,7 @@ async def test_dataset_picker_filters_when_typing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_dataset_picker_selects_profile_and_rejects_profile_as_path() -> None:
+async def test_dataset_picker_selects_plugin_and_rejects_plugin_id_as_path() -> None:
     app = BenchTui()
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause(0.05)
@@ -304,14 +300,14 @@ async def test_dataset_picker_selects_profile_and_rejects_profile_as_path() -> N
         await pilot.pause(0.05)
         assert app._wizard.dataset_plugin == "openqa-dataset"
         assert app._current_step().id == "dataset.path"
-        app.query_one("#composer").value = "openqa"
+        app.query_one("#composer").value = "openqa-dataset"
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert app.phase == Phase.CONFIG
         assert app._current_step().id == "dataset.path"
         assert "openqa-dataset" in app.transcript_plain()
         composer = app.query_one("#composer", ComposerInput)
-        assert composer.value == "openqa"
+        assert composer.value == "openqa-dataset"
 
 
 @pytest.mark.asyncio
@@ -354,7 +350,7 @@ def test_looks_like_source_locator_distinguishes_path_from_profile() -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_enter_after_path_does_not_auto_pick_recommended_profile() -> None:
+async def test_empty_enter_after_path_does_not_auto_pick_recommended_plugin() -> None:
     app = BenchTui()
     path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
     async with app.run_test(size=(100, 40)) as pilot:
@@ -369,7 +365,7 @@ async def test_empty_enter_after_path_does_not_auto_pick_recommended_profile() -
         await pilot.pause(0.05)
         assert app._current_step().id == "dataset"
         assert app._wizard.dataset_plugin == ""
-        assert "pick a Dataset Profile" in app.transcript_plain()
+        assert "pick a Dataset Plugin" in app.transcript_plain()
         assert "openai-messages-dataset" in app.wizard_picker_ids()
 
 

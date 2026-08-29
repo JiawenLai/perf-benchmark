@@ -86,7 +86,7 @@ def canonical_records(batch: pa.RecordBatch) -> Iterator[Sample]:
     if not isinstance(batch, pa.RecordBatch):
         raise TypeError("canonical output must be an Arrow RecordBatch")
     if not batch.schema.equals(CANONICAL_SCHEMA, check_metadata=True):
-        raise ValueError("Profile output does not match the canonical Arrow schema")
+        raise ValueError("Dataset Provider output does not match the canonical Arrow schema")
     for index in range(batch.num_rows):
         yield canonical_record(batch, index)
 

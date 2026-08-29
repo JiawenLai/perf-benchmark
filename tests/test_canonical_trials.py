@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import validated_benchmark
 
 import asyncio
@@ -32,10 +34,9 @@ def _base_config(tmp_path: Path, source: Path, **updates) -> dict[str, object]:
     values: dict[str, object] = {
         "seed": 17,
         "target": TargetConfig(base_url="http://unused", model="m"),
-        "dataset": DatasetConfig(
+        "dataset": dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         "trials": ClosedLoopTrialsConfig(
             concurrencies=1,

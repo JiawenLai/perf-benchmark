@@ -74,7 +74,7 @@ def test_operational_options_are_accepted_after_each_subcommand(command: str) ->
     parser = cli.build_parser()
     required = {
         "run": ["--help-config"],
-        "stats": ["--dataset-path", "data.jsonl", "--dataset-profile", "openqa"],
+        "stats": ["--dataset-path", "data.jsonl", "--dataset-plugin", "openqa-dataset"],
         "export": ["--db", "results.db", "--run-id", "run", "--output", "out.html"],
         "sync": ["--db-file", "results.db"],
     }[command]

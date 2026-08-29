@@ -183,7 +183,7 @@ EventPayload: TypeAlias = (
 
 EventEnvelope = NamedTuple(
     "EventEnvelope",
-    [("event_id", str), ("sequence", int), ("schema_version", int), ("run_id", str),
+    [("event_id", str), ("sequence", int), ("run_id", str),
      ("trial_id", str), ("phase", RunPhase), ("wall_time", datetime),
      ("monotonic_offset_ns", int), ("payload", EventPayload)],
 )

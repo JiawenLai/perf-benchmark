@@ -62,7 +62,6 @@ def _completed(request_id: str, *, started: int, first: int, completed: int) -> 
     return EventEnvelope(
         f"e-{request_id}",
         1,
-        1,
         "run",
         "trial",
         RunPhase.STEADY,

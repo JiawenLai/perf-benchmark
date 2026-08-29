@@ -8,7 +8,7 @@ from typing import Mapping, NamedTuple
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import (
-    FORMULA_VERSION,
+    FORMULA_ID,
     STEADY_STRIP_10PCT_INVALID,
     WINDOW_STEADY_OCCUPANCY,
     WINDOW_STEADY_STRIP_10PCT,
@@ -236,7 +236,7 @@ class TrialProjection:
             expected_turns = connection.execute(
                 "SELECT COUNT(*), COALESCE(SUM(value), 0) FROM metric_points "
                 "WHERE trial_id=? AND scope='session' AND metric='session_expected_turns' "
-                "AND statistic='value' AND formula_version='event-v1'",
+                "AND statistic='value' AND formula_id='event-v1'",
                 (trial_id,),
             ).fetchone()
             session_first_ttft = (
@@ -462,8 +462,8 @@ class TrialProjection:
             )
             if not request.preserve_metric_samples:
                 connection.execute(
-                    "DELETE FROM metric_samples WHERE trial_id=? AND formula_version=?",
-                    (trial_id, FORMULA_VERSION),
+                    "DELETE FROM metric_samples WHERE trial_id=? AND formula_id=?",
+                    (trial_id, FORMULA_ID),
                 )
             persisted_diagnostics = (
                 canonical_json(
@@ -477,14 +477,14 @@ class TrialProjection:
             connection.execute(
                 "UPDATE trials SET status=CASE WHEN ? THEN status ELSE 'completed' END, "
                 "diagnostics_json=?, steady_duration_ns=?, "
-                "projection_formula_version=?, "
+                "projection_formula_id=?, "
                 "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) "
                 "WHERE trial_id=?",
                 (
                     int(request.allow_incomplete),
                     persisted_diagnostics,
                     (steady_occupancy_bounds[1] - steady_occupancy_bounds[0]) if steady_occupancy_bounds is not None else None,
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     trial_id,
                 ),
             )
@@ -539,9 +539,9 @@ def _insert_qualification_facts(
     facts.extend((f"hard_failure_{reason}", True) for reason in hard_failures)
     connection.executemany(
         "INSERT INTO metric_points("
-        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_id"
         ") VALUES (?, 'trial', '', 'overall', ?, 'value', ?, 'boolean', ?)",
-        ((trial_id, metric, float(value), FORMULA_VERSION) for metric, value in facts),
+        ((trial_id, metric, float(value), FORMULA_ID) for metric, value in facts),
     )
 
 
@@ -865,7 +865,7 @@ def _window_scalar_metrics(
         "ON expected.trial_id=sessions.trial_id AND expected.scope='session' "
         "AND expected.scope_id=sessions.session_id "
         "AND expected.metric='session_expected_turns' AND expected.statistic='value' "
-        "AND expected.formula_version='event-v1' "
+        "AND expected.formula_id='event-v1' "
         "WHERE sessions.trial_id=? AND sessions.phase!='warmup'"
         f"{session_start_boundary}",
         session_params,
@@ -980,8 +980,8 @@ def _insert_window_facts(
 ) -> None:
     reasons = unavailable_reasons or {}
     connection.execute(
-        "DELETE FROM trial_windows WHERE trial_id=? AND formula_version=?",
-        (trial_id, FORMULA_VERSION),
+        "DELETE FROM trial_windows WHERE trial_id=? AND formula_id=?",
+        (trial_id, FORMULA_ID),
     )
     rows = []
     for window, item in bounds.items():
@@ -995,7 +995,7 @@ def _insert_window_facts(
                     None,
                     0,
                     reasons.get(window, "window_unavailable"),
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                 )
             )
         else:
@@ -1009,11 +1009,11 @@ def _insert_window_facts(
                     end_ns - start_ns,
                     int(end_ns > start_ns),
                     None if end_ns > start_ns else reasons.get(window, "empty_window"),
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                 )
             )
     connection.executemany(
-        "INSERT INTO trial_windows(trial_id,window,start_ns,end_ns,duration_ns,available,unavailable_reason,formula_version) "
+        "INSERT INTO trial_windows(trial_id,window,start_ns,end_ns,duration_ns,available,unavailable_reason,formula_id) "
         "VALUES (?,?,?,?,?,?,?,?)",
         rows,
     )

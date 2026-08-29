@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.corpus import InputKind
 from perf_benchmark.corpus.normalization import (
@@ -12,13 +14,9 @@ from perf_benchmark.corpus.normalization import (
     normalize_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-
-
 def test_openai_messages_plugin_normalizes_exact_schema() -> None:
-    definition = next(
-        item for item in built_in_profile_definitions() if item.name == "openai-messages"
-    )
+    instance = dataset_plugin("openai-messages-dataset", path="rows.jsonl")
+    provider = instance.provider
     row = {
         "id": "request-1",
         "messages": [
@@ -40,10 +38,10 @@ def test_openai_messages_plugin_normalizes_exact_schema() -> None:
         ),
     )
     normalized = normalize_batch(
-        definition.create({}),
+        provider.create_normalizer(),
         batch,
-        f"{definition.name}@{definition.version}",
-        capabilities=definition.capabilities,
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
         unit_kind="independent",
     )
     records = tuple(record for output in normalized.batches for record in canonical_records(output))

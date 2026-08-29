@@ -90,8 +90,7 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
         "trial",
         scheduling_facts=SchedulingFacts(
             SchedulingExecution.MEASURED,
-            "2",
-            {"scheduling_contract_version": "2", "scheduling_policy_hash": "policy-1", "bindings": []},
+            {"scheduling_policy_hash": "policy-1"},
             "policy-1",
         ),
     )
@@ -105,7 +104,7 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
             "measured_rank_count FROM trials"
         ).fetchone()
         scheduling = connection.execute(
-            "SELECT execution, contract_version, policy_hash FROM scheduling_facts"
+            "SELECT execution, policy_hash FROM scheduling_facts"
         ).fetchone()
 
     assert "manifest_json" not in run_columns
@@ -120,7 +119,7 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
         2,
         6,
     )
-    assert scheduling == ("measured", "2", "policy-1")
+    assert scheduling == ("measured", "policy-1")
     assert "selection_store_identity" not in {
         row[1]
         for row in database.connect().execute("PRAGMA table_info(trials)")

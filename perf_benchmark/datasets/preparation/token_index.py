@@ -21,8 +21,8 @@ from perf_benchmark.datasets.preparation.construction import WorkloadConstructio
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
 _LOG = logging.getLogger(__name__)
-TOKEN_COUNT_CONTRACT_VERSION = "candidate-token-count-v1"
-TOKEN_COUNT_SOURCE_POLICY = "historical-prompt-tokens-then-prepared-count-then-current-tokenizer-v1"
+TOKEN_INDEX_SCHEMA_ID = "candidate-token-index-v1"
+TOKEN_COUNT_SOURCE_POLICY_ID = "historical-prompt-tokens-then-prepared-count-then-current-tokenizer-v1"
 FACTS_NAME, METADATA_NAME, _BATCH_ROWS = "facts.parquet", "metadata.json", 512
 FACTS_SCHEMA = pa.schema(
     (
@@ -84,10 +84,7 @@ class CandidateTokenIndexStore:
         prepared: Corpus,
         construction: WorkloadConstruction,
         tokenizer: object | None,
-        contract_version: str = TOKEN_COUNT_CONTRACT_VERSION,
     ) -> CandidateTokenIndexRef:
-        if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
-            raise ValueError(f"unsupported Candidate Token Index contract: {contract_version!r}")
         if construction.workload_view is not WorkloadView.REQUEST:
             raise ValueError(
                 "input-token Selection bounds support only independent-request candidates"
@@ -108,7 +105,6 @@ class CandidateTokenIndexStore:
             construction=construction,
             tokenizer_identity=tid,
             tokenizer_version=tv,
-            contract_version=contract_version,
         )
         root = Path(location).resolve()
         target = root / identity
@@ -168,15 +164,14 @@ class CandidateTokenIndexStore:
                 writer.write_table(pa.Table.from_pylist(rows, schema=FACTS_SCHEMA))
             writer.close()
             metadata = {
-                "schema_version": "candidate-token-index-v1",
+                "schema_id": TOKEN_INDEX_SCHEMA_ID,
                 "identity": identity,
                 "prepared_dataset_identity": [
                     prepared.schema_version,
                     prepared.record_format,
                     prepared.artifact_identity,
                 ],
-                "source_policy": TOKEN_COUNT_SOURCE_POLICY,
-                "contract_version": contract_version,
+                "source_policy_id": TOKEN_COUNT_SOURCE_POLICY_ID,
                 "tokenizer_identity": tid,
                 "tokenizer_version": tv,
                 "candidate_count": count,
@@ -208,17 +203,16 @@ class CandidateTokenIndexStore:
         construction: WorkloadConstruction,
         tokenizer_identity: str,
         tokenizer_version: str,
-        contract_version: str,
     ) -> str:
         payload = (
+            TOKEN_INDEX_SCHEMA_ID,
             prepared.schema_version,
             prepared.record_format,
             prepared.artifact_identity,
-            TOKEN_COUNT_SOURCE_POLICY,
+            TOKEN_COUNT_SOURCE_POLICY_ID,
             construction.identity,
             tokenizer_identity,
             tokenizer_version,
-            contract_version,
         )
         return hashlib.sha256("\0".join(payload).encode()).hexdigest()
 
@@ -231,7 +225,8 @@ class CandidateTokenIndexStore:
             facts = location / FACTS_NAME
             if (
                 metadata.get("identity") != expected_identity
-                or metadata.get("source_policy") != TOKEN_COUNT_SOURCE_POLICY
+                or metadata.get("schema_id") != TOKEN_INDEX_SCHEMA_ID
+                or metadata.get("source_policy_id") != TOKEN_COUNT_SOURCE_POLICY_ID
                 or not facts.is_file()
             ):
                 return None
@@ -268,8 +263,8 @@ __all__ = [
     "CandidateTokenIndexStore",
     "SelectionInputTokenFact",
     "SelectionInputTokenOrigin",
-    "TOKEN_COUNT_CONTRACT_VERSION",
-    "TOKEN_COUNT_SOURCE_POLICY",
+    "TOKEN_INDEX_SCHEMA_ID",
+    "TOKEN_COUNT_SOURCE_POLICY_ID",
     "candidate_tokenizer_required",
     "FACTS_NAME",
     "METADATA_NAME",

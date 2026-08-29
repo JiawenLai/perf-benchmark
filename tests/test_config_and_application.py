@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from pathlib import Path
 
 import pytest
@@ -64,7 +66,7 @@ def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     assert config.workload.trials.concurrencies == (4,)
     assert config.workload.trials.max_duration_seconds == 2
     assert config.protocol.target.protocol.stream is True
-    assert config.dataset.path == dataset
+    assert config.dataset.config.path == dataset
 
 
 def test_config_file_rejects_non_yaml_extensions_and_custom_tags(tmp_path: Path) -> None:
@@ -127,7 +129,6 @@ def test_metadata_uses_canonical_hardware_fields() -> None:
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
     valid = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        profile="openai-messages",
         work_dir=tmp_path / "work",
         memory_budget_mb=16,
         prefetch_mb=12,
@@ -137,7 +138,6 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
     with pytest.raises(ValidationError, match="memory budget"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            profile="openai-messages",
             work_dir=tmp_path / "work",
             memory_budget_mb=16,
             prefetch_mb=13,
@@ -147,7 +147,6 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
 def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        profile="openai-messages",
         work_dir=tmp_path / "work",
         prefetch_mb=8,
     )
@@ -164,7 +163,6 @@ def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid)
     with pytest.raises(ValidationError):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            profile="openai-messages",
             work_dir=tmp_path / "work",
             prefetch_mb=invalid,
         )
@@ -173,7 +171,6 @@ def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid)
 def test_scheduler_mb_limits_stay_strict_when_configs_are_copied(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        profile="openai-messages",
         work_dir=tmp_path / "work",
         prefetch_mb=8,
     )

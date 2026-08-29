@@ -18,7 +18,7 @@ from perf_benchmark.results.reports import ReportService
 from perf_benchmark.application.execution.result_processor import ResultProcessingIntent, ResultProcessor
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 
 
 def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef:
@@ -44,7 +44,7 @@ def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef
         )
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, "
-            "statistic, value, unit, formula_version) "
+            "statistic, value, unit, formula_id) "
             "VALUES ('trial', 'trial', '', 'measured', 'throughput', 'mean', 3, "
             "'requests/s', 'formula-v1')"
         )
@@ -115,7 +115,7 @@ def test_projection_identity_covers_raw_facts_and_formula_selects_its_rows(tmp_p
     with sqlite3.connect(facts.database) as connection:
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, "
-            "statistic, value, unit, formula_version) VALUES "
+            "statistic, value, unit, formula_id) VALUES "
             "('trial', 'trial', '', 'measured', 'throughput', 'mean', 9, "
             "'requests/s', 'formula-v2')"
         )
@@ -152,10 +152,10 @@ def test_current_formula_projection_recomputes_metric_points_from_request_facts(
         connection.execute("DELETE FROM metric_points")
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, "
-            "statistic, value, unit, formula_version) VALUES "
+            "statistic, value, unit, formula_id) VALUES "
             "('trial', 'trial', '', 'overall', 'request_throughput', 'value', 999, "
             "'req/s', ?)",
-            (FORMULA_VERSION,),
+            (FORMULA_ID,),
         )
         connection.execute(
             "INSERT INTO logical_requests(request_id, trial_id, phase, source_request_id, "
@@ -171,13 +171,13 @@ def test_current_formula_projection_recomputes_metric_points_from_request_facts(
             "1000000000, '[]', 1, 1, 0)"
         )
         connection.execute(
-            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_id) "
             "VALUES ('trial', 'request', 'e2e_ms', 1000, ?)",
-            (FORMULA_VERSION,),
+            (FORMULA_ID,),
         )
 
     projection = ResultProjector(tmp_path / "projections").project(
-        facts, ProjectionContract("contract-v1", FORMULA_VERSION)
+        facts, ProjectionContract("contract-v1", FORMULA_ID)
     )
 
     with sqlite3.connect(projection.location) as connection:
@@ -293,7 +293,7 @@ def test_post_processing_is_projection_specific_and_independently_audited(tmp_pa
     with sqlite3.connect(facts.database) as connection:
         connection.execute(
             "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, "
-            "statistic, value, unit, formula_version) VALUES "
+            "statistic, value, unit, formula_id) VALUES "
             "('trial', 'trial', '', 'measured', 'throughput', 'mean', 9, "
             "'requests/s', 'formula-v2')"
         )
@@ -379,7 +379,7 @@ def test_post_processing_rejects_a_projection_reference_identity_mismatch(tmp_pa
         projection.location,
         "wrong-projection-id",
         projection.facts_identity,
-        projection.contract_version,
+        projection.contract_id,
         projection.formula_identity,
         projection.scope_id,
     )
@@ -480,7 +480,7 @@ def test_delivery_does_not_enqueue_before_projection_identity_validation(tmp_pat
         projection.location,
         "wrong-projection-id",
         projection.facts_identity,
-        projection.contract_version,
+        projection.contract_id,
         projection.formula_identity,
         projection.scope_id,
     )
@@ -594,8 +594,8 @@ def test_report_reads_explicit_run_and_trial_facts_without_manifest(tmp_path):
             "VALUES ('run', 'selection', 'selection-artifact', 'selected-ids')"
         )
         connection.execute(
-            "INSERT INTO scheduling_facts(trial_id, execution, contract_version, policy_json, policy_hash) "
-            "VALUES ('trial', 'measured', '2', '{\"kind\":\"fixed\"}', 'policy-1')"
+            "INSERT INTO scheduling_facts(trial_id, execution, policy_json, policy_hash) "
+            "VALUES ('trial', 'measured', '{\"kind\":\"fixed\"}', 'policy-1')"
         )
     projection = ResultProjector(tmp_path / "projections").project(
         facts, ProjectionContract("contract-v1", "formula-v1")
@@ -610,10 +610,9 @@ def test_report_reads_explicit_run_and_trial_facts_without_manifest(tmp_path):
     }
     assert report.trial_facts["allocation"]["allocation_hash"] == "allocation-1"
     assert report.scheduling == (
-        {
-            "execution": "measured",
-            "contract_version": "2",
-            "policy": {"kind": "fixed"},
+            {
+                "execution": "measured",
+                "policy": {"kind": "fixed"},
             "policy_hash": "policy-1",
         },
     )

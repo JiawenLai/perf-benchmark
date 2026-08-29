@@ -82,7 +82,7 @@ class FieldMapRecordNormalizer:
             input_kind=InputKind.CHAT,
             source_order=source_order,
             historical_response=answer,
-            metadata={"profile": "field-map", "prompt_field": self.prompt_field},
+            metadata={"dataset_plugin": "field-map-dataset", "prompt_field": self.prompt_field},
         )
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.results.formulas import FORMULA_VERSION, WINDOW_ORDER
+from perf_benchmark.results.formulas import FORMULA_ID, WINDOW_ORDER
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.reporting.html import render_trial_html
@@ -191,13 +191,13 @@ def test_unlocated_metric_samples_do_not_supply_window_throughput_statistics(
     database, projection = _started_trial(tmp_path / "unavailable-weighted-means.db")
     with database.connect() as connection:
         connection.executemany(
-            "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_version) "
+            "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_id) "
             "VALUES ('trial',?,?,?,?)",
             (
-                ("prefill-zero", "prefill_throughput", 0.0, FORMULA_VERSION),
-                ("prefill-negative", "prefill_throughput", -2.0, FORMULA_VERSION),
-                ("decode-zero", "decode_throughput", 0.0, FORMULA_VERSION),
-                ("decode-negative", "decode_throughput", -4.0, FORMULA_VERSION),
+                ("prefill-zero", "prefill_throughput", 0.0, FORMULA_ID),
+                ("prefill-negative", "prefill_throughput", -2.0, FORMULA_ID),
+                ("decode-zero", "decode_throughput", 0.0, FORMULA_ID),
+                ("decode-negative", "decode_throughput", -4.0, FORMULA_ID),
             ),
         )
 
@@ -228,11 +228,11 @@ def test_unlocated_positive_metric_samples_do_not_bypass_window_membership(
     database, projection = _started_trial(tmp_path / "missing-token-weights.db")
     with database.connect() as connection:
         connection.executemany(
-            "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_version) "
+            "INSERT INTO metric_samples(trial_id,request_id,metric,value,formula_id) "
             "VALUES ('trial',?,?,?,?)",
             (
-                ("prefill", "prefill_throughput", 10.0, FORMULA_VERSION),
-                ("decode", "decode_throughput", 4.0, FORMULA_VERSION),
+                ("prefill", "prefill_throughput", 10.0, FORMULA_ID),
+                ("decode", "decode_throughput", 4.0, FORMULA_ID),
             ),
         )
 

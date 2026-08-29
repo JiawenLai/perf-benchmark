@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from support import runtime_binding
 
-from perf_benchmark.application.composition.assembly import PluginGraph, ResolvedSlot
+from perf_benchmark.application.composition.assembly import PluginGraph
 from perf_benchmark.application.run.benchmark import _post_process_projection
 from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.results.result_projection import ResultProjectionRef
@@ -26,14 +26,7 @@ def _exporter(name: str, *, criticality: str, output: Path) -> PluginInstance:
 
 def _graph(*exporters: PluginInstance) -> PluginGraph:
     bindings = tuple(item.with_order(index) for index, item in enumerate(exporters))
-    return PluginGraph(
-        bindings,
-        (
-            ResolvedSlot("reporter", ("reporter",), 0, None),
-            ResolvedSlot("exporter", ("exporter",), 0, None),
-            ResolvedSlot("result-sink", ("result-sink",), 0, None),
-        ),
-    )
+    return PluginGraph(bindings)
 
 
 def _config(tmp_path: Path) -> SimpleNamespace:

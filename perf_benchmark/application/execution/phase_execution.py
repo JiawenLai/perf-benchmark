@@ -674,7 +674,6 @@ class TrialPhaseExecutor:
                 plan.trial_id,
                 scheduling_facts=result_facts.SchedulingFacts(
                     execution=intent.execution,
-                    contract_version=str(policy_manifest["scheduling_contract_version"]),
                     policy=policy_manifest,
                     policy_hash=policy_manifest.get("scheduling_policy_hash"),
                 ),

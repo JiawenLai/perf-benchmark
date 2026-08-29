@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import compile_preparation_dataset
+
 import json
 from pathlib import Path
 
@@ -15,7 +17,6 @@ from perf_benchmark.datasets.preparation.configuration import (
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
-    resolve_profile_binding,
 )
 
 
@@ -45,7 +46,6 @@ def _row(request_id, text, prompt_tokens, completion_tokens, *, conversation="c1
 def _config(tmp_path: Path, source: Path, *, input_kind="chat", unit_kind="independent"):
     return DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind=unit_kind,
         work_dir=tmp_path / "work",
@@ -76,7 +76,7 @@ def test_independent_empirical_generation_preserves_archetypes_and_completion_ev
 
     prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
-    )
+    , dataset_identity=_dataset_identity(config))
     records = tuple(PreparedDatasetStore.open_records(prepared))
 
     assert len(records) == 4
@@ -106,7 +106,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
 
     prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
-    )
+    , dataset_identity=_dataset_identity(config))
     records = tuple(PreparedDatasetStore.open_records(prepared))
 
     assert len(records) == 8
@@ -115,7 +115,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     assert [record.turn_ordinal for record in records[:2]] == [0, 1]
 
 
-def test_empirical_session_model_uses_profile_declared_membership(tmp_path):
+def test_empirical_session_model_uses_provider_declared_membership(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(
         "".join(
@@ -141,7 +141,6 @@ def test_empirical_session_model_uses_profile_declared_membership(tmp_path):
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
         work_dir=tmp_path / "work",
@@ -157,7 +156,7 @@ def test_empirical_session_model_uses_profile_declared_membership(tmp_path):
 
     prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
-    )
+    , dataset_identity=_dataset_identity(config))
 
     candidates = tuple(
         PreparedDatasetStore.open_candidates(
@@ -179,7 +178,7 @@ def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_p
     with pytest.raises(ValueError):
         CorpusEngine(config.work_dir).prepare_empirical_random(
             route, tokenizer=ReversibleTokenizer(), global_seed=7
-        )
+        , dataset_identity=_dataset_identity(config))
 
 
 def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
@@ -199,7 +198,7 @@ def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
             "algorithm": "dataset-stats-v2",
             "config": {"max_samples": 10},
             "input_fingerprint": "source-fingerprint",
-            "plugin_identity": "canonical-dataset-profile",
+            "plugin_identity": "canonical-dataset-provider",
             "features": ("input_len",),
         },
     )
@@ -217,7 +216,7 @@ def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
 
     prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
-    )
+    , dataset_identity=_dataset_identity(config))
     ledger = PreparedDatasetStore.open_ledger(prepared)
 
     assert ledger.diagnostics["analysis_artifact"] == artifact["artifact_identity"]
@@ -226,7 +225,13 @@ def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
 
 
 def _resolve_route(config):
+    instance = compile_preparation_dataset("openai-messages-dataset", config)
     return resolve_preparation_route(
         derive_preparation_intent(config),
-        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        dataset_provider=instance.provider,
     )
+
+
+def _dataset_identity(config) -> str:
+    instance = compile_preparation_dataset("openai-messages-dataset", config)
+    return f"{instance.plugin}@{instance.version}"

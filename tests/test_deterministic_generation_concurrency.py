@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from support import compile_preparation_dataset
 
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
@@ -69,8 +70,9 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
             "requested_output_tokens": {"distribution": "constant", "value": 3},
         },
     )
+    instance = compile_preparation_dataset("generated-dataset", config)
     route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
+        derive_preparation_intent(config), dataset_provider=instance.provider
     )
     preparer = CorpusEngine(config.work_dir)
 
@@ -78,13 +80,21 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
         "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1
     )
     one = preparer.prepare_tokenizer_random(
-        route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "one"
+        route,
+        tokenizer=_Tokenizer(),
+        global_seed=19,
+        destination=tmp_path / "one",
+        dataset_identity=instance.plugin,
     )
     monkeypatch.setattr(
         "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 4
     )
     many = preparer.prepare_tokenizer_random(
-        route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "many"
+        route,
+        tokenizer=_Tokenizer(),
+        global_seed=19,
+        destination=tmp_path / "many",
+        dataset_identity=instance.plugin,
     )
 
     assert tuple(PreparedDatasetStore.open_records(one)) == tuple(

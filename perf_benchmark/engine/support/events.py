@@ -70,7 +70,6 @@ class EventPublisher:
         envelope = EventEnvelope(
             event_id=self.id_factory(),
             sequence=self.sequence,
-            schema_version=1,
             run_id=run_id,
             trial_id=trial_id,
             phase=phase or self.default_phase,

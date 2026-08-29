@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark, runtime_binding, workload_compilation_for
 
 from pathlib import Path
@@ -12,7 +14,6 @@ from perf_benchmark.application.preparation.dataset_preparation import (
 )
 from perf_benchmark.application.composition.assembly import (
     PluginGraph,
-    ResolvedSlot,
     RunSnapshot,
 )
 from perf_benchmark.application.composition.assembly import build_plugin_graph
@@ -33,20 +34,13 @@ from perf_benchmark.engine.support.observers import (
     build_response_observer,
     configured_response_observer_bindings,
 )
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 def _build_graph(config, **kwargs):
-    binding = (
-        None
-        if config.dataset.profile is None
-        else resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
-    )
     return build_plugin_graph(
         config,
-        profile_binding=binding,
-        input_kind=binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
         **kwargs,
     )
 
@@ -112,11 +106,9 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
 def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     graph = PluginGraph(
         (runtime_binding("reference", "runtime-adapter"),),
-        (ResolvedSlot("runtime-adapter", ("runtime",), 1, 1),),
     )
     configuration = {"runtime": {"kind": "reference", "options": {"limit": 1}}}
     snapshot = RunSnapshot(
-        profile={"name": "reference", "version": "1"},
         configuration=configuration,
         plugin_graph=graph,
         graph_hash=graph.manifest_hash(),
@@ -128,7 +120,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     with pytest.raises(TypeError):
         snapshot.configuration["runtime"]["options"]["limit"] = 2
 
-    replacement = graph.with_slot_plugins(
+    replacement = graph.with_plugins(
         {"runtime-adapter": (runtime_binding("replacement", "runtime-adapter", version="2"),)}
     )
     assert snapshot.plugin_graph is graph
@@ -148,10 +140,9 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -172,7 +163,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         "error-policy",
         "trial-planner",
         "warmup-planner",
-    }.intersection(item["slot"] for item in graph.manifest())
+    }.intersection(item["kind"] for item in graph.manifest())
     assert not {"dataset-reader", "record-normalizer", "workload-builder"}.intersection(
         item.kind for item in graph.instances
     )
@@ -186,7 +177,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         global_seed=config.chassis.seed,
         trial_identity="trial",
     )
-    assert trial.policy.manifest()["bindings"][0]["name"] == "fixed-concurrency"
+    assert "bindings" not in trial.policy.manifest()
     assert trial.policy.policy_hash
 
 
@@ -202,10 +193,9 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -216,16 +206,12 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         workload_compilation_for(workload), plugin_graph=_scheduling_graph(workload)
     )
 
-    profile_binding = resolve_profile_binding(
-        config.dataset.profile, config.dataset.profile_settings
-    )
     scope = PreparedDatasetScope.acquire(
-        config.dataset,
+        config.dataset.config,
         workload,
         global_seed=config.chassis.seed,
-        route=resolve_dataset_preparation_route(
-            config.dataset, workload, profile_binding=profile_binding
-        ),
+        route=resolve_dataset_preparation_route(config.dataset, workload),
+        dataset_identity=config.plugin("dataset").manifest(),
     )
     prepared = scope.prepared
     selection_service = configured_selection_assembly(

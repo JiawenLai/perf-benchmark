@@ -22,7 +22,6 @@ from perf_benchmark.application.composition.assembly import (
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.composition.scheduling_plan import (
     SchedulingResolution,
@@ -42,11 +41,8 @@ from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.plugins.host.contracts import FrozenModel, FrozenWorkloadCompilation
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
-    PreparationBinding,
     ResolvedPreparationRoute,
     bind_resolved_tokenizer,
-    preparation_binding,
-    route_profile_binding,
 )
 from perf_benchmark.datasets.preparation.token_index import (
     candidate_tokenizer_required,
@@ -91,7 +87,6 @@ class ExecutionPlan:
     run_id: str
     prepared: object
     route: ResolvedPreparationRoute
-    preparation_bindings: tuple[PreparationBinding, ...]
     prepared_dataset_identity: str
     prepared_workload_identities: tuple[str, ...]
     plugin_graph: PluginGraph
@@ -200,34 +195,33 @@ class WorkloadPreparer:
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
         compiled = intent.benchmark
         chassis = compiled.chassis
-        dataset = compiled.dataset
+        dataset_provider = compiled.dataset
+        dataset = dataset_provider.config
+        dataset_instance = compiled.plugin("dataset")
+        dataset_manifest = dataset_instance.manifest()
         workload_compilation = compiled.workload
         workload = workload_compilation.workload
         selection = compiled.selection.config
         target = compiled.protocol.target
         _LOG.info(
-            "workload_preparation_begin requested_run_id=%s dataset_profile=%s workload=%s",
+            "workload_preparation_begin requested_run_id=%s dataset_plugin=%s workload=%s",
             intent.run_id,
-            dataset.profile,
+            dataset_instance.plugin,
             type(workload_compilation).__name__,
         )
         _LOG.debug(
-            "prepare_start profile=%s path=%s work_dir=%s",
-            dataset.profile,
+            "prepare_start dataset_plugin=%s path=%s work_dir=%s",
+            dataset_instance.plugin,
             dataset.path,
             dataset.work_dir,
         )
-        profile_binding = resolve_dataset_profile_binding(dataset)
         route = resolve_dataset_preparation_route(
-            dataset,
+            dataset_provider,
             workload,
-            profile_binding=profile_binding,
         )
-        # Resolve all plugin bindings before model preflight or dataset I/O.
-        # Invalid slot/config/capability input must fail at Run assembly.
+        # Resolve the complete runtime graph before model preflight or dataset I/O.
         run_snapshot = create_run_snapshot(
             compiled,
-            profile_binding=profile_binding,
             input_kind=route.input_kind,
             graph_builder=build_plugin_graph,
         )
@@ -266,7 +260,6 @@ class WorkloadPreparer:
             target = compiled.protocol.target
             run_snapshot = create_run_snapshot(
                 compiled,
-                profile_binding=route_profile_binding(route),
                 input_kind=route.input_kind,
                 graph_builder=build_plugin_graph,
             )
@@ -285,7 +278,13 @@ class WorkloadPreparer:
             dataset.work_dir,
             getattr(dataset.cache_policy, "value", dataset.cache_policy),
         )
-        scope = await _acquire_scope(dataset, workload, route, global_seed=chassis.seed)
+        scope = await _acquire_scope(
+            dataset,
+            workload,
+            route,
+            dataset_identity=dataset_manifest,
+            global_seed=chassis.seed,
+        )
         self._scope = scope
         _LOG.debug(
             "dataset_prepare_complete snapshot=%s",
@@ -315,7 +314,6 @@ class WorkloadPreparer:
                 "token_counter_ready identity=%s",
                 getattr(token_counter, "resource_identity", None),
             )
-            profile_binding = route_profile_binding(route)
             plugin_graph = run_snapshot.plugin_graph
             run_id = intent.run_id or uuid.uuid4().hex
             _LOG.debug(
@@ -344,9 +342,8 @@ class WorkloadPreparer:
                     max_items_per_request=dataset.media_max_items_per_request,
                 ),
                 live_text_eligible=(
-                    False
-                    if profile_binding is None
-                    else profile_binding.definition.capabilities.live_text_continuation
+                    route.dataset.capabilities is not None
+                    and route.dataset.capabilities.live_text_continuation
                 ),
                 workload_compilation=workload_compilation,
             )
@@ -420,7 +417,6 @@ class WorkloadPreparer:
                 run_id=run_id,
                 prepared=scope.prepared,
                 route=route,
-                preparation_bindings=_preparation_bindings(route),
                 prepared_dataset_identity=scope.prepared.snapshot_id,
                 prepared_workload_identities=tuple(
                     item.prepared_workload.artifact_identity for item in selections
@@ -468,11 +464,6 @@ def _resolved_configuration(compiled: BenchmarkCompilation, dataset) -> dict[str
     }
 
 
-def _preparation_bindings(route: ResolvedPreparationRoute) -> tuple[PreparationBinding, ...]:
-    binding = preparation_binding(route)
-    return () if binding is None else (binding,)
-
-
 def _resolution_key(workload, capacity) -> str:
     if isinstance(capacity, int):
         return f"capacity:{capacity}"
@@ -492,13 +483,14 @@ def _resolve_capacity_resolution(workload, capacity, plugin_graph, compilation):
     )
 
 
-async def _acquire_scope(dataset, workload, route, *, global_seed: int):
+async def _acquire_scope(dataset, workload, route, *, dataset_identity, global_seed: int):
     task = asyncio.create_task(
         asyncio.to_thread(
             PreparedDatasetScope.acquire,
             dataset,
             workload,
             route=route,
+            dataset_identity=dataset_identity,
             global_seed=global_seed,
         )
     )

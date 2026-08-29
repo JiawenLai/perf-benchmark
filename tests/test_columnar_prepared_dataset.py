@@ -100,7 +100,7 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
         ledger.reject(
             NormalizationRejection(
                 source_ref=f"source:{ordinal}",
-                profile_identity="profile@1",
+                dataset_identity="dataset-plugin@1",
                 code="filtered",
                 message="intentional filter",
             )
@@ -131,7 +131,7 @@ def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(
     tmp_path: Path,
 ) -> None:
     values = tuple(
-        NormalizationRejection(f"source:{index}", "filtered", "reason", "profile@1")
+        NormalizationRejection(f"source:{index}", "filtered", "reason", "dataset-plugin@1")
         for index in range(125)
     )
     ledger = PreparationLedger(rejections=values, work_dir=tmp_path, batch_rows=7)
@@ -151,13 +151,13 @@ def test_open_ledger_reuses_published_sample_without_new_rejection_scratch(
         tmp_path / "prepared",
         records=(),
         ledger=PreparationLedger(
-            rejections=(NormalizationRejection("source:1", "filtered", "reason", "profile@1"),),
+            rejections=(NormalizationRejection("source:1", "filtered", "reason", "dataset-plugin@1"),),
             work_dir=tmp_path,
         ),
     )
 
     before = tuple(tmp_path.glob(".preparation-rejections-*.parquet"))
-    expected = (NormalizationRejection("source:1", "filtered", "reason", "profile@1"),)
+    expected = (NormalizationRejection("source:1", "filtered", "reason", "dataset-plugin@1"),)
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
     reopened = PreparedDatasetStore.open_ledger(prepared)

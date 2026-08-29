@@ -17,10 +17,7 @@ from rich.text import Text
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 from perf_benchmark.plugins.host.registry import PluginSpec, plugin_registry
-from perf_benchmark.plugins.host.dataset_aliases import (
-    dataset_plugin_for_alias,
-    dataset_profile_used_as_locator,
-)
+from perf_benchmark.plugins.host.dataset_aliases import dataset_plugin_used_as_locator
 from perf_benchmark.tui.completion import composer_slash_command, slash_skills_matching
 
 DEFAULT_SAVE_PATH = "benchmark.yaml"
@@ -48,7 +45,7 @@ EXCLUDED_CONTRACTS = frozenset(
     }
 )
 
-_SLOT_NAMES = {
+_PLUGIN_INSTANCE_NAMES = {
     "dataset": "corpus",
     "selection": "select",
     "workload": "load",
@@ -184,32 +181,18 @@ def _plugin_options(contract: str) -> tuple[tuple[str, str], ...]:
     recommended = RECOMMENDED_PLUGINS.get(contract, ())
     for descriptor in catalog_descriptors(contract):
         mark = " [recommended]" if descriptor.name in recommended[:1] else ""
-        profile = _plugin_profile(descriptor.name)
-        if profile:
-            options.append((descriptor.name, f"profile {profile}{mark}"))
-        else:
-            options.append((descriptor.name, f"kind {descriptor.kind}{mark}"))
+        options.append((descriptor.name, f"kind {descriptor.kind}{mark}"))
     return tuple(options)
 
 
-def _plugin_profile(plugin: str) -> str | None:
-    try:
-        profile = _resolve(plugin).capabilities.get("dataset", {}).get("profile")
-    except ValueError:
-        return None
-    if profile in {None, ""}:
-        return None
-    return str(profile)
-
-
 def pick_option_label(value: str) -> str:
-    """Human label for a pick option: bound Dataset Profile when the Plugin has one."""
+    """Human label for one Plugin option."""
 
-    return _plugin_profile(value) or value
+    return value
 
 
 def pick_option_text(value: str, desc: str) -> str:
-    """Render a pick row. Dataset Plugins show bound Profile first; id stays the value."""
+    """Render one Plugin pick row."""
 
     label = pick_option_label(value)
     recommended = " [recommended]" if "[recommended]" in desc else ""
@@ -220,22 +203,16 @@ def pick_option_text(value: str, desc: str) -> str:
     return value
 
 
-def catalog_dataset_plugin(alias: str) -> str | None:
-    """Resolve a typed name to an installed Dataset Plugin (plugin id or bound Profile)."""
-
-    return dataset_plugin_for_alias(alias)
-
-
 def _dataset_path_plugin_alias(raw: str) -> str | None:
-    """Bare names that match an installed Dataset Plugin/Profile are not source paths."""
+    """Bare names that match an installed Dataset Plugin are not source paths."""
 
-    return dataset_profile_used_as_locator(raw)
+    return dataset_plugin_used_as_locator(raw)
 
 
 def looks_like_source_locator(raw: str) -> bool:
-    """True for file/Hub locators, false for Profile names and slash skills.
+    """True for file/Hub locators, false for Plugin names and slash skills.
 
-    ``/Users/me/open_qa.jsonl`` is a path. ``openqa`` is a Dataset Profile.
+    ``/Users/me/open_qa.jsonl`` is a path. ``openqa-dataset`` is a Dataset Plugin.
     ``/back`` is a command even though ``Path('/back').is_absolute()``.
     """
 
@@ -244,7 +221,7 @@ def looks_like_source_locator(raw: str) -> bool:
         return False
     if composer_slash_command(text) is not None or slash_skills_matching(text):
         return False
-    if dataset_plugin_for_alias(text) or dataset_profile_used_as_locator(text):
+    if dataset_plugin_used_as_locator(text):
         return False
     normalized = text.replace("\\", "/")
     if "://" in normalized or normalized.startswith(
@@ -366,12 +343,12 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
             id="dataset",
             contract="dataset",
             title="Dataset Plugin",
-            prompt="Select the Dataset Plugin. Profiles are bound 1:1 and listed from installed Plugins.",
+            prompt="Select the Dataset Plugin.",
             kind="pick",
             yaml_path="plugins[corpus].plugin",
             options=_plugin_options("dataset"),
             default=state.dataset_plugin or None,
-            meaning="Type to search. Next step is a file or Hub path, not the Profile name.",
+            meaning="Type to search. Next step is a file or Hub path, not a Plugin name.",
         )
     ]
     if state.dataset_plugin:
@@ -485,11 +462,11 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
                 id="dataset.path",
                 contract="dataset",
                 title="path",
-                prompt="Dataset path (file, directory, or Hub locator). Not a Profile name.",
+                prompt="Dataset path (file, directory, or Hub locator). Not a Plugin name.",
                 kind="field",
                 yaml_path="plugins[corpus].config.path",
                 default=str(state.dataset_config.get("path") or DEFAULT_DATASET_PATH),
-                meaning="Profile is already bound to the Dataset Plugin. Type /back to pick a different Profile.",
+                meaning="The Dataset Plugin owns normalization. Type /back to pick another Plugin.",
             )
         ]
     return [
@@ -503,7 +480,7 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
             default=str(
                 (state.dataset_config.get("tokenizer") or {}).get("path") or "/models/tokenizer"
             ),
-            meaning="generation defaults to tokenizer-random chat; path/profile stay unset",
+            meaning="generation defaults to tokenizer-random chat; path stays unset",
         )
     ]
 
@@ -515,7 +492,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
         return []
     config = _config_for(state, contract, plugin)
     prefix = {"dataset": "corpus", "workload": "load", "protocol": "api", "delivery": plugin}
-    slot = prefix.get(contract, contract)
+    instance_name = prefix.get(contract, contract)
     steps: list[WizardStep] = []
     skip = {"path"} if contract == "dataset" else set()
     if contract == "dataset":
@@ -527,7 +504,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
             continue
         step_id = f"delivery.{plugin}.{name}" if contract == "delivery" else f"{contract}.{name}"
         prompt, meaning = _FIELD_COPY.get(name, (f"{plugin} {name}", None))
-        yaml_path = f"plugins[{slot}].config.{name}"
+        yaml_path = f"plugins[{instance_name}].config.{name}"
         current = config.get(name)
         closed = schema_choice_options(info.annotation)
         if closed is not None:
@@ -567,7 +544,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
                     title=name,
                     prompt=prompt,
                     kind="field",
-                    yaml_path=f"plugins[{slot}].config.{name}",
+                    yaml_path=f"plugins[{instance_name}].config.{name}",
                     default=default,
                     meaning=meaning,
                 )
@@ -584,7 +561,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
                 title=name,
                 prompt=prompt,
                 kind="field",
-                yaml_path=f"plugins[{slot}].config.{name}",
+                yaml_path=f"plugins[{instance_name}].config.{name}",
                 default=default or None,
                 meaning=meaning,
             )
@@ -663,10 +640,9 @@ def validate_wizard_value(state: WizardState, step: WizardStep, value: str) -> s
     if step.id == "dataset.path":
         plugin = _dataset_path_plugin_alias(value)
         if plugin:
-            profile = _plugin_profile(plugin) or value.strip()
             return (
-                f"{value.strip()} is Dataset Profile {profile} (plugin {plugin}), "
-                "not a source path. Type to search Profiles on the Dataset Plugin step. "
+                f"{value.strip()} is Dataset Plugin {plugin}, not a source path. "
+                "Type to search Plugins on the Dataset Plugin step. "
                 "This field is a file or Hub locator."
             )
     target = _step_schema_field(state, step)
@@ -770,22 +746,22 @@ def apply_wizard_value(state: WizardState, step: WizardStep, value: str) -> None
 def definition_mapping(state: WizardState) -> dict[str, Any]:
     plugins: list[dict[str, Any]] = [
         {
-            "name": _SLOT_NAMES["dataset"],
+            "name": _PLUGIN_INSTANCE_NAMES["dataset"],
             "plugin": state.dataset_plugin,
             "config": _plain(state.dataset_config),
         },
         {
-            "name": _SLOT_NAMES["selection"],
+            "name": _PLUGIN_INSTANCE_NAMES["selection"],
             "plugin": state.selection_plugin,
             "config": _plain(state.selection_config),
         },
         {
-            "name": _SLOT_NAMES["workload"],
+            "name": _PLUGIN_INSTANCE_NAMES["workload"],
             "plugin": state.workload_plugin,
             "config": _plain(state.workload_config),
         },
         {
-            "name": _SLOT_NAMES["protocol"],
+            "name": _PLUGIN_INSTANCE_NAMES["protocol"],
             "plugin": state.protocol_plugin,
             "config": _plain(state.protocol_config),
         },

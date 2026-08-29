@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import csv
 import json
 import sys
@@ -14,7 +16,6 @@ import pytest
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation.loaders import LoaderError
@@ -29,14 +30,12 @@ _ROW = {
 
 
 def _acquire(dataset, workload):
-    binding = resolve_dataset_profile_binding(dataset)
     return PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
 
 
@@ -89,10 +88,9 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
     tmp_path: Path, physical_format: str
 ) -> None:
     source = _write_source(tmp_path, physical_format)
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('gsm8k-dataset', 
         path=source,
-        profile="gsm8k",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
 
     with _acquire(
@@ -113,7 +111,7 @@ def test_mixed_directory_is_rejected_without_a_loader_selection_layer(
     (source / "ignored.csv").write_text("id\nignored\n", encoding="utf-8")
     with pytest.raises(LoaderError, match="contains multiple formats"):
         with _acquire(
-            DatasetConfig(path=source, profile="gsm8k", work_dir=tmp_path / "work"),
+            dataset_plugin('gsm8k-dataset', path=source,  work_dir=tmp_path / "work"),
             FixedConcurrencyConfig(concurrency=1),
         ):
             pass
@@ -130,10 +128,9 @@ def test_recursive_homogeneous_directory_is_one_selection_scope(tmp_path: Path) 
         )
 
     with _acquire(
-        DatasetConfig(
+        dataset_plugin('gsm8k-dataset', 
             path=source,
-            profile="gsm8k",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
@@ -149,10 +146,9 @@ def test_mixed_directory_requires_explicit_physical_format(tmp_path: Path) -> No
 
     with pytest.raises(LoaderError, match="contains multiple formats"):
         with _acquire(
-            DatasetConfig(
+            dataset_plugin('gsm8k-dataset', 
                 path=source,
-                profile="gsm8k",
-                work_dir=tmp_path / "work",
+                                work_dir=tmp_path / "work",
             ),
             FixedConcurrencyConfig(concurrency=1),
         ):
@@ -189,10 +185,9 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
         (source / f"{index}.json").write_text(json.dumps(row), encoding="utf-8")
 
     with _acquire(
-        DatasetConfig(
+        dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
@@ -217,10 +212,9 @@ def test_local_format_reader_is_used_even_when_huggingface_sdk_is_installed(
         "datasets",
         SimpleNamespace(__version__="5.0-test", load_dataset=load_dataset),
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('gsm8k-dataset', 
         path=source,
-        profile="gsm8k",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
 
     with _acquire(
@@ -239,10 +233,9 @@ def test_local_format_reader_records_physical_provenance(
     source = _write_source(tmp_path, "jsonl")
 
     with _acquire(
-        DatasetConfig(
+        dataset_plugin('gsm8k-dataset', 
             path=source,
-            profile="gsm8k",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:

@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 
 import pytest
+from support import compile_preparation_dataset
 
 from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, RerankInput
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
@@ -26,9 +27,14 @@ class ReversibleTokenizer:
         return [int(value[1:]) for value in text.split()] if text else []
 
 
-def test_tokenizer_random_does_not_discover_dataset_profiles(
-    tmp_path: Path, monkeypatch
-) -> None:
+def _route(config):
+    instance = compile_preparation_dataset("generated-dataset", config)
+    return resolve_preparation_route(
+        derive_preparation_intent(config), dataset_provider=instance.provider
+    ), instance
+
+
+def test_tokenizer_random_uses_source_free_dataset_provider(tmp_path: Path) -> None:
     config = DatasetPreparationConfig(
         work_dir=tmp_path / "work",
         tokenizer=tmp_path / "tokenizer",
@@ -42,21 +48,14 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
         },
     )
 
-    def fail_discovery():
-        raise AssertionError("source-free generation must not discover Profiles")
-
-    monkeypatch.setattr(
-        "perf_benchmark.datasets.preparation.routes.ProfileCatalog.discover",
-        fail_discovery,
-    )
+    route, instance = _route(config)
 
     prepared = CorpusEngine(config.work_dir).prepare(
         config,
-        route=resolve_preparation_route(
-            derive_preparation_intent(config), profile_binding=None
-        ),
+        route=route,
         global_seed=2024,
         tokenizer=ReversibleTokenizer(),
+        dataset_identity=instance.manifest(),
     )
 
     assert len(tuple(PreparedDatasetStore.open_records(prepared))) == 1
@@ -88,12 +87,13 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
         unit_kind="independent",
         generation=generation,
     )
-    route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
-    )
+    route, instance = _route(config)
 
     prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=17
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=17,
+        dataset_identity=instance.plugin,
     )
 
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -120,11 +120,12 @@ def test_specified_distribution_generation_persists_seed_and_frozen_config(tmp_p
             "requested_output_tokens": {"distribution": "constant", "value": 3},
         },
     )
-    route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
-    )
+    route, instance = _route(config)
     prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=91
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=91,
+        dataset_identity=instance.plugin,
     )
 
     ledger = PreparedDatasetStore.open_ledger(prepared)
@@ -155,12 +156,13 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
             "session": {"turns": {"distribution": "constant", "value": 2}},
         },
     )
-    route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
-    )
+    route, instance = _route(config)
 
     prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=5
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=5,
+        dataset_identity=instance.plugin,
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
 

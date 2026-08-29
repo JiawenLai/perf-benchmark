@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import hashlib
 from pathlib import Path
 
@@ -23,7 +25,6 @@ from perf_benchmark.config.models import (
     TargetConfig,
 )
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.engine.resolution.workload import CONTROLLERS
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
@@ -299,15 +300,10 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
                 workload_unit=needed_unit,
             )
         )
-        binding = resolve_profile_binding(
-            compiled.dataset.profile,
-            compiled.dataset.profile_settings,
-        )
         input_kind = InputKind(preferred_kind)
         with pytest.raises((ValueError, ProtocolCompatibilityError)):
             build_plugin_graph(
                 compiled,
-                profile_binding=binding,
                 input_kind=input_kind,
             )
         # Capability classifier must agree with the rejection reason class.
@@ -315,15 +311,14 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
 
 
 def test_incompatible_modality_fails_before_io(tmp_path: Path) -> None:
-    """Session workload × independent-only profile fails at graph assembly (pre-I/O)."""
+    """Session workload and independent-only provider fail at graph assembly."""
     source = tmp_path / "requests.jsonl"
     source.touch()
     config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('field-map-dataset', 
             path=source,
-            profile="field-map",
-            profile_settings={"prompt": "user"},
+                        settings={"prompt": "user"},
             work_dir=tmp_path / "work",
         ),
         trials=FixedActiveSessionsTrialsConfig(
@@ -334,13 +329,11 @@ def test_incompatible_modality_fails_before_io(tmp_path: Path) -> None:
         ),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
-    assert "session" not in binding.definition.capabilities.unit_kinds
+    assert "session" not in config.dataset.capabilities.unit_kinds
     with pytest.raises(ValueError, match="requires 'conversation' units"):
         build_plugin_graph(
             config,
-            profile_binding=binding,
-            input_kind=binding.definition.capabilities.input_kinds[0],
+            input_kind=config.dataset.capabilities.input_kinds[0],
         )
 
 
@@ -361,21 +354,18 @@ def test_incompatible_chunk_cancel_fails_before_io(tmp_path: Path) -> None:
             base_url="http://localhost",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         cancel=cancel,
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     with pytest.raises(ValueError, match="non-streaming requests support cancel.time only"):
         build_plugin_graph(
             config,
-            profile_binding=binding,
-            input_kind=binding.definition.capabilities.input_kinds[0],
+            input_kind=config.dataset.capabilities.input_kinds[0],
         )
 
 
@@ -403,11 +393,9 @@ def test_legal_modality_combination_compiles(tmp_path: Path) -> None:
         ],
     }
     config = compile_mapping(data)
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     graph = build_plugin_graph(
         config,
-        profile_binding=binding,
-        input_kind=binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
     assert graph.plugin("workload").plugin == "fixed-concurrency"
     assert graph.plugin("protocol").plugin == "openai-chat"

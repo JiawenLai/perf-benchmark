@@ -6,10 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.profiles import (
-    EmptyProfileSettings,
-    ProfileCapabilities,
-)
+from perf_benchmark.plugins.dataset.support import EmptyDatasetSettings
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.openai_messages.normalizer import (
     OpenAIMessagesRecordNormalizer,
@@ -17,10 +15,10 @@ from perf_benchmark.plugins.dataset.openai_messages.normalizer import (
 
 
 class OpenAIMessagesDatasetPlugin(SourceDatasetPlugin):
-    profile = "openai-messages"
+    plugin = "openai-messages-dataset"
     version = "2"
-    settings_model = EmptyProfileSettings
-    capabilities = ProfileCapabilities(
+    settings_model = EmptyDatasetSettings
+    capabilities = DatasetCapabilities(
         input_kinds=(InputKind.CHAT,),
         unit_kinds=("independent", "session"),
         media_kinds=("image", "audio", "video"),
@@ -32,7 +30,6 @@ class OpenAIMessagesDatasetPlugin(SourceDatasetPlugin):
 
 PLUGIN = OpenAIMessagesDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -44,6 +41,5 @@ __all__ = [
     "OpenAIMessagesDatasetPlugin",
     "OpenAIMessagesRecordNormalizer",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

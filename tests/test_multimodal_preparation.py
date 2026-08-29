@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import asyncio
 import base64
 import json
@@ -15,7 +17,6 @@ import pytest
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.preparation.selection_assembly import (
     SelectionAssemblyService,
@@ -66,14 +67,12 @@ def _protocol_capabilities(plugin: str):
 
 
 def _acquire(dataset, workload):
-    binding = resolve_dataset_profile_binding(dataset)
     return PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
 
 
@@ -175,10 +174,9 @@ def test_selected_materialization_applies_effective_media_limits_before_feed(
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
 
     with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
@@ -232,10 +230,9 @@ def test_incompatible_selected_media_fails_before_resource_acquisition(
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
 
     with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
@@ -279,10 +276,9 @@ def test_selected_tool_choice_is_rejected_before_responses_workload_publication(
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared-tool-choice",
+                work_dir=tmp_path / "prepared-tool-choice",
     )
     selection_dir = tmp_path / "selection-tool-choice"
 
@@ -338,10 +334,9 @@ def test_selected_tool_semantics_fail_at_materialization_boundary(
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared-tool-semantics",
+                work_dir=tmp_path / "prepared-tool-semantics",
     )
     selection_dir = tmp_path / "selection-tool-semantics"
     with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
@@ -381,10 +376,9 @@ def test_selected_request_controls_fail_at_materialization_boundary(tmp_path: Pa
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('swe-dataset', 
         path=source,
-        profile="swe",
-        work_dir=tmp_path / "prepared-request-controls",
+                work_dir=tmp_path / "prepared-request-controls",
     )
     selection_dir = tmp_path / "selection-request-controls"
     with _acquire(
@@ -432,10 +426,9 @@ def test_duplicate_media_references_count_once_toward_prepared_workload_bytes(
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
 
     with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
@@ -509,10 +502,9 @@ def test_selected_materialization_localizes_ordered_media_parts(tmp_path: Path) 
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
         cache_policy="run-scoped",
     )
 
@@ -551,10 +543,9 @@ def test_selected_materialization_localizes_ordered_media_parts(tmp_path: Path) 
 
 def test_http_media_is_loaded_only_for_selected_request(tmp_path: Path) -> None:
     source = tmp_path / "requests.jsonl"
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
         cache_policy="run-scoped",
     )
     with _remote_png() as remote_url:
@@ -621,10 +612,9 @@ def test_unselected_missing_media_is_never_acquired(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared-unselected",
+                work_dir=tmp_path / "prepared-unselected",
     )
 
     with _acquire(
@@ -689,10 +679,9 @@ def test_session_feed_localizes_only_selected_media_and_cleans_up(tmp_path: Path
         },
     )
     source.write_text("\n".join(_dump(row) for row in rows) + "\n", encoding="utf-8")
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared-sessions",
+                work_dir=tmp_path / "prepared-sessions",
     )
     workload = FixedActiveSessionsConfig(
         active_sessions=2,
@@ -768,10 +757,9 @@ def test_missing_or_over_limit_media_fails_selected_materialization(tmp_path: Pa
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
         media_max_item_bytes=8,
         media_max_aggregate_bytes=8,
     )
@@ -813,10 +801,9 @@ def test_prepare_resolves_relative_media_against_recursive_source_file(tmp_path:
         ),
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
 
     with _acquire(
@@ -848,10 +835,9 @@ def test_protocol_encoder_rejects_incompatible_selected_media(tmp_path: Path) ->
         + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
     with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)

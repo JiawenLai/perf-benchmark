@@ -83,14 +83,11 @@ class RunFacts:
 @dataclass(frozen=True, slots=True)
 class SchedulingFacts:
     execution: SchedulingExecution
-    contract_version: str
     policy: Mapping[str, object]
     policy_hash: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "execution", SchedulingExecution(self.execution))
-        if not self.contract_version:
-            raise ValueError("Scheduling contract version must not be empty")
         if not isinstance(self.policy, Mapping):
             raise TypeError("Scheduling policy must be a Mapping")
         object.__setattr__(self, "policy", copy_value(self.policy, frozen=True))

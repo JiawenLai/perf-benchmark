@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.core.diagnostics import persisted_error, sanitize_persisted
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.repetitions import aggregate_repetitions
@@ -39,9 +39,9 @@ _FACT_ORDER = {
     "request_results": "attempt_id",
     "arrival_facts": "event_id",
     "session_results": "session_id",
-    "metric_samples": "trial_id, request_id, metric, formula_version, value",
-    "metric_points": ("trial_id, scope, scope_id, window, metric, statistic, formula_version"),
-    "trial_windows": ("trial_id, window, formula_version"),
+    "metric_samples": "trial_id, request_id, metric, formula_id, value",
+    "metric_points": ("trial_id, scope, scope_id, window, metric, statistic, formula_id"),
+    "trial_windows": ("trial_id, window, formula_id"),
 }
 
 _PROJECTION_CONTENT_TABLES = (
@@ -52,7 +52,7 @@ _PROJECTION_CONTENT_TABLES = (
     "projection_metadata",
 )
 _PROJECTION_CONTENT_ORDER = {
-    "schema_info": "version",
+    "schema_info": "schema_id",
     **_FACT_ORDER,
     "result_outbox": "outbox_id",
     "post_process_executions": "execution_id",
@@ -73,14 +73,14 @@ class PersistedRunFactsRef:
 
 @dataclass(frozen=True, slots=True)
 class ProjectionContract:
-    contract_version: str
+    contract_id: str
     formula_identity: str
     scope: str = "run"
     diagnostic: bool = False
     delivery_kinds: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not self.contract_version or not self.formula_identity:
+        if not self.contract_id or not self.formula_identity:
             raise ValueError("Projection contract and formula identities must not be empty")
         if self.scope not in {"run", "trial"}:
             raise ValueError("Projection scope must be run or trial")
@@ -95,7 +95,7 @@ class ResultProjectionRef:
     location: Path
     projection_id: str
     facts_identity: str
-    contract_version: str
+    contract_id: str
     formula_identity: str
     scope_id: str
 
@@ -112,7 +112,7 @@ class ResultProjector:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS projection_executions ("
                 "execution_id TEXT PRIMARY KEY, facts_identity TEXT NOT NULL, "
-                "contract_version TEXT NOT NULL, formula_identity TEXT NOT NULL, "
+                "contract_id TEXT NOT NULL, formula_identity TEXT NOT NULL, "
                 "scope_id TEXT NOT NULL, status TEXT NOT NULL, projection_id TEXT, "
                 "diagnostic TEXT, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "completed_at TEXT)"
@@ -136,7 +136,7 @@ class ResultProjector:
             facts.run_id,
             contract.scope,
             scope_id,
-            contract.contract_version,
+            contract.contract_id,
             contract.diagnostic,
         )
         with sqlite3.connect(self.executions) as connection:
@@ -146,7 +146,7 @@ class ResultProjector:
                 (
                     execution_id,
                     "pending",
-                    contract.contract_version,
+                    contract.contract_id,
                     contract.formula_identity,
                     scope_id,
                 ),
@@ -157,7 +157,7 @@ class ResultProjector:
                 raise RuntimeError("formal Result Projection requires complete persisted facts")
             projection_id = _projection_identity(
                 facts_identity,
-                contract.contract_version,
+                contract.contract_id,
                 contract.formula_identity,
                 contract.scope,
                 scope_id,
@@ -187,7 +187,7 @@ class ResultProjector:
                 target,
                 projection_id,
                 facts_identity,
-                contract.contract_version,
+                contract.contract_id,
                 contract.formula_identity,
                 scope_id,
             )
@@ -234,7 +234,7 @@ def validate_result_projection(projection: ResultProjectionRef) -> None:
                     PROJECTION_SCHEMA_VERSION,
                     projection.projection_id,
                     projection.facts_identity,
-                    projection.contract_version,
+                    projection.contract_id,
                     projection.formula_identity,
                 )
                 or row[6] != projection.scope_id
@@ -317,7 +317,7 @@ def _facts_identity(facts: PersistedRunFactsRef, scope: str, scope_id: str) -> t
 
 def _projection_identity(
     facts_identity: str,
-    contract_version: str,
+    contract_id: str,
     formula_identity: str,
     scope: str,
     scope_id: str,
@@ -326,7 +326,7 @@ def _projection_identity(
 ) -> str:
     delivery_json = json.dumps(delivery_kinds, separators=(",", ":"))
     return hashlib.sha256(
-        f"{PROJECTION_SCHEMA_VERSION}\0{facts_identity}\0{contract_version}\0"
+        f"{PROJECTION_SCHEMA_VERSION}\0{facts_identity}\0{contract_id}\0"
         f"{formula_identity}\0{scope}\0{scope_id}\0"
         f"diagnostic={diagnostic}\0delivery={delivery_json}".encode()
     ).hexdigest()
@@ -383,7 +383,7 @@ def _publish_projection(
         output.commit()
         output.close()
         source.close()
-        if contract.formula_identity == FORMULA_VERSION:
+        if contract.formula_identity == FORMULA_ID:
             _recompute_current_formula(staging, trial_ids)
             if contract.scope == "run":
                 _recompute_run_aggregates(staging, facts.run_id)
@@ -393,7 +393,7 @@ def _publish_projection(
             """
             CREATE TABLE projection_metadata (
               schema_version TEXT NOT NULL, projection_id TEXT NOT NULL,
-              facts_identity TEXT NOT NULL, contract_version TEXT NOT NULL,
+              facts_identity TEXT NOT NULL, contract_id TEXT NOT NULL,
               formula_identity TEXT NOT NULL, scope TEXT NOT NULL,
               scope_id TEXT NOT NULL, diagnostic INTEGER NOT NULL,
               delivery_kinds_json TEXT NOT NULL, complete INTEGER NOT NULL,
@@ -401,7 +401,7 @@ def _publish_projection(
             );
             CREATE VIEW projected_metric_points AS
               SELECT trial_id, scope, scope_id, window, metric, statistic, value,
-                     unit, formula_version, availability
+                     unit, formula_id, availability
               FROM metric_points;
             """
         )
@@ -411,7 +411,7 @@ def _publish_projection(
                 PROJECTION_SCHEMA_VERSION,
                 projection_id,
                 facts_identity,
-                contract.contract_version,
+                contract.contract_id,
                 contract.formula_identity,
                 contract.scope,
                 scope_id,
@@ -452,21 +452,21 @@ def _copy_projection_facts(
     for table in _FACT_TABLES:
         query, parameters = _scope_query(table, run_id, trial_ids)
         if table in {"metric_samples", "metric_points", "trial_windows"}:
-            formula_versions = (
-                {FORMULA_VERSION}
-                if table == "metric_samples" and contract.formula_identity == FORMULA_VERSION
-                else {FORMULA_VERSION}
-                if table == "trial_windows" and contract.formula_identity == FORMULA_VERSION
+            formula_ids = (
+                {FORMULA_ID}
+                if table == "metric_samples" and contract.formula_identity == FORMULA_ID
+                else {FORMULA_ID}
+                if table == "trial_windows" and contract.formula_identity == FORMULA_ID
                 else {"event-v1", "repetition-v2"}
-                if table == "metric_points" and contract.formula_identity == FORMULA_VERSION
+                if table == "metric_points" and contract.formula_identity == FORMULA_ID
                 else {contract.formula_identity}
             )
-            placeholders = ",".join("?" for _ in formula_versions)
+            placeholders = ",".join("?" for _ in formula_ids)
             query = query.replace(
                 " ORDER BY ",
-                f" AND formula_version IN ({placeholders}) ORDER BY ",
+                f" AND formula_id IN ({placeholders}) ORDER BY ",
             )
-            parameters = (*parameters, *sorted(formula_versions))
+            parameters = (*parameters, *sorted(formula_ids))
         rows = source.execute(query, parameters)
         columns = tuple(row[1] for row in source.execute(f"PRAGMA table_info({table})"))
         column_sql = ", ".join(f'"{column}"' for column in columns)
@@ -480,7 +480,7 @@ def _copy_projection_facts(
             if table == "metric_points":
                 copied_formula_rows += len(batch)
     if (
-        contract.formula_identity != FORMULA_VERSION
+        contract.formula_identity != FORMULA_ID
         and trial_ids
         and not copied_formula_rows
         and not contract.diagnostic
@@ -611,7 +611,7 @@ def _verify_projection(
         PROJECTION_SCHEMA_VERSION,
         projection_id,
         facts_identity,
-        contract.contract_version,
+        contract.contract_id,
         contract.formula_identity,
         contract.scope,
         scope_id,

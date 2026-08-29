@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.field_map.normalizer import FieldMapRecordNormalizer
 
@@ -24,9 +24,9 @@ class FieldMapSettings(BaseModel):
 
 
 class FieldMapDatasetPlugin(SourceDatasetPlugin):
-    profile = "field-map"
+    plugin = "field-map-dataset"
     settings_model = FieldMapSettings
-    capabilities = ProfileCapabilities((InputKind.CHAT,), ("independent",))
+    capabilities = DatasetCapabilities((InputKind.CHAT,), ("independent",))
 
     def create_normalizer(self, settings: Mapping[str, Any]) -> FieldMapRecordNormalizer:
         return FieldMapRecordNormalizer(settings)
@@ -34,7 +34,6 @@ class FieldMapDatasetPlugin(SourceDatasetPlugin):
 
 PLUGIN = FieldMapDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -47,6 +46,5 @@ __all__ = [
     "FieldMapRecordNormalizer",
     "FieldMapSettings",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

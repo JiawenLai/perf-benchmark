@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -139,10 +141,9 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
                         "stream": False,
                     },
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-completions-dataset', 
                     path=source,
-                    profile="openai-completions",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=2, concurrencies=2),
                 warmup=DisabledWarmupPluginConfig(),

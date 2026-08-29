@@ -367,15 +367,25 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
         )
     private_bindings = ordered_bindings(plan, sources, identity_items=plan.identity_items)
     result = WorkloadResolution(plan, private_bindings)
-    _LOG.info(
-        "workload_resolution_complete workload_kind=%s bindings=%d max_in_flight=%s "
-        "max_active_sessions=%s duration_s=%s",
-        workload.kind,
-        len(private_bindings),
-        plan.max_in_flight,
-        plan.max_active_sessions,
-        plan.duration_s,
-    )
+    if plan.max_active_sessions > 0:
+        _LOG.info(
+            "workload_resolution_complete workload_kind=%s bindings=%d max_in_flight=%s "
+            "max_active_sessions=%s duration_s=%s",
+            workload.kind,
+            len(private_bindings),
+            plan.max_in_flight,
+            plan.max_active_sessions,
+            plan.duration_s,
+        )
+    else:
+        _LOG.info(
+            "workload_resolution_complete workload_kind=%s bindings=%d max_in_flight=%s "
+            "duration_s=%s",
+            workload.kind,
+            len(private_bindings),
+            plan.max_in_flight,
+            plan.duration_s,
+        )
     return result
 
 

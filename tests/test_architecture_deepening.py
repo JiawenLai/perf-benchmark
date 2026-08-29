@@ -170,7 +170,7 @@ def test_completions_adapter_uses_shared_multiline_framing_and_done_semantics():
 
 class _ArtifactAdapter:
     kind = "tokenizer"
-    policy_version = "test-v1"
+    policy_id = "test-v1"
 
     def __init__(self):
         self.downloads = 0

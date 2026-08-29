@@ -19,7 +19,7 @@ from perf_benchmark.core.events import (
     SessionStarted,
 )
 from perf_benchmark.core.models import MetricName
-from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.results.formulas import FORMULA_ID, request_metric_samples
 
 
 @dataclass(slots=True)
@@ -46,7 +46,7 @@ class _RunningMetric:
 
 @dataclass(slots=True)
 class OnlineMetricsReducer:
-    version = FORMULA_VERSION
+    version = FORMULA_ID
     request_total: int = 0
     request_admitted: int = 0
     request_succeeded: int = 0
@@ -132,7 +132,7 @@ class OnlineMetricsReducer:
             if phase is not RunPhase.WARMUP
         )
         return {
-            "formula_version": FORMULA_VERSION,
+            "formula_id": FORMULA_ID,
             "requests": {
                 name: getattr(self, f"request_{name}")
                 for name in ("total", "succeeded", "failed")
@@ -165,7 +165,7 @@ class OnlineMetricsReducer:
 
 
 class OnlineProjection:
-    formula_identity = FORMULA_VERSION
+    formula_identity = FORMULA_ID
 
     def __init__(self, reducer_factory=OnlineMetricsReducer) -> None:
         self._reducer_factory = reducer_factory

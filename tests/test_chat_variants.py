@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import sqlite3
@@ -150,8 +152,8 @@ async def test_chat_variants_route_without_duplicate_clients(
                     model="m",
                     protocol={"kind": protocol, "endpoint": "/chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
-                    path=source, profile="openai-messages", work_dir=tmp_path / protocol
+                dataset=dataset_plugin('openai-messages-dataset', 
+                    path=source,  work_dir=tmp_path / protocol
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup=DisabledWarmupPluginConfig(),

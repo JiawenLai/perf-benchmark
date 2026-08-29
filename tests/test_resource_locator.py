@@ -120,8 +120,8 @@ plugins:
         direct_overrides=(("plugins.0.config.path", "local/dataset.jsonl"),),
     )
 
-    assert hub.dataset.path == Path("owner/name")
-    assert local_config.dataset.path == local.resolve()
+    assert hub.dataset.config.path == Path("owner/name")
+    assert local_config.dataset.config.path == local.resolve()
 
 
 def test_unmatched_private_model_guidance_requires_explicit_local_tokenizer() -> None:

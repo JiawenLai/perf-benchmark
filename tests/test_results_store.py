@@ -37,7 +37,7 @@ from perf_benchmark.core.runtime import (
 from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.results.formulas import FORMULA_ID, request_metric_samples
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.ingestion import (
@@ -46,7 +46,7 @@ from perf_benchmark.results.ingestion import (
 )
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.reporting.html import render_trial_html
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
+from perf_benchmark.results.schema import SCHEMA_ID
 from perf_benchmark.results.models import trial_metric_values
 
 _CONTRACT = json.loads((Path(__file__).parent / "fixtures/events/sqlite_contract.json").read_text())
@@ -80,7 +80,7 @@ def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) 
 
     store.record_trial_scheduling(
         "trial",
-        scheduling_facts=SchedulingFacts(SchedulingExecution.MEASURED, "2", {}),
+        scheduling_facts=SchedulingFacts(SchedulingExecution.MEASURED, {}),
     )
 
 
@@ -416,7 +416,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     )
     online = reducer.snapshot()
     actual = {
-        "formula_version": online["formula_version"],
+        "formula_id": online["formula_id"],
         "requests": {
             "total": summary.total,
             "succeeded": summary.succeeded,
@@ -502,7 +502,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
     with sqlite3.connect(path) as connection:
         trial_columns = {row[1] for row in connection.execute("PRAGMA table_info(trials)")}
         points = connection.execute(
-            "SELECT window, metric, statistic, value, formula_version "
+            "SELECT window, metric, statistic, value, formula_id "
             "FROM metric_points WHERE trial_id='trial' ORDER BY window, metric, statistic"
         ).fetchall()
         temporary_samples = connection.execute(
@@ -511,7 +511,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 
     assert "summary_json" not in trial_columns
     assert temporary_samples == 0
-    assert ("overall", "workload_rps", "value", 1.0, FORMULA_VERSION) in points
+    assert ("overall", "workload_rps", "value", 1.0, FORMULA_ID) in points
     assert any(
         window == "overall" and metric == "decode_throughput" and statistic == "am"
         for window, metric, statistic, _value, _version in points
@@ -898,7 +898,7 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )
         }
-        identity = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
+        identity = connection.execute("SELECT schema_id FROM schema_info").fetchone()
         request_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(request_results)")
         }
@@ -926,7 +926,7 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
         "trials",
         "trial_windows",
     }
-    assert identity == (CURRENT_SCHEMA_VERSION, SCHEMA_ID)
+    assert identity == (SCHEMA_ID,)
     assert {"attempt_id", "request_id", "itl_ns_json", "phase"} <= request_columns
     assert {"request_id", "terminal_attempt_id", "attempt_count", "retry_count"} <= (
         logical_columns
@@ -954,10 +954,7 @@ def test_store_initializes_nonzero_empty_sqlite_file_before_enabling_wal(tmp_pat
     ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
-        assert connection.execute("SELECT version, schema_id FROM schema_info").fetchone() == (
-            CURRENT_SCHEMA_VERSION,
-            SCHEMA_ID,
-        )
+        assert connection.execute("SELECT schema_id FROM schema_info").fetchone() == (SCHEMA_ID,)
         assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
 
 
@@ -1110,12 +1107,11 @@ def test_store_rejects_database_with_unknown_schema_identity(tmp_path: Path) -> 
     path = tmp_path / "future.db"
     with sqlite3.connect(path) as connection:
         connection.execute(
-            "CREATE TABLE schema_info(version INTEGER PRIMARY KEY, schema_id TEXT, applied_at TEXT)"
+            "CREATE TABLE schema_info(schema_id TEXT PRIMARY KEY, applied_at TEXT)"
         )
         connection.execute(
-            "INSERT INTO schema_info(version, schema_id, applied_at) "
-            "VALUES (?, 'another-product', CURRENT_TIMESTAMP)",
-            (CURRENT_SCHEMA_VERSION,),
+            "INSERT INTO schema_info(schema_id, applied_at) "
+            "VALUES ('another-product', CURRENT_TIMESTAMP)"
         )
 
     with pytest.raises(RuntimeError, match="incompatible result database"):

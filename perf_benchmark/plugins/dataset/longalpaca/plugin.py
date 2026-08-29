@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class LongalpacaDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "longalpaca"
+    plugin = "longalpaca-dataset"
 
     @property
     def recipe(self):
@@ -17,7 +17,6 @@ class LongalpacaDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = LongalpacaDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -28,6 +27,5 @@ __all__ = [
     "LongalpacaDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

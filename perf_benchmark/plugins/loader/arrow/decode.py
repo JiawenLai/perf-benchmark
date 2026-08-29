@@ -9,7 +9,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     LoaderError,
     DatasetLoadingPlan,
     _InputBatchBuilder,
-    _profile_limits,
+    _dataset_limits,
 )
 from perf_benchmark.corpus.normalization import InputBatch
 
@@ -52,7 +52,7 @@ def load_arrow_batches(files, plan, ordered_file_rows) -> Iterator[InputBatch]:
     """Decode Arrow IPC files into InputBatch values."""
 
     source_order = 0
-    builder = _InputBatchBuilder(_profile_limits(plan))
+    builder = _InputBatchBuilder(_dataset_limits(plan))
 
     def reader(path):
         return read_arrow_file(path, plan)

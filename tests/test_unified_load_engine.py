@@ -2218,7 +2218,6 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         "trial",
         scheduling_facts=SchedulingFacts(
             SchedulingExecution.MEASURED,
-            "2",
             trial.policy.manifest(),
             trial.policy.manifest().get("scheduling_policy_hash"),
         ),
@@ -2279,7 +2278,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
 
 
 @pytest.mark.asyncio
-async def test_trial_seam_persists_deterministic_session_drain_timeout(
+async def test_trial_seam_persists_deterministic_session_drain_cancellation(
     tmp_path,
 ) -> None:
     clock = ManualClock()
@@ -2327,8 +2326,7 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
         if any(isinstance(event.payload, TrialDraining) for event in events):
             break
     clock.advance(30)
-    with pytest.raises(DrainTimeoutError):
-        await asyncio.wait_for(task, timeout=1)
+    summary = await asyncio.wait_for(task, timeout=1)
     await facts.close()
 
     with sqlite3.connect(tmp_path / "session-drain.db") as connection:
@@ -2343,7 +2341,9 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     assert client.cancelled == 1
     assert attempt == ("cancelled", "drain")
     assert logical == ("cancelled", 1)
-    assert session == ("failed", 1, 0, "drain_timeout")
+    assert session[:3] == ("failed", 1, 0)
+    assert session[3] != "drain_timeout"
+    assert summary.total == summary.failed == summary.cancelled == 1
     assert len([event for event in events if isinstance(event.payload, TrialDrainTimedOut)]) == 1
 
 
@@ -3623,7 +3623,7 @@ async def test_duration_boundary_prevents_session_retry_attempt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_drain_timeout_cancels_attempt_and_terminalizes_session() -> None:
+async def test_session_drain_timeout_cancels_attempt_without_failing_trial() -> None:
     clock = ManualClock()
     client = BlockingClient()
     events = []
@@ -3652,14 +3652,12 @@ async def test_session_drain_timeout_cancels_attempt_and_terminalizes_session() 
             break
     clock.advance(30)
 
-    with pytest.raises(DrainTimeoutError, match="drain timed out"):
-        await asyncio.wait_for(task, timeout=1)
+    summary = await asyncio.wait_for(task, timeout=1)
 
     assert client.cancelled == 1
     assert len([e for e in events if isinstance(e.payload, RequestCancelled)]) == 1
-    assert [
-        event.payload.error_code for event in events if isinstance(event.payload, SessionFailed)
-    ] == ["drain_timeout"]
+    assert summary.total == summary.failed == summary.cancelled == 1
+    assert summary.sessions_failed == 1
     assert len([e for e in events if isinstance(e.payload, TrialDrainTimedOut)]) == 1
 
 
@@ -5180,7 +5178,7 @@ async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -
 
 
 @pytest.mark.asyncio
-async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
+async def test_duration_drain_timeout_cancels_attempt_without_failing_trial() -> None:
     clock = ManualClock()
     client = BlockingClient()
     events = []
@@ -5207,8 +5205,7 @@ async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
             break
     clock.advance(30)
 
-    with pytest.raises(DrainTimeoutError, match="drain timed out"):
-        await asyncio.wait_for(task, timeout=1)
+    summary = await asyncio.wait_for(task, timeout=1)
 
     assert client.cancelled == 1
     assert len([event for event in events if isinstance(event.payload, RequestScheduled)]) == 1
@@ -5219,6 +5216,7 @@ async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
     assert [event.payload for event in events if isinstance(event.payload, TrialDrainTimedOut)] == [
         TrialDrainTimedOut(1, 20 / 1e9)
     ]
+    assert summary.total == summary.failed == summary.cancelled == 1
 
 
 @pytest.mark.asyncio

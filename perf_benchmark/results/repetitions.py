@@ -7,7 +7,7 @@ from collections import defaultdict
 from statistics import fmean, median, pstdev, quantiles
 
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.evidence import MAX_SWEEP_POINT_METRICS
 
 
@@ -89,8 +89,8 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
     for trial_id in trial_ids:
         for window, metric, statistic, value, unit in connection.execute(
             "SELECT window, metric, statistic, value, unit FROM metric_points "
-            "WHERE trial_id=? AND scope='trial' AND formula_version=?",
-            (trial_id, FORMULA_VERSION),
+            "WHERE trial_id=? AND scope='trial' AND formula_id=?",
+            (trial_id, FORMULA_ID),
         ):
             identity = (window, metric, statistic, unit)
             identities.add(identity)
@@ -115,7 +115,7 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
             )
             continue
         available_metrics.add((metric, statistic))
-        identity = f"{run_id}:{point_id}:{metric}:{statistic}:{seed}:{FORMULA_VERSION}"
+        identity = f"{run_id}:{point_id}:{metric}:{statistic}:{seed}:{FORMULA_ID}"
         for name, value in _summary(samples, identity).items():
             output.append((
                 anchor, "sweep-point", point_id, window, metric, f"{statistic}_{name}",
@@ -152,7 +152,7 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
         )
     connection.executemany(
         "INSERT INTO metric_points("
-        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version, "
+        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_id, "
         "availability, unavailable_reason, valid_sample_count, expected_sample_count, missing_sample_count"
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         output,

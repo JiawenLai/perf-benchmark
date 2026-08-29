@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.results.export_execution import execute_export
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import exporter_bindings
 from perf_benchmark.results.schema import ResultDatabase
@@ -30,9 +30,9 @@ def _facts(path: Path) -> Path:
         connection.execute("UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute("UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute(
-            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
+            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id) "
             "VALUES ('trial','trial','','overall','request_throughput','value',1,'req/s',?)",
-            (FORMULA_VERSION,),
+            (FORMULA_ID,),
         )
     return path
 

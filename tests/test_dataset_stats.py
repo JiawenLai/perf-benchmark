@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from pathlib import Path
 
 from perf_benchmark.cli import main
-from perf_benchmark.config import DatasetConfig
 from perf_benchmark.cli.commands.dataset_stats import (
     DatasetStatsReport,
     prepare_and_analyze,
@@ -18,7 +19,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
     report = prepare_and_analyze(
-        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
         global_seed=2024,
         max_samples=2,
@@ -57,7 +58,7 @@ def test_dataset_analysis_artifact_is_versioned_and_stable(tmp_path: Path, write
 
     source = write_jsonl("requests.jsonl", openai_rows)
     report = prepare_and_analyze(
-        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
         global_seed=2024,
     )
@@ -84,8 +85,8 @@ def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -
                 "stats",
                 "--dataset-path",
                 str(source),
-                "--dataset-profile",
-                "openqa",
+                "--dataset-plugin",
+                "openqa-dataset",
                 "--output",
                 str(output),
             ]
@@ -112,12 +113,13 @@ def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
     assert "&lt;unsafe&gt;" in output.read_text(encoding="utf-8")
 
 
-def test_stats_direct_inputs_use_canonical_profile_and_unit_kind(tmp_path: Path) -> None:
+def test_stats_direct_inputs_use_dataset_plugin_and_unit_kind(tmp_path: Path) -> None:
     dataset, workload = standalone_stats_inputs(
-        tmp_path / "dataset.jsonl", "openai-messages", unit_kind="independent"
+        tmp_path / "dataset.jsonl", "openai-messages-dataset", unit_kind="independent"
     )
 
-    assert dataset.profile == "openai-messages"
+    assert dataset.plugin == "openai-messages-dataset"
+    assert dataset.provider.config.path == (tmp_path / "dataset.jsonl").resolve()
     assert workload.kind == "fixed-concurrency"
 
 
@@ -131,12 +133,27 @@ def test_stats_config_projects_only_dataset_and_unit_kind(
     case = tmp_path / "case.yaml"
     case.write_text(
         f"""
-dataset:
-  path: {source}
-  work_dir: work
-  profile: openqa
-stats:
-  unit_kind: independent
+benchmark:
+  fact_store:
+    database: {tmp_path / "facts.sqlite"}
+plugins:
+  - name: corpus
+    plugin: openqa-dataset
+    config:
+      path: {source}
+      work_dir: {tmp_path / "work"}
+  - name: selection
+    plugin: selection
+  - name: load
+    plugin: fixed-concurrency
+    config:
+      concurrency: 1
+      measured_candidates_count: 1
+  - name: api
+    plugin: openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: model-a
 """,
         encoding="utf-8",
     )
@@ -152,15 +169,37 @@ def test_stats_config_uses_the_top_level_global_seed(tmp_path: Path, monkeypatch
     source.touch()
     case = tmp_path / "case.yaml"
     case.write_text(
-        f"seed: 19\ndataset:\n  path: {source}\n"
-        "  profile: openqa\n  work_dir: work\n",
+        f"""
+benchmark:
+  seed: 19
+  fact_store:
+    database: {tmp_path / "facts.sqlite"}
+plugins:
+  - name: corpus
+    plugin: openqa-dataset
+    config:
+      path: {source}
+      work_dir: {tmp_path / "work"}
+  - name: selection
+    plugin: selection
+  - name: load
+    plugin: fixed-concurrency
+    config:
+      concurrency: 1
+      measured_candidates_count: 1
+  - name: api
+    plugin: openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: model-a
+""",
         encoding="utf-8",
     )
     captured = {}
 
     def capture(dataset, _workload, *, global_seed, max_samples):
         captured["global_seed"] = global_seed
-        return DatasetStatsReport(str(dataset.path), 0, 0, {})
+        return DatasetStatsReport(str(dataset.provider.config.path), 0, 0, {})
 
     monkeypatch.setattr(
         "perf_benchmark.cli.commands.dataset_stats.prepare_and_analyze", capture
@@ -171,31 +210,19 @@ def test_stats_config_uses_the_top_level_global_seed(tmp_path: Path, monkeypatch
     assert __import__("json").loads(capsys.readouterr().out)["units"] == 0
 
 
-def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_direct_stats_rejects_definition_overrides(tmp_path: Path, capsys) -> None:
     source = tmp_path / "openqa.jsonl"
     source.touch()
-    captured = {}
-
-    def capture(dataset, _workload, *, global_seed, max_samples):
-        captured["dataset"] = dataset
-        captured["global_seed"] = global_seed
-        return DatasetStatsReport(str(source), 0, 0, {})
-
-    monkeypatch.setattr(
-        "perf_benchmark.cli.commands.dataset_stats.prepare_and_analyze", capture
-    )
 
     assert main(
         [
             "stats",
             "--dataset-path",
             str(source),
-            "--dataset-profile",
-            "openqa",
+            "--dataset-plugin",
+            "openqa-dataset",
             "--set",
             "dataset.memory_budget_mb=256",
         ]
-    ) == 0
-    assert captured["dataset"].memory_budget_mb == 256
-    assert captured["global_seed"] == 2024
-    assert __import__("json").loads(capsys.readouterr().out)["units"] == 0
+    ) == 2
+    assert "does not accept --set" in capsys.readouterr().err

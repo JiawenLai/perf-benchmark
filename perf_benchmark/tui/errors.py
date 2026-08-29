@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from perf_benchmark.core.errors import ProfilePreparationError, SupplyCalibrationError
+from perf_benchmark.core.errors import DatasetProviderError, SupplyCalibrationError
 from perf_benchmark.core.runtime import DrainTimeoutError
 
 
@@ -35,26 +35,25 @@ def format_tui_error(
                 "Raise dataset.prefetch_units / prefetch_mb so the selected pool fits, or lower concurrency.",
             )
         )
-    if not isinstance(exc, ProfilePreparationError):
+    if not isinstance(exc, DatasetProviderError):
         return message
-    identity = str(exc.context.get("profile_identity") or "")
-    bound = identity.split("@", 1)[0]
-    suggested = suggest_profile_from_source(dataset_path)
+    identity = str(exc.context.get("dataset_identity") or "")
+    suggested = suggest_dataset_plugin_from_source(dataset_path)
     lines = [message]
-    if suggested and suggested != bound and suggested not in dataset_plugin:
+    if suggested and suggested not in dataset_plugin:
         lines.append(
-            f"This file looks like Dataset Profile {suggested}, not {bound or dataset_plugin or 'the selected Profile'}."
+            f"This file looks like Dataset Plugin {suggested}, not {dataset_plugin or identity or 'the selected plugin'}."
         )
         lines.append(f"/edit → Dataset Plugin → {suggested}")
     else:
         lines.append(
-            "/edit → Dataset Plugin and pick a Profile whose fields match this file."
+            "/edit → Dataset Plugin and pick one whose fields match this file."
         )
     return "\n".join(lines)
 
 
-def suggest_profile_from_source(path: str) -> str | None:
-    """Best-effort Profile guess from the first JSON object in a local file."""
+def suggest_dataset_plugin_from_source(path: str) -> str | None:
+    """Best-effort Dataset Plugin guess from the first JSON object in a local file."""
 
     candidate = Path(path)
     if not path or not candidate.is_file():
@@ -70,26 +69,26 @@ def suggest_profile_from_source(path: str) -> str | None:
                     continue
                 row = json.loads(text)
                 if isinstance(row, dict):
-                    return _profile_from_keys({str(key) for key in row})
+                    return _dataset_plugin_from_keys({str(key) for key in row})
                 return None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return None
 
 
-def _profile_from_keys(keys: set[str]) -> str | None:
+def _dataset_plugin_from_keys(keys: set[str]) -> str | None:
     if "question" in keys and keys & {"human_answers", "chatgpt_answers"}:
-        return "openqa"
+        return "openqa-dataset"
     if "messages" in keys:
-        return "openai-messages"
+        return "openai-messages-dataset"
     if keys & {"conversations", "conversation"}:
-        return "sharegpt"
+        return "sharegpt-dataset"
     if "instruction" in keys and "output" in keys:
-        return "alpaca"
+        return "alpaca-dataset"
     if "canonical_solution" in keys:
-        return "humaneval"
+        return "humaneval-dataset"
     if "problem" in keys and "solution" in keys:
-        return "math500"
+        return "math500-dataset"
     if "question" in keys and "answer" in keys:
-        return "gsm8k"
+        return "gsm8k-dataset"
     return None

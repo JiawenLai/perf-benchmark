@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 from perf_benchmark.results.quality import criterion_accepts
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 
 
@@ -92,9 +92,9 @@ def _metric_point(
     row = connection.execute(
         f"SELECT value FROM {relation} "
         "WHERE trial_id=? AND scope='trial' AND scope_id='' AND window='overall' "
-        "AND metric=? AND statistic=? AND formula_version=? "
+        "AND metric=? AND statistic=? AND formula_id=? "
         "AND availability='available'",
-        (trial_id, metric, statistic, FORMULA_VERSION),
+        (trial_id, metric, statistic, FORMULA_ID),
     ).fetchone()
     return None if row is None or row[0] is None else float(row[0])
 

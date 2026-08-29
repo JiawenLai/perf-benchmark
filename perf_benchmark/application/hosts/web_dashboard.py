@@ -20,7 +20,6 @@ from perf_benchmark.application.run.run_control import RunControlService, RunCon
 from perf_benchmark.application.run.run_service import WebRunRequest, WebRunService
 from perf_benchmark.application.run.worker import RunWorkerSupervisor
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
 from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
@@ -314,7 +313,7 @@ def create_web_app(manager: WebRunManager) -> web.Application:
     async def catalog(_request: web.Request) -> web.Response:
         return web.json_response(
             {
-                "profiles": sorted(item.name for item in built_in_profile_definitions()),
+                "dataset_plugins": [item.name for item in plugin_registry().all("dataset")],
                 "protocols": [item.name for item in plugin_registry().all("protocol")],
                 "runtimes": ["python"],
                 "result_plugins": {

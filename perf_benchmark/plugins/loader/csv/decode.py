@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 from perf_benchmark.datasets.preparation.loaders.support import (
     _InputBatchBuilder,
-    _profile_limits,
+    _dataset_limits,
 )
 from perf_benchmark.corpus.normalization import InputBatch
 
@@ -26,7 +26,7 @@ def scan_csv_window(
         "filename=true, union_by_name=true)",
         (values,),
     )
-    limits = _profile_limits(plan)
+    limits = _dataset_limits(plan)
     builder = _InputBatchBuilder(limits)
     for arrow_batch in relation.to_arrow_reader(plan.batch_rows):
         for row_index in range(arrow_batch.num_rows):

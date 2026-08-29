@@ -6,7 +6,7 @@ from typing import Mapping
 
 from perf_benchmark.results.baseline import BaselineAnalysis, BaselineMetric
 from perf_benchmark.results.findings import (
-    ANALYZER_VERSION,
+    ANALYZER_ID,
     BottleneckAnalysis,
     EvidenceRef,
     Finding,
@@ -21,9 +21,9 @@ class BottleneckAnalyzer:
         if not isinstance(analysis, BaselineAnalysis):
             raise TypeError("bottleneck analysis requires a BaselineAnalysis")
         provenance = {
-            "algorithm": ANALYZER_VERSION,
+            "algorithm": ANALYZER_ID,
             "config": {"thresholds_pct": dict(self.thresholds_pct)},
-            "baseline_analyzer": analysis.analyzer_version,
+            "baseline_analyzer": analysis.analyzer_id,
             "formula_identity": analysis.formula_identity,
         }
         if not analysis.comparability.comparable:
@@ -32,7 +32,7 @@ class BottleneckAnalyzer:
                 "inputs are incomparable; no bottleneck conclusion can be established",
                 "incomparable_context",
             )
-            return BottleneckAnalysis(ANALYZER_VERSION, (finding,), provenance)
+            return BottleneckAnalysis(ANALYZER_ID, (finding,), provenance)
         findings = tuple(
             self._metric_finding(analysis, metric)
             for metric in analysis.metrics
@@ -44,7 +44,7 @@ class BottleneckAnalyzer:
                     analysis, "no regressed metric has sufficient evidence", "no_regression"
                 ),
             )
-        return BottleneckAnalysis(ANALYZER_VERSION, findings, provenance)
+        return BottleneckAnalysis(ANALYZER_ID, findings, provenance)
 
     def _metric_finding(self, analysis: BaselineAnalysis, metric: BaselineMetric) -> Finding:
         confidence = 0.85 if metric.candidate is not None and metric.baseline is not None else 0.0
@@ -89,7 +89,7 @@ class BottleneckAnalyzer:
             (analysis.baseline_set.candidate_trial_id, *analysis.baseline_set.baseline_trial_ids),
             refs,
             {
-                "algorithm": ANALYZER_VERSION,
+                "algorithm": ANALYZER_ID,
                 "metric": metric.metric,
                 "statistic": metric.statistic,
                 "quality_rule": metric.quality_rule,
@@ -109,7 +109,7 @@ class BottleneckAnalyzer:
             (run_id,) if run_id else (),
             (candidate, *analysis.baseline_set.baseline_trial_ids),
             (EvidenceRef("fact", reason, {"source": "baseline-analysis"}),),
-            {"algorithm": ANALYZER_VERSION, "reason": reason},
+            {"algorithm": ANALYZER_ID, "reason": reason},
         )
 
 

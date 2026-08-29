@@ -35,7 +35,7 @@ _REMOTE_FILES = (
 
 class TokenizerArtifactAdapter:
     kind = "tokenizer"
-    policy_version = "tokenizer-json-v2"
+    policy_id = "tokenizer-json-v2"
     allow_patterns = _REMOTE_FILES
 
     def resolve(self, hub: str, request: RuntimeArtifactRequest) -> ResolvedHubRevision:

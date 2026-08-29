@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import compile_preparation_dataset, dataset_plugin
+
 from pathlib import Path
 import json
 
@@ -20,7 +22,6 @@ from perf_benchmark.datasets.preparation.configuration import (
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
-    resolve_profile_binding,
 )
 from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.core.models import WorkloadView
@@ -71,11 +72,13 @@ def test_tokenizer_random_prepares_without_dataset_path(tmp_path: Path) -> None:
     )
 
     workload = FixedConcurrencyConfig(concurrency=1)
+    instance = compile_preparation_dataset("generated-dataset", dataset)
     with PreparedDatasetScope.acquire(
-        dataset,
+        instance.provider.config,
         workload,
         global_seed=17,
-        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=None),
+        route=resolve_dataset_preparation_route(instance.provider, workload),
+        dataset_identity=instance.manifest(),
     ) as prepared:
         assert prepared.facts.unit_count == 5
         assert prepared.facts.diagnostics.generation_mode == "tokenizer-random"
@@ -95,10 +98,17 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
             "session": {"turns": {"distribution": "uniform", "min": 1, "max": 4}},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=None)
+    instance = compile_preparation_dataset("generated-dataset", config)
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        dataset_provider=instance.provider,
+    )
 
     prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=17
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=17,
+        dataset_identity=f"{instance.plugin}@{instance.version}",
     )
     candidates = tuple(
         PreparedDatasetStore.open_candidates(prepared, WorkloadConstruction(WorkloadView.SESSION))
@@ -126,7 +136,6 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
         work_dir=tmp_path / "work",
@@ -139,13 +148,17 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
             "session": {"turns": {"distribution": "constant", "value": 2}},
         },
     )
+    instance = compile_preparation_dataset("openai-messages-dataset", config)
     route = resolve_preparation_route(
         derive_preparation_intent(config),
-        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        dataset_provider=instance.provider,
     )
 
     prepared = CorpusEngine(config.work_dir).prepare_text_token_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=19
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=19,
+        dataset_identity=f"{instance.plugin}@{instance.version}",
     )
     candidates = tuple(
         PreparedDatasetStore.open_candidates(prepared, WorkloadConstruction(WorkloadView.SESSION))

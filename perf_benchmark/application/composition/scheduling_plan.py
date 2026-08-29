@@ -70,7 +70,7 @@ class SchedulingResolution:
 
     def apply_to(self, graph: PluginGraph) -> PluginGraph:
         # Scheduling Components belong to the Workload Plugin, not the public graph.
-        return graph.with_slot_plugins({"workload": (self.workload_binding,)})
+        return graph.with_plugins({"workload": (self.workload_binding,)})
 
 
 def resolve_trial_input(
@@ -153,16 +153,27 @@ def resolve_trial_input(
         if resolution.cancellation is not None
         else None,
     )
-    _LOG.info(
-        "trial_input_resolution_complete run_id=%s trial_id=%s max_in_flight=%s "
-        "max_active_sessions=%s prefetch_units=%s prefetch_bytes=%s",
-        run_id,
-        trial_id,
-        limits.max_in_flight,
-        limits.max_active_sessions,
-        prefetch_units,
-        prefetch_bytes,
-    )
+    if limits.max_active_sessions > 0:
+        _LOG.info(
+            "trial_input_resolution_complete run_id=%s trial_id=%s max_in_flight=%s "
+            "max_active_sessions=%s prefetch_units=%s prefetch_bytes=%s",
+            run_id,
+            trial_id,
+            limits.max_in_flight,
+            limits.max_active_sessions,
+            prefetch_units,
+            prefetch_bytes,
+        )
+    else:
+        _LOG.info(
+            "trial_input_resolution_complete run_id=%s trial_id=%s max_in_flight=%s "
+            "prefetch_units=%s prefetch_bytes=%s",
+            run_id,
+            trial_id,
+            limits.max_in_flight,
+            prefetch_units,
+            prefetch_bytes,
+        )
     return trial_input
 
 

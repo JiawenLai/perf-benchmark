@@ -4,7 +4,7 @@ from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.evidence import iter_sweep_point_evidence, remote_metric_facts
 from perf_benchmark.results.outbox_json import stream_json_array_outbox
 from perf_benchmark.results.schema import (
-    CURRENT_SCHEMA_VERSION,
+    SCHEMA_ID,
     ResultDatabase,
 )
 
@@ -92,7 +92,7 @@ def complete_run_projection(
             (run_id,),
         ).fetchall()
         payload = {
-            "schema_version": CURRENT_SCHEMA_VERSION,
+            "schema_id": SCHEMA_ID,
             "run": {
                 "run_id": run_id,
                 "status": run[0],
@@ -157,12 +157,11 @@ def complete_run_projection(
                     "scheduling": [
                         {
                             "execution": scheduling[0],
-                            "contract_version": scheduling[1],
-                            "policy": json.loads(scheduling[2]),
-                            "policy_hash": scheduling[3],
+                            "policy": json.loads(scheduling[1]),
+                            "policy_hash": scheduling[2],
                         }
                         for scheduling in connection.execute(
-                            "SELECT execution, contract_version, policy_json, policy_hash "
+                            "SELECT execution, policy_json, policy_hash "
                             "FROM scheduling_facts WHERE trial_id=? ORDER BY execution",
                             (row[0],),
                         )

@@ -24,7 +24,7 @@ uv run perf-benchmark run --config docs/examples/full-independent-closed-loop-ch
 | [`full-independent-historical-replay.yaml`](full-independent-historical-replay.yaml) | 独立 `historical-replay` + goodput |
 | [`full-session-fixed-active.yaml`](full-session-fixed-active.yaml) | Session `fixed-active-sessions` + goodput（无 slo） |
 | [`full-session-request-rate.yaml`](full-session-request-rate.yaml) | Session `session-request-rate` + `session_admission` + goodput |
-| [`full-tokenizer-random.yaml`](full-tokenizer-random.yaml) | `tokenizer-random` 合成语料（禁止 path/profile）+ goodput |
+| [`full-tokenizer-random.yaml`](full-tokenizer-random.yaml) | `tokenizer-random` 无源合成语料 + goodput |
 | [`full-embeddings-no-stream.yaml`](full-embeddings-no-stream.yaml) | 非流式 embeddings（仅 `cancel.time`；goodput 用 e2e） |
 
 相对路径以各 YAML 文件所在目录为基准；示例中的 `data/`、`work/`、`results/` 需自行准备或改路径。

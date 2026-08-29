@@ -84,14 +84,9 @@ class WorkloadConstruction:
     """Frozen semantics shared by candidate queries and later materialization."""
 
     workload_view: WorkloadView
-    contract_version: str = "workload-construction-v1"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
-        if self.contract_version != "workload-construction-v1":
-            raise ValueError(
-                f"unsupported Workload Construction contract version: {self.contract_version!r}"
-            )
 
     @property
     def identity(self) -> str:

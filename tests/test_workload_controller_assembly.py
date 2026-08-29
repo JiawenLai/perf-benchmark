@@ -65,7 +65,7 @@ def test_workload_resolution_keeps_private_components_out_of_public_graph(worklo
     graph = PluginGraph((resolution.workload_binding,))
 
     assert graph.plugin("workload").name == f"test/{workload.kind}"
-    assert [item["slot"] for item in graph.manifest()] == ["workload"]
+    assert [item["kind"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload == workload
     assert resolution.workload_binding.kind == "workload"
     assert resolution.policies[0].category == "workload-controller"

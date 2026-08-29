@@ -74,5 +74,5 @@ plugins:
     )
 
     config = load_benchmark(config_path)
-    assert config.dataset.path == dataset
+    assert config.dataset.config.path == dataset
     assert config.chassis.fact_store.database == tmp_path / "facts.sqlite"

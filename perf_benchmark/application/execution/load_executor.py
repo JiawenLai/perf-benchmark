@@ -96,6 +96,7 @@ class LoadExecutor:
         plugin_set = plan.run_snapshot.plugin_set or tuple(plugin_graph.manifest())
         plugin_graph_hash = canonical_hash({"plugins": [dict(item) for item in plugin_set]})
         protocol_plugins = tuple(item for item in plugin_set if item.get("kind") == "protocol")
+        dataset_plugins = tuple(item for item in plugin_set if item.get("kind") == "dataset")
         await run_blocking(
             ingestion.begin_run,
             plan.run_id,
@@ -105,7 +106,6 @@ class LoadExecutor:
                 route_facts={
                     "kind": plan.route.kind.value,
                     "output_kind": plan.route.input_kind.value,
-                    "bindings": [item.as_dict() for item in plan.preparation_bindings],
                 },
                 component_graph_hash=plugin_graph_hash,
                 provenance=RunProvenance(
@@ -121,10 +121,8 @@ class LoadExecutor:
                         else compilation.retry.model_dump(mode="json")
                     ),
                     graph_hash=plugin_graph_hash,
-                    profile_identity=(
-                        None
-                        if plan.run_snapshot.profile is None
-                        else canonical_hash(dict(plan.run_snapshot.profile))
+                    dataset_identity=canonical_hash(
+                        {"plugins": [dict(item) for item in dataset_plugins]}
                     ),
                     data_fingerprint=plan.prepared_dataset_identity,
                     protocol_fingerprint=canonical_hash(

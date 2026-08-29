@@ -77,7 +77,7 @@ class RuntimeArtifactReceipt:
 
 class RuntimeArtifactAdapter(Protocol):
     kind: str
-    policy_version: str
+    policy_id: str
 
     def resolve(self, hub: str, request: RuntimeArtifactRequest) -> ResolvedHubRevision: ...
 
@@ -132,7 +132,7 @@ class RuntimeArtifactAcquirer:
                 stage = "identity"
                 identity = {
                     "schema_version": 2,
-                    "acquisition_policy_version": self._adapter.policy_version,
+                    "acquisition_policy_id": self._adapter.policy_id,
                     "artifact_kind": request.kind,
                     "hub": hub,
                     "hub_priority": list(request.hubs),

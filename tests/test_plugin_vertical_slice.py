@@ -11,7 +11,6 @@ from aiohttp import web
 from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.application.composition.assembly import create_run_snapshot
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.results.reports import ReportQueryService
 
 
@@ -134,15 +133,9 @@ async def _chat_server():
 
 def test_definition_factories_freeze_normalized_plugin_provenance(tmp_path: Path) -> None:
     config = compile_mapping(_definition(tmp_path, "http://127.0.0.1:9"))
-    profile = resolve_profile_binding(
-        config.dataset.profile,
-        config.dataset.profile_settings,
-    )
-
     snapshot = create_run_snapshot(
         config,
-        profile_binding=profile,
-        input_kind=profile.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
 
     assert [item["name"] for item in snapshot.plugin_set] == [

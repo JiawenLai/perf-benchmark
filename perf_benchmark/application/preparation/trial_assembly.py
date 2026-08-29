@@ -181,11 +181,11 @@ PreparationSnapshot = NamedTuple(
 PreparationSnapshot.__new__.__defaults__ = (None,)
 
 
-class TrialPlannerSlot(Protocol):
+class TrialPlanner(Protocol):
     def plan(self, run_id: str, workload: SchedulingWorkload) -> tuple[TrialDescription, ...]: ...
 
 
-class WarmupPlannerSlot(Protocol):
+class WarmupPlanner(Protocol):
     def plan(self, trial: TrialDescription) -> WarmupPlan: ...
 
 
@@ -490,7 +490,7 @@ class _AdaptiveTrialCursor:
         run_id: str,
         workload: SchedulingWorkload,
         trial_config,
-        warmup_planner: WarmupPlannerSlot,
+        warmup_planner: WarmupPlanner,
         budget: AdaptiveBudgetEnvelope,
         criteria,
         stop_criteria,

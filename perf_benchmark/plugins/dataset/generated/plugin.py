@@ -1,4 +1,4 @@
-"""Source-free generation Dataset Plugin (no Profile)."""
+"""Source-free generation Dataset Plugin (no normalizer)."""
 
 from __future__ import annotations
 

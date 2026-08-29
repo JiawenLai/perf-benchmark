@@ -208,6 +208,13 @@ class TrialRuntimeState:
         self._attempts.clear()
         return settled
 
+    async def cancel_attempts(self) -> None:
+        attempts = tuple(self._attempts.values())
+        for attempt in attempts:
+            if not attempt.task.done():
+                attempt.task.cancel()
+        await asyncio.gather(*(attempt.task for attempt in attempts), return_exceptions=True)
+
     @staticmethod
     def _settled(attempt: RuntimeAttempt) -> SettledAttempt:
         if attempt.task.cancelled():

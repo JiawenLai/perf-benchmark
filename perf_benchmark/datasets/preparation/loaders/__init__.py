@@ -15,7 +15,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _parse_remote_locator,
 )
 from perf_benchmark.corpus.normalization import InputBatch
-from perf_benchmark.plugins.host.dataset_aliases import dataset_profile_used_as_locator
+from perf_benchmark.plugins.host.dataset_aliases import dataset_plugin_used_as_locator
 from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec, plugin_registry
 from perf_benchmark.datasets.path_index import iter_disk_sorted_files
 
@@ -61,7 +61,7 @@ class DatasetLoader:
             self.format,
             self.split,
         )
-        confused = dataset_profile_used_as_locator(source_text)
+        confused = dataset_plugin_used_as_locator(source_text)
         if confused is not None:
             raise _missing_local_source(source_text, Path(source_text).expanduser().resolve())
         path = Path(source_text).expanduser().resolve()
@@ -202,14 +202,14 @@ class DatasetLoader:
 
 
 def _missing_local_source(source_text: str, path: Path) -> LoaderError:
-    plugin = dataset_profile_used_as_locator(source_text) or dataset_profile_used_as_locator(
+    plugin = dataset_plugin_used_as_locator(source_text) or dataset_plugin_used_as_locator(
         path
     )
     if plugin is None:
         return LoaderError(f"dataset source does not exist: {path}")
     return LoaderError(
         f"dataset source does not exist: {path}. "
-        f"{source_text.strip()!r} is Dataset Profile identity (plugin {plugin}), not a file. "
+        f"{source_text.strip()!r} is Dataset Plugin identity {plugin}, not a file. "
         "Use a JSONL/dir/Hub locator such as data/openqa.jsonl or openai/gsm8k."
     )
 

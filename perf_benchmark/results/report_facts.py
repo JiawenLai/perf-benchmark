@@ -71,10 +71,9 @@ def read_report_facts(
         },
     }
     scheduling = tuple(
-        {"execution": row[0], "contract_version": row[1], "policy": _object(row[2]),
-         "policy_hash": row[3]}
+        {"execution": row[0], "policy": _object(row[1]), "policy_hash": row[2]}
         for row in connection.execute(
-            "SELECT execution, contract_version, policy_json, policy_hash FROM scheduling_facts "
+            "SELECT execution, policy_json, policy_hash FROM scheduling_facts "
             "WHERE trial_id=? ORDER BY execution", (trial_id,)
         )
     )

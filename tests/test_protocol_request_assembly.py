@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_benchmark
+from support import configured_benchmark, dataset_plugin
 
 import pytest
 from pydantic import ValidationError
@@ -20,7 +20,6 @@ from perf_benchmark.protocols.http import (
     configured_request_middleware_bindings,
 )
 from perf_benchmark.engine.support.observers import configured_response_observer_bindings
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages"):
@@ -28,9 +27,9 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
     source.touch()
     return configured_benchmark(
         target=target,
-        dataset=DatasetConfig(
+        dataset=dataset_plugin(
+            f"{adapter}-dataset",
             path=source,
-            profile=adapter,
             work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
@@ -39,11 +38,9 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
 
 
 def _build_graph(config, **kwargs):
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     return build_plugin_graph(
         config,
-        profile_binding=binding,
-        input_kind=binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
         **kwargs,
     )
 

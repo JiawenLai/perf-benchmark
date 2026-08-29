@@ -20,7 +20,6 @@ def _event(event_id: str, sequence: int = 0) -> EventEnvelope:
     return EventEnvelope(
         event_id,
         sequence,
-        1,
         "run",
         "trial",
         RunPhase.STEADY,

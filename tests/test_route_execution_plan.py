@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from support import configured_benchmark
+from support import configured_benchmark, dataset_plugin
 
 import asyncio
 import json
 import shutil
 import threading
-from dataclasses import replace
 
 import pytest
 from pydantic import ValidationError
@@ -32,12 +31,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.profiles import (
-    ProfileCatalog,
-    built_in_profile_definitions,
-)
 from perf_benchmark.datasets.preparation.routes import (
-    PreparationBinding,
     PreparationRouteKind,
     resolve_preparation_route,
 )
@@ -65,9 +59,9 @@ def _config(tmp_path, *, model: str = "model") -> BenchmarkCompilation:
             model=model,
             extra_body={"nested": {"values": ["one"]}},
         ),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin(
+            "openai-messages-dataset",
             path=source,
-            profile="external-profile",
             work_dir=tmp_path / "work",
             cache_policy="run-scoped",
         ),
@@ -89,17 +83,19 @@ def test_generated_route_decisions_are_immutable(tmp_path):
             "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=None)
+    provider = dataset_plugin(
+        "generated-dataset",
+        tokenizer={"path": tmp_path / "tokenizer"},
+        work_dir=tmp_path / "work",
+        generation=config.generation.model_dump(mode="json"),
+    ).provider
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        dataset_provider=provider,
+    )
 
     with pytest.raises(ValidationError):
         route.generation.count = 3
-
-
-def test_preparation_binding_deeply_freezes_settings():
-    binding = PreparationBinding("profile", "v1", "name", "1", {"values": ["one"]})
-
-    with pytest.raises(TypeError):
-        binding.settings["values"] += ("two",)
 
 
 def test_execution_plan_release_preserves_primary_error_and_collects_cleanup():
@@ -133,19 +129,8 @@ def test_execution_plan_release_preserves_primary_error_and_collects_cleanup():
 
 @pytest.mark.asyncio
 async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path, monkeypatch):
-    base = next(
-        definition
-        for definition in built_in_profile_definitions()
-        if definition.name == "openai-messages"
-    )
-    discoveries = 0
     source_reads = 0
     load = DatasetLoader.load
-
-    def discover(_cls):
-        nonlocal discoveries
-        discoveries += 1
-        return ProfileCatalog((replace(base, name="external-profile"),))
 
     def read_once(self, source):
         nonlocal source_reads
@@ -154,7 +139,6 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path
             raise AssertionError("published source data was reopened")
         return load(self, source)
 
-    monkeypatch.setattr(ProfileCatalog, "discover", classmethod(discover))
     monkeypatch.setattr(DatasetLoader, "load", read_once)
 
     async def preflight_model(*_args):
@@ -168,7 +152,6 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path
         probe_server_diagnostics=probe_server_diagnostics,
     ).prepare(PreparationIntent(_config(tmp_path)))
 
-    assert discoveries == 1
     assert source_reads == 1
     assert plan.route.kind is PreparationRouteKind.SOURCE
     assert plan.route.input_kind is InputKind.CHAT
@@ -176,16 +159,6 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path
     assert plan.prepared_workload_identities == tuple(
         item.prepared_workload.artifact_identity for item in plan.trial_run.snapshot.selections
     )
-    assert [binding.as_dict() for binding in plan.preparation_bindings] == [
-        {
-            "slot": "profile",
-            "contract_version": "dataset-profile-v1",
-            "name": "external-profile",
-            "version": base.version,
-            "settings": {},
-        }
-    ]
-    assert not hasattr(plan.preparation_bindings[0], "instantiate")
     feed = ParquetWorkloadFeed(
         plan.trial_run.snapshot.selections[0].prepared_workload,
         FeedPlan(rank_count=1),
@@ -212,17 +185,6 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path
 async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cancellation(
     tmp_path, monkeypatch, cancelled
 ):
-    base = next(
-        definition
-        for definition in built_in_profile_definitions()
-        if definition.name == "openai-messages"
-    )
-    monkeypatch.setattr(
-        ProfileCatalog,
-        "discover",
-        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
-    )
-
     async def preflight_model(*_args):
         if cancelled:
             raise asyncio.CancelledError
@@ -250,16 +212,6 @@ async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cance
 async def test_cancellation_during_dataset_acquisition_releases_published_scope(
     tmp_path, monkeypatch
 ):
-    base = next(
-        definition
-        for definition in built_in_profile_definitions()
-        if definition.name == "openai-messages"
-    )
-    monkeypatch.setattr(
-        ProfileCatalog,
-        "discover",
-        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
-    )
     original = PreparedDatasetScope.acquire
     published = threading.Event()
     resume = threading.Event()
@@ -299,16 +251,6 @@ async def test_cancellation_during_dataset_acquisition_releases_published_scope(
 
 @pytest.mark.asyncio
 async def test_trial_preparation_failure_releases_published_selection(tmp_path, monkeypatch):
-    base = next(
-        definition
-        for definition in built_in_profile_definitions()
-        if definition.name == "openai-messages"
-    )
-    monkeypatch.setattr(
-        ProfileCatalog,
-        "discover",
-        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
-    )
     monkeypatch.setattr(
         SelectionAssemblyService,
         "_materialize_selected_workload",
@@ -334,16 +276,6 @@ async def test_trial_preparation_failure_releases_published_selection(tmp_path, 
 async def test_cancellation_during_trial_preparation_releases_published_artifacts(
     tmp_path, monkeypatch
 ):
-    base = next(
-        definition
-        for definition in built_in_profile_definitions()
-        if definition.name == "openai-messages"
-    )
-    monkeypatch.setattr(
-        ProfileCatalog,
-        "discover",
-        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
-    )
     published = threading.Event()
     resume = threading.Event()
 

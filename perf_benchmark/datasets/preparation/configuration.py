@@ -81,8 +81,6 @@ GenerationConfig = Annotated[
 class DatasetPreparationConfig(StrictModel):
     path: str | Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
-    profile: str | None = None
-    profile_settings: dict[str, Any] = Field(default_factory=dict)
     split: str = "train"
     tokenizer: Path | None = None
     generation: GenerationConfig | None = None
@@ -90,15 +88,6 @@ class DatasetPreparationConfig(StrictModel):
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
-
-    @field_validator("profile")
-    @classmethod
-    def reject_automatic_profile(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("dataset.profile must not be empty")
-        if value == "auto":
-            raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
-        return value
 
     @field_validator("split")
     @classmethod
@@ -118,13 +107,9 @@ class DatasetPreparationConfig(StrictModel):
                 raise ValueError("tokenizer-random forbids dataset.path")
             if self.format is not None:
                 raise ValueError("tokenizer-random forbids dataset.format")
-            if self.profile is not None or self.profile_settings:
-                raise ValueError("tokenizer-random forbids Profile bindings")
         else:
             if self.generation is not None and self.path is None:
                 raise ValueError(f"{self.generation.kind} requires dataset.path")
-            if self.profile is None:
-                raise ValueError("dataset.profile is required for source-backed preparation")
         return self
 
 
@@ -132,8 +117,6 @@ class DatasetPreparationConfig(StrictModel):
 class DatasetPreparationIntent:
     source_locator: str | None
     format: str | None
-    profile: str | None
-    profile_settings: Mapping[str, Any]
     split: str
     tokenizer: Path | None
     generation: GenerationConfig | None
@@ -147,8 +130,6 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
     return DatasetPreparationIntent(
         source_locator=None if config.path is None else str(config.path),
         format=config.format,
-        profile=config.profile,
-        profile_settings=dict(config.profile_settings),
         split=config.split,
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
         generation=config.generation,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from pathlib import Path
@@ -13,7 +15,6 @@ from perf_benchmark.application.preparation.tokenization import (
 from perf_benchmark.application.preparation.dataset_preparation import preparation_config
 from perf_benchmark.application.run.benchmark import TrialApplicationResult, run_benchmark
 from perf_benchmark.config import (
-    DatasetConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -24,7 +25,6 @@ from perf_benchmark.datasets.preparation.configuration import (
 )
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
-    resolve_profile_binding,
 )
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
 from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
@@ -32,13 +32,15 @@ from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 
 def _dataset(tmp_path: Path, *, normalizer: str = "gsm8k", tokenizer=None, generation=None):
     source_free = generation and generation["kind"] == "tokenizer-random"
-    return DatasetConfig(
-        path=None if source_free else tmp_path / "data.jsonl",
-        profile=None if source_free else normalizer,
+    plugin = "generated-dataset" if source_free else f"{normalizer}-dataset"
+    config = dict(
         tokenizer=tokenizer,
         generation=generation,
         work_dir=tmp_path / "work",
     )
+    if not source_free:
+        config["path"] = tmp_path / "data.jsonl"
+    return dataset_plugin(plugin, **config)
 
 
 def test_unused_tokenizer_is_not_validated_or_opened(tmp_path: Path) -> None:
@@ -49,7 +51,7 @@ def test_unused_tokenizer_is_not_validated_or_opened(tmp_path: Path) -> None:
         tokenizer={"path": missing},
     )
 
-    resolved = resolve_dataset_tokenizer(dataset, "private-model", required=False)
+    resolved = resolve_dataset_tokenizer(dataset.provider.config, "private-model", required=False)
 
     assert resolved.tokenizer is None
     assert not missing.exists()
@@ -81,7 +83,7 @@ def test_required_tokenizer_without_locator_infers_target_model_and_tries_hub(
     )
 
     resolved = resolve_dataset_tokenizer(
-        _dataset(tmp_path, tokenizer=None),
+        _dataset(tmp_path, tokenizer=None).provider.config,
         "moonshotai/Kimi-K3",
         required=True,
     )
@@ -111,7 +113,7 @@ def test_hub_failure_falls_back_to_exact_verified_bundled_tokenizer(
     )
 
     resolved = resolve_dataset_tokenizer(
-        _dataset(tmp_path, tokenizer=None),
+        _dataset(tmp_path, tokenizer=None).provider.config,
         "deepseek-ai/DeepSeek-V4-Flash",
         required=True,
     )
@@ -126,7 +128,7 @@ def test_unmatched_private_model_requires_explicit_local_tokenizer_path(
 ) -> None:
     with pytest.raises(ValueError, match="explicit local tokenizer path"):
         resolve_dataset_tokenizer(
-            _dataset(tmp_path, tokenizer=None),
+            _dataset(tmp_path, tokenizer=None).provider.config,
             "self-deployed-private-model",
             required=True,
         )
@@ -134,14 +136,9 @@ def test_unmatched_private_model_requires_explicit_local_tokenizer_path(
 
 def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path) -> None:
     def requirement(dataset, selection):
-        binding = (
-            None
-            if dataset.profile is None
-            else resolve_profile_binding(dataset.profile, dataset.profile_settings)
-        )
         route = resolve_preparation_route(
-            derive_preparation_intent(preparation_config(dataset, object())),
-            profile_binding=binding,
+            derive_preparation_intent(preparation_config(dataset.provider.config, object())),
+            dataset_provider=dataset.provider,
         )
         return derive_tokenizer_requirement(route)
 
@@ -213,10 +210,9 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
     await run_benchmark(
         configured_benchmark(
             target=TargetConfig(base_url="http://localhost", model="private-model"),
-            dataset=DatasetConfig(
+            dataset=dataset_plugin('openai-messages-dataset', 
                 path=source,
-                profile="openai-messages",
-                tokenizer={"path": missing},
+                                tokenizer={"path": missing},
                 work_dir=tmp_path / "work",
             ),
             trials=ClosedLoopTrialsConfig(

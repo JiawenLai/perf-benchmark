@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import asyncio
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +11,6 @@ import pytest
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import DatasetConfig
@@ -27,20 +28,17 @@ def _selection(tmp_path: Path, write_jsonl):
         "identity.jsonl",
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    binding = resolve_dataset_profile_binding(dataset)
     scope = PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
     prepared = scope.prepared
     selection_service = configured_selection_assembly(
@@ -136,20 +134,17 @@ def test_prepared_workload_publish_failure_removes_target_and_staging(
         "publish-failure.jsonl",
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "prepared-publish-failure",
+                work_dir=tmp_path / "prepared-publish-failure",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    binding = resolve_dataset_profile_binding(dataset)
     scope = PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
     selection_dir = tmp_path / "selection-publish-failure"
     service = configured_selection_assembly(

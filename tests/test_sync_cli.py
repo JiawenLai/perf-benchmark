@@ -11,7 +11,7 @@ from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.cli.commands.sync import run_sync
 from perf_benchmark.cli import main
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.plugins.delivery.mysql_result_sink.sink import write_canonical_projection
 from perf_benchmark.results.run_projection import complete_run_projection
 
@@ -50,7 +50,7 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
         connection.execute("UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute("UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute(
-            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
+            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 "run-a-trial",
@@ -61,7 +61,7 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
                 "value",
                 1.0,
                 "req/s",
-                FORMULA_VERSION,
+                FORMULA_ID,
             ),
         )
     complete_run_projection(result_database, "run-a", ("mysql",))

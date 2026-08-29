@@ -135,17 +135,29 @@ class LoadEngine:
     async def run_trial(self, trial: TrialInput) -> TrialExecutionSummary:
         arrival_mode = trial.policy.arrival_mode
         session_trial = trial.limits.max_active_sessions > 0
-        _LOG.info(
-            "engine_trial_begin run_id=%s trial_id=%s arrival_mode=%s session_trial=%s "
-            "duration_ns=%s max_in_flight=%s max_active_sessions=%s",
-            trial.run_id,
-            trial.trial_id,
-            arrival_mode.value,
-            session_trial,
-            trial.duration_ns,
-            trial.limits.max_in_flight,
-            trial.limits.max_active_sessions,
-        )
+        if session_trial:
+            _LOG.info(
+                "engine_trial_begin run_id=%s trial_id=%s arrival_mode=%s session_trial=%s "
+                "duration_ns=%s max_in_flight=%s max_active_sessions=%s",
+                trial.run_id,
+                trial.trial_id,
+                arrival_mode.value,
+                session_trial,
+                trial.duration_ns,
+                trial.limits.max_in_flight,
+                trial.limits.max_active_sessions,
+            )
+        else:
+            _LOG.info(
+                "engine_trial_begin run_id=%s trial_id=%s arrival_mode=%s session_trial=%s "
+                "duration_ns=%s max_in_flight=%s",
+                trial.run_id,
+                trial.trial_id,
+                arrival_mode.value,
+                session_trial,
+                trial.duration_ns,
+                trial.limits.max_in_flight,
+            )
         if session_trial and arrival_mode not in {
             ArrivalMode.CAPACITY,
             ArrivalMode.PERMIT,
@@ -518,7 +530,8 @@ class LoadEngine:
                 trial.trial_id,
                 TrialDrainTimedOut(pending_count, timeout_s),
             )
-            raise DrainTimeoutError(pending_count, timeout_s)
+            await runtime.cancel_attempts()
+            return False
         await self._record_trial_wait(
             runtime,
             self._wait_for_trial_work(runtime, runtime.drain_deadline_ns),

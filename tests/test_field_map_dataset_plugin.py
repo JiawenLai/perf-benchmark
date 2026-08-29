@@ -1,6 +1,8 @@
-"""field-map Dataset Plugin owns Profile Normalizer (TDD seam)."""
+"""field-map Dataset Plugin owns its normalizer."""
 
 from __future__ import annotations
+
+from support import dataset_plugin
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.corpus import InputKind
@@ -12,11 +14,13 @@ from perf_benchmark.corpus.normalization import (
     normalize_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-
-
 def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
-    definition = next(item for item in built_in_profile_definitions() if item.name == "field-map")
+    instance = dataset_plugin(
+        "field-map-dataset",
+        path="rows.jsonl",
+        settings={"prompt": "question", "answer": "gold", "id": "qid"},
+    )
+    provider = instance.provider
     batch = InputBatch(
         source_record_batch([{"qid": "q-7", "question": "What is 2+2?", "gold": "4"}]),
         BatchContext(
@@ -27,10 +31,10 @@ def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
         ),
     )
     normalized = normalize_batch(
-        definition.create({"prompt": "question", "answer": "gold", "id": "qid"}),
+        provider.create_normalizer(),
         batch,
-        f"{definition.name}@{definition.version}",
-        capabilities=definition.capabilities,
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
         unit_kind="independent",
     )
     records = tuple(record for output in normalized.batches for record in canonical_records(output))
@@ -41,4 +45,7 @@ def test_field_map_plugin_maps_configured_fields_to_chat_canonical() -> None:
     assert record.input_kind == InputKind.CHAT
     assert record.model_input == ChatInput((Message("user", "What is 2+2?"),))
     assert record.historical_response == "4"
-    assert record.metadata == {"profile": "field-map", "prompt_field": "question"}
+    assert record.metadata == {
+        "dataset_plugin": "field-map-dataset",
+        "prompt_field": "question",
+    }

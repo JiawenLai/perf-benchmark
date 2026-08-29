@@ -19,7 +19,7 @@ from perf_benchmark.results.reports import (
     ReportQueryService,
     exporter_bindings,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.plugins.delivery.console_reporter.render import _print_persisted_facts
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.schema import ResultDatabase
@@ -35,13 +35,13 @@ def _database(path: Path) -> Path:
     with sqlite3.connect(path) as connection:
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES ('run-a-trial-0001','trial','','overall',?,?,?,?, ?)",
             (
-                ("request_throughput", "value", 4.0, "req/s", FORMULA_VERSION),
-                ("ttft", "mean", 100.0, "ms", FORMULA_VERSION),
-                ("ttft", "p95", 150.0, "ms", FORMULA_VERSION),
-                ("capacity", "passed", 1.0, "boolean", FORMULA_VERSION),
+                ("request_throughput", "value", 4.0, "req/s", FORMULA_ID),
+                ("ttft", "mean", 100.0, "ms", FORMULA_ID),
+                ("ttft", "p95", 150.0, "ms", FORMULA_ID),
+                ("capacity", "passed", 1.0, "boolean", FORMULA_ID),
             ),
         )
     return path
@@ -555,15 +555,15 @@ def test_trial_csv_and_requests_csv_keep_distinct_granularity(tmp_path: Path) ->
     with sqlite3.connect(database) as connection:
         connection.execute(
             "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
-            (trial_id, FORMULA_VERSION),
+            (trial_id, FORMULA_ID),
         )
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
             "availability,unavailable_reason) VALUES "
             "(?,'trial','','overall','ttft','std',?,'ms',?,?,?)",
             (
-                (trial_id, None, FORMULA_VERSION, "unavailable", "insufficient_samples"),
+                (trial_id, None, FORMULA_ID, "unavailable", "insufficient_samples"),
                 (trial_id, 999.0, "5", "available", None),
             ),
         )
@@ -627,15 +627,15 @@ def test_trial_xlsx_separates_statistics_requests_and_metadata(tmp_path: Path) -
     with sqlite3.connect(database) as connection:
         connection.execute(
             "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
-            (trial_id, FORMULA_VERSION),
+            (trial_id, FORMULA_ID),
         )
         connection.execute(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
             "availability,unavailable_reason) VALUES "
             "(?,'trial','','overall','ttft','std',NULL,'ms',?,'unavailable',"
             "'insufficient_samples')",
-            (trial_id, FORMULA_VERSION),
+            (trial_id, FORMULA_ID),
         )
         for request_id in ("request-a", "request-b"):
             connection.execute(
@@ -683,7 +683,7 @@ def test_report_query_exposes_only_canonical_metric_point_summary(tmp_path: Path
     _insert_run(database, "run-a", trial_id="trial-a")
     with sqlite3.connect(database) as connection:
         connection.execute(
-            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
+            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 "trial-a",
@@ -694,7 +694,7 @@ def test_report_query_exposes_only_canonical_metric_point_summary(tmp_path: Path
                 "value",
                 3.5,
                 "req/s",
-                FORMULA_VERSION,
+                FORMULA_ID,
             ),
         )
         connection.execute(
@@ -726,7 +726,7 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
     with sqlite3.connect(database) as connection:
         connection.execute(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 "run-b-trial-0001",
@@ -737,7 +737,7 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
                 "value",
                 5.0,
                 "req/s",
-                FORMULA_VERSION,
+                FORMULA_ID,
             ),
         )
     report = ReportQueryService(database).build_comparison(("run-a", "run-b"))
@@ -763,7 +763,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
     with sqlite3.connect(database) as connection:
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id,"
             "availability,unavailable_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 (
@@ -775,7 +775,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
                     "am",
                     100.0,
                     "ms",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     "available",
                     None,
                 ),
@@ -788,7 +788,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
                     "am",
                     150.0,
                     "ms",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     "available",
                     None,
                 ),
@@ -801,7 +801,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
                     "value",
                     0.0,
                     "ratio",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     "available",
                     None,
                 ),
@@ -814,7 +814,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
                     "value",
                     0.5,
                     "ratio",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     "available",
                     None,
                 ),
@@ -827,7 +827,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
                     "p99",
                     900.0,
                     "ms",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                     "available",
                     None,
                 ),
@@ -964,7 +964,7 @@ def test_comparison_html_and_xlsx_separate_point_and_trial_statistics(
     with sqlite3.connect(database) as connection:
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 (
@@ -1020,7 +1020,7 @@ def test_comparison_html_and_xlsx_separate_point_and_trial_statistics(
                     "twm",
                     8.0,
                     "ms/token",
-                    FORMULA_VERSION,
+                    FORMULA_ID,
                 ),
             ),
         )
@@ -1083,18 +1083,18 @@ def test_comparison_trial_statistics_align_by_repetition_identity(tmp_path: Path
         connection.execute("UPDATE trials SET status='completed'")
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES (?,'trial','','overall','ttft','am',?,'ms',?)",
             (
-                ("run-a-rep-1", 10.0, FORMULA_VERSION),
-                ("run-a-rep-2", 20.0, FORMULA_VERSION),
-                ("run-b-rep-1", 15.0, FORMULA_VERSION),
-                ("run-b-rep-2", 10.0, FORMULA_VERSION),
+                ("run-a-rep-1", 10.0, FORMULA_ID),
+                ("run-a-rep-2", 20.0, FORMULA_ID),
+                ("run-b-rep-1", 15.0, FORMULA_ID),
+                ("run-b-rep-2", 10.0, FORMULA_ID),
             ),
         )
         connection.executemany(
             "INSERT INTO metric_points("
-            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_id"
             ") VALUES (?,'sweep-point',?,'overall','repetition_qualified','value',"
             "1,'boolean','repetition-v2')",
             (

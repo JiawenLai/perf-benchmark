@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS = frozenset({"repetition-v2"})
+SUPPORTED_SWEEP_POINT_FORMULA_IDS = frozenset({"repetition-v2"})
 # Catalog × 5 windows × 9 repetition summaries plus overall TrialReportSummary scalars.
 MAX_SWEEP_POINT_METRICS = 16_384
 
@@ -21,7 +21,7 @@ class SweepPointMetricEvidence:
     statistic_source: str
     value: float | None
     unit: str
-    formula_version: str
+    formula_id: str
     availability: str
     unavailable_reason: str | None
     valid_sample_count: int | None
@@ -33,7 +33,7 @@ class SweepPointMetricEvidence:
 class SweepPointEvidence:
     point_id: str
     anchor_trial_id: str
-    formula_version: str
+    formula_id: str
     metrics: tuple[SweepPointMetricEvidence, ...]
     point_qualified: bool | None
 
@@ -46,7 +46,7 @@ def metric_row(item: SweepPointMetricEvidence) -> tuple[object, ...]:
         item.statistic,
         item.value,
         item.unit,
-        item.formula_version,
+        item.formula_id,
         item.availability,
         item.unavailable_reason,
         item.valid_sample_count,
@@ -79,7 +79,7 @@ def remote_metric_facts(evidence: SweepPointEvidence) -> Iterator[dict[str, obje
             "statistic": item.statistic,
             "value": item.value,
             "unit": item.unit,
-            "formula_version": item.formula_version,
+            "formula_id": item.formula_id,
             "availability": item.availability,
             "unavailable_reason": item.unavailable_reason,
             "valid_sample_count": item.valid_sample_count,
@@ -102,7 +102,7 @@ def read_sweep_point_evidence(
     connection = sqlite3.connect(path)
     try:
         cursor = connection.execute(
-            "SELECT trial_id, window, metric, statistic, value, unit, formula_version, "
+            "SELECT trial_id, window, metric, statistic, value, unit, formula_id, "
             "availability, unavailable_reason, valid_sample_count, expected_sample_count, "
             "missing_sample_count FROM metric_points WHERE scope='sweep-point' AND scope_id=? "
             "ORDER BY window, metric, statistic",
@@ -119,15 +119,15 @@ def read_sweep_point_evidence(
         if not rows:
             raise KeyError(f"Sweep Point not found: {point_id}")
         anchor_trial_id = str(rows[0][0])
-        formula_versions = {str(row[6]) for row in rows}
-        if len(formula_versions) != 1 or not formula_versions <= SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS:
+        formula_ids = {str(row[6]) for row in rows}
+        if len(formula_ids) != 1 or not formula_ids <= SUPPORTED_SWEEP_POINT_FORMULA_IDS:
             raise ValueError(
                 f"unsupported Sweep Point evidence formula version(s): "
-                f"{sorted(formula_versions)!r}"
+                f"{sorted(formula_ids)!r}"
             )
-        formula_version = next(iter(formula_versions))
+        formula_id = next(iter(formula_ids))
         metrics = tuple(
-            _metric_from_row(row, formula_version, anchor_trial_id, point_id)
+            _metric_from_row(row, formula_id, anchor_trial_id, point_id)
             for row in rows
         )
         identities = [(item.window, item.metric, item.statistic) for item in metrics]
@@ -142,7 +142,7 @@ def read_sweep_point_evidence(
         _validate_sample_facts(metrics, point_id)
         if qualification is None:
             raise ValueError(f"Sweep Point {point_id!r} has no qualification fact")
-        return SweepPointEvidence(point_id, anchor_trial_id, formula_version, metrics, point_qualified)
+        return SweepPointEvidence(point_id, anchor_trial_id, formula_id, metrics, point_qualified)
     finally:
         connection.close()
 
@@ -179,7 +179,7 @@ def iter_sweep_point_evidence(
 
 
 def _metric_from_row(
-    row: tuple[object, ...], formula_version: str, anchor_trial_id: str, point_id: str
+    row: tuple[object, ...], formula_id: str, anchor_trial_id: str, point_id: str
 ) -> SweepPointMetricEvidence:
     (
         trial_id,
@@ -215,7 +215,7 @@ def _metric_from_row(
     return SweepPointMetricEvidence(
         str(window), str(metric), statistic, kind, source,
         None if value is None else float(value), str(unit),
-        formula_version, str(availability), None if reason is None else str(reason), *counts,
+        formula_id, str(availability), None if reason is None else str(reason), *counts,
     )
 
 

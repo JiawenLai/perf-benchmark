@@ -4,9 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 12
-SCHEMA_ID = "perf-benchmark-results-v12"
-PROJECTION_CONTRACT_VERSION = "2"
+SCHEMA_ID = "perf-benchmark-results-v13"
 
 
 class ResultDatabase:
@@ -41,11 +39,10 @@ def canonical_json(value: object) -> str:
 
 _CANONICAL_SCHEMA = f"""
 CREATE TABLE schema_info (
-  version INTEGER PRIMARY KEY,
-  schema_id TEXT NOT NULL UNIQUE,
+  schema_id TEXT PRIMARY KEY,
   applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-INSERT INTO schema_info(version, schema_id) VALUES ({CURRENT_SCHEMA_VERSION}, '{SCHEMA_ID}');
+INSERT INTO schema_info(schema_id) VALUES ('{SCHEMA_ID}');
 
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY,
@@ -77,8 +74,7 @@ CREATE TABLE trials (
   workload_kind TEXT NOT NULL,
   workload_config_json TEXT NOT NULL,
   projection_policy_json TEXT NOT NULL DEFAULT '{{}}',
-  projection_contract_version TEXT NOT NULL DEFAULT '{PROJECTION_CONTRACT_VERSION}',
-  projection_formula_version TEXT NOT NULL DEFAULT '1',
+  projection_formula_id TEXT NOT NULL DEFAULT '1',
   measured_start_ns INTEGER,
   measured_end_ns INTEGER,
   steady_duration_ns INTEGER,
@@ -169,7 +165,6 @@ CREATE INDEX idx_arrival_facts_trial_kind ON arrival_facts(trial_id, kind);
 CREATE TABLE scheduling_facts (
   trial_id TEXT NOT NULL,
   execution TEXT NOT NULL,
-  contract_version TEXT NOT NULL,
   policy_json TEXT NOT NULL,
   policy_hash TEXT,
   PRIMARY KEY (trial_id, execution)
@@ -213,7 +208,7 @@ CREATE TABLE metric_samples (
   request_id TEXT NOT NULL,
   metric TEXT NOT NULL,
   value REAL NOT NULL,
-  formula_version TEXT NOT NULL
+  formula_id TEXT NOT NULL
 );
 CREATE INDEX idx_metric_distribution ON metric_samples(trial_id, metric, value);
 
@@ -226,13 +221,13 @@ CREATE TABLE metric_points (
   statistic TEXT NOT NULL,
   value REAL,
   unit TEXT NOT NULL,
-  formula_version TEXT NOT NULL,
+  formula_id TEXT NOT NULL,
   availability TEXT NOT NULL DEFAULT 'available',
   unavailable_reason TEXT,
   valid_sample_count INTEGER,
   expected_sample_count INTEGER,
   missing_sample_count INTEGER,
-  PRIMARY KEY (trial_id, scope, scope_id, window, metric, statistic, formula_version)
+  PRIMARY KEY (trial_id, scope, scope_id, window, metric, statistic, formula_id)
 );
 CREATE INDEX idx_metric_points_trial_window
   ON metric_points(trial_id, window, metric, statistic);
@@ -245,8 +240,8 @@ CREATE TABLE trial_windows (
   duration_ns INTEGER,
   available INTEGER NOT NULL,
   unavailable_reason TEXT,
-  formula_version TEXT NOT NULL,
-  PRIMARY KEY (trial_id, window, formula_version)
+  formula_id TEXT NOT NULL,
+  PRIMARY KEY (trial_id, window, formula_id)
 );
 CREATE INDEX idx_trial_windows_trial ON trial_windows(trial_id, window);
 
@@ -313,10 +308,10 @@ def _verify_canonical_schema(
     if actual != expected:
         _incompatible("database structure differs from the canonical schema")
     try:
-        identity_rows = connection.execute("SELECT version, schema_id FROM schema_info").fetchall()
+        identity_rows = connection.execute("SELECT schema_id FROM schema_info").fetchall()
     except sqlite3.DatabaseError as error:
         raise RuntimeError(f"incompatible result database: {error}") from error
-    if identity_rows != [(CURRENT_SCHEMA_VERSION, SCHEMA_ID)]:
+    if identity_rows != [(SCHEMA_ID,)]:
         _incompatible(f"unknown schema identity {identity_rows!r}")
 
 

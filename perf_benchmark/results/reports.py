@@ -9,10 +9,10 @@ from typing import Any, Iterable, Mapping, NamedTuple
 
 from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 from perf_benchmark.plugins.host.contracts import ExporterDefinition
-from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.formulas import FORMULA_ID
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts
-from perf_benchmark.results.evidence import SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS
+from perf_benchmark.results.evidence import SUPPORTED_SWEEP_POINT_FORMULA_IDS
 from perf_benchmark.results.run_status import (
     run_ids_in_database_order,
     validate_run_ids,
@@ -299,7 +299,7 @@ class ReportQueryService:
     def _comparison_statistics(self, run_ids, run_statuses, models):
         self.max_rows_buffered = 0
         placeholders = ",".join("?" for _ in run_ids)
-        point_versions = tuple(sorted(SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS))
+        point_versions = tuple(sorted(SUPPORTED_SWEEP_POINT_FORMULA_IDS))
         point_placeholders = ",".join("?" for _ in point_versions)
         run_order = " ".join(f"WHEN ? THEN {index}" for index, _run_id in enumerate(run_ids))
         query = f"""
@@ -315,9 +315,9 @@ class ReportQueryService:
               FROM trials bt
               JOIN metric_points bp ON bp.trial_id=bt.trial_id
               WHERE bt.run_id=? AND bt.status='completed'
-                AND ((bp.scope='trial' AND bp.formula_version=?) OR
+                AND ((bp.scope='trial' AND bp.formula_id=?) OR
                      (bp.scope='sweep-point'
-                      AND bp.formula_version IN ({point_placeholders})))
+                      AND bp.formula_id IN ({point_placeholders})))
             )
             SELECT t.run_id, t.trial_id, t.workload_kind, t.workload_config_json,
                    t.projection_policy_json, p.scope, p.scope_id, p.window, p.metric,
@@ -334,9 +334,9 @@ class ReportQueryService:
              AND (p.scope!='trial' OR b.repetition_index=COALESCE(
                    json_extract(t.projection_policy_json, '$.repetition_index'), 1))
             WHERE t.run_id IN ({placeholders}) AND t.status='completed'
-              AND ((p.scope='trial' AND p.formula_version=?) OR
+              AND ((p.scope='trial' AND p.formula_id=?) OR
                    (p.scope='sweep-point'
-                    AND p.formula_version IN ({point_placeholders})))
+                    AND p.formula_id IN ({point_placeholders})))
             ORDER BY p.scope, t.workload_kind, t.workload_config_json, p.window,
                      p.metric, p.statistic, p.unit,
                      CASE WHEN p.scope='trial' THEN COALESCE(
@@ -347,10 +347,10 @@ class ReportQueryService:
         """
         params = (
             run_ids[0],
-            FORMULA_VERSION,
+            FORMULA_ID,
             *point_versions,
             *run_ids,
-            FORMULA_VERSION,
+            FORMULA_ID,
             *point_versions,
             *run_ids,
         )
@@ -453,10 +453,10 @@ class ReportQueryService:
                 "SELECT p.trial_id,p.window,w.start_ns,w.end_ns,w.duration_ns,"
                 "p.metric,p.statistic,p.value,p.unit,p.availability,p.unavailable_reason "
                 "FROM metric_points p LEFT JOIN trial_windows w ON w.trial_id=p.trial_id "
-                "AND w.window=p.window AND w.formula_version=p.formula_version "
-                f"WHERE p.trial_id=? AND p.scope='trial' AND p.formula_version=? "
+                "AND w.window=p.window AND w.formula_id=p.formula_id "
+                f"WHERE p.trial_id=? AND p.scope='trial' AND p.formula_id=? "
                 f"ORDER BY {window_order},p.metric,p.statistic",
-                (trial_id, FORMULA_VERSION),
+                (trial_id, FORMULA_ID),
             )
             while rows := cursor.fetchmany(self.fetch_batch_size):
                 self.max_rows_buffered = max(self.max_rows_buffered, len(rows))

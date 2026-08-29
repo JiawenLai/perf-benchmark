@@ -14,7 +14,7 @@ from perf_benchmark.plugins.dataset.independent_support import (
 
 
 class OpenAICompletionsDatasetPlugin(IndependentDatasetPlugin):
-    profile = "openai-completions"
+    plugin = "openai-completions-dataset"
     input_kind = InputKind.COMPLETION
 
     def normalize_row(
@@ -38,7 +38,6 @@ class OpenAICompletionsDatasetPlugin(IndependentDatasetPlugin):
 
 PLUGIN = OpenAICompletionsDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -49,6 +48,5 @@ __all__ = [
     "OpenAICompletionsDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

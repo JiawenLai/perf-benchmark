@@ -9,7 +9,7 @@ from perf_benchmark.plugins.dataset.contract import ConversationDatasetPlugin, n
 
 
 class LoogleDatasetPlugin(ConversationDatasetPlugin):
-    profile = "loogle"
+    plugin = "loogle-dataset"
     unit_kinds = ("independent", "session")
     live_text_continuation = True
 
@@ -35,11 +35,10 @@ class LoogleDatasetPlugin(ConversationDatasetPlugin):
 
 PLUGIN = LoogleDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["LoogleDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["LoogleDatasetPlugin", "SPEC", "PLUGIN", "register"]
