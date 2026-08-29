@@ -1,6 +1,6 @@
-"""Stable normalized corpus objects shared by loaders, plugins, and execution."""
+"""Stable canonical objects shared by loaders, plugins, and execution."""
 
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus.records import (
     Corpus,
     HistoricalTokenUsage,
     InputKind,
@@ -9,6 +9,10 @@ from perf_benchmark.datasets.preparation import (
     Sample,
     ToolCall,
     ToolDefinition,
+    record_from_json,
+    record_from_obj,
+    record_to_json,
+    record_to_obj,
 )
 from perf_benchmark.corpus.normalization import (
     BatchContext,
@@ -32,4 +36,8 @@ __all__ = [
     "Sample",
     "ToolCall",
     "ToolDefinition",
+    "record_from_json",
+    "record_from_obj",
+    "record_to_json",
+    "record_to_obj",
 ]

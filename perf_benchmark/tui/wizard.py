@@ -15,7 +15,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.models import EffectiveConfig
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 from perf_benchmark.plugins.host.registry import PluginSpec, plugin_registry
 from perf_benchmark.plugins.host.dataset_aliases import (
     dataset_plugin_for_alias,
@@ -430,9 +430,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
                     prompt="Model id. May be empty.",
                     kind="field",
                     yaml_path="plugins[api].config.model",
-                    default=(
-                        str(current_model) if current_model not in {None, ""} else None
-                    ),
+                    default=(str(current_model) if current_model not in {None, ""} else None),
                     required=False,
                     meaning="Enter keeps empty. Preflight can fill it later.",
                 )
@@ -457,9 +455,7 @@ def wizard_steps(state: WizardState) -> list[WizardStep]:
                 f"keep YAML Delivery Activations ({len(state.kept_deliveries)}) [current]",
             )
         )
-    extra_opts.extend(
-        (item.name, f"kind {item.kind}") for item in delivery_descriptors()
-    )
+    extra_opts.extend((item.name, f"kind {item.kind}") for item in delivery_descriptors())
     steps.append(
         WizardStep(
             id="delivery",
@@ -505,8 +501,7 @@ def _dataset_config_steps(state: WizardState) -> list[WizardStep]:
             kind="field",
             yaml_path="plugins[corpus].config.tokenizer.path",
             default=str(
-                (state.dataset_config.get("tokenizer") or {}).get("path")
-                or "/models/tokenizer"
+                (state.dataset_config.get("tokenizer") or {}).get("path") or "/models/tokenizer"
             ),
             meaning="generation defaults to tokenizer-random chat; path/profile stay unset",
         )
@@ -560,7 +555,11 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
                 continue
         if name in _OBJECT_DEFAULTS and name not in {"generation", "tokenizer"}:
             current = config.get(name)
-            default = _dump_scalar(current) if current is not None else _dump_scalar(_OBJECT_DEFAULTS[name])
+            default = (
+                _dump_scalar(current)
+                if current is not None
+                else _dump_scalar(_OBJECT_DEFAULTS[name])
+            )
             steps.append(
                 WizardStep(
                     id=step_id,
@@ -576,9 +575,7 @@ def _schema_field_steps(state: WizardState, contract: str, plugin: str) -> list[
             continue
         current = config.get(name)
         default = (
-            _dump_scalar(current)
-            if current not in {None, ""}
-            else _SCALAR_DEFAULTS.get(name, "")
+            _dump_scalar(current) if current not in {None, ""} else _SCALAR_DEFAULTS.get(name, "")
         )
         steps.append(
             WizardStep(
@@ -632,9 +629,7 @@ def wizard_current_value(state: WizardState, step_id: str) -> str | None:
     return _dump_scalar(raw)
 
 
-def _step_schema_field(
-    state: WizardState, step: WizardStep
-) -> tuple[type[BaseModel], str] | None:
+def _step_schema_field(state: WizardState, step: WizardStep) -> tuple[type[BaseModel], str] | None:
     """Map a field step to its Plugin config schema and top-level field name."""
 
     if step.kind != "field":
@@ -711,7 +706,9 @@ def apply_wizard_value(state: WizardState, step: WizardStep, value: str) -> None
             tokenizer = state.dataset_config.get("tokenizer") or dict(_OBJECT_DEFAULTS["tokenizer"])
             state.dataset_config = {
                 "generation": dict(DEFAULT_GENERATION),
-                "tokenizer": dict(tokenizer) if isinstance(tokenizer, Mapping) else {"path": str(tokenizer)},
+                "tokenizer": dict(tokenizer)
+                if isinstance(tokenizer, Mapping)
+                else {"path": str(tokenizer)},
             }
         return
     if step.id == "dataset.path":
@@ -817,23 +814,23 @@ def definition_yaml(state: WizardState) -> str:
     return yaml.safe_dump(definition_mapping(state), sort_keys=False, allow_unicode=True)
 
 
-def compile_wizard_definition(state: WizardState) -> EffectiveConfig:
+def compile_wizard_definition(state: WizardState) -> BenchmarkCompilation:
     return compile_mapping(definition_mapping(state))
 
 
-def hydrate_wizard(config: EffectiveConfig) -> WizardState:
+def hydrate_wizard(config: BenchmarkCompilation) -> WizardState:
     state = WizardState(
-        fact_store=str(config.results.database),
-        seed=int(config.seed),
+        fact_store=str(config.chassis.fact_store.database),
+        seed=int(config.chassis.seed),
     )
     kept: list[dict[str, Any]] = []
-    for item in config.plugin_set:
-        kind = str(item.get("kind") or "")
-        plugin = str(item["plugin"])
+    for item in config.instances:
+        kind = item.kind
+        plugin = item.plugin
         payload = {
-            "name": item.get("name") or plugin,
+            "name": item.name,
             "plugin": plugin,
-            "config": _plain(item.get("config") or {}),
+            "config": _plain(item.config),
         }
         if kind == "dataset":
             state.dataset_plugin = plugin
@@ -855,9 +852,7 @@ def hydrate_wizard(config: EffectiveConfig) -> WizardState:
     return state
 
 
-def resolve_save_path(
-    requested: str | None, *, opened_config: str | None
-) -> Path:
+def resolve_save_path(requested: str | None, *, opened_config: str | None) -> Path:
     if requested:
         return Path(requested)
     candidate = Path(DEFAULT_SAVE_PATH)
@@ -893,7 +888,9 @@ def render_wizard_ask(
                 style="dim",
             )
         else:
-            body.append("type to search  ·  ↑↓ or 1 2 3  ·  Enter to confirm  ·  /back", style="dim")
+            body.append(
+                "type to search  ·  ↑↓ or 1 2 3  ·  Enter to confirm  ·  /back", style="dim"
+            )
     elif shown:
         body.append("type to replace  ·  Enter keeps this  ·  /back", style="dim")
     elif step.required:

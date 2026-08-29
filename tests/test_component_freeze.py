@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config, runtime_binding, workload_compilation_for
+from support import configured_benchmark, runtime_binding, workload_compilation_for
 
 from pathlib import Path
 
@@ -21,7 +21,6 @@ from perf_benchmark.application.composition.scheduling_plan import (
     resolve_trial_input,
 )
 from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
-from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -112,9 +111,7 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
 
 def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     graph = PluginGraph(
-        (
-            runtime_binding("reference", "runtime-adapter"),
-        ),
+        (runtime_binding("reference", "runtime-adapter"),),
         (ResolvedSlot("runtime-adapter", ("runtime",), 1, 1),),
     )
     configuration = {"runtime": {"kind": "reference", "options": {"limit": 1}}}
@@ -132,11 +129,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
         snapshot.configuration["runtime"]["options"]["limit"] = 2
 
     replacement = graph.with_slot_plugins(
-        {
-            "runtime-adapter": (
-                runtime_binding("replacement", "runtime-adapter", version="2"),
-            )
-        }
+        {"runtime-adapter": (runtime_binding("replacement", "runtime-adapter", version="2"),)}
     )
     assert snapshot.plugin_graph is graph
     assert snapshot.snapshot_hash == original_hash
@@ -153,7 +146,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         '"usage":{"prompt_tokens":1,"completion_tokens":1},'
         '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -184,13 +177,13 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         item.kind for item in graph.instances
     )
     assert graph.manifest_hash() == _build_graph(config).manifest_hash()
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     trial = resolve_trial_input(
         "run",
         "trial",
         EmptyFeed(),
         resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=graph),
-        global_seed=config.seed,
+        global_seed=config.chassis.seed,
         trial_identity="trial",
     )
     assert trial.policy.manifest()["bindings"][0]["name"] == "fixed-concurrency"
@@ -207,7 +200,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         '"usage":{"prompt_tokens":1,"completion_tokens":1},'
         '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -218,7 +211,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     graph = _build_graph(config)
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     resolution = resolve_scheduling_resolution(
         workload_compilation_for(workload), plugin_graph=_scheduling_graph(workload)
     )
@@ -229,14 +222,14 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     scope = PreparedDatasetScope.acquire(
         config.dataset,
         workload,
-        global_seed=config.seed,
+        global_seed=config.chassis.seed,
         route=resolve_dataset_preparation_route(
             config.dataset, workload, profile_binding=profile_binding
         ),
     )
     prepared = scope.prepared
     selection_service = configured_selection_assembly(
-        tmp_path / "selections", config.selection, media_limits=MediaLimits()
+        tmp_path / "selections", config.selection.config, media_limits=MediaLimits()
     )
     selection = selection_service.materialize(prepared, selection_service.select(prepared, "run"))
     assert selection.manifest.selected_count == 1
@@ -245,7 +238,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         "trial",
         EmptyFeed(),
         resolution,
-        global_seed=config.seed,
+        global_seed=config.chassis.seed,
         trial_identity="trial",
     )
     client = graph.plugin("protocol").provider.build_client(
@@ -256,7 +249,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         "run",
         "trial",
         "request",
-        plugins=configured_response_observer_bindings(config.target),
+        plugins=configured_response_observer_bindings(config.protocol.target),
     )
 
     assert observer

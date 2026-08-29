@@ -2,7 +2,7 @@
 
 > Agent 内部架构评估快照；公开架构以 `docs/architecture.md` 为准。
 
-本文记录 2026-08-26 工作树的架构状态（相对 2026-08-10 快照修订了命名与 schema 指针）。它面向维护者，结论以当前代码、架构门禁、
+本文记录 2026-08-29 工作树的架构状态（相对 2026-08-10 快照修订了命名与 schema 指针）。它面向维护者，结论以当前代码、架构门禁、
 全量测试和真实 Ollama E2E 为依据；代码是当前实现基线，
 其他文件保存规范性决策和仍有价值的验收证据。
 
@@ -14,8 +14,8 @@
 当前架构已经从“多个模式各自编排”收敛为一条可追溯主流程，核心模块的 seam 基本清晰：
 
 ```text
-EffectiveConfig + frozen PluginGraph
-  -> prepared dataset + frozen Selection
+BenchmarkDefinition -> BenchmarkCompilation(chassis + PluginInstance)
+  -> Corpus + frozen Selection -> frozen PluginGraph
   -> Trial plan + frozen scheduling resolution
   -> TrialPhaseExecutor.execute(...)
   -> WorkloadFeed -> LoadEngine.run_trial(...)

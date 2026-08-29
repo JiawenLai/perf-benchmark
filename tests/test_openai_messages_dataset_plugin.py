@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.corpus.normalization import (
     BatchContext,
     BatchLimits,
@@ -46,9 +46,7 @@ def test_openai_messages_plugin_normalizes_exact_schema() -> None:
         capabilities=definition.capabilities,
         unit_kind="independent",
     )
-    records = tuple(
-        record for output in normalized.batches for record in canonical_records(output)
-    )
+    records = tuple(record for output in normalized.batches for record in canonical_records(output))
     assert len(records) == 1
     record = records[0]
     assert record.source_request_id == "request-1"

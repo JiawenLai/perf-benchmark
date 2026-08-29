@@ -31,6 +31,7 @@ def _graph(*exporters: PluginInstance) -> PluginGraph:
         (
             ResolvedSlot("reporter", ("reporter",), 0, None),
             ResolvedSlot("exporter", ("exporter",), 0, None),
+            ResolvedSlot("result-sink", ("result-sink",), 0, None),
         ),
     )
 
@@ -38,9 +39,7 @@ def _graph(*exporters: PluginInstance) -> PluginGraph:
 def _config(tmp_path: Path) -> SimpleNamespace:
     database = tmp_path / "results.db"
     database.touch()
-    return SimpleNamespace(
-        results=SimpleNamespace(database=database, remote_enabled=False)
-    )
+    return SimpleNamespace(fact_store=SimpleNamespace(database=database))
 
 
 def _projection(tmp_path: Path) -> ResultProjectionRef:

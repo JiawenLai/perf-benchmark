@@ -8,11 +8,11 @@ from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.core.models import ChatInput, Message
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus import (
     InputKind,
-    Sample,
     MediaLocator,
     NormalizationRejection,
+    Sample,
 )
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.corpus.normalization import (
@@ -120,9 +120,7 @@ def _batch() -> InputBatch:
     records = source_record_batch([{"id": "source-1"}])
     return InputBatch(
         records,
-        BatchContext(
-            ("source.jsonl:1",), (0,), 1, BatchLimits(8, 1024 * 1024, 1024 * 1024)
-        ),
+        BatchContext(("source.jsonl:1",), (0,), 1, BatchLimits(8, 1024 * 1024, 1024 * 1024)),
     )
 
 
@@ -146,9 +144,7 @@ def test_profile_outputs_must_match_declared_capabilities():
         def normalize(self, batch):
             return _canonical(batch, input_kind=InputKind.COMPLETION)
 
-    capabilities = ProfileCapabilities(
-        input_kinds=(InputKind.CHAT,), unit_kinds=("independent",)
-    )
+    capabilities = ProfileCapabilities(input_kinds=(InputKind.CHAT,), unit_kinds=("independent",))
     with pytest.raises(ValueError, match="input kind"):
         tuple(
             normalize_batch(
@@ -199,9 +195,7 @@ def test_profile_outputs_must_match_declared_media_and_unit_capabilities():
                 accepted_source_counts={batch.context.source_references[0]: 1},
             )
 
-    capabilities = ProfileCapabilities(
-        input_kinds=(InputKind.CHAT,), unit_kinds=("independent",)
-    )
+    capabilities = ProfileCapabilities(input_kinds=(InputKind.CHAT,), unit_kinds=("independent",))
     with pytest.raises(ValueError, match="media kind"):
         tuple(
             normalize_batch(
@@ -228,11 +222,7 @@ def test_profile_rejections_require_declared_capability():
             return NormalizationResult(
                 iter(()),
                 {},
-                (
-                    NormalizationRejection(
-                        "source.jsonl:1", "filtered", "excluded", "external@1"
-                    ),
-                ),
+                (NormalizationRejection("source.jsonl:1", "filtered", "excluded", "external@1"),),
             )
 
     with pytest.raises(ValueError, match="rejections"):

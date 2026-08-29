@@ -7,12 +7,8 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.composition.assembly import create_run_snapshot
-from perf_benchmark.config.benchmark_definition import (
-    _DELIVERY_KIND_BY_PLUGIN,
-    _delivery_kind,
-    compile_mapping,
-)
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.benchmark_definition import compile_mapping
+from perf_benchmark.config.loader import load_benchmark
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.host.registry import PluginRegistry
@@ -81,13 +77,9 @@ def test_private_policy_plugin_names_are_not_installable() -> None:
 def test_missing_required_contract_fails_explicitly(tmp_path: Path, contract: str) -> None:
     data = _definition(tmp_path)
     if contract == "protocol":
-        data["plugins"] = [
-            item for item in data["plugins"] if item["name"] != "target"
-        ]
+        data["plugins"] = [item for item in data["plugins"] if item["name"] != "target"]
     else:
-        data["plugins"] = [
-            item for item in data["plugins"] if item["name"] != contract
-        ]
+        data["plugins"] = [item for item in data["plugins"] if item["name"] != contract]
     with pytest.raises(ValueError, match=rf"exactly one '{contract}' plugin"):
         compile_mapping(data)
 
@@ -123,7 +115,7 @@ plugins:
 def test_set_cannot_create_a_new_activation_index(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
     with pytest.raises(ValueError, match="override path has no Plugin instance index"):
-        load_effective_config(
+        load_benchmark(
             path,
             overrides=("plugins.4.config.concurrency=1",),
         )
@@ -132,33 +124,18 @@ def test_set_cannot_create_a_new_activation_index(tmp_path: Path) -> None:
 def test_set_cannot_replace_activation_plugin(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
     with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
-        load_effective_config(
+        load_benchmark(
             path,
             overrides=("plugins.0.plugin=field-map-dataset",),
         )
     # Plugin instance display name may be edited; Plugin identity may not.
-    config = load_effective_config(
+    config = load_benchmark(
         path,
         overrides=("plugins.2.name=renamed-workload",),
     )
-    workload = next(item for item in config.plugin_set if item["kind"] == "workload")
-    assert workload["name"] == "renamed-workload"
-    assert workload["plugin"] == "fixed-concurrency"
-
-
-def test_delivery_kind_uses_explicit_plugin_map() -> None:
-    assert _DELIVERY_KIND_BY_PLUGIN == {
-        "console-reporter": "console",
-        "html-exporter": "html",
-        "csv-exporter": "csv",
-        "requests-csv-exporter": "requests-csv",
-        "xlsx-exporter": "xlsx",
-        "mysql-result-sink": "mysql",
-    }
-    assert _delivery_kind("console-reporter") == "console"
-    assert _delivery_kind("requests-csv-exporter") == "requests-csv"
-    with pytest.raises(ValueError, match="unknown Delivery Plugin"):
-        _delivery_kind("acme-custom-exporter")
+    workload = config.plugin("workload")
+    assert workload.name == "renamed-workload"
+    assert workload.plugin == "fixed-concurrency"
 
 
 def test_run_snapshot_provenance_uses_plugin_set_not_private_fragments(
@@ -189,6 +166,4 @@ def test_run_snapshot_provenance_uses_plugin_set_not_private_fragments(
         "workload-builder",
     }
     assert private.isdisjoint(item["plugin"] for item in snapshot.plugin_set)
-    assert private.isdisjoint(
-        item.get("slot") for item in snapshot.plugin_graph.manifest()
-    )
+    assert private.isdisjoint(item.get("slot") for item in snapshot.plugin_graph.manifest())

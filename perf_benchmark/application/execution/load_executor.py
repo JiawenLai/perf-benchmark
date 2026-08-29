@@ -11,6 +11,7 @@ from perf_benchmark.application.execution.phase_execution import TrialPhaseExecu
 from perf_benchmark.application.execution.tuner import TrialObservation
 from perf_benchmark.application.preparation.workload_preparer import ExecutionPlan
 from perf_benchmark.config import RemoteSyncConfig
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.result_projection import PersistedRunFactsRef
 from perf_benchmark.results.run_projection import complete_run_facts
@@ -24,7 +25,9 @@ from perf_benchmark.application.observability.telemetry import (
     SystemTelemetrySampler,
     TelemetryCollector,
 )
-from perf_benchmark.application.observability.observation_bindings import telemetry_sinks_from_bindings
+from perf_benchmark.application.observability.observation_bindings import (
+    telemetry_sinks_from_bindings,
+)
 from perf_benchmark.application.observability.observation_exposition import ObservationExposition
 
 _LOG = logging.getLogger(__name__)
@@ -58,8 +61,7 @@ class LoadExecutor:
         compilation = plan.workload_compilation
         plugin_graph = plan.plugin_graph
         _LOG.info(
-            "load_execution_begin run_id=%s planned_trials=%d protocol=%s "
-            "observation_sinks=%d",
+            "load_execution_begin run_id=%s planned_trials=%d protocol=%s observation_sinks=%d",
             plan.run_id,
             len(plan.trial_run.snapshot.initial_plans),
             plugin_graph.plugin("protocol").plugin,
@@ -77,14 +79,14 @@ class LoadExecutor:
                 collector.restore_probe(result)
 
         ingestion = PersistedFactIngestion(
-            ResultDatabase(config.results.database),
-            batch_size=config.results.batch_size,
-            flush_interval_s=config.results.flush_interval_s,
-            queue_size=config.results.queue_size,
+            ResultDatabase(config.fact_store.database),
+            batch_size=config.fact_store.batch_size,
+            flush_interval_s=config.fact_store.flush_interval_s,
+            queue_size=config.fact_store.queue_size,
         )
         _LOG.debug(
             "fact_store_open database=%s run_id=%s",
-            config.results.database,
+            config.fact_store.database,
             plan.run_id,
         )
         facts = PersistedRunFactsRef(ingestion.database.path, plan.run_id)
@@ -97,7 +99,7 @@ class LoadExecutor:
         await run_blocking(
             ingestion.begin_run,
             plan.run_id,
-            effective_config=config.model_dump(mode="json"),
+            effective_config=copy_value(plan.run_snapshot.configuration, frozen=False),
             run_facts=RunFacts(
                 prepared_dataset_identity=plan.prepared_dataset_identity,
                 route_facts={

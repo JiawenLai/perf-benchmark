@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import pytest
 from pydantic import ValidationError
@@ -32,7 +32,7 @@ from perf_benchmark.core.randomness import keyed_rng
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
     source = tmp_path / "requests.jsonl"
     source.touch()
-    return configured_effective_config(
+    return configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
             protocol={"kind": protocol, "stream": stream},
@@ -70,9 +70,9 @@ def test_cancellation_distribution_sampling_is_keyed_and_bounded():
     distribution = compile_distribution(
         IntegerDistributionConfig.model_validate(
             {
-            "distribution": "uniform",
-            "min": 2,
-            "max": 4,
+                "distribution": "uniform",
+                "min": 2,
+                "max": 4,
             }
         ),
         integer=True,
@@ -113,9 +113,9 @@ def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Pat
         ],
     }
     config = compile_mapping(data)
-    assert config.cancel is not None
-    assert config.cancel.chunk.value == 2
-    assert config.cancel.time.value == 500_000_000
+    assert config.workload.cancel is not None
+    assert config.workload.cancel.chunk.value == 2
+    assert config.workload.cancel.time.value == 500_000_000
 
 
 def test_non_streaming_chunk_cancel_fails_preflight(tmp_path: Path):

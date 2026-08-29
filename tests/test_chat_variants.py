@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import sqlite3
 from contextlib import asynccontextmanager
@@ -129,9 +129,7 @@ async def test_chat_variants_route_without_duplicate_clients(
             {"type": "text", "text": "describe"},
             {
                 "type": "image_url",
-                "image_url": {
-                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
-                },
+                "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"},
             },
         ]
         if protocol == "openai-multimodal"
@@ -146,13 +144,15 @@ async def test_chat_variants_route_without_duplicate_clients(
     result_db = tmp_path / f"{protocol}.db"
     async with _server(headers, bodies) as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
                     protocol={"kind": protocol, "endpoint": "/chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / protocol),
+                dataset=DatasetConfig(
+                    path=source, profile="openai-messages", work_dir=tmp_path / protocol
+                ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(

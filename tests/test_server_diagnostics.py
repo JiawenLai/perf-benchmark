@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 import logging
@@ -12,7 +12,9 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application.run.benchmark import run_benchmark
-from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
+from perf_benchmark.application.observability.server_diagnostics import (
+    configured_target_diagnostics_bindings,
+)
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -125,7 +127,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
     async with _service() as (base_url, state):
         with caplog.at_level(logging.DEBUG):
             await run_benchmark(
-                configured_effective_config(
+                configured_benchmark(
                     target=_target(base_url),
                     dataset=DatasetConfig(
                         path=source,
@@ -145,10 +147,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
         diagnostics = json.loads(
             connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
         )["server_diagnostics"]["prometheus-counters"]
-    assert (
-        run_diagnostics["plugins"]["prometheus-counters"]["status"]
-        == "available"
-    )
+    assert run_diagnostics["plugins"]["prometheus-counters"]["status"] == "available"
     assert diagnostics["status"] == "ok"
     assert diagnostics["metrics"]["requests_total"]["delta"] == 1
     assert len(diagnostics["before_hash"]) == len(diagnostics["after_hash"]) == 64
@@ -170,7 +169,7 @@ async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monk
     monkeypatch.setenv("PERF_TARGET_API_KEY", "secret")
     async with _service(reset=True) as (base_url, _state):
         await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=_target(base_url),
                 dataset=DatasetConfig(
                     path=source,

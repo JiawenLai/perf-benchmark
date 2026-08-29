@@ -10,11 +10,11 @@ import pyarrow as pa
 if TYPE_CHECKING:
     from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
 
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus.records import (
     InputKind,
-    Sample,
     MediaLocator,
     NormalizationRejection,
+    Sample,
 )
 from perf_benchmark.core.models import (
     AudioInput,
@@ -124,10 +124,7 @@ def source_value(batch: InputBatch, index: int, name: str, default: Any = None) 
 
 def source_values(batch: InputBatch, index: int) -> dict[str, Any]:
     """Build one transient source mapping for existing semantic Profile code."""
-    return {
-        name: source_value(batch, index, name)
-        for name in batch.records.schema.names
-    }
+    return {name: source_value(batch, index, name) for name in batch.records.schema.names}
 
 
 def source_record_batch(rows: Sequence[Mapping[str, Any]]) -> pa.RecordBatch:
@@ -166,9 +163,7 @@ def canonical_result(
     )
 
 
-def _canonical_batches(
-    records: Iterable[Sample], limits: BatchLimits
-) -> Iterator[pa.RecordBatch]:
+def _canonical_batches(records: Iterable[Sample], limits: BatchLimits) -> Iterator[pa.RecordBatch]:
     buffered: list[Sample] = []
     buffered_batch: pa.RecordBatch | None = None
     for record in records:
@@ -191,10 +186,7 @@ def _canonical_batches(
 
 
 def _within_limits(batch: pa.RecordBatch, limits: BatchLimits) -> bool:
-    return (
-        batch.nbytes <= limits.max_bytes
-        and batch.nbytes <= limits.max_memory_bytes
-    )
+    return batch.nbytes <= limits.max_bytes and batch.nbytes <= limits.max_memory_bytes
 
 
 def normalize_batch(
@@ -226,10 +218,7 @@ def normalize_batch(
     source_refs = tuple(batch.context.source_references)
     if len(set(rejected)) != len(rejected):
         raise ValueError("Profile source coverage must not contain duplicate references")
-    if (
-        set(accepted).intersection(rejected)
-        or set(accepted).union(rejected) != set(source_refs)
-    ):
+    if set(accepted).intersection(rejected) or set(accepted).union(rejected) != set(source_refs):
         raise ValueError("Profile result must cover every input source reference")
     if any(
         isinstance(count, bool) or not isinstance(count, int) or count <= 0
@@ -289,15 +278,11 @@ def _validate_capabilities(
     if record.input_kind is not model_input_kind:
         raise ValueError("Profile output input kind does not match its model input")
     if record.input_kind not in capabilities.input_kinds:
-        raise ValueError(
-            f"Profile output input kind {record.input_kind.value!r} is not declared"
-        )
+        raise ValueError(f"Profile output input kind {record.input_kind.value!r} is not declared")
     media_kinds = _record_media_kinds(record)
     unsupported = media_kinds.difference(capabilities.media_kinds)
     if unsupported:
-        raise ValueError(
-            f"Profile output media kind {sorted(unsupported)!r} is not declared"
-        )
+        raise ValueError(f"Profile output media kind {sorted(unsupported)!r} is not declared")
 
 
 def _record_media_kinds(record: Sample) -> set[str]:

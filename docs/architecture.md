@@ -9,13 +9,15 @@
 ```mermaid
 flowchart LR
     A["YAML / CLI / TUI"] --> B["PluginRegistry.create"]
-    B --> C["EffectiveConfig"]
+    B --> C["BenchmarkCompilation\n(chassis + PluginInstance)"]
     D["Loader Plugin"] --> E["InputBatch"]
     E --> F["Normalizer"]
     F --> G["Sample"]
     G --> H["CorpusEngine"]
     H --> I["Corpus"]
+    C --> P["PluginGraph"]
     C --> J["ExecutionPlan"]
+    P --> J
     I --> J
     J --> K["WorkloadFeed"]
     K --> L["LoadEngine.run_trial()"]
@@ -32,7 +34,7 @@ flowchart LR
 
 | 目录 | 唯一责任 |
 | --- | --- |
-| `corpus/` | `InputBatch`、`Normalizer`、`Sample`、`Corpus` 及准备流水线 |
+| `corpus/` | `InputBatch`、`Normalizer`、`Sample`、`Corpus` 及准备流水线；`records.py` 是规范记录唯一定义处 |
 | `plugins/host/` | 插件发现、严格配置校验、实例创建；不包含业务插件 |
 | `plugins/<kind>/<name>/` | 一个可拆装插件；`plugin.py` 只注册一个 `PluginSpec` |
 | `datasets/preparation/` | Corpus 的 Arrow/Parquet 存储、缓存、路由等后端实现 |
@@ -50,7 +52,8 @@ flowchart LR
 
 插件采用 pi 的小注册接口模式：插件包导出 `PLUGIN`，并通过 `register(registry)` 注册不可变
 `PluginSpec`。Host 用插件自己的严格 Pydantic model 校验配置，然后一次创建
-`PluginInstance`。没有 Descriptor → Activation → Binding 三阶段，也没有 loader 专用 Catalog。
+`PluginInstance`。Definition compiler 只返回 `BenchmarkCompilation(chassis, instances)`，不再展平成
+第二套配置对象。没有 Descriptor → Activation → Binding 三阶段，也没有 loader 专用 Catalog。
 
 ```text
 plugin.py -> PluginSpec(name, kind, config_model, factory, capabilities)
@@ -58,6 +61,8 @@ plugin.py -> PluginSpec(name, kind, config_model, factory, capabilities)
                   PluginRegistry.create(...)
                          |
                   PluginInstance(provider)
+                         |
+             BenchmarkCompilation(chassis, instances)
 ```
 
 新增或删除插件只涉及 `plugins/<kind>/<name>/`。运行图保存已经创建的 instance，因此 Run
@@ -98,7 +103,7 @@ TUI 与 pi 一样是底座的一个前端，不拥有第二套业务逻辑：补
 | 场景 | 文件 |
 | --- | --- |
 | 插件宿主 | `perf_benchmark/plugins/host/registry.py` |
-| Corpus 对象 | `perf_benchmark/corpus/__init__.py` |
+| Corpus 对象 | `perf_benchmark/corpus/records.py` |
 | 归一化边界 | `perf_benchmark/corpus/normalization.py` |
 | Corpus 编排 | `perf_benchmark/corpus/engine.py` |
 | Definition | `perf_benchmark/config/benchmark_definition.py` |

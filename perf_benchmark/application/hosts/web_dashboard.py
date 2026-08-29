@@ -98,7 +98,7 @@ class WebRunManager:
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
                 continue
             error = status.get("error")
-            database = config.results.database.resolve()
+            database = config.chassis.fact_store.database.resolve()
             self._databases[run_id] = database
             self._control.restore(
                 run_id,
@@ -124,7 +124,7 @@ class WebRunManager:
         status_path = self.root / f"{run_id}.status.json"
         envelope, runtime_headers = _definition_envelope(definition)
         config_path.write_text(json.dumps(envelope, sort_keys=True), encoding="utf-8")
-        database = config.results.database.resolve()
+        database = config.chassis.fact_store.database.resolve()
         self._databases[run_id] = database
         command = (
             sys.executable,
@@ -315,9 +315,7 @@ def create_web_app(manager: WebRunManager) -> web.Application:
         return web.json_response(
             {
                 "profiles": sorted(item.name for item in built_in_profile_definitions()),
-                "protocols": [
-                    item.name for item in plugin_registry().all("protocol")
-                ],
+                "protocols": [item.name for item in plugin_registry().all("protocol")],
                 "runtimes": ["python"],
                 "result_plugins": {
                     "reporters": ["console"],

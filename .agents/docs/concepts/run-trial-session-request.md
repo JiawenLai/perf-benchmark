@@ -2,7 +2,7 @@
 
 > Agent 内部领域术语材料；术语单一事实源是 `.agents/domain/CONTEXT.md`。
 
-- **Run**：一次完整执行，包含 EffectiveConfig、Prepared Dataset/Selection identities、dedicated facts 和一个或多个 Trial。
+- **Run**：一次完整执行，包含 Benchmark Compilation 的冻结运行投影、Corpus/Selection identities、dedicated facts 和一个或多个 Trial。
 - **Trial**：一个具体 workload 参数下的可比较实验单元；sweep 会创建多个 Trial。
 - **Session**：会话型 workload 中的一条多轮会话。
 - **Turn**：Session 中的一个轮次。

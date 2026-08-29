@@ -6,8 +6,8 @@ from typing import Any
 
 import yaml
 
-from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
-from perf_benchmark.config.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation, compile_mapping
+from perf_benchmark.config.models import DatasetStatsConfig
 from perf_benchmark.config.direct_cli import apply_direct_overrides
 from perf_benchmark.core.resource_locator import locate_resource
 
@@ -43,15 +43,13 @@ def load_definition_document(
     return data
 
 
-def load_effective_config(
+def load_benchmark(
     path: str | Path | None = None,
     *,
     overrides: Iterable[str] = (),
     direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
-) -> EffectiveConfig:
-    data = load_definition_document(
-        path, overrides=overrides, direct_overrides=direct_overrides
-    )
+) -> BenchmarkCompilation:
+    data = load_definition_document(path, overrides=overrides, direct_overrides=direct_overrides)
     return compile_mapping(data)
 
 
@@ -197,15 +195,12 @@ def _reject_secret_config(data: dict[str, Any]) -> None:
     target = data.get("target")
     if isinstance(target, dict) and "api_key" in target:
         raise ValueError(
-            "secret configuration path target.api_key is not allowed; "
-            "use PERF_TARGET_API_KEY"
+            "secret configuration path target.api_key is not allowed; use PERF_TARGET_API_KEY"
         )
     secret_fields = {"host", "port", "user", "password", "database"}
     sinks = data.get("results", {}).get("sinks", ())
     if any(
-        isinstance(sink, dict)
-        and sink.get("kind") == "mysql"
-        and secret_fields.intersection(sink)
+        isinstance(sink, dict) and sink.get("kind") == "mysql" and secret_fields.intersection(sink)
         for sink in sinks
     ):
         raise ValueError(
@@ -260,7 +255,9 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
             path = Path(fact_store["database"])
             fact_store["database"] = path if path.is_absolute() else base / path
         for plugin_instance in data.get("plugins", ()):
-            if not isinstance(plugin_instance, dict) or not isinstance(plugin_instance.get("config"), dict):
+            if not isinstance(plugin_instance, dict) or not isinstance(
+                plugin_instance.get("config"), dict
+            ):
                 continue
             config = plugin_instance["config"]
             if config.get("path") is not None:
@@ -288,9 +285,7 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
             resource_kind="dataset",
             require_local_exists=False,
         )
-        data["dataset"]["path"] = (
-            located.path if located.kind == "local" else located.resource_id
-        )
+        data["dataset"]["path"] = located.path if located.kind == "local" else located.resource_id
     for section, key in (
         ("dataset", "work_dir"),
         ("results", "database"),

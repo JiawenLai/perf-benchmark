@@ -32,8 +32,6 @@ def exporter_formats() -> tuple[str, ...]:
     )
 
 
-
-
 def exporter_definitions() -> dict[str, PluginInstance]:
     registry = plugin_registry()
     result = {}
@@ -48,6 +46,7 @@ def exporter_definitions() -> dict[str, PluginInstance]:
 
 def _default_exporter_binding(format: str) -> PluginInstance:
     return exporter_bindings((format,))[0]
+
 
 REQUEST_COLUMNS = (
     "logical_request_id",
@@ -607,22 +606,3 @@ def _exporter_definition(binding: PluginInstance) -> ExporterDefinition:
     if binding.kind != "exporter" or not isinstance(binding.provider, ExporterDefinition):
         raise ValueError("export requires a resolved Exporter Plugin binding")
     return binding.provider
-
-
-def configured_exporter_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
-    if bindings is not None:
-        return tuple(bindings)
-    registry = plugin_registry()
-    plugins = []
-    for item in config.results.exporters:
-        plugin = f"{item.kind}-exporter"
-        plugins.append(
-            registry.create(
-                "exporter",
-                plugin,
-                item.model_dump(mode="json", exclude={"kind"}),
-                context=None,
-                instance_name=plugin,
-            )
-        )
-    return tuple(plugins)

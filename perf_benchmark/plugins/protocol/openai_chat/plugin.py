@@ -2,35 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field
-
-from perf_benchmark.config.models import (
-    ApiKeyWeight,
-    OpenAIChatProtocolPluginConfig,
-)
+from perf_benchmark.config.models import OpenAIChatProtocolPluginConfig
 from perf_benchmark.plugins.protocol.contract import ProtocolPlugin
 from perf_benchmark.plugins.protocol.common import (
+    ProtocolConfig,
     ProtocolRuntimeDefinition,
     media,
     protocol_capabilities,
 )
-from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatEncoder, OpenAIChatClient, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
+    OpenAIChatEncoder,
+    OpenAIChatClient,
+    OpenAIChatTarget,
+)
 
 
-class OpenAIChatPluginConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    base_url: str
-    model: str = ""
+class OpenAIChatPluginConfig(ProtocolConfig):
     endpoint: str = "/v1/chat/completions"
-    stream: bool = True
-    timeout_s: float = Field(default=21600, gt=0)
-    api_key_strategy: Literal["round-robin", "random"] = "round-robin"
-    api_key_weights: tuple[ApiKeyWeight, ...] | None = None
-    extra_headers: dict[str, str] = Field(default_factory=dict)
-    extra_body: dict[str, Any] = Field(default_factory=dict)
 
 
 class OpenAIChatProtocolPlugin(ProtocolPlugin):

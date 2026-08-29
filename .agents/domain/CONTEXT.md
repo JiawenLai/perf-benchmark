@@ -1259,6 +1259,13 @@ Observation instances. It describes intended execution and is not itself a Run, 
 Execution Plan.
 _Avoid_: Benchmark Case, Run, result database, command plan
 
+**Benchmark Compilation**:
+The immutable result of validating one Benchmark Definition and creating its ordered Plugin Instances. It
+contains exactly one Benchmark Chassis Definition plus those executable instances; typed Dataset, Selection,
+Workload, and Protocol providers are read from the instances rather than copied into a parallel flattened model.
+Application preparation consumes it to create a Registry-free Plugin Graph and Execution Plan.
+_Avoid_: Effective Config, Plugin manifest, mutable composition container, private provider attachment
+
 **Configuration Source**:
 One of the YAML document, an advanced path override, or a direct command-line value used to declare a
 Benchmark Definition. When multiple sources name the same field, the direct command-line value is authoritative,

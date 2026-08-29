@@ -8,10 +8,8 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.path_index import iter_disk_sorted_files
+from perf_benchmark.corpus import InputKind, NormalizationRejection, Sample
 from perf_benchmark.datasets.preparation import (
-    InputKind,
-    Sample,
-    NormalizationRejection,
     PreparationLedger,
     PreparedDatasetStore,
 )
@@ -50,7 +48,9 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
         tmp_path / "prepared",
         records=(
             _record("turn-1", 0, request_projection_id=None, session_key="session", turn_ordinal=0),
-            _record("turn-2", 1, request_projection_id="request", session_key="session", turn_ordinal=1),
+            _record(
+                "turn-2", 1, request_projection_id="request", session_key="session", turn_ordinal=1
+            ),
             _record("solo", 2, request_projection_id="solo"),
         ),
         ledger=ledger,
@@ -62,21 +62,20 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
         "normalization_rejections.parquet",
         "metadata.json",
     }
-    assert [candidate.candidate_id for candidate in PreparedDatasetStore.open_candidates(prepared, construction)] == [
+    assert [
+        candidate.candidate_id
+        for candidate in PreparedDatasetStore.open_candidates(prepared, construction)
+    ] == [
         "request",
         "solo",
     ]
     assert [
         record.source_request_id
-        for record in PreparedDatasetStore.open_candidate_records(
-            prepared, construction, "request"
-        )
+        for record in PreparedDatasetStore.open_candidate_records(prepared, construction, "request")
     ] == ["turn-2"]
     assert [
         candidate.candidate_id
-        for candidate in PreparedDatasetStore.open_candidates(
-            prepared, session_construction
-        )
+        for candidate in PreparedDatasetStore.open_candidates(prepared, session_construction)
     ] == ["session"]
 
     metadata = json.loads((prepared.location / "metadata.json").read_text(encoding="utf-8"))
@@ -128,7 +127,9 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
     assert 'rejection_counts={"filtered":25}' in caplog.text
 
 
-def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(tmp_path: Path) -> None:
+def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(
+    tmp_path: Path,
+) -> None:
     values = tuple(
         NormalizationRejection(f"source:{index}", "filtered", "reason", "profile@1")
         for index in range(125)
@@ -144,34 +145,26 @@ def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(tmp
 
 
 def test_open_ledger_reuses_published_sample_without_new_rejection_scratch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(),
         ledger=PreparationLedger(
-            rejections=(
-                NormalizationRejection("source:1", "filtered", "reason", "profile@1"),
-            ),
+            rejections=(NormalizationRejection("source:1", "filtered", "reason", "profile@1"),),
             work_dir=tmp_path,
         ),
     )
 
-    def unexpected_scratch(*_args, **_kwargs):
-        raise AssertionError("reopening published ledger must not create rejection scratch")
-
-    monkeypatch.setattr(
-        "perf_benchmark.datasets.preparation.tempfile.mkstemp", unexpected_scratch
-    )
-    expected = (
-        NormalizationRejection("source:1", "filtered", "reason", "profile@1"),
-    )
+    before = tuple(tmp_path.glob(".preparation-rejections-*.parquet"))
+    expected = (NormalizationRejection("source:1", "filtered", "reason", "profile@1"),)
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
     reopened = PreparedDatasetStore.open_ledger(prepared)
 
     assert reopened.rejections == expected
     assert reopened.rejection_counts == {"filtered": 1}
+    assert tuple(tmp_path.glob(".preparation-rejections-*.parquet")) == before
 
 
 def test_source_discovery_uses_task_local_duckdb_and_cleans_up_after_failure(

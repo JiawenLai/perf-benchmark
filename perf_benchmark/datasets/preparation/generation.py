@@ -17,10 +17,10 @@ from perf_benchmark.core.models import (
     RerankInput,
     TextPart,
 )
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus import (
+    HistoricalTokenUsage,
     InputKind,
     Sample,
-    HistoricalTokenUsage,
     record_from_json,
     record_to_json,
 )
@@ -34,9 +34,7 @@ _WORKER_GLOBAL_SEED = None
 _WORKER_CONTEXT = None
 
 
-def generate_tokenizer_random_records(
-    route, tokenizer, *, global_seed: int
-) -> Iterator[Sample]:
+def generate_tokenizer_random_records(route, tokenizer, *, global_seed: int) -> Iterator[Sample]:
     batches = _ordinal_batches(route.generation.count)
     workers = _bounded_worker_count(route)
     for records in ordered_parallel_batches(
@@ -120,9 +118,7 @@ def _generate_tokenizer_ordinals(
                 model_input=model_input,
                 input_kind=config.input_kind,
                 source_order=unit_ordinal * 1_000_000 + turn_ordinal,
-                conversation_key=(
-                    sequence_id if generated_session else None
-                ),
+                conversation_key=(sequence_id if generated_session else None),
                 session_key=sequence_id if generated_session else None,
                 turn_ordinal=turn_ordinal if generated_session else None,
                 historical_usage=HistoricalTokenUsage(),
@@ -154,9 +150,7 @@ def extract_canonical_text(record: Sample) -> str:
     return ""
 
 
-def generate_text_token_records(
-    route, records, tokenizer, *, global_seed: int
-) -> Iterator[Sample]:
+def generate_text_token_records(route, records, tokenizer, *, global_seed: int) -> Iterator[Sample]:
     corpus_path, token_count = _spool_canonical_tokens(records, tokenizer)
     try:
         workers = _bounded_worker_count(route)
@@ -178,9 +172,7 @@ def generate_text_token_records(
         corpus_path.unlink(missing_ok=True)
 
 
-def generate_empirical_records(
-    route, model, tokenizer, *, global_seed: int
-) -> Iterator[Sample]:
+def generate_empirical_records(route, model, tokenizer, *, global_seed: int) -> Iterator[Sample]:
     workers = _bounded_worker_count(route)
     for generated in ordered_parallel_batches(
         _ordinal_batches(route.generation.count),
@@ -313,9 +305,7 @@ def _text_token_batch(ordinals):
                 text = _WORKER_TOKENIZER.decode(token_ids)
                 model_input = _model_input(config.input_kind, text)
                 observed = len(
-                    _WORKER_TOKENIZER.encode(
-                        _input_text(model_input), add_special_tokens=False
-                    )
+                    _WORKER_TOKENIZER.encode(_input_text(model_input), add_special_tokens=False)
                 )
                 if observed != length:
                     raise ValueError(
@@ -349,9 +339,7 @@ def _text_token_batch(ordinals):
                         model_input=model_input,
                         input_kind=config.input_kind,
                         source_order=stable_ordinal,
-                        conversation_key=(
-                            sequence_id if generated_session else None
-                        ),
+                        conversation_key=(sequence_id if generated_session else None),
                         session_key=sequence_id if generated_session else None,
                         turn_ordinal=turn_ordinal if generated_session else None,
                         prepared_input_token_count=observed,
@@ -390,9 +378,7 @@ def _empirical_payload(model) -> dict[str, object]:
             tuple(record_to_json(record) for record in archetype.records)
             for archetype in model.archetypes
         ),
-        "structure_features": tuple(
-            feature.as_mapping() for feature in model.structure_features
-        ),
+        "structure_features": tuple(feature.as_mapping() for feature in model.structure_features),
     }
 
 
@@ -418,7 +404,10 @@ def _restore_empirical_payload(context):
         tuple(
             EmpiricalStructureFeatures(
                 tuple(tuple(role for role in roles) for roles in item.get("roles", ())),
-                tuple(tuple(int(value) for value in lengths) for lengths in item.get("segment_lengths", ())),
+                tuple(
+                    tuple(int(value) for value in lengths)
+                    for lengths in item.get("segment_lengths", ())
+                ),
                 tuple(int(value) for value in item.get("current_token_counts", ())),
                 tuple(int(value) for value in item.get("tool_counts", ())),
                 int(item.get("turn_count", 0)),
@@ -480,9 +469,7 @@ def _model_input(kind: InputKind, text: str):
 def _input_text(model_input) -> str:
     if isinstance(model_input, ChatInput):
         return " ".join(
-            message.content
-            for message in model_input.messages
-            if isinstance(message.content, str)
+            message.content for message in model_input.messages if isinstance(message.content, str)
         )
     if isinstance(model_input, CompletionInput):
         return model_input.prompt
@@ -514,7 +501,10 @@ def derive_generation_seed(global_seed: int, *labels: str | int) -> int:
 
 
 __all__ = [
-    "derive_generation_seed", "extract_canonical_text", "generate_empirical_records",
-    "generate_text_token_records", "generate_tokenizer_random_records",
+    "derive_generation_seed",
+    "extract_canonical_text",
+    "generate_empirical_records",
+    "generate_text_token_records",
+    "generate_tokenizer_random_records",
     "ordered_parallel_batches",
 ]

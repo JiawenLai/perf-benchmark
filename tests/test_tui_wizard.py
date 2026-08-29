@@ -11,7 +11,7 @@ from pydantic import PositiveInt
 from textual.widgets import OptionList
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 from perf_benchmark.core.models import ArrivalKind
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 from perf_benchmark.tui.chrome import ComposerInput
@@ -117,7 +117,7 @@ async def test_minimal_wizard_produces_compiling_catalog_definition() -> None:
             assert f"plugin: {plugin}" in yaml_text
         assert "jsonl-dataset" not in yaml_text
         compiled = compile_mapping(yaml.safe_load(yaml_text))
-        identities = {item["plugin"] for item in compiled.plugin_set}
+        identities = {item.plugin for item in compiled.instances}
         assert set(CATALOG_PLUGINS) <= identities
 
 
@@ -136,8 +136,8 @@ async def test_save_writes_file_and_does_not_overwrite_opened_config(
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert dest.is_file()
-        loaded = load_effective_config(dest)
-        identities = {item["plugin"] for item in loaded.plugin_set}
+        loaded = load_benchmark(dest)
+        identities = {item.plugin for item in loaded.instances}
         assert set(CATALOG_PLUGINS) <= identities
 
     opened = tmp_path / "opened.yaml"
@@ -577,5 +577,5 @@ async def test_delivery_picker_space_toggles_enter_submits() -> None:
         assert f"plugin: {first}" in yaml_text
         assert f"plugin: {second}" in yaml_text
         compiled = compile_mapping(yaml.safe_load(yaml_text))
-        identities = {item["plugin"] for item in compiled.plugin_set}
+        identities = {item.plugin for item in compiled.instances}
         assert {first, second} <= identities

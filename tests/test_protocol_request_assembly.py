@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import pytest
 from pydantic import ValidationError
@@ -26,7 +26,7 @@ from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages"):
     source = tmp_path / "requests.jsonl"
     source.touch()
-    return configured_effective_config(
+    return configured_benchmark(
         target=target,
         dataset=DatasetConfig(
             path=source,

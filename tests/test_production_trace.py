@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 import sqlite3
@@ -24,7 +24,8 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.corpus import record_to_obj
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.corpus.normalization import (
@@ -39,7 +40,11 @@ from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     built_in_profile_definitions,
 )
-from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
+from perf_benchmark.plugins.protocol.openai_chat.runtime import (
+    OpenAIChatClient,
+    OpenAIChatEncoder,
+    OpenAIChatTarget,
+)
 
 
 def _acquire(dataset, workload):
@@ -48,9 +53,7 @@ def _acquire(dataset, workload):
         dataset,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
     )
 
 
@@ -109,9 +112,7 @@ def _row(**updates):
 
 def _normalize_record(normalizer, record):
     definition = next(
-        item
-        for item in built_in_profile_definitions()
-        if item.name == "production-trace"
+        item for item in built_in_profile_definitions() if item.name == "production-trace"
     )
     batch = InputBatch(
         source_record_batch([record]),
@@ -153,9 +154,7 @@ def test_trace_rejects_unknown_body_headers_authorization_and_oversize() -> None
 
     authorization = _row(headers={"Authorization": "secret"})
     with pytest.raises(ValueError, match="reserved fields.*authorization"):
-        _normalize_record(
-            _normalizer(header_allowlist=("authorization",)), authorization
-        )
+        _normalize_record(_normalizer(header_allowlist=("authorization",)), authorization)
 
     with pytest.raises(ValueError, match="exceeds max_record_bytes"):
         _normalize_record(_normalizer(max_record_bytes=20), _row())
@@ -164,9 +163,19 @@ def test_trace_rejects_unknown_body_headers_authorization_and_oversize() -> None
 @pytest.mark.parametrize(
     "header",
     (
-        "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie",
-        "Content-Type", "Content-Length", "Connection", "Keep-Alive",
-        "Proxy-Authenticate", "TE", "Trailer", "Transfer-Encoding", "Upgrade",
+        "Authorization",
+        "Proxy-Authorization",
+        "Cookie",
+        "Set-Cookie",
+        "Content-Type",
+        "Content-Length",
+        "Connection",
+        "Keep-Alive",
+        "Proxy-Authenticate",
+        "TE",
+        "Trailer",
+        "Transfer-Encoding",
+        "Upgrade",
     ),
 )
 def test_trace_reserved_headers_are_rejected_without_values(header: str) -> None:
@@ -197,8 +206,15 @@ def test_trace_rejects_duplicate_normalized_header_names_without_values() -> Non
 def test_trace_overrides_are_applied_before_target_middleware() -> None:
     normalized = _normalize_record(_normalizer(), _row())
     spec = RequestSpec(
-        "run", "trial", "request", "attempt", normalized.source_request_id,
-        None, None, normalized.model_input, normalized.requested_output_limit,
+        "run",
+        "trial",
+        "request",
+        "attempt",
+        normalized.source_request_id,
+        None,
+        None,
+        normalized.model_input,
+        normalized.requested_output_limit,
         metadata=normalized.metadata,
     )
     target = OpenAIChatTarget(
@@ -225,21 +241,15 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
             "hmac_key": "stable-key",
         },
     )
-    first_scope = _acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
-    )
-    second_scope = _acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
-    )
+    first_scope = _acquire(dataset, FixedConcurrencyConfig(concurrency=1))
+    second_scope = _acquire(dataset, FixedConcurrencyConfig(concurrency=1))
     try:
         first = first_scope.prepared
         second = second_scope.prepared
         assert first.snapshot_id == second.snapshot_id
         assert first.facts.diagnostics.data_plane == "canonical-parquet"
         construction = WorkloadConstruction(WorkloadView.REQUEST)
-        candidate = next(
-            PreparedDatasetStore.open_candidates(first.reference, construction)
-        )
+        candidate = next(PreparedDatasetStore.open_candidates(first.reference, construction))
         candidate_records = tuple(
             PreparedDatasetStore.open_candidate_records(
                 first.reference, construction, candidate.candidate_id
@@ -271,7 +281,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     monkeypatch.setenv("PERF_TARGET_API_KEY", "configured-api-secret")
 
     async with _echoing_error_server(observed) as base_url:
-        config = configured_effective_config(
+        config = configured_benchmark(
             target=TargetConfig(
                 base_url=base_url,
                 model="configured-model",

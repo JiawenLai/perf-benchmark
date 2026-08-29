@@ -3,10 +3,10 @@ from __future__ import annotations
 import pytest
 
 from perf_benchmark.core.models import ChatInput, Message, TextPart
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus import (
     InputKind,
-    Sample,
     MediaLocator,
+    Sample,
 )
 from perf_benchmark.application.preparation.canonical_protocol import (
     ProtocolCompatibilityError,

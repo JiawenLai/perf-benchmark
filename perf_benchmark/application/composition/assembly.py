@@ -12,20 +12,13 @@ from types import MappingProxyType
 from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.application.preparation.canonical_protocol import validate_protocol_capabilities
-from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 from perf_benchmark.corpus import InputKind
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.plugins.host.contracts import ClientHealthContract, HostTelemetryContract
-from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
-from perf_benchmark.results.post_run import (
-    configured_reporter_bindings,
-    configured_result_sink_bindings,
-)
-from perf_benchmark.results.reports import configured_exporter_bindings
-from perf_benchmark.application.observability.observation_bindings import (
-    configured_analyzer_bindings,
-    configured_telemetry_bindings,
+from perf_benchmark.application.observability.server_diagnostics import (
+    configured_target_diagnostics_bindings,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -114,9 +107,7 @@ class PluginGraph:
         unknown = replacement_categories.difference(self._slots_by_name)
         if unknown:
             raise ValueError(f"unknown replacement Slot(s): {sorted(unknown)!r}")
-        merged = [
-            plugin for plugin in self.instances if plugin.kind not in replacement_categories
-        ]
+        merged = [plugin for plugin in self.instances if plugin.kind not in replacement_categories]
         for category, bindings in replacements.items():
             merged.extend(bindings)
         frozen = tuple(binding.with_order(index) for index, binding in enumerate(merged))
@@ -210,19 +201,26 @@ _SLOT_CARDINALITY = {
 }
 
 
-def build_plugin_graph(config, *, profile_binding, input_kind: InputKind) -> PluginGraph:
+def build_plugin_graph(
+    compiled: BenchmarkCompilation, *, profile_binding, input_kind: InputKind
+) -> PluginGraph:
+    dataset = compiled.dataset
+    workload_compilation = compiled.workload
+    protocol_instance = compiled.plugin("protocol")
+    protocol = compiled.protocol
+    target = protocol.target
     _LOG.info(
         "plugin_graph_build_begin input_kind=%s dataset_profile=%s configured_plugins=%d",
         input_kind.value,
-        config.dataset.profile,
-        len(config.plugin_set),
+        dataset.profile,
+        len(compiled.instances),
     )
     profile = None if profile_binding is None else profile_binding.definition
-    if (profile is None) != (config.dataset.profile is None) or (
-        profile is not None and profile.name != config.dataset.profile
+    if (profile is None) != (dataset.profile is None) or (
+        profile is not None and profile.name != dataset.profile
     ):
         raise ValueError("resolved Profile binding does not match dataset.profile")
-    workload = canonical_execution_workload(config)
+    workload = workload_compilation.workload
     unit_kind = (
         "conversation"
         if workload.kind
@@ -238,14 +236,13 @@ def build_plugin_graph(config, *, profile_binding, input_kind: InputKind) -> Plu
             f"workload {workload.kind!r} requires {unit_kind!r} units, but "
             f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
         )
-    protocol = _protocol_provider(config)
-    protocol_name = _configured_plugin(config, "protocol")["plugin"]
+    protocol_name = protocol_instance.plugin
     validate_protocol_capabilities(input_kind, protocol_name, protocol.capabilities)
-    if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
+    if target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
         raise ValueError(f"protocol {protocol_name!r} does not support streaming responses")
-    cancellation = config.cancel
+    cancellation = workload_compilation.cancel
     if cancellation is not None:
-        if cancellation.chunk is not None and not config.target.protocol.stream:
+        if cancellation.chunk is not None and not target.protocol.stream:
             raise ValueError(
                 "cancel.chunk requires a streaming protocol; non-streaming requests support cancel.time only"
             )
@@ -259,18 +256,20 @@ def build_plugin_graph(config, *, profile_binding, input_kind: InputKind) -> Plu
     bindings = []
     bindings.extend(
         (
-            _workload_binding(config, workload),
-            _protocol_binding(config, protocol),
+            compiled.plugin("workload"),
+            protocol_instance,
             PluginInstance.builtin(
                 name="chassis/client-health",
                 plugin="chassis/client-health",
                 kind="client-health",
-                provider=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
-                config=config.quality.client_health.model_dump(mode="json"),
+                provider=ClientHealthContract(
+                    compiled.chassis.quality.client_health.model_dump(mode="json")
+                ),
+                config=compiled.chassis.quality.client_health.model_dump(mode="json"),
                 criticality="best-effort",
                 capabilities={"authority": "diagnostic", "lifecycle": "trial"},
             ),
-            *configured_target_diagnostics_bindings(config.target),
+            *configured_target_diagnostics_bindings(target),
             PluginInstance.builtin(
                 name="chassis/system-telemetry",
                 plugin="chassis/system-telemetry",
@@ -280,11 +279,11 @@ def build_plugin_graph(config, *, profile_binding, input_kind: InputKind) -> Plu
                 criticality="best-effort",
                 capabilities={"authority": "diagnostic", "lifecycle": "trial"},
             ),
-            *configured_reporter_bindings(config, getattr(config, "_reporter_bindings", None)),
-            *configured_exporter_bindings(config, getattr(config, "_exporter_bindings", None)),
-            *configured_result_sink_bindings(config, getattr(config, "_sink_bindings", None)),
-            *configured_telemetry_bindings(config, getattr(config, "_telemetry_bindings", None)),
-            *configured_analyzer_bindings(config, getattr(config, "_analyzer_bindings", None)),
+            *(
+                instance
+                for instance in compiled.instances
+                if instance.kind in {"reporter", "exporter", "result-sink", "telemetry", "analyzer"}
+            ),
         )
     )
     frozen_bindings = tuple(binding.with_order(order) for order, binding in enumerate(bindings))
@@ -302,12 +301,16 @@ def build_plugin_graph(config, *, profile_binding, input_kind: InputKind) -> Plu
 
 
 def create_run_snapshot(
-    config, *, profile_binding, input_kind: InputKind, graph_builder=None
+    compiled: BenchmarkCompilation,
+    *,
+    profile_binding,
+    input_kind: InputKind,
+    graph_builder=None,
 ) -> RunSnapshot:
     """Resolve and freeze the complete execution graph before Run I/O starts."""
     _LOG.info("run_snapshot_create_begin input_kind=%s", input_kind.value)
     graph = (build_plugin_graph if graph_builder is None else graph_builder)(
-        config,
+        compiled,
         profile_binding=profile_binding,
         input_kind=input_kind,
     )
@@ -320,8 +323,13 @@ def create_run_snapshot(
             "contract": profile_binding.contract_version,
             "settings": dict(profile_binding.settings),
         }
-    configuration = sanitize_persisted(config.model_dump(mode="json"))
-    plugin_set = tuple(sanitize_persisted(item) for item in config.plugin_set)
+    configuration = sanitize_persisted(
+        {
+            "benchmark": compiled.chassis.model_dump(mode="json"),
+            "plugins": list(compiled.manifest()),
+        }
+    )
+    plugin_set = tuple(sanitize_persisted(item) for item in compiled.manifest())
     identity = {
         "profile": profile,
         "configuration": configuration,
@@ -343,49 +351,3 @@ def create_run_snapshot(
         len(snapshot.plugin_set),
     )
     return snapshot
-
-
-def _workload_binding(config, workload) -> PluginInstance:
-    """Resolve one public Workload binding; its internal policies stay private."""
-    compilation = getattr(config, "_workload_compilation", None)
-    if compilation is None:
-        raise ValueError("WorkloadCompilation is required before graph assembly")
-    selected = _configured_plugin(config, "workload")
-    return PluginInstance.builtin(
-        name=str(selected["name"]),
-        plugin=str(selected["plugin"]),
-        version=str(selected["version"]),
-        kind="workload",
-        config=compilation.identity,
-        criticality=str(selected.get("criticality", "required")),
-        capabilities=selected.get("capabilities", {}),
-        provider=compilation,
-    )
-
-
-def _configured_plugin(config, kind: str):
-    matches = tuple(item for item in config.plugin_set if item.get("kind") == kind)
-    if len(matches) != 1:
-        raise ValueError(f"exactly one configured {kind} plugin is required")
-    return matches[0]
-
-
-def _protocol_provider(config):
-    provider = getattr(config, "_protocol_provider", None)
-    if provider is None:
-        raise ValueError("ProtocolProvider is required before Run assembly")
-    return provider
-
-
-def _protocol_binding(config, provider) -> PluginInstance:
-    selected = _configured_plugin(config, "protocol")
-    return PluginInstance.builtin(
-        name=str(selected["name"]),
-        plugin=str(selected["plugin"]),
-        version=str(selected["version"]),
-        kind="protocol",
-        config=selected["config"],
-        criticality=str(selected.get("criticality", "required")),
-        capabilities=dict(provider.capabilities),
-        provider=provider,
-    )

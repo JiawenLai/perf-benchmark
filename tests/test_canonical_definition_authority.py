@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 
 
 def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Path) -> None:
@@ -20,6 +20,7 @@ def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Pa
                 "plugin": "fixed-concurrency",
                 "config": {"concurrency": 1, "measured_candidates_count": 1},
             },
+            {"name": "selection", "plugin": "selection"},
         ],
     }
     with pytest.raises(ValueError, match="'protocol'.*got 0"):
@@ -72,6 +73,6 @@ plugins:
         encoding="utf-8",
     )
 
-    config = load_effective_config(config_path)
+    config = load_benchmark(config_path)
     assert config.dataset.path == dataset
-    assert config.results.database == tmp_path / "facts.sqlite"
+    assert config.chassis.fact_store.database == tmp_path / "facts.sqlite"

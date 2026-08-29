@@ -6,16 +6,6 @@ from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.plugins.host.contracts import AnalyzerDefinition, TelemetryDefinition
 
 
-def configured_telemetry_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
-    del config
-    return () if bindings is None else tuple(bindings)
-
-
-def configured_analyzer_bindings(config, bindings=None) -> tuple[PluginInstance, ...]:
-    del config
-    return () if bindings is None else tuple(bindings)
-
-
 def telemetry_sinks_from_bindings(bindings: tuple[PluginInstance, ...]) -> tuple[object, ...]:
     sinks = []
     for binding in bindings:

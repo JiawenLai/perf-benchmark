@@ -9,22 +9,23 @@ from perf_benchmark.application.preparation.canonical_protocol import (
     validate_protocol_record,
 )
 from perf_benchmark.core.models import ChatInput, Message
-from perf_benchmark.datasets.preparation import (
-    InputKind,
-    Sample,
-)
+from perf_benchmark.corpus import InputKind, Sample
 from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesEncoder
 from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 
 def _capabilities(plugin: str):
-    return plugin_registry().create(
-        "protocol",
-        plugin,
-        {"base_url": "http://target"},
-        context=DefinitionCompileContext(Path("facts.sqlite")),
-    ).provider.capabilities
+    return (
+        plugin_registry()
+        .create(
+            "protocol",
+            plugin,
+            {"base_url": "http://target"},
+            context=DefinitionCompileContext(Path("facts.sqlite")),
+        )
+        .provider.capabilities
+    )
 
 
 def test_protocol_capabilities_are_queryable_and_frozen() -> None:
@@ -52,7 +53,15 @@ def test_non_stream_protocol_declares_no_stream_events() -> None:
     ("model_input", "metadata", "feature"),
     (
         (
-            ChatInput((Message("assistant", "calling", {"tool_calls": ({"id": "1", "function": {"name": "lookup"}},)}),)),
+            ChatInput(
+                (
+                    Message(
+                        "assistant",
+                        "calling",
+                        {"tool_calls": ({"id": "1", "function": {"name": "lookup"}},)},
+                    ),
+                )
+            ),
             {},
             "tool_calls",
         ),
@@ -91,7 +100,9 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
     assert captured.value.context == {
         "sequence_id": "sequence-1",
         "turn_ordinal": 3,
-        "capability_code": "openai-responses:request-semantics" if feature != "temperature" else "openai-responses:request-controls",
+        "capability_code": "openai-responses:request-semantics"
+        if feature != "temperature"
+        else "openai-responses:request-controls",
     }
 
 

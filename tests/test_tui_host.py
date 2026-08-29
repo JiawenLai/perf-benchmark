@@ -10,7 +10,7 @@ import pytest
 from perf_benchmark.application.run.run_service import HeadlessRunService
 from perf_benchmark.cli.commands.tui import add_tui_parser, run_tui
 from perf_benchmark.cli.errors import CliInputError
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 from perf_benchmark.tui.chrome import STARTUP_LOGO
 
@@ -130,7 +130,7 @@ async def test_composer_run_with_injected_runner_reaches_summary() -> None:
                 break
         assert app.phase == Phase.SUMMARY
         assert received, "Headless Run Service runner was not called"
-        exposition = received[0].quality.observation_exposition
+        exposition = received[0].chassis.quality.observation_exposition
         assert exposition is not None
         assert exposition.host == "127.0.0.1"
         assert exposition.port == 9108
@@ -174,9 +174,7 @@ def test_add_tui_parser_exposes_config_and_set() -> None:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_tui_parser(subparsers)
-    args = parser.parse_args(
-        ["tui", "--config", "case.yaml", "--set", CONCURRENCY_SET]
-    )
+    args = parser.parse_args(["tui", "--config", "case.yaml", "--set", CONCURRENCY_SET])
     assert args.command == "tui"
     assert args.config == "case.yaml"
     assert args.set == [CONCURRENCY_SET]
@@ -194,16 +192,14 @@ async def test_composer_perf_benchmark_applies_direct_cli_concurrency() -> None:
     app = BenchTui()
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause(0.05)
-        line = (
-            f"/perf-benchmark --config {EXAMPLE} --workload.concurrency=4"
-        )
+        line = f"/perf-benchmark --config {EXAMPLE} --workload.concurrency=4"
         app.query_one("#composer").value = line
         await pilot.press("enter")
         await pilot.pause(0.1)
         assert app.phase == Phase.READY
         assert "concurrency: 4" in app.plan_text() or "--workload.concurrency=4" in app.plan_text()
         assert app._effective is not None
-        assert app._effective.trials.concurrencies == (4,)
+        assert app._effective.workload.trials.concurrencies == (4,)
 
 
 @pytest.mark.asyncio
@@ -221,8 +217,8 @@ async def test_save_does_not_persist_process_local_exposition_overlay(
     text = dest.read_text(encoding="utf-8")
     assert "observation_exposition" not in text
     assert "9108" not in text
-    loaded = load_effective_config(dest)
-    assert loaded.quality.observation_exposition is None
+    loaded = load_benchmark(dest)
+    assert loaded.chassis.quality.observation_exposition is None
 
 
 @pytest.mark.asyncio

@@ -21,10 +21,10 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus import (
     InputKind,
-    Sample,
     MediaLocator,
+    Sample,
 )
 from perf_benchmark.datasets.preparation.canonical_arrow import (
     CANONICAL_SCHEMA,
@@ -97,9 +97,7 @@ class WorkloadConstruction:
     def identity(self) -> str:
         return f"workload-view-v1:{self.workload_view.value}"
 
-    def iter_construct(
-        self, records: Iterable[Sample]
-    ) -> Iterator[WorkloadCandidate]:
+    def iter_construct(self, records: Iterable[Sample]) -> Iterator[WorkloadCandidate]:
         unit_kind = (
             WorkloadUnitKind.INDEPENDENT
             if self.workload_view is WorkloadView.REQUEST
@@ -137,7 +135,9 @@ class WorkloadConstruction:
             candidate.construction_identity and candidate.construction_identity != self.identity
             for candidate in selected
         ):
-            raise ValueError("candidate does not belong to the frozen Workload Construction contract")
+            raise ValueError(
+                "candidate does not belong to the frozen Workload Construction contract"
+            )
         candidate_ids = [candidate.candidate_id for candidate in selected]
         if len(candidate_ids) != len(set(candidate_ids)):
             raise ValueError("selected Workload Candidates must have unique identities")
@@ -160,9 +160,7 @@ class WorkloadConstruction:
                         f"candidate references missing canonical record {record_id!r}"
                     ) from error
                 if record.source_request_id != record_id:
-                    raise ValueError(
-                        f"canonical record identity mismatch for {record_id!r}"
-                    )
+                    raise ValueError(f"canonical record identity mismatch for {record_id!r}")
                 member_records.append(record)
             memberships.append((candidate, tuple(member_records)))
         units: list[ExecutionSequence] = []
@@ -266,7 +264,9 @@ class _ParquetMembership(Sequence[str]):
             if self._unit_kind is WorkloadUnitKind.INDEPENDENT
             else "session_key"
         )
-        order = "source_order" if self._unit_kind is WorkloadUnitKind.INDEPENDENT else "turn_ordinal"
+        order = (
+            "source_order" if self._unit_kind is WorkloadUnitKind.INDEPENDENT else "turn_ordinal"
+        )
         with duckdb.connect() as connection:
             reader = connection.execute(
                 f"SELECT source_request_id FROM read_parquet(?) WHERE {identity} = ? "
@@ -327,6 +327,7 @@ class WorkloadConstructor:
                 )
                 for batch in reader:
                     for index in range(batch.num_rows):
+
                         def value(name: str):
                             return batch.column(name)[index].as_py()
 
@@ -405,8 +406,7 @@ def _validate_relation(connection, path: Path, unit_kind: WorkloadUnitKind) -> N
     ).fetchone()
     if missing is not None:
         raise ValueError(
-            "explicit Session Membership and Turn order are required for "
-            f"{missing[0]!r}"
+            f"explicit Session Membership and Turn order are required for {missing[0]!r}"
         )
     invalid = connection.execute(
         "SELECT session_key FROM read_parquet(?) GROUP BY session_key "

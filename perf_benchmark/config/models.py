@@ -14,7 +14,6 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     RootModel,
-    PrivateAttr,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -29,8 +28,6 @@ from perf_benchmark.core.models import (
     ExhaustionPolicy,
 )
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.datasets import selection_config as _selection_config
-from perf_benchmark.results import quality_config as _quality_config
 from perf_benchmark.scheduling.specs import (
     ContextConfig,
     RecordedContextConfig,
@@ -816,67 +813,6 @@ class ResultsConfig(StrictModel):
 
 class _GlobalSeedConfig(StrictModel):
     seed: int = 2024
-
-
-class EffectiveConfig(_GlobalSeedConfig):
-    metadata: MetadataConfig = Field(default_factory=MetadataConfig)
-    target: TargetConfig
-    dataset: DatasetConfig
-    selection: _selection_config.SelectionConfigModel = Field(
-        default_factory=_selection_config.SelectionConfigModel
-    )
-    trials: TrialPlannerPluginConfig
-    warmup: WarmupPlannerPluginConfig | None = None
-    cancel: ResponseCancellationConfig | None = None
-    retry: RequestRetryConfig | None = None
-    quality: _quality_config.QualityConfig = Field(default_factory=_quality_config.QualityConfig)
-    results: ResultsConfig
-    _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
-
-    @property
-    def plugin_set(self) -> tuple[dict[str, Any], ...]:
-        return self._plugin_set
-
-    def attach_plugin_provenance(self, plugin_set: tuple[dict[str, Any], ...]) -> "EffectiveConfig":
-        self._plugin_set = plugin_set
-        return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_removed_contract(cls, value):
-        if not isinstance(value, dict):
-            return value
-        replacements = {
-            "sampling": "selection",
-            "sweep": "trials",
-            "output": "results",
-            "workload": "trials",
-            "traffic": "trials",
-        }
-        for removed, replacement in replacements.items():
-            if removed in value:
-                raise ValueError(f"config table {removed!r} is retired; use {replacement!r}")
-        return value
-
-    @model_validator(mode="after")
-    def validate_unit_kind(self):
-        session_trial = isinstance(
-            self.trials,
-            (FixedActiveSessionsTrialsConfig, SessionRequestRateTrialsConfig),
-        )
-        if not session_trial and self.warmup is not None and self.warmup.kind == "first-turn":
-            raise ValueError("warmup.kind='first-turn' requires a Session Trial")
-        if (
-            session_trial
-            and self.warmup is not None
-            and self.warmup.kind
-            in {
-                "request-count",
-                "request-ratio",
-            }
-        ):
-            raise ValueError("request-count/request-ratio warmup requires independent Trials")
-        return self
 
 
 class DatasetStatsConfig(_GlobalSeedConfig):

@@ -13,20 +13,19 @@ from perf_benchmark.core.models import (
     TextPart,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
-    InputKind,
-    Sample,
+from perf_benchmark.corpus import (
+    Corpus,
     HistoricalTokenUsage,
+    InputKind,
     MediaLocator,
     NormalizationRejection,
-    PreparationLedger,
-    Corpus,
-    PreparedDatasetStore,
+    Sample,
     ToolCall,
     ToolDefinition,
     record_from_json,
     record_to_json,
 )
+from perf_benchmark.datasets.preparation import PreparationLedger, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
@@ -221,7 +220,9 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
     def fail_replace(source, destination):
         raise OSError("replacement failed")
 
-    monkeypatch.setattr("perf_benchmark.datasets.preparation.os.replace", fail_replace)
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.preparation.parquet_store.os.replace", fail_replace
+    )
     with pytest.raises(OSError, match="replacement failed"):
         PreparedDatasetStore.publish(
             target,

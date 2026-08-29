@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import Corpus, PreparedDatasetStore
+from perf_benchmark.corpus import Corpus
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +38,7 @@ class PreparedDatasetCache:
         *,
         bypass: bool = False,
     ) -> CacheLookup:
-        key = self.key(
-            normalized_startup_config, resource_locator, seed, profile_binding
-        )
+        key = self.key(normalized_startup_config, resource_locator, seed, profile_binding)
         if bypass:
             return CacheLookup("bypass", key=key)
         location = self.root / key
@@ -60,9 +59,7 @@ class PreparedDatasetCache:
         profile_binding,
         reference: Corpus,
     ) -> str:
-        key = self.key(
-            normalized_startup_config, resource_locator, seed, profile_binding
-        )
+        key = self.key(normalized_startup_config, resource_locator, seed, profile_binding)
         self.root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=self.root))
         try:
@@ -118,9 +115,7 @@ def _profile_identity(profile_binding) -> dict[str, Any] | None:
 
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Mapping):
-        items = [
-            [_jsonable(key), _jsonable(item)] for key, item in value.items()
-        ]
+        items = [[_jsonable(key), _jsonable(item)] for key, item in value.items()]
         return {
             "_mapping": sorted(
                 items,

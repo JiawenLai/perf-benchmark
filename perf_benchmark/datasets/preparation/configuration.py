@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.scheduling.distributions import IntegerDistributionConfig
 
 
@@ -161,8 +161,12 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
 
 __all__ = [
     "DatasetPreparationConfig",
-    "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
-    "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
-    "SessionGenerationConfig", "TokenizerRandomGenerationConfig",
+    "DatasetPreparationIntent",
+    "EmpiricalRandomGenerationConfig",
+    "GenerationConfig",
+    "IntegerDistributionConfig",
+    "TextTokenRandomGenerationConfig",
+    "SessionGenerationConfig",
+    "TokenizerRandomGenerationConfig",
     "derive_preparation_intent",
 ]

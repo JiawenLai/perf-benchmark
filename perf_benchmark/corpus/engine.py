@@ -10,12 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.datasets.preparation import (
-    PreparedDatasetStore,
-    Sample,
-    PreparationLedger,
-    Corpus,
-)
+from perf_benchmark.corpus.records import Corpus, Sample
+from perf_benchmark.datasets.preparation import PreparationLedger, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
 from perf_benchmark.corpus.normalization import (
@@ -133,12 +129,8 @@ class CorpusEngine:
             )
         prepared = replace(prepared, cache_status=lookup.status)
         if not bypass_cache:
-            self.cache.store(
-                normalized_config, locator, global_seed, profile_binding, prepared
-            )
-            cached = self.cache.lookup(
-                normalized_config, locator, global_seed, profile_binding
-            )
+            self.cache.store(normalized_config, locator, global_seed, profile_binding, prepared)
+            cached = self.cache.lookup(normalized_config, locator, global_seed, profile_binding)
             if cached.reference is not None:
                 return replace(cached.reference, cache_status=lookup.status)
         return prepared
@@ -237,9 +229,7 @@ class CorpusEngine:
                 if primary_error is not None:
                     primary_error.cleanup_failures = tuple(cleanup_failures)
                     if add_note := getattr(primary_error, "add_note", None):
-                        add_note(
-                            f"preparation cleanup failed; count={len(cleanup_failures)}"
-                        )
+                        add_note(f"preparation cleanup failed; count={len(cleanup_failures)}")
                 else:
                     error = ProfilePreparationError(
                         f"{profile_definition.name}@{profile_definition.version}",
@@ -269,7 +259,9 @@ class CorpusEngine:
         ledger.diagnostic("global_seed", global_seed)
         ledger.diagnostic(
             "generation_config",
-            json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+            json.dumps(
+                route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+            ),
         )
         ledger.record_count("source_rows", route.generation.count)
         ledger.record_count("accepted_canonical_records", 0)
@@ -313,13 +305,13 @@ class CorpusEngine:
             ledger.diagnostic("global_seed", global_seed)
             ledger.diagnostic(
                 "generation_config",
-                json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+                json.dumps(
+                    route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+                ),
             )
             if cache_status is not None:
                 ledger.diagnostic("cache", cache_status)
-            ledger.record_count(
-                "source_rows", source_ledger.counts["accepted_canonical_records"]
-            )
+            ledger.record_count("source_rows", source_ledger.counts["accepted_canonical_records"])
             ledger.record_count("accepted_canonical_records", 0)
             ledger.record_count("rejected_records", 0)
             return PreparedDatasetStore.publish(
@@ -363,15 +355,15 @@ class CorpusEngine:
                 max_turns=route.generation.max_turns,
                 tokenizer=tokenizer,
             )
-            generated = generate_empirical_records(
-                route, model, tokenizer, global_seed=global_seed
-            )
+            generated = generate_empirical_records(route, model, tokenizer, global_seed=global_seed)
             ledger = PreparationLedger(work_dir=self.work_dir)
             ledger.diagnostic("route", route.kind.value)
             ledger.diagnostic("global_seed", global_seed)
             ledger.diagnostic(
                 "generation_config",
-                json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+                json.dumps(
+                    route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+                ),
             )
             if cache_status is not None:
                 ledger.diagnostic("cache", cache_status)
@@ -381,11 +373,11 @@ class CorpusEngine:
                 analyzer = analysis_artifact["analyzer"]
                 ledger.diagnostic("analysis_artifact", analysis_artifact["artifact_identity"])
                 ledger.diagnostic("analysis_algorithm", analyzer["algorithm"])
-                ledger.diagnostic("analysis_input_fingerprint", analyzer.get("input_fingerprint", ""))
+                ledger.diagnostic(
+                    "analysis_input_fingerprint", analyzer.get("input_fingerprint", "")
+                )
                 ledger.diagnostic("analysis_features", json.dumps(analyzer.get("features", ())))
-            ledger.record_count(
-                "source_rows", source_ledger.counts["accepted_canonical_records"]
-            )
+            ledger.record_count("source_rows", source_ledger.counts["accepted_canonical_records"])
             ledger.record_count("accepted_canonical_records", 0)
             ledger.record_count("rejected_records", 0)
             return PreparedDatasetStore.publish(
@@ -466,12 +458,8 @@ class CorpusEngine:
             ledger.diagnostic("source_loading_batch_bytes", plan.batch_bytes)
             ledger.diagnostic("source_loading_file_count", plan.file_count)
             ledger.diagnostic("source_loading_file_window", plan.file_window)
-            ledger.diagnostic(
-                "source_loading_file_concurrency", plan.file_concurrency
-            )
-            ledger.diagnostic(
-                "source_loading_provider_buffer_rows", plan.provider_buffer_rows
-            )
+            ledger.diagnostic("source_loading_file_concurrency", plan.file_concurrency)
+            ledger.diagnostic("source_loading_provider_buffer_rows", plan.provider_buffer_rows)
         loader_name = getattr(loader, "name", None)
         loader_version = getattr(loader, "version", None)
         if loader_name and loader_version:

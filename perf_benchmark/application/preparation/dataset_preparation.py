@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
-from perf_benchmark.datasets.preparation import PreparedDatasetStore, Corpus
+from perf_benchmark.corpus import Corpus
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind

@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
 import logging
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Awaitable, Callable
-
-from pydantic import BaseModel
 
 from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
@@ -38,11 +35,11 @@ from perf_benchmark.application.preparation.tokenization import (
 )
 from perf_benchmark.application.preparation.trial_assembly import (
     PreparedTrialRun,
-    canonical_selection_config,
     prepare_trial_run,
 )
-from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.plugins.host.contracts import FrozenWorkloadCompilation
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
+from perf_benchmark.core.freeze import copy_value
+from perf_benchmark.plugins.host.contracts import FrozenModel, FrozenWorkloadCompilation
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
@@ -62,14 +59,35 @@ _LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class PreparationIntent:
-    config: EffectiveConfig
+    benchmark: BenchmarkCompilation
     target_api_key: str = ""
     run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
+class ExecutionConfig:
+    """Frozen Chassis values needed after Workload Preparation."""
+
+    seed: int
+    dataset: FrozenModel
+    target: FrozenModel
+    quality: FrozenModel
+    fact_store: FrozenModel
+
+    def model_dump(self, *args, **kwargs) -> dict[str, object]:
+        del args, kwargs
+        return {
+            "seed": self.seed,
+            "dataset": self.dataset.model_dump(mode="json"),
+            "target": self.target.model_dump(mode="json"),
+            "quality": self.quality.model_dump(mode="json"),
+            "fact_store": self.fact_store.model_dump(mode="json"),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionPlan:
-    config: FrozenEffectiveConfig
+    config: ExecutionConfig
     run_id: str
     prepared: object
     route: ResolvedPreparationRoute
@@ -141,42 +159,7 @@ class ExecutionPlan:
         self.trial_run.record(entry, observation)
 
 
-class FrozenEffectiveConfig:
-    __slots__ = ("_dump", "_values")
-
-    def __init__(self, model: BaseModel) -> None:
-        snapshot = model.model_copy(deep=True)
-        object.__setattr__(
-            self,
-            "_values",
-            MappingProxyType(
-                {
-                    name: _freeze_config_value(getattr(snapshot, name))
-                    for name in type(snapshot).model_fields
-                }
-            ),
-        )
-        object.__setattr__(self, "_dump", snapshot.model_dump(mode="json"))
-
-    def __getattr__(self, name: str):
-        values = object.__getattribute__(self, "_values")
-        if name in values:
-            return values[name]
-        raise AttributeError(name)
-
-    def model_dump(self, *args, **kwargs):
-        return deepcopy(object.__getattribute__(self, "_dump"))
-
-    def __setattr__(self, _name: str, _value: object) -> None:
-        raise AttributeError("Execution Plan config is immutable")
-
-    def __repr__(self) -> str:
-        return repr(object.__getattribute__(self, "_dump"))
-
-
 def _freeze_config_value(value):
-    if isinstance(value, BaseModel):
-        return FrozenEffectiveConfig(value)
     if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze_config_value(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
@@ -215,34 +198,35 @@ class WorkloadPreparer:
         return self._scope
 
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
-        config = intent.config
+        compiled = intent.benchmark
+        chassis = compiled.chassis
+        dataset = compiled.dataset
+        workload_compilation = compiled.workload
+        workload = workload_compilation.workload
+        selection = compiled.selection.config
+        target = compiled.protocol.target
         _LOG.info(
             "workload_preparation_begin requested_run_id=%s dataset_profile=%s workload=%s",
             intent.run_id,
-            config.dataset.profile,
-            getattr(config, "_workload_compilation", None).__class__.__name__,
+            dataset.profile,
+            type(workload_compilation).__name__,
         )
         _LOG.debug(
             "prepare_start profile=%s path=%s work_dir=%s",
-            config.dataset.profile,
-            config.dataset.path,
-            config.dataset.work_dir,
+            dataset.profile,
+            dataset.path,
+            dataset.work_dir,
         )
-        profile_binding = resolve_dataset_profile_binding(config.dataset)
-        workload_compilation = getattr(config, "_workload_compilation", None)
-        if workload_compilation is None:
-            raise ValueError("WorkloadCompilation is required before preparation")
-        workload = workload_compilation.workload
-        selection = canonical_selection_config(config)
+        profile_binding = resolve_dataset_profile_binding(dataset)
         route = resolve_dataset_preparation_route(
-            config.dataset,
+            dataset,
             workload,
             profile_binding=profile_binding,
         )
         # Resolve all plugin bindings before model preflight or dataset I/O.
         # Invalid slot/config/capability input must fail at Run assembly.
         run_snapshot = create_run_snapshot(
-            config,
+            compiled,
             profile_binding=profile_binding,
             input_kind=route.input_kind,
             graph_builder=build_plugin_graph,
@@ -252,54 +236,56 @@ class WorkloadPreparer:
             route.input_kind, protocol_binding.plugin, protocol_binding.capabilities
         )
         requirement = derive_tokenizer_requirement(route)
-        if not config.target.model:
-            _LOG.debug("model_preflight_begin base_url=%s", config.target.base_url)
+        if not target.model:
+            _LOG.debug("model_preflight_begin base_url=%s", target.base_url)
             model = await self._preflight_model(
-                config.target.base_url,
-                config.target.model,
+                target.base_url,
+                target.model,
                 intent.target_api_key,
-                config.target.extra_headers,
-                config.target.protocol.timeout_s,
+                target.extra_headers,
+                target.protocol.timeout_s,
             )
-            config = config.model_copy(
-                update={"target": config.target.model_copy(update={"model": model})}
+            protocol_instance = compiled.plugin("protocol")
+            protocol_config = {
+                **dict(protocol_instance.config),
+                "model": model,
+            }
+            resolved_protocol = (
+                plugin_registry()
+                .create(
+                    "protocol",
+                    protocol_instance.plugin,
+                    protocol_config,
+                    context=DefinitionCompileContext(chassis.fact_store.database),
+                    instance_name=protocol_instance.name,
+                    criticality=protocol_instance.criticality,
+                )
+                .with_order(protocol_instance.order)
             )
-            provider = plugin_registry().create(
-                "protocol",
-                config.target.protocol.kind,
-                {
-                    "base_url": config.target.base_url,
-                    "model": config.target.model,
-                    **config.target.protocol.model_dump(mode="json", exclude={"kind"}),
-                    "extra_headers": config.target.extra_headers,
-                    "extra_body": config.target.extra_body,
-                },
-                context=DefinitionCompileContext(config.results.database),
-            ).provider
-            object.__setattr__(config, "_protocol_provider", provider)
+            compiled = compiled.replace_instance(resolved_protocol)
+            target = compiled.protocol.target
             run_snapshot = create_run_snapshot(
-                config,
+                compiled,
                 profile_binding=route_profile_binding(route),
                 input_kind=route.input_kind,
                 graph_builder=build_plugin_graph,
             )
         else:
-            _LOG.debug("model_preflight_skip model=%s", config.target.model)
-        requested_dataset = config.dataset
+            _LOG.debug("model_preflight_skip model=%s", target.model)
+        requested_dataset = dataset
         dataset = await run_blocking(
             resolve_dataset_tokenizer,
             requested_dataset,
-            config.target.model,
+            target.model,
             required=requirement.required,
         )
-        config = config.model_copy(update={"dataset": dataset})
         route = bind_resolved_tokenizer(route, dataset.tokenizer)
         _LOG.debug(
             "dataset_prepare_begin work_dir=%s cache_policy=%s",
-            config.dataset.work_dir,
-            getattr(config.dataset.cache_policy, "value", config.dataset.cache_policy),
+            dataset.work_dir,
+            getattr(dataset.cache_policy, "value", dataset.cache_policy),
         )
-        scope = await _acquire_scope(config.dataset, workload, route, global_seed=config.seed)
+        scope = await _acquire_scope(dataset, workload, route, global_seed=chassis.seed)
         self._scope = scope
         _LOG.debug(
             "dataset_prepare_complete snapshot=%s",
@@ -317,12 +303,13 @@ class WorkloadPreparer:
                 dataset = await run_blocking(
                     resolve_dataset_tokenizer,
                     requested_dataset,
-                    config.target.model,
+                    target.model,
                     required=True,
                 )
-                config = config.model_copy(update={"dataset": dataset})
                 route = bind_resolved_tokenizer(route, dataset.tokenizer)
-            run_snapshot = run_snapshot.with_configuration(config.model_dump(mode="json"))
+            run_snapshot = run_snapshot.with_configuration(
+                _resolved_configuration(compiled, dataset)
+            )
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             _LOG.debug(
                 "token_counter_ready identity=%s",
@@ -340,19 +327,21 @@ class WorkloadPreparer:
                 prepare_trial_run,
                 scope.prepared,
                 run_id=run_id,
-                work_dir=config.results.database.parent / "selections",
+                work_dir=chassis.fact_store.database.parent / "selections",
                 selection=selection,
-                measured_demand=config.trials.measured_candidates_count,
+                measured_demand=workload_compilation.trials.measured_candidates_count,
                 protocol=plugin_graph.plugin("protocol").plugin,
                 protocol_capabilities=plugin_graph.plugin("protocol").capabilities,
-                protocol_semantic_validator=plugin_graph.plugin("protocol").provider.input_validator,
-                seed=config.seed,
+                protocol_semantic_validator=plugin_graph.plugin(
+                    "protocol"
+                ).provider.input_validator,
+                seed=chassis.seed,
                 token_counter=token_counter,
                 media_limits=MediaLimits(
-                    max_item_bytes=config.dataset.media_max_item_bytes,
-                    max_aggregate_bytes=config.dataset.media_max_aggregate_bytes,
-                    max_items=config.dataset.media_max_items,
-                    max_items_per_request=config.dataset.media_max_items_per_request,
+                    max_item_bytes=dataset.media_max_item_bytes,
+                    max_aggregate_bytes=dataset.media_max_aggregate_bytes,
+                    max_items=dataset.media_max_items,
+                    max_items_per_request=dataset.media_max_items_per_request,
                 ),
                 live_text_eligible=(
                     False
@@ -418,10 +407,16 @@ class WorkloadPreparer:
             _LOG.debug(
                 "execution_plan_ready run_id=%s fact_store=%s",
                 run_id,
-                config.results.database,
+                chassis.fact_store.database,
             )
             plan = ExecutionPlan(
-                config=FrozenEffectiveConfig(config),
+                config=ExecutionConfig(
+                    seed=chassis.seed,
+                    dataset=FrozenModel(dataset),
+                    target=FrozenModel(target),
+                    quality=FrozenModel(chassis.quality),
+                    fact_store=FrozenModel(chassis.fact_store),
+                ),
                 run_id=run_id,
                 prepared=scope.prepared,
                 route=route,
@@ -460,6 +455,17 @@ class WorkloadPreparer:
             if cleanup_errors:
                 error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
+
+
+def _resolved_configuration(compiled: BenchmarkCompilation, dataset) -> dict[str, object]:
+    return {
+        "seed": compiled.chassis.seed,
+        "dataset": dataset.model_dump(mode="json"),
+        "workload": copy_value(compiled.workload.identity, frozen=False),
+        "target": compiled.protocol.target.model_dump(mode="json"),
+        "quality": compiled.chassis.quality.model_dump(mode="json"),
+        "fact_store": compiled.chassis.fact_store.model_dump(mode="json"),
+    }
 
 
 def _preparation_bindings(route: ResolvedPreparationRoute) -> tuple[PreparationBinding, ...]:
@@ -534,7 +540,7 @@ async def _prepare_trial_run(action, *args, **kwargs):
         raise
 
 
-__all__ = ["ExecutionPlan", "FrozenEffectiveConfig", "PreparationIntent", "WorkloadPreparer"]
+__all__ = ["ExecutionConfig", "ExecutionPlan", "PreparationIntent", "WorkloadPreparer"]
 
 
 def _prepared_workload_view(selections) -> WorkloadView:

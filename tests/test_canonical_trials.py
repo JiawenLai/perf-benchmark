@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import validated_effective_config
+from support import validated_benchmark
 
 import asyncio
 import sqlite3
@@ -14,7 +14,6 @@ from pydantic import ValidationError
 import perf_benchmark.application.run.benchmark as application_module
 from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
-from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -23,7 +22,7 @@ from perf_benchmark.config import (
     OpenLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
-    load_effective_config,
+    load_benchmark,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.specs import HistoricalReplayConfig, RequestRateConfig
@@ -177,9 +176,9 @@ def test_arrival_driven_trials_build_their_frozen_scheduling_workload(
     tmp_path: Path, write_jsonl, trials, expected_type, expected_cap
 ) -> None:
     source = write_jsonl("arrival-driven.jsonl", [])
-    config = validated_effective_config(_base_config(tmp_path, source, trials=trials))
+    config = validated_benchmark(_base_config(tmp_path, source, trials=trials))
 
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
 
     assert isinstance(workload, expected_type)
     assert workload.max_in_flight_requests == expected_cap
@@ -199,9 +198,9 @@ def test_unlimited_remains_explicit_until_trial_allocation(
     }
     if kind == "open-loop":
         trials["request_rate"] = 20
-    config = validated_effective_config(_base_config(tmp_path, source, trials=trials))
+    config = validated_benchmark(_base_config(tmp_path, source, trials=trials))
 
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
 
     assert workload.max_in_flight_requests == "unlimited"
 
@@ -240,19 +239,16 @@ plugins:
         encoding="utf-8",
     )
 
-    config = load_effective_config(config_path)
+    config = load_benchmark(config_path)
 
-    assert config.seed == 42
-    assert config.trials.concurrencies == (2,)
-    assert config.trials.measured_candidates_count.multiplier == 3
-    assert config.trials.max_duration_seconds == 0.5
-    assert "workload" not in config.model_dump(mode="json")
+    assert config.chassis.seed == 42
+    assert config.workload.trials.concurrencies == (2,)
+    assert config.workload.trials.measured_candidates_count.multiplier == 3
+    assert config.workload.trials.max_duration_seconds == 0.5
 
 
 def test_selection_policy_has_no_module_local_seed(tmp_path) -> None:
-    service = configured_selection_assembly(
-        tmp_path, SelectionConfigModel(user_quota=1)
-    )
+    service = configured_selection_assembly(tmp_path, SelectionConfigModel(user_quota=1))
     assert service.plan.policy_identity == "selection-policy-v1"
     assert "seed" not in service.plan.config_json
 
@@ -358,7 +354,7 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
         ],
     )
     async with _delayed_chat_server(0.08) as (base_url, stats):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -440,7 +436,7 @@ async def test_arrival_driven_cycle_reuses_a_short_frozen_pool(
         ],
     )
     async with _delayed_chat_server(0) as (base_url, stats):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -497,7 +493,7 @@ async def test_arrival_driven_fail_rejects_a_short_pool_before_network_requests(
         ],
     )
     async with _delayed_chat_server(0) as (base_url, stats):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -542,7 +538,7 @@ async def test_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
         ],
     )
     async with _delayed_chat_server(0.05) as (base_url, stats):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -592,7 +588,7 @@ async def test_historical_unlimited_uses_the_frozen_allocation_as_its_only_in_fl
         ],
     )
     async with _delayed_chat_server(0.05) as (base_url, stats):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -639,7 +635,7 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
         ],
     )
     async with _chat_server() as (base_url, calls):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -655,7 +651,7 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
     assert calls() == 1
     assert result.summary.offered == result.summary.succeeded == 1
     assert result.result_projection is not None
-    with sqlite3.connect(config.results.database) as connection:
+    with sqlite3.connect(config.chassis.fact_store.database) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT status FROM trials").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 1
@@ -679,7 +675,7 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
         ],
     )
     async with _chat_server() as (base_url, calls):
-        config = validated_effective_config(
+        config = validated_benchmark(
             _base_config(
                 tmp_path,
                 source,
@@ -712,8 +708,8 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
             "ORDER BY scope_id, metric"
         ).fetchall()
         unavailable_throughput = connection.execute(
-                "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
-                "AND window='overall' AND metric='workload_rps' AND statistic='value_median' "
+            "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
+            "AND window='overall' AND metric='workload_rps' AND statistic='value_median' "
             "AND availability='unavailable' AND valid_sample_count=0 "
             "AND expected_sample_count=2 AND missing_sample_count=2"
         ).fetchone()[0]
@@ -755,7 +751,7 @@ async def test_candidate_shortfall_fails_before_target_io(
         return "m"
 
     monkeypatch.setattr(application_module, "preflight_model", preflight)
-    config = validated_effective_config(
+    config = validated_benchmark(
         _base_config(
             tmp_path,
             source,

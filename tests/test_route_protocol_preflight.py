@@ -1,22 +1,25 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 
 import pytest
 
-from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.application.preparation.canonical_protocol import ProtocolCompatibilityError
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
+    BenchmarkCompilation,
     LocalTokenizerConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 
 
 class ReversibleTokenizer:
@@ -54,11 +57,11 @@ def _config(
     protocol: str,
     model: str = "configured-model",
     explicit_tokenizer: bool = True,
-) -> EffectiveConfig:
+) -> BenchmarkCompilation:
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
     (tokenizer / "tokenizer.json").write_text("{}", encoding="utf-8")
-    return configured_effective_config(
+    return configured_benchmark(
         target=TargetConfig(
             base_url="http://unused.invalid",
             model=model,

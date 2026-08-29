@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import asyncio
 import json
@@ -20,11 +20,11 @@ from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDat
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
+    BenchmarkCompilation,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
@@ -44,7 +44,7 @@ from perf_benchmark.datasets.preparation.routes import (
 from perf_benchmark.application.preparation.selection_assembly import SelectionAssemblyService
 
 
-def _config(tmp_path) -> EffectiveConfig:
+def _config(tmp_path, *, model: str = "model") -> BenchmarkCompilation:
     source = tmp_path / "source.jsonl"
     source.write_text(
         json.dumps(
@@ -59,10 +59,10 @@ def _config(tmp_path) -> EffectiveConfig:
         + "\n",
         encoding="utf-8",
     )
-    return configured_effective_config(
+    return configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
-            model="model",
+            model=model,
             extra_body={"nested": {"values": ["one"]}},
         ),
         dataset=DatasetConfig(
@@ -89,18 +89,14 @@ def test_generated_route_decisions_are_immutable(tmp_path):
             "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
-    route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
-    )
+    route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=None)
 
     with pytest.raises(ValidationError):
         route.generation.count = 3
 
 
 def test_preparation_binding_deeply_freezes_settings():
-    binding = PreparationBinding(
-        "profile", "v1", "name", "1", {"values": ["one"]}
-    )
+    binding = PreparationBinding("profile", "v1", "name", "1", {"values": ["one"]})
 
     with pytest.raises(TypeError):
         binding.settings["values"] += ("two",)
@@ -133,10 +129,10 @@ def test_execution_plan_release_preserves_primary_error_and_collects_cleanup():
         "dataset cleanup",
     ]
     assert plan.release(primary) == ()
+
+
 @pytest.mark.asyncio
-async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
-    tmp_path, monkeypatch
-):
+async def test_workload_preparer_freezes_one_route_and_artifact_handoff(tmp_path, monkeypatch):
     base = next(
         definition
         for definition in built_in_profile_definitions()
@@ -178,8 +174,7 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     assert plan.route.input_kind is InputKind.CHAT
     assert plan.prepared_dataset_identity == plan.prepared.snapshot_id
     assert plan.prepared_workload_identities == tuple(
-        item.prepared_workload.artifact_identity
-        for item in plan.trial_run.snapshot.selections
+        item.prepared_workload.artifact_identity for item in plan.trial_run.snapshot.selections
     )
     assert [binding.as_dict() for binding in plan.preparation_bindings] == [
         {
@@ -225,9 +220,7 @@ async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cance
     monkeypatch.setattr(
         ProfileCatalog,
         "discover",
-        classmethod(
-            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
-        ),
+        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
     )
 
     async def preflight_model(*_args):
@@ -243,10 +236,7 @@ async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cance
         probe_server_diagnostics=probe_server_diagnostics,
     )
     expected = asyncio.CancelledError if cancelled else RuntimeError
-    config = _config(tmp_path)
-    config = config.model_copy(
-        update={"target": config.target.model_copy(update={"model": ""})}
-    )
+    config = _config(tmp_path, model="")
     with pytest.raises(expected):
         await preparer.prepare(PreparationIntent(config))
 
@@ -268,9 +258,7 @@ async def test_cancellation_during_dataset_acquisition_releases_published_scope(
     monkeypatch.setattr(
         ProfileCatalog,
         "discover",
-        classmethod(
-            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
-        ),
+        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
     )
     original = PreparedDatasetScope.acquire
     published = threading.Event()
@@ -310,9 +298,7 @@ async def test_cancellation_during_dataset_acquisition_releases_published_scope(
 
 
 @pytest.mark.asyncio
-async def test_trial_preparation_failure_releases_published_selection(
-    tmp_path, monkeypatch
-):
+async def test_trial_preparation_failure_releases_published_selection(tmp_path, monkeypatch):
     base = next(
         definition
         for definition in built_in_profile_definitions()
@@ -321,9 +307,7 @@ async def test_trial_preparation_failure_releases_published_selection(
     monkeypatch.setattr(
         ProfileCatalog,
         "discover",
-        classmethod(
-            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
-        ),
+        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
     )
     monkeypatch.setattr(
         SelectionAssemblyService,
@@ -358,9 +342,7 @@ async def test_cancellation_during_trial_preparation_releases_published_artifact
     monkeypatch.setattr(
         ProfileCatalog,
         "discover",
-        classmethod(
-            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
-        ),
+        classmethod(lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))),
     )
     published = threading.Event()
     resume = threading.Event()

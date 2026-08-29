@@ -3,8 +3,12 @@ from dataclasses import replace
 
 import pytest
 
-from perf_benchmark.config.loader import load_effective_config
-from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.loader import load_benchmark
+from perf_benchmark.config.benchmark_definition import (
+    BenchmarkCompilation,
+    BenchmarkDefinition,
+    compile_mapping,
+)
 from perf_benchmark.plugins.host.registry import PluginRegistry
 from perf_benchmark.plugins.dataset.openai_messages.plugin import (
     SPEC as MESSAGES_SPEC,
@@ -57,24 +61,32 @@ def _definition(tmp_path: Path) -> dict[str, object]:
     }
 
 
-def test_new_definition_compiles_to_typed_chassis_config(tmp_path: Path) -> None:
-    config = compile_mapping(_definition(tmp_path))
+def test_definition_compiles_to_chassis_and_plugin_instances(tmp_path: Path) -> None:
+    compiled = compile_mapping(_definition(tmp_path))
 
-    assert config.seed == 17
-    assert config.dataset.path == tmp_path / "data.jsonl"
-    assert config.dataset.work_dir == tmp_path / "prepared"
-    assert config.trials.concurrencies == (4,)
-    assert config.trials.measured_candidates_count.count == 8
-    assert config.target.protocol.kind == "openai-chat"
-    assert config.target.protocol.timeout_s == 30
-    assert config.results.database == tmp_path / "facts.sqlite"
+    assert isinstance(compiled, BenchmarkCompilation)
+    assert compiled.chassis.seed == 17
+    assert compiled.dataset.path == tmp_path / "data.jsonl"
+    assert compiled.dataset.work_dir == tmp_path / "prepared"
+    assert compiled.workload.trials.concurrencies == (4,)
+    assert compiled.workload.trials.measured_candidates_count.count == 8
+    assert compiled.protocol.target.protocol.kind == "openai-chat"
+    assert compiled.protocol.target.protocol.timeout_s == 30
+    assert compiled.chassis.fact_store.database == tmp_path / "facts.sqlite"
+    assert [item.provider for item in compiled.instances] == [
+        compiled.dataset,
+        compiled.selection,
+        compiled.workload,
+        compiled.protocol,
+    ]
+    assert not any(name.startswith("_") and "provider" in name for name in dir(compiled))
 
 
 def test_fixed_concurrency_list_compiles_to_sweep_points(tmp_path: Path) -> None:
     data = _definition(tmp_path)
     data["plugins"][2]["config"]["concurrency"] = [1, 2, 4]
     config = compile_mapping(data)
-    assert config.trials.concurrencies == (1, 2, 4)
+    assert config.workload.trials.concurrencies == (1, 2, 4)
 
 
 def test_fixed_concurrency_list_must_be_unique(tmp_path: Path) -> None:
@@ -93,9 +105,7 @@ def test_activation_names_are_unique(tmp_path: Path) -> None:
 
 def test_definition_requires_explicit_selection_activation(tmp_path: Path) -> None:
     data = _definition(tmp_path)
-    data["plugins"] = [
-        item for item in data["plugins"] if item["plugin"] != "selection"
-    ]
+    data["plugins"] = [item for item in data["plugins"] if item["plugin"] != "selection"]
     with pytest.raises(ValueError, match="exactly one 'selection' plugin"):
         compile_mapping(data)
 
@@ -116,13 +126,13 @@ def test_contract_provider_does_not_depend_on_activation_name(tmp_path: Path) ->
 
     config = compile_mapping(data)
 
-    assert [item["name"] for item in config.plugin_set] == [
+    assert [item.name for item in config.instances] == [
         "corpus-a",
         "selection-plan",
         "load-plan",
         "primary-api",
     ]
-    assert {item["kind"] for item in config.plugin_set} == {
+    assert {item.kind for item in config.instances} == {
         "dataset",
         "selection",
         "workload",
@@ -149,8 +159,8 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
 
     assert config.dataset.format is None
     assert config.dataset.profile == "openai-messages"
-    assert config.trials.kind == "closed-loop"
-    assert config.target.protocol.kind == "openai-chat"
+    assert config.workload.trials.kind == "closed-loop"
+    assert config.protocol.target.protocol.kind == "openai-chat"
 
 
 def test_yaml_loader_accepts_only_the_new_definition(tmp_path: Path) -> None:
@@ -179,8 +189,8 @@ plugins:
 """,
         encoding="utf-8",
     )
-    config = load_effective_config(path)
-    assert config.results.database == tmp_path / "facts.sqlite"
+    config = load_benchmark(path)
+    assert config.chassis.fact_store.database == tmp_path / "facts.sqlite"
 
 
 def test_activation_tokenizer_path_resolves_relative_to_definition(tmp_path: Path) -> None:
@@ -214,6 +224,6 @@ plugins:
 """,
         encoding="utf-8",
     )
-    config = load_effective_config(path)
+    config = load_benchmark(path)
     assert config.dataset.tokenizer.path == tokenizer_dir
     assert config.dataset.tokenizer.source_provider == "bundled"

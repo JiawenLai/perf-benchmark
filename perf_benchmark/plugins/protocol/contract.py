@@ -45,18 +45,14 @@ class ProtocolPlugin(ABC):
     def runtime(self) -> ProtocolRuntimeDefinition:
         """Client/target types, streaming, reserved body fields, and capabilities."""
 
-    def create(
-        self, config: BaseModel, context: DefinitionCompileContext
-    ) -> ProtocolProvider:
+    def create(self, config: BaseModel, context: DefinitionCompileContext) -> ProtocolProvider:
         return ProtocolPluginFactory(
             self.protocol_type,
             self.runtime,
             fixed_stream=self.fixed_stream,
         )(config, context)
 
-    def __call__(
-        self, config: BaseModel, context: DefinitionCompileContext
-    ) -> ProtocolProvider:
+    def __call__(self, config: BaseModel, context: DefinitionCompileContext) -> ProtocolProvider:
         return self.create(config, context)
 
     def spec(self) -> PluginSpec:
@@ -66,6 +62,7 @@ class ProtocolPlugin(ABC):
             version=self.version,
             config_model=self.config_model,
             factory=self,
+            capabilities=self.runtime.capabilities,
             source=type(self).__module__,
         )
 

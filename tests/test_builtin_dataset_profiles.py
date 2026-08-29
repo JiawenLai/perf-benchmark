@@ -15,11 +15,8 @@ from perf_benchmark.core.models import (
     RerankInput,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
-    InputKind,
-    MediaLocator,
-    PreparedDatasetStore,
-)
+from perf_benchmark.corpus import InputKind, MediaLocator
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
 from perf_benchmark.corpus.normalization import (
@@ -203,9 +200,9 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
         )
         assert records[0].requested_output_limit == 7
     construction = WorkloadConstruction(WorkloadView.REQUEST)
-    assert [item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)] == [
-        row["id"]
-    ]
+    assert [
+        item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)
+    ] == [row["id"]]
     assert PreparedDatasetStore.open_ledger(prepared).counts == {
         "accepted_canonical_records": 1,
         "executable_session_population": 0,

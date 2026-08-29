@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import sqlite3
 from contextlib import asynccontextmanager
@@ -21,9 +21,7 @@ from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _build_graph(config):
-    binding = resolve_profile_binding(
-        config.dataset.profile, config.dataset.profile_settings
-    )
+    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     return build_plugin_graph(
         config,
         profile_binding=binding,
@@ -66,7 +64,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
     html_output = tmp_path / "report.html"
     async with _chat_server() as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -95,9 +93,12 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
 
     assert csv_output.is_file() and html_output.is_file()
     with sqlite3.connect(result_db) as connection:
-        assert connection.execute(
-            "SELECT status FROM runs WHERE run_id=?", (result.run_id,)
-        ).fetchone()[0] == "completed"
+        assert (
+            connection.execute(
+                "SELECT status FROM runs WHERE run_id=?", (result.run_id,)
+            ).fetchone()[0]
+            == "completed"
+        )
         assert connection.execute("SELECT COUNT(*) FROM post_process_executions").fetchone()[0] == 0
     with sqlite3.connect(tmp_path / "result-projections" / "post-process.sqlite3") as connection:
         executions = connection.execute(
@@ -118,7 +119,7 @@ def test_explicit_export_cli_does_not_accept_config() -> None:
 def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,
@@ -145,7 +146,7 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
 def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,
@@ -165,8 +166,8 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
 
     graph = _build_graph(config)
 
-    assert config.results.remote_enabled
+    assert config.plugins("result-sink")
     assert graph.plugin("result-sink").name == "mysql-result-sink"
     assert graph.plugin("result-sink").config == {"connect_timeout_s": 5.0}
     assert "secret" not in str(graph.plugin("result-sink").manifest())
-    assert "password" not in config.results.model_dump(mode="json")["sinks"][0]
+    assert "password" not in config.plugin("result-sink").config

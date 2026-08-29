@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from perf_benchmark.application.run.run_service import HeadlessRunService
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 
 
@@ -92,12 +92,12 @@ async def test_first_bind_failure_guides_then_run_proceeds(tmp_path: Path) -> No
         await pilot.press("enter")
         await _wait_until(pilot, lambda: app.phase == Phase.SUMMARY)
         assert received, "Headless Run Service runner was not called"
-        exposition = received[0].quality.observation_exposition
+        exposition = received[0].chassis.quality.observation_exposition
         assert exposition is not None
         assert exposition.host == "127.0.0.1"
         assert exposition.port == GUIDED_PORT
         assert app._effective is not None
-        saved = app._effective.quality.observation_exposition
+        saved = app._effective.chassis.quality.observation_exposition
         assert saved is not None
         assert saved.host == "127.0.0.1"
         assert saved.port == GUIDED_PORT
@@ -111,9 +111,9 @@ async def test_first_bind_failure_guides_then_run_proceeds(tmp_path: Path) -> No
         expo = payload["benchmark"]["quality"]["observation_exposition"]
         assert expo["host"] == "127.0.0.1"
         assert expo["port"] == GUIDED_PORT
-        compiled = load_effective_config(dest)
-        assert compiled.quality.observation_exposition is not None
-        assert compiled.quality.observation_exposition.port == GUIDED_PORT
+        compiled = load_benchmark(dest)
+        assert compiled.chassis.quality.observation_exposition is not None
+        assert compiled.chassis.quality.observation_exposition.port == GUIDED_PORT
 
 
 @pytest.mark.asyncio
@@ -153,6 +153,6 @@ async def test_second_bind_failure_blocks_run() -> None:
         assert app.phase != Phase.RUNNING
         assert app.phase != Phase.SUMMARY
         assert app._effective is not None
-        saved = app._effective.quality.observation_exposition
+        saved = app._effective.chassis.quality.observation_exposition
         assert saved is not None
         assert saved.port == GUIDED_PORT

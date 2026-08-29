@@ -7,11 +7,23 @@ from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from perf_benchmark.config.models import ApiKeyWeight, TargetConfig
+from perf_benchmark.config.models import (
+    ApiKeyWeight,
+    FirstOutputObserverPluginConfig,
+    PrometheusCountersDiagnosticsConfig,
+    RequestHeadersMiddlewarePluginConfig,
+    RequestMiddlewarePluginConfig,
+    ResponseObserverPluginConfig,
+    TargetConfig,
+    TimeoutMiddlewarePluginConfig,
+)
 from perf_benchmark.plugins.host.registry import PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.protocols.api_keys import ApiKeySelector
-from perf_benchmark.protocols.http import RequestHeaderMiddleware, configured_request_middleware_bindings
+from perf_benchmark.protocols.http import (
+    RequestHeaderMiddleware,
+    configured_request_middleware_bindings,
+)
 
 
 class ProtocolConfig(BaseModel):
@@ -24,6 +36,16 @@ class ProtocolConfig(BaseModel):
     timeout_s: float = Field(default=21600, gt=0)
     api_key_strategy: Literal["round-robin", "random"] = "round-robin"
     api_key_weights: tuple[ApiKeyWeight, ...] | None = None
+    middlewares: tuple[RequestMiddlewarePluginConfig, ...] = Field(
+        default_factory=lambda: (
+            RequestHeadersMiddlewarePluginConfig(),
+            TimeoutMiddlewarePluginConfig(),
+        )
+    )
+    observers: tuple[ResponseObserverPluginConfig, ...] = Field(
+        default_factory=lambda: (FirstOutputObserverPluginConfig(),)
+    )
+    server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
@@ -38,7 +60,9 @@ class ProtocolRuntimeDefinition:
     target_overrides: tuple[tuple[str, object], ...] = ()
 
 
-def protocol_capabilities(input_kind: str, *, streaming: bool, media: Mapping[str, object]) -> Mapping[str, object]:
+def protocol_capabilities(
+    input_kind: str, *, streaming: bool, media: Mapping[str, object]
+) -> Mapping[str, object]:
     return {
         "input_kinds": (input_kind,),
         "streaming": "optional" if streaming else "unsupported",
@@ -50,16 +74,27 @@ def protocol_capabilities(input_kind: str, *, streaming: bool, media: Mapping[st
 
 def no_media() -> Mapping[str, object]:
     return {
-        "kinds": (), "placements": (), "max_item_bytes": 0, "max_aggregate_bytes": 0,
-        "max_items": 0, "max_items_per_request": 0, "mixed_kinds": False,
+        "kinds": (),
+        "placements": (),
+        "max_item_bytes": 0,
+        "max_aggregate_bytes": 0,
+        "max_items": 0,
+        "max_items_per_request": 0,
+        "mixed_kinds": False,
     }
 
 
-def media(*kinds: str, placement: str = "message-content", mixed: bool = True) -> Mapping[str, object]:
+def media(
+    *kinds: str, placement: str = "message-content", mixed: bool = True
+) -> Mapping[str, object]:
     return {
-        "kinds": kinds, "placements": (placement,), "max_item_bytes": 20 * 1024 * 1024,
-        "max_aggregate_bytes": 256 * 1024 * 1024, "max_items": 4096,
-        "max_items_per_request": 16, "mixed_kinds": mixed,
+        "kinds": kinds,
+        "placements": (placement,),
+        "max_item_bytes": 20 * 1024 * 1024,
+        "max_aggregate_bytes": 256 * 1024 * 1024,
+        "max_items": 4096,
+        "max_items_per_request": 16,
+        "mixed_kinds": mixed,
     }
 
 
@@ -91,6 +126,9 @@ class ProtocolPluginFactory:
             base_url=config.base_url,
             model=config.model,
             protocol=protocol,
+            middlewares=config.middlewares,
+            observers=config.observers,
+            server_diagnostics=config.server_diagnostics,
             extra_headers=config.extra_headers,
             extra_body=config.extra_body,
         )
@@ -129,7 +167,8 @@ class ProtocolPluginFactory:
         common.update(self._runtime.target_overrides)
         request_id_header = dict(self._runtime.target_overrides).get("request_id_header")
         middlewares = tuple(
-            item.provider for item in configured_request_middleware_bindings(target, request_id_header)
+            item.provider
+            for item in configured_request_middleware_bindings(target, request_id_header)
         )
         runtime_middlewares = tuple(
             middleware.with_api_key_selector(api_key_selector).with_api_key(api_key)

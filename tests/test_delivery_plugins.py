@@ -130,9 +130,7 @@ def test_delivery_conformance_cases_cover_every_installed_installed_identity() -
 def test_delivery_activation_is_strict() -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="Extra inputs are not permitted"):
-        _delivery(
-            catalog, "reporter", "console-reporter", {"unknown": True}, Path(".")
-        )
+        _delivery(catalog, "reporter", "console-reporter", {"unknown": True}, Path("."))
 
 
 def test_csv_exporter_renders_trial_statistics_layout(tmp_path: Path) -> None:
@@ -158,8 +156,7 @@ def test_csv_exporter_renders_trial_statistics_layout(tmp_path: Path) -> None:
     assert rows[1] == []
     assert tuple(rows[2]) == STATISTICS_COLUMNS
     assert any(
-        row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0"
-        for row in rows[3:]
+        row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0" for row in rows[3:]
     )
 
 
@@ -230,7 +227,11 @@ def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: P
             ],
         }
     )
-    assert [item.kind for item in config.results.exporters] == ["html", "csv", "xlsx"]
+    assert [item.plugin for item in config.plugins("exporter")] == [
+        "html-exporter",
+        "csv-exporter",
+        "xlsx-exporter",
+    ]
     profile = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     snapshot = create_run_snapshot(
         config,

@@ -15,7 +15,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 from perf_benchmark.core.models import WorkloadView
-from perf_benchmark.datasets.preparation import Corpus, PreparedDatasetStore
+from perf_benchmark.corpus import Corpus
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
@@ -243,9 +244,7 @@ class CandidateTokenIndexStore:
             return None
 
 
-def candidate_tokenizer_required(
-    prepared: Corpus, construction: WorkloadConstruction
-) -> bool:
+def candidate_tokenizer_required(prepared: Corpus, construction: WorkloadConstruction) -> bool:
     if construction.workload_view is not WorkloadView.REQUEST:
         raise ValueError("input-token Selection bounds support only independent-request candidates")
     _LOG.debug("candidate_tokenizer_scan_begin")

@@ -22,16 +22,24 @@ from perf_benchmark.config.models import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.engine.resolution.workload import CONTROLLERS
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
-from support import configured_effective_config
+from support import configured_benchmark
 
-PUBLIC_CONTRACTS = ("dataset", "workload", "protocol", "selection", "reporter", "exporter", "result-sink")
+PUBLIC_CONTRACTS = (
+    "dataset",
+    "workload",
+    "protocol",
+    "selection",
+    "reporter",
+    "exporter",
+    "result-sink",
+)
 
 # Deterministic compile/reject budgets when the full cartesian product is large.
 _MAX_LEGAL_COMPILE = 64
@@ -96,10 +104,7 @@ def _capability_combinations(
     catalog: PluginRegistry,
 ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     datasets = _dataset_capabilities(catalog)
-    workloads = {
-        item.name: _workload_unit_kind(item.name)
-        for item in catalog.all("workload")
-    }
+    workloads = {item.name: _workload_unit_kind(item.name) for item in catalog.all("workload")}
     protocols = _protocol_input_kinds(catalog)
     assert datasets and workloads and protocols
     assert set(workloads) == set(CONTROLLERS)
@@ -252,10 +257,7 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
 
     datasets = _dataset_capabilities(catalog)
     protocols = _protocol_input_kinds(catalog)
-    workloads = {
-        item.name: _workload_unit_kind(item.name)
-        for item in catalog.all("workload")
-    }
+    workloads = {item.name: _workload_unit_kind(item.name) for item in catalog.all("workload")}
 
     for dataset, workload, protocol in _sample(legal, _MAX_LEGAL_COMPILE):
         input_kinds, _unit_kinds = datasets[dataset]
@@ -270,8 +272,8 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
                 workload_unit=workloads[workload],
             )
         )
-        assert compiled.plugin_set
-        assert {item["plugin"] for item in compiled.plugin_set} >= {
+        assert compiled.instances
+        assert {item.plugin for item in compiled.instances} >= {
             dataset,
             workload,
             protocol,
@@ -279,11 +281,7 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
         }
 
     # Profile-backed illegal combos fail at graph assembly (pre-I/O).
-    rejectable = [
-        combo
-        for combo in illegal
-        if combo[0] != "generated-dataset"
-    ]
+    rejectable = [combo for combo in illegal if combo[0] != "generated-dataset"]
     for dataset, workload, protocol in _sample(rejectable, _MAX_ILLEGAL_REJECT):
         input_kinds, unit_kinds = datasets[dataset]
         needed_unit = workloads[workload]
@@ -320,7 +318,7 @@ def test_incompatible_modality_fails_before_io(tmp_path: Path) -> None:
     """Session workload × independent-only profile fails at graph assembly (pre-I/O)."""
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -358,7 +356,7 @@ def test_incompatible_chunk_cancel_fails_before_io(tmp_path: Path) -> None:
     cancel = ResponseCancellationConfig.model_validate(
         {"chunk": {"distribution": "constant", "value": 1}}
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
             protocol={"kind": "openai-chat", "stream": False},
@@ -413,7 +411,7 @@ def test_legal_modality_combination_compiles(tmp_path: Path) -> None:
     )
     assert graph.plugin("workload").plugin == "fixed-concurrency"
     assert graph.plugin("protocol").plugin == "openai-chat"
-    assert config.plugin_set
+    assert config.instances
     assert graph.manifest_hash()
 
 
@@ -424,7 +422,9 @@ def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
     class SyntheticSelectionConfig(SelectionConfigModel):
         model_config = ConfigDict(extra="forbid", frozen=True)
 
-    def factory(config: SyntheticSelectionConfig, _context: DefinitionCompileContext) -> SelectionCompilation:
+    def factory(
+        config: SyntheticSelectionConfig, _context: DefinitionCompileContext
+    ) -> SelectionCompilation:
         return SelectionCompilation(config=SelectionConfigModel.model_validate(config))
 
     catalog = PluginRegistry()

@@ -9,14 +9,14 @@ from pathlib import Path
 
 from perf_benchmark.application.run.benchmark import ApplicationResult, run_benchmark
 from perf_benchmark.application.run.worker import RunWorkerSupervisor
-from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 
 _LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
 class HeadlessRunRequest:
-    config: EffectiveConfig
+    config: BenchmarkCompilation
     run_id: str | None = None
 
 
@@ -73,7 +73,7 @@ class HeadlessRunService:
 
     def __init__(
         self,
-        runner: Callable[[EffectiveConfig], Awaitable[ApplicationResult]] = run_benchmark,
+        runner: Callable[[BenchmarkCompilation], Awaitable[ApplicationResult]] = run_benchmark,
     ) -> None:
         self._runner = runner
 

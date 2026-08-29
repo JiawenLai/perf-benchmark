@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import pytest
 
@@ -24,10 +24,8 @@ from perf_benchmark.core.models import (
     PreparedDatasetFacts,
     WorkloadView,
 )
+from perf_benchmark.corpus import HistoricalTokenUsage, InputKind, Sample
 from perf_benchmark.datasets.preparation import (
-    InputKind,
-    Sample,
-    HistoricalTokenUsage,
     PreparationLedger,
     PreparedDatasetStore,
 )
@@ -203,9 +201,9 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
     tmp_path,
 ) -> None:
     records = tuple(
-            Sample(
-                source_request_id=f"request-{index}",
-                request_projection_id=f"request-{index}",
+        Sample(
+            source_request_id=f"request-{index}",
+            request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", text),)),
             input_kind=InputKind.CHAT,
             source_order=index,
@@ -245,9 +243,9 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
     tmp_path,
 ) -> None:
     records = tuple(
-            Sample(
-                source_request_id=f"request-{index}",
-                request_projection_id=f"request-{index}",
+        Sample(
+            source_request_id=f"request-{index}",
+            request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", "ignored by source usage"),)),
             input_kind=InputKind.CHAT,
             source_order=index,
@@ -271,16 +269,16 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
         tokenizer=unused_counter,
     )
 
-    assert [
-        (fact.candidate_id, fact.input_tokens, fact.origin)
-        for fact in index.iter_facts()
-    ] == [
+    assert [(fact.candidate_id, fact.input_tokens, fact.origin) for fact in index.iter_facts()] == [
         ("request-0", 3, SelectionInputTokenOrigin.SOURCE_USAGE),
         ("request-1", 7, SelectionInputTokenOrigin.SOURCE_USAGE),
     ]
     assert reused.identity == index.identity
     assert unused_counter.inputs == []
-    assert next(fact for fact in index.iter_facts() if fact.candidate_id == "request-0").origin is SelectionInputTokenOrigin.SOURCE_USAGE
+    assert (
+        next(fact for fact in index.iter_facts() if fact.candidate_id == "request-0").origin
+        is SelectionInputTokenOrigin.SOURCE_USAGE
+    )
 
 
 def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
@@ -387,7 +385,7 @@ async def test_source_only_token_selection_prepares_without_a_tokenizer(
         '"messages":[{"role":"user","content":"source fact wins"}]}\n',
         encoding="utf-8",
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="private-model"),
         dataset=DatasetConfig(
             path=source,

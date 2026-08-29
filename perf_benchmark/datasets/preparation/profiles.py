@@ -19,7 +19,7 @@ from perf_benchmark.core.models import (
     Message,
     TextPart,
 )
-from perf_benchmark.datasets.preparation import (
+from perf_benchmark.corpus import (
     InputKind,
     MediaLocator,
 )
@@ -61,8 +61,7 @@ class ProfileCapabilities:
         if any(value not in {"image", "audio", "video"} for value in media_kinds):
             raise ValueError("Profile capability media kind is invalid")
         if any(
-            len(values) != len(set(values))
-            for values in (input_kinds, unit_kinds, media_kinds)
+            len(values) != len(set(values)) for values in (input_kinds, unit_kinds, media_kinds)
         ):
             raise ValueError("Profile capabilities must not contain duplicate values")
         if any(
@@ -92,9 +91,9 @@ class ProfileDefinition:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not isinstance(self.version, str):
             raise TypeError("profile identity must use text")
-        if not _PROFILE_IDENTITY_PART.fullmatch(
-            self.name
-        ) or not _PROFILE_IDENTITY_PART.fullmatch(self.version):
+        if not _PROFILE_IDENTITY_PART.fullmatch(self.name) or not _PROFILE_IDENTITY_PART.fullmatch(
+            self.version
+        ):
             raise ValueError("profile identity must use stable name and version characters")
         if not isinstance(self.capabilities, ProfileCapabilities):
             raise TypeError("Profile capabilities must use ProfileCapabilities")
@@ -186,6 +185,7 @@ class ProfileCatalog:
             available = ", ".join(sorted(self._definitions)) or "<none>"
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
+
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     from perf_benchmark.plugins.host.discovery import iter_plugins
 
@@ -199,9 +199,7 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
 def _row(batch: InputBatch, index: int) -> dict[str, Any]:
     row = source_values(batch, index)
     if not isinstance(row, Mapping):
-        raise ValueError(
-            f"{batch.context.source_references[index]}: expected an object"
-        )
+        raise ValueError(f"{batch.context.source_references[index]}: expected an object")
     return dict(row)
 
 
@@ -228,9 +226,7 @@ def _required_text(row: Mapping[str, Any], field_name: str, source_ref: str) -> 
     return value
 
 
-def _required_non_negative_int(
-    row: Mapping[str, Any], field_name: str, source_ref: str
-) -> int:
+def _required_non_negative_int(row: Mapping[str, Any], field_name: str, source_ref: str) -> int:
     value = row.get(field_name)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"{source_ref}: {field_name} must be a non-negative integer")
@@ -264,7 +260,9 @@ def _message(value: object, source_ref: str) -> Message:
     if not isinstance(role, str) or not role:
         raise ValueError(f"{source_ref}: message role must be non-empty text")
     content = _content(value.get("content"), source_ref)
-    extra = {str(key): _copy_json(item) for key, item in value.items() if key not in {"role", "content"}}
+    extra = {
+        str(key): _copy_json(item) for key, item in value.items() if key not in {"role", "content"}
+    }
     return Message(role, content, extra)
 
 

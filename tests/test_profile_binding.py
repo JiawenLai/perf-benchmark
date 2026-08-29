@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from dataclasses import replace
 import json
@@ -9,14 +9,17 @@ import pytest
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import InputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCapabilities,
@@ -324,7 +327,7 @@ async def test_workload_preparation_discovers_and_resolves_one_profile_binding(
         return ProfileCatalog((replace(versions[0], version=version),))
 
     monkeypatch.setattr(ProfileCatalog, "discover", classmethod(discover))
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="model"),
         dataset=DatasetConfig(
             path=source,

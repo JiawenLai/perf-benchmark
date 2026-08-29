@@ -17,8 +17,7 @@ from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
-from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.models import EffectiveConfig
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation, compile_mapping
 from perf_benchmark.tui.chrome import (
     ComposerInput,
     ConfigStatus,
@@ -105,7 +104,8 @@ class BenchTui(App):
         *,
         run_service: HeadlessRunService | None = None,
         runner: Callable[..., Any] | None = None,
-        exposition_hook: Callable[[EffectiveConfig], EffectiveConfig | None] | None = None,
+        exposition_hook: Callable[[BenchmarkCompilation], BenchmarkCompilation | None]
+        | None = None,
         bind_hook: Callable[[str, int], None] | None = None,
     ) -> None:
         super().__init__()
@@ -119,7 +119,7 @@ class BenchTui(App):
             self._run_service = HeadlessRunService()
         self._exposition_hook = exposition_hook
         self._bind_hook = bind_hook
-        self._effective: EffectiveConfig | None = None
+        self._effective: BenchmarkCompilation | None = None
         self._document: dict[str, Any] = {}
         self._plan = ""
         self._transcript: list[str] = []
@@ -751,9 +751,7 @@ class BenchTui(App):
             if self._multi_step_id != step.id:
                 self._multi_step_id = step.id
                 raw = wizard_current_value(self._wizard, step.id) or step.default or ""
-                self._multi_selected = [
-                    item for item in raw.split(",") if item and item != "none"
-                ]
+                self._multi_selected = [item for item in raw.split(",") if item and item != "none"]
         else:
             self._multi_step_id = ""
             self._multi_selected = []
@@ -879,12 +877,7 @@ class BenchTui(App):
                 self._focus_composer()
                 return
         else:
-            value = (
-                raw
-                or wizard_current_value(self._wizard, step.id)
-                or step.default
-                or ""
-            )
+            value = raw or wizard_current_value(self._wizard, step.id) or step.default or ""
         self._apply_wizard_value(value)
 
     def _keep_dataset_path_for_profile_pick(self, path: str) -> None:
@@ -931,11 +924,7 @@ class BenchTui(App):
         exact = next((opt for opt, _desc in matches if opt.casefold() == folded), None)
         if exact is None:
             exact = next(
-                (
-                    opt
-                    for opt, _desc in matches
-                    if pick_option_label(opt).casefold() == folded
-                ),
+                (opt for opt, _desc in matches if pick_option_label(opt).casefold() == folded),
                 None,
             )
         if exact is not None:
@@ -1114,9 +1103,7 @@ class BenchTui(App):
             self.phase = Phase.RUNNING
             self._refresh_status()
             with suppress_stdout_report():
-                execute = asyncio.create_task(
-                    self._run_service.execute(HeadlessRunRequest(config))
-                )
+                execute = asyncio.create_task(self._run_service.execute(HeadlessRunRequest(config)))
                 try:
                     await asyncio.sleep(0)
                     self._start_live_poll(config)
@@ -1150,10 +1137,10 @@ class BenchTui(App):
             self.phase = Phase.READY
             self._sync_composer(placeholder="/run · /new · /help")
 
-    def _start_live_poll(self, config: EffectiveConfig) -> None:
+    def _start_live_poll(self, config: BenchmarkCompilation) -> None:
         self._stop_live_poll()
         live = self.query_one("#live", LiveStrip)
-        exposition = config.quality.observation_exposition
+        exposition = config.chassis.quality.observation_exposition
         scrape_url = ""
         if exposition is not None:
             scrape_url = f"http://{exposition.host}:{int(exposition.port)}/metrics"
@@ -1174,11 +1161,11 @@ class BenchTui(App):
         if timer is not None:
             timer.stop()
 
-    def _commit_definition(self, config: EffectiveConfig) -> None:
+    def _commit_definition(self, config: BenchmarkCompilation) -> None:
         self._effective = config
 
-    def _persist_exposition_choice(self, config: EffectiveConfig) -> None:
-        exposition = config.quality.observation_exposition
+    def _persist_exposition_choice(self, config: BenchmarkCompilation) -> None:
+        exposition = config.chassis.quality.observation_exposition
         if exposition is None:
             return
         write_observation_exposition(

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import MediaLocator
+from perf_benchmark.corpus import MediaLocator
 from perf_benchmark.corpus.normalization import (
     BatchContext,
     BatchLimits,
@@ -20,6 +20,7 @@ from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     built_in_profile_definitions,
 )
+
 
 def _batch(row, *, source_order=0) -> InputBatch:
     return InputBatch(
@@ -71,9 +72,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
         unit_kind="independent",
     )
 
-    records = tuple(
-        record for output in normalized.batches for record in canonical_records(output)
-    )
+    records = tuple(record for output in normalized.batches for record in canonical_records(output))
     assert len(records) == 1
     record = records[0]
     assert record.source_request_id == "request-1"
@@ -85,9 +84,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     assert record.historical_response == "historical answer"
     assert "source_ref" not in record.metadata
     assert isinstance(record.model_input, ChatInput)
-    assert record.model_input.tools == (
-        {"type": "function", "function": {"name": "lookup"}},
-    )
+    assert record.model_input.tools == ({"type": "function", "function": {"name": "lookup"}},)
     assert isinstance(record.model_input.messages[1].content[1], MediaLocator)
 
 

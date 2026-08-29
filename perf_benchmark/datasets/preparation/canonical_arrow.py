@@ -9,7 +9,7 @@ import pyarrow as pa
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation import Sample
+    from perf_benchmark.corpus import Sample
 
 
 _DYNAMIC_VALUE_TYPE = pa.list_(
@@ -92,7 +92,7 @@ def canonical_records(batch: pa.RecordBatch) -> Iterator[Sample]:
 
 
 def canonical_record(batch: pa.RecordBatch, index: int) -> Sample:
-    from perf_benchmark.datasets.preparation import record_from_obj
+    from perf_benchmark.corpus import record_from_obj
 
     def value(name: str):
         return batch.column(name)[index].as_py()
@@ -125,7 +125,7 @@ def canonical_record(batch: pa.RecordBatch, index: int) -> Sample:
 
 
 def canonical_record_row(record: Sample) -> Mapping[str, Any]:
-    from perf_benchmark.datasets.preparation import record_to_obj
+    from perf_benchmark.corpus import record_to_obj
 
     value = record_to_obj(record)
     usage = record.historical_usage
@@ -241,7 +241,7 @@ def _dynamic_obj(rows: Sequence[Mapping[str, Any]]) -> Any:
 
 
 def _model_input_value(model_input) -> Mapping[str, Any]:
-    from perf_benchmark.datasets.preparation import _input_to_obj
+    from perf_benchmark.corpus.records import _input_to_obj
 
     value = _input_to_obj(model_input)
     kind = value["kind"]
@@ -311,10 +311,14 @@ def _model_input_obj(value: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _datetime_obj(value: datetime | None) -> Any:
-    return None if value is None else {
-        "_canonical_type": "datetime",
-        "value": value.isoformat(),
-    }
+    return (
+        None
+        if value is None
+        else {
+            "_canonical_type": "datetime",
+            "value": value.isoformat(),
+        }
+    )
 
 
 __all__ = [
