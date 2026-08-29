@@ -1,75 +1,112 @@
 # 架构
 
-`perf-benchmark` 把一次 Benchmark Run 分成三个阶段：准备工作负载、执行负载、处理结果。运行时只消费冻结的执行计划，不重新解释源数据或配置。
+`perf-benchmark` 的主线只有四种稳定对象：插件声明 `PluginSpec`、运行实例
+`PluginInstance`、归一化样本 `Sample`、已发布语料 `Corpus`。配置和外部格式只存在于边界；
+执行阶段不重新解释源数据，也不重新发现插件。
 
-## 端到端流程
+## 端到端数据流
 
 ```mermaid
 flowchart LR
-    A["YAML / CLI / TUI"] --> B["EffectiveConfig"]
-    B --> C["Workload Preparation"]
-    C --> D["Prepared Dataset"]
-    D --> E["Selection + Trial Allocation"]
-    E --> F["ExecutionPlan"]
-    F --> G["WorkloadFeed"]
-    G --> H["LoadEngine"]
-    H --> I["Protocol Client"]
-    I --> J["LLM Service"]
-    H --> K["Persisted Run Facts"]
-    K --> L["Result Projection"]
-    L --> M["Console / HTML / CSV / XLSX / MySQL"]
+    A["YAML / CLI / TUI"] --> B["PluginRegistry.create"]
+    B --> C["BenchmarkCompilation\n(chassis + PluginInstance)"]
+    D["Loader Plugin"] --> E["InputBatch"]
+    E --> F["Normalizer"]
+    F --> G["Sample"]
+    G --> H["CorpusEngine"]
+    H --> I["Corpus"]
+    C --> P["PluginGraph"]
+    C --> J["ExecutionPlan"]
+    P --> J
+    I --> J
+    J --> K["WorkloadFeed"]
+    K --> L["LoadEngine.run_trial()"]
+    L --> M["Protocol Plugin"]
+    L --> N["Persisted Facts"]
+    N --> O["Reporter / Exporter / Analyzer Plugin"]
 ```
 
-## 分层
+这与 nano-vllm 的组织方式相同：稳定数据对象贯穿流水线，每个模块只改变自己负责的状态，
+顶层 Engine 负责循环串联。这里 `Sample / Corpus` 对应其 `Sequence / Block` 的角色；
+`CorpusEngine` 负责编排准备阶段，`LoadEngine` 负责编排执行阶段。
 
-| 包 | 职责 | 不负责 |
-| --- | --- | --- |
-| `config` | 严格 YAML、Benchmark Definition、跨字段校验 | CLI 展示、运行调度 |
-| `core` | 领域类型、事件、资源身份、运行协议 | HTTP、SQLite、文件格式、Pydantic |
-| `datasets` | Loading、Profile Normalizer、prepared snapshot、selection | Trial 调度、报告 |
-| `scheduling` | `ready_selection`、有界分布、确定性随机流 | 网络执行 |
-| `engine` | Logical Request、Attempt、Permit、Session、cancellation/retry；`LoadEngine.run_trial()` | payload 解析、结果报表 |
-| `protocols` | Transport Runtime、请求编码、HTTP、SSE/非流式解码 | workload 选择、指标公式 |
-| `results` | SQLite 事实、投影、指标、导出、MySQL outbox | 发起模型请求 |
-| `plugins` | Catalog 与 Typed Host Contract；多数工厂只编译配置；Protocol 在插件包内做 wire 编解码 | 生命周期权威、Profile Normalizer 执行、Trial 循环 |
-| `application` | 唯一组合根：准备、`ExecutionPlan`、`WorkloadFeed`、结果处理 | 定义底层领域事实 |
-| `cli` / `tui` | 命令、Direct CLI、TUI Host（Chassis Run Host，不是 Catalog Plugin） | 核心业务逻辑 |
+## 目录与责任
 
-依赖由外向内：`cli -> application -> core`。`core` 不反向依赖 CLI、HTTP、SQLite 或报告。插件互不 import，只经 Host Contract 交接。
-
-## 三个生命周期阶段
-
-### 1. Workload Preparation
-
-`WorkloadPreparer.prepare()`：校验 Definition；按 Dataset Plugin 身份绑定 Profile；Loader 按 `path` 自动分派（工厂不读源）；Profile Normalizer 得到 Canonical Dataset；PyArrow 写入或复用 Parquet Prepared Dataset；DuckDB 只做列式查询和临时 spill；Selection 生成完整 Execution Sequence；物化为 `units.parquet` / `turns.arrow`，并为每个 Trial 分配 warmup/measured 候选；产出不可变 `ExecutionPlan`。
-
-### 2. Load Execution
-
-五种 Trial mode（`closed-loop`、`open-loop`、`historical`、`fixed-active-sessions`、`session-request-rate`）都进入 `LoadEngine.run_trial()`。差异由 typed policy 表达。运行时经有界 `WorkloadFeed` 读取已准备数据。一次 Logical Request 可有多次 Attempt；retry 不新建 Logical Request。Session 同时最多一个 Turn。Permit 表达准入，不改变已分配 rank。
-
-### 3. Result Processing
-
-请求、Attempt、Session、Trial、事件和诊断先写入 SQLite。Trial 完成后再投影 metric 与质量结论。导出与 MySQL 是可重试后处理，不改原始事实。
-
-## 关键约束
-
-- 配置、组件图、Prepared Dataset、Selection 和 Trial Allocation 在执行前冻结。
-- 内存上界由 batch、prefetch、queue、active sessions 和 in-flight 控制，不随数据集总量线性增长。
-- 相同输入、有效配置、seed 和资源身份应得到相同准备与选择顺序。
-- runtime 不猜 Dataset Profile，不在运行中切换 protocol 或 scheduler。
-- prompt、响应正文、凭据默认不进日志和持久化事实。
-- Prepared 产物只发布 Parquet、Arrow IPC 和原子 metadata；DuckDB 临时库用完即删。
-- SQLite schema `perf-benchmark-results-v12` 是本地唯一结果事实源；报告不从控制台摘要反推。
-
-## 主要源码入口
-
-| 场景 | 入口 |
+| 目录 | 唯一责任 |
 | --- | --- |
-| CLI | `perf_benchmark/cli/runtime.py` |
-| Run 编排 | `perf_benchmark/application/benchmark.py` |
+| `corpus/` | `InputBatch`、`Normalizer`、`Sample`、`Corpus` 及准备流水线；`records.py` 是规范记录唯一定义处 |
+| `plugins/host/` | 插件发现、严格配置校验、实例创建；不包含业务插件 |
+| `plugins/<kind>/<name>/` | 一个可拆装插件；`plugin.py` 只注册一个 `PluginSpec` |
+| `datasets/preparation/` | Corpus 的 Arrow/Parquet 存储、缓存、路由等后端实现 |
+| `application/preparation/` | 把配置、Corpus、selection 装成冻结的 `ExecutionPlan` |
+| `engine/` | Logical Request、Attempt、Permit、Session 的调度与状态推进 |
+| `protocols/` | HTTP transport 和通用协议运行支撑 |
+| `results/` | 事实存储、投影、指标与输出 |
+| `application/` | 组合根和生命周期；不定义底层领域对象 |
+| `cli/`、`tui/` | 输入与展示；共同调用 Definition compiler 和 Run host |
+
+依赖方向是 `presentation -> application -> domain`。Engine 只能依赖
+`plugins.host` 的宿主 API，具体插件互不 import。
+
+## Plugin Host
+
+插件采用 pi 的小注册接口模式：插件包导出 `PLUGIN`，并通过 `register(registry)` 注册不可变
+`PluginSpec`。Host 用插件自己的严格 Pydantic model 校验配置，然后一次创建
+`PluginInstance`。Definition compiler 只返回 `BenchmarkCompilation(chassis, instances)`，不再展平成
+第二套配置对象。没有 Descriptor → Activation → Binding 三阶段，也没有 loader 专用 Catalog。
+
+```text
+plugin.py -> PluginSpec(name, kind, config_model, factory, capabilities)
+                         |
+                  PluginRegistry.create(...)
+                         |
+                  PluginInstance(provider)
+                         |
+             BenchmarkCompilation(chassis, instances)
+```
+
+新增或删除插件只涉及 `plugins/<kind>/<name>/`。运行图保存已经创建的 instance，因此 Run
+开始后不依赖 Registry，也不会因后续安装状态变化。
+
+## 两个 Engine
+
+### CorpusEngine
+
+1. Loader 根据文件后缀或 Hub scheme 产出有界 `InputBatch`。
+2. Dataset Plugin 选定的 `Normalizer` 把 batch 转为同一种 `Sample`。
+3. `CorpusEngine` 校验顺序和覆盖关系，并原子发布 `Corpus`。
+4. selection 和物化层只消费 `Sample`，不认识 JSONL、ShareGPT 或 OpenAI 字段。
+
+### LoadEngine
+
+五种 Trial mode 都进入 `LoadEngine.run_trial()`。Scheduler policy 决定何时准入和处理谁；
+`WorkloadFeed` 只提供已冻结候选；Protocol Plugin 只编码请求和解码响应。一次
+Logical Request 可以包含多个 Attempt，Permit 表达准入，Session 串行推进 Turn。
+
+## TUI
+
+TUI 与 pi 一样是底座的一个前端，不拥有第二套业务逻辑：补全从统一 Registry 读取
+`PluginSpec`，向导生成同一个 Benchmark Definition，运行交给 application Run host，事件再投影为
+界面状态。TUI 不直接构造 Loader、Normalizer、scheduler 或 protocol runtime。
+
+## 关键约束与日志
+
+- 配置、PluginGraph、Corpus、selection 和 Trial allocation 在执行前冻结。
+- 关键边界记录 `plugin_discovery_*`、`plugin_created`、`corpus_prepare_begin`、
+  `corpus_cache_hit`、`corpus_published`、Trial start/complete；不记录 prompt、响应正文和凭据。
+- 内存上界由 batch、prefetch、queue、active sessions 和 in-flight 控制。
+- 相同输入、配置、seed 与资源身份得到相同的语料和选择顺序。
+- SQLite schema `perf-benchmark-results-v12` 是本地唯一结果事实源。
+
+## 主要入口
+
+| 场景 | 文件 |
+| --- | --- |
+| 插件宿主 | `perf_benchmark/plugins/host/registry.py` |
+| Corpus 对象 | `perf_benchmark/corpus/records.py` |
+| 归一化边界 | `perf_benchmark/corpus/normalization.py` |
+| Corpus 编排 | `perf_benchmark/corpus/engine.py` |
 | Definition | `perf_benchmark/config/benchmark_definition.py` |
-| 工作负载准备 | `perf_benchmark/application/workload_preparer.py` |
-| 统一调度 | `perf_benchmark/engine/load_engine.py` |
-| Plugin Catalog | `perf_benchmark/plugins/catalog.py` |
-| SQLite schema | `perf_benchmark/results/schema.py` |
-| TUI Host | `perf_benchmark/tui/` |
+| Run 编排 | `perf_benchmark/application/run/benchmark.py` |
+| 调度引擎 | `perf_benchmark/engine/kernel/load_engine.py` |
+| TUI | `perf_benchmark/tui/` |

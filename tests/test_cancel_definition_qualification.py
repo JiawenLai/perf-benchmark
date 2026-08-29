@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 
 
@@ -48,7 +48,7 @@ def _definition(tmp_path: Path, base_url: str) -> dict[str, object]:
             "seed": 53,
             "fact_store": {"database": str(tmp_path / "cancel-definition.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus",
                 "plugin": "openai-messages-dataset",

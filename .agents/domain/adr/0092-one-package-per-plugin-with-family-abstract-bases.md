@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: ADR-0094
 ---
 
 # One package and one family-owned abstract Plugin class per identity

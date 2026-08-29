@@ -21,8 +21,6 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
-from perf_benchmark.application.trial_assembly import canonical_execution_workload
-
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
 
 
@@ -44,8 +42,19 @@ class _ProgressSnapshot:
 class _RateColumn(ProgressColumn):
     def render(self, task: Task) -> Text:
         unit = task.fields.get("unit", "item")
-        value = "-" if task.speed is None else f"{task.speed:.2f}"
+        speed = task.speed
+        if speed is None:
+            elapsed = getattr(task, "elapsed", None) or 0.0
+            speed = task.completed / elapsed if elapsed > 0 else 0.0
+        value = f"{speed:.2f}"
         return Text(f"{value} {unit}/s", style="progress.data.speed")
+
+
+class _CompletionColumn(MofNCompleteColumn):
+    def render(self, task: Task) -> Text:
+        if task.total is None:
+            return Text(f"{task.completed}/∞", style="progress.data.completed")
+        return super().render(task)
 
 
 class _OutcomeColumn(ProgressColumn):
@@ -68,8 +77,8 @@ def run_with_console(config, runner):
 
 def headless_run_runner(run_benchmark):
     """Return a runner that executes one headless Run through shared Run Control."""
-    from perf_benchmark.application.run_control import RunControlService, RunControlState
-    from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+    from perf_benchmark.application.run.run_control import RunControlService, RunControlState
+    from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 
     service = RunControlService(HeadlessRunService(runner=run_benchmark))
 
@@ -85,18 +94,17 @@ def headless_run_runner(run_benchmark):
 
 
 async def _run(config, runner):
-    results = config.results
-    if not any(item.kind == "console" for item in results.reporters):
+    if not any(item.plugin == "console-reporter" for item in config.plugins("reporter")):
         return await runner(config)
     console = Console()
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     sessions = getattr(workload, "kind", None) in _SESSION_WORKLOAD_KINDS
     bounded = getattr(workload, "duration_s", None) is None
     _print_run_plan(config, console)
     progress = Progress(
         SpinnerColumn(style="cyan"),
         BarColumn(),
-        MofNCompleteColumn(),
+        _CompletionColumn(),
         _OutcomeColumn(),
         _RateColumn(),
         _ObservationColumn(),
@@ -114,7 +122,9 @@ async def _run(config, runner):
         job = asyncio.create_task(runner(config))
         current_trial = None
         while not job.done():
-            snapshot = await asyncio.to_thread(_progress_snapshot, results.database, sessions)
+            snapshot = await asyncio.to_thread(
+                _progress_snapshot, config.chassis.fact_store.database, sessions
+            )
             if snapshot:
                 total = snapshot.total if bounded else None
                 if snapshot.trial_id != current_trial:
@@ -204,8 +214,7 @@ def _progress_snapshot(path: Path, sessions: bool):
                 workload=json.loads(row[3] or "{}"),
                 selection=selection,
                 trial_number=int(trial_number),
-                total=(selection["warmup"]["count"] or 0)
-                + (selection["measured"]["count"] or 0),
+                total=(selection["warmup"]["count"] or 0) + (selection["measured"]["count"] or 0),
                 done=int(counts[0]),
                 succeeded=int(counts[1]),
                 failed=int(counts[2]),
@@ -258,10 +267,10 @@ def _format_observation(observation: dict | None) -> str:
 
 def _print_run_plan(config, console: Console) -> None:
     target, dataset, workload, results = (
-        config.target,
+        config.protocol.target,
         config.dataset,
-        canonical_execution_workload(config),
-        config.results,
+        config.workload.workload,
+        config.chassis.fact_store,
     )
     table = Table(title="Benchmark Plan", show_header=False, box=None, padding=(0, 1))
     table.add_column(style="bold cyan", no_wrap=True)
@@ -273,20 +282,18 @@ def _print_run_plan(config, console: Console) -> None:
     dataset_source = dataset.path or dataset.generation.kind
     table.add_row("Dataset", f"{dataset_source} · {dataset.profile or 'profile-free'}")
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
-    selection = config.selection
+    selection = config.selection.config
     if selection is not None:
         policy = "all"
         if selection.minimum_input_tokens is not None or selection.maximum_input_tokens is not None:
             policy = "input-token-bounds"
         if selection.user_quota is not None:
             policy = f"{policy}+user-quota"
-        selected = f"demand={config.trials.measured_candidates_count.root}"
-        table.add_row(
-            "Selection", f"{policy} · {selected} · order=default"
-        )
+        selected = f"demand={config.workload.trials.measured_candidates_count.root}"
+        table.add_row("Selection", f"{policy} · {selected} · order=default")
     table.add_row("Trials", _trial_plan(config))
     destinations = ["local"]
-    if results.remote_enabled:
+    if config.plugins("result-sink"):
         destinations.append("remote")
     table.add_row("Results", f"{'+'.join(destinations)} · {results.database}")
     console.print(table)
@@ -314,14 +321,14 @@ def _trial_plan(config) -> str:
     count = _planned_trial_count(config)
     if count is None:
         return "adaptive capacity search"
-    trials = config.trials
+    trials = config.workload.trials
     return f"{count} trial{'s' if count != 1 else ''}" + (
         " · concurrency points" if len(trials.point_capacities) > 1 else ""
     )
 
 
 def _planned_trial_count(config) -> int | None:
-    trials = config.trials
+    trials = config.workload.trials
     return len(trials.point_capacities) * trials.repetitions
 
 

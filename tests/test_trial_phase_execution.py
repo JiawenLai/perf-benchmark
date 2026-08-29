@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from result_facts_support import run_facts
 
@@ -10,16 +10,17 @@ import sqlite3
 
 import pytest
 
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
-from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.application.selection_assembly import (
+from perf_benchmark.application.execution.phase_execution import TrialPhaseExecutor
+from perf_benchmark.application.preparation.workload_preparer import ExecutionConfig
+from perf_benchmark.application.preparation.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.preparation.trial_assembly import (
     TrialAssemblyService,
     resolve_warmup_config,
 )
@@ -31,11 +32,12 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.datasets.preparation.media import MediaLimits
+from perf_benchmark.plugins.host.contracts import FrozenModel
 
 
 def _phase_case(tmp_path):
@@ -52,7 +54,7 @@ def _phase_case(tmp_path):
         profile="openai-messages",
         work_dir=tmp_path / "work",
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=dataset,
         trials=ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1),
@@ -72,7 +74,7 @@ def _phase_case(tmp_path):
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
-        global_seed=config.seed,
+        global_seed=config.chassis.seed,
         route=resolve_dataset_preparation_route(dataset, workload, profile_binding=profile_binding),
     ) as prepared:
         selection_service = SelectionAssemblyService(
@@ -82,8 +84,8 @@ def _phase_case(tmp_path):
         trial_service = TrialAssemblyService(
             selection=SelectionConfigModel(),
             workload=workload,
-            trial_config=config.trials,
-            warmup_config=resolve_warmup_config(workload, config.warmup),
+            trial_config=config.workload.trials,
+            warmup_config=resolve_warmup_config(workload, config.workload.warmup),
         )
         plan = trial_service.allocate(pool, trial_service.describe(run_id="run")).trials[0]
         selection = selection_service.materialize(prepared, pool)
@@ -94,11 +96,17 @@ def _phase_case(tmp_path):
     ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
     executor = TrialPhaseExecutor(
         run_id="run",
-        config=config,
+        config=ExecutionConfig(
+            seed=config.chassis.seed,
+            dataset=FrozenModel(config.dataset),
+            target=FrozenModel(config.protocol.target),
+            quality=FrozenModel(config.chassis.quality),
+            fact_store=FrozenModel(config.chassis.fact_store),
+        ),
         ingestion=ingestion,
         client=object(),  # type: ignore[arg-type]
         plugin_graph=plugin_graph,
-        workload_compilation=config._workload_compilation,
+        workload_compilation=config.workload.freeze(),
     )
     return executor, ingestion, plan, selection, database.path
 

@@ -9,7 +9,7 @@ import pytest
 
 import perf_benchmark.cli.runtime as cli
 from perf_benchmark.cli.direct_config import direct_config_overrides, split_direct_cli_argv
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 
 
 def _write_minimal_definition(path: Path, extra_activations: str = "") -> Path:
@@ -19,7 +19,7 @@ benchmark:
   seed: 11
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:
@@ -50,37 +50,36 @@ def _overlays(*flags: str) -> list[tuple[str, object]]:
 def test_workload_concurrency_beats_set_beats_yaml(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
 
-    yaml_only = load_effective_config(path)
-    assert yaml_only.trials.concurrencies == (1,)
+    yaml_only = load_benchmark(path)
+    assert yaml_only.workload.trials.concurrencies == (1,)
 
-    set_overlay = load_effective_config(
+    set_overlay = load_benchmark(
         path,
-        overrides=("activations.2.config.concurrency=8",),
+        overrides=("plugins.2.config.concurrency=8",),
     )
-    assert set_overlay.trials.concurrencies == (8,)
+    assert set_overlay.workload.trials.concurrencies == (8,)
 
-    direct = load_effective_config(
+    direct = load_benchmark(
         path,
-        overrides=("activations.2.config.concurrency=8",),
+        overrides=("plugins.2.config.concurrency=8",),
         direct_overrides=_overlays("--workload.concurrency=32"),
     )
-    assert direct.trials.concurrencies == (32,)
+    assert direct.workload.trials.concurrencies == (32,)
 
 
 def test_dataset_plugin_changes_identity_set_plugin_still_fails(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
 
-    config = load_effective_config(
+    config = load_benchmark(
         path,
         direct_overrides=_overlays("--dataset-plugin=openai-completions-dataset"),
     )
-    dataset = next(item for item in config.plugin_set if "dataset" in item["provides"])
-    assert dataset["plugin"] == "openai-completions-dataset"
+    assert config.plugin("dataset").plugin == "openai-completions-dataset"
 
     with pytest.raises(ValueError, match="cannot create, select, or replace a Plugin"):
-        load_effective_config(
+        load_benchmark(
             path,
-            overrides=("activations.0.plugin=openai-completions-dataset",),
+            overrides=("plugins.0.plugin=openai-completions-dataset",),
         )
 
 
@@ -94,26 +93,26 @@ def test_activation_name_overlays_html_exporter_output(tmp_path: Path) -> None:
       output: old.html
 """,
     )
-    config = load_effective_config(
+    config = load_benchmark(
         path,
-        direct_overrides=_overlays("--activation.html.output=overlay.html"),
+        direct_overrides=_overlays("--plugin.html.output=overlay.html"),
     )
-    html = next(item for item in config.results.exporters if item.kind == "html")
-    assert html.output == tmp_path / "overlay.html"
+    html = config.plugin("exporter")
+    assert html.config["output"] == str(tmp_path / "overlay.html")
 
 
 def test_yaml_literal_nested_overlay(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
-    config = load_effective_config(
+    config = load_benchmark(
         path,
         direct_overrides=_overlays("--protocol.extra-headers={X-Trace: bench}"),
     )
-    assert config.target.extra_headers == {"X-Trace": "bench"}
+    assert config.protocol.target.extra_headers == {"X-Trace": "bench"}
 
 
 def test_no_yaml_required_contract_flags_compile(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    config = load_effective_config(
+    config = load_benchmark(
         None,
         direct_overrides=_overlays(
             "--dataset-plugin=openai-messages-dataset",
@@ -126,12 +125,12 @@ def test_no_yaml_required_contract_flags_compile(tmp_path: Path, monkeypatch) ->
             "--benchmark.fact-store.database=facts.sqlite",
         ),
     )
-    assert config.seed == 2024
-    assert config.trials.concurrencies == (4,)
-    assert config.trials.measured_candidates_count.count == 2
-    assert config.target.base_url == "http://127.0.0.1:8000"
+    assert config.chassis.seed == 2024
+    assert config.workload.trials.concurrencies == (4,)
+    assert config.workload.trials.measured_candidates_count.count == 2
+    assert config.protocol.target.base_url == "http://127.0.0.1:8000"
     assert config.dataset.path == tmp_path / "data.jsonl"
-    names = {item["name"]: item["plugin"] for item in config.plugin_set}
+    names = {item.name: item.plugin for item in config.instances}
     assert names["dataset"] == "openai-messages-dataset"
     assert names["selection"] == "selection"
     assert names["workload"] == "fixed-concurrency"
@@ -141,7 +140,7 @@ def test_no_yaml_required_contract_flags_compile(tmp_path: Path, monkeypatch) ->
 def test_missing_protocol_fails_like_incomplete_definition(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="protocol"):
-        load_effective_config(
+        load_benchmark(
             None,
             direct_overrides=_overlays(
                 "--dataset-plugin=openai-messages-dataset",
@@ -169,11 +168,11 @@ def test_help_config_still_works_with_direct_cli_splitter(capsys) -> None:
 def test_direct_cli_does_not_invent_plugin_without_explicit_identity(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
     with pytest.raises(ValueError, match="--dataset-plugin"):
-        load_effective_config(
+        load_benchmark(
             None,
             direct_overrides=_overlays("--dataset.path=data.jsonl"),
         )
-    config = load_effective_config(
+    config = load_benchmark(
         path,
         direct_overrides=_overlays("--dataset.path=other.jsonl"),
     )
@@ -183,7 +182,7 @@ def test_direct_cli_does_not_invent_plugin_without_explicit_identity(tmp_path: P
 def test_comma_separated_concurrency_is_rejected(tmp_path: Path) -> None:
     path = _write_minimal_definition(tmp_path / "definition.yaml")
     with pytest.raises(ValueError, match="concurrency"):
-        load_effective_config(
+        load_benchmark(
             path,
             direct_overrides=_overlays("--workload.concurrency=8,16,32"),
         )

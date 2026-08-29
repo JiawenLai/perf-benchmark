@@ -8,22 +8,22 @@ from datetime import datetime, timezone
 from typing import Any
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
     NormalizationRejection,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizationResult,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    NormalizationResult,
     canonical_result,
     source_values,
 )
 from perf_benchmark.datasets.preparation import profiles as profile_support
 
 
-class SWEProfileNormalizer:
+class SWENormalizer:
     """Normalize one SWE source file as one complete recorded Turn snapshot."""
 
     _SOURCE_FIELDS = frozenset(
@@ -42,9 +42,9 @@ class SWEProfileNormalizer:
     def __init__(self, settings: Mapping[str, Any] | None = None) -> None:
         del settings
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         parsed = [self._normalize_row(batch, index) for index in range(batch.records.num_rows)]
-        grouped: dict[str, list[tuple[int, datetime, CanonicalWorkloadRecord]]] = {}
+        grouped: dict[str, list[tuple[int, datetime, Sample]]] = {}
         for index, (session_key, created, record) in enumerate(parsed):
             grouped.setdefault(session_key, []).append((index, created, record))
         rejected: list[NormalizationRejection] = []
@@ -84,8 +84,8 @@ class SWEProfileNormalizer:
         )
 
     def _normalize_row(
-        self, batch: ProfileInputBatch, index: int
-    ) -> tuple[str, datetime, CanonicalWorkloadRecord]:
+        self, batch: InputBatch, index: int
+    ) -> tuple[str, datetime, Sample]:
         source_ref = batch.context.source_references[index]
         row = source_values(batch, index)
         request_id = profile_support._required_text(row, "id", source_ref)
@@ -111,7 +111,7 @@ class SWEProfileNormalizer:
             for key, value in row.items()
             if key not in self._SOURCE_FIELDS
         }
-        record = CanonicalWorkloadRecord(
+        record = Sample(
             source_request_id=request_id,
             model_input=ChatInput(
                 messages=tuple(
@@ -120,7 +120,7 @@ class SWEProfileNormalizer:
                 tools=tuple(dict(item) for item in tools_value),
                 tool_choice=profile_support._copy_json(row.get("tool_choice")),
             ),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=batch.context.source_orders[index],
             request_projection_id=request_id,
             user_key=session_key,
@@ -154,4 +154,4 @@ def _swe_datetime(value: object, source_ref: str) -> datetime:
     return parsed
 
 
-__all__ = ["SWEProfileNormalizer"]
+__all__ = ["SWENormalizer"]

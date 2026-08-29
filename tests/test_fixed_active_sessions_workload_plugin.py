@@ -2,27 +2,13 @@
 
 from __future__ import annotations
 
-import inspect
-
 from perf_benchmark.core.models import ReadyDispatch
-from perf_benchmark.scheduling.models import FixedActiveSessionsConfig
-
-
-def test_fixed_active_sessions_resolver_lives_in_workload_plugin_package() -> None:
-    from perf_benchmark.plugins.workload.fixed_active_sessions import policies
-
-    module = inspect.getmodule(policies.resolve_fixed_active_sessions)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.workload.fixed_active_sessions"
-    )
+from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig
 
 
 def test_fixed_active_sessions_plugin_resolves_session_literals() -> None:
-    from perf_benchmark.plugins.workload.fixed_active_sessions.policies import (
-        resolve_fixed_active_sessions,
-    )
-    from perf_benchmark.scheduling.models import ZeroThinkTimeConfig
+    from perf_benchmark.engine.resolution.workload import resolve_fixed_active_sessions
+    from perf_benchmark.scheduling.specs import ZeroThinkTimeConfig
 
     resolved = resolve_fixed_active_sessions(
         FixedActiveSessionsConfig(

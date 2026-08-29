@@ -1,4 +1,4 @@
-"""Delivery Activation criticality is honored during post-process projection."""
+"""Delivery Plugin instance criticality is honored during post-process projection."""
 
 from __future__ import annotations
 
@@ -6,44 +6,32 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from support import runtime_binding
 
-from perf_benchmark.application.assembly import PluginGraph, ResolvedSlot
-from perf_benchmark.application.benchmark import _post_process_projection
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.application.composition.assembly import PluginGraph, ResolvedSlot
+from perf_benchmark.application.run.benchmark import _post_process_projection
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.results.result_projection import ResultProjectionRef
 
 
-def _exporter(name: str, *, criticality: str, output: Path) -> PluginActivation:
-    return PluginActivation(
-        name=name,
+def _exporter(name: str, *, criticality: str, output: Path) -> PluginInstance:
+    return runtime_binding(
+        name,
+        "exporter",
         plugin="html-exporter",
-        version="1",
-        scope="execution",
         config={"output": str(output)},
         criticality=criticality,
-        provides=("exporter",),
     )
 
 
-def _graph(*exporters: PluginActivation) -> PluginGraph:
-    bindings = tuple(
-        PluginActivation(
-            name=item.name,
-            plugin=item.plugin,
-            version=item.version,
-            scope=item.scope,
-            config=dict(item.config),
-            criticality=item.criticality,
-            provides=item.provides,
-            order=index,
-        )
-        for index, item in enumerate(exporters)
-    )
+def _graph(*exporters: PluginInstance) -> PluginGraph:
+    bindings = tuple(item.with_order(index) for index, item in enumerate(exporters))
     return PluginGraph(
         bindings,
         (
             ResolvedSlot("reporter", ("reporter",), 0, None),
             ResolvedSlot("exporter", ("exporter",), 0, None),
+            ResolvedSlot("result-sink", ("result-sink",), 0, None),
         ),
     )
 
@@ -51,9 +39,7 @@ def _graph(*exporters: PluginActivation) -> PluginGraph:
 def _config(tmp_path: Path) -> SimpleNamespace:
     database = tmp_path / "results.db"
     database.touch()
-    return SimpleNamespace(
-        results=SimpleNamespace(database=database, remote_enabled=False)
-    )
+    return SimpleNamespace(fact_store=SimpleNamespace(database=database))
 
 
 def _projection(tmp_path: Path) -> ResultProjectionRef:
@@ -81,7 +67,7 @@ async def test_required_exporter_failure_aborts_post_process(
         raise RuntimeError("required exporter failed")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.benchmark.ProjectionPostProcessor.execute",
+        "perf_benchmark.application.run.benchmark.ProjectionPostProcessor.execute",
         boom,
     )
     graph = _graph(
@@ -115,7 +101,7 @@ async def test_optional_exporter_failure_continues_without_fallback(
         return SimpleNamespace(execution_id="ok")
 
     monkeypatch.setattr(
-        "perf_benchmark.application.benchmark.ProjectionPostProcessor.execute",
+        "perf_benchmark.application.run.benchmark.ProjectionPostProcessor.execute",
         execute,
     )
     graph = _graph(

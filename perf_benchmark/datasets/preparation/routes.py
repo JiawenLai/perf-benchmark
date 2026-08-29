@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     ProfileDefinition,
@@ -81,7 +81,7 @@ class ResolvedSourceRoute:
     source_locator: str | None = None
     format: str | None = None
     split: str = "train"
-    input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
+    input_kind: InputKind = InputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
     memory_budget_mb: int = 512
@@ -93,7 +93,7 @@ class ResolvedSourceRoute:
 @dataclass(frozen=True, slots=True)
 class ResolvedTokenizerRandomRoute:
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     memory_budget_mb: int = 512
@@ -105,7 +105,7 @@ class ResolvedTextTokenRandomRoute:
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     format: str | None = None
@@ -122,7 +122,7 @@ class ResolvedEmpiricalRandomRoute:
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: str
     tokenizer: object
     format: str | None = None
@@ -174,6 +174,7 @@ def resolve_preparation_route(
         TextTokenRandomGenerationConfig,
         TokenizerRandomGenerationConfig,
     )
+
     generation = intent.generation
     if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(
         generation, TextTokenRandomGenerationConfig
@@ -237,9 +238,7 @@ def resolve_preparation_route(
 
 
 def _freeze_mapping(value: Mapping[Any, Any]) -> Mapping[Any, Any]:
-    return MappingProxyType(
-        {key: _freeze_value(item) for key, item in value.items()}
-    )
+    return MappingProxyType({key: _freeze_value(item) for key, item in value.items()})
 
 
 def _freeze_value(value: Any) -> Any:
@@ -251,19 +250,14 @@ def _freeze_value(value: Any) -> Any:
         return frozenset(_freeze_value(item) for item in value)
     if value is None or isinstance(value, (bool, int, float, str, Path, Enum)):
         return value
-    raise TypeError(
-        "profile settings contain unsupported mutable value: "
-        f"{type(value).__name__}"
-    )
+    raise TypeError(f"profile settings contain unsupported mutable value: {type(value).__name__}")
 
 
 def _validate_profile_slot(binding: ResolvedSlotBinding) -> None:
     if binding.slot is not PreparationSlot.PROFILE:
         raise ValueError("source route profile binding must fill the Profile Slot")
     if binding.contract_version != PROFILE_SLOT_CONTRACT_VERSION:
-        raise ValueError(
-            "source route Profile Slot binding uses an unsupported contract version"
-        )
+        raise ValueError("source route Profile Slot binding uses an unsupported contract version")
 
 
 ResolvedPreparationRoute = (
@@ -285,8 +279,7 @@ def bind_resolved_tokenizer(
 ) -> ResolvedPreparationRoute:
     profile_binding = route_profile_binding(route)
     tokenizer_required = route.kind is not PreparationRouteKind.SOURCE or (
-        profile_binding is not None
-        and profile_binding.definition.capabilities.tokenizer_required
+        profile_binding is not None and profile_binding.definition.capabilities.tokenizer_required
     )
     if tokenizer_required and tokenizer is None:
         raise ValueError(f"{route.kind.value} preparation requires a resolved tokenizer")
@@ -307,11 +300,19 @@ def preparation_binding(route: ResolvedPreparationRoute) -> PreparationBinding |
 
 
 __all__ = [
-    "PROFILE_SLOT_CONTRACT_VERSION", "PreparationBinding", "PreparationRouteKind", "PreparationSlot",
+    "PROFILE_SLOT_CONTRACT_VERSION",
+    "PreparationBinding",
+    "PreparationRouteKind",
+    "PreparationSlot",
     "ResolvedEmpiricalRandomRoute",
     "ResolvedPreparationRoute",
-    "ResolvedSlotBinding", "ResolvedSourceRoute", "ResolvedTextTokenRandomRoute",
-    "ResolvedTokenizerRandomRoute", "resolve_preparation_route", "resolve_profile_binding",
-    "preparation_binding", "route_profile_binding",
+    "ResolvedSlotBinding",
+    "ResolvedSourceRoute",
+    "ResolvedTextTokenRandomRoute",
+    "ResolvedTokenizerRandomRoute",
+    "resolve_preparation_route",
+    "resolve_profile_binding",
+    "preparation_binding",
+    "route_profile_binding",
     "resolve_source_route",
 ]

@@ -8,7 +8,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     derive_preparation_intent,
 )
 from perf_benchmark.datasets.preparation.generation import ordered_parallel_batches
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
 
 
@@ -72,16 +72,16 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
     route = resolve_preparation_route(
         derive_preparation_intent(config), profile_binding=None
     )
-    preparer = DatasetPreparer(config.work_dir)
+    preparer = CorpusEngine(config.work_dir)
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 1
+        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1
     )
     one = preparer.prepare_tokenizer_random(
         route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "one"
     )
     monkeypatch.setattr(
-        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 4
+        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 4
     )
     many = preparer.prepare_tokenizer_random(
         route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "many"

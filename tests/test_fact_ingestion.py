@@ -28,7 +28,7 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
-from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.results import ingestion as ingestion_module
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID, ResultDatabase
 from perf_benchmark.results.ingestion import (

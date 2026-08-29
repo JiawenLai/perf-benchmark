@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from perf_benchmark.application.unofficial_live_series import UnofficialLiveSeries
+from perf_benchmark.application.observability.unofficial_live_series import UnofficialLiveSeries
 from perf_benchmark.core.events import EventEnvelope, RequestCompleted, RequestFailed, RunPhase
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec

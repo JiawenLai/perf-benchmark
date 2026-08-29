@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 import pytest
 
-from perf_benchmark.plugins.catalog import PluginActivation
-from perf_benchmark.application.components import PluginGraph
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
-from perf_benchmark.application.scheduling import (
+from perf_benchmark.application.composition.assembly import PluginGraph
+from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,
@@ -56,20 +54,7 @@ def _workloads():
 
 
 def _graph(workload):
-    return PluginGraph(
-        (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
-                config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
-            ),
-        )
-    )
+    return PluginGraph((runtime_binding(f"test/{workload.kind}", "workload"),))
 
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
@@ -77,12 +62,13 @@ def test_workload_resolution_keeps_private_components_out_of_public_graph(worklo
     resolution = resolve_scheduling_resolution(
         workload_compilation_for(workload), plugin_graph=_graph(workload)
     )
-    graph = PluginGraph(resolution.bindings[:1])
+    graph = PluginGraph((resolution.workload_binding,))
 
     assert graph.plugin("workload").name == f"test/{workload.kind}"
     assert [item["slot"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload == workload
-    assert resolution.bindings[0].category == "workload"
+    assert resolution.workload_binding.kind == "workload"
+    assert resolution.policies[0].category == "workload-controller"
 
 
 def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:

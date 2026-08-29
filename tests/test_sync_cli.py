@@ -4,15 +4,15 @@ import json
 import sqlite3
 from argparse import Namespace
 from pathlib import Path
+from support import runtime_binding
 
-from perf_benchmark.plugins.catalog import PluginActivation
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.cli.commands.sync import run_sync
 from perf_benchmark.cli import main
 from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.results.mysql import write_canonical_projection
+from perf_benchmark.plugins.delivery.mysql_result_sink.sink import write_canonical_projection
 from perf_benchmark.results.run_projection import complete_run_projection
 
 
@@ -78,15 +78,10 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
 
     monkeypatch.setattr(
         "perf_benchmark.cli.commands.sync.result_sink_binding",
-        lambda name, _config: PluginActivation(
-            name=name,
-            plugin=name,
-            version="1",
-            scope="execution",
-            config={},
-            criticality="required",
-            provides=("result-sink",),
-            factory=lambda config: Sink(config),
+        lambda name, _config: runtime_binding(
+            name,
+            "result-sink",
+            provider=lambda config: Sink(config),
         ),
     )
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=1)) == 0

@@ -34,7 +34,7 @@ from perf_benchmark.core.runtime import (
     RequestResult,
     RequestSpec,
 )
-from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples

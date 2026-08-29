@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import tempfile
@@ -17,6 +18,9 @@ from perf_benchmark.results.projection import TrialProjection, TrialProjectionRe
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase, initialize_schema
+
+
+_LOG = logging.getLogger(__name__)
 
 
 PROJECTION_SCHEMA_VERSION = "result-projection-v4"
@@ -127,6 +131,14 @@ class ResultProjector:
         if not scope_id:
             raise ValueError("Trial Result Projection requires a Trial identity")
         execution_id = uuid.uuid4().hex
+        _LOG.info(
+            "result_projection_begin run_id=%s scope=%s scope_id=%s contract=%s diagnostic=%s",
+            facts.run_id,
+            contract.scope,
+            scope_id,
+            contract.contract_version,
+            contract.diagnostic,
+        )
         with sqlite3.connect(self.executions) as connection:
             connection.execute(
                 "INSERT INTO projection_executions VALUES (?, ?, ?, ?, ?, 'running', NULL, "
@@ -181,9 +193,22 @@ class ResultProjector:
             )
         except BaseException as error:
             _finish_execution(self.executions, execution_id, "failed", None, type(error).__name__)
+            _LOG.error(
+                "result_projection_failed run_id=%s scope_id=%s error_type=%s",
+                facts.run_id,
+                scope_id,
+                type(error).__name__,
+            )
             raise
         _finish_execution(
             self.executions, execution_id, "succeeded", projection_id, None, facts_identity
+        )
+        _LOG.info(
+            "result_projection_complete run_id=%s scope_id=%s projection_id=%s complete=%s",
+            facts.run_id,
+            scope_id,
+            projection_id,
+            complete,
         )
         return reference
 
@@ -203,19 +228,19 @@ def validate_result_projection(projection: ResultProjectionRef) -> None:
             if len(rows) != 1:
                 raise ValueError("Result Projection metadata is missing or ambiguous")
             row = rows[0]
-            if row[:5] != (
-                PROJECTION_SCHEMA_VERSION,
-                projection.projection_id,
-                projection.facts_identity,
-                projection.contract_version,
-                projection.formula_identity,
-            ) or row[6] != projection.scope_id:
-                raise ValueError("Result Projection identity does not match its metadata")
             if (
-                row[5] not in {"run", "trial"}
-                or row[7] not in {0, 1}
-                or row[9] not in {0, 1}
+                row[:5]
+                != (
+                    PROJECTION_SCHEMA_VERSION,
+                    projection.projection_id,
+                    projection.facts_identity,
+                    projection.contract_version,
+                    projection.formula_identity,
+                )
+                or row[6] != projection.scope_id
             ):
+                raise ValueError("Result Projection identity does not match its metadata")
+            if row[5] not in {"run", "trial"} or row[7] not in {0, 1} or row[9] not in {0, 1}:
                 raise ValueError("Result Projection metadata is invalid")
             if row[7] == 0 and row[9] == 0:
                 raise ValueError("formal Result Projection cannot be incomplete")
@@ -447,10 +472,7 @@ def _copy_projection_facts(
         column_sql = ", ".join(f'"{column}"' for column in columns)
         placeholders = ", ".join("?" for _ in columns)
         while batch := rows.fetchmany(1_000):
-            batch = [
-                _sanitize_fact_row(columns, row)
-                for row in batch
-            ]
+            batch = [_sanitize_fact_row(columns, row) for row in batch]
             output.executemany(
                 f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
                 batch,
@@ -531,7 +553,10 @@ def _recompute_run_aggregates(path: Path, run_id: str) -> None:
     if row is None:
         raise KeyError(f"unknown Run facts: {run_id!r}")
     config = json.loads(row[0])
-    trials = config.get("trials", {})
+    workload = config.get("workload")
+    if not isinstance(workload, dict):
+        return
+    trials = workload.get("trials", {})
     if "repetitions" not in trials:
         return
     aggregate_repetitions(

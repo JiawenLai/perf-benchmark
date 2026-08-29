@@ -22,7 +22,7 @@ uv run perf-benchmark observe --url http://127.0.0.1:9108/metrics
 uv run perf-benchmark tui --config case.yaml
 ```
 
-`run` 与 `tui` 共用合同路径 Direct CLI：`--benchmark.*`、`--dataset.*` / `--workload.*` / `--protocol.*` / `--selection.*`、`--activation.<name>.*`、`--*-plugin`。优先级 Direct CLI > `--set` > YAML。`--dataset-profile` 与 `--concurrency 8,16,32` 拒绝。全部子命令支持 `--debug`、`--log-file`、`--log-max-bytes`、`--log-backup-count`。
+`run` 与 `tui` 共用合同路径 Direct CLI：`--benchmark.*`、`--dataset.*` / `--workload.*` / `--protocol.*` / `--selection.*`、`--plugin.<name>.*`、`--*-plugin`。优先级 Direct CLI > `--set` > YAML。`--dataset-profile` 与 `--concurrency 8,16,32` 拒绝。全部子命令支持 `--debug`、`--log-file`、`--log-max-bytes`、`--log-backup-count`。
 
 ## TUI Host
 
@@ -41,5 +41,5 @@ uv run perf-benchmark tui --config case.yaml
 
 ```bash
 uv run perf-benchmark --help
-uv run perf-benchmark run --help-config activations
+uv run perf-benchmark run --help-config plugins
 ```

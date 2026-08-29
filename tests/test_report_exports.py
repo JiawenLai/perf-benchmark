@@ -20,7 +20,7 @@ from perf_benchmark.results.reports import (
     exporter_bindings,
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.results.reporting.console import _print_persisted_facts
+from perf_benchmark.plugins.delivery.console_reporter.render import _print_persisted_facts
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.export_execution import _copy_table

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.application.run_service import HeadlessRunService
-from perf_benchmark.application.unofficial_live_series import UnofficialLiveSeries
+from perf_benchmark.application.run.run_service import HeadlessRunService
+from perf_benchmark.application.observability.unofficial_live_series import UnofficialLiveSeries
 from perf_benchmark.core.events import EventEnvelope, RequestCompleted, RunPhase
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec

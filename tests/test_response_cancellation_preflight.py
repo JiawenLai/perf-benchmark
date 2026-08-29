@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
@@ -26,13 +26,13 @@ from perf_benchmark.plugins.protocol.openai_chat.runtime import OpenAIChatDecode
 from perf_benchmark.plugins.protocol.openai_responses.runtime import OpenAIResponsesDecoder
 from perf_benchmark.protocols.http import HttpResponseChunk
 from perf_benchmark.scheduling.distributions import compile_distribution
-from perf_benchmark.scheduling.randomness import keyed_rng
+from perf_benchmark.core.randomness import keyed_rng
 
 
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
     source = tmp_path / "requests.jsonl"
     source.touch()
-    return configured_effective_config(
+    return configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
             protocol={"kind": protocol, "stream": stream},
@@ -66,21 +66,13 @@ def test_empty_cancel_is_rejected_and_omission_disables_policy():
     )
 
 
-@pytest.mark.parametrize("field", ("mode", "enabled", "probability"))
-def test_cancel_has_one_distribution_contract_without_legacy_switches(field: str):
-    with pytest.raises(ValidationError):
-        ResponseCancellationConfig.model_validate(
-            {"time": {"distribution": "constant", "value": "1s"}, field: True}
-        )
-
-
 def test_cancellation_distribution_sampling_is_keyed_and_bounded():
     distribution = compile_distribution(
         IntegerDistributionConfig.model_validate(
             {
-            "distribution": "uniform",
-            "min": 2,
-            "max": 4,
+                "distribution": "uniform",
+                "min": 2,
+                "max": 4,
             }
         ),
         integer=True,
@@ -94,7 +86,7 @@ def test_cancellation_distribution_sampling_is_keyed_and_bounded():
 def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Path):
     data = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -121,9 +113,9 @@ def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Pat
         ],
     }
     config = compile_mapping(data)
-    assert config.cancel is not None
-    assert config.cancel.chunk.value == 2
-    assert config.cancel.time.value == 500_000_000
+    assert config.workload.cancel is not None
+    assert config.workload.cancel.chunk.value == 2
+    assert config.workload.cancel.time.value == 500_000_000
 
 
 def test_non_streaming_chunk_cancel_fails_preflight(tmp_path: Path):

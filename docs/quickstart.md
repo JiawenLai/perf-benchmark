@@ -28,7 +28,7 @@ benchmark:
   fact_store:
     database: results/demo.db
 
-activations:
+plugins:
   - name: demo-corpus
     plugin: openai-messages-dataset
     config:
@@ -78,6 +78,6 @@ uv run perf-benchmark tui --config case.yaml
 ## 5. 字段目录与导出
 
 ```bash
-uv run perf-benchmark run --help-config activations
+uv run perf-benchmark run --help-config plugins
 uv run perf-benchmark export --db results/demo.db --run-id RUN_ID --format html --output results/copy.html
 ```

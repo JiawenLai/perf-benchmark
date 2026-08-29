@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 from rich.panel import Panel
 from rich.text import Text
 
-from perf_benchmark.application.observation_exposition import ObservationExposition
-from perf_benchmark.config.models import EffectiveConfig
+from perf_benchmark.application.observability.observation_exposition import ObservationExposition
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 from perf_benchmark.results.quality_config import ObservationExpositionConfig
 from perf_benchmark.tui.definition import overlay_observation_exposition
 
 BindHook = Callable[[str, int], None]
 GuideFn = Callable[[str, int, str], Awaitable[str | None]]
-CommitFn = Callable[[EffectiveConfig], None]
+CommitFn = Callable[[BenchmarkCompilation], None]
 
 
 def probe_exposition_bind(host: str, port: int) -> None:
@@ -27,18 +28,14 @@ def probe_exposition_bind(host: str, port: int) -> None:
 
 
 def set_observation_exposition(
-    config: EffectiveConfig, *, host: str, port: int
-) -> EffectiveConfig:
-    """Write host/port onto an in-memory EffectiveConfig. Does not rewrite the Case file."""
+    config: BenchmarkCompilation, *, host: str, port: int
+) -> BenchmarkCompilation:
+    """Write host/port onto an in-memory compilation. Does not rewrite the Case file."""
 
-    quality = config.quality.model_copy(
-        update={
-            "observation_exposition": ObservationExpositionConfig(host=host, port=port)
-        }
+    quality = config.chassis.quality.model_copy(
+        update={"observation_exposition": ObservationExpositionConfig(host=host, port=port)}
     )
-    overlaid = config.model_copy(update={"quality": quality})
-    overlaid.attach_plugin_provenance(config.plugin_set, config.contract_bindings)
-    return overlaid
+    return replace(config, chassis=config.chassis.model_copy(update={"quality": quality}))
 
 
 def parse_host_port(raw: str, *, default_host: str) -> tuple[str, int]:
@@ -83,13 +80,13 @@ def suggested_bind(host: str, port: int) -> str:
 
 
 async def ensure_bound_exposition(
-    config: EffectiveConfig,
+    config: BenchmarkCompilation,
     *,
     binder: BindHook | None = None,
     guide: GuideFn,
     commit: CommitFn,
     persist_choice: CommitFn | None = None,
-) -> EffectiveConfig:
+) -> BenchmarkCompilation:
     """Overlay omitted exposition, probe bind, guide once, retry once.
 
     A second bind failure raises RuntimeError so the TUI blocks /run. There is no
@@ -98,7 +95,7 @@ async def ensure_bound_exposition(
 
     probe = binder if binder is not None else probe_exposition_bind
     config = overlay_observation_exposition(config)
-    expo = config.quality.observation_exposition
+    expo = config.chassis.quality.observation_exposition
     if expo is None:
         raise RuntimeError("Observation Exposition overlay is missing")
     host, port = expo.host, int(expo.port)

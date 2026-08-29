@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.registry import PluginInstance
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,10 +20,10 @@ class PostProcessExecution:
 
 
 def deliver_result_sink(
-    binding: PluginActivation,
+    binding: PluginInstance,
     runtime_config: object,
     payload: Mapping[str, object],
     execution: PostProcessExecution,
 ) -> None:
     """Invoke one resolved result sink with the immutable execution identity."""
-    binding.factory(runtime_config).deliver(payload, execution)
+    binding.provider(runtime_config).deliver(payload, execution)

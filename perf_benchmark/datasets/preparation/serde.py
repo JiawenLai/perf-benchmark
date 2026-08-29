@@ -36,7 +36,7 @@ def ns_to_datetime(value: int | None) -> datetime | None:
 
 
 def _jsonable(value: Any) -> Any:
-    from perf_benchmark.datasets.preparation import MediaLocator
+    from perf_benchmark.corpus import MediaLocator
 
     if isinstance(value, MediaLocator):
         return {
@@ -222,8 +222,7 @@ def _load_request_media(
             content = message.content
             if isinstance(content, tuple):
                 content = tuple(
-                    load(part) if isinstance(part, MediaReference) else part
-                    for part in content
+                    load(part) if isinstance(part, MediaReference) else part for part in content
                 )
             messages.append(replace(message, content=content))
         model_input = replace(model_input, messages=tuple(messages))

@@ -16,7 +16,7 @@ import pytest
 from perf_benchmark.core.events import RequestCompleted
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
-from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
@@ -1193,6 +1193,7 @@ async def _projection_peak_bytes(path: Path, fact_count: int) -> int:
 
 
 @pytest.mark.asyncio
+@pytest.mark.qualification
 async def test_projection_python_memory_is_bounded_by_successful_fact_count(
     tmp_path: Path,
 ) -> None:

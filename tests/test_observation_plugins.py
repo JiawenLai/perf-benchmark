@@ -3,13 +3,12 @@ from pathlib import Path
 import asyncio
 
 import pytest
-from dataclasses import replace
 
-from perf_benchmark.application.observation_bindings import telemetry_sinks_from_bindings
-from perf_benchmark.application.telemetry import TelemetryCollector
+from perf_benchmark.application.observability.observation_bindings import telemetry_sinks_from_bindings
+from perf_benchmark.application.observability.telemetry import TelemetryCollector
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import (
+from perf_benchmark.plugins.host.registry import PluginRegistry
+from perf_benchmark.plugins.host.contracts import (
     AnalyzerDefinition,
     DefinitionCompileContext,
     TelemetryDefinition,
@@ -20,11 +19,21 @@ from perf_benchmark.results.schema import ResultDatabase
 from test_baseline_analyzer import _add_trial
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
+
+
+def _observation(catalog, kind, plugin, config, tmp_path):
+    return catalog.create(
+        kind,
+        plugin,
+        config,
+        context=DefinitionCompileContext(tmp_path / "facts.sqlite"),
+        instance_name=plugin,
+    )
 
 
 OBSERVATION_CASES = [
@@ -38,13 +47,8 @@ def test_observation_plugins_have_executable_factories(
     tmp_path: Path, plugin: str, contract: str, config: dict[str, object]
 ) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {"name": plugin.rsplit("/", 1)[-1], "plugin": plugin, "config": config},
-        expected_scope="execution",
-    )
-    provider = catalog.create_provider(
-        activation, contract, DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    instance = _observation(catalog, contract, plugin, config, tmp_path)
+    provider = instance.provider
 
     if contract == "telemetry":
         assert isinstance(provider, TelemetryDefinition)
@@ -56,16 +60,16 @@ def test_observation_plugins_have_executable_factories(
     else:
         raise AssertionError(f"unexpected contract {contract!r}")
     source_module = (
-        f"perf_benchmark.plugins.observation.{plugin.removeprefix('').replace('-', '_')}"
+        f"perf_benchmark.plugins.observation.{plugin.removeprefix('').replace('-', '_')}.plugin"
     )
-    assert activation.manifest["source"] == source_module
+    assert catalog.resolve(contract, plugin).source == source_module
 
 
 def test_observation_conformance_cases_cover_every_installed_identity() -> None:
     installed = {
-        item["plugin"]
-        for item in _catalog().installed()
-        if item["source"].startswith("perf_benchmark.plugins.observation.")
+        item.name
+        for item in _catalog().all()
+        if str(item.source).startswith("perf_benchmark.plugins.observation.")
     }
     assert installed == {plugin for plugin, _contract, _config in OBSERVATION_CASES}
 
@@ -73,32 +77,22 @@ def test_observation_conformance_cases_cover_every_installed_identity() -> None:
 def test_observation_activation_is_strict() -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="Extra inputs are not permitted"):
-        catalog.activate(
-            {
-                "name": "telemetry",
-                "plugin": "prometheus-telemetry",
-                "config": {"unknown": True},
-            },
-            expected_scope="execution",
+        _observation(
+            catalog,
+            "telemetry",
+            "prometheus-telemetry",
+            {"unknown": True},
+            Path("."),
         )
 
 
 @pytest.mark.asyncio
 async def test_catalog_telemetry_sink_receives_collector_samples(tmp_path: Path) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "prometheus-telemetry",
-            "plugin": "prometheus-telemetry",
-            "config": {"max_series": 32},
-        },
-        expected_scope="execution",
+    instance = _observation(
+        catalog, "telemetry", "prometheus-telemetry", {"max_series": 32}, tmp_path
     )
-    definition = catalog.create_provider(
-        activation, "telemetry", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
-    binding = replace(activation, factory=definition)
-    sink = telemetry_sinks_from_bindings((binding,))[0]
+    sink = telemetry_sinks_from_bindings((instance,))[0]
 
     class Sampler:
         def provenance(self):
@@ -119,17 +113,9 @@ def test_catalog_analyzer_emits_bottleneck_analysis(tmp_path: Path) -> None:
     _add_trial(database, "baseline", throughput=100, ttft=0.10)
     _add_trial(database, "candidate", throughput=50, ttft=0.20)
     catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "bottleneck-analyzer",
-            "plugin": "bottleneck-analyzer",
-            "config": {},
-        },
-        expected_scope="execution",
-    )
-    definition = catalog.create_provider(
-        activation, "analyzer", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    definition = _observation(
+        catalog, "analyzer", "bottleneck-analyzer", {}, tmp_path
+    ).provider
     assert isinstance(definition, AnalyzerDefinition)
     analysis = definition.analyze(
         database,

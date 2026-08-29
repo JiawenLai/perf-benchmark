@@ -2,27 +2,13 @@
 
 from __future__ import annotations
 
-import inspect
-
 from perf_benchmark.core.models import ArrivalKind, ReadyDispatch
-from perf_benchmark.scheduling.models import SessionRequestRateConfig
-
-
-def test_session_request_rate_resolver_lives_in_workload_plugin_package() -> None:
-    from perf_benchmark.plugins.workload.session_request_rate import policies
-
-    module = inspect.getmodule(policies.resolve_session_request_rate)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.workload.session_request_rate"
-    )
+from perf_benchmark.scheduling.specs import SessionRequestRateConfig
 
 
 def test_session_request_rate_plugin_resolves_rate_literals() -> None:
-    from perf_benchmark.plugins.workload.session_request_rate.policies import (
-        resolve_session_request_rate,
-    )
-    from perf_benchmark.scheduling.models import (
+    from perf_benchmark.engine.resolution.workload import resolve_session_request_rate
+    from perf_benchmark.scheduling.specs import (
         WeightedReadyVsNewAdmissionConfig,
         ZeroThinkTimeConfig,
     )

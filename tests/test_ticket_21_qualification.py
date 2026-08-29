@@ -19,6 +19,9 @@ from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
+pytestmark = pytest.mark.qualification
+
+
 def _write_messages(path: Path, count: int, content_size: int = 128) -> None:
     content = "x" * content_size
     with path.open("w", encoding="utf-8") as stream:
@@ -43,7 +46,7 @@ def _prepare_child(source: Path, work_dir: Path, count: int) -> dict[str, float 
 import json, resource, sys, time
 from pathlib import Path
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding, resolve_preparation_route
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 
@@ -51,7 +54,7 @@ source = Path({str(source)!r})
 work = Path({str(work_dir)!r})
 config = DatasetPreparationConfig(path=source, profile='openai-messages', unit_kind='independent', work_dir=work, memory_budget_mb=64)
 route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=resolve_profile_binding('openai-messages', {{}}))
-preparer = DatasetPreparer(work)
+preparer = CorpusEngine(work)
 started = time.perf_counter()
 first = preparer.prepare(config, route=route, global_seed=2024)
 first_s = time.perf_counter() - started

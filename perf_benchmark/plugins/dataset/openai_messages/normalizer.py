@@ -6,14 +6,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizationResult,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    NormalizationResult,
     canonical_result,
     source_values,
 )
@@ -24,14 +24,14 @@ class OpenAIMessagesRecordNormalizer:
     def __init__(self, settings: Mapping[str, Any] | None = None) -> None:
         del settings
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
             accepted_source_counts=profile_support._accepted_one_per_source(batch),
         )
 
-    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    def _normalize(self, batch: InputBatch, index: int) -> Sample:
         source_ref = batch.context.source_references[index]
         row = source_values(batch, index)
         if not isinstance(row, Mapping):
@@ -79,14 +79,14 @@ class OpenAIMessagesRecordNormalizer:
         if historical_response is not None and not isinstance(historical_response, str):
             raise ValueError(f"{source_ref}: response_body_content must be text")
 
-        return CanonicalWorkloadRecord(
+        return Sample(
             source_request_id=request_id,
             model_input=ChatInput(
                 messages=messages,
                 tools=tuple(dict(item) for item in tools_value),
                 tool_choice=row.get("tool_choice"),
             ),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=batch.context.source_orders[index],
             request_projection_id=request_id,
             user_key=token_name,

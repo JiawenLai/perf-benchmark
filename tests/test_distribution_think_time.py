@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     DistributionThinkTimeConfig,
     FixedActiveSessionsConfig,
 )
-from perf_benchmark.engine.session import DistributionThinkTime
-from perf_benchmark.scheduling.randomness import SchedulingRandomness
+from perf_benchmark.engine.policies.session import DistributionThinkTime
+from perf_benchmark.core.randomness import SchedulingRandomness
 
 
 def _delays(policy: DistributionThinkTime, count: int = 20) -> list[int]:

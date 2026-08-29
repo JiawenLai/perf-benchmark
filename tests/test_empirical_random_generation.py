@@ -12,7 +12,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
     resolve_profile_binding,
@@ -74,7 +74,7 @@ def test_independent_empirical_generation_preserves_archetypes_and_completion_ev
     config = _config(tmp_path, source)
     route = _resolve_route(config)
 
-    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+    prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -104,7 +104,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     config = _config(tmp_path, source, unit_kind="session")
     route = _resolve_route(config)
 
-    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+    prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -155,7 +155,7 @@ def test_empirical_session_model_uses_profile_declared_membership(tmp_path):
     )
     route = _resolve_route(config)
 
-    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+    prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
 
@@ -177,7 +177,7 @@ def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_p
     route = _resolve_route(config)
 
     with pytest.raises(ValueError):
-        DatasetPreparer(config.work_dir).prepare_empirical_random(
+        CorpusEngine(config.work_dir).prepare_empirical_random(
             route, tokenizer=ReversibleTokenizer(), global_seed=7
         )
 
@@ -215,7 +215,7 @@ def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
     )
     route = _resolve_route(config)
 
-    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+    prepared = CorpusEngine(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
     ledger = PreparedDatasetStore.open_ledger(prepared)

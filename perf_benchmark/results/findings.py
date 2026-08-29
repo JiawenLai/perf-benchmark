@@ -8,8 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping
 
-from .baseline import BaselineAnalysis
-
 ANALYZER_VERSION = "bottleneck-finding-v1"
 
 
@@ -74,26 +72,9 @@ class BottleneckAnalysis:
     provenance: Mapping[str, object]
 
 
-def __getattr__(name: str):
-    if name in {"BottleneckAnalyzer", "analyze_bottlenecks"}:
-        from perf_benchmark.plugins.observation.bottleneck_analyzer.analyzer import (
-            BottleneckAnalyzer,
-            analyze_bottlenecks,
-        )
-
-        values = {
-            "BottleneckAnalyzer": BottleneckAnalyzer,
-            "analyze_bottlenecks": analyze_bottlenecks,
-        }
-        return values[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 __all__ = [
     "ANALYZER_VERSION",
     "EvidenceRef",
     "Finding",
     "BottleneckAnalysis",
-    "BottleneckAnalyzer",
-    "analyze_bottlenecks",
 ]

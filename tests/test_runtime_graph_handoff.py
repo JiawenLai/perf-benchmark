@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from contextlib import asynccontextmanager
 
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import components as component_module
-from perf_benchmark.application import load_executor as load_executor_module
-from perf_benchmark.application import workload_preparer as workload_preparer_module
-from perf_benchmark.application.load_executor import LoadExecutionIntent, LoadExecutor
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.composition import assembly as component_module
+from perf_benchmark.application.execution import load_executor as load_executor_module
+from perf_benchmark.application.preparation import workload_preparer as workload_preparer_module
+from perf_benchmark.application.execution.load_executor import LoadExecutionIntent, LoadExecutor
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
@@ -54,7 +57,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
     async with _target_service(requests) as base_url:
-        config = configured_effective_config(
+        config = configured_benchmark(
             target=TargetConfig(
                 base_url=base_url,
                 model="configured-model",
@@ -74,9 +77,9 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         built_for_models = []
         original_graph_builder = workload_preparer_module.build_plugin_graph
 
-        def recording_graph_builder(config, **kwargs):
-            built_for_models.append(config.target.model)
-            return original_graph_builder(config, **kwargs)
+        def recording_graph_builder(compiled, **kwargs):
+            built_for_models.append(compiled.protocol.target.model)
+            return original_graph_builder(compiled, **kwargs)
 
         monkeypatch.setattr(workload_preparer_module, "build_plugin_graph", recording_graph_builder)
 
@@ -95,7 +98,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         ).prepare(PreparationIntent(config, "runtime-secret"))
         frozen_graph = plan.plugin_graph
         frozen_bindings = tuple(
-            (binding.category, binding.name, binding.factory) for binding in frozen_graph.bindings
+            (binding.kind, binding.name, binding.provider) for binding in frozen_graph.instances
         )
         assert built_for_models == ["configured-model"]
         assert diagnostic_inputs == [(frozen_graph, "runtime-secret")]
@@ -133,8 +136,8 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
     assert received_graphs == [frozen_graph]
     assert (
         tuple(
-            (binding.category, binding.name, binding.factory)
-            for binding in plan.plugin_graph.bindings
+            (binding.kind, binding.name, binding.provider)
+            for binding in plan.plugin_graph.instances
         )
         == frozen_bindings
     )

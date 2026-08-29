@@ -155,7 +155,7 @@ def _run_case(
             "measured_candidates_count": 1,
         }
     )
-    activations = [
+    plugins = [
         {
             "name": "corpus",
             "plugin": dataset_plugin_id_for_profile(profile),
@@ -184,9 +184,9 @@ def _run_case(
         kind = exporter["kind"]
         plugin = _EXPORTER_PLUGINS[kind]
         config = {key: value for key, value in exporter.items() if key != "kind"}
-        activations.append({"name": kind, "plugin": plugin, "config": config})
+        plugins.append({"name": kind, "plugin": plugin, "config": config})
     if console:
-        activations.append({"name": "console", "plugin": "console-reporter", "config": {}})
+        plugins.append({"name": "console", "plugin": "console-reporter", "config": {}})
 
     benchmark: dict = {
         "fact_store": {"database": str(result_db)},
@@ -194,7 +194,7 @@ def _run_case(
     if quality is not None:
         benchmark["quality"] = quality
 
-    config = {"benchmark": benchmark, "activations": activations}
+    config = {"benchmark": benchmark, "plugins": plugins}
     config_path = tmp_path / f"{name}.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     log_path = tmp_path / f"{name}.log"

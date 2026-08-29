@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from perf_benchmark.results.mysql import write_canonical_projection
+from perf_benchmark.plugins.delivery.mysql_result_sink.sink import write_canonical_projection
 
 
 class _Cursor:

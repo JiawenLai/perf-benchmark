@@ -12,14 +12,14 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application.run_control import RunControlService, RunControlState
-from perf_benchmark.application.run_service import (
+from perf_benchmark.application.run.run_control import RunControlService, RunControlState
+from perf_benchmark.application.run.run_service import (
     HeadlessRunRequest,
     HeadlessRunService,
     WebRunRequest,
     WebRunService,
 )
-from perf_benchmark.application.worker import RunWorkerSupervisor
+from perf_benchmark.application.run.worker import RunWorkerSupervisor
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 
 
@@ -29,7 +29,7 @@ def _definition(tmp_path: Path, base_url: str, database: str) -> dict[str, objec
             "seed": 17,
             "fact_store": {"database": str(tmp_path / database)},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus",
                 "plugin": "openai-messages-dataset",

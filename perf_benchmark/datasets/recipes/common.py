@@ -2,12 +2,7 @@
 
 from collections.abc import Mapping
 
-from perf_benchmark.datasets.recipes.spec import MappedRecord
-from perf_benchmark.datasets.recipes.support import optional_text, text, turn_text
-
-
-def conversation(row: Mapping[str, object]) -> MappedRecord:
-    return MappedRecord(*conversation_pairs(row)[0])
+from perf_benchmark.datasets.recipes.support import text, turn_text
 
 
 def conversation_pairs(
@@ -19,9 +14,3 @@ def conversation_pairs(
     if not isinstance(turns, list) or len(turns) < 2 or require_complete and len(turns) % 2:
         raise ValueError("conversations must contain complete pairs")
     return [(turn_text(left), turn_text(right)) for left, right in zip(turns[::2], turns[1::2])]
-
-
-def openqa(row: Mapping[str, object]) -> MappedRecord:
-    answers = row.get("chatgpt_answers") or row.get("human_answers") or []
-    answer = answers[0] if isinstance(answers, list) and answers else None
-    return MappedRecord(text(row, "question"), optional_text(answer))

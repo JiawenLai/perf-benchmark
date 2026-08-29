@@ -2,16 +2,26 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, SelectionCompilation
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, SelectionCompilation
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
+
+
+def _create(catalog, kind, plugin, config, tmp_path):
+    return catalog.create(
+        kind,
+        plugin,
+        config,
+        context=DefinitionCompileContext(tmp_path / "facts.sqlite"),
+        instance_name=kind,
+    ).provider
 
 
 @pytest.mark.parametrize(
@@ -26,17 +36,8 @@ def test_dataset_factories_bind_profile_from_plugin_identity(
     tmp_path: Path, plugin: str, profile: str
 ) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "dataset",
-            "plugin": plugin,
-            "config": {"path": str(tmp_path / "records.jsonl")},
-        },
-        expected_scope="run",
-    )
-
-    provider = catalog.create_provider(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
+    provider = _create(
+        catalog, "dataset", plugin, {"path": str(tmp_path / "records.jsonl")}, tmp_path
     )
 
     assert provider.profile == profile
@@ -48,26 +49,25 @@ def test_dataset_factories_bind_profile_from_plugin_identity(
 def test_dataset_plugin_rejects_explicit_profile_field(tmp_path: Path) -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="profile|Extra"):
-        catalog.activate(
+        _create(
+            catalog,
+            "dataset",
+            "sharegpt-dataset",
             {
-                "name": "dataset",
-                "plugin": "sharegpt-dataset",
-                "config": {
-                    "path": str(tmp_path / "missing.jsonl"),
-                    "profile": "openai-messages",
-                },
+                "path": str(tmp_path / "missing.jsonl"),
+                "profile": "openai-messages",
             },
-            expected_scope="run",
+            tmp_path,
         )
 
 
 def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Path) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
+    provider = _create(
+        catalog,
+        "dataset",
+        "generated-dataset",
         {
-            "name": "generated-dataset",
-            "plugin": "generated-dataset",
-            "config": {
                 "generation": {
                     "kind": "tokenizer-random",
                     "input_kind": "chat",
@@ -79,13 +79,8 @@ def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Pat
                     },
                 },
                 "tokenizer": {"path": "repository/tokenizer"},
-            },
         },
-        expected_scope="run",
-    )
-
-    provider = catalog.create_provider(
-        activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
+        tmp_path,
     )
 
     assert provider.path is None
@@ -98,24 +93,19 @@ def test_selection_factory_returns_typed_compilation_and_forbids_unknown_fields(
     tmp_path: Path,
 ) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "selection",
-            "plugin": "selection",
-            "config": {"user_quota": 3},
-        },
-        expected_scope="run",
-    )
-    provider = catalog.create_provider(
-        activation, "selection", DefinitionCompileContext(tmp_path / "facts.sqlite")
+    provider = _create(
+        catalog,
+        "selection",
+        "selection",
+        {"user_quota": 3},
+        tmp_path,
     )
     assert isinstance(provider, SelectionCompilation)
     with pytest.raises(ValueError):
-        catalog.activate(
-            {
-                "name": "selection",
-                "plugin": "selection",
-                "config": {"user_quota": 3, "unknown": True},
-            },
-            expected_scope="run",
+        _create(
+            catalog,
+            "selection",
+            "selection",
+            {"user_quota": 3, "unknown": True},
+            tmp_path,
         )

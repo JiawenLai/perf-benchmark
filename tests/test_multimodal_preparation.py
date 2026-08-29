@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.selection_assembly import (
+from perf_benchmark.application.preparation.selection_assembly import (
     SelectionAssemblyService,
     configured_selection_assembly,
     release_prepared_workloads,
@@ -28,10 +28,10 @@ from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.preparation.media import PreparedMediaStore
 from perf_benchmark.datasets.preparation import media as media_pipeline
-from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     ZeroThinkTimeConfig,
@@ -42,8 +42,8 @@ from perf_benchmark.plugins.protocol.openai_responses.runtime import (
     OpenAIResponsesEncoder,
     OpenAIResponsesTarget,
 )
-from perf_benchmark.plugins.catalog import frozen_catalog
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.registry import plugin_registry
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 
 
 _PNG = base64.b64decode(
@@ -57,14 +57,12 @@ _MEDIA_CAPABILITIES = {
 
 
 def _protocol_capabilities(plugin: str):
-    catalog = frozen_catalog()
-    activation = catalog.activate(
-        {"name": "protocol", "plugin": f"{plugin}", "config": {"base_url": "http://target"}},
-        expected_scope="run",
-    )
-    return catalog.create_provider(
-        activation, "protocol", DefinitionCompileContext(Path("facts.sqlite"))
-    ).capabilities
+    return plugin_registry().create(
+        "protocol",
+        plugin,
+        {"base_url": "http://target"},
+        context=DefinitionCompileContext(Path("facts.sqlite")),
+    ).provider.capabilities
 
 
 def _acquire(dataset, workload):

@@ -23,14 +23,13 @@ benchmark:
       max_cpu_utilization: 0.95
       max_rss_utilization: 0.90
 
-activations:
+plugins:
   - name: corpus
     plugin: generated-dataset
     config:
       work_dir: work/tok-random
       tokenizer:
         path: /models/tokenizer
-        trust_remote_code: false
         source_provider: local
         match_confidence: explicit
         source_model: null

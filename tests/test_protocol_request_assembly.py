@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -19,14 +19,14 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     configured_request_middleware_bindings,
 )
-from perf_benchmark.engine.observers import configured_response_observer_bindings
+from perf_benchmark.engine.support.observers import configured_response_observer_bindings
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages"):
     source = tmp_path / "requests.jsonl"
     source.touch()
-    return configured_effective_config(
+    return configured_benchmark(
         target=target,
         dataset=DatasetConfig(
             path=source,
@@ -105,7 +105,7 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
 
     assert [item.name for item in middleware] == ["timeout", "request-headers"]
     assert [item.name for item in observers] == ["first-output"]
-    categories = [item.category for item in graph.bindings]
+    categories = [item.kind for item in graph.instances]
     assert "request-middleware" not in categories
     assert "response-observer" not in categories
     assert "protocol" in categories
@@ -131,7 +131,7 @@ def test_explicit_empty_middleware_and_observer_configurations_produce_no_privat
 
     assert configured_request_middleware_bindings(target, None) == ()
     assert configured_response_observer_bindings(target) == ()
-    categories = [item.category for item in graph.bindings]
+    categories = [item.kind for item in graph.instances]
     assert "request-middleware" not in categories
     assert "response-observer" not in categories
 
@@ -239,7 +239,9 @@ def test_configured_middleware_instances_preserve_request_behavior() -> None:
         HttpRequest("http://localhost", {}, json_body={}),
         spec,
         tuple(
-            item.factory.with_api_key("secret") if item.name == "request-headers" else item.factory
+            item.provider.with_api_key("secret")
+            if item.name == "request-headers"
+            else item.provider
             for item in configured_request_middleware_bindings(target, "x-request-id")
         ),
     )

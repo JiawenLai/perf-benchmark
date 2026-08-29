@@ -7,16 +7,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.core.models import ChatInput, Message
-from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizationResult,
+from perf_benchmark.corpus import InputKind, Sample
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    NormalizationResult,
     canonical_result,
     source_values,
 )
 
 
-def _accepted_one_per_source(batch: ProfileInputBatch) -> dict[str, int]:
+def _accepted_one_per_source(batch: InputBatch) -> dict[str, int]:
     return {source_ref: 1 for source_ref in batch.context.source_references}
 
 
@@ -31,7 +31,7 @@ def _required_text(row: Mapping[str, Any], field_name: str, source_ref: str) -> 
     return value
 
 
-def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+def _row(batch: InputBatch, index: int) -> dict[str, Any]:
     row = source_values(batch, index)
     if not isinstance(row, Mapping):
         raise ValueError(f"{batch.context.source_references[index]}: expected an object")
@@ -48,14 +48,14 @@ class FieldMapRecordNormalizer:
         identity = settings.get("id")
         self.id_field = None if identity is None else str(identity)
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
             accepted_source_counts=_accepted_one_per_source(batch),
         )
 
-    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    def _normalize(self, batch: InputBatch, index: int) -> Sample:
         source_ref = batch.context.source_references[index]
         source_order = batch.context.source_orders[index]
         row = _row(batch, index)
@@ -75,11 +75,11 @@ class FieldMapRecordNormalizer:
                 raise ValueError(f"{source_ref}: {self.id_field} must be non-empty text")
         if request_id is None:
             request_id = row.get("id", row.get("task_id"))
-        return CanonicalWorkloadRecord(
+        return Sample(
             source_request_id=str(request_id or _stable_id(source_ref)),
             request_projection_id=str(request_id or _stable_id(source_ref)),
             model_input=ChatInput((Message("user", prompt),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=source_order,
             historical_response=answer,
             metadata={"profile": "field-map", "prompt_field": self.prompt_field},

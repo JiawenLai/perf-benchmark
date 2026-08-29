@@ -7,9 +7,8 @@ from datetime import datetime
 import pytest
 
 from perf_benchmark.core.models import ChatInput, Message, WorkloadView
+from perf_benchmark.corpus import InputKind, Sample
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
     PreparationLedger,
     PreparedDatasetStore,
 )
@@ -32,11 +31,11 @@ def _record(
     generated_session: bool = False,
     request_projection_id: str | None = None,
     session_key: str | None = None,
-) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
+) -> Sample:
+    return Sample(
         source_request_id=request_id,
         model_input=ChatInput((Message("user", request_id),)),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         source_order=order,
         request_projection_id=request_projection_id,
         session_key=session_key,
@@ -65,9 +64,7 @@ def test_independent_construction_produces_complete_candidates_in_source_order()
 
 def test_materialization_request_freezes_candidates_and_records():
     record = _record("one", 0, request_projection_id="one")
-    candidate = next(
-        WorkloadConstruction(WorkloadView.REQUEST).iter_construct((record,))
-    )
+    candidate = next(WorkloadConstruction(WorkloadView.REQUEST).iter_construct((record,)))
     records = {record.source_request_id: record}
     request = WorkloadConstructionRequest((candidate,), records)
     records.clear()
@@ -86,7 +83,7 @@ def test_materialization_validates_every_candidate_before_publishing_units():
     malformed = candidates[1].__class__(
         candidate_id="second",
         workload_view=WorkloadView.REQUEST,
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
         record_ids=("missing",),
         source_order=1,
         turn_count=1,
@@ -160,9 +157,7 @@ def test_generated_session_uses_explicit_session_membership():
             generated_session=True,
         ),
     )
-    candidates = tuple(
-        WorkloadConstruction(WorkloadView.SESSION).iter_construct(records)
-    )
+    candidates = tuple(WorkloadConstruction(WorkloadView.SESSION).iter_construct(records))
 
     assert [candidate.candidate_id for candidate in candidates] == ["generated"]
     assert candidates[0].record_ids == ("generated-0", "generated-1")
@@ -171,12 +166,8 @@ def test_generated_session_uses_explicit_session_membership():
 def test_session_membership_does_not_infer_from_user_key():
     """Explicit Session Membership is authoritative, even across user keys."""
     records = (
-        _record(
-            "turn-0", 0, session_key="declared", turn_ordinal=0, user_key="user-a"
-        ),
-        _record(
-            "turn-1", 1, session_key="declared", turn_ordinal=1, user_key="user-b"
-        ),
+        _record("turn-0", 0, session_key="declared", turn_ordinal=0, user_key="user-a"),
+        _record("turn-1", 1, session_key="declared", turn_ordinal=1, user_key="user-b"),
     )
 
     candidates = tuple(WorkloadConstruction(WorkloadView.SESSION).iter_construct(records))
@@ -189,10 +180,16 @@ def test_session_membership_does_not_infer_from_user_key():
 def test_request_view_uses_only_explicit_projection_identity():
     records = (
         _record(
-            "interior", 0, session_key="source-session", turn_ordinal=0,
+            "interior",
+            0,
+            session_key="source-session",
+            turn_ordinal=0,
         ),
         _record(
-            "final", 1, session_key="source-session", turn_ordinal=1,
+            "final",
+            1,
+            session_key="source-session",
+            turn_ordinal=1,
             request_projection_id="final-projection",
         ),
     )
@@ -208,10 +205,10 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
 
     def records():
         for ordinal in range(10_000):
-            yield CanonicalWorkloadRecord(
+            yield Sample(
                 source_request_id=f"turn-{ordinal}",
                 model_input=ChatInput((Message("user", payload),)),
-                input_kind=CanonicalInputKind.CHAT,
+                input_kind=InputKind.CHAT,
                 source_order=ordinal,
                 conversation_key="one-large-session",
                 session_key="one-large-session",

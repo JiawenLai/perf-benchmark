@@ -52,7 +52,8 @@ HMR 会分析 ESM 依赖图，决定哪些插件可局部重载；重载失败�
 
 ## 6. 对当前项目的可借鉴点
 
-当前项目已有 [PluginRegistry](../../perf_benchmark/core/plugins.py)、[Slot/ComponentGraph](../../perf_benchmark/application/assembly.py) 和 [LoadEngine](../../perf_benchmark/engine/load_engine.py)。建议借鉴以下有限部分：
+当前项目已有 [Plugin Host](../../perf_benchmark/plugins/host/catalog.py)、[PluginGraph](../../perf_benchmark/application/composition/assembly.py)
+和 [LoadEngine](../../perf_benchmark/engine/kernel/load_engine.py)。建议借鉴以下有限部分：
 
 1. **把插件资源声明和清理统一为生命周期合同。** 为 telemetry collector、Web route/panel、协议连接器等插件增加明确的 `start/stop` 或 async context 生命周期；失败时记录 `failed/unavailable`，不要静默替换实现。可参考 Cordis effect 的逆序、幂等清理语义。
 2. **在控制面增加显式 Context/Run Scope。** 一个 Run/Trial scope 可以携带 `run_id`、`trial_id`、logger、event publisher 和 artifact store；插件通过 scope 获取依赖，而不是使用全局变量。Scope 应只影响控制面与观察面，不能改变 LoadEngine 的时钟和 arrival 语义。

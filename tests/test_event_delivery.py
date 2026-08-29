@@ -5,7 +5,7 @@ import logging
 import pytest
 
 from perf_benchmark.core.events import RequestScheduled, SessionCompleted, SessionStarted
-from perf_benchmark.engine.events import BestEffortSubscriber, EventPublisher
+from perf_benchmark.engine.support.events import BestEffortSubscriber, EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 
 
@@ -73,7 +73,7 @@ def test_best_effort_subscriber_names_must_be_unique() -> None:
 
 @pytest.mark.asyncio
 async def test_debug_event_log_contains_safe_correlation_fields(caplog) -> None:
-    caplog.set_level(logging.DEBUG, logger="perf_benchmark.engine.events")
+    caplog.set_level(logging.DEBUG, logger="perf_benchmark.engine.support.events")
     publisher = EventPublisher(lambda _event: None)
 
     await publisher.publish("run", "trial", RequestScheduled("request-1", "private-source"))

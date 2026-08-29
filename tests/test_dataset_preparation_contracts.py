@@ -13,20 +13,19 @@ from perf_benchmark.core.models import (
     TextPart,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    Corpus,
     HistoricalTokenUsage,
+    InputKind,
     MediaLocator,
     NormalizationRejection,
-    PreparationLedger,
-    PreparedDatasetRef,
-    PreparedDatasetStore,
+    Sample,
     ToolCall,
     ToolDefinition,
     record_from_json,
     record_to_json,
 )
+from perf_benchmark.datasets.preparation import PreparationLedger, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
@@ -58,15 +57,15 @@ from perf_benchmark.datasets.preparation.construction import WorkloadConstructio
                     ).as_mapping(),
                 ),
             ),
-            CanonicalInputKind.CHAT,
+            InputKind.CHAT,
         ),
-        (CompletionInput("Complete this"), CanonicalInputKind.COMPLETION),
-        (EmbeddingInput(("one", "two")), CanonicalInputKind.EMBEDDING),
-        (RerankInput("query", ("first", "second")), CanonicalInputKind.RERANK),
+        (CompletionInput("Complete this"), InputKind.COMPLETION),
+        (EmbeddingInput(("one", "two")), InputKind.EMBEDDING),
+        (RerankInput("query", ("first", "second")), InputKind.RERANK),
     ],
 )
 def test_canonical_record_json_round_trip_is_lossless(model_input, input_kind):
-    record = CanonicalWorkloadRecord(
+    record = Sample(
         source_request_id="request-7",
         model_input=model_input,
         input_kind=input_kind,
@@ -96,11 +95,11 @@ def test_canonical_record_json_round_trip_is_lossless(model_input, input_kind):
 
 
 def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path):
-    record = CanonicalWorkloadRecord(
+    record = Sample(
         source_request_id="request-1",
         request_projection_id="request-1",
         model_input=CompletionInput("hello"),
-        input_kind=CanonicalInputKind.COMPLETION,
+        input_kind=InputKind.COMPLETION,
         source_order=0,
     )
     ledger = PreparationLedger()
@@ -151,17 +150,17 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id="request-1",
                 request_projection_id="request-1",
                 model_input=CompletionInput("hello"),
-                input_kind=CanonicalInputKind.COMPLETION,
+                input_kind=InputKind.COMPLETION,
                 source_order=0,
             ),
         ),
         ledger=PreparationLedger(counts={"source_rows": 1}),
     )
-    mismatched = PreparedDatasetRef(
+    mismatched = Corpus(
         prepared.location,
         schema_version="canonical-workload-v1",
         record_format="jsonl",
@@ -174,10 +173,10 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
 def test_prepared_dataset_supports_the_session_logical_view(tmp_path):
     start = datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
     records = tuple(
-        CanonicalWorkloadRecord(
+        Sample(
             source_request_id=request_id,
             model_input=ChatInput((Message("user", request_id),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=order,
             user_key="user",
             session_key="session" if order < 2 else "other-session",
@@ -206,10 +205,10 @@ def test_prepared_dataset_supports_the_session_logical_view(tmp_path):
 
 def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, monkeypatch):
     target = tmp_path / "prepared"
-    previous = CanonicalWorkloadRecord(
+    previous = Sample(
         source_request_id="previous",
         model_input=CompletionInput("old"),
-        input_kind=CanonicalInputKind.COMPLETION,
+        input_kind=InputKind.COMPLETION,
         source_order=0,
     )
     prepared = PreparedDatasetStore.publish(
@@ -221,15 +220,17 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
     def fail_replace(source, destination):
         raise OSError("replacement failed")
 
-    monkeypatch.setattr("perf_benchmark.datasets.preparation.os.replace", fail_replace)
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.preparation.parquet_store.os.replace", fail_replace
+    )
     with pytest.raises(OSError, match="replacement failed"):
         PreparedDatasetStore.publish(
             target,
             records=(
-                CanonicalWorkloadRecord(
+                Sample(
                     source_request_id="replacement",
                     model_input=CompletionInput("new"),
-                    input_kind=CanonicalInputKind.COMPLETION,
+                    input_kind=InputKind.COMPLETION,
                     source_order=0,
                 ),
             ),

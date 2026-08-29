@@ -2,20 +2,10 @@
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
-from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderCatalog
-from perf_benchmark.datasets.preparation.profile_contract import source_values
-
-
-def test_parquet_loader_factory_lives_in_plugin_package() -> None:
-    definition = next(
-        item for item in LoaderCatalog.discover().all() if item.name == "parquet"
-    )
-    module = inspect.getmodule(definition.factory)
-    assert module is not None
-    assert module.__name__.startswith("perf_benchmark.plugins.loader.parquet")
+from perf_benchmark.datasets.preparation.loaders import DatasetLoader
+from perf_benchmark.corpus.normalization import source_values
 
 
 def test_parquet_loader_plugin_decodes_rows(tmp_path: Path) -> None:
@@ -37,12 +27,3 @@ def test_parquet_loader_plugin_decodes_rows(tmp_path: Path) -> None:
         {"id": "a", "prompt": "one"},
         {"id": "b", "prompt": "two"},
     ]
-
-
-def test_parquet_scan_implementation_lives_in_plugin_package() -> None:
-    from perf_benchmark.plugins.loader.parquet import decode
-
-    assert callable(decode.scan_parquet_window)
-    module = inspect.getmodule(decode.scan_parquet_window)
-    assert module is not None
-    assert module.__name__ == "perf_benchmark.plugins.loader.parquet.decode"

@@ -43,4 +43,4 @@ uv run perf-benchmark export --db results.db --run-id RUN_ID --format xlsx --out
 
 ## MySQL
 
-增加 `mysql-result-sink` Activation 后，Run projection 生成 outbox，后处理投递。连接只从 `PERF_MYSQL_*`（库名是 `PERF_MYSQL_DB`）读取。失败项用 `sync` 重试，不改写 SQLite 原始事实。
+增加 `mysql-result-sink` Plugin instance 后，Run projection 生成 outbox，后处理投递。连接只从 `PERF_MYSQL_*`（库名是 `PERF_MYSQL_DB`）读取。失败项用 `sync` 重试，不改写 SQLite 原始事实。

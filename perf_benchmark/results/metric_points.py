@@ -9,7 +9,7 @@ from perf_benchmark.results.formulas import FORMULA_VERSION, WINDOW_STEADY_OCCUP
 from perf_benchmark.results.models import (
     GoodputSummary,
     MetricDistribution,
-    TrialSummary,
+    TrialReportSummary,
 )
 from perf_benchmark.results.metric_catalog import (
     METRIC_UNITS,
@@ -67,7 +67,7 @@ _DUPLICATE_SUMMARY_FIELDS = {
     "window_metadata",
 }
 _WINDOW_METRICS = _DISTRIBUTION_METRICS
-_TRIAL_SUMMARY_FIELDS = frozenset(field.name for field in fields(TrialSummary))
+_TRIAL_SUMMARY_FIELDS = frozenset(field.name for field in fields(TrialReportSummary))
 _UNAVAILABLE_REASONS = {
     "token_cache_request_hit_rate": "cache_usage_unobservable",
     "token_cache_token_hit_rate": "cache_usage_unobservable",
@@ -99,7 +99,7 @@ def _metric_unit(metric: str) -> str:
     return METRIC_UNITS.get(metric, _SUMMARY_FIELD_UNITS.get(metric, "count"))
 
 
-def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[object, ...]]:
+def _iter_summary_metric_point_rows(summary: TrialReportSummary) -> Iterator[tuple[object, ...]]:
     data = asdict(summary)
     window_metrics = data.pop("window_metrics", None) or {}
     canonical_metrics = set(window_metrics.get("overall", {}))
@@ -165,7 +165,7 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
 
 
 def insert_summary_metric_points(
-    connection: sqlite3.Connection, trial_id: str, summary: TrialSummary
+    connection: sqlite3.Connection, trial_id: str, summary: TrialReportSummary
 ) -> None:
     connection.execute(
         "DELETE FROM metric_points WHERE trial_id=? AND scope='trial'",
@@ -198,7 +198,7 @@ def insert_summary_metric_points(
 
 def _iter_distribution_sample_count_rows(
     trial_id: str,
-    summary: TrialSummary,
+    summary: TrialReportSummary,
 ) -> Iterator[tuple[object, ...]]:
     for window, metrics in (summary.window_metrics or {}).items():
         for metric, statistics in metrics.items():
@@ -224,7 +224,7 @@ def _iter_distribution_sample_count_rows(
 
 
 def _iter_unavailable_metric_point_rows(
-    summary: TrialSummary,
+    summary: TrialReportSummary,
 ) -> Iterator[tuple[object, ...]]:
     matrix = summary.window_metrics or {}
     window_metadata = summary.window_metadata or {}
@@ -331,9 +331,9 @@ def _projection_formula_version(connection: sqlite3.Connection) -> str:
     return FORMULA_VERSION
 
 
-def load_trial_summary_from_metric_points(
+def load_trial_report_summary_from_metric_points(
     connection: sqlite3.Connection, trial_id: str
-) -> TrialSummary:
+) -> TrialReportSummary:
     canonical = load_summary_from_metric_points(connection, trial_id)
     windows = canonical["window_metrics"]
     overall, steady_occupancy = (
@@ -438,7 +438,7 @@ def load_trial_summary_from_metric_points(
     ):
         if name in summary:
             summary[name] = bool(summary[name])
-    result = TrialSummary(**summary)
+    result = TrialReportSummary(**summary)
     return result
 
 

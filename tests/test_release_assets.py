@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import validated_effective_config
+from support import validated_benchmark
 
 import re
 import tomllib
@@ -96,6 +96,6 @@ def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     assert "api_key" not in config["target"]
     assert config["trials"]["concurrencies"] == 1
     assert len((fixture / "data.jsonl").read_text(encoding="utf-8").splitlines()) == 1
-    assert validated_effective_config(config).results.database == Path(
+    assert validated_benchmark(config).chassis.fact_store.database == Path(
         "/data/output/unreachable-smoke.db"
     )

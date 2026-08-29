@@ -1,20 +1,18 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 from dataclasses import FrozenInstanceError
 
 import pytest
 
-from perf_benchmark.plugins.catalog import PluginActivation
-from perf_benchmark.application.assembly import PluginGraph
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
-from perf_benchmark.application.scheduling import (
+from perf_benchmark.application.composition.assembly import PluginGraph
+from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,
@@ -58,20 +56,7 @@ def _workloads():
 
 
 def _graph(workload):
-    return PluginGraph(
-        (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
-                config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
-            ),
-        )
-    )
+    return PluginGraph((runtime_binding(f"test/{workload.kind}", "workload"),))
 
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
@@ -88,7 +73,8 @@ def test_trial_input_is_built_from_one_frozen_workload_resolution(workload) -> N
         trial_identity="trial",
     )
 
-    assert trial.policy.manifest()["bindings"][0]["provides"] == ["workload"]
+    assert trial.policy.manifest()["bindings"][0]["kind"] == "workload-controller"
+    assert trial.policy.manifest()["bindings"][0]["name"] == workload.kind
     assert trial.policy.manifest()["scheduling_policy_hash"] == trial.policy.policy_hash
     assert trial.limits.max_in_flight > 0
 
@@ -98,7 +84,7 @@ def test_private_component_manifest_is_not_a_public_graph_manifest() -> None:
     resolution = resolve_scheduling_resolution(
         workload_compilation_for(workload), plugin_graph=_graph(workload)
     )
-    graph = PluginGraph((resolution.bindings[0],))
+    graph = PluginGraph((resolution.workload_binding,))
 
     assert [item["slot"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload_kind == workload.kind

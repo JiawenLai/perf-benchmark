@@ -15,16 +15,16 @@ import pyarrow.parquet as parquet
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_preparation import (
     prepare_application_dataset,
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.datasets.preparation.media import MediaLimits
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.core.models import ContextMode, WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
@@ -238,6 +238,7 @@ def test_loader_derives_file_parallelism_from_budget_and_keeps_source_order(
     ] == expected
 
 
+@pytest.mark.qualification
 def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
     tmp_path: Path,
 ) -> None:
@@ -246,11 +247,11 @@ def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
 import resource
 import sys
 from pathlib import Path
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset, resolve_dataset_preparation_route, resolve_dataset_profile_binding
-from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.preparation.dataset_preparation import prepare_application_dataset, resolve_dataset_preparation_route, resolve_dataset_profile_binding
+from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation.media import MediaLimits
 source, work, selections = map(Path, sys.argv[1:])
 dataset = DatasetConfig(
@@ -487,6 +488,7 @@ def test_prepared_workload_rejects_an_arrow_batch_above_the_runtime_bound(
         PreparedWorkloadArtifact.validate(workload)
 
 
+@pytest.mark.qualification
 def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_only_units(
     tmp_path: Path,
 ) -> None:

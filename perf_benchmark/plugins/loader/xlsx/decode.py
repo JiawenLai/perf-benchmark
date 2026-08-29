@@ -10,7 +10,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _InputBatchBuilder,
     _profile_limits,
 )
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus.normalization import InputBatch
 
 
 def read_xlsx_file(path: Path) -> Iterator[tuple[str, Mapping[str, object]]]:
@@ -36,8 +36,8 @@ def read_xlsx_file(path: Path) -> Iterator[tuple[str, Mapping[str, object]]]:
         workbook.close()
 
 
-def load_xlsx_batches(files, plan, ordered_file_rows) -> Iterator[ProfileInputBatch]:
-    """Decode XLSX files into ProfileInputBatch values."""
+def load_xlsx_batches(files, plan, ordered_file_rows) -> Iterator[InputBatch]:
+    """Decode XLSX files into InputBatch values."""
 
     source_order = 0
     builder = _InputBatchBuilder(_profile_limits(plan))

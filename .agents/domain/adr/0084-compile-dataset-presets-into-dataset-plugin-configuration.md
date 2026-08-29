@@ -2,6 +2,9 @@
 status: accepted
 ---
 
+> ADR-0094 replaces Activation and family abstract-base terminology with a configured `PluginInstance` created
+> from one `PluginSpec`. Dataset shape selection and the no-I/O factory boundary remain in force.
+
 # Bind Dataset Shape on Dataset Plugin Activation
 
 Dataset Plugin Activation selects one Dataset Compatibility Profile by Plugin identity

@@ -12,7 +12,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
     resolve_profile_binding,
@@ -90,7 +90,7 @@ def test_source_preparation_cache_key_uses_global_seed(tmp_path: Path):
         unit_kind="independent",
         work_dir=tmp_path / "work",
     )
-    preparer = DatasetPreparer(config.work_dir)
+    preparer = CorpusEngine(config.work_dir)
     route = _route(config)
     first = preparer.prepare(config, route=route, global_seed=1)
     second = preparer.prepare(config, route=route, global_seed=999)
@@ -122,7 +122,7 @@ def test_tokenizer_random_uses_global_seed_and_is_domain_isolated(tmp_path: Path
             "requested_output_tokens": {"distribution": "constant", "value": 4},
         },
     )
-    preparer = DatasetPreparer(tmp_path / "work")
+    preparer = CorpusEngine(tmp_path / "work")
     first = preparer.prepare_tokenizer_random(
         _route(first_config), tokenizer=ReversibleTokenizer(), global_seed=17,
         destination=tmp_path / "first"
@@ -190,9 +190,9 @@ def test_every_generation_route_is_worker_count_invariant(
         work_dir=tmp_path / "work",
         generation=values,
     )
-    preparer = DatasetPreparer(tmp_path / "work")
+    preparer = CorpusEngine(tmp_path / "work")
     monkeypatch.setattr(
-        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 1
+        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1
     )
     route = _route(config)
     prepare = {
@@ -208,7 +208,7 @@ def test_every_generation_route_is_worker_count_invariant(
     )
     first_records = _records(first)
     monkeypatch.setattr(
-        "perf_benchmark.plugins.dataset.generated.generation.os.cpu_count", lambda: 4
+        "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 4
     )
     second = prepare(
         route,

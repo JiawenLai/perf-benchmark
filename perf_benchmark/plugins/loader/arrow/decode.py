@@ -11,7 +11,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _InputBatchBuilder,
     _profile_limits,
 )
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus.normalization import InputBatch
 
 
 def read_arrow_file(
@@ -48,8 +48,8 @@ def read_arrow_file(
                 file_order += 1
 
 
-def load_arrow_batches(files, plan, ordered_file_rows) -> Iterator[ProfileInputBatch]:
-    """Decode Arrow IPC files into ProfileInputBatch values."""
+def load_arrow_batches(files, plan, ordered_file_rows) -> Iterator[InputBatch]:
+    """Decode Arrow IPC files into InputBatch values."""
 
     source_order = 0
     builder = _InputBatchBuilder(_profile_limits(plan))

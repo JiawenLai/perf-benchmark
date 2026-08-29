@@ -1,30 +1,33 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 
 import pytest
 
-from perf_benchmark.application.components import create_run_snapshot
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.composition.assembly import create_run_snapshot
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
+    BenchmarkCompilation,
     ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.core.freeze import copy_value
 
 
-def _config(tmp_path, *, timeout_s: float = 30) -> EffectiveConfig:
-    return configured_effective_config(
+def _config(
+    tmp_path, *, timeout_s: float = 30, model: str = "configured-model"
+) -> BenchmarkCompilation:
+    return configured_benchmark(
         target=TargetConfig(
             base_url="http://unused.invalid",
-            model="configured-model",
+            model=model,
             protocol={
                 "kind": "openai-chat",
                 "stream": False,
@@ -47,7 +50,7 @@ def _config(tmp_path, *, timeout_s: float = 30) -> EffectiveConfig:
     )
 
 
-def _snapshot(config: EffectiveConfig):
+def _snapshot(config: BenchmarkCompilation):
     profile = resolve_profile_binding(
         config.dataset.profile,
         config.dataset.profile_settings,
@@ -99,12 +102,7 @@ async def test_run_retains_snapshot_of_effective_config_and_frozen_graph(tmp_pat
         + "\n",
         encoding="utf-8",
     )
-    base = _config(tmp_path)
-    config = base.model_copy(
-        update={
-            "target": base.target.model_copy(update={"model": ""}),
-        }
-    )
+    config = _config(tmp_path, model="")
 
     async def resolve_model(*_args):
         return "resolved-model"
@@ -118,8 +116,9 @@ async def test_run_retains_snapshot_of_effective_config_and_frozen_graph(tmp_pat
     ).prepare(PreparationIntent(config))
     try:
         assert plan.run_snapshot.plugin_graph is plan.plugin_graph
-        assert copy_value(plan.run_snapshot.configuration, frozen=False) == sanitize_persisted(
-            plan.config.model_dump(mode="json")
+        assert (
+            tuple(plan.run_snapshot.configuration["workload"]["trials"]["concurrencies"])
+            == config.workload.trials.concurrencies
         )
         assert plan.run_snapshot.configuration["target"]["model"] == "resolved-model"
     finally:

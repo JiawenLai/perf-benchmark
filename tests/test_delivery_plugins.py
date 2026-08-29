@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import inspect
 import json
 import sqlite3
 from pathlib import Path
@@ -10,8 +9,8 @@ import pytest
 
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import (
+from perf_benchmark.plugins.host.registry import PluginRegistry
+from perf_benchmark.plugins.host.contracts import (
     DefinitionCompileContext,
     ExporterDefinition,
     ReporterDefinition,
@@ -23,11 +22,21 @@ from perf_benchmark.results.reports import ReportQueryService, STATISTICS_COLUMN
 from perf_benchmark.results.schema import ResultDatabase
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
+
+
+def _delivery(catalog, kind, plugin, config, tmp_path):
+    return catalog.create(
+        kind,
+        plugin,
+        config,
+        context=DefinitionCompileContext(tmp_path / "facts.sqlite"),
+        instance_name=plugin,
+    )
 
 
 def _trial_database(path: Path, *, status: str = "completed") -> Path:
@@ -87,13 +96,8 @@ def test_delivery_plugins_have_executable_factories(
     tmp_path: Path, plugin: str, contract: str, config: dict[str, object]
 ) -> None:
     catalog = _catalog()
-    activation = catalog.activate(
-        {"name": plugin.rsplit("/", 1)[-1], "plugin": plugin, "config": config},
-        expected_scope="execution",
-    )
-    provider = catalog.create_provider(
-        activation, contract, DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    instance = _delivery(catalog, contract, plugin, config, tmp_path)
+    provider = instance.provider
 
     if contract == "exporter":
         assert isinstance(provider, ExporterDefinition)
@@ -107,17 +111,18 @@ def test_delivery_plugins_have_executable_factories(
     else:
         raise AssertionError(f"unexpected contract {contract!r}")
     source_module = (
-        f"perf_benchmark.plugins.delivery.{plugin.removeprefix('').replace('-', '_')}"
+        f"perf_benchmark.plugins.delivery.{plugin.removeprefix('').replace('-', '_')}.plugin"
     )
-    assert activation.manifest["source"] == source_module
-    assert activation.manifest["factory"].startswith(source_module + ".")
+    manifest = catalog.resolve(contract, plugin).manifest()
+    assert manifest["source"] == source_module
+    assert manifest["factory"].startswith(source_module + ".")
 
 
 def test_delivery_conformance_cases_cover_every_installed_installed_identity() -> None:
     installed = {
-        item["plugin"]
-        for item in _catalog().installed()
-        if item["source"].startswith("perf_benchmark.plugins.delivery.")
+        item.name
+        for item in _catalog().all()
+        if str(item.source).startswith("perf_benchmark.plugins.delivery.")
     }
     assert installed == {plugin for plugin, _contract, _config in DELIVERY_CASES}
 
@@ -125,38 +130,20 @@ def test_delivery_conformance_cases_cover_every_installed_installed_identity() -
 def test_delivery_activation_is_strict() -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="Extra inputs are not permitted"):
-        catalog.activate(
-            {
-                "name": "reporter",
-                "plugin": "console-reporter",
-                "config": {"unknown": True},
-            },
-            expected_scope="execution",
-        )
+        _delivery(catalog, "reporter", "console-reporter", {"unknown": True}, Path("."))
 
 
-def test_csv_exporter_plugin_owns_trial_statistics_csv_layout(tmp_path: Path) -> None:
-    """Seam: csv-exporter ExporterDefinition.trial_renderer owns CSV layout."""
+def test_csv_exporter_renders_trial_statistics_layout(tmp_path: Path) -> None:
 
     catalog = _catalog()
-    activation = catalog.activate(
-        {
-            "name": "csv",
-            "plugin": "csv-exporter",
-            "config": {"output": str(tmp_path / "unused.csv")},
-        },
-        expected_scope="execution",
-    )
-    provider = catalog.create_provider(
-        activation, "exporter", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    provider = _delivery(
+        catalog,
+        "exporter",
+        "csv-exporter",
+        {"output": str(tmp_path / "unused.csv")},
+        tmp_path,
+    ).provider
     assert isinstance(provider, ExporterDefinition)
-    renderer_module = inspect.getmodule(provider.trial_renderer)
-    assert renderer_module is not None
-    assert renderer_module.__name__.startswith(
-        "perf_benchmark.plugins.delivery.csv_exporter"
-    ), "csv-exporter must own trial CSV layout inside its plugin package"
-
     database = _trial_database(tmp_path / "results.db", status="interrupted")
     output = tmp_path / "trial.csv"
     provider.trial_renderer(ReportQueryService(database), "run-a-trial-0001", output)
@@ -169,13 +156,12 @@ def test_csv_exporter_plugin_owns_trial_statistics_csv_layout(tmp_path: Path) ->
     assert rows[1] == []
     assert tuple(rows[2]) == STATISTICS_COLUMNS
     assert any(
-        row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0"
-        for row in rows[3:]
+        row[5] == "request_throughput" and row[6] == "value" and row[7] == "4.0" for row in rows[3:]
     )
 
 
 def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: Path) -> None:
-    from perf_benchmark.application.components import create_run_snapshot
+    from perf_benchmark.application.composition.assembly import create_run_snapshot
     from perf_benchmark.config.benchmark_definition import compile_mapping
     from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
@@ -198,7 +184,7 @@ def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: P
                 "seed": 1,
                 "fact_store": {"database": str(tmp_path / "facts.sqlite")},
             },
-            "activations": [
+            "plugins": [
                 {
                     "name": "corpus",
                     "plugin": "openai-messages-dataset",
@@ -241,7 +227,11 @@ def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: P
             ],
         }
     )
-    assert [item.kind for item in config.results.exporters] == ["html", "csv", "xlsx"]
+    assert [item.plugin for item in config.plugins("exporter")] == [
+        "html-exporter",
+        "csv-exporter",
+        "xlsx-exporter",
+    ]
     profile = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     snapshot = create_run_snapshot(
         config,

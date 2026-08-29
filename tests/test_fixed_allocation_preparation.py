@@ -1,37 +1,36 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.selection_assembly import (
+from perf_benchmark.application.preparation.selection_assembly import (
     SelectionAssemblyService,
     configured_selection_assembly,
 )
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.preparation.trial_assembly import (
     TrialAssemblyService,
-    canonical_execution_workload,
     prepare_trial_run,
 )
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
+    BenchmarkCompilation,
     RequestCountWarmupPluginConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
@@ -44,8 +43,8 @@ def _config(
     records_per_trial: int,
     allocation: dict[str, str],
     warmup=None,
-) -> EffectiveConfig:
-    return configured_effective_config(
+) -> BenchmarkCompilation:
+    return configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
             path=source,
@@ -84,32 +83,32 @@ def _source(tmp_path: Path, count: int) -> Path:
     return path
 
 
-def _prepared(config: EffectiveConfig):
+def _prepared(config: BenchmarkCompilation):
     binding = resolve_dataset_profile_binding(config.dataset)
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
     scope = PreparedDatasetScope.acquire(
         config.dataset,
         workload,
         route=route,
-        global_seed=config.seed,
+        global_seed=config.chassis.seed,
     )
     graph = build_plugin_graph(config, profile_binding=binding, input_kind=route.input_kind)
     return scope, workload, graph
 
 
-def _prepare_run(config: EffectiveConfig, prepared, workload, graph):
+def _prepare_run(config: BenchmarkCompilation, prepared, workload, graph):
     return prepare_trial_run(
         prepared,
         run_id="fixed-allocation",
-        work_dir=config.results.database.parent / "selections",
-        selection=config.selection,
-        measured_demand=config.trials.measured_candidates_count,
+        work_dir=config.chassis.fact_store.database.parent / "selections",
+        selection=config.selection.config,
+        measured_demand=config.workload.trials.measured_candidates_count,
         protocol=graph.plugin("protocol").name,
         protocol_capabilities=graph.plugin("protocol").capabilities,
-        seed=config.seed,
+        seed=config.chassis.seed,
         media_limits=MediaLimits(),
-        workload_compilation=config._workload_compilation,
+        workload_compilation=config.workload,
     )
 
 
@@ -215,7 +214,7 @@ def test_fixed_post_materialization_failure_releases_prepared_workload(
     )
     scope, workload, graph = _prepared(config)
     monkeypatch.setattr(
-        "perf_benchmark.application.trial_assembly.PreparedTrialRun",
+        "perf_benchmark.application.preparation.trial_assembly.PreparedTrialRun",
         lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("plan publication failed")),
     )
     try:

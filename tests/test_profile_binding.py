@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from dataclasses import replace
 import json
@@ -9,14 +9,17 @@ import pytest
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from perf_benchmark.core.errors import ProfilePreparationError
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCapabilities,
@@ -76,7 +79,7 @@ def _profile_definition(
         version=version,
         capabilities=capabilities
         or ProfileCapabilities(
-            input_kinds=(CanonicalInputKind.CHAT,),
+            input_kinds=(InputKind.CHAT,),
             unit_kinds=("independent",),
         ),
         factory=lambda settings: settings,
@@ -86,7 +89,7 @@ def _profile_definition(
 
 
 def test_resolved_profile_binding_deeply_freezes_settings_and_capabilities():
-    input_kinds = [CanonicalInputKind.CHAT]
+    input_kinds = [InputKind.CHAT]
     unit_kinds = ["independent"]
     labels = ["one"]
     options = {"headers": ["first"]}
@@ -103,12 +106,12 @@ def test_resolved_profile_binding_deeply_freezes_settings_and_capabilities():
         profile_catalog=ProfileCatalog((definition,)),
     )
 
-    input_kinds.append(CanonicalInputKind.COMPLETION)
+    input_kinds.append(InputKind.COMPLETION)
     unit_kinds.append("session")
     labels.append("two")
     options["headers"].append("second")
 
-    assert route.profile.definition.capabilities.input_kinds == (CanonicalInputKind.CHAT,)
+    assert route.profile.definition.capabilities.input_kinds == (InputKind.CHAT,)
     assert route.profile.definition.capabilities.unit_kinds == ("independent",)
     assert route.profile.settings == {
         "labels": ("one",),
@@ -138,7 +141,7 @@ def test_profile_binding_rejects_settings_that_cannot_be_deeply_frozen():
         name="mutable-profile",
         version="1",
         capabilities=ProfileCapabilities(
-            input_kinds=(CanonicalInputKind.CHAT,),
+            input_kinds=(InputKind.CHAT,),
             unit_kinds=("independent",),
         ),
         factory=lambda settings: settings,
@@ -161,7 +164,7 @@ def test_profile_binding_preserves_validated_nested_mapping_key_types():
         name="typed-key-profile",
         version="1",
         capabilities=ProfileCapabilities(
-            input_kinds=(CanonicalInputKind.CHAT,),
+            input_kinds=(InputKind.CHAT,),
             unit_kinds=("independent",),
         ),
         factory=lambda settings: settings,
@@ -188,7 +191,7 @@ def test_profile_binding_preserves_validated_nested_mapping_key_types():
             {
                 "source_locator": "source.jsonl",
                 "generation": object(),
-                "input_kind": CanonicalInputKind.CHAT,
+                "input_kind": InputKind.CHAT,
                 "unit_kind": "independent",
                 "tokenizer": object(),
             },
@@ -198,7 +201,7 @@ def test_profile_binding_preserves_validated_nested_mapping_key_types():
             {
                 "source_locator": "source.jsonl",
                 "generation": object(),
-                "input_kind": CanonicalInputKind.CHAT,
+                "input_kind": InputKind.CHAT,
                 "unit_kind": "independent",
                 "tokenizer": object(),
             },
@@ -267,7 +270,7 @@ def test_prepared_cache_identity_preserves_typed_profile_setting_keys(tmp_path):
         name="mixed-key-profile",
         version="1",
         capabilities=ProfileCapabilities(
-            input_kinds=(CanonicalInputKind.CHAT,),
+            input_kinds=(InputKind.CHAT,),
             unit_kinds=("independent",),
         ),
         factory=lambda settings: settings,
@@ -324,7 +327,7 @@ async def test_workload_preparation_discovers_and_resolves_one_profile_binding(
         return ProfileCatalog((replace(versions[0], version=version),))
 
     monkeypatch.setattr(ProfileCatalog, "discover", classmethod(discover))
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="model"),
         dataset=DatasetConfig(
             path=source,

@@ -2,44 +2,38 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+    from perf_benchmark.plugins.host.registry import PluginRegistry
+
+logger = logging.getLogger(__name__)
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
-    """Register all Plugins through the normal entry-point contract."""
+def register(registry: PluginRegistry) -> None:
+    """Register every discovered in-tree Plugin in deterministic order."""
 
-    from perf_benchmark.plugins.dataset import register as register_dataset
-    from perf_benchmark.plugins.delivery import register as register_delivery
-    from perf_benchmark.plugins.observation import register as register_observation
-    from perf_benchmark.plugins.protocol import register as register_protocols
-    from perf_benchmark.plugins.selection.default import register as register_selection
-    from perf_benchmark.plugins.workload.fixed_concurrency import (
-        register as register_fixed_concurrency,
-    )
-    from perf_benchmark.plugins.workload.fixed_active_sessions import (
-        register as register_fixed_active_sessions,
-    )
-    from perf_benchmark.plugins.workload.historical_replay import (
-        register as register_historical_replay,
-    )
-    from perf_benchmark.plugins.workload.request_rate import register as register_request_rate
-    from perf_benchmark.plugins.workload.session_request_rate import (
-        register as register_session_request_rate,
-    )
+    from perf_benchmark.plugins.host.discovery import iter_plugins
 
-    register_dataset(catalog)
-    register_selection(catalog)
-    register_fixed_concurrency(catalog)
-    register_request_rate(catalog)
-    register_historical_replay(catalog)
-    register_fixed_active_sessions(catalog)
-    register_session_request_rate(catalog)
-    register_protocols(catalog)
-    register_delivery(catalog)
-    register_observation(catalog)
+    registered = 0
+    for plugin in iter_plugins():
+        register_plugin = getattr(plugin, "register", None)
+        if not callable(register_plugin):
+            raise TypeError(f"Plugin {type(plugin).__name__!r} must expose register(catalog)")
+        logger.debug(
+            "plugin_registration_begin plugin=%s implementation=%s",
+            getattr(plugin, "plugin", getattr(plugin, "name", type(plugin).__name__)),
+            type(plugin).__module__,
+        )
+        register_plugin(registry)
+        registered += 1
+        logger.debug(
+            "plugin_registration_complete plugin=%s registered=%d",
+            getattr(plugin, "plugin", getattr(plugin, "name", type(plugin).__name__)),
+            registered,
+        )
+    logger.info("plugin_discovery_complete registered=%d", registered)
 
 
 __all__ = ["register"]

@@ -6,18 +6,18 @@ import pytest
 
 from perf_benchmark.core.events import RequestAdmissionTerminated, SessionFailed
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
-from perf_benchmark.engine.runtime_types import (
+from perf_benchmark.engine.kernel.runtime_types import (
     CompletedAttempt,
     IndependentTerminal,
     RuntimeCleanup,
     SessionTerminal,
 )
-from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.terminalization import (
+from perf_benchmark.engine.support.events import EventPublisher
+from perf_benchmark.engine.kernel.terminalization import (
     TerminalizationAction,
     TrialTerminalization,
 )
-from perf_benchmark.engine.trial import CandidateRef
+from perf_benchmark.engine.kernel.trial import CandidateRef
 
 
 def _completed() -> CompletedAttempt:

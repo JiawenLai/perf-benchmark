@@ -1,30 +1,24 @@
 from __future__ import annotations
 
-from support import workload_compilation_for
+from support import runtime_binding, workload_compilation_for
 
 from types import SimpleNamespace
 
-import pytest
-from pydantic import ValidationError
-
-from perf_benchmark.application.scheduling import (
+from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
-from perf_benchmark.application.assembly import PluginGraph
-from perf_benchmark.engine.workload_resolution import CONTROLLERS
-from perf_benchmark.application.phase_execution import _scheduling_trial_identity
+from perf_benchmark.application.composition.assembly import PluginGraph
+from perf_benchmark.application.execution.phase_execution import _scheduling_trial_identity
 from perf_benchmark.core.models import ArrivalKind, FeedPlan, ReadyDispatch
-from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.engine.session import DistributionThinkTime, WeightedReadyVsNewAdmission
-from perf_benchmark.engine.trial import ReadySelectionPolicy
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.engine.policies.arrival import RequestRateArrival
+from perf_benchmark.engine.policies.session import DistributionThinkTime, WeightedReadyVsNewAdmission
+from perf_benchmark.engine.kernel.trial import ReadySelectionPolicy
+from perf_benchmark.scheduling.specs import (
     DistributionThinkTimeConfig,
     RequestRateConfig,
-    SessionRequestRateConfig,
 )
-from perf_benchmark.scheduling.randomness import SchedulingRandomness
+from perf_benchmark.core.randomness import SchedulingRandomness
 
 
 class _EmptyFeed:
@@ -38,20 +32,7 @@ class _EmptyFeed:
 
 
 def _graph(workload):
-    return PluginGraph(
-        (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
-                config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
-            ),
-        )
-    )
+    return PluginGraph((runtime_binding(f"test/{workload.kind}", "workload"),))
 
 
 def _trial(workload, *, trial_id: str, global_seed: int):
@@ -66,45 +47,6 @@ def _trial(workload, *, trial_id: str, global_seed: int):
         global_seed=global_seed,
         trial_identity=trial_id,
     )
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"request_rate": 4, "max_in_flight_requests": 2, "seed": 17},
-        {
-            "request_rate": 4,
-            "max_active_sessions": 2,
-            "max_in_flight_requests": 2,
-            "think_time": {"kind": "zero"},
-            "session_admission": {
-                "kind": "weighted-ready-vs-new",
-                "ready_weight": 1,
-                "new_session_weight": 1,
-                "seed": 17,
-            },
-        },
-    ],
-)
-def test_workloads_reject_retired_local_seeds(value) -> None:
-    model = RequestRateConfig if "max_active_sessions" not in value else SessionRequestRateConfig
-
-    with pytest.raises(ValidationError, match="seed"):
-        model.model_validate(value)
-
-
-def test_distribution_think_time_rejects_retired_local_seed() -> None:
-    with pytest.raises(ValidationError, match="seed"):
-        DistributionThinkTimeConfig.model_validate(
-            {
-                "kind": "distribution",
-                "distribution": "exponential",
-                "mean": "1s",
-                "min": "100ms",
-                "max": "5s",
-                "seed": 17,
-            }
-        )
 
 
 def test_stochastic_arrivals_are_trial_isolated_and_repeated_trials_match() -> None:

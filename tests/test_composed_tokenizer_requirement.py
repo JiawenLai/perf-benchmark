@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.tokenization import (
+from perf_benchmark.application.preparation.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
 )
-from perf_benchmark.application.dataset_preparation import preparation_config
-from perf_benchmark.application import TrialApplicationResult, run_benchmark
+from perf_benchmark.application.preparation.dataset_preparation import preparation_config
+from perf_benchmark.application.run.benchmark import TrialApplicationResult, run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -76,7 +76,7 @@ def test_required_tokenizer_without_locator_infers_target_model_and_tries_hub(
         )
 
     monkeypatch.setattr(
-        "perf_benchmark.application.tokenization.acquire_tokenizer_artifact",
+        "perf_benchmark.application.preparation.tokenization.acquire_tokenizer_artifact",
         acquire,
     )
 
@@ -98,7 +98,7 @@ def test_hub_failure_falls_back_to_exact_verified_bundled_tokenizer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "perf_benchmark.application.tokenization.acquire_tokenizer_artifact",
+        "perf_benchmark.application.preparation.tokenization.acquire_tokenizer_artifact",
         lambda *_args: (_ for _ in ()).throw(
             ResourceAttemptsError(
                 (
@@ -145,9 +145,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
         )
         return derive_tokenizer_requirement(route)
 
-    unused = requirement(
-        _dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel()
-    )
+    unused = requirement(_dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel())
     exact_lengths = requirement(
         _dataset(tmp_path, normalizer="gsm8k"),
         SelectionConfigModel(minimum_input_tokens=1),
@@ -164,8 +162,8 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
                 "kind": "tokenizer-random",
                 "input_kind": "chat",
                 "count": 1,
-                    "input_tokens": {"distribution": "constant", "value": 8},
-                    "requested_output_tokens": {"distribution": "constant", "value": 8},
+                "input_tokens": {"distribution": "constant", "value": 8},
+                "requested_output_tokens": {"distribution": "constant", "value": 8},
             },
         ),
         SelectionConfigModel(),
@@ -202,18 +200,18 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
     async def preflight(*_args, **_kwargs):
         return "private-model"
 
-    monkeypatch.setattr("perf_benchmark.application.benchmark.preflight_model", preflight)
+    monkeypatch.setattr("perf_benchmark.application.run.benchmark.preflight_model", preflight)
     monkeypatch.setattr(
-        "perf_benchmark.plugins.contracts.ProtocolProvider.build_client",
+        "perf_benchmark.plugins.host.contracts.ProtocolProvider.build_client",
         lambda *_args, **_kwargs: FakeClient(),
     )
     monkeypatch.setattr(
-        "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",
+        "perf_benchmark.application.execution.phase_execution.TrialPhaseExecutor.execute",
         fake_trial,
     )
 
     await run_benchmark(
-        configured_effective_config(
+        configured_benchmark(
             target=TargetConfig(base_url="http://localhost", model="private-model"),
             dataset=DatasetConfig(
                 path=source,

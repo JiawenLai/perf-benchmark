@@ -1,21 +1,20 @@
 """Shared factory support for observation Catalog Plugins."""
 
-from perf_benchmark.plugins.observation.base import ObservationPlugin
-from perf_benchmark.plugins.catalog import PluginDescriptor
+from perf_benchmark.plugins.observation.contract import ObservationPlugin
+from perf_benchmark.plugins.host.registry import PluginSpec
 
 
 ObservationPluginFactory = ObservationPlugin
 
 
 def observation_descriptor(
-    plugin: str, config_schema: type, contract: str, factory: object, source: str
-) -> PluginDescriptor:
-    return PluginDescriptor(
-        plugin=plugin,
+    plugin: str, config_model: type, contract: str, factory: object, source: str
+) -> PluginSpec:
+    return PluginSpec(
+        name=plugin,
+        kind=contract,
         version="1",
-        scope="execution",
-        config_schema=config_schema,
-        provides=(contract,),
+        config_model=config_model,
         factory=factory,
         source=source,
     )

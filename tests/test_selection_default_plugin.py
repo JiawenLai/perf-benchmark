@@ -1,21 +1,11 @@
-"""default Selection Plugin owns deterministic policy strategy (TDD seam)."""
+"""Selection execution is Chassis-owned after Plugin compilation."""
 
 from __future__ import annotations
-
-import inspect
 
 import duckdb
 
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.plugins.selection.default import strategy
-
-
-def test_default_selection_strategy_lives_in_plugin_package() -> None:
-    module = inspect.getmodule(strategy.apply_default_selection_policy)
-    assert module is not None
-    assert module.__name__.startswith(
-        "perf_benchmark.plugins.selection.default"
-    ), "selection Plugin must own apply_default_selection_policy"
+from perf_benchmark.application.preparation import selection_policy
 
 
 def test_default_selection_policy_orders_by_source_rank_with_token_window() -> None:
@@ -45,7 +35,7 @@ def test_default_selection_policy_orders_by_source_rank_with_token_window() -> N
                 ("u-skip", 3, 50),
             ],
         )
-        strategy.apply_default_selection_policy(
+        selection_policy.apply_selection_policy(
             connection, config, required_units=None
         )
         selected = connection.execute(

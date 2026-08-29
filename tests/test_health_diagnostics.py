@@ -5,18 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_preparation import (
     prepare_application_dataset,
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.client_health import (
+from perf_benchmark.application.observability.client_health import (
     MeasuredResourceObserver,
     ProcessResourceSnapshot,
     capture_process_resources,
     evaluate,
 )
-from perf_benchmark.application.selection_assembly import (
+from perf_benchmark.application.preparation.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
 from perf_benchmark.config import (
@@ -24,11 +24,11 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.results.quality_config import ClientHealthConfig
-from perf_benchmark.scheduling.models import (
+from perf_benchmark.scheduling.specs import (
     FixedConcurrencyConfig,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.application.preparation.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
 

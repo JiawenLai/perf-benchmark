@@ -1,0 +1,47 @@
+"""Deterministic Selection Plugin."""
+
+from __future__ import annotations
+
+from pydantic import ConfigDict
+
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.plugins.host.contracts import SelectionCompilation
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.selection.contract import SelectionPlugin
+
+
+class SelectionPluginConfig(SelectionConfigModel):
+    """Strict eligibility, quota, and deterministic ordering configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DefaultSelectionPlugin(SelectionPlugin):
+    plugin = "selection"
+    config_model = SelectionPluginConfig
+
+    def create(
+        self,
+        config: SelectionPluginConfig,
+        _context: DefinitionCompileContext,
+    ) -> SelectionCompilation:
+        return SelectionCompilation(config=SelectionConfigModel.model_validate(config))
+
+
+PLUGIN = DefaultSelectionPlugin()
+SPEC = PLUGIN.spec()
+SelectionPluginFactory = DefaultSelectionPlugin
+
+
+def register(catalog) -> None:
+    PLUGIN.register(catalog)
+
+
+__all__ = [
+    "SPEC",
+    "DefaultSelectionPlugin",
+    "PLUGIN",
+    "SelectionPluginConfig",
+    "SelectionPluginFactory",
+    "register",
+]

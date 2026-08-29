@@ -12,7 +12,7 @@ from perf_benchmark.core.resource_locator import (
     locate_resource,
 )
 from perf_benchmark.resources.artifacts import RuntimeArtifactRequest
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 
 
 def test_existing_relative_resource_wins_over_same_shaped_hub_id(
@@ -38,9 +38,7 @@ def test_existing_relative_resource_wins_over_same_shaped_hub_id(
         "snapshots/main/data",
     ),
 )
-def test_missing_explicit_local_resource_never_becomes_hub_id(
-    tmp_path: Path, locator: str
-) -> None:
+def test_missing_explicit_local_resource_never_becomes_hub_id(tmp_path: Path, locator: str) -> None:
     with pytest.raises(ResourceLocatorError, match="explicit local path does not exist") as raised:
         locate_resource(locator, base_dir=tmp_path)
 
@@ -53,9 +51,13 @@ def test_namespace_name_uses_one_fixed_provider_chain(tmp_path: Path) -> None:
 
     assert located.kind == "hub"
     assert located.resource_id == "moonshotai/PerceptionBench"
-    assert located.provider_chain == HUB_PROVIDER_CHAIN == (
-        "huggingface",
-        "modelscope",
+    assert (
+        located.provider_chain
+        == HUB_PROVIDER_CHAIN
+        == (
+            "huggingface",
+            "modelscope",
+        )
     )
 
     request = RuntimeArtifactRequest(
@@ -91,7 +93,7 @@ def test_config_loader_preserves_hub_id_but_resolves_existing_relative_path(
 benchmark:
   fact_store:
     database: results.db
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -112,18 +114,17 @@ activations:
         encoding="utf-8",
     )
 
-    hub = load_effective_config(config_path)
-    local_config = load_effective_config(
+    hub = load_benchmark(config_path)
+    local_config = load_benchmark(
         config_path,
-        direct_overrides=(("activations.0.config.path", "local/dataset.jsonl"),),
+        direct_overrides=(("plugins.0.config.path", "local/dataset.jsonl"),),
     )
 
     assert hub.dataset.path == Path("owner/name")
     assert local_config.dataset.path == local.resolve()
 
 
-def test_unmatched_private_model_guidance_requires_explicit_local_tokenizer(
-) -> None:
+def test_unmatched_private_model_guidance_requires_explicit_local_tokenizer() -> None:
     assert "explicit local tokenizer path" in local_fallback_guidance("tokenizer")
 
 

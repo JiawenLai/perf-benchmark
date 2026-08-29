@@ -8,6 +8,7 @@ from statistics import fmean, median, pstdev, quantiles
 
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.evidence import MAX_SWEEP_POINT_METRICS
 
 
 _CRITERION_UNITS = {
@@ -144,6 +145,11 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
             _fact(anchor, point_id, "repetition_qualified", qualified, "boolean", reason),
         )
     )
+    if len(output) > MAX_SWEEP_POINT_METRICS:
+        raise ValueError(
+            f"Sweep Point {point_id!r} exceeds the supported metric fact bound "
+            f"of {MAX_SWEEP_POINT_METRICS}"
+        )
     connection.executemany(
         "INSERT INTO metric_points("
         "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version, "

@@ -1,6 +1,6 @@
 # 配置
 
-每个 YAML 是一份 **Benchmark Definition**：底盘拥有的 `benchmark`，加上显式插件实例 `activations`。互斥组合示例见 [examples/](examples/README.md)。
+每个 YAML 是一份 **Benchmark Definition**：底盘拥有的 `benchmark`，加上显式插件实例 `plugins`。互斥组合示例见 [examples/](examples/README.md)。
 
 ```yaml
 benchmark:
@@ -8,10 +8,10 @@ benchmark:
   quality: {}
   fact_store:
     database: results/benchmark.db
-activations: []
+plugins: []
 ```
 
-`benchmark` 不是插件：它给出全局 seed、质量规则和 SQLite Fact Store。数据、Selection、负载、协议、导出都必须是 Activation。
+`benchmark` 不是插件：它给出全局 seed、质量规则和 SQLite Fact Store。数据、Selection、负载、协议、导出都必须是 Plugin instance。
 
 ## 必需的运行插件
 
@@ -21,7 +21,7 @@ activations: []
 benchmark:
   fact_store:
     database: results/case.db
-activations:
+plugins:
   - name: production-corpus
     plugin: openai-messages-dataset
     config:
@@ -46,7 +46,7 @@ activations:
 
 一个插件实例只配置一个完整能力。`fixed-concurrency` 内部拥有到达、准入、重试和 Session 语义；`openai-chat` 内部拥有鉴权头、超时、流解析和时序提取。
 
-Session workload 的 `config` 仍可声明 `think_time`、`context`、`ready_selection`、`session_admission` 和错误策略；这些是 workload 内部选项，不是额外 Activation。
+Session workload 的 `config` 仍可声明 `think_time`、`context`、`ready_selection`、`session_admission` 和错误策略；这些是 workload 内部选项，不是额外 Plugin instance。
 
 ## 可选执行插件
 
@@ -100,11 +100,11 @@ SLO / stop 用 `指标_统计`（`ttft_p90`、`workload_rps`）；时间用 dura
 
 ## 覆盖、路径和秘密
 
-Direct CLI 与 YAML 同构，`run` 和 `tui` 共用；值是 YAML 字面量。优先级 Direct CLI > `--set` > YAML。改 Plugin Identity 用 `--dataset-plugin` 等，不要 `--set activations.N.plugin`。
+Direct CLI 与 YAML 同构，`run` 和 `tui` 共用；值是 YAML 字面量。优先级 Direct CLI > `--set` > YAML。改 Plugin Identity 用 `--dataset-plugin` 等，不要 `--set plugins.N.plugin`。
 
 ```bash
 uv run perf-benchmark run --config case.yaml --workload.concurrency=32
-uv run perf-benchmark run --config case.yaml --set activations.2.config.concurrency=32
+uv run perf-benchmark run --config case.yaml --set plugins.2.config.concurrency=32
 ```
 
 相对路径以 YAML 目录为基准。单 key：`PERF_TARGET_API_KEY`；多 key：逗号分隔的 `PERF_TARGET_API_KEYS`（互斥）。Protocol 只配 `api_key_strategy` 与可选 `api_key_weights`。YAML 中的 `api_key` 和 MySQL 凭据会被拒绝。
@@ -141,5 +141,5 @@ uv run perf-benchmark run --config case.yaml --set activations.2.config.concurre
 
 ```bash
 uv run perf-benchmark run --help-config benchmark
-uv run perf-benchmark run --help-config activations
+uv run perf-benchmark run --help-config plugins
 ```

@@ -13,7 +13,7 @@ import pyarrow.ipc as ipc
 import pyarrow.parquet as pq
 
 from perf_benchmark.core.models import ContextMode, ExecutionSequence, WorkloadView
-from perf_benchmark.datasets.preparation import record_to_obj
+from perf_benchmark.corpus import record_to_obj
 from perf_benchmark.datasets.preparation.serde import request_to_json
 
 
@@ -175,7 +175,9 @@ class PreparedWorkloadStaging:
         if self.path.exists():
             shutil.rmtree(self.path)
         self.path.mkdir(parents=True)
-        self._unit_writer = pq.ParquetWriter(self.path / PreparedWorkloadArtifact.UNITS_NAME, UNIT_SCHEMA)
+        self._unit_writer = pq.ParquetWriter(
+            self.path / PreparedWorkloadArtifact.UNITS_NAME, UNIT_SCHEMA
+        )
         self._turn_sink = pa.OSFile(str(self.path / PreparedWorkloadArtifact.TURNS_NAME), "wb")
         self._turn_writer = ipc.new_file(self._turn_sink, TURN_SCHEMA)
         self._turn_rows: list[dict[str, object]] = []
@@ -193,9 +195,7 @@ class PreparedWorkloadStaging:
         if unit.workload_view is WorkloadView.REQUEST:
             record = records[unit.request.source_request_id]
             request_json = request_to_json(unit.request)
-            serialized_bytes = len(request_json.encode()) + _request_media_bytes(
-                unit.request
-            )
+            serialized_bytes = len(request_json.encode()) + _request_media_bytes(unit.request)
             unit_row = {
                 "rank": rank,
                 "unit_id": unit.unit_id,
@@ -208,7 +208,9 @@ class PreparedWorkloadStaging:
                 "turn_offset": turn_offset,
                 "turn_count": 1,
                 "serialized_bytes": serialized_bytes,
-                "metadata_json": json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                "metadata_json": json.dumps(
+                    record_to_obj(record)["metadata"], separators=(",", ":")
+                ),
             }
         else:
             metadata_json = json.dumps(dict(unit.metadata), separators=(",", ":"))
@@ -226,9 +228,7 @@ class PreparedWorkloadStaging:
                 "serialized_bytes": max(1, len(metadata_json.encode())),
                 "metadata_json": metadata_json,
             }
-        self._unit_writer.write_batch(
-            pa.RecordBatch.from_pylist((unit_row,), schema=UNIT_SCHEMA)
-        )
+        self._unit_writer.write_batch(pa.RecordBatch.from_pylist((unit_row,), schema=UNIT_SCHEMA))
         self._unit_count += 1
         for turn in unit.turns:
             record = records[turn.request.source_request_id]
@@ -242,7 +242,9 @@ class PreparedWorkloadStaging:
                     "input_tokens": turn.request.expected_input_tokens,
                     "output_tokens": record.historical_usage.completion_tokens,
                     "request_json": request_to_json(turn.request),
-                    "metadata_json": json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                    "metadata_json": json.dumps(
+                        record_to_obj(record)["metadata"], separators=(",", ":")
+                    ),
                 }
             )
             self._turn_count += 1
@@ -303,7 +305,9 @@ class PreparedWorkloadStaging:
 
     def _flush_turns(self) -> None:
         if self._turn_rows:
-            self._turn_writer.write_batch(pa.RecordBatch.from_pylist(self._turn_rows, schema=TURN_SCHEMA))
+            self._turn_writer.write_batch(
+                pa.RecordBatch.from_pylist(self._turn_rows, schema=TURN_SCHEMA)
+            )
             self._turn_rows.clear()
 
     def _finish_writers(self) -> None:

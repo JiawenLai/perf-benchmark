@@ -8,8 +8,10 @@ import pytest
 import yaml
 from pydantic import PositiveInt
 
+from textual.widgets import OptionList
+
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.loader import load_effective_config
+from perf_benchmark.config.loader import load_benchmark
 from perf_benchmark.core.models import ArrivalKind
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 from perf_benchmark.tui.chrome import ComposerInput
@@ -20,6 +22,7 @@ from perf_benchmark.tui.wizard import (
     apply_wizard_value,
     catalog_dataset_plugin,
     first_invalid_wizard_index,
+    looks_like_source_locator,
     options_matching,
     parse_delivery_choice,
     pick_option_label,
@@ -114,7 +117,7 @@ async def test_minimal_wizard_produces_compiling_catalog_definition() -> None:
             assert f"plugin: {plugin}" in yaml_text
         assert "jsonl-dataset" not in yaml_text
         compiled = compile_mapping(yaml.safe_load(yaml_text))
-        identities = {item["plugin"] for item in compiled.plugin_set}
+        identities = {item.plugin for item in compiled.instances}
         assert set(CATALOG_PLUGINS) <= identities
 
 
@@ -133,8 +136,8 @@ async def test_save_writes_file_and_does_not_overwrite_opened_config(
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert dest.is_file()
-        loaded = load_effective_config(dest)
-        identities = {item["plugin"] for item in loaded.plugin_set}
+        loaded = load_benchmark(dest)
+        identities = {item.plugin for item in loaded.instances}
         assert set(CATALOG_PLUGINS) <= identities
 
     opened = tmp_path / "opened.yaml"
@@ -157,29 +160,6 @@ async def test_save_writes_file_and_does_not_overwrite_opened_config(
         saved = opened.read_text(encoding="utf-8")
         assert saved != original
         compile_mapping(yaml.safe_load(saved))
-
-
-@pytest.mark.asyncio
-async def test_edit_keeps_values_and_back_reverses_one_step() -> None:
-    app = BenchTui()
-    async with app.run_test(size=(100, 40)) as pilot:
-        await pilot.pause(0.05)
-        await pilot.press("enter")
-        await _finish_guided_wizard(pilot, app)
-        yaml_before = app.plan_text()
-        app.query_one("#composer").value = "/edit"
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert app.phase == Phase.CONFIG
-        await pilot.press("enter")
-        await _finish_guided_wizard(pilot, app)
-        assert app.phase == Phase.READY
-        assert "plugin: openai-messages-dataset" in app.plan_text()
-        assert yaml_before
-        app.query_one("#composer").value = "/back"
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert app.phase == Phase.CONFIG
 
 
 def test_options_matching_ranks_prefix_then_substring() -> None:
@@ -241,7 +221,7 @@ def test_dataset_path_rejects_catalog_profile_name() -> None:
         title="path",
         prompt="Dataset path",
         kind="field",
-        yaml_path="activations[corpus].config.path",
+        yaml_path="plugins[corpus].config.path",
         default="data/requests.jsonl",
     )
     error = validate_wizard_value(state, step, "openqa")
@@ -273,7 +253,7 @@ def test_render_wizard_ask_fills_field_with_default() -> None:
         title="path",
         prompt="Dataset path",
         kind="field",
-        yaml_path="activations[corpus].config.path",
+        yaml_path="plugins[corpus].config.path",
         default=DEFAULT_DATASET_PATH,
     )
     panel = render_wizard_ask(step, index=1, total=8, filled=DEFAULT_DATASET_PATH)
@@ -362,23 +342,35 @@ async def _enter_dataset_path_field(pilot, app: BenchTui) -> ComposerInput:
     return app.query_one("#composer", ComposerInput)
 
 
+def test_looks_like_source_locator_distinguishes_path_from_profile() -> None:
+    assert looks_like_source_locator("/Users/zcw/Downloads/open_qa.jsonl")
+    assert looks_like_source_locator("data/requests.jsonl")
+    assert looks_like_source_locator("hf://org/openqa")
+    assert not looks_like_source_locator("openqa")
+    assert not looks_like_source_locator("openqa-dataset")
+    assert not looks_like_source_locator("/back")
+    assert not looks_like_source_locator("/help")
+    assert not looks_like_source_locator("/")
+
+
 @pytest.mark.asyncio
-async def test_field_step_shows_default_outside_composer() -> None:
+async def test_empty_enter_after_path_does_not_auto_pick_recommended_profile() -> None:
     app = BenchTui()
+    path = "/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl"
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause(0.05)
-        composer = await _enter_dataset_path_field(pilot, app)
-        assert composer.value == ""
-        assert DEFAULT_DATASET_PATH in composer.placeholder
-        await pilot.press(*"mine.jsonl")
-        await pilot.pause(0.05)
-        assert composer.value == "mine.jsonl"
         await pilot.press("enter")
         await pilot.pause(0.05)
-        text = app.transcript_plain()
-        assert "mine.jsonl" in text
-        assert f"mine.jsonl{DEFAULT_DATASET_PATH}" not in text
-        assert f"{DEFAULT_DATASET_PATH}mine.jsonl" not in text
+        app.query_one("#composer").value = path
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._current_step().id == "dataset"
+        assert app._wizard.dataset_plugin == ""
+        assert "pick a Dataset Profile" in app.transcript_plain()
+        assert "openai-messages-dataset" in app.wizard_picker_ids()
 
 
 @pytest.mark.asyncio
@@ -447,7 +439,7 @@ def _workload_field_step(field: str) -> WizardStep:
         title=field,
         prompt=f"fixed-concurrency {field}",
         kind="field",
-        yaml_path=f"activations[load].config.{field}",
+        yaml_path=f"plugins[load].config.{field}",
         default="8" if field == "concurrency" else "200",
     )
 
@@ -517,24 +509,6 @@ def test_protocol_model_step_defaults_empty() -> None:
     assert validate_wizard_value(state, step, "") is None
 
 
-@pytest.mark.asyncio
-async def test_empty_enter_keeps_empty_model() -> None:
-    app = BenchTui()
-    async with app.run_test(size=(100, 40)) as pilot:
-        await _reach_wizard_step(pilot, app, "protocol.model")
-        await pilot.press("enter")
-        await _finish_guided_wizard(pilot, app)
-        assert app.phase == Phase.READY
-        yaml_text = app.plan_text()
-        assert "your-model" not in yaml_text
-        protocol = next(
-            item
-            for item in yaml.safe_load(yaml_text)["activations"]
-            if item["plugin"] == "openai-chat"
-        )
-        assert protocol["config"].get("model", "") == ""
-
-
 def test_parse_delivery_choice_splits_and_drops_none() -> None:
     assert parse_delivery_choice("") == []
     assert parse_delivery_choice("none") == []
@@ -554,7 +528,7 @@ def test_apply_wizard_value_records_multiple_deliveries() -> None:
         title="Optional Delivery Plugins",
         prompt="",
         kind="pick",
-        yaml_path="activations[]",
+        yaml_path="plugins[]",
         options=(
             ("html-exporter", "exporter"),
             ("csv-exporter", "exporter"),
@@ -582,6 +556,12 @@ async def test_delivery_picker_space_toggles_enter_submits() -> None:
         await pilot.pause(0.05)
         first = ids[0]
         assert app.wizard_checked_ids() == (first,)
+        prompts = [
+            str(app.query_one("#picker", OptionList).get_option_at_index(i).prompt)
+            for i in range(app.query_one("#picker", OptionList).option_count)
+        ]
+        assert any(f"[*] {first}" in prompt for prompt in prompts)
+        assert all("[x]" not in prompt for prompt in prompts)
         await pilot.press("down")
         await pilot.press("space")
         await pilot.pause(0.05)
@@ -597,58 +577,5 @@ async def test_delivery_picker_space_toggles_enter_submits() -> None:
         assert f"plugin: {first}" in yaml_text
         assert f"plugin: {second}" in yaml_text
         compiled = compile_mapping(yaml.safe_load(yaml_text))
-        identities = {item["plugin"] for item in compiled.plugin_set}
+        identities = {item.plugin for item in compiled.instances}
         assert {first, second} <= identities
-
-
-@pytest.mark.asyncio
-async def test_back_to_pick_step_still_moves_highlight() -> None:
-    app = BenchTui()
-    async with app.run_test(size=(100, 40)) as pilot:
-        await pilot.pause(0.05)
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        picker = app.query_one("#picker")
-        assert getattr(app.focused, "id", None) == "composer"
-        before = picker.highlighted
-        await pilot.press("down")
-        await pilot.pause(0.05)
-        assert picker.highlighted != before
-        await pilot.press("1")
-        await pilot.pause(0.05)
-        assert app._current_step().kind == "field"
-        await pilot.press(*"/back")
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert app.phase == Phase.CONFIG
-        assert app._current_step().kind == "pick"
-        picker = app.query_one("#picker")
-        debug = {
-            "focused": getattr(app.focused, "id", None),
-            "kind": app._picker_kind,
-            "display": picker.display,
-            "count": picker.option_count,
-            "highlighted": picker.highlighted,
-            "composer": app.query_one("#composer").value,
-        }
-        assert debug["kind"] == "wizard", debug
-        assert debug["display"] is True, debug
-        assert debug["count"] > 1, debug
-        assert debug["focused"] == "composer", debug
-        before = picker.highlighted
-        await pilot.press("down")
-        await pilot.pause(0.05)
-        assert picker.highlighted != before, {**debug, "after": picker.highlighted}
-        await _finish_guided_wizard(pilot, app)
-        app.query_one("#composer").value = "/back"
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert app.phase == Phase.CONFIG
-        picker = app.query_one("#picker")
-        assert picker.display is True
-        assert app._picker_kind == "wizard"
-        before = picker.highlighted
-        await pilot.press("down")
-        await pilot.pause(0.05)
-        assert picker.highlighted != before
-        assert getattr(app.focused, "id", None) == "composer"

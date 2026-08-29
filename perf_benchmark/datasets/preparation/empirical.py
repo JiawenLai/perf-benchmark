@@ -7,10 +7,10 @@ from pathlib import Path
 
 import duckdb
 
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
     HistoricalTokenUsage,
+    InputKind,
+    Sample,
 )
 from perf_benchmark.datasets.preparation.canonical_arrow import canonical_record
 from perf_benchmark.datasets.preparation.construction import (
@@ -24,10 +24,10 @@ from perf_benchmark.datasets.preparation.generation import (
 
 @dataclass(frozen=True, slots=True)
 class EmpiricalArchetype:
-    records: tuple[CanonicalWorkloadRecord, ...]
+    records: tuple[Sample, ...]
 
     @property
-    def input_kind(self) -> CanonicalInputKind:
+    def input_kind(self) -> InputKind:
         return self.records[0].input_kind
 
 
@@ -56,7 +56,7 @@ class EmpiricalStructureFeatures:
 @dataclass(frozen=True, slots=True)
 class EmpiricalWorkloadModel:
     version: str
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     unit_kind: WorkloadUnitKind
     archetypes: tuple[EmpiricalArchetype, ...]
     sample_limit: int
@@ -67,7 +67,7 @@ class EmpiricalWorkloadModel:
         cls,
         canonical_path: Path,
         *,
-        input_kind: CanonicalInputKind,
+        input_kind: InputKind,
         unit_kind: WorkloadUnitKind,
         sample_limit: int,
         max_turns: int,
@@ -101,9 +101,7 @@ class EmpiricalWorkloadModel:
                     (path, input_kind.value, sample_limit),
                 ).to_arrow_reader(512)
                 keys = tuple(
-                    str(value.as_py())
-                    for batch in reader
-                    for value in batch.column("session_key")
+                    str(value.as_py()) for batch in reader for value in batch.column("session_key")
                 )
                 archetypes = tuple(
                     EmpiricalArchetype(
@@ -121,7 +119,7 @@ class EmpiricalWorkloadModel:
                 )
         if not archetypes:
             raise ValueError("empirical model has no bounded workload archetypes")
-        if input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}:
+        if input_kind in {InputKind.CHAT, InputKind.COMPLETION}:
             missing = [
                 record.source_request_id
                 for archetype in archetypes
@@ -133,10 +131,10 @@ class EmpiricalWorkloadModel:
                     "empirical generative output requires Historical Completion Tokens; "
                     f"missing for {missing[0]!r}"
                 )
-        features = tuple(
-            _features(archetype, tokenizer=tokenizer) for archetype in archetypes
+        features = tuple(_features(archetype, tokenizer=tokenizer) for archetype in archetypes)
+        return cls(
+            "empirical-workload-v2", input_kind, unit_kind, archetypes, sample_limit, features
         )
-        return cls("empirical-workload-v2", input_kind, unit_kind, archetypes, sample_limit, features)
 
     def summary(self) -> dict[str, object]:
         return {
@@ -146,21 +144,15 @@ class EmpiricalWorkloadModel:
             "joint_turn_counts": tuple(feature.turn_count for feature in self.structure_features),
         }
 
-    def generate(
-        self, *, count: int, global_seed: int, tokenizer
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    def generate(self, *, count: int, global_seed: int, tokenizer) -> Iterator[Sample]:
         yield from self.generate_ordinals(
             range(count), global_seed=global_seed, tokenizer=tokenizer
         )
 
-    def generate_ordinals(
-        self, ordinals, *, global_seed: int, tokenizer
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    def generate_ordinals(self, ordinals, *, global_seed: int, tokenizer) -> Iterator[Sample]:
         for unit_ordinal in ordinals:
             rng = random.Random(
-                derive_generation_seed(
-                    global_seed, "empirical-random", unit_ordinal, "archetype"
-                )
+                derive_generation_seed(global_seed, "empirical-random", unit_ordinal, "archetype")
             )
             feature_index = rng.randrange(len(self.archetypes))
             archetype = self.archetypes[feature_index]
@@ -168,27 +160,25 @@ class EmpiricalWorkloadModel:
             for turn_ordinal, source in enumerate(archetype.records):
                 sequence_id = f"generated-session-{unit_ordinal}"
                 request_id = (
-                    f"{sequence_id}:{turn_ordinal}"
-                    if session
-                    else f"generated-{unit_ordinal}"
+                    f"{sequence_id}:{turn_ordinal}" if session else f"generated-{unit_ordinal}"
                 )
                 output_limit = (
                     source.historical_usage.completion_tokens
-                    if self.input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}
+                    if self.input_kind in {InputKind.CHAT, InputKind.COMPLETION}
                     else None
                 )
                 text = extract_canonical_text(source)
-                prepared_count = len(tokenizer.encode(text, add_special_tokens=False)) if text else 0
-                yield CanonicalWorkloadRecord(
+                prepared_count = (
+                    len(tokenizer.encode(text, add_special_tokens=False)) if text else 0
+                )
+                yield Sample(
                     source_request_id=request_id,
                     request_projection_id=None if session else request_id,
                     model_input=source.model_input,
                     input_kind=self.input_kind,
                     source_order=unit_ordinal * 1_000_000 + turn_ordinal,
                     user_key=source.user_key,
-                    conversation_key=(
-                        sequence_id if session else None
-                    ),
+                    conversation_key=(sequence_id if session else None),
                     session_key=sequence_id if session else None,
                     turn_ordinal=turn_ordinal if session else None,
                     historical_usage=HistoricalTokenUsage(),
@@ -209,7 +199,9 @@ def _query_records(connection, query: str, parameters: tuple[object, ...]):
             yield canonical_record(batch, index)
 
 
-def _features(archetype: EmpiricalArchetype, *, tokenizer: object | None) -> EmpiricalStructureFeatures:
+def _features(
+    archetype: EmpiricalArchetype, *, tokenizer: object | None
+) -> EmpiricalStructureFeatures:
     roles: list[tuple[str, ...]] = []
     segment_lengths: list[tuple[int, ...]] = []
     current_token_counts: list[int] = []
@@ -245,8 +237,12 @@ def _features(archetype: EmpiricalArchetype, *, tokenizer: object | None) -> Emp
             gaps.append((record.source_created_at - previous_created).total_seconds())
         previous_created = record.source_created_at
     return EmpiricalStructureFeatures(
-        tuple(roles), tuple(segment_lengths), tuple(current_token_counts),
-        tuple(tool_counts), len(archetype.records), tuple(gaps)
+        tuple(roles),
+        tuple(segment_lengths),
+        tuple(current_token_counts),
+        tuple(tool_counts),
+        len(archetype.records),
+        tuple(gaps),
     )
 
 

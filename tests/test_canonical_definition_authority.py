@@ -3,25 +3,13 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.config.benchmark_definition import compile_mapping
-from perf_benchmark.config.loader import load_effective_config
-
-
-def test_legacy_public_composition_is_rejected_before_provider_resolution(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="legacy plugin-shaped configuration is retired"):
-        compile_mapping(
-            {
-                "target": {"base_url": "http://unused"},
-                "dataset": {"path": str(tmp_path / "missing.jsonl")},
-                "trials": {},
-                "results": {"database": str(tmp_path / "facts.sqlite")},
-            }
-        )
+from perf_benchmark.config.loader import load_benchmark
 
 
 def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Path) -> None:
     base = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -32,19 +20,20 @@ def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Pa
                 "plugin": "fixed-concurrency",
                 "config": {"concurrency": 1, "measured_candidates_count": 1},
             },
+            {"name": "selection", "plugin": "selection"},
         ],
     }
     with pytest.raises(ValueError, match="'protocol'.*got 0"):
         compile_mapping(base)
 
-    base["activations"].append(
+    base["plugins"].append(
         {
             "name": "protocol-a",
             "plugin": "openai-chat",
             "config": {"base_url": "http://a"},
         }
     )
-    base["activations"].append(
+    base["plugins"].append(
         {
             "name": "protocol-b",
             "plugin": "openai-chat",
@@ -64,7 +53,7 @@ def test_loader_normalizes_only_definition_owned_paths(tmp_path: Path) -> None:
 benchmark:
   fact_store:
     database: facts.sqlite
-activations:
+plugins:
   - name: dataset
     plugin: openai-messages-dataset
     config:
@@ -84,6 +73,6 @@ activations:
         encoding="utf-8",
     )
 
-    config = load_effective_config(config_path)
+    config = load_benchmark(config_path)
     assert config.dataset.path == dataset
-    assert config.results.database == tmp_path / "facts.sqlite"
+    assert config.chassis.fact_store.database == tmp_path / "facts.sqlite"

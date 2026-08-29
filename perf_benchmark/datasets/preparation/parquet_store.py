@@ -35,9 +35,7 @@ REJECTION_SCHEMA = pa.schema(
 
 
 class _CanonicalMembership(Sequence[str]):
-    def __init__(
-        self, path: Path, candidate_id: str, count: int, workload_view: str
-    ) -> None:
+    def __init__(self, path: Path, candidate_id: str, count: int, workload_view: str) -> None:
         self._path = path
         self._candidate_id = candidate_id
         self._count = count
@@ -117,7 +115,7 @@ class PreparedDatasetStore:
         ledger,
         memory_budget_mb: int = 128,
     ):
-        from perf_benchmark.datasets.preparation import PreparedDatasetRef
+        from perf_benchmark.corpus import Corpus
 
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -126,10 +124,7 @@ class PreparedDatasetStore:
             _write_rows(
                 staging / cls.CANONICAL_NAME,
                 CANONICAL_SCHEMA,
-                (
-                    canonical_record_row(record)
-                    for record in records
-                ),
+                (canonical_record_row(record) for record in records),
             )
             population_counts = cls._validate_and_count(
                 staging / cls.CANONICAL_NAME,
@@ -159,15 +154,9 @@ class PreparedDatasetStore:
                 "source_rows": source_rows,
                 "accepted_canonical_records": accepted_count,
                 "rejected_records": rejected_count,
-                "request_projection_candidates": population_counts[
-                    "request_projection_candidates"
-                ],
-                "source_session_population": population_counts[
-                    "source_session_population"
-                ],
-                "executable_session_population": population_counts[
-                    "executable_session_population"
-                ],
+                "request_projection_candidates": population_counts["request_projection_candidates"],
+                "source_session_population": population_counts["source_session_population"],
+                "executable_session_population": population_counts["executable_session_population"],
             }
             metadata = {
                 "schema_version": cls.SCHEMA_VERSION,
@@ -180,7 +169,7 @@ class PreparedDatasetStore:
             _write_json(staging / cls.METADATA_NAME, metadata)
             _publish_directory(staging, target)
             logger.info(
-                "prepared_dataset_published source_rows=%d accepted_canonical_records=%d "
+                "corpus_published source_rows=%d accepted_samples=%d "
                 "rejected_records=%d request_projection_candidates=%d "
                 "source_session_population=%d executable_session_population=%d "
                 "rejection_counts=%s",
@@ -197,7 +186,7 @@ class PreparedDatasetStore:
             raise
         finally:
             ledger.close()
-        return PreparedDatasetRef(
+        return Corpus(
             target,
             cls.SCHEMA_VERSION,
             cls.RECORD_FORMAT,
@@ -205,9 +194,7 @@ class PreparedDatasetStore:
         )
 
     @classmethod
-    def _validate_and_count(
-        cls, path: Path, *, memory_budget_mb: int
-    ) -> dict[str, int]:
+    def _validate_and_count(cls, path: Path, *, memory_budget_mb: int) -> dict[str, int]:
         with _duckdb(memory_budget_mb) as connection:
             duplicate = connection.execute(
                 "SELECT source_request_id FROM read_parquet(?) "
@@ -267,7 +254,7 @@ class PreparedDatasetStore:
 
     @classmethod
     def reference(cls, location):
-        from perf_benchmark.datasets.preparation import PreparedDatasetRef
+        from perf_benchmark.corpus import Corpus
 
         target = Path(location).resolve()
         metadata = cls._read_metadata(target)
@@ -279,17 +266,13 @@ class PreparedDatasetStore:
             raise ValueError("unsupported prepared dataset identity")
         if not identity or identity != cls._artifact_identity(target, metadata):
             raise ValueError("prepared dataset artifact identity mismatch")
-        return PreparedDatasetRef(
-            target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT, identity
-        )
+        return Corpus(target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT, identity)
 
     @classmethod
     def _read_metadata(cls, location: Path) -> dict[str, Any]:
         missing = [name for name in cls.ARTIFACT_NAMES if not (location / name).is_file()]
         if missing:
-            raise ValueError(
-                "prepared dataset artifact is incomplete: " + ", ".join(missing)
-            )
+            raise ValueError("prepared dataset artifact is incomplete: " + ", ".join(missing))
         try:
             value = json.loads((location / cls.METADATA_NAME).read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -366,14 +349,12 @@ class PreparedDatasetStore:
         else:
             raise ValueError(f"unsupported Workload View: {workload_view!r}")
         with _duckdb() as connection:
-            reader = connection.execute(
-                query, (str(path), candidate_id)
-            ).to_arrow_reader(1)
+            reader = connection.execute(query, (str(path), candidate_id)).to_arrow_reader(1)
             batch = next(iter(reader), None)
         if batch is None or batch.num_rows == 0:
             raise KeyError(candidate_id)
         from perf_benchmark.core.models import WorkloadView
-        from perf_benchmark.datasets.preparation import CanonicalInputKind
+        from perf_benchmark.corpus import InputKind
         from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
         values = tuple(column[0].as_py() for column in batch.columns)
@@ -381,7 +362,7 @@ class PreparedDatasetStore:
         return WorkloadCandidate(
             str(candidate),
             WorkloadView(workload_view),
-            CanonicalInputKind(str(input_kind)),
+            InputKind(str(input_kind)),
             _CanonicalMembership(path, str(candidate), int(count), workload_view),
             int(source_order),
             user_key,
@@ -396,9 +377,7 @@ class PreparedDatasetStore:
         candidate = cls.open_candidate(prepared, construction, candidate_id)
         record_path = prepared.location / cls.CANONICAL_NAME
         identity_column = (
-            "request_projection_id"
-            if candidate.workload_view.value == "request"
-            else "session_key"
+            "request_projection_id" if candidate.workload_view.value == "request" else "session_key"
         )
         order_column = (
             "source_order" if candidate.workload_view.value == "request" else "turn_ordinal"
@@ -435,7 +414,7 @@ class PreparedDatasetStore:
 
     @classmethod
     def iter_rejections(cls, prepared):
-        from perf_benchmark.datasets.preparation import NormalizationRejection
+        from perf_benchmark.corpus import NormalizationRejection
 
         cls._validate(prepared)
         path = prepared.location / cls.REJECTIONS_NAME
@@ -468,7 +447,7 @@ def _iter_canonical_path(path: Path):
 
 def _iter_candidates(path: Path, workload_view: str, construction_identity: str):
     from perf_benchmark.core.models import WorkloadView
-    from perf_benchmark.datasets.preparation import CanonicalInputKind
+    from perf_benchmark.corpus import InputKind
     from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
     if workload_view == "request":
@@ -492,6 +471,7 @@ def _iter_candidates(path: Path, workload_view: str, construction_identity: str)
         reader = connection.execute(query, (str(path),)).to_arrow_reader(_PARQUET_BATCH_ROWS)
         for batch in reader:
             for index in range(batch.num_rows):
+
                 def value(name: str):
                     return batch.column(name)[index].as_py()
 
@@ -500,7 +480,7 @@ def _iter_candidates(path: Path, workload_view: str, construction_identity: str)
                 yield WorkloadCandidate(
                     candidate_id,
                     WorkloadView(workload_view),
-                    CanonicalInputKind(value("input_kind")),
+                    InputKind(value("input_kind")),
                     _CanonicalMembership(path, candidate_id, count, workload_view),
                     int(value("source_order")),
                     value("user_key"),

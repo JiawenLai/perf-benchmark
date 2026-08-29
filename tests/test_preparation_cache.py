@@ -6,10 +6,9 @@ import json
 import pytest
 
 from perf_benchmark.config import DatasetConfig
+from perf_benchmark.core.models import CompletionInput
+from perf_benchmark.corpus import InputKind, Sample
 from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
-    CompletionInput,
     PreparationLedger,
     PreparedDatasetStore,
 )
@@ -20,11 +19,11 @@ def _publish(path: Path):
     return PreparedDatasetStore.publish(
         path,
         records=(
-            CanonicalWorkloadRecord(
+            Sample(
                 source_request_id="one",
                 request_projection_id="one",
                 model_input=CompletionInput("hello"),
-                input_kind=CanonicalInputKind.COMPLETION,
+                input_kind=InputKind.COMPLETION,
                 source_order=0,
             ),
         ),
@@ -55,9 +54,7 @@ def test_cache_key_uses_preparation_inputs_without_fingerprinting_source_content
     assert cache.key({}, str(source), 1, None) == first_key
     assert cache.key(
         {"unit_kind": "independent", "generation": None}, "owner/name", 7, None
-    ) == cache.key(
-        {"unit_kind": "session", "generation": None}, "owner/name", 7, None
-    )
+    ) == cache.key({"unit_kind": "session", "generation": None}, "owner/name", 7, None)
 
 
 def test_cache_rejects_an_artifact_identity_mismatch(tmp_path):

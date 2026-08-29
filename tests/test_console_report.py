@@ -8,9 +8,11 @@ from types import SimpleNamespace
 from rich.console import Console
 
 from perf_benchmark.cli.commands.run_console import (
+    _CompletionColumn,
+    _RateColumn,
     _progress_snapshot,
 )
-from perf_benchmark.results.reporting.console import (
+from perf_benchmark.plugins.delivery.console_reporter.render import (
     print_console_report,
 )
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -56,6 +58,16 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
     assert snapshot.workload["concurrency"] == 4
     assert (snapshot.done, snapshot.succeeded, snapshot.failed) == (3, 2, 1)
     assert snapshot.online_observation is None
+
+
+def test_console_progress_renders_initial_values_instead_of_placeholders() -> None:
+    from rich.progress import Progress
+
+    with Progress(_RateColumn(), _CompletionColumn()) as progress:
+        task_id = progress.add_task("Running", total=None, unit="request")
+        task = progress.tasks[task_id]
+        assert "0.00 request/s" in str(_RateColumn().render(task))
+        assert "0/∞" in str(_CompletionColumn().render(task))
 
 
 def test_progress_snapshot_reads_online_observation_envelope(tmp_path: Path) -> None:

@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from pathlib import Path
 import logging
 
 import pytest
 
-from perf_benchmark.application.components import build_plugin_graph
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
-from perf_benchmark.application.trial_assembly import (
+from perf_benchmark.application.composition.assembly import build_plugin_graph
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
+from perf_benchmark.application.preparation.trial_assembly import (
     TrialAssemblyService,
-    canonical_execution_workload,
     resolve_warmup_config,
 )
 from perf_benchmark.config import (
@@ -19,9 +21,9 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
+from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 
 
 def _config(tmp_path: Path, trials: dict, *, warmup=None):
@@ -36,7 +38,7 @@ def _config(tmp_path: Path, trials: dict, *, warmup=None):
         + "\n",
         encoding="utf-8",
     )
-    return configured_effective_config(
+    return configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
             path=source,
@@ -62,22 +64,22 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
         warmup={"kind": "first-turn", "count": 1},
     )
 
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     assert isinstance(workload, FixedActiveSessionsConfig)
     assert workload.active_sessions == 2
     assert workload.max_in_flight_requests == 4
     graph = build_plugin_graph(
         config,
         profile_binding=resolve_profile_binding("sharegpt-multi", {}),
-        input_kind=CanonicalInputKind.CHAT,
+        input_kind=InputKind.CHAT,
     )
-    assert graph.plugin("workload").name == "fixed-active-sessions"
+    assert graph.plugin("workload").provider.workload.kind == "fixed-active-sessions"
     service = TrialAssemblyService(
-        selection=config.selection,
+        selection=config.selection.config,
         workload=workload,
-        measured_demand=config.trials.measured_candidates_count,
-        trial_config=config.trials,
-        warmup_config=resolve_warmup_config(workload, config.warmup),
+        measured_demand=config.workload.trials.measured_candidates_count,
+        trial_config=config.workload.trials,
+        warmup_config=resolve_warmup_config(workload, config.workload.warmup),
     )
     description = service.describe(run_id="session-run")[0]
     assert description.allocation_capacity == 2
@@ -98,7 +100,7 @@ def test_fixed_active_sessions_preserve_ready_selection_settings(tmp_path: Path)
         },
     )
 
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     assert isinstance(workload, FixedActiveSessionsConfig)
     assert workload.ready_selection.value == "random"
     assert workload.session_reselection_probability == 0.5
@@ -122,16 +124,16 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
         },
     )
 
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     assert isinstance(workload, SessionRequestRateConfig)
     assert workload.max_active_sessions == 5
     assert workload.max_in_flight_requests == 6
     service = TrialAssemblyService(
-        selection=config.selection,
+        selection=config.selection.config,
         workload=workload,
-        measured_demand=config.trials.measured_candidates_count,
-        trial_config=config.trials,
-        warmup_config=resolve_warmup_config(workload, config.warmup),
+        measured_demand=config.workload.trials.measured_candidates_count,
+        trial_config=config.workload.trials,
+        warmup_config=resolve_warmup_config(workload, config.workload.warmup),
     )
     description = service.describe(run_id="session-rate-run")[0]
     assert description.allocation_capacity == 5
@@ -152,7 +154,7 @@ def test_session_exhaustion_policy_is_explicit_and_requires_cycle_duration(
             "on_exhaustion": "stop",
         },
     )
-    assert canonical_execution_workload(stop).on_exhaustion.value == "stop"
+    assert stop.workload.workload.on_exhaustion.value == "stop"
 
     with pytest.raises(ValueError, match="Session cycle requires trials.max_duration"):
         _config(
@@ -179,7 +181,7 @@ def test_session_exhaustion_policy_is_explicit_and_requires_cycle_duration(
             "on_exhaustion": "cycle",
         },
     )
-    assert canonical_execution_workload(cycling).on_exhaustion.value == "cycle"
+    assert cycling.workload.workload.on_exhaustion.value == "cycle"
 
 
 @pytest.mark.parametrize(
