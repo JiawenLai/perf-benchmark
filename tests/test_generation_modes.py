@@ -3,6 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 import json
 
+from tokenizers import AddedToken, Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
+
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
@@ -13,7 +17,7 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
     resolve_profile_binding,
@@ -36,22 +40,31 @@ class ReversibleTokenizer:
         return [ord(character) for character in text]
 
 
-def test_tokenizer_random_prepares_without_dataset_path(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setattr(
-        "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
-        lambda _config: ReversibleTokenizer(),
+def _write_reversible_tokenizer(path: Path) -> None:
+    path.mkdir()
+    tokenizer = Tokenizer(
+        WordLevel(
+            {"[UNK]": 0, "[PAD]": 1, **{f"t{value}": value for value in range(2, 64)}},
+            unk_token="[UNK]",
+        )
     )
+    tokenizer.pre_tokenizer = Whitespace()
+    tokenizer.add_special_tokens(
+        [AddedToken("[UNK]", special=True), AddedToken("[PAD]", special=True)]
+    )
+    tokenizer.save(str(path / "tokenizer.json"))
+
+
+def test_tokenizer_random_prepares_without_dataset_path(tmp_path: Path) -> None:
     tokenizer = tmp_path / "tokenizer"
-    tokenizer.mkdir()
+    _write_reversible_tokenizer(tokenizer)
     dataset = DatasetConfig(
         generation={
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 5,
-                "input_tokens": {"distribution": "constant", "value": 4},
-                "requested_output_tokens": {"distribution": "constant", "value": 2},
+            "input_tokens": {"distribution": "constant", "value": 4},
+            "requested_output_tokens": {"distribution": "constant", "value": 2},
         },
         tokenizer={"path": tokenizer},
         work_dir=tmp_path / "work",
@@ -62,9 +75,7 @@ def test_tokenizer_random_prepares_without_dataset_path(
         dataset,
         workload,
         global_seed=17,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=None
-        ),
+        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=None),
     ) as prepared:
         assert prepared.facts.unit_count == 5
         assert prepared.facts.diagnostics.generation_mode == "tokenizer-random"
@@ -81,22 +92,16 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
             "count": 20,
             "input_tokens": {"distribution": "constant", "value": 2},
             "requested_output_tokens": {"distribution": "constant", "value": 2},
-            "session": {
-                "turns": {"distribution": "uniform", "min": 1, "max": 4}
-            },
+            "session": {"turns": {"distribution": "uniform", "min": 1, "max": 4}},
         },
     )
-    route = resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=None
-    )
+    route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=None)
 
-    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+    prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
     candidates = tuple(
-        PreparedDatasetStore.open_candidates(
-            prepared, WorkloadConstruction(WorkloadView.SESSION)
-        )
+        PreparedDatasetStore.open_candidates(prepared, WorkloadConstruction(WorkloadView.SESSION))
     )
 
     assert len(candidates) == 20
@@ -139,13 +144,11 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
         profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
+    prepared = CorpusEngine(config.work_dir).prepare_text_token_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=19
     )
     candidates = tuple(
-        PreparedDatasetStore.open_candidates(
-            prepared, WorkloadConstruction(WorkloadView.SESSION)
-        )
+        PreparedDatasetStore.open_candidates(prepared, WorkloadConstruction(WorkloadView.SESSION))
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
 

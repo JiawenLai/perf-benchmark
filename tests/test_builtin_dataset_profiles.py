@@ -15,19 +15,16 @@ from perf_benchmark.core.models import (
     RerankInput,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    MediaLocator,
-    PreparedDatasetStore,
-)
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus import InputKind, MediaLocator
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import (
@@ -39,16 +36,16 @@ from perf_benchmark.datasets.preparation.construction import WorkloadConstructio
 
 def _normalize(profile: str, row: dict[str, object], settings=None):
     definition = next(item for item in built_in_profile_definitions() if item.name == profile)
-    batch = ProfileInputBatch(
+    batch = InputBatch(
         source_record_batch([row]),
-        ProfileBatchContext(
+        BatchContext(
             ("fixture:1",),
             (0,),
             1,
-            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    result = normalize_profile_batch(
+    result = normalize_batch(
         definition.create(settings or {}),
         batch,
         f"{definition.name}@{definition.version}",
@@ -81,10 +78,10 @@ def test_all_supported_source_profiles_publish_typed_definitions():
 @pytest.mark.parametrize(
     ("profile", "input_kind", "media_kinds"),
     [
-        ("openai-completions", CanonicalInputKind.COMPLETION, ()),
-        ("openai-embeddings", CanonicalInputKind.EMBEDDING, ()),
-        ("openai-rerank", CanonicalInputKind.RERANK, ()),
-        ("openai-audio", CanonicalInputKind.AUDIO, ("audio",)),
+        ("openai-completions", InputKind.COMPLETION, ()),
+        ("openai-embeddings", InputKind.EMBEDDING, ()),
+        ("openai-rerank", InputKind.RERANK, ()),
+        ("openai-audio", InputKind.AUDIO, ("audio",)),
     ],
 )
 def test_independent_profiles_publish_strict_exact_definitions(profile, input_kind, media_kinds):
@@ -172,7 +169,7 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
         media.parent.mkdir()
         media.write_bytes(b"RIFF")
 
-    prepared = DatasetPreparer(tmp_path / "work").prepare_source(
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(
         source, resolve_source_route(profile=profile)
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -203,9 +200,9 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
         )
         assert records[0].requested_output_limit == 7
     construction = WorkloadConstruction(WorkloadView.REQUEST)
-    assert [item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)] == [
-        row["id"]
-    ]
+    assert [
+        item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)
+    ] == [row["id"]]
     assert PreparedDatasetStore.open_ledger(prepared).counts == {
         "accepted_canonical_records": 1,
         "executable_session_population": 0,
@@ -233,7 +230,7 @@ def test_independent_profiles_fail_on_malformed_nested_request_body(tmp_path, pr
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
 
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare_source(
+        CorpusEngine(tmp_path / "work").prepare_source(
             source, resolve_source_route(profile=profile)
         )
     assert caught.value.code == "profile_normalization_failed"
@@ -258,7 +255,7 @@ def test_independent_profiles_fail_atomically_on_malformed_usage(tmp_path, profi
     )
 
     with pytest.raises(ProfilePreparationError) as caught:
-        DatasetPreparer(tmp_path / "work").prepare_source(
+        CorpusEngine(tmp_path / "work").prepare_source(
             source, resolve_source_route(profile=profile)
         )
 
@@ -276,8 +273,8 @@ def test_independent_profile_fallback_identities_and_source_order_are_determinis
     )
     route = resolve_source_route(profile="openai-embeddings")
 
-    first = DatasetPreparer(tmp_path / "first").prepare_source(source, route)
-    second = DatasetPreparer(tmp_path / "second").prepare_source(source, route)
+    first = CorpusEngine(tmp_path / "first").prepare_source(source, route)
+    second = CorpusEngine(tmp_path / "second").prepare_source(source, route)
     first_records = tuple(PreparedDatasetStore.open_records(first))
     second_records = tuple(PreparedDatasetStore.open_records(second))
 

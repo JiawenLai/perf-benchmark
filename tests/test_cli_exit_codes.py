@@ -93,7 +93,7 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     config = SimpleNamespace(
         results=SimpleNamespace(reporters=()),
     )
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: config)
+    monkeypatch.setattr(cli, "load_benchmark", lambda *_args, **_kwargs: config)
     monkeypatch.setattr(
         cli,
         "run_with_console",
@@ -126,7 +126,7 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
             logger.debug("event_type=request_completed sequence=%s phase=steady", index)
         return 0
 
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cli, "load_benchmark", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(cli, "_run_config", lambda _config: emit_logs())
     monkeypatch.setattr(
         sys,
@@ -171,7 +171,7 @@ def test_console_entrypoint_uses_perf_log_dir_by_default(
         logging.getLogger("test.default-log").info("default log destination")
         return 0
 
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cli, "load_benchmark", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(cli, "_run_config", lambda _config: emit_logs())
     monkeypatch.setenv("PERF_LOG_DIR", str(log_path.parent))
     monkeypatch.setattr(sys, "argv", ["perf-benchmark", "run", "--config", "case.yaml"])
@@ -209,8 +209,8 @@ def test_run_exit_code_reflects_trial_outcome(
         )
         return SimpleNamespace(trials=(SimpleNamespace(summary=summary),))
 
-    config = SimpleNamespace(results=SimpleNamespace(reporters=()))
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: config)
+    config = SimpleNamespace(plugins=lambda _kind: ())
+    monkeypatch.setattr(cli, "load_benchmark", lambda *_args, **_kwargs: config)
     monkeypatch.setattr(cli, "run_benchmark", run_benchmark)
 
     assert cli.main(["run", "--config", "config.yaml"]) == expected
@@ -245,7 +245,7 @@ def test_validation_error_returns_two(
     def reject(*_args, **_kwargs):
         raise ValueError("invalid configuration")
 
-    monkeypatch.setattr(cli, "load_effective_config", reject)
+    monkeypatch.setattr(cli, "load_benchmark", reject)
 
     assert cli.main(["run", "--config", "config.yaml"]) == 2
     assert capsys.readouterr().err == "invalid configuration\n"
@@ -287,7 +287,7 @@ def test_keyboard_interrupt_returns_one_hundred_thirty(
     def interrupt(*_args, **_kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "load_effective_config", interrupt)
+    monkeypatch.setattr(cli, "load_benchmark", interrupt)
 
     assert cli.main(["run", "--config", "config.yaml"]) == 130
 
@@ -299,11 +299,7 @@ def test_run_exposes_curated_options_instead_of_the_full_schema() -> None:
         for action in parser._actions
         if isinstance(action, cli.argparse._SubParsersAction)
     )
-    options = {
-        option
-        for action in run_parser._actions
-        for option in action.option_strings
-    }
+    options = {option for action in run_parser._actions for option in action.option_strings}
 
     assert {
         "--base-url",
@@ -322,14 +318,14 @@ def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> Non
     assert cli.main(["run", "--help-config", "benchmark"]) == 0
     output = capsys.readouterr().out
     assert "benchmark.fact_store.database" in output
-    assert "activations" not in output
+    assert "plugins" not in output
 
     assert cli.main(["run", "--help-config", "missing"]) == 2
     assert "unknown configuration section" in capsys.readouterr().err
 
 
 def test_help_config_lists_installed_plugins(capsys) -> None:
-    assert cli.main(["run", "--help-config", "activations"]) == 0
+    assert cli.main(["run", "--help-config", "plugins"]) == 0
     output = capsys.readouterr().out
     assert "openai-messages-dataset" in output
     assert "fixed-concurrency" in output
@@ -346,7 +342,7 @@ def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -
 benchmark:
   fact_store:
     database: result.db
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -365,15 +361,18 @@ activations:
         encoding="utf-8",
     )
 
-    assert cli.main(
-        [
-            "run",
-            "--config",
-            str(config),
-            "--set",
-            "activations.2.config.api_key=ultra-private-marker",
-        ]
-    ) == 2
+    assert (
+        cli.main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--set",
+                "plugins.2.config.api_key=ultra-private-marker",
+            ]
+        )
+        == 2
+    )
     captured = capsys.readouterr()
     assert "api_key" in captured.err
     assert "ultra-private-marker" not in captured.err

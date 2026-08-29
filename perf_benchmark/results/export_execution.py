@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -30,15 +30,15 @@ def file_sha256(path: Path) -> str:
 
 def execute_export(
     database: str | Path,
-    binding: PluginActivation,
+    binding: PluginInstance,
     output: str | Path,
     *,
     trial_id: str | None = None,
     run_ids: tuple[str, ...] = (),
     options: Mapping[str, object] | None = None,
 ) -> Path:
-    if binding.category != "exporter":
-        raise ValueError(f"expected exporter binding, got {binding.category!r}")
+    if binding.kind != "exporter":
+        raise ValueError(f"expected exporter binding, got {binding.kind!r}")
     if (trial_id is None) == (not run_ids):
         raise ValueError("export requires exactly one Trial scope or Run scope")
     service = ReportService(database)

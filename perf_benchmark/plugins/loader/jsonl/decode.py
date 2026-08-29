@@ -10,7 +10,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _InputBatchBuilder,
     _profile_limits,
 )
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus.normalization import InputBatch
 
 
 def scan_jsonl_window(
@@ -19,8 +19,8 @@ def scan_jsonl_window(
     files,
     source_order: list[int],
     plan,
-) -> Iterator[ProfileInputBatch]:
-    """Decode newline-delimited JSON object files into ProfileInputBatch values."""
+) -> Iterator[InputBatch]:
+    """Decode newline-delimited JSON object files into InputBatch values."""
 
     values = [str(item) for item in files]
     relation = connection.execute(

@@ -12,28 +12,18 @@ from typing import Callable
 
 import pytest
 from aiohttp import web
+from tokenizers import AddedToken, Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
 
 from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import PluginRegistry
 
 
-class _ReversibleTokenizer:
-    vocab_size = 256
-    all_special_ids = [0, 1]
-
-    def decode(self, token_ids) -> str:
-        return " ".join(f"t{value}" for value in token_ids)
-
-    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]:
-        if text.startswith("t"):
-            return [int(value[1:]) for value in text.split()]
-        return [ord(character) for character in text]
-
-
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
@@ -190,6 +180,17 @@ def _prepare_audio(tmp_path: Path) -> dict[str, object]:
 def _prepare_generated(tmp_path: Path) -> dict[str, object]:
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
+    runtime = Tokenizer(
+        WordLevel(
+            {"[UNK]": 0, "[PAD]": 1, **{f"t{value}": value for value in range(2, 64)}},
+            unk_token="[UNK]",
+        )
+    )
+    runtime.pre_tokenizer = Whitespace()
+    runtime.add_special_tokens(
+        [AddedToken("[UNK]", special=True), AddedToken("[PAD]", special=True)]
+    )
+    runtime.save(str(tokenizer / "tokenizer.json"))
     return {
         "generation": {
             "kind": "tokenizer-random",
@@ -363,11 +364,7 @@ DATASET_CASES: tuple[DatasetCase, ...] = (
 
 
 def test_matrix_covers_every_installed_dataset_plugin() -> None:
-    installed = {
-        item["plugin"]
-        for item in _catalog().installed()
-        if "dataset" in item["provides"]
-    }
+    installed = {item.name for item in _catalog().all("dataset")}
     covered = {case.plugin for case in DATASET_CASES}
     missing = sorted(installed - covered)
     assert not missing, f"installed Dataset Plugins missing from test matrix: {missing}"
@@ -382,7 +379,9 @@ def _definition(
     dataset_config: dict[str, object],
 ) -> dict[str, object]:
     workload_config = (
-        _fixed_active_sessions() if case.workload == "fixed-active-sessions" else _fixed_concurrency()
+        _fixed_active_sessions()
+        if case.workload == "fixed-active-sessions"
+        else _fixed_concurrency()
     )
     protocol_config = {
         "base_url": base_url,
@@ -395,7 +394,7 @@ def _definition(
             "seed": 47,
             "fact_store": {"database": str(tmp_path / f"{case.plugin}.sqlite")},
         },
-        "activations": [
+        "plugins": [
             {
                 "name": "corpus-under-test",
                 "plugin": case.plugin,
@@ -466,9 +465,7 @@ async def _stub_server(protocol: str):
         reader = await request.multipart()
         async for part in reader:
             await part.read()
-        response = web.StreamResponse(
-            status=200, headers={"Content-Type": "text/event-stream"}
-        )
+        response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         await response.write(b'data: {"choices":[{"delta":{"content":"transcript"}}]}\n\n')
         await response.write(
@@ -501,14 +498,7 @@ async def _stub_server(protocol: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", DATASET_CASES, ids=[case.plugin for case in DATASET_CASES])
-async def test_dataset_plugin_completes_local_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: DatasetCase
-) -> None:
-    if case.plugin == "generated-dataset":
-        monkeypatch.setattr(
-            "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
-            lambda _config: _ReversibleTokenizer(),
-        )
+async def test_dataset_plugin_completes_local_run(tmp_path: Path, case: DatasetCase) -> None:
     dataset_config = case.prepare(tmp_path)
     async with _stub_server(case.protocol) as (base_url, calls):
         compiled = compile_mapping(

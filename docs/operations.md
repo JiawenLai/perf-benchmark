@@ -33,7 +33,7 @@ docker run --rm \
   -v "$PWD/.perf-benchmark-data:/data" \
   perf-benchmark:0.4.0 \
   run --config /work/case.yaml \
-  --set activations.0.config.work_dir=/data/work \
+  --set plugins.0.config.work_dir=/data/work \
   --set benchmark.fact_store.database=/data/results.db
 ```
 
@@ -53,7 +53,7 @@ ARM64 用 `values-arm64.yaml`。生产环境应设置镜像仓库、资源、sto
 ## 可选依赖
 
 ```bash
-uv sync --extra tokenizers    # transformers / tiktoken
+uv sync --extra tokenizers    # tokenizers / Hugging Face tokenizer download
 uv sync --extra huggingface   # Hugging Face datasets
 uv sync --extra mysql         # MySQL sink / sync
 uv sync --extra datasets      # 发行环境的 XLSX 等

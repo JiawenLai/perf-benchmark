@@ -7,13 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import MediaLocator
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.corpus import MediaLocator
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import (
@@ -21,14 +21,15 @@ from perf_benchmark.datasets.preparation.profiles import (
     built_in_profile_definitions,
 )
 
-def _batch(row, *, source_order=0) -> ProfileInputBatch:
-    return ProfileInputBatch(
+
+def _batch(row, *, source_order=0) -> InputBatch:
+    return InputBatch(
         source_record_batch([row]),
-        ProfileBatchContext(
+        BatchContext(
             ("rows.jsonl:1",),
             (source_order,),
             1,
-            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
 
@@ -63,7 +64,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     assert definition.version == "2"
     batch = _batch(_row(), source_order=3)
 
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         definition.create({}),
         batch,
         f"{definition.name}@{definition.version}",
@@ -71,9 +72,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
         unit_kind="independent",
     )
 
-    records = tuple(
-        record for output in normalized.batches for record in canonical_records(output)
-    )
+    records = tuple(record for output in normalized.batches for record in canonical_records(output))
     assert len(records) == 1
     record = records[0]
     assert record.source_request_id == "request-1"
@@ -85,9 +84,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     assert record.historical_response == "historical answer"
     assert "source_ref" not in record.metadata
     assert isinstance(record.model_input, ChatInput)
-    assert record.model_input.tools == (
-        {"type": "function", "function": {"name": "lookup"}},
-    )
+    assert record.model_input.tools == ({"type": "function", "function": {"name": "lookup"}},)
     assert isinstance(record.model_input.messages[1].content[1], MediaLocator)
 
 
@@ -108,7 +105,7 @@ def test_openai_messages_profile_rejects_missing_or_invalid_required_values(inva
     )
 
     with pytest.raises(ValueError):
-        result = normalize_profile_batch(
+        result = normalize_batch(
             definition.create({}),
             _batch(_row(**invalid)),
             f"{definition.name}@{definition.version}",
@@ -139,7 +136,7 @@ def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
     )
 
     with pytest.raises(ValueError):
-        result = normalize_profile_batch(
+        result = normalize_batch(
             definition.create({}),
             _batch(row),
             f"{definition.name}@{definition.version}",

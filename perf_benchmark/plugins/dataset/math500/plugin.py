@@ -16,7 +16,7 @@ class Math500DatasetPlugin(MappedRecipeDatasetPlugin):
 
 
 PLUGIN = Math500DatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -24,4 +24,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["Math500DatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["Math500DatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

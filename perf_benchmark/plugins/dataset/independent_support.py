@@ -10,19 +10,19 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
     source_values,
 )
 
 
 def source_row(
-    batch: ProfileInputBatch, index: int
+    batch: InputBatch, index: int
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     source_ref = batch.context.source_references[index]
     row = source_values(batch, index)
@@ -38,14 +38,14 @@ def source_row(
 
 
 def canonical_record(
-    batch: ProfileInputBatch,
+    batch: InputBatch,
     index: int,
     row: Mapping[str, Any],
     model_input: object,
-    input_kind: CanonicalInputKind,
+    input_kind: InputKind,
     *,
     requested_output_limit: int | None = None,
-) -> CanonicalWorkloadRecord:
+) -> Sample:
     source_ref = batch.context.source_references[index]
     request_id = row.get("id")
     if request_id is None:
@@ -53,7 +53,7 @@ def canonical_record(
     elif not isinstance(request_id, str) or not request_id:
         raise ValueError(f"{source_ref}: id must be non-empty text")
     usage = {} if "usage" not in row else mapping(row["usage"], "usage", source_ref)
-    return CanonicalWorkloadRecord(
+    return Sample(
         source_request_id=request_id,
         request_projection_id=request_id,
         model_input=model_input,

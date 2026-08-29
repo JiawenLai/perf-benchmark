@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from pathlib import Path
 
@@ -145,9 +145,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
         )
         return derive_tokenizer_requirement(route)
 
-    unused = requirement(
-        _dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel()
-    )
+    unused = requirement(_dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel())
     exact_lengths = requirement(
         _dataset(tmp_path, normalizer="gsm8k"),
         SelectionConfigModel(minimum_input_tokens=1),
@@ -164,8 +162,8 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
                 "kind": "tokenizer-random",
                 "input_kind": "chat",
                 "count": 1,
-                    "input_tokens": {"distribution": "constant", "value": 8},
-                    "requested_output_tokens": {"distribution": "constant", "value": 8},
+                "input_tokens": {"distribution": "constant", "value": 8},
+                "requested_output_tokens": {"distribution": "constant", "value": 8},
             },
         ),
         SelectionConfigModel(),
@@ -213,7 +211,7 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
     )
 
     await run_benchmark(
-        configured_effective_config(
+        configured_benchmark(
             target=TargetConfig(base_url="http://localhost", model="private-model"),
             dataset=DatasetConfig(
                 path=source,

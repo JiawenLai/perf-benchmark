@@ -1,11 +1,11 @@
-"""production-trace Dataset Plugin: owns Normalizer and Activation descriptor."""
+"""production-trace Dataset Plugin: owns Normalizer and PluginSpec."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.production_trace.normalizer import (
@@ -18,7 +18,7 @@ class ProductionTraceDatasetPlugin(SourceDatasetPlugin):
     profile = "production-trace"
     version = "2"
     settings_model = ProductionTraceSettings
-    capabilities = ProfileCapabilities((CanonicalInputKind.CHAT,), ("independent",))
+    capabilities = ProfileCapabilities((InputKind.CHAT,), ("independent",))
 
     def create_normalizer(
         self, settings: Mapping[str, Any]
@@ -27,7 +27,7 @@ class ProductionTraceDatasetPlugin(SourceDatasetPlugin):
 
 
 PLUGIN = ProductionTraceDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -36,7 +36,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PROFILE_DEFINITION",
     "ProductionTraceDatasetPlugin",

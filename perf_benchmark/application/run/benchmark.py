@@ -7,17 +7,21 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from perf_benchmark.config import (
-    EffectiveConfig,
-    RemoteSyncConfig,
-)
+from perf_benchmark.config import RemoteSyncConfig
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation
 from perf_benchmark.application.composition.assembly import PluginGraph
 from perf_benchmark.application.run.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.preparation.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
 from perf_benchmark.application.execution.load_executor import LoadExecutionIntent, LoadExecutor
 from perf_benchmark.application.observability.observation_exposition import ObservationExposition
-from perf_benchmark.application.execution.result_processor import ResultProcessingIntent, ResultProcessor
+from perf_benchmark.application.execution.result_processor import (
+    ResultProcessingIntent,
+    ResultProcessor,
+)
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
     ProjectionContract,
@@ -66,18 +70,25 @@ class ApplicationResult:
         return self.trials[0]
 
 
-async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -> ApplicationResult:
+async def run_benchmark(
+    compiled: BenchmarkCompilation, *, run_id: str | None = None
+) -> ApplicationResult:
     scope = None
     execution_plan = None
     preparer = None
     primary_error: BaseException | None = None
-    exposition = ObservationExposition(config.quality.observation_exposition)
+    chassis = compiled.chassis
+    target = compiled.protocol.target
+    dataset = compiled.dataset
+    workload = compiled.workload
+    result_sinks = compiled.plugins("result-sink")
+    exposition = ObservationExposition(chassis.quality.observation_exposition)
     _LOG.info(
         "benchmark_run_begin requested_run_id=%s dataset=%s workload=%s target=%s",
         run_id,
-        config.dataset.profile,
-        config.trials.kind,
-        config.target.base_url,
+        dataset.profile,
+        workload.workload.kind,
+        target.base_url,
     )
     try:
         exposition.start()
@@ -85,13 +96,13 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
         target_api_keys = load_api_keys()
         target_api_key = target_api_keys[0] if target_api_keys else str()
         api_key_selector = build_api_key_selector(
-            target_api_keys, config.target.protocol, global_seed=config.seed
+            target_api_keys, target.protocol, global_seed=chassis.seed
         )
         mysql_runtime = (
             RemoteSyncConfig.from_environment(
-                connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
+                connect_timeout_s=float(result_sinks[0].config.get("connect_timeout_s", 5.0))
             )
-            if config.results.remote_enabled
+            if result_sinks
             else None
         )
         preparer = WorkloadPreparer(
@@ -99,12 +110,12 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
             probe_server_diagnostics=_probe_server_diagnostics,
         )
         _LOG.debug("workload_prepare_begin")
-        execution_plan = await preparer.prepare(PreparationIntent(config, target_api_key, run_id))
+        execution_plan = await preparer.prepare(PreparationIntent(compiled, target_api_key, run_id))
         _LOG.debug("workload_prepare_complete run_id=%s", execution_plan.run_id)
         scope = execution_plan.scope
         trial_run = execution_plan.trial_run
         result_processor = ResultProcessor(
-            ResultProjector(config.results.database.parent / "result-projections")
+            ResultProjector(chassis.fact_store.database.parent / "result-projections")
         )
 
         async def observe_trial(facts: PersistedRunFactsRef, trial_id: str):
@@ -139,9 +150,7 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
                 ProjectionContract(
                     "run-result-v1",
                     FORMULA_VERSION,
-                    delivery_kinds=(MYSQL_POST_PROCESS_KIND,)
-                    if config.results.remote_enabled
-                    else (),
+                    delivery_kinds=(MYSQL_POST_PROCESS_KIND,) if result_sinks else (),
                 ),
             )
         )
@@ -149,14 +158,14 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
         result = ApplicationResult(
             run_id=load_facts.run_id,
             trials=projected.trials,
-            result_db=config.results.database,
+            result_db=chassis.fact_store.database,
             capacity_search=trial_run.snapshot.capacity_search,
             result_projection=run_projection,
         )
         _LOG.debug("post_process_begin run_id=%s", result.run_id)
         await _post_process_projection(
             run_projection,
-            config,
+            execution_plan.config,
             execution_plan.plugin_graph,
             mysql_runtime,
         )
@@ -208,13 +217,13 @@ async def _release_prepared_scope(
 
 async def _post_process_projection(
     run_projection: ResultProjectionRef,
-    config: EffectiveConfig,
+    config,
     plugin_graph: PluginGraph,
     mysql_runtime: RemoteSyncConfig | None,
 ) -> None:
     try:
         projection_post_process = ProjectionPostProcessor(
-            config.results.database.parent / "result-projections" / "post-process.sqlite3"
+            config.fact_store.database.parent / "result-projections" / "post-process.sqlite3"
         )
     except Exception:
         return
@@ -226,7 +235,7 @@ async def _post_process_projection(
                 kind=REPORT_POST_PROCESS_KIND,
                 implementation_identity=f"{reporter.name}@{reporter.version}",
                 config=reporter.config,
-                operation=lambda projection, binding=reporter: binding.factory(
+                operation=lambda projection, binding=reporter: binding.provider(
                     _projection_report_result(projection), config
                 ),
             )
@@ -255,7 +264,7 @@ async def _post_process_projection(
             if exporter.criticality == _OPTIONAL_ACTIVATION:
                 continue
             raise
-    if config.results.remote_enabled:
+    if plugin_graph.plugins("result-sink"):
         binding = plugin_graph.plugin("result-sink")
         try:
             await run_blocking(
@@ -322,7 +331,7 @@ async def _probe_server_diagnostics(
     bindings = plugin_graph.plugins("target-diagnostics")
     probes: dict[str, object] = {}
     for binding in bindings:
-        collector = binding.factory.with_api_key(target_api_key)
+        collector = binding.provider.with_api_key(target_api_key)
         try:
             probes[binding.name] = await collector.probe()
         except Exception as error:

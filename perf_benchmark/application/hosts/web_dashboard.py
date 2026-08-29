@@ -21,7 +21,7 @@ from perf_benchmark.application.run.run_service import WebRunRequest, WebRunServ
 from perf_benchmark.application.run.worker import RunWorkerSupervisor
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import exporter_bindings, exporter_formats
@@ -37,11 +37,11 @@ def _definition_envelope(
 ) -> tuple[dict[str, object], dict[str, dict[str, str]]]:
     raw = definition.model_dump(mode="json")
     runtime_headers: dict[str, dict[str, str]] = {}
-    for activation in raw["activations"]:
-        config = activation["config"]
+    for plugin_instance in raw["plugins"]:
+        config = plugin_instance["config"]
         headers = config.get("extra_headers")
         if headers:
-            runtime_headers[activation["name"]] = dict(headers)
+            runtime_headers[plugin_instance["name"]] = dict(headers)
     return {
         "definition": sanitize_persisted(raw),
         "runtime": {
@@ -98,7 +98,7 @@ class WebRunManager:
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
                 continue
             error = status.get("error")
-            database = config.results.database.resolve()
+            database = config.chassis.fact_store.database.resolve()
             self._databases[run_id] = database
             self._control.restore(
                 run_id,
@@ -124,7 +124,7 @@ class WebRunManager:
         status_path = self.root / f"{run_id}.status.json"
         envelope, runtime_headers = _definition_envelope(definition)
         config_path.write_text(json.dumps(envelope, sort_keys=True), encoding="utf-8")
-        database = config.results.database.resolve()
+        database = config.chassis.fact_store.database.resolve()
         self._databases[run_id] = database
         command = (
             sys.executable,
@@ -315,11 +315,7 @@ def create_web_app(manager: WebRunManager) -> web.Application:
         return web.json_response(
             {
                 "profiles": sorted(item.name for item in built_in_profile_definitions()),
-                "protocols": [
-                    item["plugin"]
-                    for item in frozen_catalog().installed()
-                    if "protocol" in item["provides"]
-                ],
+                "protocols": [item.name for item in plugin_registry().all("protocol")],
                 "runtimes": ["python"],
                 "result_plugins": {
                     "reporters": ["console"],

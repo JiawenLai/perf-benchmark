@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Union, get_args, get_origin
+from collections.abc import Sequence
+from typing import Union, get_args, get_origin
 
 from pydantic import BaseModel
 
 from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 
 SLASH_SKILLS: tuple[tuple[str, str], ...] = (
     ("/perf-benchmark", "compile Definition via Direct CLI"),
@@ -34,7 +34,7 @@ CONTRACT_ROOTS = (
     "--workload.",
     "--protocol.",
     "--selection.",
-    "--activation.",
+    "--plugin.",
 )
 CHASSIS_FLAGS = (
     "--benchmark.seed",
@@ -48,7 +48,9 @@ def hyphen_path(path: str) -> str:
     return path.replace("_", "-")
 
 
-def schema_field_paths(model: type[BaseModel], *, prefix: str = "", depth: int = 0) -> tuple[str, ...]:
+def schema_field_paths(
+    model: type[BaseModel], *, prefix: str = "", depth: int = 0
+) -> tuple[str, ...]:
     if depth > _MAX_SCHEMA_DEPTH:
         return ()
     paths: list[str] = []
@@ -66,26 +68,26 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
     flags.extend(CHASSIS_FLAGS)
     flags.extend(CONTRACT_ROOTS)
     selected = _selected_contract_plugins(config)
-    catalog = frozen_catalog()
+    registry = plugin_registry()
     for contract, plugin in selected.items():
-        descriptor = catalog.resolve(plugin)
-        schema = descriptor.config_schema
+        descriptor = registry.resolve_plugin(plugin)
+        schema = descriptor.config_model
         if not isinstance(schema, type) or not issubclass(schema, BaseModel):
             continue
         for path in schema_field_paths(schema):
             flags.append(f"--{hyphen_path(f'{contract}.{path}')}")
-    for item in _plugin_set(config):
-        name = str(item.get("name") or "")
-        plugin = str(item.get("plugin") or "")
+    for item in _plugin_instances(config):
+        name = item.name
+        plugin = item.plugin
         if not name or not plugin:
             continue
-        flags.append(f"--activation.{hyphen_path(name)}.plugin")
-        descriptor = catalog.resolve(plugin)
-        schema = descriptor.config_schema
+        flags.append(f"--plugin.{hyphen_path(name)}.plugin")
+        descriptor = registry.resolve_plugin(plugin)
+        schema = descriptor.config_model
         if not isinstance(schema, type) or not issubclass(schema, BaseModel):
             continue
         for path in schema_field_paths(schema):
-            flags.append(f"--activation.{hyphen_path(name)}.{hyphen_path(path)}")
+            flags.append(f"--plugin.{hyphen_path(name)}.{hyphen_path(path)}")
     return tuple(dict.fromkeys(flags))
 
 
@@ -116,9 +118,7 @@ def slash_skills_matching(value: str) -> tuple[tuple[str, str], ...]:
     if value == "/":
         return SLASH_SKILLS
     folded = value.casefold()
-    return tuple(
-        item for item in SLASH_SKILLS if item[0].casefold().startswith(folded)
-    )
+    return tuple(item for item in SLASH_SKILLS if item[0].casefold().startswith(folded))
 
 
 def slash_completions(value: str) -> list[str]:
@@ -161,20 +161,18 @@ def _matching_flags(token: str, flags: Sequence[str]) -> list[str]:
     return [flag for flag in flags if flag.casefold().startswith(folded)]
 
 
-def _plugin_set(config: object | None) -> Sequence[Mapping[str, Any]]:
-    items = getattr(config, "plugin_set", ()) or ()
-    return tuple(item for item in items if isinstance(item, Mapping))
+def _plugin_instances(config: object | None) -> Sequence[PluginInstance]:
+    items = getattr(config, "instances", ()) or ()
+    return tuple(item for item in items if isinstance(item, PluginInstance))
 
 
 def _selected_contract_plugins(config: object | None) -> dict[str, str]:
     selected: dict[str, str] = {}
-    for item in _plugin_set(config):
-        plugin = str(item.get("plugin") or "")
-        provides = item.get("provides") or ()
-        for contract in provides:
-            name = str(contract)
-            if name in CONTRACT_SLOTS and name not in selected and plugin:
-                selected[name] = plugin
+    for item in _plugin_instances(config):
+        plugin = item.plugin
+        kind = item.kind
+        if kind in CONTRACT_SLOTS and kind not in selected and plugin:
+            selected[kind] = plugin
     return selected
 
 

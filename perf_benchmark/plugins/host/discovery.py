@@ -21,7 +21,7 @@ def iter_plugin_modules(*, family: str | None = None) -> Iterator[ModuleType]:
         else tuple(
             item.name
             for item in sorted(pkgutil.iter_modules(root.__path__), key=lambda item: item.name)
-            if item.ispkg and item.name not in {"host", "loader"}
+            if item.ispkg and item.name != "host"
         )
     )
     for family_name in families:
@@ -56,7 +56,7 @@ def iter_plugins(*, family: str | None = None) -> Iterator[object]:
         if plugin is None:
             raise TypeError(f"Plugin module {module.__name__!r} must define PLUGIN")
         logger.debug(
-            "plugin_instance_discovered module=%s plugin=%s",
+            "plugin_implementation_discovered module=%s plugin=%s",
             module.__name__,
             getattr(plugin, "plugin", getattr(plugin, "name", type(plugin).__name__)),
         )

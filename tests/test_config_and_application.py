@@ -9,7 +9,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     MetadataConfig,
     TargetConfig,
-    load_effective_config,
+    load_benchmark,
 )
 from perf_benchmark.config.loader import parse_config_value
 from perf_benchmark.scheduling.specs import AppendActualOutputContextConfig
@@ -17,11 +17,11 @@ from perf_benchmark.scheduling.specs import AppendActualOutputContextConfig
 
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
     path.write_text(
-        f'''
+        f"""
 benchmark:
   fact_store:
     database: {result_path}
-activations:
+plugins:
   - name: corpus
     plugin: openai-messages-dataset
     config:
@@ -40,7 +40,7 @@ activations:
       base_url: http://127.0.0.1:8000
       model: model-a
       stream: false
-''',
+""",
         encoding="utf-8",
     )
 
@@ -51,19 +51,19 @@ def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, dataset, tmp_path / "result.db")
 
-    config = load_effective_config(
+    config = load_benchmark(
         config_path,
         overrides=[
-            "activations.2.config.concurrency=4",
-            "activations.2.config.max_duration=2s",
-            "activations.3.config.stream=true",
+            "plugins.2.config.concurrency=4",
+            "plugins.2.config.max_duration=2s",
+            "plugins.3.config.stream=true",
         ],
     )
 
-    assert config.trials.kind == "closed-loop"
-    assert config.trials.concurrencies == (4,)
-    assert config.trials.max_duration_seconds == 2
-    assert config.target.protocol.stream is True
+    assert config.workload.trials.kind == "closed-loop"
+    assert config.workload.trials.concurrencies == (4,)
+    assert config.workload.trials.max_duration_seconds == 2
+    assert config.protocol.target.protocol.stream is True
     assert config.dataset.path == dataset
 
 
@@ -71,12 +71,12 @@ def test_config_file_rejects_non_yaml_extensions_and_custom_tags(tmp_path: Path)
     toml = tmp_path / "config.toml"
     toml.write_text("seed = 2024", encoding="utf-8")
     with pytest.raises(ValueError, match=".yaml or .yml"):
-        load_effective_config(toml)
+        load_benchmark(toml)
 
     unsafe = tmp_path / "unsafe.yaml"
     unsafe.write_text("seed: !unsafe 2024", encoding="utf-8")
     with pytest.raises(ValueError, match="invalid YAML configuration"):
-        load_effective_config(unsafe)
+        load_benchmark(unsafe)
 
 
 @pytest.mark.parametrize("value", ("2026-08-17", "!!binary YQ==", "!!set {a: null}"))
@@ -122,6 +122,8 @@ def test_metadata_uses_canonical_hardware_fields() -> None:
         "software_info": {"version": "0.10.1"},
         "hardware_info": {"memory_gb": 96},
     }
+
+
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
     valid = DatasetConfig(
         path=tmp_path / "data.jsonl",
@@ -158,9 +160,7 @@ def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("invalid", ["2", True])
-def test_scheduler_memory_limits_reject_coercive_values(
-    tmp_path: Path, invalid
-) -> None:
+def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid) -> None:
     with pytest.raises(ValidationError):
         DatasetConfig(
             path=tmp_path / "data.jsonl",

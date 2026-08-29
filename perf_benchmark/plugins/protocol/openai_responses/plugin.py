@@ -21,7 +21,7 @@ class ResponsesProtocolConfig(ProtocolConfig):
 
 class ResponsesProtocolPlugin(ProtocolPlugin):
     plugin = "openai-responses"
-    config_schema = ResponsesProtocolConfig
+    config_model = ResponsesProtocolConfig
     protocol_type = OpenAIResponsesProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIResponsesClient,
@@ -33,7 +33,7 @@ class ResponsesProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = ResponsesProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 ResponsesProtocolFactory = ResponsesProtocolPlugin
 
 

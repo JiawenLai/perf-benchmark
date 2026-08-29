@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from contextlib import asynccontextmanager
 import hashlib
@@ -22,7 +22,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import AudioInput, ChatInput, MediaReference, Message
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.preparation import MediaLocator
+from perf_benchmark.corpus import MediaLocator
 from perf_benchmark.protocols.http import HttpResponseChunk, MultipartFile
 from perf_benchmark.plugins.protocol.openai_audio.runtime import (
     OpenAIAudioDecoder,
@@ -67,7 +67,11 @@ def test_audio_encoder_uses_prefetched_payload_without_file_io(tmp_path: Path) -
         _spec(
             AudioInput(
                 MediaReference(
-                    "audio", "/already-removed.wav", "audio/wav", digest, len(payload),
+                    "audio",
+                    "/already-removed.wav",
+                    "audio/wav",
+                    digest,
+                    len(payload),
                     payload=payload,
                 )
             )
@@ -169,7 +173,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
 
     async with _audio_server(captured) as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="whisper",

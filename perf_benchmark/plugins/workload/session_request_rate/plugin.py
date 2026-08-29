@@ -29,7 +29,7 @@ class SessionRequestRatePluginConfig(SessionWorkloadPluginConfig):
 
 class SessionRequestRateWorkloadPlugin(WorkloadPlugin):
     plugin = "session-request-rate"
-    config_schema = SessionRequestRatePluginConfig
+    config_model = SessionRequestRatePluginConfig
 
     def create(
         self,
@@ -48,7 +48,7 @@ class SessionRequestRateWorkloadPlugin(WorkloadPlugin):
 
 
 PLUGIN = SessionRequestRateWorkloadPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 SessionRequestRatePluginFactory = SessionRequestRateWorkloadPlugin
 
 
@@ -57,7 +57,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "SessionRequestRatePluginConfig",
     "SessionRequestRatePluginFactory",

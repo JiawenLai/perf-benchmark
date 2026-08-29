@@ -6,10 +6,10 @@ from typing import Any
 
 from perf_benchmark.config.benchmark_definition import BenchmarkDefinition
 from perf_benchmark.config.loader import parse_config_value
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 _DIRECT_ROOTS = frozenset(
-    {"benchmark", "dataset", "workload", "protocol", "selection", "activation"}
+    {"benchmark", "dataset", "workload", "protocol", "selection", "plugin"}
 )
 _PLUGIN_FLAGS = frozenset({"dataset-plugin", "workload-plugin", "protocol-plugin"})
 _REJECTED_FLAGS = {
@@ -100,7 +100,7 @@ def render_config_help(section: str | None = None) -> str:
             "Direct CLI contract paths (YAML literals; not a per-leaf flag catalog):",
             "  --benchmark.seed --benchmark.fact-store.database",
             "  --dataset.path --workload.concurrency --protocol.base-url --selection.minimum-input-tokens",
-            "  --activation.<name>.<field> --dataset-plugin --workload-plugin --protocol-plugin",
+            "  --plugin.<name>.<field> --dataset-plugin --workload-plugin --protocol-plugin",
             "Advanced index overlay: --set PATH=VALUE",
             *lines,
         ]
@@ -115,10 +115,10 @@ def render_config_help(section: str | None = None) -> str:
         type_name = _schema_type(schema)
         constraints = _schema_constraints(schema)
         lines.append(f"  {path}: {type_name}; default: {default!r}{constraints}")
-    if not section or section == "activations":
+    if not section or section == "plugins":
         lines.extend(
             (
-                "Cancellation contract (inside a workload Activation config):",
+                "Cancellation contract (inside a workload Plugin instance config):",
                 "  cancel: omitted disables policy; {} is invalid; no probability field",
                 "  cancel.chunk: bounded integer Distribution; streaming Output Chunk capability required",
                 "  cancel.time: bounded duration Distribution; units are ns/us/ms/s/m",
@@ -127,14 +127,11 @@ def render_config_help(section: str | None = None) -> str:
                 "  retry and cancellation apply to warmup and every Attempt; retries resample thresholds",
             )
         )
-        catalog = IndependentPluginCatalog()
-        catalog.discover_entry_points()
-        catalog.freeze()
-        lines.append("Installed Plugins (set activations[].plugin and its matching config):")
-        for item in catalog.installed():
+        registry = plugin_registry()
+        lines.append("Installed Plugins (set plugins[].plugin and its matching config):")
+        for spec in registry.all():
             lines.append(
-                f"  {item['plugin']}: scope={item['scope']}; "
-                f"provides={', '.join(item['provides'])}; schema={item['config_schema']}"
+                f"  {spec.name}: kind={spec.kind}; schema={spec.config_model.__name__}"
             )
     return "\n".join(lines)
 

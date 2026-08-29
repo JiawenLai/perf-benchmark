@@ -90,7 +90,7 @@ def _concurrency_tuple(value: int | tuple[int, ...]) -> tuple[int, ...]:
 
 class FixedConcurrencyWorkloadPlugin(WorkloadPlugin):
     plugin = "fixed-concurrency"
-    config_schema = FixedConcurrencyPluginConfig
+    config_model = FixedConcurrencyPluginConfig
 
     def create(
         self,
@@ -119,7 +119,7 @@ class FixedConcurrencyWorkloadPlugin(WorkloadPlugin):
 
 
 PLUGIN = FixedConcurrencyWorkloadPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 FixedConcurrencyPluginFactory = FixedConcurrencyWorkloadPlugin
 
 
@@ -128,7 +128,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "FixedConcurrencyPluginConfig",
     "FixedConcurrencyPluginFactory",
     "FixedConcurrencyWorkloadPlugin",

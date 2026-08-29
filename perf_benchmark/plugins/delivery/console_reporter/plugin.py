@@ -12,13 +12,13 @@ class ConsoleReporterConfig(BaseModel):
 
 class ConsoleReporterPlugin(DeliveryPlugin):
     plugin = "console-reporter"
-    config_schema = ConsoleReporterConfig
+    config_model = ConsoleReporterConfig
     provides = ("reporter",)
     renderer = staticmethod(print_console_report)
 
 
 PLUGIN = ConsoleReporterPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 ConsoleReporterFactory = ConsoleReporterPlugin
 
 

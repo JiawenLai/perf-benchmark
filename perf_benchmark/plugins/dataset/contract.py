@@ -11,15 +11,15 @@ from pydantic import BaseModel
 
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.core.models import ChatInput, Message
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
     HistoricalTokenUsage,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizationResult,
-    ProfileNormalizer,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    NormalizationResult,
+    Normalizer,
     canonical_result,
     source_values,
 )
@@ -31,23 +31,23 @@ from perf_benchmark.datasets.preparation.profiles import (
 )
 from perf_benchmark.datasets.preparation import profiles as profile_support
 from perf_benchmark.datasets.recipes.spec import MappedDatasetSpec
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
 from perf_benchmark.plugins.dataset.common import (
     GeneratedDatasetPluginConfig,
     SourceDatasetPluginConfig,
     generated_dataset_config,
     settings_from_config,
-    source_config_schema,
+    source_config_model,
     source_dataset_config,
 )
 
 
 class DatasetPlugin(ABC):
-    """Abstract Dataset Plugin: one dataset shape, one package, one Activation identity.
+    """Abstract Dataset Plugin: one dataset shape, one package, one plugin identity.
 
     Concrete Plugins implement the dataset-specific properties below. The Chassis
-    compiles Activation config into ``DatasetConfig`` and, for source-backed
+    compiles plugin configuration into ``DatasetConfig`` and, for source-backed
     shapes, publishes the Profile + Record Normalizer.
     """
 
@@ -60,14 +60,14 @@ class DatasetPlugin(ABC):
 
     @property
     @abstractmethod
-    def config_schema(self) -> type[BaseModel]:
-        """Strict Activation schema for this dataset shape."""
+    def config_model(self) -> type[BaseModel]:
+        """Strict configuration model for this dataset shape."""
 
     @abstractmethod
     def create(
         self, config: BaseModel, context: DefinitionCompileContext
     ) -> DatasetConfig:
-        """Compile Activation config into Chassis ``DatasetConfig``."""
+        """Compile plugin configuration into Chassis ``DatasetConfig``."""
 
     @property
     def profile_definition(self) -> ProfileDefinition | None:
@@ -80,19 +80,24 @@ class DatasetPlugin(ABC):
     ) -> DatasetConfig:
         return self.create(config, context)
 
-    def descriptor(self) -> PluginDescriptor:
-        return PluginDescriptor(
-            plugin=self.plugin,
+    def spec(self) -> PluginSpec:
+        return PluginSpec(
+            name=self.plugin,
+            kind="dataset",
             version=self.version,
-            scope="run",
-            config_schema=self.config_schema,
-            provides=("dataset",),
+            config_model=self.config_model,
             factory=self,
+            capabilities={
+                "dataset": {
+                    "profile": getattr(self, "profile", None),
+                    "source_backed": isinstance(self, SourceDatasetPlugin),
+                }
+            },
             source=type(self).__module__,
         )
 
-    def register(self, catalog: IndependentPluginCatalog) -> None:
-        catalog.register(self.descriptor())
+    def register(self, registry: PluginRegistry) -> None:
+        registry.register(self.spec())
 
 
 class SourceDatasetPlugin(DatasetPlugin):
@@ -114,7 +119,7 @@ class SourceDatasetPlugin(DatasetPlugin):
         """Typed Profile capabilities published through the Chassis catalog."""
 
     @abstractmethod
-    def create_normalizer(self, settings: Mapping[str, Any]) -> ProfileNormalizer:
+    def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
         """Return the Record Normalizer for validated Profile settings."""
 
     @property
@@ -122,14 +127,14 @@ class SourceDatasetPlugin(DatasetPlugin):
         return dataset_plugin_id_for_profile(self.profile)
 
     @cached_property
-    def config_schema(self) -> type[BaseModel]:
-        return source_config_schema(self.profile, self.settings_model)
+    def config_model(self) -> type[BaseModel]:
+        return source_config_model(self.profile, self.settings_model)
 
     @property
     def profile_definition(self) -> ProfileDefinition:
         bound = self.create_normalizer
 
-        def factory(settings: Mapping[str, Any], _bound=bound) -> ProfileNormalizer:
+        def factory(settings: Mapping[str, Any], _bound=bound) -> Normalizer:
             return _bound(settings)
 
         factory.__module__ = type(self).__module__
@@ -159,7 +164,7 @@ class MappedRecipeDatasetPlugin(SourceDatasetPlugin):
 
     settings_model = EmptyProfileSettings
     capabilities = ProfileCapabilities(
-        (CanonicalInputKind.CHAT,),
+        (InputKind.CHAT,),
         ("independent",),
         tokenizer_supported=True,
     )
@@ -169,7 +174,7 @@ class MappedRecipeDatasetPlugin(SourceDatasetPlugin):
     def recipe(self) -> MappedDatasetSpec:
         """Prompt/answer mapping for this recipe-shaped dataset."""
 
-    def create_normalizer(self, settings: Mapping[str, Any]) -> ProfileNormalizer:
+    def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
         del settings
         return MappedRecipeRecordNormalizer(self.profile, self.recipe)
 
@@ -196,13 +201,13 @@ class ConversationDatasetPlugin(SourceDatasetPlugin):
     @property
     def capabilities(self) -> ProfileCapabilities:
         return ProfileCapabilities(
-            (CanonicalInputKind.CHAT,),
+            (InputKind.CHAT,),
             self.unit_kinds,
             tokenizer_supported=True,
             live_text_continuation=self.live_text_continuation,
         )
 
-    def create_normalizer(self, settings: Mapping[str, Any]) -> ProfileNormalizer:
+    def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
         del settings
         return ConversationRecordNormalizer(self)
 
@@ -216,13 +221,13 @@ class IndependentDatasetPlugin(SourceDatasetPlugin):
 
     @property
     @abstractmethod
-    def input_kind(self) -> CanonicalInputKind:
+    def input_kind(self) -> InputKind:
         """Canonical input kind emitted by this independent shape."""
 
     @abstractmethod
     def normalize_row(
-        self, batch: ProfileInputBatch, index: int
-    ) -> CanonicalWorkloadRecord:
+        self, batch: InputBatch, index: int
+    ) -> Sample:
         """Normalize one source row into a Canonical workload record."""
 
     @property
@@ -233,7 +238,7 @@ class IndependentDatasetPlugin(SourceDatasetPlugin):
             media_kinds=self.media_kinds,
         )
 
-    def create_normalizer(self, settings: Mapping[str, Any]) -> ProfileNormalizer:
+    def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
         del settings
         return IndependentRecordNormalizer(self.normalize_row)
 
@@ -242,7 +247,7 @@ class GeneratedDatasetPluginBase(DatasetPlugin):
     """Source-free generation Dataset Plugin (no Profile)."""
 
     plugin = "generated-dataset"
-    config_schema = GeneratedDatasetPluginConfig
+    config_model = GeneratedDatasetPluginConfig
 
     def create(
         self, config: GeneratedDatasetPluginConfig, context: DefinitionCompileContext
@@ -257,24 +262,24 @@ class MappedRecipeRecordNormalizer:
         self.profile = profile
         self.spec = spec
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
             accepted_source_counts=_accepted_one_per_source(batch),
         )
 
-    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    def _normalize(self, batch: InputBatch, index: int) -> Sample:
         source_ref = batch.context.source_references[index]
         source_order = batch.context.source_orders[index]
         row = _row(batch, index)
         mapped = self.spec.map_record(row)
         request_id = row.get("id", row.get("task_id")) or mapped.source_request_id
-        return CanonicalWorkloadRecord(
+        return Sample(
             source_request_id=str(request_id or profile_support._stable_id(source_ref)),
             request_projection_id=str(request_id or profile_support._stable_id(source_ref)),
             model_input=ChatInput((Message("user", mapped.prompt),)),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=source_order,
             historical_usage=HistoricalTokenUsage(
                 profile_support._optional_non_negative_int(row.get("input_len"), source_ref),
@@ -292,7 +297,7 @@ class ConversationRecordNormalizer:
     def __init__(self, plugin: ConversationDatasetPlugin) -> None:
         self.plugin = plugin
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         pairs_by_index = {
             index: self.plugin.conversation_pairs(
                 source_values(batch, index),
@@ -315,10 +320,10 @@ class ConversationRecordNormalizer:
 
     def _normalize_source(
         self,
-        batch: ProfileInputBatch,
+        batch: InputBatch,
         index: int,
         pairs: tuple[tuple[str, str | None], ...],
-    ) -> Iterator[CanonicalWorkloadRecord]:
+    ) -> Iterator[Sample]:
         source_ref = batch.context.source_references[index]
         row = source_values(batch, index)
         if not isinstance(row, Mapping):
@@ -334,10 +339,10 @@ class ConversationRecordNormalizer:
         for ordinal, (user_text, answer) in enumerate(pairs):
             current = Message("user", user_text)
             messages = (current,) if not self.plugin.accumulate_history else (*history, current)
-            yield CanonicalWorkloadRecord(
+            yield Sample(
                 source_request_id=f"{conversation_id}:{ordinal}",
                 model_input=ChatInput(messages),
-                input_kind=CanonicalInputKind.CHAT,
+                input_kind=InputKind.CHAT,
                 source_order=batch.context.source_orders[index] * 1_000_000 + ordinal,
                 request_projection_id=(
                     conversation_id if ordinal == len(pairs) - 1 else None
@@ -360,11 +365,11 @@ class ConversationRecordNormalizer:
 
 class IndependentRecordNormalizer:
     def __init__(
-        self, normalize: Callable[[ProfileInputBatch, int], CanonicalWorkloadRecord]
+        self, normalize: Callable[[InputBatch, int], Sample]
     ) -> None:
         self._normalize = normalize
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
@@ -378,14 +383,14 @@ def nonempty_text(value: object, label: str) -> str:
     return value
 
 
-def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+def _row(batch: InputBatch, index: int) -> dict[str, Any]:
     row = source_values(batch, index)
     if not isinstance(row, Mapping):
         raise ValueError(f"{batch.context.source_references[index]}: expected an object")
     return dict(row)
 
 
-def _accepted_one_per_source(batch: ProfileInputBatch) -> dict[str, int]:
+def _accepted_one_per_source(batch: InputBatch) -> dict[str, int]:
     return {source_ref: 1 for source_ref in batch.context.source_references}
 
 

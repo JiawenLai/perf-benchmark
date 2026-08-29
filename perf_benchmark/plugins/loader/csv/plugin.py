@@ -12,6 +12,5 @@ class CsvLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = CsvLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "CsvLoaderPlugin", "PLUGIN", "decode"]
+__all__ = ["CsvLoaderPlugin", "PLUGIN", "decode"]

@@ -1,4 +1,4 @@
-"""field-map Dataset Plugin: owns settings, Normalizer, and Activation descriptor."""
+"""field-map Dataset Plugin: owns settings, Normalizer, and PluginSpec."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.field_map.normalizer import FieldMapRecordNormalizer
@@ -26,14 +26,14 @@ class FieldMapSettings(BaseModel):
 class FieldMapDatasetPlugin(SourceDatasetPlugin):
     profile = "field-map"
     settings_model = FieldMapSettings
-    capabilities = ProfileCapabilities((CanonicalInputKind.CHAT,), ("independent",))
+    capabilities = ProfileCapabilities((InputKind.CHAT,), ("independent",))
 
     def create_normalizer(self, settings: Mapping[str, Any]) -> FieldMapRecordNormalizer:
         return FieldMapRecordNormalizer(settings)
 
 
 PLUGIN = FieldMapDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -42,7 +42,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "FieldMapDatasetPlugin",
     "FieldMapRecordNormalizer",
     "FieldMapSettings",

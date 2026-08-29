@@ -47,7 +47,7 @@ class RequestRatePluginConfig(BaseModel):
 
 class RequestRateWorkloadPlugin(WorkloadPlugin):
     plugin = "request-rate"
-    config_schema = RequestRatePluginConfig
+    config_model = RequestRatePluginConfig
 
     def create(
         self, config: RequestRatePluginConfig, _context: DefinitionCompileContext
@@ -76,7 +76,7 @@ class RequestRateWorkloadPlugin(WorkloadPlugin):
 
 
 PLUGIN = RequestRateWorkloadPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 RequestRatePluginFactory = RequestRateWorkloadPlugin
 
 
@@ -85,7 +85,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "RequestRatePluginConfig",
     "RequestRatePluginFactory",

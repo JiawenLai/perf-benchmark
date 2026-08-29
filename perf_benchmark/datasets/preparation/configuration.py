@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.scheduling.distributions import IntegerDistributionConfig
 
 
@@ -22,7 +22,7 @@ class StrictModel(BaseModel):
 
 
 class GenerationConfigBase(StrictModel):
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     count: PositiveInt
 
 
@@ -47,14 +47,14 @@ class TokenizerRandomGenerationConfig(GenerationConfigBase):
     @model_validator(mode="after")
     def validate_output_control(self):
         generative = self.input_kind in {
-            CanonicalInputKind.CHAT,
-            CanonicalInputKind.COMPLETION,
+            InputKind.CHAT,
+            InputKind.COMPLETION,
         }
         if generative and self.requested_output_tokens is None:
             raise ValueError("chat and completion generation require requested_output_tokens")
         if not generative and self.requested_output_tokens is not None:
             raise ValueError("embedding and rerank generation forbid requested_output_tokens")
-        if self.input_kind is CanonicalInputKind.AUDIO:
+        if self.input_kind is InputKind.AUDIO:
             raise ValueError("token-based generation does not support audio input")
         return self
 
@@ -161,8 +161,12 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
 
 __all__ = [
     "DatasetPreparationConfig",
-    "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
-    "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
-    "SessionGenerationConfig", "TokenizerRandomGenerationConfig",
+    "DatasetPreparationIntent",
+    "EmpiricalRandomGenerationConfig",
+    "GenerationConfig",
+    "IntegerDistributionConfig",
+    "TextTokenRandomGenerationConfig",
+    "SessionGenerationConfig",
+    "TokenizerRandomGenerationConfig",
     "derive_preparation_intent",
 ]

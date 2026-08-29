@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import (
     AnalyzerDefinition,
     DefinitionCompileContext,
@@ -19,7 +19,7 @@ from perf_benchmark.plugins.host.contracts import (
 class ObservationPlugin(ABC):
     """Abstract Observation Plugin: one observation surface, one package.
 
-    Concrete Plugins declare identity, Activation schema, the Host Contract
+    Concrete Plugins declare identity, configuration model, the Host Contract
     (``telemetry`` or ``analyzer``), and either a sink builder or analyze
     callable. The Chassis wraps that into the matching observation contract.
     """
@@ -35,8 +35,8 @@ class ObservationPlugin(ABC):
 
     @property
     @abstractmethod
-    def config_schema(self) -> type[BaseModel]:
-        """Strict Activation schema for this observation surface."""
+    def config_model(self) -> type[BaseModel]:
+        """Strict configuration model for this observation surface."""
 
     @property
     @abstractmethod
@@ -55,19 +55,18 @@ class ObservationPlugin(ABC):
     def __call__(self, config: BaseModel, context: DefinitionCompileContext) -> object:
         return self.create(config, context)
 
-    def descriptor(self) -> PluginDescriptor:
-        return PluginDescriptor(
-            plugin=self.plugin,
+    def spec(self) -> PluginSpec:
+        return PluginSpec(
+            name=self.plugin,
+            kind=self.provides[0],
             version=self.version,
-            scope="execution",
-            config_schema=self.config_schema,
-            provides=self.provides,
+            config_model=self.config_model,
             factory=self,
             source=type(self).__module__,
         )
 
-    def register(self, catalog: IndependentPluginCatalog) -> None:
-        catalog.register(self.descriptor())
+    def register(self, registry: PluginRegistry) -> None:
+        registry.register(self.spec())
 
 
 __all__ = ["ObservationPlugin"]

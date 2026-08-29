@@ -70,17 +70,6 @@ _CONTEXT_MODES = {
 }
 
 
-def canonical_execution_workload(config) -> SchedulingWorkload:
-    compilation = getattr(config, "_workload_compilation", None)
-    if compilation is None:
-        raise ValueError("WorkloadCompilation is required before workload assembly")
-    return compilation.workload
-
-
-def canonical_selection_config(config) -> SelectionConfigModel:
-    return config.selection
-
-
 @dataclass(frozen=True, slots=True)
 class TrialDescription:
     trial_id: str

@@ -1,6 +1,6 @@
 # Benchmark Definition 示例
 
-每份 YAML 都是一份完整的 `Benchmark Definition`（`benchmark` + `activations`）。
+每份 YAML 都是一份完整的 `Benchmark Definition`（`benchmark` + `plugins`）。
 互斥组合拆成多文件；单文件内 `dataset` / `workload` / `protocol` 各只能有一个。
 
 质量门槛只保留三件套：`goodput`（单请求）/ workload `slo`（搜并发）/ workload `stop`（提前停 Sweep；省略=关）。
@@ -34,5 +34,5 @@ uv run perf-benchmark run --config docs/examples/full-independent-closed-loop-ch
 
 ```bash
 uv run perf-benchmark run --help-config
-uv run perf-benchmark run --help-config activations
+uv run perf-benchmark run --help-config plugins
 ```

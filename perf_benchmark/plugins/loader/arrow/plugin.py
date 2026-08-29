@@ -12,6 +12,5 @@ class ArrowLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = ArrowLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["ArrowLoaderPlugin", "DEFINITION", "PLUGIN", "decode"]
+__all__ = ["ArrowLoaderPlugin", "PLUGIN", "decode"]

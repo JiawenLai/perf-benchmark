@@ -23,7 +23,7 @@ class MtBenchDatasetPlugin(ConversationDatasetPlugin):
 
 
 PLUGIN = MtBenchDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -31,4 +31,4 @@ def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["MtBenchDatasetPlugin", "DESCRIPTOR", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["MtBenchDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]

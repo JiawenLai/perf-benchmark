@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 from contextlib import asynccontextmanager
@@ -129,7 +129,7 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
     prompts: list[str] = []
     async with _completion_server(prompts) as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",

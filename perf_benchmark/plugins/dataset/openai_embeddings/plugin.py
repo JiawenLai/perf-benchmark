@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import EmbeddingInput
-from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus import InputKind, Sample
+from perf_benchmark.corpus.normalization import InputBatch
 from perf_benchmark.plugins.dataset.contract import IndependentDatasetPlugin
 from perf_benchmark.plugins.dataset.independent_support import canonical_record, source_row
 
 
 class OpenAIEmbeddingsDatasetPlugin(IndependentDatasetPlugin):
     profile = "openai-embeddings"
-    input_kind = CanonicalInputKind.EMBEDDING
+    input_kind = InputKind.EMBEDDING
 
     def normalize_row(
-        self, batch: ProfileInputBatch, index: int
-    ) -> CanonicalWorkloadRecord:
+        self, batch: InputBatch, index: int
+    ) -> Sample:
         source_ref, row, body = source_row(batch, index)
         value = body.get("input")
         if isinstance(value, str) and value:
@@ -33,12 +33,12 @@ class OpenAIEmbeddingsDatasetPlugin(IndependentDatasetPlugin):
             index,
             row,
             EmbeddingInput(texts),
-            CanonicalInputKind.EMBEDDING,
+            InputKind.EMBEDDING,
         )
 
 
 PLUGIN = OpenAIEmbeddingsDatasetPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
@@ -48,7 +48,7 @@ def register(catalog) -> None:
 
 __all__ = [
     "OpenAIEmbeddingsDatasetPlugin",
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PROFILE_DEFINITION",
     "register",

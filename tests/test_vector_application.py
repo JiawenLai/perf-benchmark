@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,7 +17,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
@@ -96,15 +96,15 @@ async def test_vector_protocols_run_through_application(
     captured: list[tuple[str, dict]] = []
     async with _vector_server(captured) as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
                     protocol={"kind": protocol, "endpoint": endpoint, "stream": False},
                 ),
-                    dataset=DatasetConfig(
-                        path=source,
-                        profile=adapter,
+                dataset=DatasetConfig(
+                    path=source,
+                    profile=adapter,
                     work_dir=tmp_path / "work" / adapter,
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=2, concurrencies=2),
@@ -123,7 +123,7 @@ async def test_vector_protocols_run_through_application(
 
 
 def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> None:
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
             model="m",
@@ -147,5 +147,5 @@ def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> No
             profile_binding=resolve_profile_binding(
                 config.dataset.profile, config.dataset.profile_settings
             ),
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
         )

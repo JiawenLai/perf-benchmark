@@ -8,7 +8,7 @@ from typing import Any
 
 from perf_benchmark.application.preparation.dataset_preparation import prepare_application_dataset
 from perf_benchmark.core.errors import LifecycleCleanupError
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 
 class PreparedDatasetScope:
     def __init__(self, prepared: Any, cleanup: Callable[[], None]) -> None:
@@ -38,7 +38,7 @@ class PreparedDatasetScope:
         )
         return cls(
             prepared,
-            lambda: DatasetPreparer.release(
+            lambda: CorpusEngine.release(
                 _prepared_reference(prepared), cache_policy=effective_policy
             ),
         )

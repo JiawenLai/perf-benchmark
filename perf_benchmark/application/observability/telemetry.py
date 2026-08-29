@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import multiprocessing
 import os
 import time
@@ -27,6 +28,8 @@ from perf_benchmark.core.events import (
     RunPhase,
 )
 from perf_benchmark.engine.support.events import BestEffortSubscriber
+
+_LOG = logging.getLogger(__name__)
 
 _LIVE_FIELDS = (
     "process_rss_bytes",
@@ -179,6 +182,14 @@ class TelemetryCollector:
                 await asyncio.wait_for(
                     self._sample_ready.wait(), timeout=max(1.0, self.interval_s * 3)
                 )
+        _LOG.info(
+            "telemetry_started run_id=%s trial_id=%s interval_s=%s sinks=%d isolation=%s",
+            run_id,
+            trial_id,
+            self.interval_s,
+            len(self.sinks),
+            "process" if self.isolate else "inline",
+        )
         return self._window
 
     async def stop(self, *, end_ns: int | None = None) -> TelemetryStats:
@@ -205,7 +216,17 @@ class TelemetryCollector:
         self._sample_task = self._sink_task = None
         for sink in self.sinks:
             await sink.close()
-        return self.stats
+        stats = self.stats
+        _LOG.info(
+            "telemetry_stopped run_id=%s trial_id=%s sampled=%d delivered=%d dropped=%d errors=%d",
+            self._window.run_id,
+            self._window.trial_id,
+            stats.sampled,
+            stats.delivered,
+            stats.dropped + stats.sink_dropped,
+            stats.errors,
+        )
+        return stats
 
     @property
     def latest_sample(self) -> TelemetrySample | None:
@@ -300,8 +321,10 @@ class TelemetryCollector:
                 pass
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 self._errors += 1
+                if self._errors == 1:
+                    _LOG.warning("telemetry_drain_failed error=%s", type(error).__name__)
             await asyncio.sleep(min(self.interval_s, 0.05))
 
     async def _sample_loop(self) -> None:
@@ -312,8 +335,10 @@ class TelemetryCollector:
                 self._accept(await asyncio.to_thread(self.sampler.sample))
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 self._errors += 1
+                if self._errors == 1:
+                    _LOG.warning("telemetry_sample_failed error=%s", type(error).__name__)
             await asyncio.sleep(max(0.0, self.interval_s - (time.monotonic() - started)))
 
     async def _sink_loop(self) -> None:
@@ -328,8 +353,14 @@ class TelemetryCollector:
         for sink in self.sinks:
             try:
                 await sink.publish(sample)
-            except Exception:
+            except Exception as error:
                 self._errors += 1
+                if self._errors == 1:
+                    _LOG.warning(
+                        "telemetry_sink_failed sink=%s error=%s",
+                        type(sink).__name__,
+                        type(error).__name__,
+                    )
         self._delivered += 1
 
 

@@ -2,45 +2,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any
 
 from perf_benchmark.core.events import FirstOutputReceived
-
-
-@dataclass(frozen=True, slots=True)
-class ResponseObserverBinding:
-    """Engine-local observer descriptor; response observers are not Plugins."""
-
-    name: str
-    plugin: str
-    version: str
-    scope: str
-    config: Mapping[str, object]
-    criticality: str
-    provides: tuple[str, ...]
-    factory: object
-    order: int = 0
-    manifest: MappingProxyType = MappingProxyType({})
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "config", MappingProxyType(dict(self.config)))
-
-    @property
-    def category(self) -> str:
-        return self.provides[0]
-
-    def as_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "plugin": self.plugin,
-            "version": self.version,
-            "scope": self.scope,
-            "config": dict(self.config),
-            "criticality": self.criticality,
-            "provides": list(self.provides),
-            "manifest": dict(self.manifest),
-        }
+from perf_benchmark.plugins.host.registry import PluginInstance
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +116,7 @@ def build_response_observer(
     resolved = (
         response_observer_factories(names)
         if plugins is None
-        else tuple(plugin.factory for plugin in plugins)
+        else tuple(plugin.provider for plugin in plugins)
     )
     return CompositeResponseObserver(
         tuple(factory(context) for factory in resolved),
@@ -163,17 +128,15 @@ def build_response_observer(
 
 def response_observer_bindings(
     names: tuple[str, ...] = ("first-output",),
-) -> tuple[ResponseObserverBinding, ...]:
+) -> tuple[PluginInstance, ...]:
     return tuple(
-        ResponseObserverBinding(
+        PluginInstance.builtin(
             name=name,
-            plugin=name,
             version="1",
-            scope="execution",
+            kind="response-observer",
             config={},
             criticality="hot-path",
-            provides=("response-observer",),
-            factory=factory,
+            provider=factory,
             order=order,
         )
         for order, (name, factory) in enumerate(zip(names, response_observer_factories(names)))
@@ -190,5 +153,5 @@ def response_observer_factories(names=("first-output",)):
     return tuple(result)
 
 
-def configured_response_observer_bindings(target) -> tuple[ResponseObserverBinding, ...]:
+def configured_response_observer_bindings(target) -> tuple[PluginInstance, ...]:
     return response_observer_bindings(tuple(item.kind for item in target.observers))

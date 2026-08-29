@@ -6,14 +6,14 @@ from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
 
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, SelectionCompilation
 
 
 class SelectionPlugin(ABC):
     """Abstract Selection Plugin: one selection policy, one package.
 
-    Concrete Plugins declare identity, Activation schema, and compile that
+    Concrete Plugins declare identity, configuration model, and compile that
     schema into Chassis ``SelectionCompilation`` without touching a Dataset source.
     """
 
@@ -26,8 +26,8 @@ class SelectionPlugin(ABC):
 
     @property
     @abstractmethod
-    def config_schema(self) -> type[BaseModel]:
-        """Strict Activation schema for this selection policy."""
+    def config_model(self) -> type[BaseModel]:
+        """Strict configuration model for this selection policy."""
 
     @abstractmethod
     def create(
@@ -40,19 +40,18 @@ class SelectionPlugin(ABC):
     ) -> SelectionCompilation:
         return self.create(config, context)
 
-    def descriptor(self) -> PluginDescriptor:
-        return PluginDescriptor(
-            plugin=self.plugin,
+    def spec(self) -> PluginSpec:
+        return PluginSpec(
+            name=self.plugin,
+            kind="selection",
             version=self.version,
-            scope="run",
-            config_schema=self.config_schema,
-            provides=("selection",),
+            config_model=self.config_model,
             factory=self,
             source=type(self).__module__,
         )
 
-    def register(self, catalog: IndependentPluginCatalog) -> None:
-        catalog.register(self.descriptor())
+    def register(self, registry: PluginRegistry) -> None:
+        registry.register(self.spec())
 
 
 __all__ = ["SelectionPlugin"]

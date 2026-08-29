@@ -20,7 +20,6 @@ class RunProvenance:
     protocol_fingerprint: str
     runtime_fingerprint: str
     global_seed: int
-    contract_bindings: tuple[Mapping[str, object], ...] = ()
     cancellation_policy: Mapping[str, object] | None = None
     retry_policy: Mapping[str, object] | None = None
     identity: str = field(init=False)
@@ -37,13 +36,7 @@ class RunProvenance:
         )
         if not all(isinstance(item, Mapping) for item in bindings):
             raise TypeError("Run provenance plugin bindings must be mappings")
-        contracts = tuple(
-            copy_value(sanitize_persisted(item), frozen=True) for item in self.contract_bindings
-        )
-        if not all(isinstance(item, Mapping) for item in contracts):
-            raise TypeError("Run provenance Contract Bindings must be mappings")
         object.__setattr__(self, "plugin_bindings", bindings)
-        object.__setattr__(self, "contract_bindings", contracts)
         if self.cancellation_policy is not None:
             if not isinstance(self.cancellation_policy, Mapping):
                 raise TypeError("Cancellation policy provenance must be a Mapping")
@@ -60,7 +53,6 @@ class RunProvenance:
             )
         identity_payload = {
             "plugin_bindings": [copy_value(item, frozen=False) for item in bindings],
-            "contract_bindings": [copy_value(item, frozen=False) for item in contracts],
             "graph_hash": self.graph_hash,
             "profile_identity": self.profile_identity,
             "data_fingerprint": self.data_fingerprint,
@@ -75,9 +67,6 @@ class RunProvenance:
     def as_dict(self) -> dict[str, Any]:
         return {
             "plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings],
-            "contract_bindings": [
-                copy_value(item, frozen=False) for item in self.contract_bindings
-            ],
             "graph_hash": self.graph_hash,
             "profile_identity": self.profile_identity,
             "data_fingerprint": self.data_fingerprint,

@@ -8,7 +8,7 @@ import pytest
 from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, RerankInput
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
 )
@@ -50,7 +50,7 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
         fail_discovery,
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare(
+    prepared = CorpusEngine(config.work_dir).prepare(
         config,
         route=resolve_preparation_route(
             derive_preparation_intent(config), profile_binding=None
@@ -92,7 +92,7 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
         derive_preparation_intent(config), profile_binding=None
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+    prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
 
@@ -123,7 +123,7 @@ def test_specified_distribution_generation_persists_seed_and_frozen_config(tmp_p
     route = resolve_preparation_route(
         derive_preparation_intent(config), profile_binding=None
     )
-    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+    prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=91
     )
 
@@ -138,7 +138,7 @@ def test_generation_rejects_empty_canonical_output():
     from perf_benchmark.datasets.preparation import PreparationLedger
 
     with pytest.raises(ValueError, match="no canonical records"):
-        tuple(DatasetPreparer._count_generated((), PreparationLedger()))
+        tuple(CorpusEngine._count_generated((), PreparationLedger()))
 
 
 def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: Path):
@@ -159,7 +159,7 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
         derive_preparation_intent(config), profile_binding=None
     )
 
-    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+    prepared = CorpusEngine(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=5
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))

@@ -28,7 +28,8 @@ from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
     PreparedWorkloadStaging,
 )
-from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.corpus import record_to_obj
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,
@@ -483,15 +484,19 @@ class SelectionAssemblyService:
                 )
                 records = {}
                 records_bytes = 0
-                for ordinal, record in enumerate(PreparedDatasetStore.open_candidate_records(
-                    reference, construction, candidate_id
-                )):
+                for ordinal, record in enumerate(
+                    PreparedDatasetStore.open_candidate_records(
+                        reference, construction, candidate_id
+                    )
+                ):
                     validate_protocol_record(
                         record,
                         self.protocol,
                         self.protocol_capabilities,
                         sequence_id=candidate.candidate_id,
-                        turn_ordinal=record.turn_ordinal if record.turn_ordinal is not None else ordinal,
+                        turn_ordinal=record.turn_ordinal
+                        if record.turn_ordinal is not None
+                        else ordinal,
                         semantic_validator=self.protocol_semantic_validator,
                     )
                     if self.token_counter is not None and record.prepared_input_token_count is None:
@@ -710,9 +715,7 @@ class SelectionAssemblyService:
             "FROM candidates ORDER BY selector_rank, unit_id"
         ).to_arrow_reader(512)
         for batch in reader:
-            for rank, candidate_id in zip(
-                batch.column(0), batch.column(1), strict=True
-            ):
+            for rank, candidate_id in zip(batch.column(0), batch.column(1), strict=True):
                 yield int(rank.as_py()), str(candidate_id.as_py())
 
     def _selected_items(
@@ -727,9 +730,7 @@ class SelectionAssemblyService:
             connection.execute("SET memory_limit='128MB'")
             connection.execute("SET threads=2")
             connection.execute("SET preserve_insertion_order=false")
-            self._initialize(
-                connection, prepared, self.minimum_turns, token_index=token_index
-            )
+            self._initialize(connection, prepared, self.minimum_turns, token_index=token_index)
             self._apply_policy(connection, config)
             yield from self._iter_selected(connection)
 
@@ -755,9 +756,7 @@ def _release_failed_selection(
 ) -> None:
     cleanup_errors = release_prepared_workloads(selection)
     if cleanup_errors:
-        error.cleanup_failures = (
-            *getattr(error, "cleanup_failures", ()), *cleanup_errors
-        )
+        error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
 
 
 def release_prepared_workloads(

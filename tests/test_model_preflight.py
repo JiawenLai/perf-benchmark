@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import json
 import logging
@@ -18,7 +18,9 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
+from perf_benchmark.application.observability.server_diagnostics import (
+    configured_target_diagnostics_bindings,
+)
 
 
 @asynccontextmanager
@@ -98,11 +100,15 @@ async def test_server_diagnostics_probe_rejects_unavailable_endpoint_without_gue
         target = TargetConfig(
             base_url=base_url,
             server_diagnostics=(
-                {"kind": "prometheus-counters", "path": "/profile", "metric_names": ("requests_total",)},
+                {
+                    "kind": "prometheus-counters",
+                    "path": "/profile",
+                    "metric_names": ("requests_total",),
+                },
             ),
         )
         binding = configured_target_diagnostics_bindings(target)[0]
-        result = await binding.factory.probe()
+        result = await binding.provider.probe()
     assert result["status"] == "unavailable"
     assert result["reason"] == "http_404"
 
@@ -117,7 +123,7 @@ async def test_server_diagnostics_probe_validates_prometheus_content_type() -> N
             ),
         )
         binding = configured_target_diagnostics_bindings(target)[0]
-        result = await binding.factory.probe()
+        result = await binding.provider.probe()
     assert result["status"] == "available"
     assert result["content_type"] == "text/plain"
 
@@ -128,13 +134,15 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
 ) -> None:
     source = write_jsonl(
         "request.jsonl",
-        [{
-            "id": "one",
-            "token_name": "user-1",
-            "created": "2026-08-07T00:00:00Z",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-            "messages": [{"role": "user", "content": "hello"}],
-        }],
+        [
+            {
+                "id": "one",
+                "token_name": "user-1",
+                "created": "2026-08-07T00:00:00Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
     )
     work_dir = tmp_path / "work"
     sentinel = tmp_path / "unrelated.txt"
@@ -144,7 +152,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         raise ValueError("service unavailable")
 
     monkeypatch.setattr("perf_benchmark.application.run.benchmark.preflight_model", unavailable)
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unavailable.invalid"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
@@ -156,7 +164,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         await run_benchmark(config)
 
     assert sentinel.read_text(encoding="utf-8") == "keep"
-    assert not config.results.database.exists()
+    assert not config.chassis.fact_store.database.exists()
 
 
 @pytest.mark.asyncio
@@ -165,13 +173,15 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
 ) -> None:
     source = write_jsonl(
         "insufficient.jsonl",
-        [{
-            "id": "one",
-            "token_name": "user-1",
-            "created": "2026-08-07T00:00:00Z",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-            "messages": [{"role": "user", "content": "hello"}],
-        }],
+        [
+            {
+                "id": "one",
+                "token_name": "user-1",
+                "created": "2026-08-07T00:00:00Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
     )
     calls = []
 
@@ -183,11 +193,9 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
     monkeypatch.setattr(
         "perf_benchmark.application.run.benchmark._probe_server_diagnostics", unexpected
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
-        dataset=DatasetConfig(
-            path=source, profile="openai-messages", work_dir=tmp_path / "work"
-        ),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
@@ -196,7 +204,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
         await run_benchmark(config)
     assert caught.value.__cause__ is None
     assert calls == ["network"]
-    assert not config.results.database.exists()
+    assert not config.chassis.fact_store.database.exists()
 
 
 @pytest.mark.asyncio
@@ -205,24 +213,28 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
 ) -> None:
     source = write_jsonl(
         "request.jsonl",
-        [{
-            "id": "one",
-            "token_name": "user-1",
-            "created": "2026-08-07T00:00:00Z",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-            "messages": [{"role": "user", "content": "hello"}],
-        }],
+        [
+            {
+                "id": "one",
+                "token_name": "user-1",
+                "created": "2026-08-07T00:00:00Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
     )
     result_db = tmp_path / "result.db"
     requests = []
     async with _server({"data": [{"id": "discovered"}]}, requests=requests) as base_url:
         await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(
+                    path=source, profile="openai-messages", work_dir=tmp_path / "work"
+                ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),

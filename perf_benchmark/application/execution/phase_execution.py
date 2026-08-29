@@ -26,9 +26,12 @@ from perf_benchmark.core import (
 from perf_benchmark.engine.kernel import load_engine, runtime_state
 from perf_benchmark.engine.support import events as engine_events
 from perf_benchmark.engine.support.observers import configured_response_observer_bindings
-from perf_benchmark.application.observability.telemetry import OnlineObservationTracker, TelemetryCollector
+from perf_benchmark.application.observability.telemetry import (
+    OnlineObservationTracker,
+    TelemetryCollector,
+)
 from perf_benchmark.application.observability.unofficial_live_series import UnofficialLiveSeries
-from perf_benchmark.application.preparation.workload_preparer import FrozenEffectiveConfig
+from perf_benchmark.application.preparation.workload_preparer import ExecutionConfig
 from perf_benchmark.results import (
     facts as result_facts,
     ingestion as fact_ingestion,
@@ -90,7 +93,7 @@ class TrialPhaseExecutor:
         self,
         *,
         run_id: str,
-        config: FrozenEffectiveConfig,
+        config: ExecutionConfig,
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         plugin_graph: PluginGraph,
@@ -448,7 +451,7 @@ class TrialPhaseExecutor:
                     "server_diagnostics": server_diagnostics,
                     "host_telemetry": host_telemetry,
                     "result_queue_high_water": self.ingestion.queue_high_water,
-                    "result_queue_capacity": self.config.results.queue_size,
+                    "result_queue_capacity": self.config.fact_store.queue_size,
                     "client_health": health,
                     "process_resources": process_resources,
                     "connector_pool": connector_after,
@@ -748,7 +751,7 @@ def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
 
 
 def _projection_policy(
-    config: FrozenEffectiveConfig,
+    config: ExecutionConfig,
     workload_compilation: FrozenWorkloadCompilation,
     plan: trial_assembly.ExecutableTrialPlan | None = None,
 ) -> dict[str, object]:

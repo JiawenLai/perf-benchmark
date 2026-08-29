@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchLimits,
-    ProfileInputBatch,
-    ProfileBatchContext,
+from perf_benchmark.corpus.normalization import (
+    BatchLimits,
+    InputBatch,
+    BatchContext,
     source_record_batch,
 )
 from perf_benchmark.datasets.path_index import iter_disk_sorted_files
@@ -96,7 +96,7 @@ class _WorkerFailure:
 
 
 class _InputBatchBuilder:
-    def __init__(self, limits: ProfileBatchLimits) -> None:
+    def __init__(self, limits: BatchLimits) -> None:
         self.limits = limits
         self.rows: list[_LoadedRow] = []
         self.source_bytes = 0
@@ -106,7 +106,7 @@ class _InputBatchBuilder:
         source_ref: str,
         source_order: int,
         value: Mapping[str, object],
-    ) -> Iterator[ProfileInputBatch]:
+    ) -> Iterator[InputBatch]:
         source_bytes = len(
             json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
         )
@@ -122,10 +122,10 @@ class _InputBatchBuilder:
         self.rows.append(_LoadedRow(source_ref, source_order, value, source_bytes))
         self.source_bytes += source_bytes
 
-    def finish(self) -> Iterator[ProfileInputBatch]:
+    def finish(self) -> Iterator[InputBatch]:
         yield from self._flush()
 
-    def _flush(self) -> Iterator[ProfileInputBatch]:
+    def _flush(self) -> Iterator[InputBatch]:
         if not self.rows:
             return
         rows, self.rows = self.rows, []
@@ -134,7 +134,7 @@ class _InputBatchBuilder:
 
     def _bounded_batches(
         self, rows: list[_LoadedRow]
-    ) -> Iterator[ProfileInputBatch]:
+    ) -> Iterator[InputBatch]:
         records = source_record_batch([item.value for item in rows])
         if _within_limits(records, self.limits):
             yield self._input_batch(rows, records)
@@ -147,10 +147,10 @@ class _InputBatchBuilder:
 
     def _input_batch(
         self, rows: list[_LoadedRow], records
-    ) -> ProfileInputBatch:
-        return ProfileInputBatch(
+    ) -> InputBatch:
+        return InputBatch(
             records,
-            ProfileBatchContext(
+            BatchContext(
                 tuple(row.source_ref for row in rows),
                 tuple(row.source_order for row in rows),
                 sum(row.source_bytes for row in rows),
@@ -194,7 +194,7 @@ class DatasetLoader:
         self.last_plan: DatasetLoadingPlan | None = None
         self.last_acquired: DatasetProvenance | None = None
 
-    def load(self, source: str | Path) -> Iterator[ProfileInputBatch]:
+    def load(self, source: str | Path) -> Iterator[InputBatch]:
         source_text = str(source)
         path = Path(source_text).expanduser().resolve()
         if not path.exists() and (
@@ -417,7 +417,7 @@ class DatasetLoader:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
 
-    def _load_remote(self, locator: str) -> Iterator[ProfileInputBatch]:
+    def _load_remote(self, locator: str) -> Iterator[InputBatch]:
         _provider, repository, revision = _parse_remote_locator(locator)
         plan = _derive_loading_plan(self.memory_bytes, "provider", 1)
         self.last_plan = plan
@@ -450,7 +450,7 @@ class DatasetLoader:
 
 def rows_to_batches(
     rows, provenance: DatasetProvenance, plan: DatasetLoadingPlan
-) -> Iterator[ProfileInputBatch]:
+) -> Iterator[InputBatch]:
     source_prefix = f"{provenance.provider}://{provenance.locator}"
     builder = _InputBatchBuilder(_profile_limits(plan))
     if hasattr(rows, "with_format"):
@@ -521,8 +521,8 @@ def _derive_loading_plan(
     )
 
 
-def _profile_limits(plan: DatasetLoadingPlan) -> ProfileBatchLimits:
-    return ProfileBatchLimits(plan.batch_rows, plan.batch_bytes, plan.memory_bytes)
+def _profile_limits(plan: DatasetLoadingPlan) -> BatchLimits:
+    return BatchLimits(plan.batch_rows, plan.batch_bytes, plan.memory_bytes)
 
 
 def _queue_put(output, item, stopped: threading.Event) -> bool:
@@ -570,7 +570,7 @@ def _allows_provider_advance(error: BaseException) -> bool:
     return False
 
 
-def _within_limits(records, limits: ProfileBatchLimits) -> bool:
+def _within_limits(records, limits: BatchLimits) -> bool:
     return (
         records.nbytes <= limits.max_bytes
         and records.nbytes <= limits.max_memory_bytes

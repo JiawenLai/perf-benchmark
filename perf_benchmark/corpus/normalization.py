@@ -10,11 +10,11 @@ import pyarrow as pa
 if TYPE_CHECKING:
     from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
 
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus.records import (
+    InputKind,
     MediaLocator,
     NormalizationRejection,
+    Sample,
 )
 from perf_benchmark.core.models import (
     AudioInput,
@@ -31,11 +31,11 @@ from perf_benchmark.datasets.preparation.canonical_arrow import (
 )
 
 
-PROFILE_CONTRACT_VERSION = "dataset-profile-arrow-v1"
+NORMALIZATION_CONTRACT_VERSION = "corpus-arrow-v1"
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileBatchLimits:
+class BatchLimits:
     max_rows: int
     max_bytes: int
     max_memory_bytes: int
@@ -46,17 +46,17 @@ class ProfileBatchLimits:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileBatchContext:
+class BatchContext:
     source_references: tuple[str, ...]
     source_orders: tuple[int, ...]
     source_bytes: int
-    limits: ProfileBatchLimits
-    contract_version: str = PROFILE_CONTRACT_VERSION
+    limits: BatchLimits
+    contract_version: str = NORMALIZATION_CONTRACT_VERSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "source_references", tuple(self.source_references))
         object.__setattr__(self, "source_orders", tuple(self.source_orders))
-        if self.contract_version != PROFILE_CONTRACT_VERSION:
+        if self.contract_version != NORMALIZATION_CONTRACT_VERSION:
             raise ValueError("unsupported Profile Arrow contract version")
         if not self.source_references or any(not value for value in self.source_references):
             raise ValueError("Profile source references must not be empty")
@@ -78,9 +78,9 @@ class ProfileBatchContext:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileInputBatch:
+class InputBatch:
     records: pa.RecordBatch
-    context: ProfileBatchContext
+    context: BatchContext
 
     def __post_init__(self) -> None:
         if not isinstance(self.records, pa.RecordBatch):
@@ -94,7 +94,7 @@ class ProfileInputBatch:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileNormalizationResult:
+class NormalizationResult:
     batches: Iterator[pa.RecordBatch]
     accepted_source_counts: Mapping[str, int]
     rejections: tuple[NormalizationRejection, ...] = ()
@@ -104,11 +104,11 @@ class ProfileNormalizationResult:
         object.__setattr__(self, "rejections", tuple(self.rejections))
 
 
-class ProfileNormalizer(Protocol):
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult: ...
+class Normalizer(Protocol):
+    def normalize(self, batch: InputBatch) -> NormalizationResult: ...
 
 
-def source_value(batch: ProfileInputBatch, index: int, name: str, default: Any = None) -> Any:
+def source_value(batch: InputBatch, index: int, name: str, default: Any = None) -> Any:
     """Read one source field from the host-owned Arrow batch."""
     column_index = batch.records.schema.get_field_index(name)
     if column_index < 0:
@@ -122,12 +122,9 @@ def source_value(batch: ProfileInputBatch, index: int, name: str, default: Any =
     return value
 
 
-def source_values(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+def source_values(batch: InputBatch, index: int) -> dict[str, Any]:
     """Build one transient source mapping for existing semantic Profile code."""
-    return {
-        name: source_value(batch, index, name)
-        for name in batch.records.schema.names
-    }
+    return {name: source_value(batch, index, name) for name in batch.records.schema.names}
 
 
 def source_record_batch(rows: Sequence[Mapping[str, Any]]) -> pa.RecordBatch:
@@ -153,23 +150,21 @@ def source_record_batch(rows: Sequence[Mapping[str, Any]]) -> pa.RecordBatch:
 
 
 def canonical_result(
-    source: ProfileInputBatch,
-    records: Iterable[CanonicalWorkloadRecord],
+    source: InputBatch,
+    records: Iterable[Sample],
     *,
     accepted_source_counts: Mapping[str, int],
     rejections: Iterable[NormalizationRejection] = (),
-) -> ProfileNormalizationResult:
-    return ProfileNormalizationResult(
+) -> NormalizationResult:
+    return NormalizationResult(
         _canonical_batches(records, source.context.limits),
         accepted_source_counts,
         tuple(rejections),
     )
 
 
-def _canonical_batches(
-    records: Iterable[CanonicalWorkloadRecord], limits: ProfileBatchLimits
-) -> Iterator[pa.RecordBatch]:
-    buffered: list[CanonicalWorkloadRecord] = []
+def _canonical_batches(records: Iterable[Sample], limits: BatchLimits) -> Iterator[pa.RecordBatch]:
+    buffered: list[Sample] = []
     buffered_batch: pa.RecordBatch | None = None
     for record in records:
         candidate = [*buffered, record]
@@ -190,26 +185,23 @@ def _canonical_batches(
         yield buffered_batch
 
 
-def _within_limits(batch: pa.RecordBatch, limits: ProfileBatchLimits) -> bool:
-    return (
-        batch.nbytes <= limits.max_bytes
-        and batch.nbytes <= limits.max_memory_bytes
-    )
+def _within_limits(batch: pa.RecordBatch, limits: BatchLimits) -> bool:
+    return batch.nbytes <= limits.max_bytes and batch.nbytes <= limits.max_memory_bytes
 
 
-def normalize_profile_batch(
-    normalizer: ProfileNormalizer,
-    batch: ProfileInputBatch,
+def normalize_batch(
+    normalizer: Normalizer,
+    batch: InputBatch,
     profile_identity: str,
     *,
     capabilities: ProfileCapabilities,
     unit_kind: str,
-) -> ProfileNormalizationResult:
-    if not isinstance(batch, ProfileInputBatch):
-        raise TypeError("Profile normalizers accept only ProfileInputBatch")
+) -> NormalizationResult:
+    if not isinstance(batch, InputBatch):
+        raise TypeError("Profile normalizers accept only InputBatch")
     result = normalizer.normalize(batch)
-    if not isinstance(result, ProfileNormalizationResult):
-        raise TypeError("Profile normalizer must return ProfileNormalizationResult")
+    if not isinstance(result, NormalizationResult):
+        raise TypeError("Profile normalizer must return NormalizationResult")
     if not isinstance(result.batches, Iterator):
         raise TypeError("Profile output batches must be a streaming iterator")
     accepted = result.accepted_source_counts
@@ -226,17 +218,14 @@ def normalize_profile_batch(
     source_refs = tuple(batch.context.source_references)
     if len(set(rejected)) != len(rejected):
         raise ValueError("Profile source coverage must not contain duplicate references")
-    if (
-        set(accepted).intersection(rejected)
-        or set(accepted).union(rejected) != set(source_refs)
-    ):
+    if set(accepted).intersection(rejected) or set(accepted).union(rejected) != set(source_refs):
         raise ValueError("Profile result must cover every input source reference")
     if any(
         isinstance(count, bool) or not isinstance(count, int) or count <= 0
         for count in accepted.values()
     ):
         raise ValueError("Profile accepted source counts must be positive integers")
-    return ProfileNormalizationResult(
+    return NormalizationResult(
         _validated_batches(
             result.batches,
             batch.context.limits,
@@ -250,7 +239,7 @@ def normalize_profile_batch(
 
 def _validated_batches(
     batches: Iterator[pa.RecordBatch],
-    limits: ProfileBatchLimits,
+    limits: BatchLimits,
     *,
     expected_output_rows: int,
     capabilities: ProfileCapabilities,
@@ -282,25 +271,21 @@ def _validated_batches(
 
 
 def _validate_capabilities(
-    record: CanonicalWorkloadRecord,
+    record: Sample,
     capabilities: ProfileCapabilities,
 ) -> None:
     model_input_kind = _model_input_kind(record.model_input)
     if record.input_kind is not model_input_kind:
         raise ValueError("Profile output input kind does not match its model input")
     if record.input_kind not in capabilities.input_kinds:
-        raise ValueError(
-            f"Profile output input kind {record.input_kind.value!r} is not declared"
-        )
+        raise ValueError(f"Profile output input kind {record.input_kind.value!r} is not declared")
     media_kinds = _record_media_kinds(record)
     unsupported = media_kinds.difference(capabilities.media_kinds)
     if unsupported:
-        raise ValueError(
-            f"Profile output media kind {sorted(unsupported)!r} is not declared"
-        )
+        raise ValueError(f"Profile output media kind {sorted(unsupported)!r} is not declared")
 
 
-def _record_media_kinds(record: CanonicalWorkloadRecord) -> set[str]:
+def _record_media_kinds(record: Sample) -> set[str]:
     model_input = record.model_input
     if isinstance(model_input, AudioInput):
         return {model_input.media.kind}
@@ -315,13 +300,13 @@ def _record_media_kinds(record: CanonicalWorkloadRecord) -> set[str]:
     }
 
 
-def _model_input_kind(model_input: object) -> CanonicalInputKind:
+def _model_input_kind(model_input: object) -> InputKind:
     for model_type, input_kind in (
-        (ChatInput, CanonicalInputKind.CHAT),
-        (CompletionInput, CanonicalInputKind.COMPLETION),
-        (EmbeddingInput, CanonicalInputKind.EMBEDDING),
-        (RerankInput, CanonicalInputKind.RERANK),
-        (AudioInput, CanonicalInputKind.AUDIO),
+        (ChatInput, InputKind.CHAT),
+        (CompletionInput, InputKind.COMPLETION),
+        (EmbeddingInput, InputKind.EMBEDDING),
+        (RerankInput, InputKind.RERANK),
+        (AudioInput, InputKind.AUDIO),
     ):
         if isinstance(model_input, model_type):
             return input_kind
@@ -329,15 +314,15 @@ def _model_input_kind(model_input: object) -> CanonicalInputKind:
 
 
 __all__ = [
-    "PROFILE_CONTRACT_VERSION",
-    "ProfileBatchContext",
-    "ProfileBatchLimits",
-    "ProfileInputBatch",
-    "ProfileNormalizationResult",
-    "ProfileNormalizer",
+    "NORMALIZATION_CONTRACT_VERSION",
+    "BatchContext",
+    "BatchLimits",
+    "InputBatch",
+    "NormalizationResult",
+    "Normalizer",
     "canonical_records",
     "canonical_result",
-    "normalize_profile_batch",
+    "normalize_batch",
     "source_record_batch",
     "source_value",
     "source_values",

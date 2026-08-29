@@ -21,7 +21,7 @@ class MultimodalProtocolConfig(ProtocolConfig):
 
 class MultimodalProtocolPlugin(ProtocolPlugin):
     plugin = "openai-multimodal"
-    config_schema = MultimodalProtocolConfig
+    config_model = MultimodalProtocolConfig
     protocol_type = OpenAIMultimodalProtocolPluginConfig
     runtime = ProtocolRuntimeDefinition(
         OpenAIChatClient,
@@ -33,7 +33,7 @@ class MultimodalProtocolPlugin(ProtocolPlugin):
 
 
 PLUGIN = MultimodalProtocolPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 MultimodalProtocolFactory = MultimodalProtocolPlugin
 
 

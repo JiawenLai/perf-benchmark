@@ -19,13 +19,13 @@ from perf_benchmark.core.models import (
     Message,
     TextPart,
 )
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
+from perf_benchmark.corpus import (
+    InputKind,
     MediaLocator,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizer,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    Normalizer,
     source_values,
 )
 
@@ -40,7 +40,7 @@ class EmptyProfileSettings(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ProfileCapabilities:
-    input_kinds: tuple[CanonicalInputKind, ...]
+    input_kinds: tuple[InputKind, ...]
     unit_kinds: tuple[str, ...]
     media_kinds: tuple[str, ...] = ()
     allows_rejections: bool = False
@@ -54,15 +54,14 @@ class ProfileCapabilities:
         media_kinds = tuple(self.media_kinds)
         if not input_kinds:
             raise ValueError("Profile capability input kind must not be empty")
-        if any(not isinstance(value, CanonicalInputKind) for value in input_kinds):
-            raise TypeError("Profile capability input kind must use CanonicalInputKind")
+        if any(not isinstance(value, InputKind) for value in input_kinds):
+            raise TypeError("Profile capability input kind must use InputKind")
         if not unit_kinds or any(value not in {"independent", "session"} for value in unit_kinds):
             raise ValueError("Profile capability unit kind is invalid")
         if any(value not in {"image", "audio", "video"} for value in media_kinds):
             raise ValueError("Profile capability media kind is invalid")
         if any(
-            len(values) != len(set(values))
-            for values in (input_kinds, unit_kinds, media_kinds)
+            len(values) != len(set(values)) for values in (input_kinds, unit_kinds, media_kinds)
         ):
             raise ValueError("Profile capabilities must not contain duplicate values")
         if any(
@@ -85,16 +84,16 @@ class ProfileDefinition:
     name: str
     version: str
     capabilities: ProfileCapabilities
-    factory: Callable[[Mapping[str, Any]], ProfileNormalizer]
+    factory: Callable[[Mapping[str, Any]], Normalizer]
     settings_model: type[BaseModel]
     origin: str = "builtin"
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not isinstance(self.version, str):
             raise TypeError("profile identity must use text")
-        if not _PROFILE_IDENTITY_PART.fullmatch(
-            self.name
-        ) or not _PROFILE_IDENTITY_PART.fullmatch(self.version):
+        if not _PROFILE_IDENTITY_PART.fullmatch(self.name) or not _PROFILE_IDENTITY_PART.fullmatch(
+            self.version
+        ):
             raise ValueError("profile identity must use stable name and version characters")
         if not isinstance(self.capabilities, ProfileCapabilities):
             raise TypeError("Profile capabilities must use ProfileCapabilities")
@@ -113,7 +112,7 @@ class ProfileDefinition:
     def validate_settings(self, values: Mapping[str, Any]) -> Mapping[str, Any]:
         return self.settings_model.model_validate(dict(values)).model_dump(mode="python")
 
-    def create(self, values: Mapping[str, Any]) -> ProfileNormalizer:
+    def create(self, values: Mapping[str, Any]) -> Normalizer:
         normalizer = self.instantiate(self.validate_settings(values))
         try:
             return self.validate_normalizer(normalizer)
@@ -129,7 +128,7 @@ class ProfileDefinition:
         return self.factory(settings)
 
     @staticmethod
-    def validate_normalizer(normalizer: object) -> ProfileNormalizer:
+    def validate_normalizer(normalizer: object) -> Normalizer:
         if not callable(getattr(normalizer, "normalize", None)):
             raise TypeError("Profile normalizer factory must return a normalizer")
         return normalizer
@@ -186,6 +185,7 @@ class ProfileCatalog:
             available = ", ".join(sorted(self._definitions)) or "<none>"
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
+
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     from perf_benchmark.plugins.host.discovery import iter_plugins
 
@@ -196,16 +196,14 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     )
 
 
-def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+def _row(batch: InputBatch, index: int) -> dict[str, Any]:
     row = source_values(batch, index)
     if not isinstance(row, Mapping):
-        raise ValueError(
-            f"{batch.context.source_references[index]}: expected an object"
-        )
+        raise ValueError(f"{batch.context.source_references[index]}: expected an object")
     return dict(row)
 
 
-def _accepted_one_per_source(batch: ProfileInputBatch) -> dict[str, int]:
+def _accepted_one_per_source(batch: InputBatch) -> dict[str, int]:
     return {source_ref: 1 for source_ref in batch.context.source_references}
 
 
@@ -228,9 +226,7 @@ def _required_text(row: Mapping[str, Any], field_name: str, source_ref: str) -> 
     return value
 
 
-def _required_non_negative_int(
-    row: Mapping[str, Any], field_name: str, source_ref: str
-) -> int:
+def _required_non_negative_int(row: Mapping[str, Any], field_name: str, source_ref: str) -> int:
     value = row.get(field_name)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"{source_ref}: {field_name} must be a non-negative integer")
@@ -264,7 +260,9 @@ def _message(value: object, source_ref: str) -> Message:
     if not isinstance(role, str) or not role:
         raise ValueError(f"{source_ref}: message role must be non-empty text")
     content = _content(value.get("content"), source_ref)
-    extra = {str(key): _copy_json(item) for key, item in value.items() if key not in {"role", "content"}}
+    extra = {
+        str(key): _copy_json(item) for key, item in value.items() if key not in {"role", "content"}
+    }
     return Message(role, content, extra)
 
 
@@ -347,7 +345,7 @@ def _copy_json(value: Any) -> Any:
     return value
 
 
-# Stable Plugin ids for Profiles that keep a shorter Activation name.
+# Stable Plugin ids for Profiles that keep a shorter Plugin instance name.
 _PROFILE_PLUGIN_IDS = MappingProxyType(
     {
         "sharegpt-multi": "sharegpt-dataset",
@@ -356,7 +354,7 @@ _PROFILE_PLUGIN_IDS = MappingProxyType(
 
 
 def dataset_plugin_id_for_profile(profile: str) -> str:
-    """Return the Dataset Plugin Activation id for a Profile name."""
+    """Return the Dataset Plugin id for a Profile name."""
 
     return _PROFILE_PLUGIN_IDS.get(profile, f"{profile}-dataset")
 

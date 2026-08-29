@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> ADR-0094 replaces Catalog / Activation terminology with `PluginRegistry`, `PluginSpec`, and `PluginInstance`.
+> Source grouping remains packaging only.
+
 Plugin implementations may live together under
 `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}` and may be published in one distribution to
 keep maintenance coherent. Source location and packaging do not classify a Plugin as installed or third-party:

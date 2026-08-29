@@ -16,7 +16,7 @@ class BottleneckAnalyzerConfig(BaseModel):
 
 class BottleneckAnalyzerPlugin(ObservationPlugin):
     plugin = "bottleneck-analyzer"
-    config_schema = BottleneckAnalyzerConfig
+    config_model = BottleneckAnalyzerConfig
     provides = ("analyzer",)
 
     def analyze(self, config: BottleneckAnalyzerConfig, database, baseline_set):
@@ -25,7 +25,7 @@ class BottleneckAnalyzerPlugin(ObservationPlugin):
 
 
 PLUGIN = BottleneckAnalyzerPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 
 
 def register(catalog) -> None:
@@ -36,7 +36,7 @@ __all__ = [
     "BottleneckAnalyzer",
     "BottleneckAnalyzerConfig",
     "BottleneckAnalyzerPlugin",
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "register",
 ]

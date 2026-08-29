@@ -14,7 +14,6 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     RootModel,
-    PrivateAttr,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -29,8 +28,6 @@ from perf_benchmark.core.models import (
     ExhaustionPolicy,
 )
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.datasets import selection_config as _selection_config
-from perf_benchmark.results import quality_config as _quality_config
 from perf_benchmark.scheduling.specs import (
     ContextConfig,
     RecordedContextConfig,
@@ -240,9 +237,9 @@ class TargetConfig(StrictModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
+
 class LocalTokenizerConfig(StrictModel):
     path: Path
-    trust_remote_code: bool = False
     source_model: str | None = None
     source_revision: str | None = None
     source_provider: Literal["local", "huggingface", "modelscope", "bundled"] = "local"
@@ -345,9 +342,7 @@ class DatasetConfig(StrictModel):
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
         if self.path is None and self.generation is None:
-            raise ValueError(
-                "dataset.path is required unless source-free generation is configured"
-            )
+            raise ValueError("dataset.path is required unless source-free generation is configured")
         if self.generation is not None:
             source_free = isinstance(self.generation, TokenizerRandomGenerationConfig)
             if source_free and self.path is not None:
@@ -368,9 +363,7 @@ class DatasetConfig(StrictModel):
             max(4 * 1024 * 1024, self.memory_budget_mb * 1024 * 1024 // 4),
         )
         if prefetch_bytes + sqlite_cache_bytes > budget_bytes:
-            raise ValueError(
-                "prefetch and SQLite cache limits exceed dataset memory budget"
-            )
+            raise ValueError("prefetch and SQLite cache limits exceed dataset memory budget")
         if self.media_max_item_bytes > self.media_max_aggregate_bytes:
             raise ValueError("media_max_item_bytes cannot exceed media_max_aggregate_bytes")
         if self.media_max_items_per_request > self.media_max_items:
@@ -548,6 +541,7 @@ class ClosedLoopTrialsConfig(_TrialsConfigBase):
     def point_capacities(self) -> tuple[int, ...]:
         return self.concurrencies
 
+
 def _normalize_arrival_concurrencies(value):
     if isinstance(value, str):
         normalized = value.strip().lower()
@@ -580,11 +574,13 @@ class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
 
     @model_validator(mode="after")
     def validate_points(self):
-        if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
+        if (
+            self.concurrencies == "unlimited"
+            and self.measured_candidates_count.multiplier is not None
+        ):
             raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
         if self.concurrencies != "unlimited" and (
-            not self.concurrencies
-            or len(set(self.concurrencies)) != len(self.concurrencies)
+            not self.concurrencies or len(set(self.concurrencies)) != len(self.concurrencies)
         ):
             raise ValueError("trials.concurrencies must contain unique positive values")
         return self
@@ -608,8 +604,11 @@ class OpenLoopTrialsConfig(_ArrivalDrivenTrialsConfig):
     @classmethod
     def validate_finite_rate(cls, value: float) -> float:
         if not math.isfinite(value):
-            raise ValueError("open-loop request_rate must be finite; request_rate=inf is not closed-loop")
+            raise ValueError(
+                "open-loop request_rate must be finite; request_rate=inf is not closed-loop"
+            )
         return value
+
 
 class HistoricalTrialsConfig(_ArrivalDrivenTrialsConfig):
     kind: Literal["historical"] = "historical"
@@ -731,9 +730,7 @@ class RemoteSyncConfig(StrictModel):
         values = {field: os.getenv(name) for field, name in names.items()}
         missing = [name for field, name in names.items() if not values[field]]
         if missing:
-            raise ValueError(
-                "missing MySQL runtime environment variables: " + ", ".join(missing)
-            )
+            raise ValueError("missing MySQL runtime environment variables: " + ", ".join(missing))
         values["connect_timeout_s"] = connect_timeout_s
         return cls.model_validate(values)
 
@@ -813,78 +810,9 @@ class ResultsConfig(StrictModel):
             raise ValueError("results.sinks cannot bind the same Result Sink Plugin twice")
         return self
 
+
 class _GlobalSeedConfig(StrictModel):
     seed: int = 2024
-
-
-class EffectiveConfig(_GlobalSeedConfig):
-    metadata: MetadataConfig = Field(default_factory=MetadataConfig)
-    target: TargetConfig
-    dataset: DatasetConfig
-    selection: _selection_config.SelectionConfigModel = Field(
-        default_factory=_selection_config.SelectionConfigModel
-    )
-    trials: TrialPlannerPluginConfig
-    warmup: WarmupPlannerPluginConfig | None = None
-    cancel: ResponseCancellationConfig | None = None
-    retry: RequestRetryConfig | None = None
-    quality: _quality_config.QualityConfig = Field(
-        default_factory=_quality_config.QualityConfig
-    )
-    results: ResultsConfig
-    _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
-    _contract_bindings: tuple[dict[str, Any], ...] = PrivateAttr(default=())
-
-    @property
-    def plugin_set(self) -> tuple[dict[str, Any], ...]:
-        return self._plugin_set
-
-    @property
-    def contract_bindings(self) -> tuple[dict[str, Any], ...]:
-        return self._contract_bindings
-
-    def attach_plugin_provenance(
-        self,
-        plugin_set: tuple[dict[str, Any], ...],
-        contract_bindings: tuple[dict[str, Any], ...],
-    ) -> "EffectiveConfig":
-        self._plugin_set = plugin_set
-        self._contract_bindings = contract_bindings
-        return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_removed_contract(cls, value):
-        if not isinstance(value, dict):
-            return value
-        replacements = {
-            "sampling": "selection",
-            "sweep": "trials",
-            "output": "results",
-            "workload": "trials",
-            "traffic": "trials",
-        }
-        for removed, replacement in replacements.items():
-            if removed in value:
-                raise ValueError(
-                    f"config table {removed!r} is retired; use {replacement!r}"
-                )
-        return value
-
-    @model_validator(mode="after")
-    def validate_unit_kind(self):
-        session_trial = isinstance(
-            self.trials,
-            (FixedActiveSessionsTrialsConfig, SessionRequestRateTrialsConfig),
-        )
-        if not session_trial and self.warmup is not None and self.warmup.kind == "first-turn":
-            raise ValueError("warmup.kind='first-turn' requires a Session Trial")
-        if session_trial and self.warmup is not None and self.warmup.kind in {
-            "request-count",
-            "request-ratio",
-        }:
-            raise ValueError("request-count/request-ratio warmup requires independent Trials")
-        return self
 
 
 class DatasetStatsConfig(_GlobalSeedConfig):

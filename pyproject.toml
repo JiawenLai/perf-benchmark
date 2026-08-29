@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.23"]
 datasets = ["openpyxl>=3.1"]
-tokenizers = ["transformers>=4.40", "tiktoken>=0.7"]
+tokenizers = ["tokenizers>=0.22", "huggingface-hub>=0.34"]
 huggingface = ["datasets>=2.19"]
 mysql = ["pymysql>=1.1"]
 
@@ -35,6 +35,7 @@ dev = [
   "pytest>=8",
   "pytest-asyncio>=0.23",
   "ruff>=0.12",
+  "tokenizers>=0.22",
 ]
 
 [tool.uv]
@@ -45,9 +46,6 @@ perf-benchmark = "perf_benchmark.cli.entrypoint:console_main"
 
 [project.entry-points."perf_benchmark.plugins"]
 builtin = "perf_benchmark.plugins:register"
-
-[project.entry-points."perf_benchmark.dataset_loaders"]
-builtin = "perf_benchmark.plugins.loader:register_loaders"
 
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
@@ -70,8 +68,6 @@ perf_benchmark = [
 "repository/tokenizer/deepseek-v3-2" = ["repository/tokenizer/deepseek-v3-2/*.json", "repository/tokenizer/deepseek-v3-2/LICENSE"]
 "repository/tokenizer/deepseek-v4" = ["repository/tokenizer/deepseek-v4/*.json", "repository/tokenizer/deepseek-v4/LICENSE"]
 "repository/tokenizer/glm-5" = ["repository/tokenizer/glm-5/*.json", "repository/tokenizer/glm-5/*.jinja", "repository/tokenizer/glm-5/LICENSE"]
-"repository/tokenizer/kimi-k2" = ["repository/tokenizer/kimi-k2/*.json", "repository/tokenizer/kimi-k2/*.jinja", "repository/tokenizer/kimi-k2/*.py", "repository/tokenizer/kimi-k2/*.model", "repository/tokenizer/kimi-k2/*.md", "repository/tokenizer/kimi-k2/LICENSE"]
-"repository/tokenizer/kimi-k2-5" = ["repository/tokenizer/kimi-k2-5/*.json", "repository/tokenizer/kimi-k2-5/*.jinja", "repository/tokenizer/kimi-k2-5/*.py", "repository/tokenizer/kimi-k2-5/*.model", "repository/tokenizer/kimi-k2-5/*.md", "repository/tokenizer/kimi-k2-5/LICENSE"]
 "repository/tokenizer/qwen3-5" = ["repository/tokenizer/qwen3-5/*.json", "repository/tokenizer/qwen3-5/*.jinja", "repository/tokenizer/qwen3-5/*.txt", "repository/tokenizer/qwen3-5/LICENSE"]
 
 [tool.pytest.ini_options]

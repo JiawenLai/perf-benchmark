@@ -25,7 +25,7 @@ from perf_benchmark.cli.direct_config import (
 )
 from perf_benchmark.cli.errors import CliInputError, redact_runtime_secrets
 from perf_benchmark.cli.logging_config import configure_logging, default_log_file
-from perf_benchmark.config import load_effective_config
+from perf_benchmark.config import load_benchmark
 from perf_benchmark.results.evidence import iter_sweep_point_evidence
 
 
@@ -156,7 +156,7 @@ def _main(values: Sequence[str]) -> int:
     if args.command == "tui":
         return run_tui(args)
     try:
-        config = load_effective_config(
+        config = load_benchmark(
             args.config,
             overrides=args.set,
             direct_overrides=direct_config_overrides(args),

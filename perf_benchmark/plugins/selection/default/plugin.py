@@ -18,7 +18,7 @@ class SelectionPluginConfig(SelectionConfigModel):
 
 class DefaultSelectionPlugin(SelectionPlugin):
     plugin = "selection"
-    config_schema = SelectionPluginConfig
+    config_model = SelectionPluginConfig
 
     def create(
         self,
@@ -29,7 +29,7 @@ class DefaultSelectionPlugin(SelectionPlugin):
 
 
 PLUGIN = DefaultSelectionPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 SelectionPluginFactory = DefaultSelectionPlugin
 
 
@@ -38,7 +38,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "DefaultSelectionPlugin",
     "PLUGIN",
     "SelectionPluginConfig",

@@ -22,16 +22,24 @@ from perf_benchmark.config.models import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.corpus import InputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.engine.resolution.workload import CONTROLLERS
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog, PluginDescriptor
+from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
 from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
-from support import configured_effective_config
+from support import configured_benchmark
 
-PUBLIC_CONTRACTS = ("dataset", "workload", "protocol", "selection", "reporter", "exporter", "result-sink")
+PUBLIC_CONTRACTS = (
+    "dataset",
+    "workload",
+    "protocol",
+    "selection",
+    "reporter",
+    "exporter",
+    "result-sink",
+)
 
 # Deterministic compile/reject budgets when the full cartesian product is large.
 _MAX_LEGAL_COMPILE = 64
@@ -41,15 +49,15 @@ _GENERATED_INPUT_KINDS = frozenset({"chat", "completion", "embedding", "rerank"}
 _GENERATED_UNIT_KINDS = frozenset({"independent", "session"})
 
 
-def _catalog() -> IndependentPluginCatalog:
-    catalog = IndependentPluginCatalog()
+def _catalog() -> PluginRegistry:
+    catalog = PluginRegistry()
     register(catalog)
     catalog.freeze()
     return catalog
 
 
 def _normalize_kind(value: object) -> str:
-    return value.value if isinstance(value, CanonicalInputKind) else str(value)
+    return value.value if isinstance(value, InputKind) else str(value)
 
 
 def _workload_unit_kind(plugin: str) -> str:
@@ -59,54 +67,44 @@ def _workload_unit_kind(plugin: str) -> str:
 
 
 def _dataset_capabilities(
-    catalog: IndependentPluginCatalog,
+    catalog: PluginRegistry,
 ) -> dict[str, tuple[frozenset[str], frozenset[str]]]:
     out: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
-    for item in catalog.installed():
-        if "dataset" not in item["provides"]:
-            continue
-        descriptor = catalog.resolve(item["plugin"])
+    for item in catalog.all("dataset"):
+        descriptor = item
         factory = descriptor.factory
         if isinstance(factory, SourceDatasetPlugin):
             caps = factory.capabilities
-            out[item["plugin"]] = (
+            out[item.name] = (
                 frozenset(_normalize_kind(kind) for kind in caps.input_kinds),
                 frozenset(caps.unit_kinds),
             )
-        elif item["plugin"] == "generated-dataset":
-            out[item["plugin"]] = (_GENERATED_INPUT_KINDS, _GENERATED_UNIT_KINDS)
+        elif item.name == "generated-dataset":
+            out[item.name] = (_GENERATED_INPUT_KINDS, _GENERATED_UNIT_KINDS)
         else:
-            raise AssertionError(f"unhandled Dataset Plugin for matrix: {item['plugin']!r}")
+            raise AssertionError(f"unhandled Dataset Plugin for matrix: {item.name!r}")
     return out
 
 
-def _protocol_input_kinds(catalog: IndependentPluginCatalog) -> dict[str, frozenset[str]]:
+def _protocol_input_kinds(catalog: PluginRegistry) -> dict[str, frozenset[str]]:
     context = DefinitionCompileContext(Path("facts.sqlite"))
     out: dict[str, frozenset[str]] = {}
-    for item in catalog.installed():
-        if "protocol" not in item["provides"]:
-            continue
-        activation = catalog.activate(
-            {"name": "target", "plugin": item["plugin"], "config": {"base_url": "http://matrix"}},
-            expected_scope="run",
-        )
-        provider = catalog.create_provider(activation, "protocol", context)
+    for item in catalog.all("protocol"):
+        provider = catalog.create(
+            "protocol", item.name, {"base_url": "http://matrix"}, context=context
+        ).provider
         assert isinstance(provider, ProtocolProvider)
-        out[item["plugin"]] = frozenset(
+        out[item.name] = frozenset(
             _normalize_kind(kind) for kind in provider.capabilities.get("input_kinds", ())
         )
     return out
 
 
 def _capability_combinations(
-    catalog: IndependentPluginCatalog,
+    catalog: PluginRegistry,
 ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     datasets = _dataset_capabilities(catalog)
-    workloads = {
-        item["plugin"]: _workload_unit_kind(item["plugin"])
-        for item in catalog.installed()
-        if "workload" in item["provides"]
-    }
+    workloads = {item.name: _workload_unit_kind(item.name) for item in catalog.all("workload")}
     protocols = _protocol_input_kinds(catalog)
     assert datasets and workloads and protocols
     assert set(workloads) == set(CONTROLLERS)
@@ -212,7 +210,7 @@ def _definition(
 ) -> dict[str, object]:
     return {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": dataset,
@@ -241,13 +239,12 @@ def _definition(
 
 def test_matrix_discovers_every_public_plugin_identity() -> None:
     catalog = _catalog()
-    installed = catalog.installed()
+    installed = catalog.all()
     assert installed
     by_contract = {contract: set() for contract in PUBLIC_CONTRACTS}
     for item in installed:
-        for contract in item["provides"]:
-            if contract in by_contract:
-                by_contract[contract].add(item["plugin"])
+        if item.kind in by_contract:
+            by_contract[item.kind].add(item.name)
     for contract, plugins in by_contract.items():
         assert plugins, f"Catalog must install at least one {contract!r} Plugin"
 
@@ -260,11 +257,7 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
 
     datasets = _dataset_capabilities(catalog)
     protocols = _protocol_input_kinds(catalog)
-    workloads = {
-        item["plugin"]: _workload_unit_kind(item["plugin"])
-        for item in catalog.installed()
-        if "workload" in item["provides"]
-    }
+    workloads = {item.name: _workload_unit_kind(item.name) for item in catalog.all("workload")}
 
     for dataset, workload, protocol in _sample(legal, _MAX_LEGAL_COMPILE):
         input_kinds, _unit_kinds = datasets[dataset]
@@ -279,8 +272,8 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
                 workload_unit=workloads[workload],
             )
         )
-        assert compiled.plugin_set
-        assert {item["plugin"] for item in compiled.plugin_set} >= {
+        assert compiled.instances
+        assert {item.plugin for item in compiled.instances} >= {
             dataset,
             workload,
             protocol,
@@ -288,11 +281,7 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
         }
 
     # Profile-backed illegal combos fail at graph assembly (pre-I/O).
-    rejectable = [
-        combo
-        for combo in illegal
-        if combo[0] != "generated-dataset"
-    ]
+    rejectable = [combo for combo in illegal if combo[0] != "generated-dataset"]
     for dataset, workload, protocol in _sample(rejectable, _MAX_ILLEGAL_REJECT):
         input_kinds, unit_kinds = datasets[dataset]
         needed_unit = workloads[workload]
@@ -314,7 +303,7 @@ def test_capability_metadata_generates_legal_and_illegal_combinations(tmp_path: 
             compiled.dataset.profile,
             compiled.dataset.profile_settings,
         )
-        input_kind = CanonicalInputKind(preferred_kind)
+        input_kind = InputKind(preferred_kind)
         with pytest.raises((ValueError, ProtocolCompatibilityError)):
             build_plugin_graph(
                 compiled,
@@ -329,7 +318,7 @@ def test_incompatible_modality_fails_before_io(tmp_path: Path) -> None:
     """Session workload × independent-only profile fails at graph assembly (pre-I/O)."""
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -358,7 +347,7 @@ def test_incompatible_modality_fails_before_io(tmp_path: Path) -> None:
 def test_incompatible_protocol_input_kind_fails_before_io() -> None:
     capabilities = {"input_kinds": ("embedding",), "streaming": False}
     with pytest.raises(ProtocolCompatibilityError, match="does not support canonical input kind"):
-        validate_protocol_capabilities(CanonicalInputKind.CHAT, "openai-embeddings", capabilities)
+        validate_protocol_capabilities(InputKind.CHAT, "openai-embeddings", capabilities)
 
 
 def test_incompatible_chunk_cancel_fails_before_io(tmp_path: Path) -> None:
@@ -367,7 +356,7 @@ def test_incompatible_chunk_cancel_fails_before_io(tmp_path: Path) -> None:
     cancel = ResponseCancellationConfig.model_validate(
         {"chunk": {"distribution": "constant", "value": 1}}
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(
             base_url="http://localhost",
             protocol={"kind": "openai-chat", "stream": False},
@@ -393,7 +382,7 @@ def test_incompatible_chunk_cancel_fails_before_io(tmp_path: Path) -> None:
 def test_legal_modality_combination_compiles(tmp_path: Path) -> None:
     data = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
-        "activations": [
+        "plugins": [
             {
                 "name": "dataset",
                 "plugin": "openai-messages-dataset",
@@ -422,7 +411,7 @@ def test_legal_modality_combination_compiles(tmp_path: Path) -> None:
     )
     assert graph.plugin("workload").plugin == "fixed-concurrency"
     assert graph.plugin("protocol").plugin == "openai-chat"
-    assert config.plugin_set
+    assert config.instances
     assert graph.manifest_hash()
 
 
@@ -433,48 +422,46 @@ def test_synthetic_third_party_plugin_follows_catalog_rules() -> None:
     class SyntheticSelectionConfig(SelectionConfigModel):
         model_config = ConfigDict(extra="forbid", frozen=True)
 
-    def factory(config: SyntheticSelectionConfig, _context: DefinitionCompileContext) -> SelectionCompilation:
+    def factory(
+        config: SyntheticSelectionConfig, _context: DefinitionCompileContext
+    ) -> SelectionCompilation:
         return SelectionCompilation(config=SelectionConfigModel.model_validate(config))
 
-    catalog = IndependentPluginCatalog()
+    catalog = PluginRegistry()
     catalog.register(
-        PluginDescriptor(
-            plugin="acme-synthetic-selection",
+        PluginSpec(
+            name="acme-synthetic-selection",
+            kind="selection",
             version="1",
-            scope="run",
-            config_schema=SyntheticSelectionConfig,
-            provides=("selection",),
+            config_model=SyntheticSelectionConfig,
             factory=factory,
             source="tests.synthetic.third_party",
-            content_digest="synthetic-matrix",
         )
     )
     catalog.freeze()
 
-    activation = catalog.activate(
-        {"name": "selection", "plugin": "acme-synthetic-selection", "config": {}},
-        expected_scope="run",
-    )
-    assert activation.plugin == "acme-synthetic-selection"
-    assert activation.provides == ("selection",)
-    assert activation.manifest["source"] == "tests.synthetic.third_party"
-    provider = catalog.create_provider(
-        activation,
+    instance = catalog.create(
         "selection",
-        DefinitionCompileContext(Path("facts.sqlite")),
+        "acme-synthetic-selection",
+        {},
+        context=DefinitionCompileContext(Path("facts.sqlite")),
+        instance_name="selection",
     )
+    assert instance.plugin == "acme-synthetic-selection"
+    assert instance.kind == "selection"
+    assert catalog.resolve("selection", instance.plugin).source == "tests.synthetic.third_party"
+    provider = instance.provider
     assert isinstance(provider, SelectionCompilation)
-    assert "acme-synthetic-selection" in {item["plugin"] for item in catalog.installed()}
-    with pytest.raises(ValueError, match="unknown Plugin"):
-        catalog.resolve("selection")
+    assert "acme-synthetic-selection" in {item.name for item in catalog.all()}
+    with pytest.raises(ValueError, match="unknown plugin"):
+        catalog.resolve_plugin("selection")
     with pytest.raises(RuntimeError, match="frozen"):
         catalog.register(
-            PluginDescriptor(
-                plugin="acme-late",
+            PluginSpec(
+                name="acme-late",
+                kind="selection",
                 version="1",
-                scope="run",
-                config_schema=SyntheticSelectionConfig,
-                provides=("selection",),
+                config_model=SyntheticSelectionConfig,
                 factory=factory,
                 source="tests.synthetic.late",
             )

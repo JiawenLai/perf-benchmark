@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> ADR-0094 simplifies the Plugin object model; the three-stage lifecycle, private Policy boundary, and
+> observation authority decisions below remain in force.
+
 The benchmark keeps a three-stage lifecycle: Workload Preparation, Load Execution, and Result Processing. Workload Preparation has two fixed sub-stages, Dataset Load/Normalization and Selection/Materialization; they exchange identity-bearing artifacts rather than unbounded Python collections. Dataset Load/Normalization returns a Canonical Dataset Artifact Reference plus preparation/rejection facts. Selection/Materialization returns a Selection Reference, Prepared Workload Reference, and protocol-independent Request Templates/Controls; a Protocol Plugin creates the final wire body only while executing an Attempt.
 
 The Benchmark Chassis owns `LoadEngine.run_trial(frozen TrialInput)`, runtime state, Session/Turn scheduling, Attempt lifecycle, terminalization, bounded cleanup, and the one-way `typed command -> applied state transition -> immutable Host Event` flow. `run_trial` returns only a bounded Trial Execution Summary; authoritative per-request, Attempt, Session, and event evidence is persisted through the event flow.

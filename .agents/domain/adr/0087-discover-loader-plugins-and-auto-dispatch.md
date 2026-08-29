@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: ADR-0094
 ---
 
 # Discover Loader Plugins and auto-dispatch by locator

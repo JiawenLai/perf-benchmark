@@ -12,6 +12,5 @@ class JsonlLoaderPlugin(LoaderPlugin):
 
 
 PLUGIN = JsonlLoaderPlugin()
-DEFINITION = PLUGIN.definition()
 
-__all__ = ["DEFINITION", "JsonlLoaderPlugin", "PLUGIN", "decode"]
+__all__ = ["JsonlLoaderPlugin", "PLUGIN", "decode"]

@@ -43,7 +43,7 @@ benchmark:
   seed: 2024
   fact_store:
     database: results/demo.db
-activations:
+plugins:
   - name: demo-corpus
     plugin: openai-messages-dataset
     config:
@@ -78,7 +78,7 @@ uv run perf-benchmark tui --config case.yaml
 uv run perf-benchmark export --db results/demo.db --run-id RUN_ID --format html --output results/copy.html
 ```
 
-每份 Definition 必须恰好一个 dataset、selection、workload、protocol Activation。字段目录：`uv run perf-benchmark run --help-config`。
+每份 Definition 必须恰好一个 dataset、selection、workload、protocol Plugin instance。字段目录：`uv run perf-benchmark run --help-config`。
 
 ## 命令
 

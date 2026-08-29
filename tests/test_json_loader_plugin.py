@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
-from perf_benchmark.datasets.preparation.profile_contract import source_values
+from perf_benchmark.corpus.normalization import source_values
 
 
 def test_json_loader_plugin_decodes_object_array(tmp_path: Path) -> None:

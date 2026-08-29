@@ -12,13 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_v
 from typing import Annotated
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
+    Sample,
 )
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileInputBatch,
-    ProfileNormalizationResult,
+from perf_benchmark.corpus.normalization import (
+    InputBatch,
+    NormalizationResult,
     canonical_result,
 )
 from perf_benchmark.datasets.preparation import profiles as profile_support
@@ -35,7 +35,7 @@ class ProductionTraceSettings(BaseModel):
     @field_validator("body_allowlist", "header_allowlist", mode="before")
     @classmethod
     def _tuple_allowlists(cls, value: object) -> object:
-        # Catalog Activation dumps JSON (lists); create_provider re-validates.
+        # Catalog Plugin instance dumps JSON (lists); provider binding re-validates.
         if isinstance(value, list):
             return tuple(value)
         return value
@@ -97,14 +97,14 @@ class ProductionTraceRecordNormalizer:
         self.max_record_bytes = settings["max_record_bytes"]
         self.hmac_key = settings["hmac_key"].encode()
 
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+    def normalize(self, batch: InputBatch) -> NormalizationResult:
         return canonical_result(
             batch,
             (self._normalize(batch, index) for index in range(batch.records.num_rows)),
             accepted_source_counts=profile_support._accepted_one_per_source(batch),
         )
 
-    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    def _normalize(self, batch: InputBatch, index: int) -> Sample:
         source_ref = batch.context.source_references[index]
         row = profile_support._row(batch, index)
         encoded = json.dumps(
@@ -193,10 +193,10 @@ class ProductionTraceRecordNormalizer:
             if body.get("tool_choice") is None
             else _trace_json(body["tool_choice"], source_ref)
         )
-        return CanonicalWorkloadRecord(
+        return Sample(
             source_request_id=request_id,
             request_projection_id=request_id,
-            input_kind=CanonicalInputKind.CHAT,
+            input_kind=InputKind.CHAT,
             source_order=batch.context.source_orders[index],
             source_created_at=created,
             requested_output_limit=profile_support._optional_non_negative_int(

@@ -6,11 +6,12 @@ from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
-from perf_benchmark.datasets.preparation import PreparedDatasetStore, PreparedDatasetRef
+from perf_benchmark.corpus import Corpus
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
-from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
     ResolvedPreparationRoute,
@@ -18,6 +19,7 @@ from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
 )
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.datasets.tokenization.runtime import TokenizerRuntime
 
 _NO_GENERATION_MODE = ""
 _LOG = logging.getLogger(__name__)
@@ -28,7 +30,7 @@ class PreparedDataset:
     snapshot_id: str
     store_uri: str
     facts: PreparedDatasetFacts
-    reference: PreparedDatasetRef = field(repr=False, compare=False)
+    reference: Corpus = field(repr=False, compare=False)
     workload_view: WorkloadView
     media_store_uri: str | None = None
 
@@ -56,7 +58,7 @@ def prepare_application_dataset(
 ) -> PreparedDataset:
     config = preparation_config(dataset, workload)
     tokenizer = _load_tokenizer(config) if config.generation is not None else None
-    reference = DatasetPreparer(dataset.work_dir).prepare(
+    reference = CorpusEngine(dataset.work_dir).prepare(
         config,
         route=route,
         global_seed=global_seed,
@@ -118,9 +120,7 @@ def prepare_application_dataset(
             ),
             data_plane="canonical-parquet",
             generation_mode=(
-                _NO_GENERATION_MODE
-                if route.kind is PreparationRouteKind.SOURCE
-                else route_kind
+                _NO_GENERATION_MODE if route.kind is PreparationRouteKind.SOURCE else route_kind
             ),
         ),
     )
@@ -134,9 +134,7 @@ def prepare_application_dataset(
 
 
 def preparation_config(dataset, workload) -> DatasetPreparationConfig:
-    session_workload = isinstance(
-        workload, (FixedActiveSessionsConfig, SessionRequestRateConfig)
-    )
+    session_workload = isinstance(workload, (FixedActiveSessionsConfig, SessionRequestRateConfig))
     profile = dataset.profile
     return DatasetPreparationConfig(
         path=dataset.path,
@@ -146,9 +144,7 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
         split=dataset.split,
         tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,
         generation=(
-            None
-            if dataset.generation is None
-            else dataset.generation.model_dump(mode="json")
+            None if dataset.generation is None else dataset.generation.model_dump(mode="json")
         ),
         unit_kind=(
             WorkloadUnitKind.SESSION.value
@@ -178,14 +174,11 @@ def _source_provenance(config, ledger) -> dict[str, object]:
         result["provider_attempts"] = json.loads(attempts)
     return result
 
+
 def _load_tokenizer(config: DatasetPreparationConfig):
     if config.tokenizer is None:
         raise ValueError(f"{config.generation.kind} requires a resolved tokenizer")
-    try:
-        from transformers import AutoTokenizer
-    except ImportError as error:
-        raise RuntimeError("transformers is required for random dataset preparation") from error
-    return AutoTokenizer.from_pretrained(config.tokenizer, local_files_only=True)
+    return TokenizerRuntime(config.tokenizer)
 
 
 __all__ = [

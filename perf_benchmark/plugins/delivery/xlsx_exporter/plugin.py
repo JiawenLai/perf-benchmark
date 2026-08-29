@@ -19,14 +19,14 @@ class XlsxExporterConfig(BaseModel):
 
 class XlsxExporterPlugin(DeliveryPlugin):
     plugin = "xlsx-exporter"
-    config_schema = XlsxExporterConfig
+    config_model = XlsxExporterConfig
     provides = ("exporter",)
     trial_renderer = staticmethod(render_xlsx)
     comparison_renderer = staticmethod(render_comparison_xlsx)
 
 
 PLUGIN = XlsxExporterPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 XlsxExporterFactory = XlsxExporterPlugin
 
 

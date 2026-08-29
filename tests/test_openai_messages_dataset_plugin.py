@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import CanonicalInputKind
-from perf_benchmark.datasets.preparation.profile_contract import (
-    ProfileBatchContext,
-    ProfileBatchLimits,
-    ProfileInputBatch,
+from perf_benchmark.corpus import InputKind
+from perf_benchmark.corpus.normalization import (
+    BatchContext,
+    BatchLimits,
+    InputBatch,
     canonical_records,
-    normalize_profile_batch,
+    normalize_batch,
     source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
@@ -30,30 +30,28 @@ def test_openai_messages_plugin_normalizes_exact_schema() -> None:
         "created": "2026-08-07T10:30:00+00:00",
         "response_body_content": "historical answer",
     }
-    batch = ProfileInputBatch(
+    batch = InputBatch(
         source_record_batch([row]),
-        ProfileBatchContext(
+        BatchContext(
             ("rows.jsonl:1",),
             (3,),
             1,
-            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+            BatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(
+    normalized = normalize_batch(
         definition.create({}),
         batch,
         f"{definition.name}@{definition.version}",
         capabilities=definition.capabilities,
         unit_kind="independent",
     )
-    records = tuple(
-        record for output in normalized.batches for record in canonical_records(output)
-    )
+    records = tuple(record for output in normalized.batches for record in canonical_records(output))
     assert len(records) == 1
     record = records[0]
     assert record.source_request_id == "request-1"
     assert record.source_order == 3
-    assert record.input_kind == CanonicalInputKind.CHAT
+    assert record.input_kind == InputKind.CHAT
     assert isinstance(record.model_input, ChatInput)
     assert record.user_key == "user-7"
     assert record.historical_response == "historical answer"

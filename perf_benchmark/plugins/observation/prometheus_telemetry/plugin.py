@@ -13,7 +13,7 @@ class PrometheusTelemetryConfig(BaseModel):
 
 class PrometheusTelemetryPlugin(ObservationPlugin):
     plugin = "prometheus-telemetry"
-    config_schema = PrometheusTelemetryConfig
+    config_model = PrometheusTelemetryConfig
     provides = ("telemetry",)
 
     def sink(self, config: PrometheusTelemetryConfig) -> PrometheusTelemetrySink:
@@ -21,7 +21,7 @@ class PrometheusTelemetryPlugin(ObservationPlugin):
 
 
 PLUGIN = PrometheusTelemetryPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 
 
 def register(catalog) -> None:
@@ -29,7 +29,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "PLUGIN",
     "PrometheusTelemetryConfig",
     "PrometheusTelemetryPlugin",

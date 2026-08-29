@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from perf_benchmark.config.benchmark_definition import compile_mapping
+from perf_benchmark.config.benchmark_definition import BenchmarkCompilation, compile_mapping
 from perf_benchmark.config.loader import load_definition_document
-from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.results.quality_config import ObservationExpositionConfig
 from perf_benchmark.tui.chrome import LaunchOptions
 
@@ -23,7 +22,7 @@ TUI_EXPOSITION_PORT = 9108
 
 @dataclass(frozen=True, slots=True)
 class LoadedDefinition:
-    config: EffectiveConfig
+    config: BenchmarkCompilation
     plan_text: str
     source_path: str | None
     document: dict[str, Any]
@@ -54,12 +53,12 @@ def parse_composer_perf_benchmark(raw: str) -> LaunchOptions:
     )
 
 
-def overlay_observation_exposition(config: EffectiveConfig) -> EffectiveConfig:
+def overlay_observation_exposition(config: BenchmarkCompilation) -> BenchmarkCompilation:
     """Process-local Observation Exposition overlay. Does not rewrite the Case file."""
 
-    if config.quality.observation_exposition is not None:
+    if config.chassis.quality.observation_exposition is not None:
         return config
-    quality = config.quality.model_copy(
+    quality = config.chassis.quality.model_copy(
         update={
             "observation_exposition": ObservationExpositionConfig(
                 host=TUI_EXPOSITION_HOST,
@@ -67,18 +66,14 @@ def overlay_observation_exposition(config: EffectiveConfig) -> EffectiveConfig:
             )
         }
     )
-    overlaid = config.model_copy(update={"quality": quality})
-    overlaid.attach_plugin_provenance(config.plugin_set, config.contract_bindings)
-    return overlaid
+    return replace(config, chassis=config.chassis.model_copy(update={"quality": quality}))
 
 
 def dump_definition_yaml(document: dict[str, Any]) -> str:
     return yaml.safe_dump(_plain_yaml(document), sort_keys=False, allow_unicode=True)
 
 
-def write_observation_exposition(
-    document: dict[str, Any], *, host: str, port: int
-) -> None:
+def write_observation_exposition(document: dict[str, Any], *, host: str, port: int) -> None:
     """Persist a user-chosen Observation Exposition onto the in-memory Definition."""
 
     benchmark = document.setdefault("benchmark", {})
@@ -109,14 +104,15 @@ def load_tui_definition(
     )
 
 
-def lifecycle_cues(config: EffectiveConfig) -> tuple[tuple[str, str], ...]:
+def lifecycle_cues(config: BenchmarkCompilation) -> tuple[tuple[str, str], ...]:
     dataset_path = config.dataset.path if config.dataset.path is not None else "(generated)"
+    target = config.protocol.target
     return (
-        ("模型服务探活", f"{config.target.base_url} · model={config.target.model or '(empty)'}"),
+        ("模型服务探活", f"{target.base_url} · model={target.model or '(empty)'}"),
         ("加载数据集", f"path={dataset_path}"),
         ("转换 / 规范化", f"profile={config.dataset.profile or '(none)'}"),
-        ("物化 workload", f"{config.trials.kind}"),
-        ("打开 Fact Store", f"{config.results.database}"),
+        ("物化 workload", f"{config.workload.trials.kind}"),
+        ("打开 Fact Store", f"{config.chassis.fact_store.database}"),
     )
 
 

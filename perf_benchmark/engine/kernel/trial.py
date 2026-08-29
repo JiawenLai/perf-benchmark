@@ -32,6 +32,7 @@ from perf_benchmark.engine.policies.session import (
     SessionSchedulerSnapshot,
 )
 from perf_benchmark.engine.policies.ready_selection import ReadySelectionPolicy  # noqa: F401
+from perf_benchmark.engine.policy_binding import PolicyBinding
 
 
 SCHEDULING_CONTRACT_VERSION = "2"
@@ -328,20 +329,6 @@ class ErrorPolicy(Protocol):
     def on_error(self) -> SessionErrorAction: ...
 
 
-class SchedulingBinding(Protocol):
-    """Minimal immutable binding shape needed for scheduling provenance.
-
-    The Engine intentionally depends on this structural seam instead of the
-    Plugin Host's Activation implementation.  Application composition may
-    supply Host Activations, while tests and embedded callers can provide any
-    frozen binding with the same bounded manifest surface.
-    """
-
-    order: int
-
-    def as_dict(self) -> dict[str, object]: ...
-
-
 class ContextPolicy(Protocol):
     def build(self, state: object, turn: object) -> object: ...
 
@@ -405,7 +392,7 @@ class _ContextAdapter:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSchedulingPolicy:
-    bindings: InitVar[tuple[SchedulingBinding, ...]]
+    bindings: InitVar[tuple[PolicyBinding, ...]]
     arrival: InitVar[ArrivalPolicy]
     admission: AdmissionPolicy
     ready_selection: ReadyPolicy
@@ -425,7 +412,7 @@ class ResolvedSchedulingPolicy:
 
     def __post_init__(
         self,
-        bindings: tuple[SchedulingBinding, ...],
+        bindings: tuple[PolicyBinding, ...],
         arrival: ArrivalPolicy,
         context: ResolvedContextPolicy,
     ) -> None:
@@ -440,7 +427,10 @@ class ResolvedSchedulingPolicy:
         if is_session != (self.session_options is not None):
             raise ValueError("Session options must match the active Session limit")
         self._validate_components(is_session)
-        payload = [item.as_dict() for item in bindings]
+        payload = [
+            {"kind": item.category, "name": item.name, "config": item.config, "order": item.order}
+            for item in bindings
+        ]
         identity = {"bindings": payload}
         if self.randomness is not None:
             identity["randomness"] = self.randomness.manifest()

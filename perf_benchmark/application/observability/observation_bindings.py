@@ -2,41 +2,31 @@
 
 from __future__ import annotations
 
-from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.registry import PluginInstance
 from perf_benchmark.plugins.host.contracts import AnalyzerDefinition, TelemetryDefinition
 
 
-def configured_telemetry_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
-    del config
-    return () if activations is None else tuple(activations)
-
-
-def configured_analyzer_bindings(config, activations=None) -> tuple[PluginActivation, ...]:
-    del config
-    return () if activations is None else tuple(activations)
-
-
-def telemetry_sinks_from_bindings(bindings: tuple[PluginActivation, ...]) -> tuple[object, ...]:
+def telemetry_sinks_from_bindings(bindings: tuple[PluginInstance, ...]) -> tuple[object, ...]:
     sinks = []
     for binding in bindings:
-        if "telemetry" not in binding.provides:
+        if binding.kind != "telemetry":
             continue
-        definition = binding.factory
+        definition = binding.provider
         if not isinstance(definition, TelemetryDefinition):
-            raise TypeError("telemetry binding factory must be a TelemetryDefinition")
+            raise TypeError("telemetry binding provider must be a TelemetryDefinition")
         sinks.append(definition.build_sink())
     return tuple(sinks)
 
 
 def analyzer_definitions_from_bindings(
-    bindings: tuple[PluginActivation, ...],
+    bindings: tuple[PluginInstance, ...],
 ) -> tuple[AnalyzerDefinition, ...]:
     definitions = []
     for binding in bindings:
-        if "analyzer" not in binding.provides:
+        if binding.kind != "analyzer":
             continue
-        definition = binding.factory
+        definition = binding.provider
         if not isinstance(definition, AnalyzerDefinition):
-            raise TypeError("analyzer binding factory must be an AnalyzerDefinition")
+            raise TypeError("analyzer binding provider must be an AnalyzerDefinition")
         definitions.append(definition)
     return tuple(definitions)

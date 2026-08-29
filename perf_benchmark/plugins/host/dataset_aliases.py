@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 
 def dataset_plugin_for_alias(alias: str) -> str | None:
@@ -13,13 +13,10 @@ def dataset_plugin_for_alias(alias: str) -> str | None:
     text = alias.strip().casefold()
     if not text:
         return None
-    catalog = frozen_catalog()
-    for item in catalog.installed():
-        if "dataset" not in tuple(item.get("provides") or ()):
-            continue
-        plugin = str(item["plugin"])
+    for item in plugin_registry().all("dataset"):
+        plugin = item.name
         names = {plugin.casefold()}
-        profile = getattr(catalog.resolve(plugin).factory, "profile", None)
+        profile = item.capabilities.get("dataset", {}).get("profile")
         if profile:
             names.add(str(profile).casefold())
         if text in names:

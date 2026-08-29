@@ -14,8 +14,10 @@ Included families:
 - `deepseek-ai/DeepSeek-V4-Pro` and `deepseek-ai/DeepSeek-V4-Flash` (both map to
   `deepseek-v4`; their tokenizer files have identical hashes);
 - GLM 5.1 and 5.2 (identical tokenizer vocabulary; the cached config uses 5.2 limits);
-- Qwen 3.5 parameter variants (identical tokenizer/vocabulary/merges hashes);
-- Kimi K2 Instruct/Thinking and Kimi K2.5.
+- Qwen 3.5 parameter variants (identical tokenizer/vocabulary/merges hashes).
+
+Only standard `tokenizer.json` snapshots are included. Repositories that require custom Python,
+Transformers, or Tiktoken runtime code are not bundled.
 
 Qwen 3.6 did not have a ModelScope tokenizer snapshot at cache generation time. It is recorded
 as an unverified Qwen 3.5 fallback and is rejected by the default strict policy.

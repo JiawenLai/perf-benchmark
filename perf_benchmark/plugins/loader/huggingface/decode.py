@@ -10,7 +10,7 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     LoaderError,
     rows_to_batches,
 )
-from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
+from perf_benchmark.corpus.normalization import InputBatch
 
 
 def load_huggingface_batches(
@@ -19,8 +19,8 @@ def load_huggingface_batches(
     revision: str | None,
     split: str,
     plan: DatasetLoadingPlan,
-) -> tuple[DatasetProvenance, Iterator[ProfileInputBatch]]:
-    """Acquire a Hugging Face Hub dataset and yield ProfileInputBatch values."""
+) -> tuple[DatasetProvenance, Iterator[InputBatch]]:
+    """Acquire a Hugging Face Hub dataset and yield InputBatch values."""
 
     try:
         from datasets import load_dataset

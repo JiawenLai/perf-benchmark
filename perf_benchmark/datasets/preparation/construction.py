@@ -21,10 +21,10 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
+from perf_benchmark.corpus import (
+    InputKind,
     MediaLocator,
+    Sample,
 )
 from perf_benchmark.datasets.preparation.canonical_arrow import (
     CANONICAL_SCHEMA,
@@ -50,7 +50,7 @@ class WorkloadConstructionRequest:
     """Immutable selected-candidate input for one construction operation."""
 
     candidates: tuple["WorkloadCandidate", ...]
-    records: Mapping[str, CanonicalWorkloadRecord]
+    records: Mapping[str, Sample]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "candidates", tuple(self.candidates))
@@ -61,7 +61,7 @@ class WorkloadConstructionRequest:
 class WorkloadCandidate:
     candidate_id: str
     workload_view: WorkloadView
-    input_kind: CanonicalInputKind
+    input_kind: InputKind
     record_ids: Sequence[str]
     source_order: int
     user_key: str | None = None
@@ -97,9 +97,7 @@ class WorkloadConstruction:
     def identity(self) -> str:
         return f"workload-view-v1:{self.workload_view.value}"
 
-    def iter_construct(
-        self, records: Iterable[CanonicalWorkloadRecord]
-    ) -> Iterator[WorkloadCandidate]:
+    def iter_construct(self, records: Iterable[Sample]) -> Iterator[WorkloadCandidate]:
         unit_kind = (
             WorkloadUnitKind.INDEPENDENT
             if self.workload_view is WorkloadView.REQUEST
@@ -119,7 +117,7 @@ class WorkloadConstruction:
     def materialize(
         self,
         candidates: Iterable[WorkloadCandidate],
-        records: Mapping[str, CanonicalWorkloadRecord],
+        records: Mapping[str, Sample],
     ):
         return self.materialize_request(WorkloadConstructionRequest(tuple(candidates), records))
 
@@ -137,11 +135,13 @@ class WorkloadConstruction:
             candidate.construction_identity and candidate.construction_identity != self.identity
             for candidate in selected
         ):
-            raise ValueError("candidate does not belong to the frozen Workload Construction contract")
+            raise ValueError(
+                "candidate does not belong to the frozen Workload Construction contract"
+            )
         candidate_ids = [candidate.candidate_id for candidate in selected]
         if len(candidate_ids) != len(set(candidate_ids)):
             raise ValueError("selected Workload Candidates must have unique identities")
-        memberships: list[tuple[WorkloadCandidate, tuple[CanonicalWorkloadRecord, ...]]] = []
+        memberships: list[tuple[WorkloadCandidate, tuple[Sample, ...]]] = []
         for candidate in selected:
             if len(candidate.record_ids) != candidate.turn_count:
                 raise ValueError(
@@ -160,9 +160,7 @@ class WorkloadConstruction:
                         f"candidate references missing canonical record {record_id!r}"
                     ) from error
                 if record.source_request_id != record_id:
-                    raise ValueError(
-                        f"canonical record identity mismatch for {record_id!r}"
-                    )
+                    raise ValueError(f"canonical record identity mismatch for {record_id!r}")
                 member_records.append(record)
             memberships.append((candidate, tuple(member_records)))
         units: list[ExecutionSequence] = []
@@ -198,7 +196,7 @@ class WorkloadConstruction:
         return PreparedWorkload(tuple(units), selected)
 
 
-def canonical_request(record: CanonicalWorkloadRecord) -> RequestTemplate:
+def canonical_request(record: Sample) -> RequestTemplate:
     return RequestTemplate(
         source_request_id=record.source_request_id,
         input=_media_references(record.model_input),
@@ -266,7 +264,9 @@ class _ParquetMembership(Sequence[str]):
             if self._unit_kind is WorkloadUnitKind.INDEPENDENT
             else "session_key"
         )
-        order = "source_order" if self._unit_kind is WorkloadUnitKind.INDEPENDENT else "turn_ordinal"
+        order = (
+            "source_order" if self._unit_kind is WorkloadUnitKind.INDEPENDENT else "turn_ordinal"
+        )
         with duckdb.connect() as connection:
             reader = connection.execute(
                 f"SELECT source_request_id FROM read_parquet(?) WHERE {identity} = ? "
@@ -298,7 +298,7 @@ class WorkloadConstructor:
 
     def iter_construct(
         self,
-        records: Iterable[CanonicalWorkloadRecord],
+        records: Iterable[Sample],
         *,
         unit_kind: WorkloadUnitKind,
         explicit_membership: bool = False,
@@ -327,6 +327,7 @@ class WorkloadConstructor:
                 )
                 for batch in reader:
                     for index in range(batch.num_rows):
+
                         def value(name: str):
                             return batch.column(name)[index].as_py()
 
@@ -339,7 +340,7 @@ class WorkloadConstructor:
                                 if unit_kind is WorkloadUnitKind.INDEPENDENT
                                 else WorkloadView.SESSION
                             ),
-                            input_kind=CanonicalInputKind(value("input_kind")),
+                            input_kind=InputKind(value("input_kind")),
                             record_ids=_ParquetMembership(
                                 canonical, candidate_id, turn_count, unit_kind, owner
                             ),
@@ -365,9 +366,9 @@ class _ScratchOwner:
         self.close()
 
 
-def _write_canonical(path: Path, records: Iterable[CanonicalWorkloadRecord]) -> None:
+def _write_canonical(path: Path, records: Iterable[Sample]) -> None:
     writer = pq.ParquetWriter(path, CANONICAL_SCHEMA)
-    batch: list[CanonicalWorkloadRecord] = []
+    batch: list[Sample] = []
     try:
         for record in records:
             batch.append(record)
@@ -405,8 +406,7 @@ def _validate_relation(connection, path: Path, unit_kind: WorkloadUnitKind) -> N
     ).fetchone()
     if missing is not None:
         raise ValueError(
-            "explicit Session Membership and Turn order are required for "
-            f"{missing[0]!r}"
+            f"explicit Session Membership and Turn order are required for {missing[0]!r}"
         )
     invalid = connection.execute(
         "SELECT session_key FROM read_parquet(?) GROUP BY session_key "

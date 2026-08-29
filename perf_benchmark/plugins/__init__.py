@@ -6,12 +6,12 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+    from perf_benchmark.plugins.host.registry import PluginRegistry
 
 logger = logging.getLogger(__name__)
 
 
-def register(catalog: IndependentPluginCatalog) -> None:
+def register(registry: PluginRegistry) -> None:
     """Register every discovered in-tree Plugin in deterministic order."""
 
     from perf_benchmark.plugins.host.discovery import iter_plugins
@@ -26,7 +26,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
             getattr(plugin, "plugin", getattr(plugin, "name", type(plugin).__name__)),
             type(plugin).__module__,
         )
-        register_plugin(catalog)
+        register_plugin(registry)
         registered += 1
         logger.debug(
             "plugin_registration_complete plugin=%s registered=%d",

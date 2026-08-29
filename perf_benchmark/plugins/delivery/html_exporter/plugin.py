@@ -19,14 +19,14 @@ class HtmlExporterConfig(BaseModel):
 
 class HtmlExporterPlugin(DeliveryPlugin):
     plugin = "html-exporter"
-    config_schema = HtmlExporterConfig
+    config_model = HtmlExporterConfig
     provides = ("exporter",)
     trial_renderer = staticmethod(render_html)
     comparison_renderer = staticmethod(render_comparison_html)
 
 
 PLUGIN = HtmlExporterPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 HtmlExporterFactory = HtmlExporterPlugin
 
 

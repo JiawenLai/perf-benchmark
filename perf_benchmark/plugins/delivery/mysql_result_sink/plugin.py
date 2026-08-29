@@ -30,13 +30,13 @@ class MySqlResultSinkConfig(BaseModel):
 
 class MySqlResultSinkPlugin(DeliveryPlugin):
     plugin = "mysql-result-sink"
-    config_schema = MySqlResultSinkConfig
+    config_model = MySqlResultSinkConfig
     provides = ("result-sink",)
     builder = staticmethod(build_mysql_sink)
 
 
 PLUGIN = MySqlResultSinkPlugin()
-DESCRIPTOR = PLUGIN.descriptor()
+SPEC = PLUGIN.spec()
 MySqlResultSinkFactory = MySqlResultSinkPlugin
 
 
@@ -45,7 +45,7 @@ def register(catalog) -> None:
 
 
 __all__ = [
-    "DESCRIPTOR",
+    "SPEC",
     "MySqlConnectionConfig",
     "MySqlResultSink",
     "MySqlResultSinkConfig",

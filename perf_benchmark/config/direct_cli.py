@@ -3,10 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.registry import plugin_registry
 
 CONTRACT_SLOTS = ("dataset", "workload", "protocol", "selection")
-DEFAULT_ACTIVATION_NAMES = {
+DEFAULT_PLUGIN_NAMES = {
     "dataset": "dataset",
     "selection": "selection",
     "workload": "workload",
@@ -36,9 +36,9 @@ def apply_direct_overrides(
             _set_contract_plugin(data, contract, _plugin_identity(value))
             continue
         parts = [item for item in path.split(".") if item]
-        if parts[:1] == ["activation"] and len(parts) == 3 and parts[2] == "plugin":
+        if parts[:1] == ["plugin"] and len(parts) == 3 and parts[2] == "plugin":
             _reject_index_name(parts[1])
-            _ensure_activation(data, name=parts[1], plugin=_plugin_identity(value))
+            _ensure_plugin(data, name=parts[1], plugin=_plugin_identity(value))
             continue
         queued.append((path, value))
     if default_selection:
@@ -46,8 +46,8 @@ def apply_direct_overrides(
     canonical: list[tuple[str, Any]] = []
     for path, value in queued:
         parts = [item for item in path.split(".") if item]
-        if parts[:1] == ["activation"]:
-            canonical.append(_resolve_activation_field(data, parts, value))
+        if parts[:1] == ["plugin"]:
+            canonical.append(_resolve_plugin_field(data, parts, value))
         elif parts and parts[0] in CONTRACT_SLOTS:
             canonical.append(_resolve_contract_config(data, parts, value))
         else:
@@ -66,77 +66,77 @@ def _plugin_identity(value: Any) -> str:
 def _reject_index_name(name: str) -> None:
     if name.isdecimal():
         raise ValueError(
-            "Direct CLI cannot address Activations by list index; "
-            "use --activation.<name>.* or --set activations.N"
+            "Direct CLI cannot address plugins by list index; "
+            "use --plugin.<name>.* or --set plugins.N"
         )
 
 
-def _activations(data: dict[str, Any]) -> list[Any]:
-    activations = data.setdefault("activations", [])
-    if not isinstance(activations, list):
-        raise ValueError("activations must be a list")
-    return activations
+def _plugins(data: dict[str, Any]) -> list[Any]:
+    plugins = data.setdefault("plugins", [])
+    if not isinstance(plugins, list):
+        raise ValueError("plugins must be a list")
+    return plugins
 
 
 def _contract_index(data: dict[str, Any], contract: str) -> int | None:
-    activations = data.get("activations")
-    if not isinstance(activations, list):
+    plugins = data.get("plugins")
+    if not isinstance(plugins, list):
         return None
-    catalog = frozen_catalog()
+    registry = plugin_registry()
     matches: list[int] = []
-    for index, item in enumerate(activations):
+    for index, item in enumerate(plugins):
         if not isinstance(item, dict):
             continue
         plugin = item.get("plugin")
         if not isinstance(plugin, str) or not plugin:
             continue
-        if contract in catalog.resolve(plugin).provides:
+        if registry.resolve_plugin(plugin).kind == contract:
             matches.append(index)
     if len(matches) > 1:
         raise ValueError(
-            f"Direct CLI {contract!r} requires a unique Activation, got {len(matches)}"
+            f"Direct CLI {contract!r} requires a unique Plugin instance, got {len(matches)}"
         )
     return matches[0] if matches else None
 
 
-def _named_activation_index(data: dict[str, Any], name: str) -> int | None:
-    activations = data.get("activations")
-    if not isinstance(activations, list):
+def _named_plugin_index(data: dict[str, Any], name: str) -> int | None:
+    plugins = data.get("plugins")
+    if not isinstance(plugins, list):
         return None
     matches = [
         index
-        for index, item in enumerate(activations)
+        for index, item in enumerate(plugins)
         if isinstance(item, dict) and item.get("name") == name
     ]
     if len(matches) > 1:
-        raise ValueError(f"activation names must be unique: {name!r}")
+        raise ValueError(f"plugin names must be unique: {name!r}")
     return matches[0] if matches else None
 
 
-def _ensure_activation(data: dict[str, Any], *, name: str, plugin: str) -> int:
-    activations = _activations(data)
-    for index, item in enumerate(activations):
+def _ensure_plugin(data: dict[str, Any], *, name: str, plugin: str) -> int:
+    plugins = _plugins(data)
+    for index, item in enumerate(plugins):
         if isinstance(item, dict) and item.get("name") == name:
             item["plugin"] = plugin
             item.setdefault("config", {})
             return index
-    activations.append({"name": name, "plugin": plugin, "config": {}})
-    return len(activations) - 1
+    plugins.append({"name": name, "plugin": plugin, "config": {}})
+    return len(plugins) - 1
 
 
 def _set_contract_plugin(data: dict[str, Any], contract: str, plugin: str) -> None:
-    descriptor = frozen_catalog().resolve(plugin)
-    if contract not in descriptor.provides:
+    spec = plugin_registry().resolve_plugin(plugin)
+    if contract != spec.kind:
         raise ValueError(f"Plugin {plugin!r} does not provide Host Contract {contract!r}")
     index = _contract_index(data, contract)
     if index is None:
-        _ensure_activation(data, name=DEFAULT_ACTIVATION_NAMES[contract], plugin=plugin)
+        _ensure_plugin(data, name=DEFAULT_PLUGIN_NAMES[contract], plugin=plugin)
         return
-    activation = data["activations"][index]
-    if not isinstance(activation, dict):
-        raise ValueError(f"Activation at index {index} must be a mapping")
-    activation["plugin"] = plugin
-    activation.setdefault("config", {})
+    declaration = data["plugins"][index]
+    if not isinstance(declaration, dict):
+        raise ValueError(f"Plugin instance at index {index} must be a mapping")
+    declaration["plugin"] = plugin
+    declaration.setdefault("config", {})
 
 
 def _default_selection(data: dict[str, Any]) -> None:
@@ -147,7 +147,7 @@ def _default_selection(data: dict[str, Any]) -> None:
         for contract in ("dataset", "workload", "protocol")
     ):
         return
-    _ensure_activation(data, name="selection", plugin="selection")
+    _ensure_plugin(data, name="selection", plugin="selection")
 
 
 def _resolve_contract_config(
@@ -160,34 +160,34 @@ def _resolve_contract_config(
     if index is None:
         raise ValueError(
             f"Direct CLI {contract}.{'.'.join(remainder)} requires a {contract} "
-            f"Plugin Activation; pass --{contract}-plugin"
+            f"Plugin instance; pass --{contract}-plugin"
         )
-    return (f"activations.{index}.config.{'.'.join(remainder)}", value)
+    return (f"plugins.{index}.config.{'.'.join(remainder)}", value)
 
 
-def _resolve_activation_field(
+def _resolve_plugin_field(
     data: dict[str, Any], parts: list[str], value: Any
 ) -> tuple[str, Any]:
     if len(parts) < 3:
-        raise ValueError(f"Direct CLI activation path is incomplete: {'.'.join(parts)}")
+        raise ValueError(f"Direct CLI plugin path is incomplete: {'.'.join(parts)}")
     name = parts[1]
     _reject_index_name(name)
     remainder = parts[2:]
-    index = _named_activation_index(data, name)
+    index = _named_plugin_index(data, name)
     if index is None:
         raise ValueError(
-            f"no Activation named {name!r}; set --activation.{name}.plugin first"
+            f"no Plugin instance named {name!r}; set --plugin.{name}.plugin first"
         )
     if remainder[0] == "criticality" and len(remainder) == 1:
-        return (f"activations.{index}.criticality", value)
+        return (f"plugins.{index}.criticality", value)
     if remainder[0] == "plugin":
-        return (f"activations.{index}.{'.'.join(remainder)}", value)
+        return (f"plugins.{index}.{'.'.join(remainder)}", value)
     if remainder[0] == "config":
         config_path = ".".join(remainder[1:])
         if not config_path:
-            return (f"activations.{index}.config", value)
-        return (f"activations.{index}.config.{config_path}", value)
-    return (f"activations.{index}.config.{'.'.join(remainder)}", value)
+            return (f"plugins.{index}.config", value)
+        return (f"plugins.{index}.config.{config_path}", value)
+    return (f"plugins.{index}.config.{'.'.join(remainder)}", value)
 
 
 def _reject_concurrency_list(path: str, value: Any) -> None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config
+from support import configured_benchmark
 
 import asyncio
 import json
@@ -124,13 +124,15 @@ def test_binary_completes_first_bracket_without_later_seeds() -> None:
     assert search.snapshot().diagnostic == "bracket_complete"
 
 
-def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path, monkeypatch) -> None:
+def test_adaptive_cycle_rejects_empty_selection_before_materialization(
+    tmp_path, monkeypatch
+) -> None:
     from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
     from perf_benchmark.application.preparation.dataset_preparation import (
         resolve_dataset_preparation_route,
         resolve_dataset_profile_binding,
     )
-    from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload, prepare_trial_run
+    from perf_benchmark.application.preparation.trial_assembly import prepare_trial_run
     from perf_benchmark.config import DatasetConfig
     from perf_benchmark.datasets.selection_config import SelectionConfigModel
 
@@ -141,7 +143,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
         '"content":"only"}]}\n',
         encoding="utf-8",
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         selection=SelectionConfigModel(minimum_input_tokens=100),
@@ -156,9 +158,11 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
     binding = resolve_dataset_profile_binding(config.dataset)
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
-    scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
+    scope = PreparedDatasetScope.acquire(
+        config.dataset, workload, route=route, global_seed=config.chassis.seed
+    )
     materialized = False
 
     original_materialize = SelectionAssemblyService.materialize
@@ -177,10 +181,10 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
             scope.prepared,
             run_id="adaptive-empty",
             work_dir=tmp_path / "selections",
-            selection=config.selection,
-            measured_demand=config.trials.measured_candidates_count,
+            selection=config.selection.config,
+            measured_demand=config.workload.trials.measured_candidates_count,
             media_limits=MediaLimits(),
-            workload_compilation=config._workload_compilation,
+            workload_compilation=config.workload,
         )
     assert not materialized
     scope.release()
@@ -192,7 +196,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
         resolve_dataset_preparation_route,
         resolve_dataset_profile_binding,
     )
-    from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload, prepare_trial_run
+    from perf_benchmark.application.preparation.trial_assembly import prepare_trial_run
 
     source = tmp_path / "adaptive-fail-shortfall.jsonl"
     source.write_text(
@@ -201,7 +205,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
         '"content":"only"}]}\n',
         encoding="utf-8",
     )
-    config = configured_effective_config(
+    config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(
@@ -215,9 +219,11 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
     binding = resolve_dataset_profile_binding(config.dataset)
-    workload = canonical_execution_workload(config)
+    workload = config.workload.workload
     route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
-    scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
+    scope = PreparedDatasetScope.acquire(
+        config.dataset, workload, route=route, global_seed=config.chassis.seed
+    )
     monkeypatch.setattr(
         SelectionAssemblyService,
         "materialize",
@@ -229,10 +235,10 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
                 scope.prepared,
                 run_id="adaptive-fail",
                 work_dir=tmp_path / "selections",
-                selection=config.selection,
-                measured_demand=config.trials.measured_candidates_count,
+                selection=config.selection.config,
+                measured_demand=config.workload.trials.measured_candidates_count,
                 media_limits=MediaLimits(),
-                workload_compilation=config._workload_compilation,
+                workload_compilation=config.workload,
             )
     finally:
         scope.release()
@@ -246,11 +252,17 @@ def test_interpolated_uses_projection_values_and_midpoint_fallback() -> None:
         criteria=(_criterion(threshold="100ms"),),
     )
     assert search.next_concurrency() == 1
-    search.record(1, TrialObservation(slo_passed=True, stop_passed=False, values={"ttft.p95": 20.0}))
+    search.record(
+        1, TrialObservation(slo_passed=True, stop_passed=False, values={"ttft.p95": 20.0})
+    )
     assert search.next_concurrency() == 10
-    search.record(10, TrialObservation(slo_passed=True, stop_passed=False, values={"ttft.p95": 80.0}))
+    search.record(
+        10, TrialObservation(slo_passed=True, stop_passed=False, values={"ttft.p95": 80.0})
+    )
     assert search.next_concurrency() == 20
-    search.record(20, TrialObservation(slo_passed=False, stop_passed=False, values={"ttft.p95": 180.0}))
+    search.record(
+        20, TrialObservation(slo_passed=False, stop_passed=False, values={"ttft.p95": 180.0})
+    )
     assert search.next_concurrency() == 12
 
     fallback = AdaptiveSloSearch((1, 8), method="interpolated", concurrency_tolerance=1)
@@ -442,20 +454,20 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
 ) -> None:
     source = write_jsonl(
         "adaptive-slo.jsonl",
-            [
-                {
-                    "id": str(index),
-                    "token_name": str(index),
-                    "created": "2024-01-01T00:00:00+00:00",
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 2},
-                    "messages": [{"role": "user", "content": str(index)}],
-                }
-                for index in range(12)
-            ],
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(12)
+        ],
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -468,9 +480,7 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
                 ),
                 trials=trials,
                 warmup=DisabledWarmupPluginConfig(),
-                quality=QualityConfig(
-                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
-                ),
+                quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
         )
@@ -507,7 +517,7 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -524,9 +534,7 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
                     slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=DisabledWarmupPluginConfig(),
-                quality=QualityConfig(
-                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
-                ),
+                quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
         )
@@ -586,7 +594,7 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -604,9 +612,7 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
                     slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=DisabledWarmupPluginConfig(),
-                quality=QualityConfig(
-                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
-                ),
+                quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
         )
@@ -649,7 +655,7 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            configured_effective_config(
+            configured_benchmark(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -668,9 +674,7 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
                     slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=RequestRatioWarmupPluginConfig(ratio=1, concurrency=1),
-                quality=QualityConfig(
-                    steady={"min_ratio": 0.5, "min_duration_s": 0.001}
-                ),
+                quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
                 results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
             )
         )

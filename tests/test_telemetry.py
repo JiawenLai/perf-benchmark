@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -71,6 +72,18 @@ async def test_collector_associates_window_and_publishes_without_blocking() -> N
     assert collector.provenance["tool_version"] == "test-1"
     assert collector.latest_sample is not None
     assert collector.latest_sample.values["process_rss_bytes"] == 2048.0
+
+
+@pytest.mark.asyncio
+async def test_collector_logs_lifecycle_summary(caplog) -> None:
+    collector = TelemetryCollector(Sampler(), interval_s=0.001, isolate=False)
+    with caplog.at_level(logging.INFO):
+        await collector.start(run_id="run-log", trial_id="trial-log")
+        await asyncio.sleep(0.005)
+        await collector.stop()
+    messages = tuple(record.getMessage() for record in caplog.records)
+    assert any("telemetry_started run_id=run-log trial_id=trial-log" in item for item in messages)
+    assert any("telemetry_stopped run_id=run-log trial_id=trial-log" in item for item in messages)
 
 
 def test_sample_rejects_outside_time_window() -> None:
