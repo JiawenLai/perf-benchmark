@@ -1,5 +1,5 @@
 # 独立 historical-replay（绝对时间轴；无 arrival Permit）
-# 语料需带历史时间戳，profile 按数据选择（如 production-trace）
+# 语料需带历史时间戳，使用对应的 Dataset Plugin（如 production-trace-dataset）
 # goodput；本例不做 slo / stop；开环无稳态窗（不配 steady）
 
 benchmark:

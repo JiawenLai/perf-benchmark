@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from perf_benchmark.datasets.preparation.loaders.support import (
     LoaderError,
     _InputBatchBuilder,
-    _profile_limits,
+    _dataset_limits,
 )
 from perf_benchmark.corpus.normalization import InputBatch
 
@@ -27,7 +27,7 @@ def scan_jsonl_window(
         "SELECT filename, json FROM read_json_objects(?, format=?, filename=true)",
         (values, "newline_delimited"),
     )
-    limits = _profile_limits(plan)
+    limits = _dataset_limits(plan)
     builder = _InputBatchBuilder(limits)
     for arrow_batch in relation.to_arrow_reader(plan.batch_rows):
         for row_index in range(arrow_batch.num_rows):

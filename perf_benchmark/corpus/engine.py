@@ -4,16 +4,16 @@ import os
 import json
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
-from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.errors import DatasetProviderError
+from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.corpus.records import Corpus, Sample
 from perf_benchmark.datasets.preparation import PreparationLedger, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
-from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
 from perf_benchmark.corpus.normalization import (
     canonical_records,
     normalize_batch,
@@ -32,7 +32,6 @@ from perf_benchmark.datasets.preparation.routes import (
     ResolvedTextTokenRandomRoute,
     ResolvedTokenizerRandomRoute,
     ResolvedPreparationRoute,
-    route_profile_binding,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 
@@ -59,6 +58,7 @@ class CorpusEngine:
         global_seed: int,
         tokenizer: object | None = None,
         cache_policy: str | None = None,
+        dataset_identity: Mapping[str, object],
     ) -> Corpus:
         """Execute one already resolved closed preparation route."""
         _LOG.info(
@@ -70,7 +70,7 @@ class CorpusEngine:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
         normalized_config = config.model_dump(mode="json")
         locator = getattr(route, "source_locator", None) or ""
-        profile_binding = route_profile_binding(route)
+        dataset_identity_hash = canonical_hash(dict(dataset_identity))
         effective_cache_policy = cache_policy or config.cache_policy
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
@@ -84,7 +84,7 @@ class CorpusEngine:
             normalized_config,
             locator,
             global_seed,
-            profile_binding,
+            dataset_identity,
             bypass=bypass_cache,
         )
         if lookup.reference is not None:
@@ -101,6 +101,7 @@ class CorpusEngine:
                 global_seed=global_seed,
                 cache_status=lookup.status,
                 destination=destination,
+                dataset_identity=dataset_identity_hash,
             )
         elif isinstance(route, ResolvedTextTokenRandomRoute):
             prepared = self.prepare_text_token_random(
@@ -109,6 +110,7 @@ class CorpusEngine:
                 global_seed=global_seed,
                 cache_status=lookup.status,
                 destination=destination,
+                dataset_identity=dataset_identity_hash,
             )
         elif isinstance(route, ResolvedEmpiricalRandomRoute):
             prepared = self.prepare_empirical_random(
@@ -117,6 +119,7 @@ class CorpusEngine:
                 global_seed=global_seed,
                 cache_status=lookup.status,
                 destination=destination,
+                dataset_identity=dataset_identity_hash,
             )
         else:
             assert route.source_locator is not None
@@ -126,11 +129,12 @@ class CorpusEngine:
                 route,
                 cache_status=lookup.status,
                 destination=destination,
+                dataset_identity=dataset_identity_hash,
             )
         prepared = replace(prepared, cache_status=lookup.status)
         if not bypass_cache:
-            self.cache.store(normalized_config, locator, global_seed, profile_binding, prepared)
-            cached = self.cache.lookup(normalized_config, locator, global_seed, profile_binding)
+            self.cache.store(normalized_config, locator, global_seed, dataset_identity, prepared)
+            cached = self.cache.lookup(normalized_config, locator, global_seed, dataset_identity)
             if cached.reference is not None:
                 return replace(cached.reference, cache_status=lookup.status)
         return prepared
@@ -153,6 +157,7 @@ class CorpusEngine:
         *,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
+        dataset_identity: str,
     ) -> Corpus:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
@@ -161,10 +166,12 @@ class CorpusEngine:
         if cache_status is not None:
             ledger.diagnostic("cache", cache_status)
 
-        profile_definition = route.profile.definition
-        if not isinstance(profile_definition, ProfileDefinition):
-            raise TypeError("resolved Profile Slot does not contain a Profile Definition")
-        ledger.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
+        provider = route.dataset
+        capabilities = provider.capabilities
+        factory = provider.create_normalizer
+        if capabilities is None or factory is None:
+            raise TypeError("source route does not contain a normalizing Dataset Provider")
+        ledger.diagnostic("dataset", dataset_identity)
 
         loader = DatasetLoader(
             memory_bytes=route.memory_budget_mb * 1024 * 1024,
@@ -177,30 +184,31 @@ class CorpusEngine:
         primary_error: BaseException | None = None
         try:
             try:
-                normalizer = route.profile.instantiate()
+                normalizer = factory()
             except BaseException as error:
-                raise ProfilePreparationError(
-                    f"{profile_definition.name}@{profile_definition.version}",
+                raise DatasetProviderError(
+                    dataset_identity,
                     error,
-                    code="profile_construction_failed",
-                    stage="profile_construction",
+                    code="dataset_normalizer_construction_failed",
+                    stage="dataset_normalizer_construction",
                 ) from None
             self._register_close(cleanup, normalizer, cleanup_failures)
             try:
-                normalizer = profile_definition.validate_normalizer(normalizer)
+                if not callable(getattr(normalizer, "normalize", None)):
+                    raise TypeError("Dataset Provider normalizer must define normalize()")
             except BaseException as error:
-                raise ProfilePreparationError(
-                    f"{profile_definition.name}@{profile_definition.version}",
+                raise DatasetProviderError(
+                    dataset_identity,
                     error,
-                    code="profile_construction_failed",
-                    stage="profile_construction",
+                    code="dataset_normalizer_construction_failed",
+                    stage="dataset_normalizer_construction",
                 ) from None
             records = self._samples(
                 source,
                 loader=loader,
                 normalizer=normalizer,
-                profile_identity=f"{profile_definition.name}@{profile_definition.version}",
-                capabilities=profile_definition.capabilities,
+                dataset_identity=dataset_identity,
+                capabilities=capabilities,
                 unit_kind=route.unit_kind,
                 ledger=ledger,
             )
@@ -214,11 +222,11 @@ class CorpusEngine:
             except ValueError as error:
                 if "duplicate source request identity" not in str(error):
                     raise
-                raise ProfilePreparationError(
-                    f"{profile_definition.name}@{profile_definition.version}",
+                raise DatasetProviderError(
+                    dataset_identity,
                     error,
-                    code="profile_normalization_failed",
-                    stage="profile_normalization",
+                    code="dataset_normalization_failed",
+                    stage="dataset_normalization",
                 ) from None
         except BaseException as error:
             primary_error = error
@@ -231,11 +239,11 @@ class CorpusEngine:
                     if add_note := getattr(primary_error, "add_note", None):
                         add_note(f"preparation cleanup failed; count={len(cleanup_failures)}")
                 else:
-                    error = ProfilePreparationError(
-                        f"{profile_definition.name}@{profile_definition.version}",
+                    error = DatasetProviderError(
+                        dataset_identity,
                         cleanup_failures[0],
-                        code="profile_cleanup_failed",
-                        stage="profile_cleanup",
+                        code="dataset_normalizer_cleanup_failed",
+                        stage="dataset_normalizer_cleanup",
                     )
                     error.cleanup_failures = tuple(cleanup_failures)
                     raise error from None
@@ -248,6 +256,7 @@ class CorpusEngine:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
+        dataset_identity: str,
     ) -> Corpus:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
@@ -284,6 +293,7 @@ class CorpusEngine:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
+        dataset_identity: str,
     ) -> Corpus:
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         source_destination = target.parent / f".{target.name}-normalized-source"
@@ -291,6 +301,7 @@ class CorpusEngine:
             route.source_locator,
             replace(route, unit_kind="independent"),
             destination=source_destination,
+            dataset_identity=dataset_identity,
         )
         try:
             source_ledger = PreparedDatasetStore.open_ledger(source_ref)
@@ -333,6 +344,7 @@ class CorpusEngine:
         global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
+        dataset_identity: str,
     ) -> Corpus:
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         source_destination = target.parent / f".{target.name}-empirical-source"
@@ -340,6 +352,7 @@ class CorpusEngine:
             route.source_locator,
             route,
             destination=source_destination,
+            dataset_identity=dataset_identity,
         )
         try:
             source_ledger = PreparedDatasetStore.open_ledger(source_ref)
@@ -397,7 +410,7 @@ class CorpusEngine:
         *,
         loader: object,
         normalizer: object,
-        profile_identity: str,
+        dataset_identity: str,
         capabilities: object,
         unit_kind: str,
         ledger: PreparationLedger,
@@ -409,7 +422,7 @@ class CorpusEngine:
                 normalized = normalize_batch(
                     normalizer,
                     input_batch,
-                    profile_identity,
+                    dataset_identity,
                     capabilities=capabilities,
                     unit_kind=unit_kind,
                 )
@@ -425,14 +438,14 @@ class CorpusEngine:
                         previous_source_order = record.source_order
                         ledger.increment("accepted_canonical_records")
                         yield record
-            except ProfilePreparationError:
+            except DatasetProviderError:
                 raise
             except BaseException as error:
-                raise ProfilePreparationError(
-                    profile_identity,
+                raise DatasetProviderError(
+                    dataset_identity,
                     error,
-                    code="profile_normalization_failed",
-                    stage="profile_normalization",
+                    code="dataset_normalization_failed",
+                    stage="dataset_normalization",
                 ) from None
         ledger.counts.setdefault("source_rows", 0)
         ledger.counts.setdefault("accepted_canonical_records", 0)

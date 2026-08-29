@@ -86,7 +86,7 @@ def test_private_component_manifest_is_not_a_public_graph_manifest() -> None:
     )
     graph = PluginGraph((resolution.workload_binding,))
 
-    assert [item["slot"] for item in graph.manifest()] == ["workload"]
+    assert [item["kind"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload_kind == workload.kind
 
 

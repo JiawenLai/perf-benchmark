@@ -27,7 +27,7 @@ REJECTION_SCHEMA = pa.schema(
     (
         pa.field("ordinal", pa.int64(), nullable=False),
         pa.field("source_ref", pa.string(), nullable=False),
-        pa.field("profile_identity", pa.string(), nullable=False),
+        pa.field("dataset_identity", pa.string(), nullable=False),
         pa.field("code", pa.string(), nullable=False),
         pa.field("message", pa.string(), nullable=False),
     )
@@ -139,7 +139,7 @@ class PreparedDatasetStore:
                     {
                         "ordinal": ordinal,
                         "source_ref": item.source_ref,
-                        "profile_identity": item.profile_identity,
+                        "dataset_identity": item.dataset_identity,
                         "code": item.code,
                         "message": item.message,
                     }
@@ -420,7 +420,7 @@ class PreparedDatasetStore:
         path = prepared.location / cls.REJECTIONS_NAME
         with _duckdb() as connection:
             reader = connection.execute(
-                "SELECT source_ref, code, message, profile_identity "
+                "SELECT source_ref, code, message, dataset_identity "
                 "FROM read_parquet(?) ORDER BY ordinal",
                 (str(path),),
             ).to_arrow_reader(_PARQUET_BATCH_ROWS)
@@ -430,7 +430,7 @@ class PreparedDatasetStore:
                         batch.column("source_ref")[index].as_py(),
                         batch.column("code")[index].as_py(),
                         batch.column("message")[index].as_py(),
-                        batch.column("profile_identity")[index].as_py(),
+                        batch.column("dataset_identity")[index].as_py(),
                     )
 
 

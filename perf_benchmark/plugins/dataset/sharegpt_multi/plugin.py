@@ -10,7 +10,7 @@ from perf_benchmark.plugins.dataset.contract import ConversationDatasetPlugin
 
 
 class SharegptMultiDatasetPlugin(ConversationDatasetPlugin):
-    profile = "sharegpt-multi"
+    plugin = "sharegpt-dataset"
     unit_kinds = ("independent", "session")
     live_text_continuation = True
 
@@ -23,7 +23,6 @@ class SharegptMultiDatasetPlugin(ConversationDatasetPlugin):
 
 PLUGIN = SharegptMultiDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -34,6 +33,5 @@ __all__ = [
     "SharegptMultiDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

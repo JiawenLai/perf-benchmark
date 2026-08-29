@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from contextlib import asynccontextmanager
@@ -63,10 +65,9 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
                 model="configured-model",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(
+            dataset=dataset_plugin('openai-messages-dataset', 
                 path=source,
-                profile="openai-messages",
-                work_dir=tmp_path / "work",
+                                work_dir=tmp_path / "work",
                 cache_policy="run-scoped",
             ),
             trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),

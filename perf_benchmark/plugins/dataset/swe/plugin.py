@@ -6,18 +6,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.profiles import (
-    EmptyProfileSettings,
-    ProfileCapabilities,
-)
+from perf_benchmark.plugins.dataset.support import EmptyDatasetSettings
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.swe.normalizer import SWENormalizer
 
 
 class SweDatasetPlugin(SourceDatasetPlugin):
-    profile = "swe"
-    settings_model = EmptyProfileSettings
-    capabilities = ProfileCapabilities(
+    plugin = "swe-dataset"
+    settings_model = EmptyDatasetSettings
+    capabilities = DatasetCapabilities(
         (InputKind.CHAT,),
         ("independent", "session"),
         allows_rejections=True,
@@ -29,7 +27,6 @@ class SweDatasetPlugin(SourceDatasetPlugin):
 
 PLUGIN = SweDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -39,7 +36,6 @@ def register(catalog) -> None:
 __all__ = [
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "SWENormalizer",
     "SweDatasetPlugin",
     "register",

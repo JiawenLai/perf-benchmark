@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from support import compile_preparation_dataset
 
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
@@ -15,7 +16,6 @@ from perf_benchmark.datasets.preparation.configuration import (
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
-    resolve_profile_binding,
 )
 
 
@@ -31,14 +31,11 @@ class ReversibleTokenizer:
 
 
 def _route(config):
-    binding = (
-        None
-        if config.profile is None
-        else resolve_profile_binding(config.profile, config.profile_settings)
-    )
+    plugin = "generated-dataset" if config.path is None else "openai-messages-dataset"
+    instance = compile_preparation_dataset(plugin, config)
     return resolve_preparation_route(
-        derive_preparation_intent(config), profile_binding=binding
-    )
+        derive_preparation_intent(config), dataset_provider=instance.provider
+    ), instance
 
 
 def _records(reference):
@@ -86,14 +83,17 @@ def test_source_preparation_cache_key_uses_global_seed(tmp_path: Path):
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         unit_kind="independent",
         work_dir=tmp_path / "work",
     )
     preparer = CorpusEngine(config.work_dir)
-    route = _route(config)
-    first = preparer.prepare(config, route=route, global_seed=1)
-    second = preparer.prepare(config, route=route, global_seed=999)
+    route, instance = _route(config)
+    first = preparer.prepare(
+        config, route=route, global_seed=1, dataset_identity=instance.manifest()
+    )
+    second = preparer.prepare(
+        config, route=route, global_seed=999, dataset_identity=instance.manifest()
+    )
 
     assert second.artifact_identity == first.artifact_identity
     assert second.location != first.location
@@ -123,16 +123,21 @@ def test_tokenizer_random_uses_global_seed_and_is_domain_isolated(tmp_path: Path
         },
     )
     preparer = CorpusEngine(tmp_path / "work")
+    first_route, first_instance = _route(first_config)
+    changed_route, changed_instance = _route(changed_output_config)
     first = preparer.prepare_tokenizer_random(
-        _route(first_config), tokenizer=ReversibleTokenizer(), global_seed=17,
+        first_route, tokenizer=ReversibleTokenizer(), global_seed=17,
+        dataset_identity=first_instance.plugin,
         destination=tmp_path / "first"
     )
     changed = preparer.prepare_tokenizer_random(
-        _route(changed_output_config), tokenizer=ReversibleTokenizer(), global_seed=17,
+        changed_route, tokenizer=ReversibleTokenizer(), global_seed=17,
+        dataset_identity=changed_instance.plugin,
         destination=tmp_path / "changed"
     )
     different_seed = preparer.prepare_tokenizer_random(
-        _route(first_config), tokenizer=ReversibleTokenizer(), global_seed=18,
+        first_route, tokenizer=ReversibleTokenizer(), global_seed=18,
+        dataset_identity=first_instance.plugin,
         destination=tmp_path / "different-seed"
     )
     assert [record.model_input for record in _records(first)] == [
@@ -184,7 +189,6 @@ def test_every_generation_route_is_worker_count_invariant(
         }
     config = DatasetPreparationConfig(
         path=None if kind == "tokenizer-random" else source,
-        profile=None if kind == "tokenizer-random" else "openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
         work_dir=tmp_path / "work",
@@ -194,7 +198,7 @@ def test_every_generation_route_is_worker_count_invariant(
     monkeypatch.setattr(
         "perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1
     )
-    route = _route(config)
+    route, instance = _route(config)
     prepare = {
         "tokenizer-random": preparer.prepare_tokenizer_random,
         "text-token-random": preparer.prepare_text_token_random,
@@ -204,6 +208,7 @@ def test_every_generation_route_is_worker_count_invariant(
         route,
         tokenizer=ReversibleTokenizer(),
         global_seed=31,
+        dataset_identity=instance.plugin,
         destination=tmp_path / "one-worker",
     )
     first_records = _records(first)
@@ -214,6 +219,7 @@ def test_every_generation_route_is_worker_count_invariant(
         route,
         tokenizer=ReversibleTokenizer(),
         global_seed=31,
+        dataset_identity=instance.plugin,
         destination=tmp_path / "many-workers",
     )
     assert first_records == _records(second)

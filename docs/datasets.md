@@ -26,8 +26,8 @@ plugins:
       work_dir: work/gsm8k
 ```
 
-本地文件只需 `path`（加 Plugin 自带的可选 `settings`）；`split` 会被忽略。插件配置
-**不写** `profile:` / `format:`。工厂只编译 `path` / `split` / `settings`，不读源、不跑归一化。
+本地文件只需 `path`（加 Plugin 自带的可选 `settings`）；`split` 会被忽略。工厂只编译
+`path` / `split` / `settings`，不读源、不跑归一化。
 
 | 数据形状 | Dataset Plugin |
 | --- | --- |

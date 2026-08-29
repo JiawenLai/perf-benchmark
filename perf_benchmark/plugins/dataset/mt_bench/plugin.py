@@ -9,7 +9,7 @@ from perf_benchmark.plugins.dataset.contract import ConversationDatasetPlugin, n
 
 
 class MtBenchDatasetPlugin(ConversationDatasetPlugin):
-    profile = "mt-bench"
+    plugin = "mt-bench-dataset"
     unit_kinds = ("session",)
     accumulate_history = False
 
@@ -24,11 +24,10 @@ class MtBenchDatasetPlugin(ConversationDatasetPlugin):
 
 PLUGIN = MtBenchDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["MtBenchDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["MtBenchDatasetPlugin", "SPEC", "PLUGIN", "register"]

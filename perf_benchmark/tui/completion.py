@@ -7,7 +7,7 @@ from typing import Union, get_args, get_origin
 
 from pydantic import BaseModel
 
-from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
+from perf_benchmark.config.direct_cli import REQUIRED_PLUGIN_KINDS
 from perf_benchmark.plugins.host.registry import PluginInstance, plugin_registry
 
 SLASH_SKILLS: tuple[tuple[str, str], ...] = (
@@ -171,7 +171,7 @@ def _selected_contract_plugins(config: object | None) -> dict[str, str]:
     for item in _plugin_instances(config):
         plugin = item.plugin
         kind = item.kind
-        if kind in CONTRACT_SLOTS and kind not in selected and plugin:
+        if kind in REQUIRED_PLUGIN_KINDS and kind not in selected and plugin:
             selected[kind] = plugin
     return selected
 

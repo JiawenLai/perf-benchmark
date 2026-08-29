@@ -9,7 +9,7 @@ from perf_benchmark.plugins.dataset.contract import ConversationDatasetPlugin, n
 
 
 class OpenAIConversationDatasetPlugin(ConversationDatasetPlugin):
-    profile = "openai-conversation"
+    plugin = "openai-conversation-dataset"
     unit_kinds = ("session",)
 
     def conversation_pairs(
@@ -36,7 +36,6 @@ class OpenAIConversationDatasetPlugin(ConversationDatasetPlugin):
 
 PLUGIN = OpenAIConversationDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -47,6 +46,5 @@ __all__ = [
     "OpenAIConversationDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

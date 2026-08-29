@@ -286,6 +286,7 @@ class EmpiricalRandomGenerationConfig(StrictModel):
     count: PositiveInt
     sample_limit: Annotated[int, Field(gt=0, le=4096)] = 512
     max_turns: Annotated[int, Field(gt=0, le=128)] = 32
+    analysis_artifact: Path | None = None
 
 
 GenerationConfig = Annotated[
@@ -300,8 +301,6 @@ class DatasetConfig(StrictModel):
     path: Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
-    profile: str | None = None
-    profile_settings: dict[str, Any] = Field(default_factory=dict)
     split: StrictStr = "train"
     tokenizer: TokenizerConfig | None = None
     work_dir: Path
@@ -313,15 +312,6 @@ class DatasetConfig(StrictModel):
     media_max_aggregate_bytes: PositiveInt = 256 * 1024 * 1024
     media_max_items: PositiveInt = 4096
     media_max_items_per_request: PositiveInt = 32
-
-    @field_validator("profile")
-    @classmethod
-    def reject_automatic_profile(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("dataset.profile must not be empty")
-        if value == "auto":
-            raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
-        return value
 
     @field_validator("split")
     @classmethod
@@ -349,14 +339,8 @@ class DatasetConfig(StrictModel):
                 raise ValueError("tokenizer-random forbids dataset.path")
             if source_free and self.format is not None:
                 raise ValueError("tokenizer-random forbids dataset.format")
-            if source_free and (self.profile is not None or self.profile_settings):
-                raise ValueError("tokenizer-random forbids Profile bindings")
             if not source_free and self.path is None:
                 raise ValueError(f"{self.generation.kind} generation requires dataset.path")
-            if not source_free and self.profile is None:
-                raise ValueError("dataset.profile is required for source-backed generation")
-        elif self.path is not None and self.profile is None:
-            raise ValueError("dataset.profile is required for source-backed preparation")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,
@@ -809,12 +793,3 @@ class ResultsConfig(StrictModel):
         if len({item.kind for item in self.sinks}) != len(self.sinks):
             raise ValueError("results.sinks cannot bind the same Result Sink Plugin twice")
         return self
-
-
-class _GlobalSeedConfig(StrictModel):
-    seed: int = 2024
-
-
-class DatasetStatsConfig(_GlobalSeedConfig):
-    dataset: DatasetConfig
-    unit_kind: Literal["independent", "session"] = "independent"

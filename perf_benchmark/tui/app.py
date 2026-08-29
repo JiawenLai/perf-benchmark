@@ -847,7 +847,7 @@ class BenchTui(App):
         step = self._current_step()
         if step.kind == "pick" and looks_like_source_locator(raw):
             if step.id == "dataset":
-                self._keep_dataset_path_for_profile_pick(raw.strip())
+                self._keep_dataset_path_for_plugin_pick(raw.strip())
                 return
             self._say("bench", "not a Plugin option · type to search or use ↑↓")
             composer = self.query_one("#composer", Input)
@@ -861,7 +861,7 @@ class BenchTui(App):
             and not raw.strip()
             and looks_like_source_locator(str(self._wizard.dataset_config.get("path") or ""))
         ):
-            self._say("bench", "pick a Dataset Profile · type to search or 1 2 3")
+            self._say("bench", "pick a Dataset Plugin · type to search or 1 2 3")
             self._enter_wizard_step()
             return
         if step.kind == "pick" and step.multi:
@@ -880,8 +880,8 @@ class BenchTui(App):
             value = raw or wizard_current_value(self._wizard, step.id) or step.default or ""
         self._apply_wizard_value(value)
 
-    def _keep_dataset_path_for_profile_pick(self, path: str) -> None:
-        """Accept a source locator without consuming the Dataset Profile pick."""
+    def _keep_dataset_path_for_plugin_pick(self, path: str) -> None:
+        """Accept a source locator without consuming the Dataset Plugin pick."""
 
         self._wizard.dataset_config["path"] = path
         self._write(
@@ -897,7 +897,7 @@ class BenchTui(App):
                 path,
             )
         )
-        self._say("bench", "pick a Dataset Profile")
+        self._say("bench", "pick a Dataset Plugin")
         self._enter_wizard_step()
 
     def _resolve_pick_input(self, step, raw: str) -> str | None:
@@ -1125,8 +1125,8 @@ class BenchTui(App):
             self._hide_ask()
             self.query_one("#live", LiveStrip).hide()
             path = str(self._wizard.dataset_config.get("path") or "")
-            if not path and self._effective is not None and self._effective.dataset.path:
-                path = str(self._effective.dataset.path)
+            if not path and self._effective is not None and self._effective.dataset.config.path:
+                path = str(self._effective.dataset.config.path)
             self._report_error(
                 format_tui_error(
                     exc,

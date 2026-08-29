@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
+from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.corpus import Corpus
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
@@ -15,10 +17,8 @@ from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
     ResolvedPreparationRoute,
-    route_profile_binding,
     resolve_preparation_route,
 )
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.datasets.tokenization.runtime import TokenizerRuntime
 
 _NO_GENERATION_MODE = ""
@@ -35,16 +35,10 @@ class PreparedDataset:
     media_store_uri: str | None = None
 
 
-def resolve_dataset_profile_binding(dataset):
-    if dataset.profile is None:
-        return None
-    return resolve_profile_binding(dataset.profile, dataset.profile_settings)
-
-
-def resolve_dataset_preparation_route(dataset, workload, *, profile_binding=None):
+def resolve_dataset_preparation_route(dataset_provider, workload):
     return resolve_preparation_route(
-        derive_preparation_intent(preparation_config(dataset, workload)),
-        profile_binding=profile_binding,
+        derive_preparation_intent(preparation_config(dataset_provider.config, workload)),
+        dataset_provider=dataset_provider,
     )
 
 
@@ -53,6 +47,7 @@ def prepare_application_dataset(
     workload,
     *,
     route: ResolvedPreparationRoute,
+    dataset_identity: Mapping[str, object],
     global_seed: int,
     cache_policy: str | None = None,
 ) -> PreparedDataset:
@@ -64,6 +59,7 @@ def prepare_application_dataset(
         global_seed=global_seed,
         tokenizer=tokenizer,
         cache_policy=cache_policy,
+        dataset_identity=dataset_identity,
     )
     ledger = PreparedDatasetStore.open_ledger(reference)
     workload_view = "session" if config.unit_kind == WorkloadUnitKind.SESSION.value else "request"
@@ -92,12 +88,6 @@ def prepare_application_dataset(
             )
     route_kind = route.kind.value
     loader = ledger.diagnostics.get("loader", "unbound")
-    profile_binding = route_profile_binding(route)
-    profile = (
-        "generated"
-        if profile_binding is None
-        else f"{profile_binding.definition.name}@{profile_binding.definition.version}"
-    )
     # Selection rows need a stable operational identity. The canonical
     # preparation contract exposes only the published artifact locator, so
     # this is not a source/configuration fingerprint.
@@ -106,7 +96,7 @@ def prepare_application_dataset(
         source_uri=str(getattr(route, "source_locator", None) or route_kind),
         source_hash=reference.artifact_identity,
         loader_identity=loader,
-        profile_identity=profile,
+        dataset_identity=canonical_hash(dict(dataset_identity)),
         construction_identity="canonical-workload-construction@1",
         raw_count=ledger.counts.get("source_rows", 0),
         normalized_count=ledger.counts.get("accepted_canonical_records", 0),
@@ -135,12 +125,9 @@ def prepare_application_dataset(
 
 def preparation_config(dataset, workload) -> DatasetPreparationConfig:
     session_workload = isinstance(workload, (FixedActiveSessionsConfig, SessionRequestRateConfig))
-    profile = dataset.profile
     return DatasetPreparationConfig(
         path=dataset.path,
         format=dataset.format,
-        profile=profile,
-        profile_settings=dataset.profile_settings,
         split=dataset.split,
         tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,
         generation=(
@@ -185,5 +172,4 @@ __all__ = [
     "prepare_application_dataset",
     "preparation_config",
     "resolve_dataset_preparation_route",
-    "resolve_dataset_profile_binding",
 ]

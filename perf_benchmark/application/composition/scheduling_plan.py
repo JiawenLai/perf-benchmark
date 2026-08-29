@@ -70,7 +70,7 @@ class SchedulingResolution:
 
     def apply_to(self, graph: PluginGraph) -> PluginGraph:
         # Scheduling Components belong to the Workload Plugin, not the public graph.
-        return graph.with_slot_plugins({"workload": (self.workload_binding,)})
+        return graph.with_plugins({"workload": (self.workload_binding,)})
 
 
 def resolve_trial_input(

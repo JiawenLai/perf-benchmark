@@ -9,7 +9,6 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.corpus import (
     InputKind,
@@ -23,16 +22,15 @@ from perf_benchmark.corpus.normalization import (
     canonical_result,
     source_values,
 )
-from perf_benchmark.datasets.preparation.profiles import (
-    EmptyProfileSettings,
-    ProfileCapabilities,
-    ProfileDefinition,
-    dataset_plugin_id_for_profile,
-)
-from perf_benchmark.datasets.preparation import profiles as profile_support
+from perf_benchmark.plugins.dataset.support import EmptyDatasetSettings
+from perf_benchmark.plugins.dataset import support as dataset_support
 from perf_benchmark.datasets.recipes.spec import MappedDatasetSpec
 from perf_benchmark.plugins.host.registry import PluginRegistry, PluginSpec
-from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.contracts import (
+    DatasetCapabilities,
+    DatasetProvider,
+    DefinitionCompileContext,
+)
 from perf_benchmark.plugins.dataset.common import (
     GeneratedDatasetPluginConfig,
     SourceDatasetPluginConfig,
@@ -48,7 +46,7 @@ class DatasetPlugin(ABC):
 
     Concrete Plugins implement the dataset-specific properties below. The Chassis
     compiles plugin configuration into ``DatasetConfig`` and, for source-backed
-    shapes, publishes the Profile + Record Normalizer.
+    shapes, publishes the Dataset Provider + Record Normalizer.
     """
 
     version = "1"
@@ -66,14 +64,8 @@ class DatasetPlugin(ABC):
     @abstractmethod
     def create(
         self, config: BaseModel, context: DefinitionCompileContext
-    ) -> DatasetConfig:
-        """Compile plugin configuration into Chassis ``DatasetConfig``."""
-
-    @property
-    def profile_definition(self) -> ProfileDefinition | None:
-        """Profile + Normalizer owned by this Plugin, or ``None`` when source-free."""
-
-        return None
+    ) -> DatasetProvider:
+        """Compile plugin configuration into the Dataset Provider Host Contract."""
 
     def __call__(
         self, config: BaseModel, context: DefinitionCompileContext
@@ -89,8 +81,12 @@ class DatasetPlugin(ABC):
             factory=self,
             capabilities={
                 "dataset": {
-                    "profile": getattr(self, "profile", None),
                     "source_backed": isinstance(self, SourceDatasetPlugin),
+                    **(
+                        self.capabilities.as_dict()
+                        if isinstance(self, SourceDatasetPlugin)
+                        else {}
+                    ),
                 }
             },
             source=type(self).__module__,
@@ -101,69 +97,42 @@ class DatasetPlugin(ABC):
 
 
 class SourceDatasetPlugin(DatasetPlugin):
-    """Source-backed Dataset Plugin bound to one Compatibility Profile."""
-
-    @property
-    @abstractmethod
-    def profile(self) -> str:
-        """Dataset Compatibility Profile name selected by this Plugin identity."""
+    """Source-backed Dataset Plugin with one normalizer implementation."""
 
     @property
     @abstractmethod
     def settings_model(self) -> type[BaseModel]:
-        """Strict Profile settings model (may be empty)."""
+        """Strict Dataset settings model (may be empty)."""
 
     @property
     @abstractmethod
-    def capabilities(self) -> ProfileCapabilities:
-        """Typed Profile capabilities published through the Chassis catalog."""
+    def capabilities(self) -> DatasetCapabilities:
+        """Typed preparation capabilities published to the Chassis."""
 
     @abstractmethod
     def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
-        """Return the Record Normalizer for validated Profile settings."""
-
-    @property
-    def plugin(self) -> str:
-        return dataset_plugin_id_for_profile(self.profile)
+        """Return the Record Normalizer for validated Dataset settings."""
 
     @cached_property
     def config_model(self) -> type[BaseModel]:
-        return source_config_model(self.profile, self.settings_model)
-
-    @property
-    def profile_definition(self) -> ProfileDefinition:
-        bound = self.create_normalizer
-
-        def factory(settings: Mapping[str, Any], _bound=bound) -> Normalizer:
-            return _bound(settings)
-
-        factory.__module__ = type(self).__module__
-        factory.__name__ = "create_normalizer"
-        factory.__qualname__ = f"{type(self).__qualname__}.create_normalizer"
-        return ProfileDefinition(
-            name=self.profile,
-            version=self.version,
-            capabilities=self.capabilities,
-            factory=factory,
-            settings_model=self.settings_model,
-        )
+        return source_config_model(self.plugin, self.settings_model)
 
     def create(
         self, config: SourceDatasetPluginConfig, context: DefinitionCompileContext
-    ) -> DatasetConfig:
-        return source_dataset_config(
-            config,
-            context,
-            profile=self.profile,
-            profile_settings=settings_from_config(config),
+    ) -> DatasetProvider:
+        settings = settings_from_config(config)
+        return DatasetProvider(
+            config=source_dataset_config(config, context, plugin=self.plugin),
+            capabilities=self.capabilities,
+            create_normalizer=lambda: self.create_normalizer(settings),
         )
 
 
 class MappedRecipeDatasetPlugin(SourceDatasetPlugin):
     """Chassis capability: map a ``MappedDatasetSpec`` into chat Canonical records."""
 
-    settings_model = EmptyProfileSettings
-    capabilities = ProfileCapabilities(
+    settings_model = EmptyDatasetSettings
+    capabilities = DatasetCapabilities(
         (InputKind.CHAT,),
         ("independent",),
         tokenizer_supported=True,
@@ -176,13 +145,13 @@ class MappedRecipeDatasetPlugin(SourceDatasetPlugin):
 
     def create_normalizer(self, settings: Mapping[str, Any]) -> Normalizer:
         del settings
-        return MappedRecipeRecordNormalizer(self.profile, self.recipe)
+        return MappedRecipeRecordNormalizer(self.plugin, self.recipe)
 
 
 class ConversationDatasetPlugin(SourceDatasetPlugin):
     """Chassis capability: expand a conversation source into Canonical turns."""
 
-    settings_model = EmptyProfileSettings
+    settings_model = EmptyDatasetSettings
     version = "2"
     accumulate_history = True
     live_text_continuation = False
@@ -199,8 +168,8 @@ class ConversationDatasetPlugin(SourceDatasetPlugin):
         """Extract ordered (user, assistant) turns from one source row."""
 
     @property
-    def capabilities(self) -> ProfileCapabilities:
-        return ProfileCapabilities(
+    def capabilities(self) -> DatasetCapabilities:
+        return DatasetCapabilities(
             (InputKind.CHAT,),
             self.unit_kinds,
             tokenizer_supported=True,
@@ -215,7 +184,7 @@ class ConversationDatasetPlugin(SourceDatasetPlugin):
 class IndependentDatasetPlugin(SourceDatasetPlugin):
     """Chassis capability: one independent Canonical record per source row."""
 
-    settings_model = EmptyProfileSettings
+    settings_model = EmptyDatasetSettings
     version = "2"
     media_kinds: tuple[str, ...] = ()
 
@@ -231,8 +200,8 @@ class IndependentDatasetPlugin(SourceDatasetPlugin):
         """Normalize one source row into a Canonical workload record."""
 
     @property
-    def capabilities(self) -> ProfileCapabilities:
-        return ProfileCapabilities(
+    def capabilities(self) -> DatasetCapabilities:
+        return DatasetCapabilities(
             input_kinds=(self.input_kind,),
             unit_kinds=("independent",),
             media_kinds=self.media_kinds,
@@ -244,22 +213,22 @@ class IndependentDatasetPlugin(SourceDatasetPlugin):
 
 
 class GeneratedDatasetPluginBase(DatasetPlugin):
-    """Source-free generation Dataset Plugin (no Profile)."""
+    """Source-free generation Dataset Plugin (no normalizer)."""
 
     plugin = "generated-dataset"
     config_model = GeneratedDatasetPluginConfig
 
     def create(
         self, config: GeneratedDatasetPluginConfig, context: DefinitionCompileContext
-    ) -> DatasetConfig:
-        return generated_dataset_config(config, context)
+    ) -> DatasetProvider:
+        return DatasetProvider(generated_dataset_config(config, context))
 
 
 class MappedRecipeRecordNormalizer:
     """Normalize a Chassis recipe ``MappedDatasetSpec`` into chat Canonical records."""
 
-    def __init__(self, profile: str, spec: MappedDatasetSpec) -> None:
-        self.profile = profile
+    def __init__(self, dataset_plugin: str, spec: MappedDatasetSpec) -> None:
+        self.dataset_plugin = dataset_plugin
         self.spec = spec
 
     def normalize(self, batch: InputBatch) -> NormalizationResult:
@@ -276,18 +245,18 @@ class MappedRecipeRecordNormalizer:
         mapped = self.spec.map_record(row)
         request_id = row.get("id", row.get("task_id")) or mapped.source_request_id
         return Sample(
-            source_request_id=str(request_id or profile_support._stable_id(source_ref)),
-            request_projection_id=str(request_id or profile_support._stable_id(source_ref)),
+            source_request_id=str(request_id or dataset_support._stable_id(source_ref)),
+            request_projection_id=str(request_id or dataset_support._stable_id(source_ref)),
             model_input=ChatInput((Message("user", mapped.prompt),)),
             input_kind=InputKind.CHAT,
             source_order=source_order,
             historical_usage=HistoricalTokenUsage(
-                profile_support._optional_non_negative_int(row.get("input_len"), source_ref),
-                profile_support._optional_non_negative_int(row.get("output_len"), source_ref),
+                dataset_support._optional_non_negative_int(row.get("input_len"), source_ref),
+                dataset_support._optional_non_negative_int(row.get("output_len"), source_ref),
             ),
             historical_response=mapped.answer,
             metadata={
-                "recipe": self.profile,
+                "recipe": self.dataset_plugin,
                 "answer_chars": None if mapped.answer is None else len(mapped.answer),
             },
         )
@@ -334,7 +303,7 @@ class ConversationRecordNormalizer:
         user_key = row.get("user_key")
         if user_key is not None and (not isinstance(user_key, str) or not user_key):
             raise ValueError(f"{source_ref}: user_key must be non-empty text")
-        created = profile_support._optional_datetime(row.get("created"), source_ref)
+        created = dataset_support._optional_datetime(row.get("created"), source_ref)
         history: list[Message] = []
         for ordinal, (user_text, answer) in enumerate(pairs):
             current = Message("user", user_text)
@@ -353,7 +322,7 @@ class ConversationRecordNormalizer:
                 turn_ordinal=ordinal,
                 source_created_at=created,
                 historical_response=answer,
-                metadata={"profile": self.plugin.profile},
+                metadata={"dataset_plugin": self.plugin.plugin},
             )
             if self.plugin.accumulate_history:
                 if not isinstance(answer, str) or not answer:

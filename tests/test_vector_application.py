@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from contextlib import asynccontextmanager
@@ -18,7 +20,6 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 @asynccontextmanager
@@ -102,9 +103,9 @@ async def test_vector_protocols_run_through_application(
                     model="m",
                     protocol={"kind": protocol, "endpoint": endpoint, "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin(
+                    f"{adapter}-dataset",
                     path=source,
-                    profile=adapter,
                     work_dir=tmp_path / "work" / adapter,
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=2, concurrencies=2),
@@ -133,10 +134,9 @@ def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> No
                 "stream": False,
             },
         ),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=write_jsonl("data.jsonl", []),
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -144,8 +144,5 @@ def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> No
     with pytest.raises(ValueError, match="canonical input kind 'chat'"):
         build_plugin_graph(
             config,
-            profile_binding=resolve_profile_binding(
-                config.dataset.profile, config.dataset.profile_settings
-            ),
             input_kind=InputKind.CHAT,
         )

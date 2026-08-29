@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import asyncio
@@ -130,7 +132,6 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(
     from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
     from perf_benchmark.application.preparation.dataset_preparation import (
         resolve_dataset_preparation_route,
-        resolve_dataset_profile_binding,
     )
     from perf_benchmark.application.preparation.trial_assembly import prepare_trial_run
     from perf_benchmark.config import DatasetConfig
@@ -145,7 +146,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset=dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         selection=SelectionConfigModel(minimum_input_tokens=100),
         trials=ClosedLoopTrialsConfig(
             concurrencies=[1, 2],
@@ -157,11 +158,14 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(
         quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
-    binding = resolve_dataset_profile_binding(config.dataset)
     workload = config.workload.workload
-    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
+    route = resolve_dataset_preparation_route(config.dataset, workload)
     scope = PreparedDatasetScope.acquire(
-        config.dataset, workload, route=route, global_seed=config.chassis.seed
+        config.dataset.config,
+        workload,
+        route=route,
+        global_seed=config.chassis.seed,
+        dataset_identity=config.plugin("dataset").manifest(),
     )
     materialized = False
 
@@ -194,7 +198,6 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
     from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
     from perf_benchmark.application.preparation.dataset_preparation import (
         resolve_dataset_preparation_route,
-        resolve_dataset_profile_binding,
     )
     from perf_benchmark.application.preparation.trial_assembly import prepare_trial_run
 
@@ -207,7 +210,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset=dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(
             concurrencies=[1, 2],
             measured_candidates_count=4,
@@ -218,11 +221,14 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
         quality=QualityConfig(steady={"min_ratio": 0.5, "min_duration_s": 0.001}),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
-    binding = resolve_dataset_profile_binding(config.dataset)
     workload = config.workload.workload
-    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
+    route = resolve_dataset_preparation_route(config.dataset, workload)
     scope = PreparedDatasetScope.acquire(
-        config.dataset, workload, route=route, global_seed=config.chassis.seed
+        config.dataset.config,
+        workload,
+        route=route,
+        global_seed=config.chassis.seed,
+        dataset_identity=config.plugin("dataset").manifest(),
     )
     monkeypatch.setattr(
         SelectionAssemblyService,
@@ -473,10 +479,9 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=trials,
                 warmup=DisabledWarmupPluginConfig(),
@@ -523,10 +528,9 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(
                     concurrencies=[1, 2],
@@ -600,10 +604,9 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(
                     concurrencies=[1, 2],
@@ -661,10 +664,9 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(
                     concurrencies=[1, 4],

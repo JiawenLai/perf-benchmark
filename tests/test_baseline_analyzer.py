@@ -33,7 +33,7 @@ def _add_trial(
         provenance=RunProvenance(
             plugin_bindings=(),
             graph_hash=f"graph-{runtime}-{protocol}",
-            profile_identity="profile-v1",
+            dataset_identity="dataset-plugin-v1",
             data_fingerprint="dataset-v1",
             protocol_fingerprint=protocol,
             runtime_fingerprint=runtime,

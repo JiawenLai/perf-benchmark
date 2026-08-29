@@ -14,10 +14,7 @@ from perf_benchmark.core.resource_locator import (
 )
 from perf_benchmark.datasets.tokenization.repository import match_model
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
-from perf_benchmark.datasets.preparation.routes import (
-    ResolvedPreparationRoute,
-    route_profile_binding,
-)
+from perf_benchmark.datasets.preparation.routes import ResolvedPreparationRoute
 from perf_benchmark.datasets.tokenization.counter import (
     TokenizersTokenCounter,
 )
@@ -35,15 +32,14 @@ class TokenizerRequirement:
 
 
 def derive_tokenizer_requirement(route: ResolvedPreparationRoute) -> TokenizerRequirement:
-    profile_binding = route_profile_binding(route)
-    profile = None if profile_binding is None else profile_binding.definition
+    capabilities = route.dataset.capabilities
     reasons: list[str] = []
     if getattr(route, "generation", None) is not None:
         reasons.append("token-generation")
-    if profile is not None and profile.capabilities.tokenizer_required:
-        reasons.append("profile-required")
-    accepts_tokenizer = profile is None or (
-        profile.capabilities.tokenizer_required or profile.capabilities.tokenizer_supported
+    if capabilities is not None and capabilities.tokenizer_required:
+        reasons.append("dataset-required")
+    accepts_tokenizer = capabilities is None or (
+        capabilities.tokenizer_required or capabilities.tokenizer_supported
     )
     if accepts_tokenizer and route.tokenizer is not None:
         reasons.append("explicit-tokenizer")

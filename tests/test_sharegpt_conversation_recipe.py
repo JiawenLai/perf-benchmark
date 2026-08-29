@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import json
 from pathlib import Path
 
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.scheduling.specs import (
@@ -41,10 +42,9 @@ def _source(tmp_path: Path) -> Path:
 
 
 def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> None:
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('sharegpt-dataset', 
         path=_source(tmp_path),
-        profile="sharegpt-multi",
-        work_dir=tmp_path / "prepared",
+                work_dir=tmp_path / "prepared",
     )
     workload = FixedActiveSessionsConfig(
         active_sessions=1,
@@ -53,14 +53,12 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
         context=RecordedContextConfig(),
     )
 
-    binding = resolve_dataset_profile_binding(dataset)
     with PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     ) as prepared:
         reference = prepared.reference
         construction = WorkloadConstruction(WorkloadView.SESSION)

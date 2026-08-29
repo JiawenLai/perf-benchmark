@@ -85,7 +85,7 @@ def test_remote_projection_reads_persisted_provenance_without_workload_artifacts
     provenance = RunProvenance(
         plugin_bindings=({"plugin": "test", "api_key": "private-secret"},),
         graph_hash="graph-1",
-        profile_identity="profile-1",
+        dataset_identity="dataset-plugin-1",
         data_fingerprint="dataset-1",
         protocol_fingerprint="protocol-1",
         runtime_fingerprint="runtime-1",

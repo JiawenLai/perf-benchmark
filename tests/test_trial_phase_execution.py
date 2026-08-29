@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from result_facts_support import run_facts
@@ -35,7 +37,6 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.plugins.host.contracts import FrozenModel
 
@@ -49,10 +50,9 @@ def _phase_case(tmp_path):
         encoding="utf-8",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
@@ -61,21 +61,18 @@ def _phase_case(tmp_path):
         warmup=DisabledWarmupPluginConfig(),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
-    profile_binding = resolve_profile_binding(
-        config.dataset.profile, config.dataset.profile_settings
-    )
     plugin_graph = build_plugin_graph(
         config,
-        profile_binding=profile_binding,
-        input_kind=profile_binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
     plan = None
     selection = None
     with PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=config.chassis.seed,
-        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=profile_binding),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     ) as prepared:
         selection_service = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
@@ -98,7 +95,7 @@ def _phase_case(tmp_path):
         run_id="run",
         config=ExecutionConfig(
             seed=config.chassis.seed,
-            dataset=FrozenModel(config.dataset),
+            dataset=FrozenModel(config.dataset.config),
             target=FrozenModel(config.protocol.target),
             quality=FrozenModel(config.chassis.quality),
             fact_store=FrozenModel(config.chassis.fact_store),

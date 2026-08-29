@@ -13,10 +13,6 @@ _DIRECT_ROOTS = frozenset(
 )
 _PLUGIN_FLAGS = frozenset({"dataset-plugin", "workload-plugin", "protocol-plugin"})
 _REJECTED_FLAGS = {
-    "dataset-profile": (
-        "--dataset-profile is not Direct CLI; "
-        "Dataset Compatibility Profile is bound by Dataset Plugin identity"
-    ),
     "concurrency": (
         "--concurrency is not Direct CLI; use --workload.concurrency with a single integer"
     ),

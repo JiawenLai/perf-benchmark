@@ -268,7 +268,7 @@ def _format_observation(observation: dict | None) -> str:
 def _print_run_plan(config, console: Console) -> None:
     target, dataset, workload, results = (
         config.protocol.target,
-        config.dataset,
+        config.dataset.config,
         config.workload.workload,
         config.chassis.fact_store,
     )
@@ -280,7 +280,7 @@ def _print_run_plan(config, console: Console) -> None:
         "Target", f"{target.model or 'auto-discover'} · {target.protocol.kind} · {endpoint}"
     )
     dataset_source = dataset.path or dataset.generation.kind
-    table.add_row("Dataset", f"{dataset_source} · {dataset.profile or 'profile-free'}")
+    table.add_row("Dataset", f"{dataset_source} · {config.plugin('dataset').plugin}")
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
     selection = config.selection.config
     if selection is not None:

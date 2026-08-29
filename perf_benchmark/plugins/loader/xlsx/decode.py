@@ -8,7 +8,7 @@ from pathlib import Path
 from perf_benchmark.datasets.preparation.loaders.support import (
     LoaderError,
     _InputBatchBuilder,
-    _profile_limits,
+    _dataset_limits,
 )
 from perf_benchmark.corpus.normalization import InputBatch
 
@@ -40,7 +40,7 @@ def load_xlsx_batches(files, plan, ordered_file_rows) -> Iterator[InputBatch]:
     """Decode XLSX files into InputBatch values."""
 
     source_order = 0
-    builder = _InputBatchBuilder(_profile_limits(plan))
+    builder = _InputBatchBuilder(_dataset_limits(plan))
     for source_ref, value in ordered_file_rows(files, plan, read_xlsx_file):
         yield from builder.add(source_ref, source_order, value)
         source_order += 1

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from pathlib import Path
@@ -22,7 +24,6 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, SessionRequestRateConfig
 
 
@@ -40,10 +41,9 @@ def _config(tmp_path: Path, trials: dict, *, warmup=None):
     )
     return configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('sharegpt-dataset', 
             path=source,
-            profile="sharegpt-multi",
-            work_dir=tmp_path / "work",
+                        work_dir=tmp_path / "work",
         ),
         trials=trials,
         warmup=warmup,
@@ -70,7 +70,6 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
     assert workload.max_in_flight_requests == 4
     graph = build_plugin_graph(
         config,
-        profile_binding=resolve_profile_binding("sharegpt-multi", {}),
         input_kind=InputKind.CHAT,
     )
     assert graph.plugin("workload").provider.workload.kind == "fixed-active-sessions"

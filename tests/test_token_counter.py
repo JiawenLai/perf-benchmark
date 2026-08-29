@@ -51,7 +51,6 @@ def test_tokenizer_config_rejects_transformers_remote_code_setting(tmp_path: Pat
             {
                 "path": tmp_path / "data.jsonl",
                 "work_dir": tmp_path / "work",
-                "profile": "gsm8k",
                 "tokenizer": {
                     "path": tmp_path / "tokenizer",
                     "trust_remote_code": False,
@@ -65,7 +64,6 @@ def test_tokenizer_config_is_explicit_and_typed(tmp_path: Path) -> None:
         {
             "path": tmp_path / "data.jsonl",
             "work_dir": tmp_path / "work",
-            "profile": "gsm8k",
             "tokenizer": {
                 "path": tmp_path / "tokenizer",
             },

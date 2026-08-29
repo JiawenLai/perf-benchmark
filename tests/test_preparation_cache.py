@@ -104,7 +104,6 @@ def test_cache_stores_only_complete_prepared_dataset_artifacts(tmp_path):
 def test_dataset_config_rejects_retired_cache_lifecycle_settings(tmp_path):
     values = {
         "path": tmp_path / "source.jsonl",
-        "profile": "openai-messages",
         "work_dir": tmp_path / "work",
     }
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -11,7 +13,6 @@ from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.preparation.selection_assembly import (
     SelectionAssemblyService,
@@ -46,10 +47,9 @@ def _config(
 ) -> BenchmarkCompilation:
     return configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="model"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "prepared",
+                        work_dir=tmp_path / "prepared",
         ),
         trials=ClosedLoopTrialsConfig(
             concurrencies=(1, 2),
@@ -84,16 +84,16 @@ def _source(tmp_path: Path, count: int) -> Path:
 
 
 def _prepared(config: BenchmarkCompilation):
-    binding = resolve_dataset_profile_binding(config.dataset)
     workload = config.workload.workload
-    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
+    route = resolve_dataset_preparation_route(config.dataset, workload)
     scope = PreparedDatasetScope.acquire(
-        config.dataset,
+        config.dataset.config,
         workload,
         route=route,
         global_seed=config.chassis.seed,
+        dataset_identity=config.plugin("dataset").manifest(),
     )
-    graph = build_plugin_graph(config, profile_binding=binding, input_kind=route.input_kind)
+    graph = build_plugin_graph(config, input_kind=route.input_kind)
     return scope, workload, graph
 
 

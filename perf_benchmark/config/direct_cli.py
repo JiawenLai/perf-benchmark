@@ -5,7 +5,7 @@ from typing import Any
 
 from perf_benchmark.plugins.host.registry import plugin_registry
 
-CONTRACT_SLOTS = ("dataset", "workload", "protocol", "selection")
+REQUIRED_PLUGIN_KINDS = ("dataset", "workload", "protocol", "selection")
 DEFAULT_PLUGIN_NAMES = {
     "dataset": "dataset",
     "selection": "selection",
@@ -48,7 +48,7 @@ def apply_direct_overrides(
         parts = [item for item in path.split(".") if item]
         if parts[:1] == ["plugin"]:
             canonical.append(_resolve_plugin_field(data, parts, value))
-        elif parts and parts[0] in CONTRACT_SLOTS:
+        elif parts and parts[0] in REQUIRED_PLUGIN_KINDS:
             canonical.append(_resolve_contract_config(data, parts, value))
         else:
             canonical.append((path, value))

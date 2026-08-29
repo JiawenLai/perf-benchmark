@@ -34,11 +34,11 @@ class PreparedDatasetCache:
         normalized_startup_config: Mapping[str, Any],
         resource_locator: str,
         seed: int,
-        profile_binding,
+        dataset_identity: Mapping[str, Any],
         *,
         bypass: bool = False,
     ) -> CacheLookup:
-        key = self.key(normalized_startup_config, resource_locator, seed, profile_binding)
+        key = self.key(normalized_startup_config, resource_locator, seed, dataset_identity)
         if bypass:
             return CacheLookup("bypass", key=key)
         location = self.root / key
@@ -56,10 +56,10 @@ class PreparedDatasetCache:
         normalized_startup_config: Mapping[str, Any],
         resource_locator: str,
         seed: int,
-        profile_binding,
+        dataset_identity: Mapping[str, Any],
         reference: Corpus,
     ) -> str:
-        key = self.key(normalized_startup_config, resource_locator, seed, profile_binding)
+        key = self.key(normalized_startup_config, resource_locator, seed, dataset_identity)
         self.root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=self.root))
         try:
@@ -84,7 +84,7 @@ class PreparedDatasetCache:
         normalized_startup_config: Mapping[str, Any],
         resource_locator: str,
         seed: int,
-        profile_binding,
+        dataset_identity: Mapping[str, Any],
     ) -> str:
         preparation_config = dict(normalized_startup_config)
         if preparation_config.get("generation") is None:
@@ -92,25 +92,13 @@ class PreparedDatasetCache:
         payload = {
             "config": _jsonable(preparation_config),
             "preparation_contract_version": PreparedDatasetStore.SCHEMA_VERSION,
-            "profile": _profile_identity(profile_binding),
+            "dataset": _jsonable(dataset_identity),
             "resource_locator": resource_locator,
             "seed": seed,
         }
         return hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-
-
-def _profile_identity(profile_binding) -> dict[str, Any] | None:
-    if profile_binding is None:
-        return None
-    definition = profile_binding.definition
-    return {
-        "name": definition.name,
-        "version": definition.version,
-        "slot_contract_version": profile_binding.contract_version,
-        "settings": _jsonable(profile_binding.settings),
-    }
 
 
 def _jsonable(value: Any) -> Any:

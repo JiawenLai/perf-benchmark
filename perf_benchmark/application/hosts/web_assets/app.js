@@ -11,7 +11,7 @@ async function api(path, options = {}) {
 
 async function loadCatalog() {
   const catalog = await api("/api/catalog");
-  fill("profile", catalog.profiles);
+  fill("dataset-plugin", catalog.dataset_plugins);
   fill("protocol", catalog.protocols);
   fill("runtime", catalog.runtimes);
   fill("result-plugin", catalog.result_plugins.exporters);
@@ -56,12 +56,14 @@ function renderRun(run) {
 
 function buildConfig() {
   const exporter = $("result-plugin").value;
-  return {
-    target: { base_url: $("target-url").value, model: $("model").value, protocol: { kind: $("protocol").value } },
-    dataset: { path: $("dataset-path").value, profile: $("profile").value, work_dir: ".perf-benchmark-work" },
-    trials: { kind: "closed-loop", concurrencies: [Number($("concurrency").value)], measured_candidates_count: Number($("requests").value) },
-    results: { database: $("database").value, exporters: exporter ? [{ kind: exporter, output: `run.${exporter === "html" ? "html" : exporter}` }] : [] }
-  };
+  const plugins = [
+    { name: "corpus", plugin: $("dataset-plugin").value, config: { path: $("dataset-path").value, work_dir: ".perf-benchmark-work" } },
+    { name: "select", plugin: "selection", config: {} },
+    { name: "load", plugin: "fixed-concurrency", config: { concurrency: Number($("concurrency").value), measured_candidates_count: Number($("requests").value) } },
+    { name: "api", plugin: $("protocol").value, config: { base_url: $("target-url").value, model: $("model").value } },
+  ];
+  if (exporter) plugins.push({ name: exporter, plugin: exporter, config: { output: `run.${exporter === "html" ? "html" : exporter}` }, criticality: "optional" });
+  return { benchmark: { fact_store: { database: $("database").value } }, plugins };
 }
 
 function openDialog() {

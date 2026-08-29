@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -67,10 +69,9 @@ def _config(
             model=model,
             protocol={"kind": protocol, "stream": False},
         ),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=_source(tmp_path),
-            profile="openai-messages",
-            tokenizer={"path": tokenizer} if explicit_tokenizer else None,
+                        tokenizer={"path": tokenizer} if explicit_tokenizer else None,
             generation={
                 "kind": "text-token-random",
                 "input_kind": "embedding",

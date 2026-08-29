@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class OpenqaDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "openqa"
+    plugin = "openqa-dataset"
 
     @property
     def recipe(self):
@@ -17,11 +17,10 @@ class OpenqaDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = OpenqaDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["OpenqaDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["OpenqaDatasetPlugin", "SPEC", "PLUGIN", "register"]

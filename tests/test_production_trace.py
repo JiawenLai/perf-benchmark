@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -13,7 +15,6 @@ from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import (
     DatasetConfig,
@@ -36,10 +37,6 @@ from perf_benchmark.corpus.normalization import (
     normalize_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import (
-    ProfileCatalog,
-    built_in_profile_definitions,
-)
 from perf_benchmark.plugins.protocol.openai_chat.runtime import (
     OpenAIChatClient,
     OpenAIChatEncoder,
@@ -48,12 +45,12 @@ from perf_benchmark.plugins.protocol.openai_chat.runtime import (
 
 
 def _acquire(dataset, workload):
-    binding = resolve_dataset_profile_binding(dataset)
     return PreparedDatasetScope.acquire(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
 
 
@@ -91,7 +88,11 @@ def _normalizer(**updates):
         "hmac_key": "local-test-key",
     }
     values.update(updates)
-    return ProfileCatalog.discover().resolve("production-trace").create(values)
+    return dataset_plugin(
+        "production-trace-dataset",
+        path="trace.jsonl",
+        settings=values,
+    ).provider.create_normalizer()
 
 
 def _row(**updates):
@@ -111,9 +112,15 @@ def _row(**updates):
 
 
 def _normalize_record(normalizer, record):
-    definition = next(
-        item for item in built_in_profile_definitions() if item.name == "production-trace"
-    )
+    provider = dataset_plugin(
+        "production-trace-dataset",
+        path="trace.jsonl",
+        settings={
+            "body_allowlist": ("temperature",),
+            "header_allowlist": ("x-tenant",),
+            "hmac_key": "local-test-key",
+        },
+    ).provider
     batch = InputBatch(
         source_record_batch([record]),
         BatchContext(
@@ -126,8 +133,8 @@ def _normalize_record(normalizer, record):
     normalized = normalize_batch(
         normalizer,
         batch,
-        "production-trace@2",
-        capabilities=definition.capabilities,
+        "production-trace-dataset@2",
+        capabilities=provider.capabilities,
         unit_kind="independent",
     )
     return next(canonical_records(next(normalized.batches)))
@@ -231,11 +238,10 @@ def test_trace_overrides_are_applied_before_target_middleware() -> None:
 def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_path) -> None:
     path = tmp_path / "trace.jsonl"
     path.write_text(json.dumps(_row()) + "\n", encoding="utf-8")
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('production-trace-dataset', 
         path=path,
-        profile="production-trace",
-        work_dir=tmp_path / "work",
-        profile_settings={
+                work_dir=tmp_path / "work",
+        settings={
             "body_allowlist": ("temperature",),
             "header_allowlist": ("x-tenant",),
             "hmac_key": "stable-key",
@@ -288,11 +294,10 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
                 extra_headers={"X-Tenant": "configured-tenant-secret"},
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(
+            dataset=dataset_plugin('production-trace-dataset', 
                 path=path,
-                profile="production-trace",
-                work_dir=tmp_path / "work",
-                profile_settings={
+                                work_dir=tmp_path / "work",
+                settings={
                     "body_allowlist": ("temperature",),
                     "header_allowlist": ("x-tenant",),
                     "hmac_key": "trace-hmac-secret",

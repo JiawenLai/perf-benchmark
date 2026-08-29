@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import compile_preparation_dataset, dataset_plugin
+
 import json
 from pathlib import Path
 
@@ -15,7 +17,6 @@ from perf_benchmark.datasets.preparation.generation import extract_canonical_tex
 from perf_benchmark.corpus.engine import CorpusEngine
 from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
-    resolve_profile_binding,
 )
 
 
@@ -54,7 +55,6 @@ def _source_row():
 
 def test_canonical_text_extractor_preserves_model_input_order_and_excludes_non_input_facts():
     # This fixture is expressed as a canonical record so extraction cannot inspect raw fields.
-    from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
     from perf_benchmark.corpus.normalization import (
         BatchContext,
         BatchLimits,
@@ -64,7 +64,8 @@ def test_canonical_text_extractor_preserves_model_input_order_and_excludes_non_i
         source_record_batch,
     )
 
-    profile = next(item for item in built_in_profile_definitions() if item.name == "openai-messages")
+    instance = dataset_plugin("openai-messages-dataset", path="source.jsonl")
+    provider = instance.provider
     batch = InputBatch(
         source_record_batch([_source_row()]),
         BatchContext(
@@ -75,10 +76,10 @@ def test_canonical_text_extractor_preserves_model_input_order_and_excludes_non_i
         ),
     )
     normalized = normalize_batch(
-        profile.create({}),
+        provider.create_normalizer(),
         batch,
-        "openai-messages@2",
-        capabilities=profile.capabilities,
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
         unit_kind="independent",
     )
     record = next(canonical_records(next(normalized.batches)))
@@ -91,7 +92,6 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
     source.write_text(json.dumps(_source_row()) + "\n", encoding="utf-8")
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="independent",
         work_dir=tmp_path / "work",
@@ -103,20 +103,25 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
             "requested_output_tokens": {"distribution": "constant", "value": 2},
         },
     )
+    instance = compile_preparation_dataset("openai-messages-dataset", config)
     route = resolve_preparation_route(
         derive_preparation_intent(config),
-        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        dataset_provider=instance.provider,
     )
     preparer = CorpusEngine(config.work_dir)
 
     first = preparer.prepare_text_token_random(
-        route, tokenizer=ReversibleTokenizer(), global_seed=11
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=11,
+        dataset_identity=f"{instance.plugin}@{instance.version}",
     )
     second = preparer.prepare_text_token_random(
         route,
         tokenizer=ReversibleTokenizer(),
         global_seed=11,
         destination=tmp_path / "second",
+        dataset_identity=f"{instance.plugin}@{instance.version}",
     )
 
     first_records = tuple(PreparedDatasetStore.open_records(first))
@@ -136,7 +141,6 @@ def test_text_token_random_fails_when_canonical_model_input_has_no_text(tmp_path
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="independent",
         work_dir=tmp_path / "work",
@@ -148,12 +152,16 @@ def test_text_token_random_fails_when_canonical_model_input_has_no_text(tmp_path
             "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
+    instance = compile_preparation_dataset("openai-messages-dataset", config)
     route = resolve_preparation_route(
         derive_preparation_intent(config),
-        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        dataset_provider=instance.provider,
     )
 
     with pytest.raises(ValueError, match="no usable canonical text tokens"):
         CorpusEngine(config.work_dir).prepare_text_token_random(
-            route, tokenizer=ReversibleTokenizer(), global_seed=2024
+            route,
+            tokenizer=ReversibleTokenizer(),
+            global_seed=2024,
+            dataset_identity=f"{instance.plugin}@{instance.version}",
         )

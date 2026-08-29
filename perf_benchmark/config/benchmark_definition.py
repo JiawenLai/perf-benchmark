@@ -13,6 +13,7 @@ from perf_benchmark.plugins.host.contracts import (
     CANONICAL_CONTRACT_TYPES,
     DefinitionCompileContext,
     ProtocolProvider,
+    DatasetProvider,
     SelectionCompilation,
     WorkloadCompilation,
 )
@@ -105,7 +106,7 @@ class BenchmarkCompilation:
         )
 
     @property
-    def dataset(self):
+    def dataset(self) -> DatasetProvider:
         return self.plugin("dataset").provider
 
     @property

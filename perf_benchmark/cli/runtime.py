@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--config", help="optional Benchmark Case YAML (.yaml or .yml)")
     stats.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     stats.add_argument("--dataset-path")
-    stats.add_argument("--dataset-profile")
+    stats.add_argument("--dataset-plugin")
     stats.add_argument("--unit-kind", choices=("independent", "session"), default=None)
     stats.add_argument("--work-dir")
     stats.add_argument("--output")

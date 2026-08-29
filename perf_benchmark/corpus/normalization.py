@@ -8,7 +8,7 @@ import orjson
 import pyarrow as pa
 
 if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
+    from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 
 from perf_benchmark.corpus.records import (
     InputKind,
@@ -42,7 +42,7 @@ class BatchLimits:
 
     def __post_init__(self) -> None:
         if min(self.max_rows, self.max_bytes, self.max_memory_bytes) <= 0:
-            raise ValueError("Profile batch limits must be positive")
+            raise ValueError("Dataset batch limits must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,24 +57,24 @@ class BatchContext:
         object.__setattr__(self, "source_references", tuple(self.source_references))
         object.__setattr__(self, "source_orders", tuple(self.source_orders))
         if self.contract_version != NORMALIZATION_CONTRACT_VERSION:
-            raise ValueError("unsupported Profile Arrow contract version")
+            raise ValueError("unsupported Dataset Arrow contract version")
         if not self.source_references or any(not value for value in self.source_references):
-            raise ValueError("Profile source references must not be empty")
+            raise ValueError("Dataset source references must not be empty")
         if len(set(self.source_references)) != len(self.source_references):
-            raise ValueError("Profile source references must be unique")
+            raise ValueError("Dataset source references must be unique")
         if len(self.source_references) != len(self.source_orders):
-            raise ValueError("Profile source facts must be row-aligned")
+            raise ValueError("Dataset source facts must be row-aligned")
         if any(value < 0 for value in self.source_orders):
-            raise ValueError("Profile source order must not be negative")
+            raise ValueError("Dataset source order must not be negative")
         if any(
             right <= left
             for left, right in zip(self.source_orders, self.source_orders[1:], strict=False)
         ):
-            raise ValueError("Profile source order must be deterministic")
+            raise ValueError("Dataset source order must be deterministic")
         if self.source_bytes < 0 or self.source_bytes > self.limits.max_bytes:
-            raise ValueError("Profile source batch exceeds its byte limit")
+            raise ValueError("Dataset source batch exceeds its byte limit")
         if len(self.source_orders) > self.limits.max_rows:
-            raise ValueError("Profile source batch exceeds its row limit")
+            raise ValueError("Dataset source batch exceeds its row limit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,13 +84,13 @@ class InputBatch:
 
     def __post_init__(self) -> None:
         if not isinstance(self.records, pa.RecordBatch):
-            raise TypeError("Profile input records must be an Arrow RecordBatch")
+            raise TypeError("Dataset input records must be an Arrow RecordBatch")
         if self.records.num_rows != len(self.context.source_references):
-            raise ValueError("Profile input records and source facts must be row-aligned")
+            raise ValueError("Dataset input records and source facts must be row-aligned")
         if self.records.nbytes > self.context.limits.max_bytes:
-            raise ValueError("Profile input batch exceeds its byte limit")
+            raise ValueError("Dataset input batch exceeds its byte limit")
         if self.records.nbytes > self.context.limits.max_memory_bytes:
-            raise ValueError("Profile input batch exceeds its memory limit")
+            raise ValueError("Dataset input batch exceeds its memory limit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +123,7 @@ def source_value(batch: InputBatch, index: int, name: str, default: Any = None) 
 
 
 def source_values(batch: InputBatch, index: int) -> dict[str, Any]:
-    """Build one transient source mapping for existing semantic Profile code."""
+    """Build one transient source mapping for existing semantic Dataset code."""
     return {name: source_value(batch, index, name) for name in batch.records.schema.names}
 
 
@@ -174,13 +174,13 @@ def _canonical_batches(records: Iterable[Sample], limits: BatchLimits) -> Iterat
             buffered_batch = candidate_batch
             continue
         if not buffered:
-            raise ValueError("canonical Profile row exceeds the output batch limits")
+            raise ValueError("canonical Dataset row exceeds the output batch limits")
         assert buffered_batch is not None
         yield buffered_batch
         buffered = [record]
         buffered_batch = canonical_record_batch(buffered)
         if not _within_limits(buffered_batch, limits):
-            raise ValueError("canonical Profile row exceeds the output batch limits")
+            raise ValueError("canonical Dataset row exceeds the output batch limits")
     if buffered_batch is not None:
         yield buffered_batch
 
@@ -192,39 +192,39 @@ def _within_limits(batch: pa.RecordBatch, limits: BatchLimits) -> bool:
 def normalize_batch(
     normalizer: Normalizer,
     batch: InputBatch,
-    profile_identity: str,
+    dataset_identity: str,
     *,
-    capabilities: ProfileCapabilities,
+    capabilities: DatasetCapabilities,
     unit_kind: str,
 ) -> NormalizationResult:
     if not isinstance(batch, InputBatch):
-        raise TypeError("Profile normalizers accept only InputBatch")
+        raise TypeError("Dataset normalizers accept only InputBatch")
     result = normalizer.normalize(batch)
     if not isinstance(result, NormalizationResult):
-        raise TypeError("Profile normalizer must return NormalizationResult")
+        raise TypeError("Dataset normalizer must return NormalizationResult")
     if not isinstance(result.batches, Iterator):
-        raise TypeError("Profile output batches must be a streaming iterator")
+        raise TypeError("Dataset output batches must be a streaming iterator")
     accepted = result.accepted_source_counts
     for rejection in result.rejections:
         if not isinstance(rejection, NormalizationRejection):
-            raise TypeError("Profile rejections must be NormalizationRejection values")
-        if rejection.profile_identity != profile_identity:
-            raise ValueError("Profile rejection identity does not match the resolved Profile")
+            raise TypeError("Dataset rejections must be NormalizationRejection values")
+        if rejection.dataset_identity != dataset_identity:
+            raise ValueError("Dataset rejection identity does not match the resolved Dataset Provider")
     if unit_kind not in capabilities.unit_kinds:
-        raise ValueError(f"Profile does not support workload unit kind {unit_kind!r}")
+        raise ValueError(f"Dataset Provider does not support workload unit kind {unit_kind!r}")
     if result.rejections and not capabilities.allows_rejections:
-        raise ValueError("Profile does not declare normalization rejections")
+        raise ValueError("Dataset Provider does not declare normalization rejections")
     rejected = tuple(item.source_ref for item in result.rejections)
     source_refs = tuple(batch.context.source_references)
     if len(set(rejected)) != len(rejected):
-        raise ValueError("Profile source coverage must not contain duplicate references")
+        raise ValueError("Dataset source coverage must not contain duplicate references")
     if set(accepted).intersection(rejected) or set(accepted).union(rejected) != set(source_refs):
-        raise ValueError("Profile result must cover every input source reference")
+        raise ValueError("Dataset result must cover every input source reference")
     if any(
         isinstance(count, bool) or not isinstance(count, int) or count <= 0
         for count in accepted.values()
     ):
-        raise ValueError("Profile accepted source counts must be positive integers")
+        raise ValueError("Dataset accepted source counts must be positive integers")
     return NormalizationResult(
         _validated_batches(
             result.batches,
@@ -242,47 +242,47 @@ def _validated_batches(
     limits: BatchLimits,
     *,
     expected_output_rows: int,
-    capabilities: ProfileCapabilities,
+    capabilities: DatasetCapabilities,
 ) -> Iterator[pa.RecordBatch]:
     previous_order = -1
     output_rows = 0
     for batch in batches:
         if not isinstance(batch, pa.RecordBatch):
-            raise TypeError("Profile output batches must be Arrow RecordBatches")
+            raise TypeError("Dataset output batches must be Arrow RecordBatches")
         if not batch.schema.equals(CANONICAL_SCHEMA, check_metadata=True):
-            raise ValueError("Profile output does not match the canonical Arrow schema")
+            raise ValueError("Dataset output does not match the canonical Arrow schema")
         if batch.num_rows > limits.max_rows:
-            raise ValueError("Profile output batch exceeds its row limit")
+            raise ValueError("Dataset output batch exceeds its row limit")
         if batch.nbytes > limits.max_bytes:
-            raise ValueError("Profile output batch exceeds its byte limit")
+            raise ValueError("Dataset output batch exceeds its byte limit")
         if batch.nbytes > limits.max_memory_bytes:
-            raise ValueError("Profile output batch exceeds its memory limit")
+            raise ValueError("Dataset output batch exceeds its memory limit")
         output_rows += batch.num_rows
         for value in batch.column("source_order"):
             source_order = value.as_py()
             if source_order < previous_order:
-                raise ValueError("Profile output source order must be deterministic")
+                raise ValueError("Dataset output source order must be deterministic")
             previous_order = source_order
         for record in canonical_records(batch):
             _validate_capabilities(record, capabilities)
         yield batch
     if output_rows != expected_output_rows:
-        raise ValueError("Profile output rows do not match accepted source coverage")
+        raise ValueError("Dataset output rows do not match accepted source coverage")
 
 
 def _validate_capabilities(
     record: Sample,
-    capabilities: ProfileCapabilities,
+    capabilities: DatasetCapabilities,
 ) -> None:
     model_input_kind = _model_input_kind(record.model_input)
     if record.input_kind is not model_input_kind:
-        raise ValueError("Profile output input kind does not match its model input")
+        raise ValueError("Dataset output input kind does not match its model input")
     if record.input_kind not in capabilities.input_kinds:
-        raise ValueError(f"Profile output input kind {record.input_kind.value!r} is not declared")
+        raise ValueError(f"Dataset output input kind {record.input_kind.value!r} is not declared")
     media_kinds = _record_media_kinds(record)
     unsupported = media_kinds.difference(capabilities.media_kinds)
     if unsupported:
-        raise ValueError(f"Profile output media kind {sorted(unsupported)!r} is not declared")
+        raise ValueError(f"Dataset output media kind {sorted(unsupported)!r} is not declared")
 
 
 def _record_media_kinds(record: Sample) -> set[str]:
@@ -310,7 +310,7 @@ def _model_input_kind(model_input: object) -> InputKind:
     ):
         if isinstance(model_input, model_type):
             return input_kind
-    raise TypeError("Profile output model input is not canonical")
+    raise TypeError("Dataset output model input is not canonical")
 
 
 __all__ = [

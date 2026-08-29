@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import asyncio
 from pathlib import Path
 
@@ -8,7 +10,6 @@ import pytest
 from perf_benchmark.application.preparation.dataset_preparation import (
     prepare_application_dataset,
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.observability.client_health import (
     MeasuredResourceObserver,
@@ -128,20 +129,17 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     tmp_path: Path, write_jsonl, openai_rows
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
     selection_service = SelectionAssemblyService(
         tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()

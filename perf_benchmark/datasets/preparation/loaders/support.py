@@ -452,7 +452,7 @@ def rows_to_batches(
     rows, provenance: DatasetProvenance, plan: DatasetLoadingPlan
 ) -> Iterator[InputBatch]:
     source_prefix = f"{provenance.provider}://{provenance.locator}"
-    builder = _InputBatchBuilder(_profile_limits(plan))
+    builder = _InputBatchBuilder(_dataset_limits(plan))
     if hasattr(rows, "with_format"):
         # Provider batch APIs are row-count bounded and may materialize an
         # arbitrarily wide batch before the host can enforce its byte limit.
@@ -521,7 +521,7 @@ def _derive_loading_plan(
     )
 
 
-def _profile_limits(plan: DatasetLoadingPlan) -> BatchLimits:
+def _dataset_limits(plan: DatasetLoadingPlan) -> BatchLimits:
     return BatchLimits(plan.batch_rows, plan.batch_bytes, plan.memory_bytes)
 
 

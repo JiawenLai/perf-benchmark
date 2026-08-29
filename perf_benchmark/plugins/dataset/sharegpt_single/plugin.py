@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class SharegptSingleDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "sharegpt-single"
+    plugin = "sharegpt-single-dataset"
 
     @property
     def recipe(self):
@@ -17,7 +17,6 @@ class SharegptSingleDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = SharegptSingleDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -28,6 +27,5 @@ __all__ = [
     "SharegptSingleDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

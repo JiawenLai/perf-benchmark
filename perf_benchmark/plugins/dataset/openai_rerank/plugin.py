@@ -10,7 +10,7 @@ from perf_benchmark.plugins.dataset.independent_support import canonical_record,
 
 
 class OpenAIRerankDatasetPlugin(IndependentDatasetPlugin):
-    profile = "openai-rerank"
+    plugin = "openai-rerank-dataset"
     input_kind = InputKind.RERANK
 
     def normalize_row(
@@ -38,7 +38,6 @@ class OpenAIRerankDatasetPlugin(IndependentDatasetPlugin):
 
 PLUGIN = OpenAIRerankDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -49,6 +48,5 @@ __all__ = [
     "OpenAIRerankDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

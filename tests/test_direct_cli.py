@@ -129,7 +129,7 @@ def test_no_yaml_required_contract_flags_compile(tmp_path: Path, monkeypatch) ->
     assert config.workload.trials.concurrencies == (4,)
     assert config.workload.trials.measured_candidates_count.count == 2
     assert config.protocol.target.base_url == "http://127.0.0.1:8000"
-    assert config.dataset.path == tmp_path / "data.jsonl"
+    assert config.dataset.config.path == tmp_path / "data.jsonl"
     names = {item.name: item.plugin for item in config.instances}
     assert names["dataset"] == "openai-messages-dataset"
     assert names["selection"] == "selection"
@@ -153,11 +153,6 @@ def test_missing_protocol_fails_like_incomplete_definition(tmp_path: Path, monke
         )
 
 
-def test_dataset_profile_is_rejected(capsys) -> None:
-    assert cli.main(["run", "--dataset-profile=openai-messages"]) == 2
-    assert "dataset-profile" in capsys.readouterr().err
-
-
 def test_help_config_still_works_with_direct_cli_splitter(capsys) -> None:
     assert cli.main(["run", "--help-config"]) == 0
     output = capsys.readouterr().out
@@ -176,7 +171,7 @@ def test_direct_cli_does_not_invent_plugin_without_explicit_identity(tmp_path: P
         path,
         direct_overrides=_overlays("--dataset.path=other.jsonl"),
     )
-    assert Path(config.dataset.path).name == "other.jsonl"
+    assert Path(config.dataset.config.path).name == "other.jsonl"
 
 
 def test_comma_separated_concurrency_is_rejected(tmp_path: Path) -> None:

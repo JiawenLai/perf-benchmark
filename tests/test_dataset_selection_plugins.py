@@ -4,7 +4,11 @@ import pytest
 
 from perf_benchmark.plugins.host.registry import PluginRegistry
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, SelectionCompilation
+from perf_benchmark.plugins.host.contracts import (
+    DatasetProvider,
+    DefinitionCompileContext,
+    SelectionCompilation,
+)
 
 
 def _catalog() -> PluginRegistry:
@@ -25,40 +29,27 @@ def _create(catalog, kind, plugin, config, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("plugin", "profile"),
+    "plugin",
     [
-        ("openai-messages-dataset", "openai-messages"),
-        ("sharegpt-dataset", "sharegpt-multi"),
-        ("gsm8k-dataset", "gsm8k"),
+        "openai-messages-dataset",
+        "sharegpt-dataset",
+        "gsm8k-dataset",
     ],
 )
-def test_dataset_factories_bind_profile_from_plugin_identity(
-    tmp_path: Path, plugin: str, profile: str
+def test_source_dataset_factories_return_typed_providers(
+    tmp_path: Path, plugin: str
 ) -> None:
     catalog = _catalog()
     provider = _create(
         catalog, "dataset", plugin, {"path": str(tmp_path / "records.jsonl")}, tmp_path
     )
 
-    assert provider.profile == profile
-    assert provider.memory_budget_mb == 512
-    assert provider.prefetch_units == 256
-    assert provider.format is None
-
-
-def test_dataset_plugin_rejects_explicit_profile_field(tmp_path: Path) -> None:
-    catalog = _catalog()
-    with pytest.raises(ValueError, match="profile|Extra"):
-        _create(
-            catalog,
-            "dataset",
-            "sharegpt-dataset",
-            {
-                "path": str(tmp_path / "missing.jsonl"),
-                "profile": "openai-messages",
-            },
-            tmp_path,
-        )
+    assert isinstance(provider, DatasetProvider)
+    assert provider.config.memory_budget_mb == 512
+    assert provider.config.prefetch_units == 256
+    assert provider.config.format is None
+    assert provider.capabilities is not None
+    assert provider.create_normalizer is not None
 
 
 def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Path) -> None:
@@ -83,10 +74,11 @@ def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Pat
         tmp_path,
     )
 
-    assert provider.path is None
-    assert provider.format is None
-    assert provider.profile is None
-    assert provider.generation.kind == "tokenizer-random"
+    assert isinstance(provider, DatasetProvider)
+    assert provider.config.path is None
+    assert provider.config.format is None
+    assert provider.config.generation.kind == "tokenizer-random"
+    assert provider.create_normalizer is None
 
 
 def test_selection_factory_returns_typed_compilation_and_forbids_unknown_fields(

@@ -349,7 +349,7 @@ class PreparedDatasetFacts:
     source_uri: str
     source_hash: str
     loader_identity: str
-    profile_identity: str
+    dataset_identity: str
     construction_identity: str
     raw_count: int
     normalized_count: int

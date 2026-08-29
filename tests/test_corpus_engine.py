@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -16,21 +18,42 @@ from perf_benchmark.datasets.preparation.configuration import (
     derive_preparation_intent,
 )
 from perf_benchmark.corpus.engine import CorpusEngine
-from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.errors import DatasetProviderError
 from perf_benchmark.datasets.preparation.routes import (
-    resolve_profile_binding,
     resolve_preparation_route,
     resolve_source_route,
 )
 
 
+def _dataset_instance(config: DatasetPreparationConfig):
+    values = config.model_dump(mode="python", exclude_none=True)
+    values.pop("unit_kind", None)
+    values.pop("analysis", None)
+    return dataset_plugin("openai-messages-dataset", **values)
+
+
 def _resolved_route(config: DatasetPreparationConfig):
-    binding = (
-        None
-        if config.profile is None
-        else resolve_profile_binding(config.profile, config.profile_settings)
+    return resolve_preparation_route(
+        derive_preparation_intent(config),
+        dataset_provider=_dataset_instance(config).provider,
     )
-    return resolve_preparation_route(derive_preparation_intent(config), profile_binding=binding)
+
+
+def _dataset_identity(config: DatasetPreparationConfig):
+    return _dataset_instance(config).manifest()
+
+
+def _source_instance(source):
+    return dataset_plugin(
+        "openai-messages-dataset",
+        path=source,
+        work_dir="prepared",
+    )
+
+
+def _source_identity(source) -> str:
+    instance = _source_instance(source)
+    return f"{instance.plugin}@{instance.version}"
 
 
 def _row(
@@ -88,8 +111,7 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
     )
 
@@ -98,7 +120,7 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
         route=_resolved_route(config),
         global_seed=2024,
         cache_policy="run-scoped",
-    )
+    dataset_identity=_dataset_identity(config))
     reopened = PreparedDatasetStore.reference(prepared.location)
     records = tuple(PreparedDatasetStore.open_records(reopened))
 
@@ -148,8 +170,7 @@ def test_concurrent_run_scoped_preparations_have_independent_lifecycles(tmp_path
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
         cache_policy="run-scoped",
     )
@@ -157,7 +178,7 @@ def test_concurrent_run_scoped_preparations_have_independent_lifecycles(tmp_path
     preparer = CorpusEngine(config.work_dir)
 
     def prepare():
-        return preparer.prepare(config, route=route, global_seed=2024)
+        return preparer.prepare(config, route=route, global_seed=2024, dataset_identity=_dataset_identity(config))
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first, second = tuple(executor.map(lambda _index: prepare(), range(2)))
@@ -180,20 +201,19 @@ def test_openai_messages_route_rejects_non_text_historical_response_atomically(t
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
     )
 
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
         CorpusEngine(tmp_path / "work").prepare(
             config,
             route=_resolved_route(config),
             global_seed=2024,
             cache_policy="run-scoped",
-        )
-    assert caught.value.code == "profile_normalization_failed"
-    assert caught.value.context["profile_identity"] == "openai-messages@2"
+        dataset_identity=_dataset_identity(config))
+    assert caught.value.code == "dataset_normalization_failed"
+    assert len(caught.value.context["dataset_identity"]) == 64
 
     assert not (tmp_path / "work" / "prepared").exists()
 
@@ -213,18 +233,17 @@ def test_openai_messages_on_openqa_rows_names_missing_field(tmp_path):
     )
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
     )
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
         CorpusEngine(tmp_path / "work").prepare(
             config,
             route=_resolved_route(config),
             global_seed=2024,
             cache_policy="run-scoped",
-        )
-    assert caught.value.code == "profile_normalization_failed"
+        dataset_identity=_dataset_identity(config))
+    assert caught.value.code == "dataset_normalization_failed"
     assert "id must be non-empty text" in str(caught.value)
     assert "details redacted" not in str(caught.value)
 
@@ -235,9 +254,9 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         "\n".join(json.dumps(_row(request_id)) for request_id in ("first", "second")) + "\n",
         encoding="utf-8",
     )
-    route = resolve_source_route(profile="openai-messages")
+    route = resolve_source_route(dataset=_source_instance(source).provider)
 
-    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route, dataset_identity=_source_identity(source))
     source.unlink()
 
     records = tuple(PreparedDatasetStore.open_records(prepared))
@@ -264,7 +283,7 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     }
     assert ledger.diagnostics["route"] == "source"
     assert ledger.diagnostics["loader"] == "jsonl@1"
-    assert ledger.diagnostics["profile"] == "openai-messages@2"
+    assert ledger.diagnostics["dataset"] == _source_identity(source)
     assert ledger.diagnostics["source_format"] == "jsonl"
     assert ledger.diagnostics["source_loading_memory_bytes"] == str(512 * 1024 * 1024)
     assert ledger.diagnostics["source_loading_file_count"] == "1"
@@ -283,13 +302,13 @@ def test_duplicate_source_request_identities_fail_atomically(tmp_path):
     )
     destination = tmp_path / "work" / "prepared"
 
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
         CorpusEngine(tmp_path / "work").prepare_source(
             source,
-            resolve_source_route(profile="openai-messages"),
+            resolve_source_route(dataset=_source_instance(source).provider),
             destination=destination,
-        )
-    assert caught.value.code == "profile_normalization_failed"
+        dataset_identity=_source_identity(source))
+    assert caught.value.code == "dataset_normalization_failed"
 
     assert not destination.exists()
 
@@ -307,13 +326,13 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     )
     destination = tmp_path / "work" / "prepared"
 
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
         CorpusEngine(tmp_path / "work").prepare_source(
             source,
-            resolve_source_route(profile="openai-messages"),
+            resolve_source_route(dataset=_source_instance(source).provider),
             destination=destination,
-        )
-    assert caught.value.stage == "profile_normalization"
+        dataset_identity=_source_identity(source))
+    assert caught.value.stage == "dataset_normalization"
 
     assert not destination.exists()
 
@@ -326,15 +345,14 @@ def test_corpus_engine_executes_resolved_route_from_strict_configuration(tmp_pat
 
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
     )
     prepared = CorpusEngine(tmp_path / "work").prepare(
         config,
         route=_resolved_route(config),
         global_seed=2024,
-    )
+    dataset_identity=_dataset_identity(config))
 
     assert tuple(PreparedDatasetStore.open_records(prepared))[0].source_request_id == "one"
 
@@ -354,11 +372,11 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         encoding="utf-8",
     )
     route = replace(
-        resolve_source_route(profile="openai-messages"),
+        resolve_source_route(dataset=_source_instance(source).provider),
         unit_kind="session",
     )
 
-    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route)
+    prepared = CorpusEngine(tmp_path / "work").prepare_source(source, route, dataset_identity=_source_identity(source))
 
     construction = WorkloadConstruction(WorkloadView.SESSION)
     candidates = tuple(PreparedDatasetStore.open_candidates(prepared, construction))
@@ -398,15 +416,14 @@ def test_session_configuration_freezes_session_view_before_preparation(tmp_path)
 
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="session",
+                unit_kind="session",
         work_dir=tmp_path / "work",
     )
     prepared = CorpusEngine(tmp_path / "work").prepare(
         config,
         route=_resolved_route(config),
         global_seed=2024,
-    )
+    dataset_identity=_dataset_identity(config))
 
     construction = WorkloadConstruction(WorkloadView.SESSION)
     assert [
@@ -434,7 +451,7 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(tmp_path, 
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
     destination = tmp_path / "work" / "prepared"
     route = replace(
-        resolve_source_route(profile="openai-messages"),
+        resolve_source_route(dataset=_source_instance(source).provider),
         unit_kind="session",
     )
 
@@ -443,7 +460,7 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(tmp_path, 
             source,
             route,
             destination=destination,
-        )
+        dataset_identity=_source_identity(source))
 
     assert message in str(
         caught.value
@@ -458,25 +475,24 @@ def test_corpus_engine_reuses_cache_for_explicit_profile(tmp_path):
 
     config = DatasetPreparationConfig(
         path=source,
-        profile="openai-messages",
-        unit_kind="independent",
+                unit_kind="independent",
         work_dir=tmp_path / "work",
     )
     preparer = CorpusEngine(tmp_path / "work")
     route = _resolved_route(config)
 
-    first = preparer.prepare(config, route=route, global_seed=2024)
+    first = preparer.prepare(config, route=route, global_seed=2024, dataset_identity=_dataset_identity(config))
     first_journal = PreparedDatasetStore.open_ledger(first)
     assert first_journal.diagnostics["cache"] == "miss"
 
-    second = preparer.prepare(config, route=route, global_seed=2024)
+    second = preparer.prepare(config, route=route, global_seed=2024, dataset_identity=_dataset_identity(config))
     assert second.artifact_identity == first.artifact_identity
     assert [record.source_request_id for record in PreparedDatasetStore.open_records(second)] == [
         "one"
     ]
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
-    reused_after_source_change = preparer.prepare(config, route=route, global_seed=2024)
+    reused_after_source_change = preparer.prepare(config, route=route, global_seed=2024, dataset_identity=_dataset_identity(config))
     assert reused_after_source_change.artifact_identity == first.artifact_identity
 
 

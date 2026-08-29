@@ -45,21 +45,30 @@ def _prepare_child(source: Path, work_dir: Path, count: int) -> dict[str, float 
     script = f"""
 import json, resource, sys, time
 from pathlib import Path
-from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+from perf_benchmark.application.preparation.dataset_preparation import preparation_config
 from perf_benchmark.corpus.engine import CorpusEngine
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding, resolve_preparation_route
+from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.registry import plugin_registry
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 
 source = Path({str(source)!r})
 work = Path({str(work_dir)!r})
-config = DatasetPreparationConfig(path=source, profile='openai-messages', unit_kind='independent', work_dir=work, memory_budget_mb=64)
-route = resolve_preparation_route(derive_preparation_intent(config), profile_binding=resolve_profile_binding('openai-messages', {{}}))
+dataset = plugin_registry().create(
+    'dataset',
+    'openai-messages-dataset',
+    {{'path': source, 'work_dir': work, 'memory_budget_mb': 64, 'prefetch_mb': 32}},
+    context=DefinitionCompileContext(work / 'facts.sqlite'),
+)
+config = preparation_config(dataset.provider.config, FixedConcurrencyConfig(concurrency=1))
+route = resolve_preparation_route(derive_preparation_intent(config), dataset_provider=dataset.provider)
 preparer = CorpusEngine(work)
 started = time.perf_counter()
-first = preparer.prepare(config, route=route, global_seed=2024)
+first = preparer.prepare(config, route=route, global_seed=2024, dataset_identity=dataset.manifest())
 first_s = time.perf_counter() - started
 started = time.perf_counter()
-second = preparer.prepare(config, route=route, global_seed=2024)
+second = preparer.prepare(config, route=route, global_seed=2024, dataset_identity=dataset.manifest())
 second_s = time.perf_counter() - started
 rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 rss_mb = rss / (1024 * 1024) if sys.platform == 'darwin' else rss / 1024

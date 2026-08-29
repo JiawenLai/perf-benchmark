@@ -40,10 +40,10 @@ def test_loader_creates_missing_parent_directory(tmp_path: Path) -> None:
     assert not source.exists()
 
 
-def test_loader_explains_dataset_profile_used_as_path(
+def test_loader_explains_dataset_plugin_used_as_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     with pytest.raises(LoaderError, match="openqa-dataset") as raised:
-        tuple(DatasetLoader().load("openqa"))
+        tuple(DatasetLoader().load("openqa-dataset"))
     assert "not a file" in str(raised.value)

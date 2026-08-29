@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -154,7 +156,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     monkeypatch.setattr("perf_benchmark.application.run.benchmark.preflight_model", unavailable)
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
+        dataset=dataset_plugin('openai-messages-dataset', path=source,  work_dir=work_dir),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         warmup={"kind": "disabled"},
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
@@ -195,7 +197,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="m"),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset=dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
@@ -232,8 +234,8 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
                     base_url=base_url,
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(
-                    path=source, profile="openai-messages", work_dir=tmp_path / "work"
+                dataset=dataset_plugin('openai-messages-dataset', 
+                    path=source,  work_dir=tmp_path / "work"
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup={"kind": "disabled"},

@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class MbppDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "mbpp"
+    plugin = "mbpp-dataset"
 
     @property
     def recipe(self):
@@ -17,11 +17,10 @@ class MbppDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = MbppDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["MbppDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["MbppDatasetPlugin", "SPEC", "PLUGIN", "register"]

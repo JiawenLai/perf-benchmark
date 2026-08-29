@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class Gsm8kDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "gsm8k"
+    plugin = "gsm8k-dataset"
 
     @property
     def recipe(self):
@@ -17,11 +17,10 @@ class Gsm8kDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = Gsm8kDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
     PLUGIN.register(catalog)
 
 
-__all__ = ["Gsm8kDatasetPlugin", "SPEC", "PLUGIN", "PROFILE_DEFINITION", "register"]
+__all__ = ["Gsm8kDatasetPlugin", "SPEC", "PLUGIN", "register"]

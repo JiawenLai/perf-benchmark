@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -23,12 +25,11 @@ from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 
 
 def _dataset(tmp_path: Path, *, tokenizer=None) -> DatasetConfig:
-    return DatasetConfig(
+    return dataset_plugin('gsm8k-dataset',
         path=tmp_path / "data.jsonl",
         work_dir=tmp_path / "work",
-        profile="gsm8k",
         tokenizer=tokenizer,
-    )
+    ).provider.config
 
 
 def _tokenizer_file(directory: Path) -> Path:

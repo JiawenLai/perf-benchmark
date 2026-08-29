@@ -8,7 +8,7 @@ from .recipe import RECIPE
 
 
 class HumanevalDatasetPlugin(MappedRecipeDatasetPlugin):
-    profile = "humaneval"
+    plugin = "humaneval-dataset"
 
     @property
     def recipe(self):
@@ -17,7 +17,6 @@ class HumanevalDatasetPlugin(MappedRecipeDatasetPlugin):
 
 PLUGIN = HumanevalDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -28,6 +27,5 @@ __all__ = [
     "HumanevalDatasetPlugin",
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "register",
 ]

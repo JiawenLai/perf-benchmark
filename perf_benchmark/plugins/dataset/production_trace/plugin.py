@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.corpus import InputKind
-from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.dataset.production_trace.normalizer import (
     ProductionTraceRecordNormalizer,
@@ -15,10 +15,10 @@ from perf_benchmark.plugins.dataset.production_trace.normalizer import (
 
 
 class ProductionTraceDatasetPlugin(SourceDatasetPlugin):
-    profile = "production-trace"
+    plugin = "production-trace-dataset"
     version = "2"
     settings_model = ProductionTraceSettings
-    capabilities = ProfileCapabilities((InputKind.CHAT,), ("independent",))
+    capabilities = DatasetCapabilities((InputKind.CHAT,), ("independent",))
 
     def create_normalizer(
         self, settings: Mapping[str, Any]
@@ -28,7 +28,6 @@ class ProductionTraceDatasetPlugin(SourceDatasetPlugin):
 
 PLUGIN = ProductionTraceDatasetPlugin()
 SPEC = PLUGIN.spec()
-PROFILE_DEFINITION = PLUGIN.profile_definition
 
 
 def register(catalog) -> None:
@@ -38,7 +37,6 @@ def register(catalog) -> None:
 __all__ = [
     "SPEC",
     "PLUGIN",
-    "PROFILE_DEFINITION",
     "ProductionTraceDatasetPlugin",
     "ProductionTraceRecordNormalizer",
     "ProductionTraceSettings",

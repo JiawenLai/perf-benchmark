@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 from contextlib import asynccontextmanager
@@ -183,10 +185,9 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
                         "stream": True,
                     },
                 ),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-audio-dataset', 
                     path=source,
-                    profile="openai-audio",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup=DisabledWarmupPluginConfig(),

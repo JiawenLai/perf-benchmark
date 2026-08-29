@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from perf_benchmark.config.benchmark_definition import (
@@ -62,7 +64,33 @@ class _TestBenchmarkInput(BaseModel):
         return self
 
 
-def _compile_test_benchmark(config: _TestBenchmarkInput) -> BenchmarkCompilation:
+def dataset_plugin(plugin: str, **config: object) -> PluginInstance:
+    return plugin_registry().create(
+        "dataset",
+        plugin,
+        config,
+        context=DefinitionCompileContext(Path("test-results.db")),
+        instance_name="test-dataset",
+    )
+
+
+def compile_preparation_dataset(plugin: str, config: object) -> PluginInstance:
+    values = config.model_dump(mode="python", exclude_none=True)
+    values.pop("unit_kind", None)
+    values.pop("analysis", None)
+    tokenizer = values.get("tokenizer")
+    if isinstance(tokenizer, Path):
+        values["tokenizer"] = {"path": tokenizer}
+    if plugin == "generated-dataset":
+        values.pop("split", None)
+    return dataset_plugin(plugin, **values)
+
+
+def _compile_test_benchmark(
+    config: _TestBenchmarkInput,
+    *,
+    dataset_instance: PluginInstance | None = None,
+) -> BenchmarkCompilation:
     workload = canonical_workload_from_trials(config.trials)
     compilation = WorkloadCompilation(
         workload=workload,
@@ -89,14 +117,16 @@ def _compile_test_benchmark(config: _TestBenchmarkInput) -> BenchmarkCompilation
         context=context,
         instance_name=config.target.protocol.kind,
     )
+    if dataset_instance is None:
+        dataset_instance = plugin_registry().create(
+            "dataset",
+            "generated-dataset",
+            config.dataset.model_dump(mode="json", exclude_none=True),
+            context=context,
+            instance_name="test-dataset",
+        )
     instances = [
-        PluginInstance.builtin(
-            name="test-dataset",
-            plugin=config.dataset.profile or "generated-dataset",
-            kind="dataset",
-            provider=config.dataset,
-            config=config.dataset.model_dump(mode="json", exclude_none=True),
-        ),
+        dataset_instance,
         PluginInstance.builtin(
             name="test-selection",
             plugin="selection",
@@ -160,11 +190,28 @@ def _compile_test_benchmark(config: _TestBenchmarkInput) -> BenchmarkCompilation
 
 
 def configured_benchmark(**values) -> BenchmarkCompilation:
-    return _compile_test_benchmark(_TestBenchmarkInput(**values))
+    dataset_definition = values.get("dataset")
+    dataset_instance = None
+    if isinstance(dataset_definition, PluginInstance):
+        dataset_instance = dataset_definition
+        values["dataset"] = dataset_instance.provider.config
+    return _compile_test_benchmark(
+        _TestBenchmarkInput(**values),
+        dataset_instance=dataset_instance,
+    )
 
 
 def validated_benchmark(value) -> BenchmarkCompilation:
-    return _compile_test_benchmark(_TestBenchmarkInput.model_validate(value))
+    values = dict(value)
+    dataset_instance = values.get("dataset")
+    if isinstance(dataset_instance, PluginInstance):
+        values["dataset"] = dataset_instance.provider.config
+    else:
+        dataset_instance = None
+    return _compile_test_benchmark(
+        _TestBenchmarkInput.model_validate(values),
+        dataset_instance=dataset_instance,
+    )
 
 
 def workload_compilation_for(workload) -> WorkloadCompilation:

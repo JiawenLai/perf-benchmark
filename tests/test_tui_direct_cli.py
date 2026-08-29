@@ -77,17 +77,10 @@ async def test_tui_argv_and_tab_complete_contract_paths() -> None:
 
 
 @pytest.mark.asyncio
-async def test_composer_rejects_dataset_profile_and_private_flags() -> None:
+async def test_composer_rejects_private_flags() -> None:
     app = BenchTui()
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause(0.05)
-        app.query_one(
-            "#composer"
-        ).value = f"/perf-benchmark --config {EXAMPLE} --dataset-profile=openai-chat"
-        await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert app.phase == Phase.BOOT
-        assert "dataset-profile" in app.transcript_plain().casefold()
         app.query_one(
             "#composer"
         ).value = f"/perf-benchmark --config {EXAMPLE} --concurrency 8,16,32"

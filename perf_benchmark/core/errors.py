@@ -92,12 +92,12 @@ class DatasetPreparationError(BenchmarkError):
     default_code, default_stage = "dataset_preparation_error", "dataset_preparation"
 
 
-class ProfilePreparationError(DatasetPreparationError, ValueError):
-    default_code, default_stage = "profile_preparation_failed", "profile_preparation"
+class DatasetProviderError(DatasetPreparationError, ValueError):
+    default_code, default_stage = "dataset_provider_failed", "dataset_provider"
 
     def __init__(
         self,
-        profile_identity: str,
+        dataset_identity: str,
         error: BaseException,
         *,
         code: str,
@@ -108,11 +108,11 @@ class ProfilePreparationError(DatasetPreparationError, ValueError):
         summary = redacted_error(error)
         detail = persisted_error(error)
         super().__init__(
-            f"Profile preparation failed for {profile_identity}; {detail}",
+            f"Dataset preparation failed for {dataset_identity}; {detail}",
             code=code,
             stage=stage,
             context={
-                "profile_identity": profile_identity,
+                "dataset_identity": dataset_identity,
                 "summary": summary,
             },
         )

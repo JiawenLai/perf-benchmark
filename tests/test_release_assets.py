@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from support import validated_benchmark
-
 import re
 import tomllib
 from pathlib import Path
@@ -9,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from perf_benchmark import __version__
+from perf_benchmark.config import load_benchmark
 
 
 ROOT = Path(__file__).parents[1]
@@ -90,12 +89,14 @@ def test_release_architectures_have_distinct_images_and_helm_defaults() -> None:
 
 def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     fixture = ROOT / "tests/fixtures/container_smoke"
-    config = yaml.safe_load((fixture / "case.yaml").read_text(encoding="utf-8"))
+    path = fixture / "case.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    plugins = {item["name"]: item for item in config["plugins"]}
 
-    assert config["target"]["base_url"] == "http://127.0.0.1:9"
-    assert "api_key" not in config["target"]
-    assert config["trials"]["concurrencies"] == 1
+    assert plugins["api"]["config"]["base_url"] == "http://127.0.0.1:9"
+    assert "api_key" not in plugins["api"]["config"]
+    assert plugins["load"]["config"]["concurrency"] == 1
     assert len((fixture / "data.jsonl").read_text(encoding="utf-8").splitlines()) == 1
-    assert validated_benchmark(config).chassis.fact_store.database == Path(
+    assert load_benchmark(path).chassis.fact_store.database == Path(
         "/data/output/unreachable-smoke.db"
     )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import pytest
@@ -89,7 +91,7 @@ def _prepared_records(
             source_uri="test",
             source_hash=reference.artifact_identity,
             loader_identity="test",
-            profile_identity="test",
+            dataset_identity="test",
             construction_identity="test",
             raw_count=len(records),
             normalized_count=len(records),
@@ -387,10 +389,9 @@ async def test_source_only_token_selection_prepares_without_a_tokenizer(
     )
     config = configured_benchmark(
         target=TargetConfig(base_url="http://unused", model="private-model"),
-        dataset=DatasetConfig(
+        dataset=dataset_plugin('openai-messages-dataset', 
             path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "prepared",
+                        work_dir=tmp_path / "prepared",
         ),
         selection=SelectionConfigModel(
             minimum_input_tokens=3,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 import json
 import subprocess
 import sys
@@ -18,7 +20,6 @@ from pydantic import ValidationError
 from perf_benchmark.application.preparation.dataset_preparation import (
     prepare_application_dataset,
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
@@ -247,25 +248,27 @@ def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
 import resource
 import sys
 from pathlib import Path
-from perf_benchmark.application.preparation.dataset_preparation import prepare_application_dataset, resolve_dataset_preparation_route, resolve_dataset_profile_binding
+from perf_benchmark.application.preparation.dataset_preparation import prepare_application_dataset, resolve_dataset_preparation_route
 from perf_benchmark.application.preparation.selection_assembly import configured_selection_assembly
-from perf_benchmark.config.models import DatasetConfig
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation.media import MediaLimits
 source, work, selections = map(Path, sys.argv[1:])
-dataset = DatasetConfig(
-    path=source,
-    profile="openai-messages",
-    work_dir=work,
+dataset = plugin_registry().create(
+    "dataset",
+    "openai-messages-dataset",
+    {"path": source, "work_dir": work},
+    context=DefinitionCompileContext(work / "facts.sqlite"),
 )
 workload = FixedConcurrencyConfig(concurrency=1)
-binding = resolve_dataset_profile_binding(dataset)
 prepared = prepare_application_dataset(
-    dataset,
+    dataset.provider.config,
     workload,
     global_seed=2024,
-    route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
+    route=resolve_dataset_preparation_route(dataset.provider, workload),
+    dataset_identity=dataset.manifest(),
 )
 selection_service = configured_selection_assembly(
     selections,
@@ -322,20 +325,17 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         "\n".join(json.dumps(_source_row(index)) for index in range(5)) + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
     reference = prepared.reference
     assert set(path.name for path in reference.location.iterdir()) == set(
@@ -497,20 +497,17 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         "\n".join(json.dumps(_source_row(index)) for index in range(2500)) + "\n",
         encoding="utf-8",
     )
-    dataset = DatasetConfig(
+    dataset = dataset_plugin('openai-messages-dataset', 
         path=source,
-        profile="openai-messages",
-        work_dir=tmp_path / "work",
+                work_dir=tmp_path / "work",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
-    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
-        dataset,
+        dataset.provider.config,
         workload,
         global_seed=2024,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(dataset.provider, workload),
+        dataset_identity=dataset.manifest(),
     )
     reference = prepared.reference
     canonical = parquet.ParquetFile(

@@ -66,8 +66,8 @@ def test_definition_compiles_to_chassis_and_plugin_instances(tmp_path: Path) -> 
 
     assert isinstance(compiled, BenchmarkCompilation)
     assert compiled.chassis.seed == 17
-    assert compiled.dataset.path == tmp_path / "data.jsonl"
-    assert compiled.dataset.work_dir == tmp_path / "prepared"
+    assert compiled.dataset.config.path == tmp_path / "data.jsonl"
+    assert compiled.dataset.config.work_dir == tmp_path / "prepared"
     assert compiled.workload.trials.concurrencies == (4,)
     assert compiled.workload.trials.measured_candidates_count.count == 8
     assert compiled.protocol.target.protocol.kind == "openai-chat"
@@ -157,8 +157,9 @@ def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
 
     config = compile_mapping(data)
 
-    assert config.dataset.format is None
-    assert config.dataset.profile == "openai-messages"
+    assert config.dataset.config.format is None
+    assert config.dataset.capabilities is not None
+    assert config.dataset.create_normalizer is not None
     assert config.workload.trials.kind == "closed-loop"
     assert config.protocol.target.protocol.kind == "openai-chat"
 
@@ -225,5 +226,5 @@ plugins:
         encoding="utf-8",
     )
     config = load_benchmark(path)
-    assert config.dataset.tokenizer.path == tokenizer_dir
-    assert config.dataset.tokenizer.source_provider == "bundled"
+    assert config.dataset.config.tokenizer.path == tokenizer_dir
+    assert config.dataset.config.tokenizer.source_provider == "bundled"

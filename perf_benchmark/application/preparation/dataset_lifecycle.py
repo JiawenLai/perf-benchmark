@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -23,6 +25,7 @@ class PreparedDatasetScope:
         workload,
         *,
         route,
+        dataset_identity: Mapping[str, object],
         global_seed: int,
         cache_policy: str | None = None,
     ) -> PreparedDatasetScope:
@@ -33,6 +36,7 @@ class PreparedDatasetScope:
             dataset,
             workload,
             route=route,
+            dataset_identity=dataset_identity,
             global_seed=global_seed,
             cache_policy=effective_policy,
         )

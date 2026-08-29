@@ -163,7 +163,6 @@ def test_csv_exporter_renders_trial_statistics_layout(tmp_path: Path) -> None:
 def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: Path) -> None:
     from perf_benchmark.application.composition.assembly import create_run_snapshot
     from perf_benchmark.config.benchmark_definition import compile_mapping
-    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
     (tmp_path / "requests.jsonl").write_text(
         json.dumps(
@@ -232,11 +231,9 @@ def test_multi_provider_delivery_activations_retain_definition_order(tmp_path: P
         "csv-exporter",
         "xlsx-exporter",
     ]
-    profile = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     snapshot = create_run_snapshot(
         config,
-        profile_binding=profile,
-        input_kind=profile.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
     delivery_names = [
         item["name"]

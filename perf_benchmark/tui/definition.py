@@ -105,12 +105,12 @@ def load_tui_definition(
 
 
 def lifecycle_cues(config: BenchmarkCompilation) -> tuple[tuple[str, str], ...]:
-    dataset_path = config.dataset.path if config.dataset.path is not None else "(generated)"
+    dataset_path = config.dataset.config.path if config.dataset.config.path is not None else "(generated)"
     target = config.protocol.target
     return (
         ("模型服务探活", f"{target.base_url} · model={target.model or '(empty)'}"),
         ("加载数据集", f"path={dataset_path}"),
-        ("转换 / 规范化", f"profile={config.dataset.profile or '(none)'}"),
+        ("转换 / 规范化", f"dataset_plugin={config.plugin('dataset').plugin}"),
         ("物化 workload", f"{config.workload.trials.kind}"),
         ("打开 Fact Store", f"{config.chassis.fact_store.database}"),
     )

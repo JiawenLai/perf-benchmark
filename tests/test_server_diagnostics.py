@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import dataset_plugin
+
 from support import configured_benchmark
 
 import json
@@ -129,10 +131,9 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
             await run_benchmark(
                 configured_benchmark(
                     target=_target(base_url),
-                    dataset=DatasetConfig(
+                    dataset=dataset_plugin('openai-messages-dataset', 
                         path=source,
-                        profile="openai-messages",
-                        work_dir=tmp_path / "work",
+                                                work_dir=tmp_path / "work",
                     ),
                     trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                     warmup={"kind": "disabled"},
@@ -171,10 +172,9 @@ async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monk
         await run_benchmark(
             configured_benchmark(
                 target=_target(base_url),
-                dataset=DatasetConfig(
+                dataset=dataset_plugin('openai-messages-dataset', 
                     path=source,
-                    profile="openai-messages",
-                    work_dir=tmp_path / "work",
+                                        work_dir=tmp_path / "work",
                 ),
                 trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup={"kind": "disabled"},

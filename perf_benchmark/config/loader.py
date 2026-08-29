@@ -7,7 +7,6 @@ from typing import Any
 import yaml
 
 from perf_benchmark.config.benchmark_definition import BenchmarkCompilation, compile_mapping
-from perf_benchmark.config.models import DatasetStatsConfig
 from perf_benchmark.config.direct_cli import apply_direct_overrides
 from perf_benchmark.core.resource_locator import locate_resource
 
@@ -57,51 +56,6 @@ def resolve_definition_paths(data: dict[str, Any], *, base_dir: str | Path) -> N
     """Normalize Definition-owned relative paths for every presentation surface."""
 
     _resolve_paths(data, Path(base_dir).resolve())
-
-
-def load_dataset_stats_config(
-    path: str | Path,
-    *,
-    overrides: Iterable[str] = (),
-    direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
-) -> DatasetStatsConfig:
-    config_path = Path(path).resolve()
-    loaded = _load_yaml_mapping(config_path)
-    _reject_secret_config(loaded)
-    data = {"seed": loaded.get("seed", 2024)}
-    if "dataset" in loaded:
-        data["dataset"] = loaded["dataset"]
-    if isinstance(loaded.get("stats"), dict):
-        data["unit_kind"] = loaded["stats"].get("unit_kind", "independent")
-    items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
-    return _apply_dataset_stats_values(data, config_path.parent, overrides, items)
-
-
-def apply_dataset_stats_overrides(
-    config: DatasetStatsConfig,
-    *,
-    overrides: Iterable[str],
-    direct_overrides: Iterable[tuple[str, Any]],
-) -> DatasetStatsConfig:
-    data = config.model_dump(mode="python")
-    return _apply_dataset_stats_values(data, Path.cwd(), overrides, direct_overrides)
-
-
-def _apply_dataset_stats_values(
-    data: dict[str, Any],
-    base: Path,
-    overrides: Iterable[str],
-    direct_overrides: Iterable[tuple[str, Any]],
-) -> DatasetStatsConfig:
-    for override in overrides:
-        path_name = override.split("=", 1)[0]
-        if path_name.split(".", 1)[0] not in {"dataset", "unit_kind"}:
-            raise ValueError("stats --set accepts only dataset.* or unit_kind")
-        _apply_override(data, override)
-    for dotted_path, value in sorted(direct_overrides, key=lambda item: item[0].count(".")):
-        _apply_path(data, dotted_path, value)
-    _resolve_paths(data, base)
-    return DatasetStatsConfig.model_validate(data)
 
 
 def _apply_override(data: dict[str, Any], expression: str) -> None:

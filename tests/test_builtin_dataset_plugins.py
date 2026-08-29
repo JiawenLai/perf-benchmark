@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 
 import pytest
 from pydantic import ValidationError
+from support import dataset_plugin
 
-from perf_benchmark.core.errors import ProfilePreparationError
+from perf_benchmark.core.errors import DatasetProviderError
 from perf_benchmark.core.models import (
     AudioInput,
     ChatInput,
@@ -27,15 +28,20 @@ from perf_benchmark.corpus.normalization import (
     normalize_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import (
-    ProfileCapabilities,
-    built_in_profile_definitions,
-)
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
-def _normalize(profile: str, row: dict[str, object], settings=None):
-    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+def _instance(plugin: str, settings=None):
+    config = {"path": "fixture.jsonl"}
+    if settings is not None:
+        config["settings"] = settings
+    return dataset_plugin(plugin, **config)
+
+
+def _normalize(plugin: str, row: dict[str, object], settings=None):
+    instance = _instance(plugin, settings)
+    provider = instance.provider
     batch = InputBatch(
         source_record_batch([row]),
         BatchContext(
@@ -46,76 +52,89 @@ def _normalize(profile: str, row: dict[str, object], settings=None):
         ),
     )
     result = normalize_batch(
-        definition.create(settings or {}),
+        provider.create_normalizer(),
         batch,
-        f"{definition.name}@{definition.version}",
-        capabilities=definition.capabilities,
-        unit_kind=definition.capabilities.unit_kinds[0],
+        f"{instance.plugin}@{instance.version}",
+        capabilities=provider.capabilities,
+        unit_kind=provider.capabilities.unit_kinds[0],
     )
     return tuple(record for batch in result.batches for record in canonical_records(batch))
 
 
-def test_all_supported_source_profiles_publish_typed_definitions():
-    definitions = {item.name: item for item in built_in_profile_definitions()}
-
-    assert {
-        "openai-messages",
-        "openai-completions",
-        "openai-embeddings",
-        "openai-rerank",
-        "openai-audio",
-        "production-trace",
-        "gsm8k",
-        "openqa",
-        "sharegpt-multi",
-        "mt-bench",
-        "loogle",
-        "openai-conversation",
-    }.issubset(definitions)
-    assert all(isinstance(item.capabilities, ProfileCapabilities) for item in definitions.values())
+def test_supported_source_plugins_publish_typed_providers():
+    plugins = {
+        "openai-messages-dataset",
+        "openai-completions-dataset",
+        "openai-embeddings-dataset",
+        "openai-rerank-dataset",
+        "openai-audio-dataset",
+        "production-trace-dataset",
+        "gsm8k-dataset",
+        "openqa-dataset",
+        "sharegpt-dataset",
+        "mt-bench-dataset",
+        "loogle-dataset",
+        "openai-conversation-dataset",
+    }
+    providers = [
+        _instance(
+            plugin,
+            {
+                "body_allowlist": (),
+                "header_allowlist": (),
+                "hmac_key": "test-key",
+            }
+            if plugin == "production-trace-dataset"
+            else None,
+        ).provider
+        for plugin in plugins
+    ]
+    assert all(isinstance(item.capabilities, DatasetCapabilities) for item in providers)
+    assert all(item.create_normalizer is not None for item in providers)
 
 
 @pytest.mark.parametrize(
-    ("profile", "input_kind", "media_kinds"),
+    ("plugin", "input_kind", "media_kinds"),
     [
-        ("openai-completions", InputKind.COMPLETION, ()),
-        ("openai-embeddings", InputKind.EMBEDDING, ()),
-        ("openai-rerank", InputKind.RERANK, ()),
-        ("openai-audio", InputKind.AUDIO, ("audio",)),
+        ("openai-completions-dataset", InputKind.COMPLETION, ()),
+        ("openai-embeddings-dataset", InputKind.EMBEDDING, ()),
+        ("openai-rerank-dataset", InputKind.RERANK, ()),
+        ("openai-audio-dataset", InputKind.AUDIO, ("audio",)),
     ],
 )
-def test_independent_profiles_publish_strict_exact_definitions(profile, input_kind, media_kinds):
-    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+def test_independent_plugins_publish_exact_capabilities(plugin, input_kind, media_kinds):
+    instance = _instance(plugin)
+    provider = instance.provider
 
-    assert definition.version == "2"
-    assert definition.capabilities == ProfileCapabilities(
+    assert instance.version == "2"
+    assert provider.capabilities == DatasetCapabilities(
         input_kinds=(input_kind,),
         unit_kinds=("independent",),
         media_kinds=media_kinds,
     )
     with pytest.raises(ValidationError):
-        definition.create({"legacy": True})
+        _instance(plugin, {"legacy": True})
 
 
 @pytest.mark.parametrize(
-    "profile,row,input_type",
+    "plugin,row,input_type",
     [
         (
-            "openai-completions",
+            "openai-completions-dataset",
             {"id": "c1", "prompt": "complete", "usage": {"prompt_tokens": 2}},
             CompletionInput,
         ),
-        ("openai-embeddings", {"id": "e1", "input": ["a", "b"]}, EmbeddingInput),
+        ("openai-embeddings-dataset", {"id": "e1", "input": ["a", "b"]}, EmbeddingInput),
         (
-            "openai-rerank",
+            "openai-rerank-dataset",
             {"id": "r1", "query": "q", "documents": ["a", "b"]},
             RerankInput,
         ),
-        ("gsm8k", {"id": "g1", "question": "2+2?", "answer": "4"}, ChatInput),
+        ("gsm8k-dataset", {"id": "g1", "question": "2+2?", "answer": "4"}, ChatInput),
     ],
 )
-def test_independent_profiles_emit_canonical_records(profile, row, input_type):
-    records = _normalize(profile, row)
+def test_independent_plugins_emit_canonical_records(plugin, row, input_type):
+    records = _normalize(plugin, row)
 
     assert len(records) == 1
     assert isinstance(records[0].model_input, input_type)
@@ -123,25 +142,25 @@ def test_independent_profiles_emit_canonical_records(profile, row, input_type):
 
 
 @pytest.mark.parametrize(
-    ("profile", "row", "input_type"),
+    ("plugin", "row", "input_type"),
     [
         (
-            "openai-completions",
+            "openai-completions-dataset",
             {"id": "c1", "prompt": "complete", "max_tokens": 9},
             CompletionInput,
         ),
         (
-            "openai-embeddings",
+            "openai-embeddings-dataset",
             {"id": "e1", "input": ["one", "two"]},
             EmbeddingInput,
         ),
         (
-            "openai-rerank",
+            "openai-rerank-dataset",
             {"id": "r1", "query": "q", "documents": ["a", "b"]},
             RerankInput,
         ),
         (
-            "openai-audio",
+            "openai-audio-dataset",
             {
                 "id": "a1",
                 "audio_path": "media/sample.wav",
@@ -152,8 +171,8 @@ def test_independent_profiles_emit_canonical_records(profile, row, input_type):
         ),
     ],
 )
-def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
-    tmp_path, profile, row, input_type
+def test_independent_plugins_prepare_canonical_artifacts_end_to_end(
+    tmp_path, plugin, row, input_type
 ):
     row = {
         **row,
@@ -162,15 +181,18 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
         "completed_at": "2026-08-07T10:30:01+00:00",
         "usage": {"prompt_tokens": 11, "completion_tokens": 4},
     }
-    source = tmp_path / f"{profile}.jsonl"
+    source = tmp_path / f"{plugin}.jsonl"
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
-    if profile == "openai-audio":
+    if plugin == "openai-audio-dataset":
         media = tmp_path / "media" / "sample.wav"
         media.parent.mkdir()
         media.write_bytes(b"RIFF")
 
+    instance = dataset_plugin(plugin, path=source)
     prepared = CorpusEngine(tmp_path / "work").prepare_source(
-        source, resolve_source_route(profile=profile)
+        source,
+        resolve_source_route(dataset=instance.provider),
+        dataset_identity=f"{instance.plugin}@{instance.version}",
     )
     records = tuple(PreparedDatasetStore.open_records(prepared))
 
@@ -183,16 +205,16 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
     assert records[0].source_completed_at == datetime(2026, 8, 7, 10, 30, 1, tzinfo=timezone.utc)
     assert records[0].historical_usage.prompt_tokens == 11
     assert records[0].historical_usage.completion_tokens == 4
-    if profile == "openai-completions":
+    if plugin == "openai-completions-dataset":
         assert records[0].model_input == CompletionInput("complete")
         assert records[0].requested_output_limit == 9
-    if profile == "openai-embeddings":
+    if plugin == "openai-embeddings-dataset":
         assert records[0].model_input == EmbeddingInput(("one", "two"))
         assert records[0].requested_output_limit is None
-    if profile == "openai-rerank":
+    if plugin == "openai-rerank-dataset":
         assert records[0].model_input == RerankInput("q", ("a", "b"))
         assert records[0].requested_output_limit is None
-    if profile == "openai-audio":
+    if plugin == "openai-audio-dataset":
         assert records[0].model_input.media == MediaLocator(
             "audio",
             str((tmp_path / "media" / "sample.wav").resolve()),
@@ -214,56 +236,62 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
 
 
 @pytest.mark.parametrize(
-    "profile,row",
+    "plugin,row",
     [
-        ("openai-completions", {"id": "c1", "request_body": "not-json", "prompt": "fallback"}),
-        ("openai-embeddings", {"id": "e1", "request_body": 3, "input": "fallback"}),
+        ("openai-completions-dataset", {"id": "c1", "request_body": "not-json", "prompt": "fallback"}),
+        ("openai-embeddings-dataset", {"id": "e1", "request_body": 3, "input": "fallback"}),
         (
-            "openai-rerank",
+            "openai-rerank-dataset",
             {"id": "r1", "request_body": None, "query": "fallback", "documents": ["d"]},
         ),
-        ("openai-audio", {"id": "a1", "request_body": "not-json", "audio_path": "fallback.wav"}),
+        ("openai-audio-dataset", {"id": "a1", "request_body": "not-json", "audio_path": "fallback.wav"}),
     ],
 )
-def test_independent_profiles_fail_on_malformed_nested_request_body(tmp_path, profile, row):
-    source = tmp_path / f"{profile}.jsonl"
+def test_independent_plugins_fail_on_malformed_nested_request_body(tmp_path, plugin, row):
+    source = tmp_path / f"{plugin}.jsonl"
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
 
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
+        instance = dataset_plugin(plugin, path=source)
         CorpusEngine(tmp_path / "work").prepare_source(
-            source, resolve_source_route(profile=profile)
+            source,
+            resolve_source_route(dataset=instance.provider),
+            dataset_identity=f"{instance.plugin}@{instance.version}",
         )
-    assert caught.value.code == "profile_normalization_failed"
-    assert caught.value.stage == "profile_normalization"
+    assert caught.value.code == "dataset_normalization_failed"
+    assert caught.value.stage == "dataset_normalization"
     assert not (tmp_path / "work" / "prepared").exists()
 
 
 @pytest.mark.parametrize(
-    "profile,row",
+    "plugin,row",
     [
-        ("openai-completions", {"prompt": "complete"}),
-        ("openai-embeddings", {"input": "embed"}),
-        ("openai-rerank", {"query": "q", "documents": ["d"]}),
-        ("openai-audio", {"audio_path": "sample.wav", "format": "wav"}),
+        ("openai-completions-dataset", {"prompt": "complete"}),
+        ("openai-embeddings-dataset", {"input": "embed"}),
+        ("openai-rerank-dataset", {"query": "q", "documents": ["d"]}),
+        ("openai-audio-dataset", {"audio_path": "sample.wav", "format": "wav"}),
     ],
 )
-def test_independent_profiles_fail_atomically_on_malformed_usage(tmp_path, profile, row):
-    source = tmp_path / f"{profile}.jsonl"
+def test_independent_plugins_fail_atomically_on_malformed_usage(tmp_path, plugin, row):
+    source = tmp_path / f"{plugin}.jsonl"
     source.write_text(
         json.dumps({"id": "one", **row, "usage": "not-json"}) + "\n",
         encoding="utf-8",
     )
 
-    with pytest.raises(ProfilePreparationError) as caught:
+    with pytest.raises(DatasetProviderError) as caught:
+        instance = dataset_plugin(plugin, path=source)
         CorpusEngine(tmp_path / "work").prepare_source(
-            source, resolve_source_route(profile=profile)
+            source,
+            resolve_source_route(dataset=instance.provider),
+            dataset_identity=f"{instance.plugin}@{instance.version}",
         )
 
-    assert caught.value.code == "profile_normalization_failed"
+    assert caught.value.code == "dataset_normalization_failed"
     assert not (tmp_path / "work" / "prepared").exists()
 
 
-def test_independent_profile_fallback_identities_and_source_order_are_deterministic(
+def test_independent_plugin_fallback_identities_and_source_order_are_deterministic(
     tmp_path,
 ):
     source = tmp_path / "embeddings.jsonl"
@@ -271,10 +299,16 @@ def test_independent_profile_fallback_identities_and_source_order_are_determinis
         "\n".join(json.dumps({"input": value}) for value in ("first", "second")) + "\n",
         encoding="utf-8",
     )
-    route = resolve_source_route(profile="openai-embeddings")
+    instance = dataset_plugin("openai-embeddings-dataset", path=source)
+    route = resolve_source_route(dataset=instance.provider)
 
-    first = CorpusEngine(tmp_path / "first").prepare_source(source, route)
-    second = CorpusEngine(tmp_path / "second").prepare_source(source, route)
+    identity = f"{instance.plugin}@{instance.version}"
+    first = CorpusEngine(tmp_path / "first").prepare_source(
+        source, route, dataset_identity=identity
+    )
+    second = CorpusEngine(tmp_path / "second").prepare_source(
+        source, route, dataset_identity=identity
+    )
     first_records = tuple(PreparedDatasetStore.open_records(first))
     second_records = tuple(PreparedDatasetStore.open_records(second))
 
@@ -285,9 +319,9 @@ def test_independent_profile_fallback_identities_and_source_order_are_determinis
     assert [item.source_order for item in first_records] == [0, 1]
 
 
-def test_conversation_profile_expands_source_semantics_without_reader_wrapping():
+def test_conversation_plugin_expands_source_semantics_without_reader_wrapping():
     records = _normalize(
-        "sharegpt-multi",
+        "sharegpt-dataset",
         {
             "id": "conversation-1",
             "conversations": [

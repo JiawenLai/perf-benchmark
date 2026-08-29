@@ -92,7 +92,7 @@ class HistoricalTokenUsage:
 
 @dataclass(frozen=True, slots=True)
 class Sample:
-    """Source-format-independent workload facts produced by a Dataset Profile."""
+    """Source-format-independent workload facts produced by a Dataset Plugin."""
 
     source_request_id: str
     model_input: ModelInput
@@ -143,7 +143,7 @@ class NormalizationRejection:
     source_ref: str
     code: str
     message: str
-    profile_identity: str = ""
+    dataset_identity: str = ""
 
 
 @dataclass(frozen=True, slots=True)

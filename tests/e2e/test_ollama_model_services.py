@@ -118,7 +118,7 @@ def _run_case(
     model: str,
     protocol: str,
     endpoint: str,
-    profile: str,
+    dataset_plugin: str,
     source: Path,
     stream: bool,
     dataset_overrides: dict | None = None,
@@ -131,8 +131,6 @@ def _run_case(
     expected_stdout: tuple[str, ...] = (),
     timeout_s: float = 300,
 ) -> Path:
-    from perf_benchmark.datasets.preparation.profiles import dataset_plugin_id_for_profile
-
     result_db = tmp_path / f"{name}.db"
     overrides = dict(dataset_overrides or {})
     dataset_config = {
@@ -142,8 +140,6 @@ def _run_case(
         "prefetch_units": 64,
         "prefetch_mb": 64,
     }
-    if "profile_settings" in overrides:
-        dataset_config["settings"] = overrides.pop("profile_settings")
     dataset_config.update(overrides)
 
     trial_config = (
@@ -158,7 +154,7 @@ def _run_case(
     plugins = [
         {
             "name": "corpus",
-            "plugin": dataset_plugin_id_for_profile(profile),
+            "plugin": dataset_plugin,
             "config": dataset_config,
         },
         {
@@ -461,7 +457,7 @@ def test_streaming_chat_service_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=True,
         )
@@ -494,7 +490,7 @@ def test_non_streaming_chat_service_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=False,
         )
@@ -523,7 +519,7 @@ def test_configured_html_export_after_real_model_run(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=False,
             exporters=[{"kind": "html", "output": str(output)}],
@@ -560,7 +556,7 @@ def test_streaming_completions_service_with_disposable_ollama(
         model=CHAT_MODEL,
         protocol="openai-completions",
         endpoint="/v1/completions",
-        profile="openai-completions",
+        dataset_plugin="openai-completions-dataset",
         source=source,
         stream=True,
     )
@@ -592,7 +588,7 @@ def test_non_streaming_responses_api_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-responses",
             endpoint="/v1/responses",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=False,
         )
@@ -621,7 +617,7 @@ def test_request_warmup_is_isolated_from_measured_facts_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=True,
             trials={
@@ -665,7 +661,7 @@ def test_open_loop_request_rate_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=True,
             trials={
@@ -721,7 +717,7 @@ def test_historical_request_replay_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="openai-messages",
+            dataset_plugin="openai-messages-dataset",
             source=source,
             stream=True,
             trials={
@@ -787,11 +783,11 @@ def test_production_trace_envelope_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            profile="production-trace",
+            dataset_plugin="production-trace-dataset",
             source=source,
             stream=True,
             dataset_overrides={
-                "profile_settings": {"hmac_key": "e2e-trace-hmac-secret"},
+                "settings": {"hmac_key": "e2e-trace-hmac-secret"},
             },
         )
 
@@ -831,7 +827,7 @@ def test_embedding_service_with_disposable_ollama(
         model=EMBEDDING_MODEL,
         protocol="openai-embeddings",
         endpoint="/v1/embeddings",
-        profile="openai-embeddings",
+        dataset_plugin="openai-embeddings-dataset",
         source=source,
         stream=False,
         quality={"steady": {"min_ratio": 0.5, "min_duration_s": 0.01}},
@@ -916,7 +912,7 @@ def test_rerank_proxy_path_calls_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-rerank",
             endpoint="/v1/rerank",
-            profile="openai-rerank",
+            dataset_plugin="openai-rerank-dataset",
             source=source,
             stream=False,
         )
@@ -941,7 +937,7 @@ def test_audio_transcription_service_with_disposable_ollama(
         model=AUDIO_MODEL,
         protocol="openai-audio",
         endpoint="/v1/audio/transcriptions",
-        profile="openai-audio",
+        dataset_plugin="openai-audio-dataset",
         source=source,
         stream=False,
     )

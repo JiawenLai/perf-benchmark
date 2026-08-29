@@ -15,7 +15,7 @@ class RunProvenance:
 
     plugin_bindings: tuple[Mapping[str, object], ...]
     graph_hash: str
-    profile_identity: str | None
+    dataset_identity: str
     data_fingerprint: str
     protocol_fingerprint: str
     runtime_fingerprint: str
@@ -54,7 +54,7 @@ class RunProvenance:
         identity_payload = {
             "plugin_bindings": [copy_value(item, frozen=False) for item in bindings],
             "graph_hash": self.graph_hash,
-            "profile_identity": self.profile_identity,
+            "dataset_identity": self.dataset_identity,
             "data_fingerprint": self.data_fingerprint,
             "protocol_fingerprint": self.protocol_fingerprint,
             "runtime_fingerprint": self.runtime_fingerprint,
@@ -68,7 +68,7 @@ class RunProvenance:
         return {
             "plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings],
             "graph_hash": self.graph_hash,
-            "profile_identity": self.profile_identity,
+            "dataset_identity": self.dataset_identity,
             "data_fingerprint": self.data_fingerprint,
             "protocol_fingerprint": self.protocol_fingerprint,
             "runtime_fingerprint": self.runtime_fingerprint,

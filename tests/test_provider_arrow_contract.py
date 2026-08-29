@@ -5,6 +5,7 @@ from dataclasses import fields
 
 import pyarrow as pa
 import pytest
+from support import dataset_plugin
 
 from perf_benchmark.corpus import InputKind, NormalizationRejection
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
@@ -18,13 +19,10 @@ from perf_benchmark.corpus.normalization import (
     source_record_batch,
     source_value,
 )
-from perf_benchmark.datasets.preparation.profiles import (
-    ProfileCapabilities,
-    built_in_profile_definitions,
-)
+from perf_benchmark.plugins.host.contracts import DatasetCapabilities
 
 
-_TEST_CAPABILITIES = ProfileCapabilities(
+_TEST_CAPABILITIES = DatasetCapabilities(
     input_kinds=tuple(InputKind),
     unit_kinds=("independent", "session"),
     media_kinds=("image", "audio", "video"),
@@ -53,11 +51,11 @@ def _input_batch(
     )
 
 
-def _definition(name):
-    return next(item for item in built_in_profile_definitions() if item.name == name)
+def _provider(plugin):
+    return dataset_plugin(plugin, path="fixture.jsonl")
 
 
-def _normalize(normalizer, source, identity="external-profile@1"):
+def _normalize(normalizer, source, identity="external-dataset-plugin@1"):
     return normalize_batch(
         normalizer,
         source,
@@ -140,10 +138,13 @@ def test_profile_contract_returns_deterministic_canonical_arrow_expansion():
         source_orders=(3,),
         max_rows=1,
     )
-    definition = _definition("sharegpt-multi")
+    instance = _provider("sharegpt-dataset")
+    normalizer = instance.provider.create_normalizer()
 
-    first_batches = tuple(_normalize(definition.create({}), source, "sharegpt-multi@1").batches)
-    second_batches = tuple(_normalize(definition.create({}), source, "sharegpt-multi@1").batches)
+    first_batches = tuple(_normalize(normalizer, source, "sharegpt-dataset@1").batches)
+    second_batches = tuple(
+        _normalize(instance.provider.create_normalizer(), source, "sharegpt-dataset@1").batches
+    )
     first_records = tuple(record for batch in first_batches for record in canonical_records(batch))
 
     assert [record.source_request_id for record in first_records] == [
@@ -170,7 +171,7 @@ def test_profile_contract_accepts_rejected_empty_output():
                         batch.context.source_references[0],
                         "intentional-filter",
                         "record excluded by Profile policy",
-                        "external-profile@1",
+                        "external-dataset-plugin@1",
                     ),
                 ),
             )
@@ -233,7 +234,7 @@ def test_profile_contract_rejects_malformed_results_at_the_host_boundary():
         tuple(_normalize(WrongSchema(), source).batches)
 
 
-def test_profile_contract_rejects_unknown_sources_and_wrong_profile_identity():
+def test_profile_contract_rejects_unknown_sources_and_wrong_dataset_identity():
     source = _input_batch([{"id": "request-1"}])
 
     class UnknownRejectionSource:
@@ -243,7 +244,7 @@ def test_profile_contract_rejects_unknown_sources_and_wrong_profile_identity():
                 {},
                 (
                     NormalizationRejection(
-                        "other:row-1", "filtered", "excluded", "external-profile@1"
+                        "other:row-1", "filtered", "excluded", "external-dataset-plugin@1"
                     ),
                 ),
             )
@@ -258,7 +259,7 @@ def test_profile_contract_rejects_unknown_sources_and_wrong_profile_identity():
                         batch.context.source_references[0],
                         "filtered",
                         "excluded",
-                        "another-profile@1",
+                        "another-dataset-plugin@1",
                     ),
                 ),
             )
@@ -283,8 +284,10 @@ def test_profile_contract_rejects_nondeterministic_output_order():
             }
         ]
     )
-    definition = _definition("sharegpt-multi")
-    canonical = tuple(_normalize(definition.create({}), source, "sharegpt-multi@1").batches)[0]
+    instance = _provider("sharegpt-dataset")
+    canonical = tuple(
+        _normalize(instance.provider.create_normalizer(), source, "sharegpt-dataset@1").batches
+    )[0]
 
     class ReversingNormalizer:
         def normalize(self, batch):
@@ -306,8 +309,10 @@ def test_profile_contract_rejects_input_and_output_over_batch_limits():
         ],
     }
     source = _input_batch([conversation])
-    definition = _definition("sharegpt-multi")
-    canonical = tuple(_normalize(definition.create({}), source, "sharegpt-multi@1").batches)[0]
+    instance = _provider("sharegpt-dataset")
+    canonical = tuple(
+        _normalize(instance.provider.create_normalizer(), source, "sharegpt-dataset@1").batches
+    )[0]
 
     class OversizedNormalizer:
         def normalize(self, batch):

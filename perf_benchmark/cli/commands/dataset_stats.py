@@ -11,14 +11,12 @@ from perf_benchmark.core.models import ChatInput
 from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
-    resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import (
-    DatasetConfig,
-    DatasetStatsConfig,
-    apply_dataset_stats_overrides,
-    load_dataset_stats_config,
+    load_benchmark,
 )
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.registry import plugin_registry
 from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
@@ -181,7 +179,7 @@ def analyze_prepared(
             "algorithm": "dataset-stats-v2",
             "config": {"max_samples": max_samples, "workload_view": workload_view.value},
             "input_fingerprint": digest.hexdigest(),
-            "plugin_identity": "canonical-dataset-profile",
+            "plugin_identity": "canonical-dataset-provider",
             "features": tuple(metric_names),
         },
     )
@@ -190,17 +188,17 @@ def analyze_prepared(
 
 
 def prepare_and_analyze(
-    dataset, workload, *, global_seed: int, max_samples: int = 100_000
+    dataset_instance, workload, *, global_seed: int, max_samples: int = 100_000
 ) -> DatasetStatsReport:
+    provider = dataset_instance.provider
+    dataset = provider.config
     source_label = _dataset_source_label(dataset)
-    binding = resolve_dataset_profile_binding(dataset)
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
         global_seed=global_seed,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=binding
-        ),
+        route=resolve_dataset_preparation_route(provider, workload),
+        dataset_identity=dataset_instance.manifest(),
         cache_policy="run-scoped",
     ) as prepared:
         report = analyze_prepared(
@@ -231,7 +229,7 @@ def prepare_and_analyze(
             report.missing,
             {
                 **report.analysis,
-                "plugin_identity": prepared.facts.profile_identity,
+                "plugin_identity": prepared.facts.dataset_identity,
             },
         )
         final_report.analysis["artifact_identity"] = final_report.analysis_artifact()[
@@ -242,20 +240,22 @@ def prepare_and_analyze(
 
 def standalone_stats_inputs(
     dataset_path: str | Path,
-    dataset_profile: str,
+    dataset_plugin: str,
     *,
     unit_kind: str = "independent",
     work_dir: str | Path | None = None,
 ):
     path = Path(dataset_path).resolve()
-    dataset = DatasetConfig(
-        path=path,
-        profile=dataset_profile,
-        work_dir=(
-            path.parent / ".perf-benchmark-stats-work"
-            if work_dir is None
-            else Path(work_dir).resolve()
-        ),
+    resolved_work_dir = (
+        path.parent / ".perf-benchmark-stats-work"
+        if work_dir is None
+        else Path(work_dir).resolve()
+    )
+    dataset = plugin_registry().create(
+        "dataset",
+        dataset_plugin,
+        {"path": path, "work_dir": resolved_work_dir},
+        context=DefinitionCompileContext(resolved_work_dir / "stats.sqlite"),
     )
     workload = _workload_for_unit_kind(unit_kind)
     return dataset, workload
@@ -264,38 +264,26 @@ def standalone_stats_inputs(
 def run_stats(args) -> int:
     try:
         if args.config:
-            direct = _stats_direct_overrides(args)
-            config = load_dataset_stats_config(
-                args.config,
-                overrides=args.set,
-                direct_overrides=direct,
-            )
-            dataset = config.dataset
-            global_seed = config.seed
-            workload = _workload_for_unit_kind(
-                args.unit_kind or config.unit_kind
+            compiled = load_benchmark(args.config, overrides=args.set)
+            dataset = compiled.plugin("dataset")
+            global_seed = compiled.chassis.seed
+            workload = (
+                compiled.workload.workload
+                if args.unit_kind is None
+                else _workload_for_unit_kind(args.unit_kind)
             )
         elif args.dataset_path:
-            if not args.dataset_profile:
-                raise ValueError("direct stats requires --dataset-profile")
+            if not args.dataset_plugin:
+                raise ValueError("direct stats requires --dataset-plugin")
+            if args.set:
+                raise ValueError("direct stats does not accept --set; use a Benchmark Definition")
             dataset, workload = standalone_stats_inputs(
                 args.dataset_path,
-                args.dataset_profile,
+                args.dataset_plugin,
                 unit_kind=args.unit_kind or "independent",
                 work_dir=args.work_dir,
             )
-            direct = _stats_direct_overrides(args)
-            direct_config = apply_dataset_stats_overrides(
-                DatasetStatsConfig(
-                    dataset=dataset,
-                    unit_kind=args.unit_kind or "independent",
-                ),
-                overrides=args.set,
-                direct_overrides=direct,
-            )
-            dataset = direct_config.dataset
-            global_seed = direct_config.seed
-            workload = _workload_for_unit_kind(direct_config.unit_kind)
+            global_seed = 2024
         else:
             raise ValueError("stats requires --config or --dataset-path")
         report = prepare_and_analyze(
@@ -310,18 +298,6 @@ def run_stats(args) -> int:
         render_html(report, args.output, title=f"Dataset statistics: {report.source}")
     print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
     return 0
-
-
-def _stats_direct_overrides(args) -> list[tuple[str, object]]:
-    return [
-        (path, value)
-        for path, value in (
-            ("dataset.path", args.dataset_path),
-            ("dataset.profile", args.dataset_profile),
-            ("dataset.work_dir", args.work_dir),
-        )
-        if value is not None
-    ]
 
 
 def _workload_for_unit_kind(unit_kind: str):

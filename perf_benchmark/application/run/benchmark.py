@@ -79,14 +79,15 @@ async def run_benchmark(
     primary_error: BaseException | None = None
     chassis = compiled.chassis
     target = compiled.protocol.target
-    dataset = compiled.dataset
+    dataset = compiled.dataset.config
+    dataset_plugin = compiled.plugin("dataset").plugin
     workload = compiled.workload
     result_sinks = compiled.plugins("result-sink")
     exposition = ObservationExposition(chassis.quality.observation_exposition)
     _LOG.info(
         "benchmark_run_begin requested_run_id=%s dataset=%s workload=%s target=%s",
         run_id,
-        dataset.profile,
+        dataset_plugin,
         workload.workload.kind,
         target.base_url,
     )

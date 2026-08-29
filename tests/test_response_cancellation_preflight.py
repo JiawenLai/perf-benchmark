@@ -1,3 +1,5 @@
+from support import dataset_plugin
+
 from pathlib import Path
 
 from support import configured_benchmark
@@ -37,7 +39,7 @@ def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
             base_url="http://localhost",
             protocol={"kind": protocol, "stream": stream},
         ),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset=dataset_plugin('openai-messages-dataset', path=source,  work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         cancel=cancel,
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -45,13 +47,9 @@ def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
 
 
 def _graph(config):
-    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-
-    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     return build_plugin_graph(
         config,
-        profile_binding=binding,
-        input_kind=binding.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
 
 

@@ -9,7 +9,6 @@ import pytest
 from perf_benchmark.application.composition.assembly import create_run_snapshot
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.loader import load_benchmark
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.host.registry import PluginRegistry
 
@@ -142,14 +141,9 @@ def test_run_snapshot_provenance_uses_plugin_set_not_private_fragments(
     tmp_path: Path,
 ) -> None:
     config = compile_mapping(_definition(tmp_path))
-    profile = resolve_profile_binding(
-        config.dataset.profile,
-        config.dataset.profile_settings,
-    )
     snapshot = create_run_snapshot(
         config,
-        profile_binding=profile,
-        input_kind=profile.definition.capabilities.input_kinds[0],
+        input_kind=config.dataset.capabilities.input_kinds[0],
     )
 
     assert snapshot.plugin_set
@@ -166,4 +160,4 @@ def test_run_snapshot_provenance_uses_plugin_set_not_private_fragments(
         "workload-builder",
     }
     assert private.isdisjoint(item["plugin"] for item in snapshot.plugin_set)
-    assert private.isdisjoint(item.get("slot") for item in snapshot.plugin_graph.manifest())
+    assert private.isdisjoint(item.get("kind") for item in snapshot.plugin_graph.manifest())
