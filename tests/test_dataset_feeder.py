@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
+from support import policy_binding
 
 from perf_benchmark.core.events import RequestCompleted, RequestScheduled, RequestStarted
 from perf_benchmark.core.models import (
@@ -16,7 +17,6 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.engine.support.events import EventPublisher
 from perf_benchmark.engine.policies.admission import AlwaysAdmit
 from perf_benchmark.engine.kernel.load_engine import LoadEngine
@@ -216,17 +216,7 @@ def _engine() -> LoadEngine:
 def _independent_trial(feed, *, concurrency: int = 1, max_units: int = 256) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
-        (
-            PluginActivation(
-                name="fixed-concurrency",
-                plugin="fixed-concurrency",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
-        ),
+        (policy_binding("fixed-concurrency"),),
         CapacityArrival(concurrency),
         AlwaysAdmit(),
         unused,
@@ -248,17 +238,7 @@ def _independent_trial(feed, *, concurrency: int = 1, max_units: int = 256) -> T
 def _session_trial(feed) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
-        (
-            PluginActivation(
-                name="fixed-active-sessions",
-                plugin="fixed-active-sessions",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
-        ),
+        (policy_binding("fixed-active-sessions"),),
         CapacityArrival(1),
         unused,
         ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),

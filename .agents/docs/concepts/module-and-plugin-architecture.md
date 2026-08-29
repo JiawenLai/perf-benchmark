@@ -188,10 +188,10 @@ has a specific owner and data shape:
   discovery call Plugin registration at process start. This is control-plane
   discovery, not a runtime message bus.
 - **Configuration connection**: `Catalog.activate(...)` validates raw configuration
-  into an immutable `PluginActivation`. `ContractBinding` and `PluginGraph` record
-  which Activation satisfies each Host Contract Slot.
-- **Compile connection**: `Catalog.create_provider(...)` calls a family Plugin ABC
-  and returns a typed Host Contract such as `WorkloadCompilation`,
+  into an immutable `PluginActivation`. `ContractBinding` records which Activation
+  satisfies each Host Contract Slot.
+- **Compile connection**: `Catalog.bind(...)` calls a family Plugin ABC and returns
+  a `PluginBinding` that owns a typed Host Contract such as `WorkloadCompilation`,
   `ProtocolProvider`, `SelectionCompilation`, or `DatasetConfig`.
 - **Execution connection**: Application constructs frozen `TrialInput`; Engine
   consumes it through `LoadEngine.run_trial(...)`. Policies return typed commands;
@@ -204,7 +204,7 @@ has a specific owner and data shape:
   protocol. It is not a replacement for Host Events or a Plugin bus.
 
 The principal handoff structures are frozen dataclasses, NamedTuples, and typed
-Protocols: `PluginActivation`, `ContractBinding`, `PluginGraph`,
+Protocols: `PluginActivation`, `PluginBinding`, `ContractBinding`, `PluginGraph`,
 `WorkloadCompilation`, `TrialInput`, `RequestSpec`, `RequestResult`, and persisted
 fact types. Every handoff must name its stage and owner.
 
@@ -236,8 +236,9 @@ the resulting contract outside the Plugin package.
 The current code already contains most of the intended seam:
 
 - [plugins/host/catalog.py](/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/perf_benchmark/plugins/host/catalog.py)
-  defines `PluginDescriptor`, `PluginActivation`, Catalog discovery, schema
-  validation, and `create_provider(...)`.
+  defines `PluginDescriptor`, Catalog discovery, schema validation, and `bind(...)`.
+- [plugins/host/activation.py](/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/perf_benchmark/plugins/host/activation.py)
+  separates normalized `PluginActivation` values from runtime `PluginBinding` providers.
 - [config/benchmark_definition.py](/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/perf_benchmark/config/benchmark_definition.py)
   activates configured Plugins and creates typed `Dataset`, `Workload`, `Protocol`,
   `Selection`, delivery, and observation providers before Run execution.
@@ -439,8 +440,8 @@ Plugin resolution happens before execution:
 ```text
 Benchmark Definition
   -> Catalog.activate(...)
-  -> Catalog.create_provider(...)
-  -> typed Host Contract
+  -> Catalog.bind(...)
+  -> PluginBinding with typed Host Contract provider
   -> frozen PluginGraph
   -> frozen TrialInput
 ```

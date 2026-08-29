@@ -279,9 +279,9 @@ class WorkloadPreparer:
                 },
                 expected_scope="run",
             )
-            provider = catalog.create_provider(
+            provider = catalog.bind(
                 protocol_activation, "protocol", DefinitionCompileContext(config.results.database)
-            )
+            ).provider
             object.__setattr__(config, "_protocol_provider", provider)
             run_snapshot = create_run_snapshot(
                 config,
@@ -351,7 +351,7 @@ class WorkloadPreparer:
                 measured_demand=config.trials.measured_candidates_count,
                 protocol=plugin_graph.plugin("protocol").plugin,
                 protocol_capabilities=plugin_graph.plugin("protocol").capabilities,
-                protocol_semantic_validator=plugin_graph.plugin("protocol").factory.input_validator,
+                protocol_semantic_validator=plugin_graph.plugin("protocol").provider.input_validator,
                 seed=config.seed,
                 token_counter=token_counter,
                 media_limits=MediaLimits(

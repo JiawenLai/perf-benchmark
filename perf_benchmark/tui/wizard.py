@@ -17,7 +17,6 @@ from rich.text import Text
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.plugins.host.catalog import PluginDescriptor, frozen_catalog
-from perf_benchmark.plugins.dataset.contract import SourceDatasetPlugin
 from perf_benchmark.plugins.host.dataset_aliases import (
     dataset_plugin_for_alias,
     dataset_profile_used_as_locator,
@@ -212,7 +211,7 @@ def _plugin_options(contract: str) -> tuple[tuple[str, str], ...]:
 
 def _plugin_profile(plugin: str) -> str | None:
     try:
-        profile = getattr(_resolve(plugin).factory, "profile", None)
+        profile = _resolve(plugin).capabilities.get("dataset", {}).get("profile")
     except ValueError:
         return None
     if profile in {None, ""}:
@@ -372,7 +371,8 @@ def _resolve(plugin: str) -> PluginDescriptor:
 
 
 def _is_source_dataset(plugin: str) -> bool:
-    return isinstance(_resolve(plugin).factory, SourceDatasetPlugin)
+    dataset = _resolve(plugin).capabilities.get("dataset", {})
+    return dataset.get("source_backed") is True
 
 
 def wizard_steps(state: WizardState) -> list[WizardStep]:

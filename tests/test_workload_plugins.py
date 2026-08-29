@@ -74,9 +74,9 @@ def test_workload_factory_returns_canonical_planner(plugin, config, expected) ->
     activation = catalog.activate(
         {"name": "load", "plugin": plugin, "config": config}, expected_scope="run"
     )
-    compilation = catalog.create_provider(
+    compilation = catalog.bind(
         activation, "workload", DefinitionCompileContext(Path("facts.sqlite"))
-    )
+    ).provider
 
     assert isinstance(compilation, WorkloadCompilation)
     assert isinstance(compilation.trials, expected)
@@ -257,9 +257,9 @@ def test_session_workload_plugins_compile_the_complete_session_contract(
         {"name": "session-load", "plugin": plugin, "config": config},
         expected_scope="run",
     )
-    compilation = catalog.create_provider(
+    compilation = catalog.bind(
         activation, "workload", DefinitionCompileContext(Path("facts.sqlite"))
-    )
+    ).provider
     trials = compilation.trials
 
     assert trials.context.kind == "append-actual-output"

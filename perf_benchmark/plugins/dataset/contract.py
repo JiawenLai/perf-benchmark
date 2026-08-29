@@ -88,6 +88,12 @@ class DatasetPlugin(ABC):
             config_schema=self.config_schema,
             provides=("dataset",),
             factory=self,
+            capabilities={
+                "dataset": {
+                    "profile": getattr(self, "profile", None),
+                    "source_backed": isinstance(self, SourceDatasetPlugin),
+                }
+            },
             source=type(self).__module__,
         )
 

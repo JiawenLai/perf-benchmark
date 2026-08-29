@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from pydantic import BaseModel, TypeAdapter
 
 from perf_benchmark.core.freeze import copy_value
-from perf_benchmark.plugins.host.activation import ContractBinding, PluginActivation
+from perf_benchmark.plugins.host.activation import ContractBinding, PluginActivation, PluginBinding
 from perf_benchmark.plugins.host.contracts import CANONICAL_CONTRACT_TYPES, HostContract
 
 _LOG = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ class PluginDescriptor:
     config_schema: type[BaseModel] | Any
     provides: tuple[str, ...]
     factory: object
+    capabilities: Mapping[str, object] = field(default_factory=dict)
     source: str | None = None
     content_digest: str | None = None
 
@@ -52,6 +53,7 @@ class PluginDescriptor:
             raise ValueError(f"Plugin {self.plugin!r} must own a strict Pydantic config schema")
         if not callable(self.factory):
             raise ValueError(f"Plugin {self.plugin!r} must declare an executable factory")
+        object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))
 
     def manifest(self) -> dict[str, object]:
         return {
@@ -59,6 +61,7 @@ class PluginDescriptor:
             "version": self.version,
             "scope": self.scope,
             "provides": list(self.provides),
+            "capabilities": copy_value(self.capabilities, frozen=False),
             "config_schema": getattr(self.config_schema, "__name__", str(self.config_schema)),
             "source": self.source,
             "content_digest": self.content_digest,
@@ -187,7 +190,6 @@ class IndependentPluginCatalog:
             criticality=raw.get("criticality", "required"),
             provides=descriptor.provides,
             manifest=descriptor.manifest(),
-            factory=descriptor.factory,
         )
         _LOG.debug(
             "plugin_activation_created name=%s plugin=%s scope=%s criticality=%s config_keys=%s",
@@ -199,13 +201,13 @@ class IndependentPluginCatalog:
         )
         return activation
 
-    def create_provider(
+    def bind(
         self,
         activation: PluginActivation,
         contract: str,
         context: object,
-    ) -> object:
-        """Execute an Activation's factory against a typed Host Contract boundary."""
+    ) -> PluginBinding:
+        """Bind one Activation to a typed provider at the Host Contract boundary."""
 
         if not self._frozen:
             raise RuntimeError("Plugin catalog must be frozen before provider creation")
@@ -213,8 +215,6 @@ class IndependentPluginCatalog:
             raise ValueError(
                 f"Activation {activation.name!r} does not provide Host Contract {contract!r}"
             )
-        if activation.factory is None or not callable(activation.factory):
-            raise ValueError(f"Activation {activation.name!r} has no executable Plugin factory")
         descriptor = self.resolve(activation.plugin)
         if descriptor.version != activation.version:
             raise ValueError(
@@ -224,21 +224,22 @@ class IndependentPluginCatalog:
             copy_value(activation.config, frozen=False),
             context={"normalized_duration_ns": True},
         )
-        provider = activation.factory(model, context)
+        provider = descriptor.factory(model, context)
         contract_type = self._contracts[contract].provider_type
         if contract_type is not None and not _accepts_contract(provider, contract_type):
             raise TypeError(
                 f"Plugin {activation.plugin!r} factory returned {type(provider).__name__}, "
                 f"not the typed {contract!r} Host Contract"
             )
-        _LOG.debug(
-            "plugin_provider_created activation=%s plugin=%s contract=%s provider_type=%s",
+        binding = PluginBinding(activation, contract, provider)
+        _LOG.info(
+            "plugin_bound activation=%s plugin=%s contract=%s provider=%s",
             activation.name,
             activation.plugin,
             contract,
             type(provider).__name__,
         )
-        return provider
+        return binding
 
     def bindings(
         self,
@@ -329,6 +330,7 @@ __all__ = [
     "HostContract",
     "IndependentPluginCatalog",
     "PluginActivation",
+    "PluginBinding",
     "PluginDescriptor",
     "ContractBinding",
     "TypedContract",

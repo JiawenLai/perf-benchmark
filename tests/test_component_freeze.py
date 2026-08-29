@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import configured_effective_config, workload_compilation_for
+from support import configured_effective_config, runtime_binding, workload_compilation_for
 
 from pathlib import Path
 
@@ -16,7 +16,6 @@ from perf_benchmark.application.composition.assembly import (
     RunSnapshot,
 )
 from perf_benchmark.application.composition.assembly import build_plugin_graph
-from perf_benchmark.engine.resolution.workload import CONTROLLERS
 from perf_benchmark.application.composition.scheduling_plan import (
     resolve_scheduling_resolution,
     resolve_trial_input,
@@ -29,7 +28,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.plugins.host.catalog import PluginActivation
+from perf_benchmark.plugins.host.contracts import WorkloadCompilation
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.engine.support.observers import (
     build_response_observer,
@@ -64,54 +63,15 @@ class EmptyFeed:
 
 
 def _scheduling_graph(workload):
-    return PluginGraph(
-        (
-            PluginActivation(
-                name=f"test/{workload.kind}",
-                plugin=f"test/{workload.kind}",
-                version="1",
-                scope="execution",
-                config=workload.model_dump(mode="json"),
-                criticality="required",
-                provides=("workload",),
-                factory=CONTROLLERS[workload.kind],
-            ),
-        )
-    )
+    return PluginGraph((runtime_binding(workload.kind, "workload"),))
 
 
 def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
     graph = PluginGraph(
         (
-            PluginActivation(
-                name="one",
-                plugin="one",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("single",),
-            ),
-            PluginActivation(
-                name="first",
-                plugin="first",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("multi",),
-                order=1,
-            ),
-            PluginActivation(
-                name="second",
-                plugin="second",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("multi",),
-                order=2,
-            ),
+            runtime_binding("one", "single"),
+            runtime_binding("first", "multi", order=1),
+            runtime_binding("second", "multi", order=2),
         )
     )
 
@@ -128,15 +88,8 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
     source_capabilities = {"input_kinds": ["chat"], "limits": {"tokens": [1, 2]}}
     graph = PluginGraph(
         (
-            PluginActivation(
-                name="custom",
-                plugin="custom",
-                version="1",
-                scope="execution",
-                config=source_config,
-                criticality="required",
-                provides=("protocol",),
-                manifest={"capabilities": source_capabilities},
+            runtime_binding(
+                "custom", "protocol", config=source_config, capabilities=source_capabilities
             ),
         )
     )
@@ -160,15 +113,7 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
 def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     graph = PluginGraph(
         (
-            PluginActivation(
-                name="reference",
-                plugin="reference",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("runtime-adapter",),
-            ),
+            runtime_binding("reference", "runtime-adapter"),
         ),
         (ResolvedSlot("runtime-adapter", ("runtime",), 1, 1),),
     )
@@ -189,15 +134,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     replacement = graph.with_slot_bindings(
         {
             "runtime-adapter": (
-                PluginActivation(
-                    name="replacement",
-                    plugin="replacement",
-                    version="2",
-                    scope="execution",
-                    config={},
-                    criticality="required",
-                    provides=("runtime-adapter",),
-                ),
+                runtime_binding("replacement", "runtime-adapter", version="2"),
             )
         }
     )
@@ -230,7 +167,8 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     graph = _build_graph(config)
 
     assert graph.bindings
-    assert graph.plugin("workload").name == "fixed-concurrency"
+    assert graph.plugin("workload").name == "test-workload"
+    assert isinstance(graph.plugin("workload").provider, WorkloadCompilation)
     assert not {
         "workload-controller",
         "arrival-policy",
@@ -310,7 +248,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         global_seed=config.seed,
         trial_identity="trial",
     )
-    client = graph.plugin("protocol").factory.build_client(
+    client = graph.plugin("protocol").provider.build_client(
         max_connections=1,
     )
     observer = build_response_observer(

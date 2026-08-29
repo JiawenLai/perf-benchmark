@@ -59,9 +59,9 @@ def test_gsm8k_dataset_requires_path_without_profile_field(tmp_path: Path) -> No
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.profile == "gsm8k"
     assert provider.path == source
     assert provider.split == "train"
@@ -82,9 +82,9 @@ def test_gsm8k_dataset_accepts_hub_split(tmp_path: Path) -> None:
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.split == "test"
     assert provider.profile == "gsm8k"
 
@@ -103,7 +103,7 @@ def test_dataset_plugin_rejects_profile_name_as_path(tmp_path: Path) -> None:
         expected_scope="run",
     )
     with pytest.raises(ValueError, match="not a source locator"):
-        catalog.create_provider(
+        catalog.bind(
             activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
         )
 
@@ -152,9 +152,9 @@ def test_field_map_dataset_compiles_settings(tmp_path: Path) -> None:
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.profile == "field-map"
     assert provider.profile_settings["prompt"] == "my-input"
 
@@ -208,9 +208,9 @@ def test_generated_dataset_compiles_tokenizer_random(tmp_path: Path) -> None:
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert provider.path is None
     assert provider.profile is None
     assert provider.generation.kind == "tokenizer-random"

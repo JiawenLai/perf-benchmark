@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
+from support import policy_binding, runtime_binding
 
 import asyncio
 import sqlite3
@@ -48,7 +49,6 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.core.runtime_adapter import (
     CancellationPropagation,
     CancellationPropagationMode,
@@ -1914,15 +1914,10 @@ async def test_policy_cancellation_finishes_response_observer() -> None:
         id_factory=iter(["logical-1", "attempt-1"]).__next__,
         clock=OrderedClock(),
         response_observers=(
-            PluginActivation(
-                name="tracking-cancellation",
-                plugin="tracking-cancellation",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("response-observer",),
-                factory=lambda _context: observer,
+            runtime_binding(
+                "tracking-cancellation",
+                "response-observer",
+                provider=lambda _context: observer,
             ),
         ),
     ).run_trial(
@@ -1943,15 +1938,7 @@ def _recording_fixed_concurrency_policy(
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="fixed-concurrency",
-                plugin="fixed-concurrency",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("fixed-concurrency"),
         ),
         CapacityArrival(concurrency),
         admission or AlwaysAdmit(),
@@ -1976,15 +1963,7 @@ def _recording_fixed_active_sessions_policy(
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="fixed-active-sessions",
-                plugin="fixed-active-sessions",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("fixed-active-sessions"),
         ),
         CapacityArrival(active_sessions),
         unused,
@@ -2015,15 +1994,7 @@ def _recording_session_request_rate_policy(
     randomness = SchedulingRandomness(global_seed, "trial")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="session-request-rate",
-                plugin="session-request-rate",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("session-request-rate"),
         ),
         RequestRateArrival(
             request_rate,
@@ -2110,15 +2081,7 @@ def _recording_request_rate_policy(
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="request-rate",
-                plugin="request-rate",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("request-rate"),
         ),
         RequestRateArrival(
             request_rate,
@@ -2140,15 +2103,7 @@ def _recording_historical_policy(*, time_scale: float, admission=None) -> Record
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="historical-replay",
-                plugin="historical-replay",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("historical-replay"),
         ),
         HistoricalArrival(time_scale),
         admission or AlwaysAdmit(),
@@ -2170,15 +2125,7 @@ def _recording_session_historical_policy(
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (
-            PluginActivation(
-                name="session-historical-replay",
-                plugin="session-historical-replay",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("workload-controller",),
-            ),
+            policy_binding("session-historical-replay"),
         ),
         HistoricalArrival(time_scale),
         unused,
@@ -5997,15 +5944,10 @@ async def test_external_cancellation_cleans_response_observer_task() -> None:
         client,
         EventPublisher(lambda _event: None),
         response_observers=(
-            PluginActivation(
-                name="tracking",
-                plugin="tracking",
-                version="1",
-                scope="execution",
-                config={},
-                criticality="required",
-                provides=("response-observer",),
-                factory=lambda _context: observer,
+            runtime_binding(
+                "tracking",
+                "response-observer",
+                provider=lambda _context: observer,
             ),
         ),
     )

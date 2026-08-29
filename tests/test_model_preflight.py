@@ -102,7 +102,7 @@ async def test_server_diagnostics_probe_rejects_unavailable_endpoint_without_gue
             ),
         )
         binding = configured_target_diagnostics_bindings(target)[0]
-        result = await binding.factory.probe()
+        result = await binding.provider.probe()
     assert result["status"] == "unavailable"
     assert result["reason"] == "http_404"
 
@@ -117,7 +117,7 @@ async def test_server_diagnostics_probe_validates_prometheus_content_type() -> N
             ),
         )
         binding = configured_target_diagnostics_bindings(target)[0]
-        result = await binding.factory.probe()
+        result = await binding.provider.probe()
     assert result["status"] == "available"
     assert result["content_type"] == "text/plain"
 

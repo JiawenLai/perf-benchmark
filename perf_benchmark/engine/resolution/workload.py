@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import NamedTuple
 
 from pydantic import BaseModel
@@ -25,9 +23,8 @@ from perf_benchmark.core.models import (
     ReadyDispatch,
     SessionErrorAction,
 )
-from perf_benchmark.core.freeze import copy_value
-
 from perf_benchmark.engine.policies.admission import AlwaysAdmit
+from perf_benchmark.engine.policy_binding import PolicyBinding
 from perf_benchmark.engine.policies.arrival import RequestRateArrival
 from perf_benchmark.engine.policies.session import (
     AppendActualOutputPolicy,
@@ -51,48 +48,6 @@ from perf_benchmark.engine.kernel.trial import (
 
 _LOG = logging.getLogger(__name__)
 
-
-@dataclass(frozen=True, slots=True)
-class ResolutionBinding:
-    """Engine-owned provenance for resolved scheduling policies.
-
-    This is deliberately structural and separate from ``PluginActivation``:
-    private workload policies are not Plugins and never enter the Host Catalog.
-    """
-
-    name: str
-    plugin: str
-    version: str
-    scope: str
-    config: Mapping[str, object]
-    criticality: str
-    provides: tuple[str, ...]
-    factory: object | None = None
-    order: int = 0
-    manifest: Mapping[str, object] = MappingProxyType({})
-
-    def __post_init__(self) -> None:
-        if not self.name or not self.plugin or not self.provides:
-            raise ValueError("resolution binding identity must not be empty")
-        object.__setattr__(self, "config", copy_value(self.config, frozen=True))
-        object.__setattr__(self, "provides", tuple(self.provides))
-        object.__setattr__(self, "manifest", copy_value(self.manifest, frozen=True))
-
-    @property
-    def category(self) -> str:
-        return self.provides[0]
-
-    def as_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "plugin": self.plugin,
-            "version": self.version,
-            "scope": self.scope,
-            "config": copy_value(self.config, frozen=False),
-            "criticality": self.criticality,
-            "provides": list(self.provides),
-            "manifest": copy_value(self.manifest, frozen=False),
-        }
 
 ARRIVAL_POLICIES: dict[str, object] = {}
 THINK_TIME_POLICIES: dict[str, object] = {}
@@ -318,7 +273,7 @@ ResolutionPlan = NamedTuple(
 @dataclass(frozen=True, slots=True)
 class WorkloadResolution:
     plan: ResolutionPlan
-    private_bindings: tuple[ResolutionBinding, ...]
+    private_bindings: tuple[PolicyBinding, ...]
 
 
 def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
@@ -328,23 +283,13 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
         type(workload).__name__,
     )
     def binding(category, factories, name, config, order=None):
-        return ResolutionBinding(
-            name=name,
-            plugin=name,
-            version="1",
-            scope="execution",
-            config=config,
-            criticality="required",
-            provides=(category,),
-            factory=factories[name],
-            order=0 if order is None else order,
-        )
+        return PolicyBinding(category, name, config, factories[name], 0 if order is None else order)
 
     controller = binding(
         "workload-controller", CONTROLLERS, workload.kind, workload.model_dump(mode="json"), 0
     )
     sources = {"workload-controller": controller}
-    factory = controller.factory
+    factory = controller.build
     if not callable(factory):
         raise TypeError(f"{workload.kind} controller must be callable")
     plan = _resolution_plan(workload, factory(workload))
@@ -377,15 +322,7 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
             {"session_reselection_probability": plan.session_reselection_probability},
         )
         if plan.ready_selection is not None
-        else ResolutionBinding(
-            name="not-applicable",
-            plugin="not-applicable",
-            version="1",
-            scope="execution",
-            config={},
-            criticality="required",
-            provides=("ready-selection-policy",),
-        )
+        else PolicyBinding("ready-selection-policy", "not-applicable", {}, None)
     )
     if plan.session_options is not None:
         sources.update(
@@ -413,15 +350,7 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
     else:
         sources.update(
             {
-                category: ResolutionBinding(
-                    name="not-applicable",
-                    plugin="not-applicable",
-                    version="1",
-                    scope="execution",
-                    config={},
-                    criticality="required",
-                    provides=(category,),
-                )
+                category: PolicyBinding(category, "not-applicable", {}, None)
                 for category in ("think-time-policy", "context-policy", "error-policy")
             }
         )
@@ -433,14 +362,8 @@ def resolve_workload(workload: SchedulingWorkload) -> WorkloadResolution:
             dict(plan.admission_manifest),
         )
     else:
-        sources["admission-policy"] = ResolutionBinding(
-            name="not-applicable",
-            plugin="not-applicable",
-            version="1",
-            scope="execution",
-            config={},
-            criticality="required",
-            provides=("admission-policy",),
+        sources["admission-policy"] = PolicyBinding(
+            "admission-policy", "not-applicable", {}, None
         )
     private_bindings = ordered_bindings(plan, sources, identity_items=plan.identity_items)
     result = WorkloadResolution(plan, private_bindings)
@@ -557,10 +480,10 @@ def binding_categories(plan: ResolutionPlan) -> tuple[str, ...]:
 
 def ordered_bindings(
     plan: ResolutionPlan,
-    sources: dict[str, ResolutionBinding],
+    sources: dict[str, PolicyBinding],
     *,
     identity_items: tuple[tuple[str, object], ...] | None = None,
-) -> tuple[ResolutionBinding, ...]:
+) -> tuple[PolicyBinding, ...]:
     resolved = []
     for index, category in enumerate(binding_categories(plan)):
         source = sources[category]

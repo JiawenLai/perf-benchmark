@@ -19,7 +19,7 @@ def dataset_plugin_for_alias(alias: str) -> str | None:
             continue
         plugin = str(item["plugin"])
         names = {plugin.casefold()}
-        profile = getattr(catalog.resolve(plugin).factory, "profile", None)
+        profile = item.get("capabilities", {}).get("dataset", {}).get("profile")
         if profile:
             names.add(str(profile).casefold())
         if text in names:

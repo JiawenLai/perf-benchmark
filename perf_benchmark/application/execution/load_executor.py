@@ -66,7 +66,7 @@ class LoadExecutor:
             len(plugin_graph.plugins("telemetry")),
         )
         runtime_diagnostics = tuple(
-            binding.factory.with_api_key(intent.target_api_key)
+            binding.provider.with_api_key(intent.target_api_key)
             for binding in plugin_graph.plugins("target-diagnostics")
         )
         for binding, collector in zip(
@@ -179,7 +179,7 @@ class LoadExecutor:
                 )
                 if value not in (None, "unlimited")
             )
-            client = plugin_graph.plugin("protocol").factory.build_client(
+            client = plugin_graph.plugin("protocol").provider.build_client(
                 max_connections=preparation.max_in_flight_requests
                 or max(fallback_limits, default=0),
                 api_key=intent.target_api_key,

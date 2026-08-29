@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -144,13 +143,13 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     )
     context = DefinitionCompileContext(definition.benchmark.fact_store.database)
     dataset_activation = _bound_activation(activations, bindings, "dataset")
-    dataset = catalog.create_provider(dataset_activation, "dataset", context)
+    dataset = catalog.bind(dataset_activation, "dataset", context).provider
     workload_activation = _bound_activation(activations, bindings, "workload")
-    workload = catalog.create_provider(workload_activation, "workload", context)
+    workload = catalog.bind(workload_activation, "workload", context).provider
     if not isinstance(workload, WorkloadCompilation):
         raise TypeError("workload Plugin did not return the typed Workload Host Contract")
     protocol_activation = _bound_activation(activations, bindings, "protocol")
-    protocol = catalog.create_provider(protocol_activation, "protocol", context)
+    protocol = catalog.bind(protocol_activation, "protocol", context).provider
     if not isinstance(protocol, ProtocolProvider):
         raise TypeError("protocol Plugin did not return the typed Protocol Host Contract")
     target = protocol.target
@@ -162,7 +161,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     }
 
     selection_activation = _bound_activation(activations, bindings, "selection")
-    selection_provider = catalog.create_provider(selection_activation, "selection", context)
+    selection_provider = catalog.bind(selection_activation, "selection", context).provider
     if not isinstance(selection_provider, SelectionCompilation):
         raise TypeError("selection Plugin did not return the typed Selection Host Contract")
     selection = selection_provider.config
@@ -184,8 +183,8 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         )
         for item in reporter_activations
     )
-    reporter_definitions = tuple(
-        catalog.create_provider(item, "reporter", context) for item in reporter_activations
+    reporter_bindings = tuple(
+        catalog.bind(item, "reporter", context) for item in reporter_activations
     )
     exporters = tuple(
         TypeAdapter(ExporterPluginConfig).validate_python(
@@ -193,8 +192,8 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         )
         for item in exporter_activations
     )
-    exporter_definitions = tuple(
-        catalog.create_provider(item, "exporter", context) for item in exporter_activations
+    exporter_bindings = tuple(
+        catalog.bind(item, "exporter", context) for item in exporter_activations
     )
     sinks = tuple(
         TypeAdapter(ResultSinkPluginConfig).validate_python(
@@ -202,49 +201,29 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         )
         for item in sink_activations
     )
-    sink_definitions = tuple(
-        catalog.create_provider(item, "result-sink", context) for item in sink_activations
+    sink_bindings = tuple(
+        catalog.bind(item, "result-sink", context) for item in sink_activations
     )
-    telemetry_definitions = tuple(
-        catalog.create_provider(item, "telemetry", context) for item in telemetry_activations
+    telemetry_bindings = tuple(
+        catalog.bind(item, "telemetry", context) for item in telemetry_activations
     )
-    analyzer_definitions = tuple(
-        catalog.create_provider(item, "analyzer", context) for item in analyzer_activations
-    )
-    reporter_activations = tuple(
-        replace(item, factory=provider)
-        for item, provider in zip(reporter_activations, reporter_definitions)
-    )
-    exporter_activations = tuple(
-        replace(item, factory=provider)
-        for item, provider in zip(exporter_activations, exporter_definitions)
-    )
-    sink_activations = tuple(
-        replace(item, factory=provider)
-        for item, provider in zip(sink_activations, sink_definitions)
-    )
-    telemetry_activations = tuple(
-        replace(item, factory=provider)
-        for item, provider in zip(telemetry_activations, telemetry_definitions)
-    )
-    analyzer_activations = tuple(
-        replace(item, factory=provider)
-        for item, provider in zip(analyzer_activations, analyzer_definitions)
+    analyzer_bindings = tuple(
+        catalog.bind(item, "analyzer", context) for item in analyzer_activations
     )
     required_names.update(
         item.name
         for item in (
-            *reporter_activations,
-            *exporter_activations,
-            *sink_activations,
-            *telemetry_activations,
-            *analyzer_activations,
+            *reporter_bindings,
+            *exporter_bindings,
+            *sink_bindings,
+            *telemetry_bindings,
+            *analyzer_bindings,
         )
     )
     for activation in activations:
         if activation.name not in required_names:
             for contract in activation.provides:
-                catalog.create_provider(activation, contract, context)
+                catalog.bind(activation, contract, context)
     results = ResultsConfig(
         database=definition.benchmark.fact_store.database,
         queue_size=definition.benchmark.fact_store.queue_size,
@@ -268,11 +247,11 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     )
     object.__setattr__(config, "_workload_compilation", workload)
     object.__setattr__(config, "_protocol_provider", protocol)
-    object.__setattr__(config, "_reporter_activations", reporter_activations)
-    object.__setattr__(config, "_exporter_activations", exporter_activations)
-    object.__setattr__(config, "_sink_activations", sink_activations)
-    object.__setattr__(config, "_telemetry_activations", telemetry_activations)
-    object.__setattr__(config, "_analyzer_activations", analyzer_activations)
+    object.__setattr__(config, "_reporter_bindings", reporter_bindings)
+    object.__setattr__(config, "_exporter_bindings", exporter_bindings)
+    object.__setattr__(config, "_sink_bindings", sink_bindings)
+    object.__setattr__(config, "_telemetry_bindings", telemetry_bindings)
+    object.__setattr__(config, "_analyzer_bindings", analyzer_bindings)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),

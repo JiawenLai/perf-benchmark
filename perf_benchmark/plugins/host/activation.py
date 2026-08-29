@@ -7,7 +7,7 @@ configuration and runtime composition.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Mapping
 
 from perf_benchmark.core.freeze import copy_value
@@ -25,8 +25,6 @@ class PluginActivation:
     criticality: str = "required"
     provides: tuple[str, ...] = ()
     manifest: Mapping[str, object] = field(default_factory=dict)
-    factory: object | None = field(default=None, repr=False, compare=False)
-    order: int = 0
 
     def __post_init__(self) -> None:
         if not self.name or not self.plugin or not self.version:
@@ -80,4 +78,68 @@ class ContractBinding:
         }
 
 
-__all__ = ["ContractBinding", "PluginActivation"]
+@dataclass(frozen=True, slots=True)
+class PluginBinding:
+    """One typed provider bound to one validated Plugin Activation."""
+
+    activation: PluginActivation
+    contract: str
+    provider: object = field(repr=False, compare=False)
+    order: int = 0
+
+    def __post_init__(self) -> None:
+        if self.contract not in self.activation.provides:
+            raise ValueError(
+                f"Activation {self.activation.name!r} does not provide Host Contract "
+                f"{self.contract!r}"
+            )
+
+    name = property(lambda self: self.activation.name)
+    plugin = property(lambda self: self.activation.plugin)
+    version = property(lambda self: self.activation.version)
+    scope = property(lambda self: self.activation.scope)
+    config = property(lambda self: self.activation.config)
+    criticality = property(lambda self: self.activation.criticality)
+    manifest = property(lambda self: self.activation.manifest)
+    provides = property(lambda self: (self.contract,))
+    category = property(lambda self: self.contract)
+    capabilities = property(lambda self: self.activation.capabilities)
+
+    def with_order(self, order: int) -> "PluginBinding":
+        return replace(self, order=order)
+
+    def as_dict(self) -> dict[str, object]:
+        value = self.activation.as_dict()
+        value["contract"] = self.contract
+        value["order"] = self.order
+        return value
+
+    @classmethod
+    def synthetic(
+        cls,
+        *,
+        name: str,
+        contract: str,
+        provider: object,
+        config: Mapping[str, object],
+        plugin: str | None = None,
+        version: str = "1",
+        scope: str = "execution",
+        criticality: str = "required",
+        capabilities: Mapping[str, object] | None = None,
+        order: int = 0,
+    ) -> "PluginBinding":
+        activation = PluginActivation(
+            name=name,
+            plugin=name if plugin is None else plugin,
+            version=version,
+            scope=scope,
+            config=config,
+            criticality=criticality,
+            provides=(contract,),
+            manifest={"capabilities": dict(capabilities or {})},
+        )
+        return cls(activation, contract, provider, order)
+
+
+__all__ = ["ContractBinding", "PluginActivation", "PluginBinding"]

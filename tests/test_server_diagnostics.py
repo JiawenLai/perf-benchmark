@@ -82,7 +82,7 @@ async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None
     async with _service(metric_status=404) as (base_url, _state):
         collector = configured_target_diagnostics_bindings(_target(base_url))[
             0
-        ].factory.with_api_key("secret")
+        ].provider.with_api_key("secret")
         with caplog.at_level(logging.WARNING):
             result = await collector.probe()
     assert result["status"] == "unavailable"
@@ -93,7 +93,7 @@ async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None
     async with _service(metric_type="application/json") as (base_url, _state):
         collector = configured_target_diagnostics_bindings(_target(base_url))[
             0
-        ].factory.with_api_key("secret")
+        ].provider.with_api_key("secret")
         assert (await collector.probe())["status"] == "unavailable"
 
 
@@ -102,7 +102,7 @@ async def test_prometheus_probe_strict_mode_fails_explicitly() -> None:
     async with _service(metric_status=405) as (base_url, _state):
         collector = configured_target_diagnostics_bindings(
             _target(base_url, on_unavailable="error")
-        )[0].factory.with_api_key("secret")
+        )[0].provider.with_api_key("secret")
         with pytest.raises(ValueError, match="server diagnostics unavailable"):
             await collector.probe()
 

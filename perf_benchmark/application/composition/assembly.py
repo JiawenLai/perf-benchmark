@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
@@ -15,7 +15,7 @@ from perf_benchmark.application.preparation.canonical_protocol import validate_p
 from perf_benchmark.application.preparation.trial_assembly import canonical_execution_workload
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
-from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.activation import PluginActivation, PluginBinding
 from perf_benchmark.plugins.host.contracts import ClientHealthContract, HostTelemetryContract
 from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
 from perf_benchmark.results.post_run import (
@@ -62,7 +62,7 @@ class ResolvedSlot:
 class PluginGraph:
     # All resolved Plugin bindings for one Run, validated and deeply frozen.
 
-    bindings: tuple[PluginActivation, ...]
+    bindings: tuple[PluginBinding, ...]
     slots: tuple[ResolvedSlot, ...] = ()
     _slots_by_name: Mapping[str, ResolvedSlot] = field(init=False, repr=False, compare=False)
 
@@ -92,12 +92,12 @@ class PluginGraph:
             slot.validate_count(sum(binding.category == slot.name for binding in self.bindings))
         object.__setattr__(self, "_slots_by_name", MappingProxyType(definitions))
 
-    def plugins(self, slot_name: str) -> tuple[PluginActivation, ...]:
+    def plugins(self, slot_name: str) -> tuple[PluginBinding, ...]:
         if slot_name not in self._slots_by_name:
             raise ValueError(f"unknown Slot {slot_name!r}")
         return tuple(binding for binding in self.bindings if binding.category == slot_name)
 
-    def plugin(self, slot_name: str) -> PluginActivation:
+    def plugin(self, slot_name: str) -> PluginBinding:
         bindings = self.plugins(slot_name)
         if len(bindings) != 1:
             raise ValueError(
@@ -107,7 +107,7 @@ class PluginGraph:
 
     def with_slot_bindings(
         self,
-        replacements: Mapping[str, Sequence[PluginActivation]],
+        replacements: Mapping[str, Sequence[PluginBinding]],
     ) -> "PluginGraph":
         # Return a graph view with selected Slot bindings replaced.
         replacement_categories = set(replacements)
@@ -119,7 +119,7 @@ class PluginGraph:
         ]
         for category, bindings in replacements.items():
             merged.extend(bindings)
-        frozen = tuple(replace(binding, order=index) for index, binding in enumerate(merged))
+        frozen = tuple(binding.with_order(index) for index, binding in enumerate(merged))
         return PluginGraph(frozen, self.slots)
 
     def manifest(self) -> list[dict[str, object]]:
@@ -271,37 +271,33 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
         (
             _workload_binding(config, workload),
             _protocol_binding(config, protocol),
-            PluginActivation(
+            PluginBinding.synthetic(
                 name="chassis/client-health",
                 plugin="chassis/client-health",
-                version="1",
-                scope="execution",
+                contract="client-health",
+                provider=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
                 config=config.quality.client_health.model_dump(mode="json"),
                 criticality="best-effort",
-                provides=("client-health",),
-                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
-                factory=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
             ),
             *configured_target_diagnostics_bindings(config.target),
-            PluginActivation(
+            PluginBinding.synthetic(
                 name="chassis/system-telemetry",
                 plugin="chassis/system-telemetry",
-                version="1",
-                scope="execution",
+                contract="host-telemetry",
+                provider=HostTelemetryContract("system", "bounded-trial-window"),
                 config={"sampling": "bounded-trial-window"},
                 criticality="best-effort",
-                provides=("host-telemetry",),
-                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
-                factory=HostTelemetryContract("system", "bounded-trial-window"),
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
             ),
-            *configured_reporter_bindings(config, getattr(config, "_reporter_activations", None)),
-            *configured_exporter_bindings(config, getattr(config, "_exporter_activations", None)),
-            *configured_result_sink_bindings(config, getattr(config, "_sink_activations", None)),
-            *configured_telemetry_bindings(config, getattr(config, "_telemetry_activations", None)),
-            *configured_analyzer_bindings(config, getattr(config, "_analyzer_activations", None)),
+            *configured_reporter_bindings(config, getattr(config, "_reporter_bindings", None)),
+            *configured_exporter_bindings(config, getattr(config, "_exporter_bindings", None)),
+            *configured_result_sink_bindings(config, getattr(config, "_sink_bindings", None)),
+            *configured_telemetry_bindings(config, getattr(config, "_telemetry_bindings", None)),
+            *configured_analyzer_bindings(config, getattr(config, "_analyzer_bindings", None)),
         )
     )
-    frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
+    frozen_bindings = tuple(binding.with_order(order) for order, binding in enumerate(bindings))
     slots = tuple(
         ResolvedSlot(name, (name,), minimum, maximum)
         for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
@@ -361,7 +357,7 @@ def create_run_snapshot(
     return snapshot
 
 
-def _workload_binding(config, workload):
+def _workload_binding(config, workload) -> PluginBinding:
     """Resolve one public Workload binding; its internal policies stay private."""
     compilation = getattr(config, "_workload_compilation", None)
     if compilation is None:
@@ -372,15 +368,17 @@ def _workload_binding(config, workload):
     )
     if activation is None:
         raise ValueError("Workload Activation is required before Run assembly")
-    return PluginActivation(
-        name=str(activation["plugin"]),
+    selected = PluginActivation(
+        name=str(activation["name"]),
         plugin=str(activation["plugin"]),
         version=str(activation["version"]),
         scope="execution",
         config=compilation.identity,
         criticality=str(activation.get("criticality", "required")),
         provides=("workload",),
+        manifest=activation.get("manifest", {}),
     )
+    return PluginBinding(selected, "workload", compilation)
 
 
 def _protocol_activation(config):
@@ -399,9 +397,9 @@ def _protocol_provider(config):
     return provider
 
 
-def _protocol_binding(config, provider) -> PluginActivation:
+def _protocol_binding(config, provider) -> PluginBinding:
     activation = _protocol_activation(config)
-    return PluginActivation(
+    selected = PluginActivation(
         name=str(activation["name"]),
         plugin=str(activation["plugin"]),
         version=str(activation["version"]),
@@ -410,5 +408,5 @@ def _protocol_binding(config, provider) -> PluginActivation:
         criticality=str(activation.get("criticality", "required")),
         provides=("protocol",),
         manifest={**activation["manifest"], "capabilities": dict(provider.capabilities)},
-        factory=provider,
     )
+    return PluginBinding(selected, "protocol", provider)

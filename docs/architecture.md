@@ -6,8 +6,9 @@
 
 ```mermaid
 flowchart LR
-    A["YAML / CLI / TUI"] --> B["EffectiveConfig"]
-    B --> C["Workload Preparation"]
+    A["YAML / CLI / TUI"] --> B["Plugin Activation → typed Binding"]
+    B --> B2["EffectiveConfig"]
+    B2 --> C["Workload Preparation"]
     C --> D["Prepared Dataset"]
     D --> E["Selection + Trial Allocation"]
     E --> F["ExecutionPlan"]
@@ -31,11 +32,16 @@ flowchart LR
 | `engine` | Logical Request、Attempt、Permit、Session、cancellation/retry；`LoadEngine.run_trial()` | payload 解析、结果报表 |
 | `protocols` | Transport Runtime、请求编码、HTTP、SSE/非流式解码 | workload 选择、指标公式 |
 | `results` | SQLite 事实、投影、指标、导出、MySQL outbox | 发起模型请求 |
-| `plugins` | Catalog 与 Typed Host Contract；多数工厂只编译配置；Protocol 在插件包内做 wire 编解码 | 生命周期权威、Profile Normalizer 执行、Trial 循环 |
+| `plugins` | Catalog、Activation、typed `PluginBinding` 与 Host Contract；Protocol Plugin 做 wire 编解码 | scheduler 私有 policy、生命周期权威、Trial 循环 |
 | `application` | 唯一组合根：准备、`ExecutionPlan`、`WorkloadFeed`、结果处理 | 定义底层领域事实 |
 | `cli` / `tui` | 命令、Direct CLI、TUI Host（Chassis Run Host，不是 Catalog Plugin） | 核心业务逻辑 |
 
 依赖由外向内：`cli -> application -> core`。`core` 不反向依赖 CLI、HTTP、SQLite 或报告。插件互不 import，只经 Host Contract 交接。
+
+Plugin 有三个不混用的阶段：`PluginDescriptor` 表示已安装能力与 factory；`PluginActivation`
+表示一次用户选择和规范化配置；`PluginBinding` 表示某个 Host Contract 已创建的 typed provider。
+运行图只持有 Binding，不依赖 Catalog。Workload 内部的 arrival/admission/ready/think/context/error
+使用 engine 私有 `PolicyBinding`，不是可安装 Plugin。
 
 ## 三个生命周期阶段
 

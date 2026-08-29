@@ -239,7 +239,9 @@ def test_configured_middleware_instances_preserve_request_behavior() -> None:
         HttpRequest("http://localhost", {}, json_body={}),
         spec,
         tuple(
-            item.factory.with_api_key("secret") if item.name == "request-headers" else item.factory
+            item.provider.with_api_key("secret")
+            if item.name == "request-headers"
+            else item.provider
             for item in configured_request_middleware_bindings(target, "x-request-id")
         ),
     )

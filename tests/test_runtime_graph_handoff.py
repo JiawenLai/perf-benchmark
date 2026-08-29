@@ -95,7 +95,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         ).prepare(PreparationIntent(config, "runtime-secret"))
         frozen_graph = plan.plugin_graph
         frozen_bindings = tuple(
-            (binding.category, binding.name, binding.factory) for binding in frozen_graph.bindings
+            (binding.category, binding.name, binding.provider) for binding in frozen_graph.bindings
         )
         assert built_for_models == ["configured-model"]
         assert diagnostic_inputs == [(frozen_graph, "runtime-secret")]
@@ -133,7 +133,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
     assert received_graphs == [frozen_graph]
     assert (
         tuple(
-            (binding.category, binding.name, binding.factory)
+            (binding.category, binding.name, binding.provider)
             for binding in plan.plugin_graph.bindings
         )
         == frozen_bindings

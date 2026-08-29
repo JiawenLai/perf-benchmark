@@ -6,39 +6,26 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from support import runtime_binding
 
 from perf_benchmark.application.composition.assembly import PluginGraph, ResolvedSlot
 from perf_benchmark.application.run.benchmark import _post_process_projection
-from perf_benchmark.plugins.host.catalog import PluginActivation
+from perf_benchmark.plugins.host.activation import PluginBinding
 from perf_benchmark.results.result_projection import ResultProjectionRef
 
 
-def _exporter(name: str, *, criticality: str, output: Path) -> PluginActivation:
-    return PluginActivation(
-        name=name,
+def _exporter(name: str, *, criticality: str, output: Path) -> PluginBinding:
+    return runtime_binding(
+        name,
+        "exporter",
         plugin="html-exporter",
-        version="1",
-        scope="execution",
         config={"output": str(output)},
         criticality=criticality,
-        provides=("exporter",),
     )
 
 
-def _graph(*exporters: PluginActivation) -> PluginGraph:
-    bindings = tuple(
-        PluginActivation(
-            name=item.name,
-            plugin=item.plugin,
-            version=item.version,
-            scope=item.scope,
-            config=dict(item.config),
-            criticality=item.criticality,
-            provides=item.provides,
-            order=index,
-        )
-        for index, item in enumerate(exporters)
-    )
+def _graph(*exporters: PluginBinding) -> PluginGraph:
+    bindings = tuple(item.with_order(index) for index, item in enumerate(exporters))
     return PluginGraph(
         bindings,
         (

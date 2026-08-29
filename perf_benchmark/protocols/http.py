@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Protocol
-from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.activation import PluginBinding
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.protocols.api_keys import ApiKeySelector
@@ -169,7 +169,7 @@ def build_request_middlewares(
 
 def configured_request_middleware_bindings(
     target, request_id_header: str | None = None
-) -> tuple[PluginActivation, ...]:
+) -> tuple[PluginBinding, ...]:
     bindings = []
     for order, configured in enumerate(target.middlewares):
         middleware = _build_request_middleware(
@@ -177,15 +177,14 @@ def configured_request_middleware_bindings(
         )
         manifest = middleware.manifest()
         bindings.append(
-            PluginActivation(
+            PluginBinding.synthetic(
                 name=configured.kind,
-                plugin=configured.kind,
                 version=str(manifest["version"]),
                 scope="execution",
                 config=dict(manifest["config"]),
                 criticality="hot-path",
-                provides=("request-middleware",),
-                factory=middleware,
+                contract="request-middleware",
+                provider=middleware,
                 order=order,
             )
         )

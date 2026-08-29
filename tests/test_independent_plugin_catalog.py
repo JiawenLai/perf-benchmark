@@ -30,11 +30,13 @@ def test_builtin_catalog_activates_complete_protocol_plugin_once() -> None:
     assert activation.name == "target"
     assert activation.provides == ("protocol",)
     assert activation.config["timeout_s"] == 21600
-    provider = catalog.create_provider(
+    binding = catalog.bind(
         activation,
         "protocol",
         DefinitionCompileContext(Path("facts.sqlite")),
     )
+    provider = binding.provider
+    assert not hasattr(activation, "factory")
     assert provider.target.base_url == "http://127.0.0.1:8000"
     assert provider.target.protocol.kind == "openai-chat"
 

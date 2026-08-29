@@ -35,9 +35,9 @@ def test_dataset_factories_bind_profile_from_plugin_identity(
         expected_scope="run",
     )
 
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
 
     assert provider.profile == profile
     assert provider.memory_budget_mb == 512
@@ -84,9 +84,9 @@ def test_generated_dataset_factory_supports_source_free_generation(tmp_path: Pat
         expected_scope="run",
     )
 
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "dataset", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
 
     assert provider.path is None
     assert provider.format is None
@@ -106,9 +106,9 @@ def test_selection_factory_returns_typed_compilation_and_forbids_unknown_fields(
         },
         expected_scope="run",
     )
-    provider = catalog.create_provider(
+    provider = catalog.bind(
         activation, "selection", DefinitionCompileContext(tmp_path / "facts.sqlite")
-    )
+    ).provider
     assert isinstance(provider, SelectionCompilation)
     with pytest.raises(ValueError):
         catalog.activate(
