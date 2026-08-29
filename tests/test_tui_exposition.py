@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from perf_benchmark.application.run_service import HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunService
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.tui import BenchTui, LaunchOptions, Phase
 

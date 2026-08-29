@@ -6,7 +6,7 @@ import pytest
 
 from perf_benchmark.core.events import SchedulerInvariantCode
 from perf_benchmark.core.runtime import RequestOutcome
-from perf_benchmark.engine.trial import (
+from perf_benchmark.engine.kernel.trial import (
     AdmitRequest,
     AttemptCompletionRef,
     CandidateKind,
@@ -17,7 +17,7 @@ from perf_benchmark.engine.trial import (
     SnapshotCause,
     SchedulingReason,
 )
-from perf_benchmark.engine.trial_progress import (
+from perf_benchmark.engine.kernel.trial_progress import (
     TrialRuntimeView,
     decide_trial_progress,
 )

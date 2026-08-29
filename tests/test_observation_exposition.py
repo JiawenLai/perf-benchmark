@@ -6,8 +6,8 @@ import urllib.request
 
 import pytest
 
-from perf_benchmark.application.observation_exposition import ObservationExposition
-from perf_benchmark.application.telemetry import OnlineObservation
+from perf_benchmark.application.observability.observation_exposition import ObservationExposition
+from perf_benchmark.application.observability.telemetry import OnlineObservation
 from perf_benchmark.cli.commands.observe import scrape_observation
 from perf_benchmark.results.quality_config import ObservationExpositionConfig, QualityConfig
 
@@ -65,6 +65,17 @@ def test_exposition_serves_prometheus_text_with_info_and_mvp_gauges() -> None:
         assert "run_id=" not in body.split("perf_benchmark_in_flight")[1].split("\n")[0]
         assert "quantile" not in body
         assert "ttft" not in body.lower()
+    finally:
+        exposition.stop()
+
+
+def test_exposition_seeds_in_flight_zero_before_update() -> None:
+    exposition = ObservationExposition(ObservationExpositionConfig(host="127.0.0.1", port=0))
+    exposition.start()
+    try:
+        body = _get(exposition.scrape_url)
+        assert 'perf_benchmark_in_flight{phase="preparing"} 0' in body
+        assert "perf_benchmark_process_rss_bytes" not in body
     finally:
         exposition.stop()
 

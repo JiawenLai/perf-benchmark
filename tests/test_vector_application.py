@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.run.benchmark import run_benchmark
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,

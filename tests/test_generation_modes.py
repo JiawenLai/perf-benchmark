@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 import json
 
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
 from perf_benchmark.config import DatasetConfig
@@ -18,7 +18,7 @@ from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
     resolve_profile_binding,
 )
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedConcurrencyConfig
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
@@ -40,7 +40,7 @@ def test_tokenizer_random_prepares_without_dataset_path(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(
-        "perf_benchmark.application.dataset_preparation._load_tokenizer",
+        "perf_benchmark.application.preparation.dataset_preparation._load_tokenizer",
         lambda _config: ReversibleTokenizer(),
     )
     tokenizer = tmp_path / "tokenizer"

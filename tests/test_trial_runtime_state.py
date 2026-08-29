@@ -19,11 +19,11 @@ from perf_benchmark.core.runtime import (
     RequestResult,
     RequestSpec,
 )
-from perf_benchmark.engine.runtime_state import (
+from perf_benchmark.engine.kernel.runtime_state import (
     IndependentTrialState,
     SessionTrialState,
 )
-from perf_benchmark.engine.trial import TrialLimits
+from perf_benchmark.engine.kernel.trial import TrialLimits
 
 
 def _unit(unit_id: str, serialized_bytes: int) -> ExecutionSequence:

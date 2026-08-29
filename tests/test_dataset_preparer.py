@@ -209,6 +209,37 @@ def test_openai_messages_route_rejects_non_text_historical_response_atomically(t
     assert not (tmp_path / "work" / "prepared").exists()
 
 
+def test_openai_messages_on_openqa_rows_names_missing_field(tmp_path):
+    source = tmp_path / "open_qa.jsonl"
+    source.write_text(
+        json.dumps(
+            {
+                "question": "q",
+                "human_answers": ["h"],
+                "chatgpt_answers": ["c"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+    )
+    with pytest.raises(ProfilePreparationError) as caught:
+        DatasetPreparer(tmp_path / "work").prepare(
+            config,
+            route=_resolved_route(config),
+            global_seed=2024,
+            cache_policy="run-scoped",
+        )
+    assert caught.value.code == "profile_normalization_failed"
+    assert "id must be non-empty text" in str(caught.value)
+    assert "details redacted" not in str(caught.value)
+
+
 def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(

@@ -8,8 +8,8 @@ from typing import Any, Literal, Mapping
 from pydantic import BaseModel, ConfigDict, Field
 
 from perf_benchmark.config.models import ApiKeyWeight, TargetConfig
-from perf_benchmark.plugins.catalog import PluginDescriptor
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, ProtocolProvider
+from perf_benchmark.plugins.host.catalog import PluginDescriptor
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext, ProtocolProvider
 from perf_benchmark.protocols.api_keys import ApiKeySelector
 from perf_benchmark.protocols.http import RequestHeaderMiddleware, configured_request_middleware_bindings
 

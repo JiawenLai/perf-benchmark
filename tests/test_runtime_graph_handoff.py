@@ -7,11 +7,11 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import components as component_module
-from perf_benchmark.application import load_executor as load_executor_module
-from perf_benchmark.application import workload_preparer as workload_preparer_module
-from perf_benchmark.application.load_executor import LoadExecutionIntent, LoadExecutor
-from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.composition import assembly as component_module
+from perf_benchmark.application.execution import load_executor as load_executor_module
+from perf_benchmark.application.preparation import workload_preparer as workload_preparer_module
+from perf_benchmark.application.execution.load_executor import LoadExecutionIntent, LoadExecutor
+from perf_benchmark.application.preparation.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,

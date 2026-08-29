@@ -1,36 +1,22 @@
-"""Host-discovered physical Loader Plugins (not Benchmark Activations)."""
+"""Physical Loader family marker and independent entry-point registration."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
 
-if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation.loaders.contract import LoaderDefinition
+logger = logging.getLogger(__name__)
 
 
 def register_loaders(catalog: object) -> None:
-    """Register built-in Loader Plugins onto a catalog with ``register``."""
+    """Register physical Loader definitions without Benchmark Plugin activation."""
 
-    from perf_benchmark.plugins.loader.arrow import DEFINITION as arrow
-    from perf_benchmark.plugins.loader.csv import DEFINITION as csv
-    from perf_benchmark.plugins.loader.huggingface import DEFINITION as huggingface
-    from perf_benchmark.plugins.loader.json import DEFINITION as json_loader
-    from perf_benchmark.plugins.loader.jsonl import DEFINITION as jsonl
-    from perf_benchmark.plugins.loader.modelscope import DEFINITION as modelscope
-    from perf_benchmark.plugins.loader.parquet import DEFINITION as parquet
-    from perf_benchmark.plugins.loader.xlsx import DEFINITION as xlsx
+    from perf_benchmark.plugins.loader.discovery import discover_definitions
 
-    for definition in (
-        json_loader,
-        jsonl,
-        csv,
-        parquet,
-        arrow,
-        xlsx,
-        huggingface,
-        modelscope,
-    ):
+    registered = 0
+    for definition in discover_definitions():
         catalog.register(definition)
+        registered += 1
+    logger.info("loader_discovery_complete registered=%d", registered)
 
 
 __all__ = ["register_loaders"]

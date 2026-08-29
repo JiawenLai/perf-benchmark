@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from perf_benchmark.application.worker import (
+from perf_benchmark.application.run.worker import (
     RunWorkerSupervisor,
     WorkerStatus,
 )

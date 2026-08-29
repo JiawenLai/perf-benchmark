@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.host.catalog import frozen_catalog
 
 CONTRACT_SLOTS = ("dataset", "workload", "protocol", "selection")
 DEFAULT_ACTIVATION_NAMES = {

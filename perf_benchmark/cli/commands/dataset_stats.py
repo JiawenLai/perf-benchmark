@@ -8,8 +8,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import (
+from perf_benchmark.application.preparation.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.preparation.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
@@ -19,7 +19,7 @@ from perf_benchmark.config import (
     apply_dataset_stats_overrides,
     load_dataset_stats_config,
 )
-from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, FixedConcurrencyConfig
+from perf_benchmark.scheduling.specs import FixedActiveSessionsConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.construction import canonical_request

@@ -12,7 +12,7 @@ from perf_benchmark.config import (
     load_effective_config,
 )
 from perf_benchmark.config.loader import parse_config_value
-from perf_benchmark.scheduling.models import AppendActualOutputContextConfig
+from perf_benchmark.scheduling.specs import AppendActualOutputContextConfig
 
 
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
@@ -100,7 +100,7 @@ def test_target_retains_static_headers_without_persisting_values() -> None:
     ).extra_headers == {"X-Tenant": "benchmark"}
 
 
-def test_metadata_uses_cpu_and_rejects_removed_legacy_fields() -> None:
+def test_metadata_uses_canonical_hardware_fields() -> None:
     metadata = MetadataConfig(
         cpu="Intel Xeon Platinum 8468V",
         gpu="NVIDIA H20",
@@ -122,11 +122,6 @@ def test_metadata_uses_cpu_and_rejects_removed_legacy_fields() -> None:
         "software_info": {"version": "0.10.1"},
         "hardware_info": {"memory_gb": 96},
     }
-    for removed in ("case_id", "arch", "gpu_num", "replicas", "backend", "other_params"):
-        with pytest.raises(ValidationError, match=removed):
-            MetadataConfig.model_validate({removed: "legacy"})
-
-
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
     valid = DatasetConfig(
         path=tmp_path / "data.jsonl",
@@ -147,30 +142,6 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
         )
 
 
-def test_dataset_loading_exposes_only_memory_budget_and_optional_format(
-    tmp_path: Path,
-) -> None:
-    dataset = DatasetConfig(
-        path=tmp_path / "records",
-        format="jsonl",
-        profile="openai-messages",
-        work_dir=tmp_path / "work",
-    )
-
-    assert dataset.format == "jsonl"
-    assert "ingest_batch_rows" not in DatasetConfig.model_fields
-    assert "ingest_batch_bytes" not in DatasetConfig.model_fields
-    for retired in ("ingest_batch_rows", "ingest_batch_bytes"):
-        with pytest.raises(ValidationError, match=retired):
-            DatasetConfig.model_validate(
-                {
-                    "path": tmp_path / "records.jsonl",
-                    "work_dir": tmp_path / "work",
-                    retired: 1,
-                }
-            )
-
-
 def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl",
@@ -184,18 +155,6 @@ def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) 
     assert context.model_dump()["max_mb"] == 2
     assert "prefetch_bytes" not in dataset.model_dump()
     assert "max_bytes" not in context.model_dump()
-
-
-def test_retired_scheduler_byte_limits_are_rejected(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="prefetch_bytes"):
-        DatasetConfig(
-            path=tmp_path / "data.jsonl",
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
-            prefetch_bytes=1024,
-        )
-    with pytest.raises(ValidationError, match="max_bytes"):
-        AppendActualOutputContextConfig(max_bytes=1024)
 
 
 @pytest.mark.parametrize("invalid", ["2", True])

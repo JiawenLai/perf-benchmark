@@ -54,7 +54,7 @@ class MetricDistribution:
 
 
 @dataclass(frozen=True, slots=True)
-class TrialSummary:
+class TrialReportSummary:
     total: int
     succeeded: int
     failed: int
@@ -149,7 +149,7 @@ def metric_distribution_values(
     return values
 
 
-def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
+def trial_metric_values(summary: TrialReportSummary) -> dict[str, float]:
     values = {
         "request_throughput": summary.request_throughput,
         "cancelled": summary.cancelled,

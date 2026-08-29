@@ -19,6 +19,9 @@ from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
+pytestmark = pytest.mark.qualification
+
+
 def _write_messages(path: Path, count: int, content_size: int = 128) -> None:
     content = "x" * content_size
     with path.open("w", encoding="utf-8") as stream:

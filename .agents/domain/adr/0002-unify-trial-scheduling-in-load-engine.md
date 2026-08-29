@@ -22,7 +22,8 @@ The accepted gates set production Python to `<= 12950` AST-normalized lines, non
 to `<= 11950`, CLI command adapters to `<= 1005`, core + engine + application to `<= 5050`,
 datasets to `<= 2900`, protocols to `<= 900`, results to `<= 1850`, and config plus canonical CLI to
 `<= 970`. The default per-file ceiling is `460`; explicit ceilings are
-`config/models.py <= 660`, `engine/trial.py <= 539`, and `engine/load_engine.py <= 1160`.
+`config/models.py <= 660`, `engine/kernel/trial.py <= 539`, and
+`engine/kernel/load_engine.py <= 1160`.
 
 The blueprint's qualitative constraints and section 19.5 net-value audit remain in force: these
 ceilings may not grow merely to accommodate a change, duplicated scheduling paths are forbidden,

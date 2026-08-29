@@ -356,3 +356,14 @@ def test_duplicate_repetition_indexes_are_rejected(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="repetition indexes"):
         aggregate_repetitions(database, "run", expected_repetitions=3)
+
+
+def test_sweep_point_bound_covers_catalog_repetition_expansion() -> None:
+    from perf_benchmark.results.evidence import MAX_SWEEP_POINT_METRICS
+    from perf_benchmark.results.formulas import WINDOW_ORDER
+    from perf_benchmark.results.metric_catalog import METRIC_CATALOG
+
+    identities = sum(len(item.statistics) for item in METRIC_CATALOG.values()) * len(
+        WINDOW_ORDER
+    )
+    assert identities * 9 + 4 + 2048 <= MAX_SWEEP_POINT_METRICS

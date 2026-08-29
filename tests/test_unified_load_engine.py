@@ -48,7 +48,7 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.plugins.catalog import PluginActivation
+from perf_benchmark.plugins.host.catalog import PluginActivation
 from perf_benchmark.core.runtime_adapter import (
     CancellationPropagation,
     CancellationPropagationMode,
@@ -63,17 +63,18 @@ from perf_benchmark.core.runtime import (
     TextDelta,
 )
 from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
-from perf_benchmark.engine.cancellation import CancellationPlan
-from perf_benchmark.engine.retry import RequestRetryPlan
-from perf_benchmark.engine.admission import AdmitRequestDecision
-from perf_benchmark.engine.admission import AlwaysAdmit
-from perf_benchmark.engine.admission import DeferRequestDecision
-from perf_benchmark.engine.admission import RejectRequestDecision
-from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.load_engine import LoadEngine, TrialSummary
-from perf_benchmark.engine.terminalization import SchedulerInvariantError
-from perf_benchmark.engine.session import (
+from perf_benchmark.engine.policies.cancellation import CancellationPlan
+from perf_benchmark.engine.policies.retry import RequestRetryPlan
+from perf_benchmark.engine.policies.admission import AdmitRequestDecision
+from perf_benchmark.engine.policies.admission import AlwaysAdmit
+from perf_benchmark.engine.policies.admission import DeferRequestDecision
+from perf_benchmark.engine.policies.admission import RejectRequestDecision
+from perf_benchmark.engine.policies.arrival import RequestRateArrival
+from perf_benchmark.engine.support.events import EventPublisher
+from perf_benchmark.engine.kernel.load_engine import LoadEngine
+from perf_benchmark.engine.kernel.runtime_types import TrialExecutionSummary as TrialSummary
+from perf_benchmark.engine.kernel.terminalization import SchedulerInvariantError
+from perf_benchmark.engine.policies.session import (
     AppendActualOutputPolicy,
     FixedSessionArrivalRateAdmission,
     FixedThinkTime,
@@ -84,7 +85,7 @@ from perf_benchmark.engine.session import (
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
-from perf_benchmark.engine.trial import (
+from perf_benchmark.engine.kernel.trial import (
     ActivateSession,
     AdmitRequest as TrialAdmitRequest,
     ArrivalMode,
@@ -102,7 +103,7 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
-from perf_benchmark.scheduling.randomness import SchedulingRandomness
+from perf_benchmark.core.randomness import SchedulingRandomness
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
 from perf_benchmark.results.ingestion import PersistedFactIngestion

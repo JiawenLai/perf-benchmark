@@ -8,7 +8,7 @@ from typing import Any, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from perf_benchmark.config.direct_cli import CONTRACT_SLOTS
-from perf_benchmark.plugins.catalog import frozen_catalog
+from perf_benchmark.plugins.host.catalog import frozen_catalog
 
 SLASH_SKILLS: tuple[tuple[str, str], ...] = (
     ("/perf-benchmark", "compile Definition via Direct CLI"),
@@ -87,6 +87,27 @@ def direct_cli_completion_flags(config: object | None = None) -> tuple[str, ...]
         for path in schema_field_paths(schema):
             flags.append(f"--activation.{hyphen_path(name)}.{hyphen_path(path)}")
     return tuple(dict.fromkeys(flags))
+
+
+def composer_slash_command(raw: str) -> str | None:
+    """Canonical built-in if `raw` is a command; None for values such as Unix paths.
+
+    ``/save FILE`` and ``/perf-benchmark …`` keep arguments. ``/Users/me/data.jsonl``
+    is not a command: only exact skills and those two argument forms match.
+    """
+
+    text = raw.strip()
+    if not text.startswith("/"):
+        return None
+    folded = text.casefold()
+    if folded == "/perf-benchmark" or folded.startswith("/perf-benchmark "):
+        return "/perf-benchmark"
+    if folded == "/save" or folded.startswith("/save "):
+        return "/save"
+    for cmd in SLASH_COMMANDS:
+        if folded == cmd.casefold():
+            return cmd
+    return None
 
 
 def slash_skills_matching(value: str) -> tuple[tuple[str, str], ...]:

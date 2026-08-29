@@ -7,9 +7,9 @@ from perf_benchmark.datasets.preparation.profiles import (
     dataset_plugin_id_for_profile,
 )
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.dataset import plugins as dataset_plugins
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.discovery import iter_plugins
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -26,7 +26,7 @@ def test_each_profile_registers_exactly_one_dataset_plugin() -> None:
     }
     owned = {
         plugin.plugin: plugin
-        for plugin in dataset_plugins()
+        for plugin in iter_plugins(family="dataset")
         if plugin.profile_definition is not None
     }
     assert set(owned) == set(profiles.values())

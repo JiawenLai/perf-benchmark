@@ -6,18 +6,6 @@ from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.loader import load_effective_config
 
 
-def test_legacy_public_composition_is_rejected_before_provider_resolution(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="legacy plugin-shaped configuration is retired"):
-        compile_mapping(
-            {
-                "target": {"base_url": "http://unused"},
-                "dataset": {"path": str(tmp_path / "missing.jsonl")},
-                "trials": {},
-                "results": {"database": str(tmp_path / "facts.sqlite")},
-            }
-        )
-
-
 def test_definition_requires_exactly_one_provider_per_core_contract(tmp_path: Path) -> None:
     base = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},

@@ -9,7 +9,8 @@ from pathlib import Path
 
 
 SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS = frozenset({"repetition-v2"})
-MAX_SWEEP_POINT_METRICS = 4096
+# Catalog × 5 windows × 9 repetition summaries plus overall TrialReportSummary scalars.
+MAX_SWEEP_POINT_METRICS = 16_384
 
 @dataclass(frozen=True, slots=True)
 class SweepPointMetricEvidence:

@@ -19,7 +19,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.datasets.preparation.context import prepare_context_unit
 from perf_benchmark.datasets.preparation.serde import request_from_json, request_to_json
-from perf_benchmark.engine.session import (
+from perf_benchmark.engine.policies.session import (
     AppendActualOutputPolicy,
     ContextState,
     RecordedContextPolicy,

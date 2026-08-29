@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.run.benchmark import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -18,7 +18,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
+from perf_benchmark.application.observability.server_diagnostics import configured_target_diagnostics_bindings
 
 
 @asynccontextmanager
@@ -143,7 +143,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     async def unavailable(*_args, **_kwargs):
         raise ValueError("service unavailable")
 
-    monkeypatch.setattr("perf_benchmark.application.benchmark.preflight_model", unavailable)
+    monkeypatch.setattr("perf_benchmark.application.run.benchmark.preflight_model", unavailable)
     config = configured_effective_config(
         target=TargetConfig(base_url="http://unavailable.invalid"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
@@ -179,9 +179,9 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
         calls.append("network")
         raise AssertionError("network preflight must follow exact allocation")
 
-    monkeypatch.setattr("perf_benchmark.application.benchmark.preflight_model", unexpected)
+    monkeypatch.setattr("perf_benchmark.application.run.benchmark.preflight_model", unexpected)
     monkeypatch.setattr(
-        "perf_benchmark.application.benchmark._probe_server_diagnostics", unexpected
+        "perf_benchmark.application.run.benchmark._probe_server_diagnostics", unexpected
     )
     config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="m"),

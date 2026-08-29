@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from perf_benchmark.plugins.catalog import PluginActivation, frozen_catalog
-from perf_benchmark.plugins.contracts import ExporterDefinition
+from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.catalog import frozen_catalog
+from perf_benchmark.plugins.host.contracts import ExporterDefinition
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts

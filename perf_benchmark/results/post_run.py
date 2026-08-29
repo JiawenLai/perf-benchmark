@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from perf_benchmark.plugins.catalog import PluginActivation, frozen_catalog
+from perf_benchmark.plugins.host.activation import PluginActivation
+from perf_benchmark.plugins.host.catalog import frozen_catalog
 
 
 def _binding(contract: str, plugin: str, config: dict[str, object]) -> PluginActivation:

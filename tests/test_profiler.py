@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 
-from perf_benchmark.application.profiler import (
+from perf_benchmark.application.observability.profiler import (
     NsightProfilerAdapter,
     ProfilerConfig,
     ProfilerKind,
@@ -17,7 +17,7 @@ def _replay() -> WorkloadReplayIdentity:
 
 
 def test_missing_tool_is_explicitly_unavailable(monkeypatch):
-    monkeypatch.setattr("perf_benchmark.application.profiler.shutil.which", lambda _: None)
+    monkeypatch.setattr("perf_benchmark.application.observability.profiler.shutil.which", lambda _: None)
     result = asyncio.run(NsightProfilerAdapter(ProfilerConfig(ProfilerKind.NSIGHT_SYSTEMS)).run_diagnostic(_replay(), ("load",)))
     assert result.status == "unavailable"
     assert "not found" in result.reason
@@ -34,8 +34,8 @@ def test_diagnostic_uses_isolated_subprocess_and_bounded_artifacts(monkeypatch, 
         (tmp_path / "trace.qdrep").write_bytes(b"x" * 20)
         return subprocess.CompletedProcess(command, 0, b"ok", b"")
 
-    monkeypatch.setattr("perf_benchmark.application.profiler.shutil.which", lambda _: "/usr/bin/nsys")
-    monkeypatch.setattr("perf_benchmark.application.profiler.subprocess.run", fake_run)
+    monkeypatch.setattr("perf_benchmark.application.observability.profiler.shutil.which", lambda _: "/usr/bin/nsys")
+    monkeypatch.setattr("perf_benchmark.application.observability.profiler.subprocess.run", fake_run)
     adapter = NsightProfilerAdapter(ProfilerConfig(ProfilerKind.NSIGHT_SYSTEMS, max_artifact_bytes=8))
     result = asyncio.run(adapter.run_diagnostic(_replay(), ("replay", "--frozen"), artifact_path=tmp_path / "trace.qdrep"))
     assert result.status == "available"

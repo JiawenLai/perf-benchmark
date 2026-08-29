@@ -1,7 +1,7 @@
 """Shared factory support for observation Catalog Plugins."""
 
-from perf_benchmark.plugins.observation.base import ObservationPlugin
-from perf_benchmark.plugins.catalog import PluginDescriptor
+from perf_benchmark.plugins.observation.contract import ObservationPlugin
+from perf_benchmark.plugins.host.catalog import PluginDescriptor
 
 
 ObservationPluginFactory = ObservationPlugin

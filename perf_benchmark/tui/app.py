@@ -16,7 +16,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
-from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.application.run.run_service import HeadlessRunRequest, HeadlessRunService
 from perf_benchmark.config.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import EffectiveConfig
 from perf_benchmark.tui.chrome import (
@@ -34,6 +34,7 @@ from perf_benchmark.tui.chrome import (
 )
 from perf_benchmark.tui.completion import (
     SLASH_ARG_COMMANDS,
+    composer_slash_command,
     direct_cli_completion_flags,
     slash_skills_matching,
 )
@@ -44,6 +45,7 @@ from perf_benchmark.tui.definition import (
     parse_composer_perf_benchmark,
     write_observation_exposition,
 )
+from perf_benchmark.tui.errors import format_tui_error
 from perf_benchmark.tui.exposition import (
     ensure_bound_exposition,
     render_bind_guide,
@@ -54,11 +56,13 @@ from perf_benchmark.tui.sweep import render_frozen_unofficial, render_sweep_comp
 from perf_benchmark.plugins.delivery.console_reporter.render import suppress_stdout_report
 from perf_benchmark.tui.wizard import (
     WizardState,
+    WizardStep,
     apply_wizard_value,
     compile_wizard_definition,
     definition_mapping,
     first_invalid_wizard_index,
     hydrate_wizard,
+    looks_like_source_locator,
     options_matching,
     pick_option_label,
     pick_option_text,
@@ -393,7 +397,7 @@ class BenchTui(App):
         if self._bind_guide is not None and not self._bind_guide.done():
             return
         raw = event.value
-        if raw.startswith("/") and " " not in raw:
+        if raw.startswith("/") and " " not in raw and slash_skills_matching(raw):
             self._show_slash_picker(raw)
             return
         if self._picker_kind == "slash":
@@ -401,7 +405,8 @@ class BenchTui(App):
             if self.phase == Phase.CONFIG:
                 step = self._current_step()
                 if step.kind == "pick":
-                    self._enter_wizard_step(query=raw)
+                    query = "" if looks_like_source_locator(raw) else raw
+                    self._enter_wizard_step(query=query)
                 else:
                     self._enter_wizard_step()
             return
@@ -410,6 +415,9 @@ class BenchTui(App):
 
     def _show_slash_picker(self, value: str) -> None:
         matches = slash_skills_matching(value)
+        if not matches:
+            self._restore_after_non_command_slash(value)
+            return
         picker = self.query_one("#picker", OptionList)
         picker.clear_options()
         self._picker_ids = [cmd for cmd, _meaning in matches]
@@ -417,13 +425,36 @@ class BenchTui(App):
         self._slash_moved = False
         if self.phase == Phase.CONFIG:
             self._hide_ask()
-        if not matches:
-            picker.display = False
-            return
         for i, (cmd, meaning) in enumerate(matches):
             picker.add_option(Option(f"[{i + 1}] {cmd}  —  {meaning}"))
         picker.highlighted = 0
         picker.display = True
+
+    def _restore_after_non_command_slash(self, value: str) -> None:
+        """Keep composer text; `/Users/...` is a path, not an unknown command prefix."""
+
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        picker.display = False
+        self._picker_ids = []
+        self._slash_moved = False
+        if self.phase != Phase.CONFIG:
+            self._picker_kind = ""
+            return
+        step = self._current_step()
+        steps = wizard_steps(self._wizard)
+        current = wizard_current_value(self._wizard, step.id) or step.default or ""
+        self._show_ask(
+            step,
+            index=self._wizard_i,
+            total=len(steps),
+            filled=(current or None) if step.kind == "field" else None,
+        )
+        if step.kind == "pick":
+            query = "" if looks_like_source_locator(value) else value
+            self._render_pick_options(step, query)
+            return
+        self._picker_kind = ""
 
     def nudge_slash_highlight(self, delta: int) -> bool:
         if self._picker_kind not in {"slash", "wizard"}:
@@ -534,8 +565,9 @@ class BenchTui(App):
                 self._focus_composer()
             return
         self._say("you", raw)
-        if raw.startswith("/"):
-            if raw.casefold().startswith("/perf-benchmark"):
+        command = composer_slash_command(raw)
+        if command is not None:
+            if command == "/perf-benchmark":
                 try:
                     self._apply_launch(parse_composer_perf_benchmark(raw))
                 except Exception as exc:
@@ -544,6 +576,11 @@ class BenchTui(App):
                 return
             if not self._dispatch_slash(raw):
                 self._say("bench", f"unknown command {raw} · try /help")
+            self._restore_wizard_picker_if_needed()
+            self.call_after_refresh(self._focus_composer)
+            return
+        if raw.startswith("/") and not self._slash_can_be_value():
+            self._say("bench", f"unknown command {raw} · try /help")
             self._restore_wizard_picker_if_needed()
             self.call_after_refresh(self._focus_composer)
             return
@@ -557,6 +594,11 @@ class BenchTui(App):
             return
         self._say("bench", "commands: /run · /edit · /back · /save · /new · /help")
         self._focus_composer()
+
+    def _slash_can_be_value(self) -> bool:
+        if self._bind_guide is not None and not self._bind_guide.done():
+            return True
+        return self.phase in {Phase.BOOT, Phase.CONFIG}
 
     def _dispatch_slash(self, raw: str) -> bool:
         low = raw.strip().casefold()
@@ -732,7 +774,7 @@ class BenchTui(App):
         step = self._current_step()
         if step.kind != "pick":
             return
-        self._render_pick_options(step, query)
+        self._render_pick_options(step, "" if looks_like_source_locator(query) else query)
 
     def _render_pick_options(self, step, query: str) -> None:
         picker = self.query_one("#picker", OptionList)
@@ -749,7 +791,7 @@ class BenchTui(App):
         checked = set(self._multi_selected)
         for i, (value, desc) in enumerate(matches):
             if step.multi:
-                mark = "[x] " if value in checked else "[ ] "
+                mark = "[*] " if value in checked else "[ ] "
             else:
                 mark = "* " if current and value == current else ""
             picker.add_option(Option(f"[{i + 1}] {mark}{pick_option_text(value, desc)}", id=value))
@@ -805,6 +847,25 @@ class BenchTui(App):
 
     def _apply_wizard_input(self, raw: str) -> None:
         step = self._current_step()
+        if step.kind == "pick" and looks_like_source_locator(raw):
+            if step.id == "dataset":
+                self._keep_dataset_path_for_profile_pick(raw.strip())
+                return
+            self._say("bench", "not a Plugin option · type to search or use ↑↓")
+            composer = self.query_one("#composer", Input)
+            if composer.value != raw:
+                composer.value = raw
+            self._focus_composer()
+            return
+        if (
+            step.kind == "pick"
+            and step.id == "dataset"
+            and not raw.strip()
+            and looks_like_source_locator(str(self._wizard.dataset_config.get("path") or ""))
+        ):
+            self._say("bench", "pick a Dataset Profile · type to search or 1 2 3")
+            self._enter_wizard_step()
+            return
         if step.kind == "pick" and step.multi:
             chosen = list(self._multi_selected)
             self._apply_wizard_value(",".join(chosen) if chosen else "none")
@@ -825,6 +886,26 @@ class BenchTui(App):
                 or ""
             )
         self._apply_wizard_value(value)
+
+    def _keep_dataset_path_for_profile_pick(self, path: str) -> None:
+        """Accept a source locator without consuming the Dataset Profile pick."""
+
+        self._wizard.dataset_config["path"] = path
+        self._write(
+            render_wizard_fact(
+                WizardStep(
+                    id="dataset.path",
+                    contract="dataset",
+                    title="path",
+                    prompt="Dataset path",
+                    kind="field",
+                    yaml_path="activations[corpus].config.path",
+                ),
+                path,
+            )
+        )
+        self._say("bench", "pick a Dataset Profile")
+        self._enter_wizard_step()
 
     def _resolve_pick_input(self, step, raw: str) -> str | None:
         visible = self._picker_ids or [opt for opt, _desc in step.options]
@@ -1031,11 +1112,19 @@ class BenchTui(App):
                 if hooked is not None:
                     config = hooked
             self.phase = Phase.RUNNING
-            self._start_live_poll(config)
             self._refresh_status()
-            await asyncio.sleep(0)
             with suppress_stdout_report():
-                result = await self._run_service.execute(HeadlessRunRequest(config))
+                execute = asyncio.create_task(
+                    self._run_service.execute(HeadlessRunRequest(config))
+                )
+                try:
+                    await asyncio.sleep(0)
+                    self._start_live_poll(config)
+                    result = await execute
+                except BaseException:
+                    if not execute.done():
+                        execute.cancel()
+                    raise
             self._stop_live_poll()
             self._show_summary(result)
         except asyncio.CancelledError:
@@ -1048,7 +1137,16 @@ class BenchTui(App):
             self._stop_live_poll()
             self._hide_ask()
             self.query_one("#live", LiveStrip).hide()
-            self._report_error(str(exc))
+            path = str(self._wizard.dataset_config.get("path") or "")
+            if not path and self._effective is not None and self._effective.dataset.path:
+                path = str(self._effective.dataset.path)
+            self._report_error(
+                format_tui_error(
+                    exc,
+                    dataset_plugin=self._wizard.dataset_plugin,
+                    dataset_path=path,
+                )
+            )
             self.phase = Phase.READY
             self._sync_composer(placeholder="/run · /new · /help")
 
@@ -1056,12 +1154,19 @@ class BenchTui(App):
         self._stop_live_poll()
         live = self.query_one("#live", LiveStrip)
         exposition = config.quality.observation_exposition
+        scrape_url = ""
         if exposition is not None:
-            live.bind_scrape_url(f"http://{exposition.host}:{int(exposition.port)}/metrics")
+            scrape_url = f"http://{exposition.host}:{int(exposition.port)}/metrics"
+            live.bind_scrape_url(scrape_url)
         live.set_unofficial_freeze_handler(self._archive_unofficial)
         live.show_running()
         live.refresh_live()
         self._live_timer = self.set_interval(0.5, live.refresh_live)
+        self._sync_composer(
+            placeholder=(
+                f"running · scrape {scrape_url} · /abort" if scrape_url else "running · /abort"
+            )
+        )
 
     def _stop_live_poll(self) -> None:
         timer = self._live_timer

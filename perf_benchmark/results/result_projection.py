@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import tempfile
@@ -17,6 +18,9 @@ from perf_benchmark.results.projection import TrialProjection, TrialProjectionRe
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase, initialize_schema
+
+
+_LOG = logging.getLogger(__name__)
 
 
 PROJECTION_SCHEMA_VERSION = "result-projection-v4"
@@ -127,6 +131,14 @@ class ResultProjector:
         if not scope_id:
             raise ValueError("Trial Result Projection requires a Trial identity")
         execution_id = uuid.uuid4().hex
+        _LOG.info(
+            "result_projection_begin run_id=%s scope=%s scope_id=%s contract=%s diagnostic=%s",
+            facts.run_id,
+            contract.scope,
+            scope_id,
+            contract.contract_version,
+            contract.diagnostic,
+        )
         with sqlite3.connect(self.executions) as connection:
             connection.execute(
                 "INSERT INTO projection_executions VALUES (?, ?, ?, ?, ?, 'running', NULL, "
@@ -181,9 +193,22 @@ class ResultProjector:
             )
         except BaseException as error:
             _finish_execution(self.executions, execution_id, "failed", None, type(error).__name__)
+            _LOG.error(
+                "result_projection_failed run_id=%s scope_id=%s error_type=%s",
+                facts.run_id,
+                scope_id,
+                type(error).__name__,
+            )
             raise
         _finish_execution(
             self.executions, execution_id, "succeeded", projection_id, None, facts_identity
+        )
+        _LOG.info(
+            "result_projection_complete run_id=%s scope_id=%s projection_id=%s complete=%s",
+            facts.run_id,
+            scope_id,
+            projection_id,
+            complete,
         )
         return reference
 

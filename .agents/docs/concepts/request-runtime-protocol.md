@@ -19,7 +19,10 @@ RequestSpec
 
 流式 / 非流式、Chat / Embedding / Rerank / Audio 的差异几乎全部落在 **Encoder 写什么 body** 与 **Decoder 怎么吃字节**；传输层与 `LoadEngine` 调度层不感知协议方言。
 
-**重要事实**：仓库当前 **没有 Anthropic 协议插件**。已注册协议见 `plugins/protocol/__init__.py`：`openai-chat`、`openai-responses`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-multimodal`、`openai-audio`、`mistral-chat`、`mindie`、`kts`。
+**重要事实**：仓库当前 **没有 Anthropic 协议插件**。协议由
+`plugins/host/discovery.py` 发现：`openai-chat`、`openai-responses`、
+`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-multimodal`、
+`openai-audio`、`mistral-chat`、`mindie`、`kts`。
 
 ---
 
@@ -92,9 +95,9 @@ LoadExecutor → TrialPhaseExecutor → LoadEngine.run_trial(TrialInput)
 
 | 层 | 模块 | 角色 |
 |----|------|------|
-| 进程宿主 | `application/worker.py` | OS 进程级 RunWorker，不是 HTTP worker 池 |
-| Trial 调度 | `engine/load_engine.py` | 唯一调度环（ADR-0002） |
-| Attempt | `engine/attempt_lifecycle.py` | 每个 Attempt 一个 `asyncio.Task` |
+| 进程宿主 | `application/run/worker.py` | OS 进程级 RunWorker，不是 HTTP worker 池 |
+| Trial 调度 | `engine/kernel/load_engine.py` | 唯一调度环（ADR-0002） |
+| Attempt | `engine/kernel/attempt_lifecycle.py` | 每个 Attempt 一个 `asyncio.Task` |
 | 协议客户端 | `OpenAIChatClient.execute` 等 | Encode → send → decode |
 | 传输 | `protocols/transport.py` `AioHttpTransport` | 共享 `aiohttp.ClientSession`；`_active[attempt_id]` 供 cancel |
 
@@ -110,7 +113,7 @@ Workload Plugin **不直接调度**；它编译出 `WorkloadCompilation` + **私
 
 ### 4.1 Session 运行时队列（关键产物）
 
-文件：`engine/session_runtime_state.py`
+文件：`engine/kernel/session_runtime_state.py`
 
 | 结构 | 类型 | 装什么 |
 |------|------|--------|
@@ -218,21 +221,21 @@ PreparedWorkload (parquet units/turns)
 
 | 名称 | 位置 | 载荷 |
 |------|------|------|
-| `WorkloadFeed._queue` | `application/workload_feed.py` | `ExecutionSequence` deque + `asyncio.Condition` |
-| Session `_ready` / `_thinking` / `_buffered` | `session_runtime_state.py` | Session/Turn 候选 |
+| `WorkloadFeed._queue` | `application/preparation/workload_feed.py` | `ExecutionSequence` deque + `asyncio.Condition` |
+| Session `_ready` / `_thinking` / `_buffered` | `engine/kernel/session_runtime_state.py` | Session/Turn 候选 |
 | Independent `_deferred` / `_retries` | Independent state | 延迟准入 / 重试 |
 | `_attempts` | `TrialRuntimeState` | `attempt_id` → `asyncio.Task` |
 | Transport `_active` | `AioHttpTransport` | `attempt_id` → 在飞 response/task |
 | `EventPublisher` | engine/application | 类型化 Host Events |
 | `PersistedFactIngestion.queue` | `results/ingestion.py` | 事件信封 → SQLite |
-| Telemetry `_queue` | `application/telemetry.py` | `TelemetrySample`（含 `QueueSampled`） |
+| Telemetry `_queue` | `application/observability/telemetry.py` | `TelemetrySample`（含 `QueueSampled`） |
 | Loopback（可选） | `core/runtime_loopback.py` | 跨进程 `_commands` / `_events` |
 
 ---
 
 ## 8. Plugin 接缝：哪里该抽象、怎么连底座
 
-权威：`plugins/contracts.py` 的 `CANONICAL_CONTRACT_TYPES` + ADR-0082。
+权威：`plugins/host/contracts.py` 的 `CANONICAL_CONTRACT_TYPES` + ADR-0082。
 
 ### 8.1 已是 Catalog Plugin 的接缝
 
@@ -284,15 +287,15 @@ PreparedWorkload (parquet units/turns)
 
 | 主题 | 路径 |
 |------|------|
-| 协议名册 | `perf_benchmark/plugins/protocol/__init__.py` |
+| 协议名册 | `perf_benchmark/plugins/host/discovery.py` |
 | Chat 共用栈 | `plugins/protocol/common/chat_runtime.py` |
 | Vector 解码 | `plugins/protocol/common/vector_runtime.py` |
-| 契约 | `plugins/contracts.py` |
+| 契约 | `plugins/host/contracts.py` |
 | 传输 / SSE / HTTP | `protocols/transport.py`, `sse.py`, `http.py` |
 | 运行时类型 | `core/runtime.py`, `core/models.py` |
-| 调度 | `engine/load_engine.py`, `session_runtime_state.py`, `trial.py` |
-| Attempt / Cancel | `engine/attempt_lifecycle.py`, `cancellation.py` |
-| Feed | `application/workload_feed.py` |
+| 调度 | `engine/kernel/load_engine.py`, `engine/kernel/session_runtime_state.py`, `engine/kernel/trial.py` |
+| Attempt / Cancel | `engine/kernel/attempt_lifecycle.py`, `engine/policies/cancellation.py` |
+| Feed | `application/preparation/workload_feed.py` |
 | ADR | `0002`, `0069`, `0076`, `0082`, `0085` |
 
 ---

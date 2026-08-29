@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
+import logging
+import time
+
+_LOG = logging.getLogger(__name__)
 
 
 class TransformersTokenCounter:
@@ -40,9 +44,16 @@ class TransformersTokenCounter:
                         "local token counting requires the tokenizers extra"
                     ) from error
                 loader = AutoTokenizer.from_pretrained
+            _LOG.debug("tokenizer_load_begin path=%s", self._path)
+            started = time.perf_counter()
             self._tokenizer = loader(
                 self._path,
                 trust_remote_code=self._trust_remote_code,
                 local_files_only=True,
+            )
+            _LOG.debug(
+                "tokenizer_load_complete path=%s elapsed_s=%.3f",
+                self._path,
+                time.perf_counter() - started,
             )
         return len(self._tokenizer.encode(text, add_special_tokens=False))

@@ -5,7 +5,7 @@ from support import configured_effective_config
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import build_plugin_graph
+from perf_benchmark.application.composition.assembly import build_plugin_graph
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
@@ -19,7 +19,7 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     configured_request_middleware_bindings,
 )
-from perf_benchmark.engine.observers import configured_response_observer_bindings
+from perf_benchmark.engine.support.observers import configured_response_observer_bindings
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 

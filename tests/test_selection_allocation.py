@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.application.trial_allocation import (
+from perf_benchmark.application.preparation.trial_allocation import (
     SelectionAllocator,
     TrialDescriptor,
     WarmupDemand,

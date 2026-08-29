@@ -3,10 +3,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.plugins.catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.host.catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
-from perf_benchmark.plugins.contracts import DefinitionCompileContext
-from perf_benchmark.plugins.contracts import ProtocolProvider
+from perf_benchmark.plugins.host.contracts import DefinitionCompileContext
+from perf_benchmark.plugins.host.contracts import ProtocolProvider
 
 
 def _catalog() -> IndependentPluginCatalog:
@@ -50,7 +50,7 @@ def test_every_installed_protocol_has_executable_typed_factory(
     assert provider.target.protocol.kind == kind
     assert provider.target.protocol.stream is stream
     assert activation.manifest["source"] == (
-        f"perf_benchmark.plugins.protocol.{plugin.removeprefix('').replace('-', '_')}"
+        f"perf_benchmark.plugins.protocol.{plugin.removeprefix('').replace('-', '_')}.plugin"
     )
     assert activation.manifest["factory"].startswith(activation.manifest["source"] + ".")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import logging
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation.loaders.catalog import LoaderCatalog
@@ -15,7 +16,10 @@ from perf_benchmark.datasets.preparation.loaders.support import (
     _parse_remote_locator,
 )
 from perf_benchmark.datasets.preparation.profile_contract import ProfileInputBatch
-from perf_benchmark.plugins.dataset.common import dataset_profile_used_as_locator
+from perf_benchmark.plugins.host.dataset_aliases import dataset_profile_used_as_locator
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class DatasetLoader:
@@ -50,6 +54,12 @@ class DatasetLoader:
 
     def load(self, source: str | Path) -> Iterator[ProfileInputBatch]:
         source_text = str(source)
+        _LOG.info(
+            "loader_load_begin source_kind=%s format_hint=%s split=%s",
+            "remote" if source_text.startswith(("hf:", "huggingface:", "modelscope:")) else "local",
+            self.format,
+            self.split,
+        )
         confused = dataset_profile_used_as_locator(source_text)
         if confused is not None:
             raise _missing_local_source(source_text, Path(source_text).expanduser().resolve())
@@ -62,6 +72,7 @@ class DatasetLoader:
             if self.format is not None:
                 raise LoaderError("dataset.format applies only to local dataset sources")
             yield from self._load_remote(source_text, context)
+            _LOG.info("loader_load_complete loader=%s version=%s", self.name, self.version)
             return
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +120,7 @@ class DatasetLoader:
             yield batch
         self.last_plan = getattr(handler, "last_plan", None)
         self.last_acquired = getattr(handler, "last_acquired", None)
+        _LOG.debug("loader_batches_relayed loader=%s version=%s", self.name, self.version)
 
 
 def _missing_local_source(source_text: str, path: Path) -> LoaderError:
