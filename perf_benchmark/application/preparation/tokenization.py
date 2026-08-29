@@ -18,7 +18,10 @@ from perf_benchmark.datasets.preparation.routes import (
     ResolvedPreparationRoute,
     route_profile_binding,
 )
-from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
+from perf_benchmark.datasets.tokenization.counter import (
+    TokenizersTokenCounter,
+)
+from perf_benchmark.datasets.tokenization.runtime import tokenizer_json_path
 
 _VERIFIED_CONFIDENCE = "verified"
 _HUB_ATTEMPT_DETAIL = " after HuggingFace and ModelScope attempts"
@@ -40,8 +43,7 @@ def derive_tokenizer_requirement(route: ResolvedPreparationRoute) -> TokenizerRe
     if profile is not None and profile.capabilities.tokenizer_required:
         reasons.append("profile-required")
     accepts_tokenizer = profile is None or (
-        profile.capabilities.tokenizer_required
-        or profile.capabilities.tokenizer_supported
+        profile.capabilities.tokenizer_required or profile.capabilities.tokenizer_supported
     )
     if accepts_tokenizer and route.tokenizer is not None:
         reasons.append("explicit-tokenizer")
@@ -60,15 +62,13 @@ def resolve_dataset_tokenizer(
     if (config := dataset.tokenizer) is None:
         return _resolve_inferred_tokenizer(dataset, model_id, repository_root)
     path = config.path.expanduser().resolve()
-    if not path.is_dir():
-        raise ValueError(f"tokenizer directory does not exist: {path}")
+    tokenizer_json_path(path)
     return dataset.model_copy(
         update={
             "tokenizer": config.model_copy(
                 update={
                     "path": path,
-                    "backend_version": config.backend_version
-                    or _tokenizer_backend_version(),
+                    "backend_version": config.backend_version or _tokenizer_backend_version(),
                 }
             )
         }
@@ -79,9 +79,8 @@ def load_resolved_token_counter(dataset: DatasetConfig):
     config = dataset.tokenizer
     if config is None:
         return None
-    return TransformersTokenCounter(
-        str(config.path),
-        trust_remote_code=config.trust_remote_code,
+    return TokenizersTokenCounter(
+        config.path,
         resource_identity=_tokenizer_resource_identity(config),
         backend_version=config.backend_version or None,
     )
@@ -118,7 +117,6 @@ def _resolve_inferred_tokenizer(
                 update={
                     "tokenizer": LocalTokenizerConfig(
                         path=receipt.path,
-                        trust_remote_code=inferred.trust_remote_code,
                         source_model=receipt.resource_id,
                         source_revision=receipt.resolved_revision,
                         source_provider=receipt.hub,
@@ -129,13 +127,11 @@ def _resolve_inferred_tokenizer(
             )
     match = match_model(model_id, repository_root)
     if match is not None and match.confidence == _VERIFIED_CONFIDENCE:
-        if not match.path.is_dir():
-            raise ValueError(f"bundled tokenizer directory does not exist: {match.path}")
+        tokenizer_json_path(match.path)
         return dataset.model_copy(
             update={
                 "tokenizer": LocalTokenizerConfig(
                     path=match.path,
-                    trust_remote_code=match.trust_remote_code,
                     source_model=match.source_model,
                     source_provider="bundled",
                     match_confidence=match.confidence,
@@ -152,7 +148,7 @@ def _resolve_inferred_tokenizer(
 
 def _tokenizer_backend_version() -> str:
     try:
-        return version("transformers")
+        return version("tokenizers")
     except PackageNotFoundError:
         return _UNAVAILABLE_VERSION
 
@@ -168,4 +164,3 @@ def _tokenizer_resource_identity(config: LocalTokenizerConfig) -> str:
 class _InferredTokenizerConfig:
     revision: str | None = None
     hub_priority: tuple[str, ...] = HUB_PROVIDER_CHAIN
-    trust_remote_code: bool = False

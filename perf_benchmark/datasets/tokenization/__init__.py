@@ -1,9 +1,11 @@
 # Local token counting and bundled tokenizer resolution.
 
-from .counter import TransformersTokenCounter
+from .counter import TokenizersTokenCounter
 from .repository import tokenizer_repository_root
+from .runtime import TokenizerRuntime
 
 __all__ = [
-    "TransformersTokenCounter",
+    "TokenizersTokenCounter",
+    "TokenizerRuntime",
     "tokenizer_repository_root",
 ]

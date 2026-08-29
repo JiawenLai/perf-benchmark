@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> ADR-0094 supersedes the Descriptor / Activation / Binding object model, family abstract bases, and dedicated
+> Loader discovery described below. Plugin independence and Chassis ownership remain in force.
+
 The Benchmark Chassis owns all experiment invariants: Run/Trial/Session/Attempt lifecycle, allocation,
 scheduling, durable authoritative facts, result projection, resource bounds, and frozen provenance. Only
 complete user-selectable capabilities are Plugins. A Plugin is one independently deployable in-process Python

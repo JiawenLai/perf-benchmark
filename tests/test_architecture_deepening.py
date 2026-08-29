@@ -113,7 +113,7 @@ def test_existing_named_errors_keep_canonical_classification():
 
 def test_sse_framer_preserves_event_data_and_offsets_across_fragments():
     framer = SSEFramer()
-    assert framer.feed(HttpResponseChunk(b"event: message\r\ndata: {\"a\":", 3)) == ()
+    assert framer.feed(HttpResponseChunk(b'event: message\r\ndata: {"a":', 3)) == ()
     frames = framer.feed(HttpResponseChunk(b"1}\r\ndata: line-2\r\n\r\n", 7))
     assert frames[0].event == "message"
     assert frames[0].data == b'{"a":1}\nline-2'
@@ -166,6 +166,7 @@ def test_completions_adapter_uses_shared_multiline_framing_and_done_semantics():
 
     assert [event.offset_ns for event in events] == [23, 23, 23]
     assert decoder.finish(24) == []
+
 
 class _ArtifactAdapter:
     kind = "tokenizer"
@@ -292,9 +293,7 @@ def test_artifact_acquirer_rejects_non_commit_revision_before_download(tmp_path)
     ]
 
 
-def test_default_runtime_artifact_caches_are_outside_bundled_repository(
-    tmp_path, monkeypatch
-):
+def test_default_runtime_artifact_caches_are_outside_bundled_repository(tmp_path, monkeypatch):
     requests = []
     monkeypatch.delenv("PERF_RESOURCE_CACHE", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user-cache"))
@@ -309,7 +308,6 @@ def test_default_runtime_artifact_caches_are_outside_bundled_repository(
             cache_dir=None,
             revision="main",
             hub_priority=("huggingface",),
-            trust_remote_code=False,
         ),
         "org/model",
     )
@@ -318,6 +316,7 @@ def test_default_runtime_artifact_caches_are_outside_bundled_repository(
         tmp_path / "user-cache" / "perf-benchmark" / "resources" / "tokenizers"
     ]
     assert all("repository" not in request.cache_root.parts for request in requests)
+
 
 def test_canonical_hash_preserves_v5_non_ascii_encoding():
     value = {"dataset": "数据.jsonl"}
@@ -363,9 +362,7 @@ def test_prepared_dataset_scope_attaches_cleanup_without_exception_notes():
     class Python310Error(ValueError):
         add_note = None
 
-    scope = PreparedDatasetScope(
-        object(), lambda: (_ for _ in ()).throw(RuntimeError("cleanup"))
-    )
+    scope = PreparedDatasetScope(object(), lambda: (_ for _ in ()).throw(RuntimeError("cleanup")))
 
     with pytest.raises(Python310Error) as raised:
         with scope:

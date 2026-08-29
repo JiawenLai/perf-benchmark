@@ -1,6 +1,9 @@
-# Separate Plugin Activation, Provider Binding, and scheduler Policy
+---
+status: superseded
+superseded_by: ADR-0094
+---
 
-Status: accepted
+# Separate Plugin Activation, Provider Binding, and scheduler Policy
 
 The previous runtime reused `PluginActivation.factory` for four different things: an installed Plugin
 factory before Definition compilation, a typed Host provider after compilation, a scheduler-private policy

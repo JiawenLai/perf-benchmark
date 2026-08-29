@@ -10,7 +10,6 @@
         "deepseek-ai/DeepSeek-V4-Pro",
         "deepseek-ai/DeepSeek-V4-Flash"
       ],
-      "trust_remote_code": false,
       "confidence": "verified",
       "reason": "DeepSeek-V4-Pro and DeepSeek-V4-Flash publish identical tokenizer files.",
       "patterns": [
@@ -21,7 +20,6 @@
       "id": "deepseek-v3-2",
       "path": "deepseek-v3-2",
       "source_model": "deepseek-ai/DeepSeek-V3.2",
-      "trust_remote_code": false,
       "confidence": "verified",
       "patterns": [
         "deepseek(?:-ai)?(?:-deepseek)?-v3-2(?:-|$)"
@@ -31,7 +29,6 @@
       "id": "deepseek-v3-1",
       "path": "deepseek-v3-1",
       "source_model": "deepseek-ai/DeepSeek-V3.1",
-      "trust_remote_code": false,
       "confidence": "verified",
       "patterns": [
         "deepseek(?:-ai)?(?:-deepseek)?-v3-1(?:-|$)"
@@ -41,7 +38,6 @@
       "id": "deepseek-v3",
       "path": "deepseek-v3",
       "source_model": "deepseek-ai/DeepSeek-V3",
-      "trust_remote_code": false,
       "confidence": "verified",
       "patterns": [
         "deepseek(?:-ai)?(?:-deepseek)?-v3(?:-0324)?(?:-|$)"
@@ -51,7 +47,6 @@
       "id": "glm-5",
       "path": "glm-5",
       "source_model": "ZhipuAI/GLM-5.2",
-      "trust_remote_code": false,
       "confidence": "verified",
       "patterns": [
         "glm-5(?:-[12])?(?:-|$)"
@@ -61,37 +56,15 @@
       "id": "qwen3-5",
       "path": "qwen3-5",
       "source_model": "Qwen/Qwen3.5-35B-A3B",
-      "trust_remote_code": false,
       "confidence": "verified",
       "patterns": [
         "qwen(?:-qwen)?3-5(?:-|$)"
       ]
     },
     {
-      "id": "kimi-k2-5",
-      "path": "kimi-k2-5",
-      "source_model": "moonshotai/Kimi-K2.5",
-      "trust_remote_code": true,
-      "confidence": "verified",
-      "patterns": [
-        "kimi-(?:k)?2-5(?:-|$)"
-      ]
-    },
-    {
-      "id": "kimi-k2",
-      "path": "kimi-k2",
-      "source_model": "moonshotai/Kimi-K2-Instruct",
-      "trust_remote_code": true,
-      "confidence": "verified",
-      "patterns": [
-        "kimi-k2(?:-(?:instruct|thinking))?(?:-|$)"
-      ]
-    },
-    {
       "id": "qwen3-6-fallback",
       "path": "qwen3-5",
       "source_model": "Qwen/Qwen3.5-35B-A3B",
-      "trust_remote_code": false,
       "confidence": "unverified",
       "reason": "No Qwen3.6 tokenizer repository was available from ModelScope when the cache was built.",
       "patterns": [

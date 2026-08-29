@@ -1,6 +1,9 @@
-# Single Plugin Catalog seam
+---
+status: superseded
+superseded_by: ADR-0094
+---
 
-Status: accepted
+# Single Plugin Catalog seam
 
 > This ADR is authoritative over the dual PluginRegistry / fine-grained Policy Plugin era (later-wins). Older Slot/Policy-as-Plugin prose is obsolete without separate superseded files for every historical mention.
 

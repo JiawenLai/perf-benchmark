@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
+
 @dataclass(frozen=True, slots=True)
 class TokenizerMatch:
     tokenizer_id: str
     path: Path
     source_model: str
-    trust_remote_code: bool
     confidence: str
     reason: str | None
 
@@ -67,7 +67,6 @@ def match_model(model_id: str, root: Path | None = None) -> TokenizerMatch | Non
                 tokenizer_id=entry["id"],
                 path=root / entry["path"],
                 source_model=entry["source_model"],
-                trust_remote_code=bool(entry.get("trust_remote_code", False)),
                 confidence=entry["confidence"],
                 reason=entry.get("reason"),
             )

@@ -74,6 +74,11 @@ plugins:
 
 `empirical-random` 从真实数据学习有限特征；`text-token-random` 从文本 token source 生成（对应形状的 Dataset Plugin + `path` + `generation`）。
 
+Tokenizer Runtime 只依赖 `tokenizers`，接受本地 `tokenizer.json` 文件或包含该文件的目录。未显式配置
+tokenizer 时，准备阶段会先按目标模型身份从 Hugging Face / ModelScope 下载受限文件集并缓存，再以
+相同的本地路径加载；下载结果必须包含标准 `tokenizer.json`。不执行远程 Python，也不支持仅提供
+Transformers 自定义类或 `tiktoken.model` 的仓库。
+
 ## 有界内存和缓存
 
 Loader 分批产出 `InputBatch`，Normalizer 流式产出 `Sample`，`CorpusEngine` 发布 Parquet

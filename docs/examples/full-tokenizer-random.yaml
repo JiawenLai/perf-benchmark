@@ -30,7 +30,6 @@ plugins:
       work_dir: work/tok-random
       tokenizer:
         path: /models/tokenizer
-        trust_remote_code: false
         source_provider: local
         match_confidence: explicit
         source_model: null
