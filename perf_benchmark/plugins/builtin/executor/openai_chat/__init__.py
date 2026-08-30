@@ -7,24 +7,15 @@ from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 
 class OpenAIChatExecutor:
     async def bind(self, run: Run, ctx: StageContext):
-        settings = dict(ctx.settings)
-
-        def factory():
-            from perf_benchmark.plugins.builtin.executor.openai_chat.runtime import (
-                OpenAIChatRuntime,
-            )
-            return OpenAIChatRuntime(settings)
-
-        return factory
+        del run
+        from perf_benchmark.plugins.builtin.executor.openai_chat.runtime import OpenAIChatRuntime
+        return OpenAIChatRuntime(dict(ctx.settings))
 
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        name="openai-chat",
-        stage="executor",
-        entrypoint=OpenAIChatExecutor,
-        version="1",
-        description="Bind a lazy OpenAI chat-completions runtime",
+        "openai-chat", "executor", OpenAIChatExecutor, "2",
+        "Bind an OpenAI chat-completions runtime",
     ))
 
 

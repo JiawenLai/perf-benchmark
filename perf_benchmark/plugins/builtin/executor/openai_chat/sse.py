@@ -2,44 +2,21 @@ from __future__ import annotations
 
 import codecs
 import json
-import logging
 from time import perf_counter_ns
 from typing import Any
 
-import aiohttp
-
-from perf_benchmark.core.lifecycle import (
-    REQUEST_FIRST_OUTPUT,
-    STREAM_CHUNK_RECEIVED,
-    USAGE_RECEIVED,
-)
+from perf_benchmark.core.lifecycle import REQUEST_FIRST_OUTPUT, STREAM_CHUNK_RECEIVED, USAGE_RECEIVED
 from perf_benchmark.core.models import Turn
 from perf_benchmark.pipeline.context import RunContext
 
-logger = logging.getLogger("perf_benchmark.executor.openai.sse")
 
-
-async def consume(
-    response: aiohttp.ClientResponse,
-    turn: Turn,
-    ctx: RunContext,
-    *,
-    session_id: str,
-    default_model: str,
-) -> dict[str, Any]:
+async def consume(response, turn: Turn, ctx: RunContext, *, session_id: str) -> list[dict[str, Any]]:
     decoder = codecs.getincrementaldecoder("utf-8")()
     buffer = ""
-    chunks = 0
-    state: dict[str, Any] = {
-        "id": None,
-        "created": None,
-        "model": default_model,
-        "role": "assistant",
-        "content": [],
-        "reasoning": [],
-        "finish_reason": None,
-        "usage": None,
-    }
+    content: list[str] = []
+    reasoning: list[str] = []
+    role = "assistant"
+    usage: dict[str, Any] | None = None
     done = False
     async for raw in response.content.iter_any():
         buffer += decoder.decode(raw)
@@ -47,8 +24,9 @@ async def consume(
             line, buffer = buffer.split("\n", 1)
             done, event = _event(line.rstrip("\r"))
             if event is not None:
-                chunks += 1
-                await _apply(event, turn, state, ctx, session_id, chunks)
+                role, usage = await _apply(
+                    event, turn, ctx, session_id, content, reasoning, role, usage
+                )
             if done:
                 break
         if done:
@@ -57,45 +35,24 @@ async def consume(
     if not done and buffer.strip():
         _, event = _event(buffer.rstrip("\r"))
         if event is not None:
-            chunks += 1
-            await _apply(event, turn, state, ctx, session_id, chunks)
-    if chunks == 0:
-        raise RuntimeError("OpenAI stream completed without data chunks")
-    turn.measurements["stream_chunks"] = chunks
-    if state["usage"] is not None:
-        _record_usage(turn, state["usage"])
-        await ctx.events.emit(
-            USAGE_RECEIVED,
-            stage="scheduler",
-            session_id=session_id,
-            turn_id=turn.id,
-            data={
-                key: turn.measurements[key]
-                for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens")
-                if key in turn.measurements
-            },
+            role, usage = await _apply(
+                event, turn, ctx, session_id, content, reasoning, role, usage
+            )
+    if turn.measurements.get("chunk_count", 0) == 0:
+        raise RuntimeError("OpenAI stream completed without output chunks")
+    if usage is not None:
+        _record_usage(turn, usage)
+        await ctx.record(
+            "usage.received", session_id=session_id, turn_id=turn.id, data=turn.usage
         )
-    message: dict[str, Any] = {"role": state["role"], "content": "".join(state["content"])}
-    if state["reasoning"]:
-        message["reasoning_content"] = "".join(state["reasoning"])
-    result: dict[str, Any] = {
-        "id": state["id"],
-        "object": "chat.completion",
-        "created": state["created"],
-        "model": state["model"],
-        "choices": [{
-            "index": 0,
-            "message": message,
-            "finish_reason": state["finish_reason"],
-        }],
-    }
-    if state["usage"] is not None:
-        result["usage"] = state["usage"]
-    logger.info(
-        "stream completed turn_id=%s chunks=%d output_chars=%d finish_reason=%s",
-        turn.id, chunks, len(message["content"]), state["finish_reason"],
-    )
-    return result
+        await ctx.events.emit(
+            USAGE_RECEIVED, stage="scheduler", session_id=session_id,
+            turn_id=turn.id, data=turn.usage,
+        )
+    message: dict[str, Any] = {"role": role, "content": "".join(content)}
+    if reasoning:
+        message["reasoning_content"] = "".join(reasoning)
+    return [message]
 
 
 def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
@@ -117,77 +74,63 @@ def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
 
 
 async def _apply(
-    event: dict[str, Any],
-    turn: Turn,
-    state: dict[str, Any],
-    ctx: RunContext,
-    session_id: str,
-    chunk_index: int,
-) -> None:
-    if event.get("id"):
-        state["id"] = str(event["id"])
-    if isinstance(event.get("created"), int):
-        state["created"] = event["created"]
-    if event.get("model"):
-        state["model"] = str(event["model"])
+    event: dict[str, Any], turn: Turn, ctx: RunContext, session_id: str,
+    content: list[str], reasoning: list[str], role: str,
+    usage: dict[str, Any] | None,
+) -> tuple[str, dict[str, Any] | None]:
     if isinstance(event.get("usage"), dict):
-        state["usage"] = dict(event["usage"])
+        usage = dict(event["usage"])
     emitted = False
-    output_chars = 0
-    choices = event.get("choices", [])
-    if isinstance(choices, list):
-        for choice in choices:
-            if not isinstance(choice, dict):
-                continue
-            delta = choice.get("delta", {})
-            if isinstance(delta, dict):
-                if delta.get("role"):
-                    state["role"] = str(delta["role"])
-                text = delta.get("content")
-                if isinstance(text, str) and text:
-                    state["content"].append(text)
-                    output_chars += len(text)
-                    emitted = True
-                thought = delta.get("reasoning_content")
-                if isinstance(thought, str) and thought:
-                    state["reasoning"].append(thought)
-                    output_chars += len(thought)
-                    emitted = True
-            if choice.get("finish_reason") is not None:
-                state["finish_reason"] = choice["finish_reason"]
+    chars = 0
+    for choice in event.get("choices", []):
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta", {})
+        if isinstance(delta, dict):
+            if delta.get("role"):
+                role = str(delta["role"])
+            text = delta.get("content")
+            thought = delta.get("reasoning_content")
+            if not isinstance(thought, str) or not thought:
+                thought = delta.get("reasoning")
+            if isinstance(text, str) and text:
+                content.append(text)
+                chars += len(text)
+                emitted = True
+            if isinstance(thought, str) and thought:
+                reasoning.append(thought)
+                chars += len(thought)
+                emitted = True
     if emitted:
         observed_ns = perf_counter_ns()
         first = "first_output_ns" not in turn.measurements
-        turn.measurements.setdefault("output_chunk_offsets_ns", []).append(observed_ns)
         turn.measurements.setdefault("first_output_ns", observed_ns)
+        turn.measurements["chunk_count"] = int(turn.measurements.get("chunk_count", 0)) + 1
+        await ctx.record(
+            "stream.chunk", at_ns=observed_ns, session_id=session_id,
+            turn_id=turn.id, data={"output_chars": chars},
+        )
         if first:
             await ctx.events.emit(
-                REQUEST_FIRST_OUTPUT,
-                stage="scheduler",
-                session_id=session_id,
-                turn_id=turn.id,
-                data={"chunk_index": chunk_index},
-                at_ns=observed_ns,
+                REQUEST_FIRST_OUTPUT, stage="scheduler", session_id=session_id,
+                turn_id=turn.id, at_ns=observed_ns,
             )
         await ctx.events.emit(
-            STREAM_CHUNK_RECEIVED,
-            stage="scheduler",
-            session_id=session_id,
-            turn_id=turn.id,
-            data={"chunk_index": chunk_index, "output_chars": output_chars},
-            at_ns=observed_ns,
+            STREAM_CHUNK_RECEIVED, stage="scheduler", session_id=session_id,
+            turn_id=turn.id, at_ns=observed_ns,
+            data={"chunk_index": turn.measurements["chunk_count"], "output_chars": chars},
         )
-        logger.debug("stream output observed turn_id=%s chunk=%d chars=%d", turn.id, chunk_index, output_chars)
+    return role, usage
 
 
 def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
-    for source in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        value = usage.get(source)
+    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = usage.get(name)
         if isinstance(value, int):
-            turn.measurements[source] = value
+            turn.usage[name] = value
     details = usage.get("prompt_tokens_details")
     if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
-        turn.measurements["cached_tokens"] = details["cached_tokens"]
+        turn.usage["cached_tokens"] = details["cached_tokens"]
 
 
 __all__ = ["consume"]

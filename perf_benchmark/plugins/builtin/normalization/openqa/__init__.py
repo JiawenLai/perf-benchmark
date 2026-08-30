@@ -1,70 +1,98 @@
 from __future__ import annotations
 
-import logging
+import json
+from datetime import datetime
+from pathlib import Path
 
-from perf_benchmark.core.lifecycle import (
-    NORMALIZATION_RECORD_COMPLETED,
-    NORMALIZATION_RECORD_FAILED,
-)
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+import pyarrow as pa
+from tokenizers import Tokenizer
+
+from perf_benchmark.core.lifecycle import NORMALIZATION_BATCH_COMPLETED, NORMALIZATION_RECORD_FAILED
+from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-
-logger = logging.getLogger("perf_benchmark.normalization.openqa")
+from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
 
 
 class OpenQANormalization:
-    async def normalize(self, run: Run, ctx: StageContext) -> Run:
-        sessions: list[Session] = []
-        for index, record in enumerate(run.raw_records, start=1):
-            try:
-                question = record.get("question")
-                if not isinstance(question, str) or not question.strip():
-                    raise TypeError(f"record {index}: question must be a non-empty string")
-                answers = record.get("chatgpt_answers")
-                if not isinstance(answers, list) or not answers or not isinstance(answers[0], str):
-                    raise TypeError(f"record {index}: chatgpt_answers[0] must be non-empty text")
-                human_answers = record.get("human_answers", [])
-                if not isinstance(human_answers, list):
-                    raise TypeError(f"record {index}: human_answers must be a list")
-                session_id = str(record.get("session_id") or record.get("id") or f"openqa-{index}")
-                sessions.append(Session(id=session_id, turns=[Turn(
-                    id=str(record.get("turn_id") or f"{session_id}:turn-1"),
-                    request={"messages": [{"role": "user", "content": question}]},
-                    metadata={
-                        "source_index": index,
-                        "reference_output": answers[0],
-                        "human_answers": list(human_answers),
-                    },
-                )]))
-            except Exception as exc:
+    def transform(self, source, run: Run, ctx: StageContext):
+        path_value = ctx.settings.get("tokenizer_path")
+        if not path_value:
+            raise ValueError("normalization tokenizer_path is required")
+        path = Path(str(path_value)).expanduser()
+        if not path.is_absolute():
+            path = ctx.base_dir / path
+        if not path.is_file():
+            raise ValueError(f"tokenizer.json does not exist: {path}")
+        tokenizer = Tokenizer.from_file(str(path))
+
+        async def generate():
+            async for batch in source:
+                rows = []
+                for index, record in enumerate(batch.to_pylist()):
+                    try:
+                        question = record.get("question")
+                        answers = record.get("chatgpt_answers")
+                        if not isinstance(question, str) or not question.strip():
+                            raise TypeError("question must be non-empty text")
+                        if not isinstance(answers, list) or not answers or not isinstance(answers[0], str):
+                            raise TypeError("chatgpt_answers[0] must be text")
+                        source_order = int(record["source_order"])
+                        source_session_id = str(
+                            record.get("session_id") or record.get("id")
+                            or f"openqa-{source_order + 1}"
+                        )
+                        source_turn_id = str(
+                            record.get("turn_id") or f"{source_session_id}:turn-1"
+                        )
+                        session_id = f"{run.id}:{source_session_id}"
+                        turn_id = f"{run.id}:{source_turn_id}"
+                        reference = answers[0]
+                        created = record.get("created_at")
+                        if isinstance(created, str):
+                            created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                        elif not isinstance(created, datetime):
+                            created = None
+                        rows.append({
+                            "source_order": source_order, "session_id": session_id,
+                            "turn_id": turn_id, "turn_ordinal": int(record.get("turn_ordinal", 0)),
+                            "messages_json": json.dumps(
+                                [{"role": "user", "content": question}], ensure_ascii=False
+                            ),
+                            "reference_output": reference,
+                            "estimated_input_tokens": len(
+                                tokenizer.encode(question, add_special_tokens=False).ids
+                            ),
+                            "reference_output_tokens": len(
+                                tokenizer.encode(reference, add_special_tokens=False).ids
+                            ),
+                            "created_at": created,
+                            "metadata_json": json.dumps({
+                                "human_answers": record.get("human_answers", []),
+                                "source_order": source_order,
+                                "source_session_id": source_session_id,
+                                "source_turn_id": source_turn_id,
+                            }, ensure_ascii=False),
+                        })
+                    except Exception as exc:
+                        await ctx.run.events.emit(
+                            NORMALIZATION_RECORD_FAILED, stage="normalization",
+                            data={"row_index": index, "error": f"{type(exc).__name__}: {exc}"},
+                        )
+                        raise
+                output = pa.RecordBatch.from_pylist(rows, schema=CANONICAL_SCHEMA)
                 await ctx.run.events.emit(
-                    NORMALIZATION_RECORD_FAILED,
-                    stage="normalization",
-                    data={"record_index": index, "error": f"{type(exc).__name__}: {exc}"},
+                    NORMALIZATION_BATCH_COMPLETED, stage="normalization",
+                    data={"rows": output.num_rows, "bytes": output.nbytes},
                 )
-                raise
-            await ctx.run.events.emit(
-                NORMALIZATION_RECORD_COMPLETED,
-                stage="normalization",
-                session_id=session_id,
-                turn_id=sessions[-1].turns[0].id,
-                data={"record_index": index},
-            )
-        run.trials = [Trial(id=str(ctx.settings.get("trial_id", "trial-1")), sessions=sessions)]
-        run.raw_records = []
-        run.link()
-        logger.info("OpenQA normalized run_id=%s sessions=%d", run.id, len(sessions))
-        return run
+                yield output
+        return generate()
 
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        name="openqa",
-        stage="normalization",
-        entrypoint=OpenQANormalization,
-        version="1",
-        description="Normalize OpenQA records into one-turn Sessions",
+        "openqa", "normalization", OpenQANormalization, "2",
+        "Normalize OpenQA Arrow batches to the canonical Turn schema",
     ))
 
 

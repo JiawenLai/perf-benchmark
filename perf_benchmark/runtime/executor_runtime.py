@@ -1,3 +1,3 @@
-from perf_benchmark.pipeline.contracts import ExecutorFactory, ExecutorRuntime
+from perf_benchmark.pipeline.contracts import ExecutorRuntime
 
-__all__ = ["ExecutorFactory", "ExecutorRuntime"]
+__all__ = ["ExecutorRuntime"]

@@ -9,6 +9,8 @@ RUN_STARTED = "run.started"
 RUN_COMPLETED = "run.completed"
 RUN_FAILED = "run.failed"
 RUN_CANCELLED = "run.cancelled"
+PLUGIN_CREATED = "plugin.created"
+PLUGIN_CLOSED = "plugin.closed"
 EXECUTOR_BOUND = "executor.bound"
 RUNTIME_CREATED = "runtime.created"
 RUNTIME_PREPARE_BEFORE = "runtime.prepare.before"
@@ -17,12 +19,11 @@ RUNTIME_PREPARE_COMPLETED = "runtime.prepare.completed"
 RUNTIME_PREPARE_FAILED = "runtime.prepare.failed"
 RUNTIME_CLOSE_BEFORE = "runtime.close.before"
 RUNTIME_CLOSED = "runtime.closed"
-LOADER_RECORD_LOADED = "loader.record.loaded"
+LOADER_BATCH_LOADED = "loader.batch.loaded"
 LOADER_RECORD_INVALID = "loader.record.invalid"
-NORMALIZATION_RECORD_COMPLETED = "normalization.record.completed"
+NORMALIZATION_BATCH_COMPLETED = "normalization.batch.completed"
 NORMALIZATION_RECORD_FAILED = "normalization.record.failed"
-SELECTOR_SAMPLE_ACCEPTED = "selector.sample.accepted"
-SELECTOR_SAMPLE_REJECTED = "selector.sample.rejected"
+SELECTOR_BATCH_COMPLETED = "selector.batch.completed"
 SELECTOR_COMPLETED = "selector.completed"
 SCHEDULER_QUEUE_CHANGED = "scheduler.queue.changed"
 SCHEDULER_CONCURRENCY_CHANGED = "scheduler.concurrency.changed"
@@ -79,16 +80,10 @@ class LifecycleEvent:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name,
-            "at": self.at,
-            "at_ns": self.at_ns,
-            "run_id": self.run_id,
-            "stage": self.stage,
-            "trial_id": self.trial_id,
-            "session_id": self.session_id,
-            "turn_id": self.turn_id,
-            "attempt": self.attempt,
-            "data": dict(self.data),
+            "name": self.name, "at": self.at, "at_ns": self.at_ns,
+            "run_id": self.run_id, "stage": self.stage, "trial_id": self.trial_id,
+            "session_id": self.session_id, "turn_id": self.turn_id,
+            "attempt": self.attempt, "data": dict(self.data),
         }
 
 

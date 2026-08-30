@@ -5,7 +5,7 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 
-from perf_benchmark.core.models import Run
+from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
@@ -24,19 +24,21 @@ def tokenizer_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def stage_context(tmp_path: Path):
-    def create(
-        stage: str,
-        settings: dict | None = None,
-        run: Run | None = None,
-    ) -> StageContext:
+    def create(stage: str, settings: dict | None = None, run: Run | None = None) -> StageContext:
         domain_run = run or Run(name="contract")
+        trial = Trial(id="trial")
+        domain_run.register_trial(trial)
         dispatcher = EventDispatcher(
-            domain_run,
-            HookRegistry(),
-            {},
+            domain_run, HookRegistry(), {},
             HookContext(domain_run.id, domain_run.name, tmp_path),
         )
-        context = RunContext(domain_run.name, {}, tmp_path, dispatcher, CancellationToken())
+        config = {
+            "streaming": {"batch_rows": 2, "memory_limit": "64MB"},
+            "pipeline": {stage: {"plugin": "fixture", "settings": settings or {}}},
+        }
+        context = RunContext(
+            domain_run.id, domain_run.name, config, tmp_path, dispatcher,
+            CancellationToken(), trial,
+        )
         return StageContext(context, stage, "fixture", settings or {})
-
     return create

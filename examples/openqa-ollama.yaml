@@ -2,6 +2,9 @@ name: openqa-ollama-debug
 logging:
   level: DEBUG
   stream: stderr
+streaming:
+  batch_rows: 1024
+  memory_limit: 512MB
 hooks:
   modules: []
   manifests: []
@@ -13,10 +16,11 @@ pipeline:
       source: /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
   normalization:
     plugin: openqa
+    settings:
+      tokenizer_path: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/tokenizer/qwen3-5/tokenizer.json
   selector:
     plugin: token-length
     settings:
-      tokenizer_path: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/tokenizer/qwen3-5/tokenizer.json
       input_tokens_gt: 20
       output_tokens_lt: 50
       limit: 10
@@ -25,6 +29,7 @@ pipeline:
     settings:
       base_url: http://127.0.0.1:11434
       model: qwen3.5:0.8b
+      stream: true
       timeout_seconds: 60
       request_defaults:
         think: false

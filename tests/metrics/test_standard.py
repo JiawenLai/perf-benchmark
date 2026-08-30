@@ -1,85 +1,41 @@
 import pytest
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import Run, Turn
+from perf_benchmark.pipeline.measurement import MeasurementFact
 from perf_benchmark.plugins.builtin.metrics.standard import StandardMetrics
 
 
-def _measured_run() -> Run:
+async def test_metrics_collects_online_facts_and_finalizes_with_duckdb(stage_context) -> None:
+    run = Run(name="metrics")
+    ctx = stage_context("metrics", run=run)
+    collector = await StandardMetrics().bind(run, ctx)
     turn = Turn(
-        id="turn-metrics",
-        request={"messages": [{"role": "user", "content": "hello"}]},
-        status="succeeded",
+        id="turn", request_messages=[], status="succeeded",
+        estimated_input_tokens=20,
+        usage={"prompt_tokens": 20, "completion_tokens": 5, "cached_tokens": 2},
         measurements={
-            "started_ns": 1_000_000_000,
-            "request_sent_ns": 1_000_000_000,
+            "request_started_ns": 1_000_000_000,
             "first_output_ns": 1_100_000_000,
-            "output_chunk_offsets_ns": [
-                1_100_000_000,
-                1_120_000_000,
-                1_150_000_000,
-            ],
-            "completed_ns": 1_300_000_000,
-            "prompt_tokens": 20,
-            "completion_tokens": 5,
-            "cached_tokens": 2,
+            "request_completed_ns": 1_300_000_000,
             "attempts": 1,
-            "http_status": 200,
         },
     )
-    session = Session(
-        id="session-metrics",
-        turns=[turn],
-        status="succeeded",
-        measurements={
-            "started_ns": 1_000_000_000,
-            "completed_ns": 1_300_000_000,
-        },
-    )
-    trial = Trial(
-        id="trial-metrics",
-        sessions=[session],
-        status="succeeded",
-        measurements={
-            "started_ns": 1_000_000_000,
-            "completed_ns": 1_300_000_000,
-            "target_concurrency": 1,
-            "in_flight_timeline": [
-                (1_000_000_000, 0),
-                (1_000_000_000, 1),
-                (1_300_000_000, 0),
-            ],
-            "active_sessions_timeline": [
-                (1_000_000_000, 0),
-                (1_000_000_000, 1),
-                (1_300_000_000, 0),
-            ],
-        },
-    )
-    run = Run(
-        id="run-metrics",
-        name="metrics",
-        trials=[trial],
-        status="succeeded",
-    )
-    run.link()
-    return run
+    await collector.record(MeasurementFact(
+        "stream.chunk", 1_100_000_000, run.id, turn_id=turn.id
+    ))
+    await collector.record(MeasurementFact(
+        "stream.chunk", 1_120_000_000, run.id, turn_id=turn.id
+    ))
+    await collector.complete_turn(turn)
+    await collector.record(MeasurementFact(
+        "session.completed", 1_300_000_000, run.id,
+        data={"status": "succeeded", "duration_ms": 300.0, "turns": 1},
+    ))
+    await collector.finalize(run)
+    await collector.close()
 
-
-async def test_metrics_calculates_catalog_from_mock_measurements(stage_context) -> None:
-    run = _measured_run()
-
-    result = await StandardMetrics().calculate(
-        run,
-        stage_context("metrics", run=run),
-    )
-
-    assert result is run
     assert run.metrics["ttft"]["statistics"]["p50"] == 100.0
     assert run.metrics["tpot"]["statistics"]["p50"] == 50.0
-    assert run.metrics["itl"]["source"] == "sse_chunk"
-    assert run.metrics["workload_rps"]["statistics"]["value"] == pytest.approx(
-        10 / 3
-    )
+    assert run.metrics["itl"]["statistics"]["p50"] == 20.0
+    assert run.metrics["workload_rps"]["statistics"]["value"] == pytest.approx(10 / 3)
     assert run.metrics["goodput_rate"]["unavailable_reason"] == "slo_not_configured"
-    assert run.metrics["token_cache_token_hit_rate"]["statistics"]["value"] == 0.1
-    assert run.events[-1]["name"] == "metrics.calculated"

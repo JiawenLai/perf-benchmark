@@ -3,66 +3,48 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
-SCHEMA_ID = "perf-benchmark-openqa-v1"
+SCHEMA_VERSION = 2
+SCHEMA_ID = "perf-benchmark-streaming-v2"
 
 SCHEMA = f"""
-CREATE TABLE schema_info (
-  version INTEGER PRIMARY KEY,
-  schema_id TEXT NOT NULL UNIQUE
-);
-INSERT INTO schema_info(version, schema_id) VALUES ({SCHEMA_VERSION}, '{SCHEMA_ID}');
+CREATE TABLE schema_info(version INTEGER PRIMARY KEY, schema_id TEXT NOT NULL UNIQUE);
+INSERT INTO schema_info VALUES ({SCHEMA_VERSION}, '{SCHEMA_ID}');
 
-CREATE TABLE runs (
-  run_id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  status TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  started_at TEXT,
-  finished_at TEXT,
-  error TEXT
+CREATE TABLE runs(
+  run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
+  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error TEXT,
+  counts_json TEXT NOT NULL
 );
-
-CREATE TABLE trials (
-  trial_id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL REFERENCES runs(run_id),
-  status TEXT NOT NULL,
-  started_at TEXT,
-  finished_at TEXT,
-  error TEXT
+CREATE TABLE trials(
+  trial_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id),
+  ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
+  finished_at TEXT, error TEXT, session_count INTEGER NOT NULL,
+  turn_count INTEGER NOT NULL
 );
-
-CREATE TABLE sessions (
-  session_id TEXT PRIMARY KEY,
-  trial_id TEXT NOT NULL REFERENCES trials(trial_id),
-  status TEXT NOT NULL,
-  started_at TEXT,
-  finished_at TEXT,
-  error TEXT
+CREATE TABLE sessions(
+  session_id TEXT PRIMARY KEY, trial_id TEXT NOT NULL REFERENCES trials(trial_id),
+  ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
+  finished_at TEXT, error TEXT, metadata_json TEXT NOT NULL, metrics_json TEXT NOT NULL
 );
-
-CREATE TABLE turns (
-  turn_id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL REFERENCES sessions(session_id),
-  status TEXT NOT NULL,
-  started_at TEXT,
-  finished_at TEXT,
-  error TEXT,
-  http_status INTEGER
+CREATE TABLE turns(
+  turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id),
+  ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
+  finished_at TEXT, error TEXT, request_json TEXT NOT NULL,
+  response_json TEXT NOT NULL, reference_output TEXT,
+  estimated_input_tokens INTEGER, reference_output_tokens INTEGER,
+  usage_json TEXT NOT NULL, measurements_json TEXT NOT NULL, metrics_json TEXT NOT NULL
 );
-
-CREATE TABLE metric_points (
-  run_id TEXT NOT NULL REFERENCES runs(run_id),
-  scope TEXT NOT NULL,
-  scope_id TEXT NOT NULL,
-  metric TEXT NOT NULL,
-  statistic TEXT NOT NULL,
-  value REAL,
-  unit TEXT NOT NULL,
-  availability TEXT NOT NULL,
-  unavailable_reason TEXT,
-  source TEXT,
-  PRIMARY KEY (run_id, scope, scope_id, metric, statistic)
+CREATE TABLE measurements(
+  run_id TEXT NOT NULL REFERENCES runs(run_id), scope TEXT NOT NULL,
+  scope_id TEXT NOT NULL, name TEXT NOT NULL, value_json TEXT NOT NULL,
+  PRIMARY KEY(run_id, scope, scope_id, name)
+);
+CREATE TABLE metric_points(
+  run_id TEXT NOT NULL REFERENCES runs(run_id), scope TEXT NOT NULL,
+  scope_id TEXT NOT NULL, metric TEXT NOT NULL, statistic TEXT NOT NULL,
+  value REAL, unit TEXT NOT NULL, availability TEXT NOT NULL,
+  unavailable_reason TEXT, source TEXT,
+  PRIMARY KEY(run_id, scope, scope_id, metric, statistic)
 );
 CREATE INDEX metric_points_lookup ON metric_points(run_id, metric, statistic);
 """
@@ -100,15 +82,15 @@ def _initialize(connection: sqlite3.Connection) -> None:
         expected = _signature(canonical)
     if actual != expected:
         raise RuntimeError("incompatible result database structure")
-    identity = connection.execute("SELECT version, schema_id FROM schema_info").fetchall()
-    if identity != [(SCHEMA_VERSION, SCHEMA_ID)]:
-        raise RuntimeError(f"incompatible result database identity: {identity!r}")
+    if connection.execute("SELECT version, schema_id FROM schema_info").fetchall() != [
+        (SCHEMA_VERSION, SCHEMA_ID)
+    ]:
+        raise RuntimeError("incompatible result database identity")
 
 
 def _signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
     return tuple(
-        tuple(row)
-        for row in connection.execute(
+        tuple(row) for row in connection.execute(
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
             "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
         )

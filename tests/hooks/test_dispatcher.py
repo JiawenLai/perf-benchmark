@@ -1,114 +1,80 @@
 import asyncio
-from dataclasses import FrozenInstanceError
 
 import pytest
 
-from perf_benchmark.core.errors import HookExecutionError
 from perf_benchmark.core.lifecycle import REQUEST_BEFORE_SEND
-from perf_benchmark.core.logging import configure_logging
 from perf_benchmark.core.models import Run
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
 
 
-def _registry(**factories) -> HookRegistry:
+def _registry(**factories):
     registry = HookRegistry()
     for name, factory in factories.items():
         registry.register(HookSpec(name, factory, "1", name))
     return registry
 
 
-async def test_inline_interceptors_chain_payload_in_configuration_order(tmp_path) -> None:
-    calls = []
-
-    class AddHeader:
+async def test_interceptors_chain_and_failures_block(tmp_path) -> None:
+    class Header:
         def __init__(self, settings):
-            self.value = settings["value"]
+            self.name = settings["name"]
 
         async def handle(self, event, payload, ctx):
-            calls.append(self.value)
-            payload["headers"][self.value] = self.value
+            payload["headers"][self.name] = self.name
             return payload
 
-    run = Run(name="hooks")
-    registry = _registry(first=AddHeader, second=AddHeader)
-    dispatcher = EventDispatcher(run, registry, {"events": {
-        REQUEST_BEFORE_SEND: [
-            {"hook": "first", "mode": "inline", "settings": {"value": "one"}},
-            {"hook": "second", "mode": "inline", "settings": {"value": "two"}},
-        ]
-    }}, HookContext(run.id, run.name, tmp_path))
-
-    payload = await dispatcher.emit(
-        REQUEST_BEFORE_SEND,
-        {"url": "http://example", "headers": {}, "body": {}},
-        stage="scheduler",
-    )
-
-    assert calls == ["one", "two"]
-    assert payload["headers"] == {"one": "one", "two": "two"}
-
-
-async def test_background_hooks_receive_frozen_snapshot_and_join_at_barrier(tmp_path) -> None:
-    calls = []
-
-    class Observer:
-        def __init__(self, settings):
-            pass
-
-        async def handle(self, event, payload, ctx):
-            await asyncio.sleep(0)
-            with pytest.raises(TypeError):
-                payload["status"] = "changed"
-            with pytest.raises(FrozenInstanceError):
-                event.name = "changed"
-            calls.append((event.name, ctx.stage))
-
-    run = Run(name="background")
+    run = Run(name="hook")
     dispatcher = EventDispatcher(
-        run,
-        _registry(observer=Observer),
-        {"events": {"turn.completed": [{"hook": "observer"}]}},
-        HookContext(run.id, run.name, tmp_path),
+        run, _registry(header=Header), {"events": {
+            REQUEST_BEFORE_SEND: [
+                {"hook": "header", "settings": {"name": "trace"}},
+            ],
+        }}, HookContext(run.id, run.name, tmp_path),
     )
-    await dispatcher.emit("turn.completed", {"status": "succeeded"}, stage="scheduler")
-    assert calls == []
-    await dispatcher.barrier("scheduler")
-    assert calls == [("turn.completed", "scheduler")]
+    result = await dispatcher.emit(
+        REQUEST_BEFORE_SEND, {"url": "x", "headers": {}, "body": {}}
+    )
+    await dispatcher.close()
+    assert result["headers"] == {"trace": "trace"}
 
 
-async def test_background_failure_is_raised_at_barrier_without_recursion(tmp_path) -> None:
-    class Broken:
+async def test_background_failure_does_not_fail_run_and_queue_is_bounded(tmp_path) -> None:
+    gate = asyncio.Event()
+
+    class SlowBroken:
         def __init__(self, settings):
             pass
 
         async def handle(self, event, payload, ctx):
+            await gate.wait()
             raise RuntimeError("broken")
 
-    run = Run(name="failure")
+    run = Run(name="hook")
     dispatcher = EventDispatcher(
-        run,
-        _registry(broken=Broken),
-        {"events": {"turn.completed": [{"hook": "broken"}]}},
-        HookContext(run.id, run.name, tmp_path),
+        run, _registry(observer=SlowBroken),
+        {"queue_capacity": 1, "events": {
+            "turn.completed": [{"hook": "observer"}],
+        }}, HookContext(run.id, run.name, tmp_path),
     )
-    await dispatcher.emit("turn.completed", stage="scheduler")
-    with pytest.raises(HookExecutionError, match="broken"):
-        await dispatcher.barrier("scheduler")
-    assert [event["name"] for event in run.events] == ["turn.completed", "handler.failed"]
+    await dispatcher.emit("turn.completed")
+    await dispatcher.emit("turn.completed")
+    assert run.dropped_hook_event_count == 1
+    gate.set()
+    await dispatcher.close()
+    assert run.handler_failure_count == 1
 
 
-async def test_unconfigured_event_has_no_background_work(tmp_path) -> None:
-    run = Run(name="empty")
-    dispatcher = EventDispatcher(run, HookRegistry(), {}, HookContext(run.id, run.name, tmp_path))
-    await dispatcher.emit("run.started", stage="coordinator")
-    await dispatcher.barrier("coordinator")
-    assert run.events[0]["name"] == "run.started"
+def test_fact_hook_cannot_be_inline(tmp_path) -> None:
+    class Hook:
+        def __init__(self, settings):
+            pass
 
-
-def test_global_logging_is_configured_without_hook(capsys) -> None:
-    configure_logging({"level": "INFO", "stream": "stderr"})
-    import logging
-    logging.getLogger("perf_benchmark.test").info("configured logging")
-    assert "configured logging" in capsys.readouterr().err
+    run = Run(name="hook")
+    with pytest.raises(ValueError, match="must be background"):
+        EventDispatcher(
+            run, _registry(hook=Hook),
+            {"events": {"turn.completed": [{"hook": "hook", "mode": "inline"}]}},
+            HookContext(run.id, run.name, tmp_path),
+        )

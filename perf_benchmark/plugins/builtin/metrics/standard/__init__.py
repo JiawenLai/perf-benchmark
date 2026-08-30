@@ -1,476 +1,277 @@
 from __future__ import annotations
 
-import logging
-from typing import Any
+import math
 
-from perf_benchmark.core.lifecycle import METRICS_CALCULATED, METRICS_UNAVAILABLE
-from perf_benchmark.core.models import Run, Session, Turn
+from perf_benchmark.core.lifecycle import METRICS_CALCULATED
+from perf_benchmark.core.models import Run, Turn
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.pipeline.streaming import duckdb_connection
 from perf_benchmark.plugins.builtin.metrics.standard.catalog import METRIC_CATALOG
-from perf_benchmark.plugins.builtin.metrics.standard.formulas import (
-    distribution,
-    scalar,
-    time_weighted,
-    unavailable,
-)
+from perf_benchmark.plugins.builtin.metrics.standard.formulas import scalar, unavailable
 
-logger = logging.getLogger("perf_benchmark.metrics.standard")
+
+class StandardMetricsCollector:
+    def __init__(self, ctx: StageContext) -> None:
+        self.ctx = ctx
+        self.db = duckdb_connection(ctx.run.config)
+        self.last_chunk: dict[str, int] = {}
+        self.db.execute("""
+            CREATE TABLE turns(
+              turn_id VARCHAR, status VARCHAR, request_ns BIGINT, first_ns BIGINT,
+              completed_ns BIGINT, prompt BIGINT, completion BIGINT, cached BIGINT,
+              attempts BIGINT, input_estimate BIGINT, ttft DOUBLE, tpot DOUBLE,
+              e2e DOUBLE, prefill DOUBLE, decode DOUBLE
+            );
+            CREATE TABLE itl(turn_id VARCHAR, value DOUBLE);
+            CREATE TABLE sessions(
+              status VARCHAR, duration DOUBLE, turns BIGINT
+            );
+            CREATE TABLE occupancy(kind VARCHAR, at_ns BIGINT, value BIGINT);
+        """)
+
+    async def record(self, fact) -> None:
+        if fact.kind == "stream.chunk" and fact.turn_id is not None:
+            previous = self.last_chunk.get(fact.turn_id)
+            if previous is not None:
+                self.db.execute(
+                    "INSERT INTO itl VALUES (?, ?)",
+                    [fact.turn_id, (fact.at_ns - previous) / 1e6],
+                )
+            self.last_chunk[fact.turn_id] = fact.at_ns
+        elif fact.kind == "scheduler.occupancy":
+            self.db.execute(
+                "INSERT INTO occupancy VALUES (?, ?, ?)",
+                [fact.data["kind"], fact.at_ns, fact.data["value"]],
+            )
+        elif fact.kind == "session.completed":
+            self.db.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?)",
+                [fact.data["status"], fact.data["duration_ms"], fact.data["turns"]],
+            )
+
+    async def complete_turn(self, turn: Turn) -> None:
+        request = _integer(turn.measurements.get("request_started_ns"))
+        first = _integer(turn.measurements.get("first_output_ns"))
+        completed = _integer(turn.measurements.get("request_completed_ns"))
+        prompt = _integer(turn.usage.get("prompt_tokens"))
+        completion = _integer(turn.usage.get("completion_tokens"))
+        cached = _integer(turn.usage.get("cached_tokens"))
+        ttft = (first - request) / 1e6 if request is not None and first is not None else None
+        e2e = (completed - request) / 1e6 if request is not None and completed is not None else None
+        decode_ns = completed - first if completed is not None and first is not None else None
+        tpot = decode_ns / 1e6 / (completion - 1) if decode_ns is not None and completion and completion > 1 else None
+        prefill = prompt / (ttft / 1000) if prompt is not None and ttft and ttft > 0 else None
+        decode = (completion - 1) / (decode_ns / 1e9) if completion and completion > 1 and decode_ns and decode_ns > 0 else None
+        values = {
+            "input_tokens": (prompt, "tokens", "server_usage"),
+            "output_tokens": (completion, "tokens", "server_usage"),
+            "ttft": (ttft, "ms", "client_clock"),
+            "tpot": (tpot, "ms/token", "client_clock"),
+            "e2e": (e2e, "ms", "client_clock"),
+            "prefill_throughput": (prefill, "tokens/s", "server_usage"),
+            "decode_throughput": (decode, "tokens/s", "server_usage"),
+        }
+        for name, (value, _unit, source) in values.items():
+            turn.metrics[name] = scalar(METRIC_CATALOG[name], value, source=source)
+        self.db.execute(
+            "INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [turn.id, turn.status, request, first, completed, prompt, completion, cached,
+             int(turn.measurements.get("attempts", 0)), turn.estimated_input_tokens,
+             ttft, tpot, e2e, prefill, decode],
+        )
+        self.last_chunk.pop(turn.id, None)
+
+    async def finalize(self, run: Run) -> None:
+        result = {name: unavailable(definition, "not_observed") for name, definition in METRIC_CATALOG.items()}
+        offered, succeeded, failed, cancelled = self.db.execute(
+            "SELECT count(*), count(*) FILTER (status='succeeded'), "
+            "count(*) FILTER (status='failed'), count(*) FILTER (status='cancelled') FROM turns"
+        ).fetchone()
+        bounds = self.db.execute(
+            "SELECT min(request_ns), max(completed_ns) FROM turns "
+            "WHERE request_ns IS NOT NULL AND completed_ns IS NOT NULL"
+        ).fetchone()
+        duration = (bounds[1] - bounds[0]) / 1e9 if bounds[0] is not None and bounds[1] > bounds[0] else None
+        scalars = {
+            "offered": offered, "admitted": offered, "succeeded": succeeded,
+            "failed": failed, "cancelled": cancelled,
+            "cancellation_rate": cancelled / offered if offered else 0.0,
+            "policy_cancelled": 0, "policy_cancellation_rate": 0.0,
+            "rejected": 0, "expired": 0,
+            "success_rate": succeeded / offered if offered else 0.0,
+            "workload_rps": succeeded / duration if duration else None,
+            "attempts": self._sum("attempts"), "retries": 0,
+            "total_prompt_tokens": self._sum("prompt"),
+            "total_completion_tokens": self._sum("completion"),
+            "mean_input_tokens": self._avg("prompt"),
+            "mean_output_tokens": self._avg("completion"),
+        }
+        prompt = scalars["total_prompt_tokens"]
+        completion = scalars["total_completion_tokens"]
+        scalars.update({
+            "workload_prompt": prompt / duration if duration and prompt is not None else None,
+            "workload_completion": completion / duration if duration and completion is not None else None,
+            "workload_total": (prompt + completion) / duration
+            if duration and prompt is not None and completion is not None else None,
+            "target_concurrency": self.ctx.run.trial.measurements.get("target_concurrency"),
+            "target_active_sessions": self.ctx.run.trial.measurements.get("target_concurrency"),
+            "successful_concurrency": self._sum_duration("e2e") / 1000 / duration if duration else None,
+        })
+        session_counts = self.db.execute(
+            "SELECT count(*), count(*) FILTER (status='succeeded'), "
+            "count(*) FILTER (status='failed') FROM sessions"
+        ).fetchone()
+        scalars.update({
+            "sessions_started": session_counts[0], "sessions_completed": session_counts[1],
+            "sessions_failed": session_counts[2],
+            "session_completed_turns_total": self._sum("turns", table="sessions"),
+            "session_expected_turns_total": self._sum("turns", table="sessions"),
+            "session_incomplete_count": session_counts[0] - session_counts[1],
+            "session_arrival_rate": session_counts[0] / duration if duration else None,
+            "session_success_rate": session_counts[1] / session_counts[0] if session_counts[0] else 0.0,
+            "actual_in_flight_concurrency": self._occupancy("in_flight", bounds),
+            "actual_active_sessions": self._occupancy("active_sessions", bounds),
+        })
+        for name, value in scalars.items():
+            if name in METRIC_CATALOG:
+                result[name] = scalar(METRIC_CATALOG[name], value, source="measurement")
+        for name, column, table, eligible, source in (
+            ("input_tokens", "prompt", "turns", offered, "server_usage"),
+            ("output_tokens", "completion", "turns", offered, "server_usage"),
+            ("ttft", "ttft", "turns", offered, "client_clock"),
+            ("tpot", "tpot", "turns", offered, "client_clock"),
+            ("e2e", "e2e", "turns", offered, "client_clock"),
+            ("prefill_throughput", "prefill", "turns", offered, "server_usage"),
+            ("decode_throughput", "decode", "turns", offered, "server_usage"),
+            ("itl", "value", "itl", offered, "sse_chunk"),
+            ("session_duration", "duration", "sessions", session_counts[0], "scheduler"),
+            ("session_turns", "turns", "sessions", session_counts[0], "scheduler"),
+        ):
+            result[name] = self._distribution(name, column, table, eligible, source)
+        observable = int(self.db.execute("SELECT count(*) FROM turns WHERE cached IS NOT NULL").fetchone()[0])
+        cached = self._sum("cached")
+        cache_hits = int(self.db.execute("SELECT count(*) FROM turns WHERE cached > 0").fetchone()[0])
+        result["token_cache_observable_requests"] = scalar(
+            METRIC_CATALOG["token_cache_observable_requests"], observable, source="server_usage"
+        )
+        result["token_cache_observation_rate"] = scalar(
+            METRIC_CATALOG["token_cache_observation_rate"], observable / offered if offered else 0.0,
+            source="server_usage",
+        )
+        if observable:
+            result["total_cached_tokens"] = scalar(METRIC_CATALOG["total_cached_tokens"], cached)
+            result["total_new_prompt_tokens"] = scalar(
+                METRIC_CATALOG["total_new_prompt_tokens"], prompt - cached if prompt is not None else None
+            )
+            result["token_cache_hit_requests"] = scalar(
+                METRIC_CATALOG["token_cache_hit_requests"], cache_hits
+            )
+            result["token_cache_request_hit_rate"] = scalar(
+                METRIC_CATALOG["token_cache_request_hit_rate"], cache_hits / observable
+            )
+            result["token_cache_token_hit_rate"] = scalar(
+                METRIC_CATALOG["token_cache_token_hit_rate"],
+                cached / prompt if prompt else 0.0,
+            )
+        else:
+            for name in (
+                "total_cached_tokens", "total_new_prompt_tokens", "token_cache_hit_requests",
+                "token_cache_request_hit_rate", "token_cache_token_hit_rate",
+                "workload_cached_prompt", "workload_new_prompt",
+            ):
+                result[name] = unavailable(METRIC_CATALOG[name], "usage_not_reported")
+        for name in ("goodput_qualified", "goodput_rate", "goodput_percentage"):
+            result[name] = unavailable(METRIC_CATALOG[name], "slo_not_configured")
+        run.metrics = result
+        run.counts.update({
+            "offered": offered, "succeeded": succeeded,
+            "failed": failed, "cancelled": cancelled,
+        })
+        await self.ctx.run.events.emit(
+            METRICS_CALCULATED, stage="metrics",
+            data={"metrics": len(result), "turns": offered},
+        )
+
+    def _distribution(self, name, column, table, eligible, source):
+        definition = METRIC_CATALOG[name]
+        row = self.db.execute(f"""
+            SELECT count({column}), avg({column}), stddev_pop({column}), min({column}), max({column}),
+                   quantile_cont({column}, [0.01,0.05,0.10,0.50,0.90,0.95,0.99])
+            FROM {table} WHERE {column} IS NOT NULL
+        """).fetchone()
+        if not row[0]:
+            point = unavailable(definition, "no_samples")
+            point["statistics"]["n"] = 0
+            point["statistics"]["eligible_n"] = eligible
+            point["source"] = source
+            return point
+        trim = self.db.execute(f"""
+            SELECT avg(value) FROM (
+              SELECT {column} AS value, row_number() OVER (ORDER BY {column}) AS rn,
+                     count(*) OVER () AS n FROM {table} WHERE {column} IS NOT NULL
+            ) WHERE rn > floor(n * 0.1) AND rn <= n - floor(n * 0.1)
+        """).fetchone()[0]
+        quantiles = row[5]
+        stats = {
+            "n": row[0], "eligible_n": eligible, "am": row[1],
+            "std": row[2] or 0.0, "tm": trim,
+            "p1": quantiles[0], "p5": quantiles[1], "p10": quantiles[2],
+            "p50": quantiles[3], "p90": quantiles[4], "p95": quantiles[5],
+            "p99": quantiles[6], "min": row[3], "max": row[4],
+        }
+        if "hm" in definition.statistics:
+            hm = self.db.execute(
+                f"SELECT count(*) / sum(1.0 / {column}) FROM {table} WHERE {column} > 0"
+            ).fetchone()[0]
+            stats["hm"] = hm
+        if "twm" in definition.statistics:
+            stats["twm"] = None
+        return {
+            "unit": definition.unit, "availability": "available",
+            "unavailable_reason": None, "source": source, "statistics": stats,
+        }
+
+    def _sum(self, column, table="turns"):
+        value = self.db.execute(f"SELECT sum({column}) FROM {table}").fetchone()[0]
+        return int(value) if isinstance(value, int) else value
+
+    def _avg(self, column):
+        return self.db.execute(f"SELECT avg({column}) FROM turns").fetchone()[0]
+
+    def _sum_duration(self, column):
+        return self.db.execute(f"SELECT coalesce(sum({column}), 0) FROM turns").fetchone()[0]
+
+    def _occupancy(self, kind, bounds):
+        if bounds[0] is None or bounds[1] is None or bounds[1] <= bounds[0]:
+            return None
+        row = self.db.execute("""
+            SELECT sum(value * (next_ns - at_ns)) / ? FROM (
+              SELECT at_ns, value, lead(at_ns, 1, ?) OVER (ORDER BY at_ns) AS next_ns
+              FROM occupancy WHERE kind = ?
+            )
+        """, [bounds[1] - bounds[0], bounds[1], kind]).fetchone()[0]
+        return float(row) if row is not None and math.isfinite(float(row)) else None
+
+    async def close(self) -> None:
+        self.db.close()
 
 
 class StandardMetrics:
-    async def calculate(self, run: Run, ctx: StageContext) -> Run:
-        for turn in run.turns:
-            turn.metrics = self._turn_metrics(turn)
-        for session in run.sessions:
-            session.metrics = self._session_metrics(session)
-        for trial in run.trials:
-            trial.metrics = self._aggregate(trial.turns, trial.sessions, [trial])
-        run.metrics = self._aggregate(run.turns, run.sessions, run.trials)
-        unavailable_names = tuple(
-            name for name, point in run.metrics.items()
-            if point.get("availability") != "available"
-        )
-        if unavailable_names:
-            await ctx.run.events.emit(
-                METRICS_UNAVAILABLE,
-                stage="metrics",
-                data={"count": len(unavailable_names), "metrics": unavailable_names},
-            )
-        await ctx.run.events.emit(
-            METRICS_CALCULATED,
-            stage="metrics",
-            data={"catalog": len(run.metrics), "unavailable": len(unavailable_names)},
-        )
-        logger.info(
-            "metrics calculated run_id=%s catalog=%d available=%d",
-            run.id,
-            len(run.metrics),
-            sum(item["availability"] == "available" for item in run.metrics.values()),
-        )
-        return run
+    async def bind(self, run: Run, ctx: StageContext) -> StandardMetricsCollector:
+        del run
+        return StandardMetricsCollector(ctx)
 
-    def _turn_metrics(self, turn: Turn) -> dict[str, dict]:
-        measurements = turn.measurements
-        started = self._integer(measurements.get("request_sent_ns")) or self._integer(
-            measurements.get("started_ns")
-        )
-        first = self._integer(measurements.get("first_output_ns"))
-        completed = self._integer(measurements.get("completed_ns"))
-        prompt = self._integer(measurements.get("prompt_tokens"))
-        prompt_source = "server_usage"
-        if prompt is None:
-            prompt = self._integer(turn.metadata.get("input_tokens"))
-            prompt_source = "selector_tokenizer"
-        completion = self._integer(measurements.get("completion_tokens"))
-        result: dict[str, dict] = {}
-        if prompt is not None:
-            result["input_tokens"] = scalar(
-                METRIC_CATALOG["input_tokens"], prompt, source=prompt_source
-            )
-        if completion is not None:
-            result["output_tokens"] = scalar(
-                METRIC_CATALOG["output_tokens"], completion, source="server_usage"
-            )
-        if started is not None and completed is not None and completed >= started:
-            result["e2e"] = scalar(
-                METRIC_CATALOG["e2e"], (completed - started) / 1e6, source="client_clock"
-            )
-        if started is not None and first is not None and first >= started:
-            ttft_ms = (first - started) / 1e6
-            result["ttft"] = scalar(
-                METRIC_CATALOG["ttft"], ttft_ms, source="sse_first_chunk"
-            )
-            if prompt is not None and ttft_ms > 0:
-                result["prefill_throughput"] = scalar(
-                    METRIC_CATALOG["prefill_throughput"],
-                    prompt / (ttft_ms / 1000),
-                    source="client_clock",
-                )
-        if first is not None and completed is not None and completion is not None:
-            decode_ms = (completed - first) / 1e6
-            if completion > 1 and decode_ms >= 0:
-                result["tpot"] = scalar(
-                    METRIC_CATALOG["tpot"],
-                    decode_ms / (completion - 1),
-                    source="client_clock",
-                )
-            if completion > 1 and decode_ms > 0:
-                result["decode_throughput"] = scalar(
-                    METRIC_CATALOG["decode_throughput"],
-                    (completion - 1) / (decode_ms / 1000),
-                    source="client_clock",
-                )
-        offsets = [int(value) for value in measurements.get("output_chunk_offsets_ns", [])]
-        intervals = [(current - previous) / 1e6 for previous, current in zip(offsets, offsets[1:])]
-        if intervals:
-            result["itl"] = distribution(
-                METRIC_CATALOG["itl"],
-                intervals,
-                eligible_n=max(0, len(offsets) - 1),
-                source="sse_chunk",
-            )
-        return result
 
-    def _session_metrics(self, session: Session) -> dict[str, dict]:
-        result: dict[str, dict] = {}
-        started = self._integer(session.measurements.get("started_ns"))
-        completed = self._integer(session.measurements.get("completed_ns"))
-        if started is not None and completed is not None and completed >= started:
-            result["session_duration"] = scalar(
-                METRIC_CATALOG["session_duration"],
-                (completed - started) / 1e6,
-                source="client_clock",
-            )
-        completed_turns = sum(turn.status == "succeeded" for turn in session.turns)
-        result["session_turns"] = scalar(
-            METRIC_CATALOG["session_turns"], completed_turns, source="scheduler"
-        )
-        successful = [turn for turn in session.turns if turn.status == "succeeded"]
-        if successful:
-            first_ttft = self._metric_value(successful[0], "ttft")
-            if first_ttft is not None:
-                result["session_first_turn_ttft"] = scalar(
-                    METRIC_CATALOG["session_first_turn_ttft"],
-                    first_ttft,
-                    source="sse_first_chunk",
-                )
-            subsequent = [
-                value
-                for turn in successful[1:]
-                if (value := self._metric_value(turn, "ttft")) is not None
-            ]
-            if subsequent:
-                result["session_subsequent_turn_ttft"] = distribution(
-                    METRIC_CATALOG["session_subsequent_turn_ttft"],
-                    subsequent,
-                    eligible_n=len(successful) - 1,
-                    source="sse_first_chunk",
-                )
-        return result
-
-    def _aggregate(self, turns: list[Turn], sessions: list[Session], trials: list) -> dict:
-        result = {name: unavailable(definition, "not_observed") for name, definition in METRIC_CATALOG.items()}
-        for name in ("goodput_qualified", "goodput_rate", "goodput_percentage"):
-            result[name] = unavailable(METRIC_CATALOG[name], "slo_not_configured")
-        offered = len(turns)
-        admitted = sum(self._integer(turn.measurements.get("started_ns")) is not None for turn in turns)
-        succeeded_turns = [turn for turn in turns if turn.status == "succeeded"]
-        succeeded = len(succeeded_turns)
-        failed = sum(turn.status in {"failed", "skipped"} for turn in turns)
-        cancelled = sum(turn.status == "cancelled" for turn in turns)
-        attempts = sum(int(turn.measurements.get("attempts", 0)) for turn in turns)
-        duration_ns = self._duration_ns(trials, turns)
-        duration_s = duration_ns / 1e9 if duration_ns and duration_ns > 0 else None
-        values = {
-            "offered": offered,
-            "admitted": admitted,
-            "succeeded": succeeded,
-            "failed": failed,
-            "cancelled": cancelled,
-            "cancellation_rate": cancelled / offered if offered else 0.0,
-            "policy_cancelled": 0,
-            "policy_cancellation_rate": 0.0,
-            "rejected": 0,
-            "expired": 0,
-            "success_rate": succeeded / offered if offered else 0.0,
-            "workload_rps": succeeded / duration_s if duration_s else None,
-            "attempts": attempts,
-            "retries": 0,
-        }
-        for name, value in values.items():
-            result[name] = scalar(METRIC_CATALOG[name], value, source="scheduler")
-
-        prompt = self._metric_values(succeeded_turns, "input_tokens")
-        completion = self._metric_values(succeeded_turns, "output_tokens")
-        self._token_scalars(result, prompt, completion, succeeded, duration_s)
-        self._distributions(result, succeeded_turns, sessions, succeeded)
-        self._cache_metrics(result, succeeded_turns, duration_s)
-        self._scheduler_metrics(result, succeeded_turns, sessions, trials, duration_ns)
-        return result
-
-    def _token_scalars(
-        self,
-        result: dict[str, dict],
-        prompt: list[float],
-        completion: list[float],
-        succeeded: int,
-        duration_s: float | None,
-    ) -> None:
-        if succeeded and len(prompt) == succeeded:
-            total_prompt = sum(prompt)
-            result["total_prompt_tokens"] = scalar(
-                METRIC_CATALOG["total_prompt_tokens"], total_prompt, source="usage_or_tokenizer"
-            )
-            result["mean_input_tokens"] = scalar(
-                METRIC_CATALOG["mean_input_tokens"], total_prompt / succeeded
-            )
-            result["workload_prompt"] = scalar(
-                METRIC_CATALOG["workload_prompt"],
-                total_prompt / duration_s if duration_s else None,
-            )
-        if succeeded and len(completion) == succeeded:
-            total_completion = sum(completion)
-            result["total_completion_tokens"] = scalar(
-                METRIC_CATALOG["total_completion_tokens"],
-                total_completion,
-                source="server_usage",
-            )
-            result["mean_output_tokens"] = scalar(
-                METRIC_CATALOG["mean_output_tokens"], total_completion / succeeded
-            )
-            result["workload_completion"] = scalar(
-                METRIC_CATALOG["workload_completion"],
-                total_completion / duration_s if duration_s else None,
-            )
-        if succeeded and len(prompt) == succeeded and len(completion) == succeeded:
-            result["workload_total"] = scalar(
-                METRIC_CATALOG["workload_total"],
-                (sum(prompt) + sum(completion)) / duration_s if duration_s else None,
-            )
-
-    def _distributions(
-        self,
-        result: dict[str, dict],
-        turns: list[Turn],
-        sessions: list[Session],
-        eligible: int,
-    ) -> None:
-        for name, source in (
-            ("input_tokens", "usage_or_tokenizer"),
-            ("output_tokens", "server_usage"),
-            ("ttft", "sse_first_chunk"),
-            ("e2e", "client_clock"),
-        ):
-            result[name] = distribution(
-                METRIC_CATALOG[name],
-                self._metric_values(turns, name),
-                eligible_n=eligible,
-                source=source,
-            )
-        completion_weights = [
-            max(0, int(turn.measurements.get("completion_tokens", 0)) - 1)
-            for turn in turns
-            if self._metric_value(turn, "tpot") is not None
-        ]
-        result["tpot"] = distribution(
-            METRIC_CATALOG["tpot"],
-            self._metric_values(turns, "tpot"),
-            eligible_n=eligible,
-            weights=completion_weights,
-            source="client_clock",
-        )
-        for name, weight_key in (
-            ("prefill_throughput", "prompt_tokens"),
-            ("decode_throughput", "completion_tokens"),
-        ):
-            metric_turns = [turn for turn in turns if self._metric_value(turn, name) is not None]
-            weights = [max(1, int(turn.measurements.get(weight_key, 1))) for turn in metric_turns]
-            result[name] = distribution(
-                METRIC_CATALOG[name],
-                self._metric_values(metric_turns, name),
-                eligible_n=eligible,
-                weights=weights,
-                source="client_clock",
-            )
-        intervals: list[float] = []
-        for turn in turns:
-            offsets = [int(value) for value in turn.measurements.get("output_chunk_offsets_ns", [])]
-            intervals.extend((current - previous) / 1e6 for previous, current in zip(offsets, offsets[1:]))
-        result["itl"] = distribution(
-            METRIC_CATALOG["itl"], intervals, eligible_n=eligible, source="sse_chunk"
-        )
-        session_durations = self._entity_metric_values(sessions, "session_duration")
-        session_turns = self._entity_metric_values(sessions, "session_turns")
-        first_ttft = self._entity_metric_values(sessions, "session_first_turn_ttft")
-        subsequent = self._entity_metric_values(sessions, "session_subsequent_turn_ttft")
-        for name, values, source in (
-            ("session_duration", session_durations, "client_clock"),
-            ("session_turns", session_turns, "scheduler"),
-            ("session_first_turn_ttft", first_ttft, "sse_first_chunk"),
-            ("session_subsequent_turn_ttft", subsequent, "sse_first_chunk"),
-        ):
-            result[name] = distribution(
-                METRIC_CATALOG[name], values, eligible_n=len(sessions), source=source
-            )
-
-    def _cache_metrics(
-        self,
-        result: dict[str, dict],
-        turns: list[Turn],
-        duration_s: float | None,
-    ) -> None:
-        observable = [turn for turn in turns if self._integer(turn.measurements.get("cached_tokens")) is not None]
-        result["token_cache_observable_requests"] = scalar(
-            METRIC_CATALOG["token_cache_observable_requests"], len(observable), source="server_usage"
-        )
-        result["token_cache_observation_rate"] = scalar(
-            METRIC_CATALOG["token_cache_observation_rate"],
-            len(observable) / len(turns) if turns else 0.0,
-            source="server_usage",
-        )
-        if not observable:
-            for name in (
-                "total_new_prompt_tokens", "total_cached_tokens", "workload_new_prompt",
-                "workload_cached_prompt", "token_cache_hit_requests",
-                "token_cache_request_hit_rate", "token_cache_token_hit_rate",
-            ):
-                result[name] = unavailable(METRIC_CATALOG[name], "usage_not_reported")
-            return
-        cached = [int(turn.measurements["cached_tokens"]) for turn in observable]
-        prompt = [self._integer(turn.measurements.get("prompt_tokens")) for turn in observable]
-        hits = sum(value > 0 for value in cached)
-        result["token_cache_hit_requests"] = scalar(METRIC_CATALOG["token_cache_hit_requests"], hits)
-        result["token_cache_request_hit_rate"] = scalar(
-            METRIC_CATALOG["token_cache_request_hit_rate"], hits / len(observable)
-        )
-        if all(value is not None for value in prompt):
-            total_prompt = sum(int(value) for value in prompt if value is not None)
-            total_cached = sum(cached)
-            total_new = total_prompt - total_cached
-            result["token_cache_token_hit_rate"] = scalar(
-                METRIC_CATALOG["token_cache_token_hit_rate"],
-                total_cached / total_prompt if total_prompt else 0.0,
-            )
-            if len(observable) == len(turns):
-                result["total_cached_tokens"] = scalar(METRIC_CATALOG["total_cached_tokens"], total_cached)
-                result["total_new_prompt_tokens"] = scalar(METRIC_CATALOG["total_new_prompt_tokens"], total_new)
-                result["workload_cached_prompt"] = scalar(
-                    METRIC_CATALOG["workload_cached_prompt"],
-                    total_cached / duration_s if duration_s else None,
-                )
-                result["workload_new_prompt"] = scalar(
-                    METRIC_CATALOG["workload_new_prompt"],
-                    total_new / duration_s if duration_s else None,
-                )
-
-    def _scheduler_metrics(
-        self,
-        result: dict[str, dict],
-        turns: list[Turn],
-        sessions: list[Session],
-        trials: list,
-        duration_ns: int | None,
-    ) -> None:
-        durations = [
-            int(trial.measurements["completed_ns"]) - int(trial.measurements["started_ns"])
-            for trial in trials
-            if self._integer(trial.measurements.get("started_ns")) is not None
-            and self._integer(trial.measurements.get("completed_ns")) is not None
-        ]
-        targets = [int(trial.measurements.get("target_concurrency", 0)) for trial in trials]
-        total_duration = sum(durations)
-        target = (
-            sum(value * duration for value, duration in zip(targets, durations)) / total_duration
-            if total_duration and len(targets) == len(durations)
-            else None
-        )
-        actual = self._weighted_occupancy(trials, "in_flight_timeline")
-        active = self._weighted_occupancy(trials, "active_sessions_timeline")
-        e2e_ns = sum(
-            (value := self._metric_value(turn, "e2e")) * 1e6
-            for turn in turns
-            if (value := self._metric_value(turn, "e2e")) is not None
-        )
-        successful_concurrency = e2e_ns / duration_ns if duration_ns else None
-        session_started = sum(self._integer(session.measurements.get("started_ns")) is not None for session in sessions)
-        session_completed = sum(session.status == "succeeded" for session in sessions)
-        session_failed = sum(session.status == "failed" for session in sessions)
-        completed_turns = sum(turn.status == "succeeded" for session in sessions for turn in session.turns)
-        expected_turns = sum(len(session.turns) for session in sessions)
-        duration_s = duration_ns / 1e9 if duration_ns else None
-        values = {
-            "target_concurrency": target,
-            "target_active_sessions": target,
-            "actual_in_flight_concurrency": actual,
-            "actual_active_sessions": active,
-            "successful_concurrency": successful_concurrency,
-            "sessions_started": session_started,
-            "sessions_completed": session_completed,
-            "sessions_failed": session_failed,
-            "session_completed_turns_total": completed_turns,
-            "session_expected_turns_total": expected_turns,
-            "session_incomplete_count": len(sessions) - session_completed,
-            "session_arrival_rate": session_started / duration_s if duration_s else None,
-            "session_success_rate": session_completed / len(sessions) if sessions else 0.0,
-        }
-        for name, value in values.items():
-            result[name] = scalar(METRIC_CATALOG[name], value, source="scheduler")
-
-    @staticmethod
-    def _integer(value: Any) -> int | None:
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    @staticmethod
-    def _metric_value(entity: Any, name: str) -> float | None:
-        metric = entity.metrics.get(name)
-        if not isinstance(metric, dict) or metric.get("availability") != "available":
-            return None
-        value = metric.get("statistics", {}).get("value")
-        return float(value) if isinstance(value, (int, float)) else None
-
-    def _metric_values(self, entities: list, name: str) -> list[float]:
-        return [value for entity in entities if (value := self._metric_value(entity, name)) is not None]
-
-    @staticmethod
-    def _entity_metric_values(entities: list, name: str) -> list[float]:
-        values: list[float] = []
-        for entity in entities:
-            metric = entity.metrics.get(name, {})
-            statistics = metric.get("statistics", {}) if isinstance(metric, dict) else {}
-            value = statistics.get("value")
-            if isinstance(value, (int, float)):
-                values.append(float(value))
-            elif isinstance(statistics.get("am"), (int, float)):
-                values.append(float(statistics["am"]))
-        return values
-
-    def _duration_ns(self, trials: list, turns: list[Turn]) -> int | None:
-        starts = [
-            value
-            for trial in trials
-            if (value := self._integer(trial.measurements.get("started_ns"))) is not None
-        ]
-        ends = [
-            value
-            for trial in trials
-            if (value := self._integer(trial.measurements.get("completed_ns"))) is not None
-        ]
-        if not starts or not ends:
-            starts = [
-                value for turn in turns
-                if (value := self._integer(turn.measurements.get("started_ns"))) is not None
-            ]
-            ends = [
-                value for turn in turns
-                if (value := self._integer(turn.measurements.get("completed_ns"))) is not None
-            ]
-        return max(ends) - min(starts) if starts and ends and max(ends) >= min(starts) else None
-
-    def _weighted_occupancy(self, trials: list, key: str) -> float | None:
-        area = 0.0
-        duration = 0
-        for trial in trials:
-            start = self._integer(trial.measurements.get("started_ns"))
-            end = self._integer(trial.measurements.get("completed_ns"))
-            timeline = trial.measurements.get(key, [])
-            if start is None or end is None or not isinstance(timeline, list):
-                continue
-            value = time_weighted(timeline, start, end)
-            if value is not None:
-                area += value * (end - start)
-                duration += end - start
-        return area / duration if duration else None
+def _integer(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        name="standard",
-        stage="metrics",
-        entrypoint=StandardMetrics,
-        version="1",
-        description="Calculate the complete compact OpenQA metric catalog",
+        "standard", "metrics", StandardMetrics, "2",
+        "Online DuckDB measurement collector and exact final metrics",
     ))
 
 
-__all__ = ["StandardMetrics", "register"]
+__all__ = ["StandardMetrics", "StandardMetricsCollector", "register"]

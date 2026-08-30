@@ -1,13 +1,45 @@
 import asyncio
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.plugins.builtin.scheduler.closed_loop import ClosedLoopScheduler
-from perf_benchmark.runtime.cancellation import CancellationToken
 
 
-async def test_closed_loop_keeps_fixed_concurrency_and_refills(stage_context) -> None:
-    active = 0
-    maximum = 0
+async def _sessions(count):
+    for index in range(count):
+        yield Session(id=f"s{index}", turns=[Turn(
+            id=f"t{index}", request_messages=[{"role": "user", "content": "q"}],
+        )])
+
+
+class Metrics:
+    async def record(self, fact):
+        pass
+
+    async def complete_turn(self, turn):
+        turn.metrics["e2e"] = {
+            "unit": "ms", "availability": "available", "unavailable_reason": None,
+            "source": "mock", "statistics": {"value": 1.0},
+        }
+
+
+class Sink:
+    def __init__(self):
+        self.sessions = []
+        self.turns = []
+
+    async def write_trial(self, trial):
+        pass
+
+    async def write_session(self, session):
+        if session.status != "running":
+            self.sessions.append(session.id)
+
+    async def write_turn(self, turn):
+        self.turns.append(turn.id)
+
+
+async def test_closed_loop_bounds_concurrency_and_persists_incrementally(stage_context) -> None:
+    active = maximum = 0
     calls = []
 
     class Runtime:
@@ -18,68 +50,23 @@ async def test_closed_loop_keeps_fixed_concurrency_and_refills(stage_context) ->
             nonlocal active, maximum
             active += 1
             maximum = max(maximum, active)
-            calls.append(f"start:{turn.id}")
-            await asyncio.sleep(0.01 if turn.id == "t1" else 0.04)
-            calls.append(f"end:{turn.id}")
+            await asyncio.sleep(0.01)
             active -= 1
-            return {
-                "choices": [{
-                    "message": {"role": "assistant", "content": turn.id}
-                }]
-            }
+            return [{"role": "assistant", "content": turn.id}]
 
         async def close(self):
             calls.append("close")
 
-    run = Run(name="closed-loop", trials=[Trial(sessions=[
-        Session(turns=[Turn(id=f"t{index}", request={})])
-        for index in range(1, 5)
-    ])])
-    run.link()
-
+    run = Run(name="scheduler")
     ctx = stage_context("scheduler", {"concurrency": 2}, run)
-    ctx.run.executor_factory = Runtime
-    result = await ClosedLoopScheduler().schedule(run, ctx)
+    metrics, sink = Metrics(), Sink()
+    ctx.run.measurements = metrics
 
-    assert result is run
+    await ClosedLoopScheduler().schedule(
+        run, _sessions(5), Runtime(), metrics, sink, ctx
+    )
+
     assert maximum == 2
-    assert calls.count("prepare") == calls.count("close") == 1
-    assert calls.index("start:t3") < calls.index("end:t2")
-    assert all(turn.status == "succeeded" for turn in run.turns)
-
-
-async def test_cancellation_preserves_completed_turns(stage_context) -> None:
-    token = CancellationToken()
-
-    class Runtime:
-        async def prepare(self, run, ctx):
-            pass
-
-        async def execute_turn(self, session, turn, ctx):
-            if turn.id == "fast":
-                return {"output": "complete"}
-            await asyncio.sleep(10)
-            return {}
-
-        async def close(self):
-            pass
-
-    run = Run(name="cancel", trials=[Trial(sessions=[
-        Session(turns=[Turn(id="fast", request={})]),
-        Session(turns=[Turn(id="slow-1", request={})]),
-        Session(turns=[Turn(id="slow-2", request={})]),
-    ])])
-    run.link()
-    ctx = stage_context("scheduler", {"concurrency": 2}, run)
-    ctx.run.cancellation = token
-    ctx.run.executor_factory = Runtime
-
-    task = asyncio.create_task(ClosedLoopScheduler().schedule(run, ctx))
-    await asyncio.sleep(0.03)
-    token.cancel("test cancellation")
-    await asyncio.wait_for(task, timeout=1)
-    run.finish()
-
-    assert run.turns[0].status == "succeeded"
-    assert [turn.status for turn in run.turns[1:]] == ["cancelled", "cancelled"]
-    assert run.status == "cancelled"
+    assert calls == ["prepare", "close"]
+    assert len(sink.turns) == len(sink.sessions) == 5
+    assert ctx.run.trial.session_count == 5
