@@ -17,16 +17,12 @@ class Sink:
     def __init__(self):
         self.turns = []
         self.sessions = []
-        self.trials = []
 
     async def write_turn(self, turn):
         self.turns.append((turn.id, turn.status))
 
     async def write_session(self, session):
         self.sessions.append((session.id, session.status))
-
-    async def write_trial(self, trial):
-        self.trials.append((trial.id, trial.status))
 
 
 async def test_execution_engine_owns_runtime_and_domain_lifecycle(
@@ -46,17 +42,25 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
             calls.append("close")
 
     run = Run(name="engine")
-    ctx = stage_context("scheduler", {"concurrency": 1}, run).run
+    run_ctx = stage_context(
+        "scheduler", {"concurrency": 1}, run
+    ).run
+    trial = run_ctx.trial
+    trial.parameters["concurrency"] = 1
+    trial.start()
     metrics = Metrics()
     sink = Sink()
-    ctx.measurements = metrics
+    run_ctx.measurements = metrics
+    ctx = run_ctx.for_trial(run, trial)
     engine = ExecutionEngine(run, Runtime(), metrics, sink, ctx)
     session = Session(
         id="session",
-        trial_id=ctx.trial.id,
+        trial_id=trial.id,
         turns=[Turn(
             id="turn",
-            request_messages=[{"role": "user", "content": "q"}],
+            request_messages=[
+                {"role": "user", "content": "q"}
+            ],
         )],
     )
     session.link()
@@ -68,7 +72,7 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
     assert calls == ["prepare", "turn", "close"]
     assert metrics.completed == ["turn"]
     assert session.status == "succeeded"
-    assert ctx.trial.status == "succeeded"
+    assert trial.status == "succeeded"
 
 
 async def test_execution_engine_skips_prepare_when_already_cancelled(
@@ -84,13 +88,24 @@ async def test_execution_engine_skips_prepare_when_already_cancelled(
             calls.append("close")
 
     run = Run(name="cancel")
-    ctx = stage_context("scheduler", {"concurrency": 1}, run).run
-    ctx.cancellation.cancel("stop")
-    engine = ExecutionEngine(run, Runtime(), Metrics(), Sink(), ctx)
+    run_ctx = stage_context(
+        "scheduler", {"concurrency": 1}, run
+    ).run
+    trial = run_ctx.trial
+    trial.parameters["concurrency"] = 1
+    trial.start()
+    run_ctx.cancellation.cancel("stop")
+    engine = ExecutionEngine(
+        run,
+        Runtime(),
+        Metrics(),
+        Sink(),
+        run_ctx.for_trial(run, trial),
+    )
 
     assert not await engine.open()
     await engine.close("cancelled")
 
     assert calls == ["close"]
-    assert ctx.trial.status == "cancelled"
-    assert ctx.trial.error == "stop"
+    assert trial.status == "cancelled"
+    assert trial.error == "stop"

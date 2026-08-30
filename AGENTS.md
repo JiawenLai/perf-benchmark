@@ -72,7 +72,8 @@ loader
 ### Scheduler Plugin
 
 - 管理 admission、排序、并发、worker 和有界预取。
-- 只与 `SessionStream` 和 `SessionRunner` 交互。
+- 只与 `TrialController` 交互；每个打开的 Trial 提供可重放的 `SessionStream` 和 `SessionRunner`。
+- 可以创建一个 Trial，或创建严格串行执行的多个 sweep Trial。
 - 不得访问 runtime、metrics collector 或 result sink 的内部实现。
 
 ## Stage Plugin 规则
@@ -87,9 +88,14 @@ loader
 
 ## Hook 规则
 
-Hook 是可选扩展，不是 Stage 实现。
+Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor Event 可以修改数据流。
 
-- `request.before_send` 是 MVP 唯一的 inline interceptor，可以修改待发送请求的 URL、headers 或 body。
+- `run.before_start` 只允许修改 name 和 metadata。
+- `trial.before_start` 只允许修改 name 和 metadata，不允许修改 parameters。
+- `session.before_start` 只允许修改 metadata。
+- `turn.before_execute` 只允许修改 request_messages 和 metadata。
+- `request.before_send` 可以修改待发送请求的 URL、headers 或 body。
+- ID、parent ID、ordinal、status、measurements、并发和取消决策始终由底座或 Stage Plugin 管理。
 - Fact Hook 通过后台 worker 观察不可变 snapshot。
 - Background Hook 失败只记录日志和计数，不改变 Run 状态。
 - 高频 Fact 队列可以丢弃 Hook 观察事件，但核心 MeasurementFact 绝不能丢失。

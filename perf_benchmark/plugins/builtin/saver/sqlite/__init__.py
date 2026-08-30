@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any
+from typing import Any, cast
 
 from perf_benchmark.core.lifecycle import (
     SAVER_ARTIFACT_CREATED,
@@ -15,17 +15,17 @@ from perf_benchmark.core.lifecycle import (
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
+from perf_benchmark.pipeline.contracts import (
+    MetricPoint,
+    MetricRecord,
+    MetricWindowRecord,
+    RunSummary,
+    StatisticMetadata,
+    SweepPointRecord,
+    TrialRecord,
+)
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.plugins.builtin.saver.sqlite.schema import ResultDatabase
-
-
-def _json(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        default=str,
-    )
 
 
 class SQLiteResultReader:
@@ -36,7 +36,7 @@ class SQLiteResultReader:
     def location(self) -> str:
         return str(self.path)
 
-    def summary(self, run_id: str) -> Mapping[str, object]:
+    def summary(self, run_id: str) -> RunSummary:
         with sqlite3.connect(self.path) as connection:
             run = connection.execute(
                 "SELECT name,status,error FROM runs WHERE run_id=?",
@@ -65,42 +65,143 @@ class SQLiteResultReader:
             "metric_count": counts[3],
         }
 
+    def trials(self, run_id: str) -> tuple[TrialRecord, ...]:
+        with sqlite3.connect(self.path) as connection:
+            rows = connection.execute(
+                "SELECT trial_id,name,ordinal,status,error,parameters_json,"
+                "metadata_json,session_count,turn_count FROM trials "
+                "WHERE run_id=? ORDER BY ordinal",
+                [run_id],
+            ).fetchall()
+        return tuple(TrialRecord(
+            trial_id=str(row[0]),
+            name=str(row[1]),
+            ordinal=int(row[2]),
+            status=str(row[3]),
+            error=str(row[4]) if row[4] is not None else None,
+            parameters=_json_object(row[5]),
+            metadata=_json_object(row[6]),
+            session_count=int(row[7]),
+            turn_count=int(row[8]),
+        ) for row in rows)
+
+    def metric_windows(
+        self,
+        run_id: str,
+        *,
+        scope: str,
+        scope_id: str,
+    ) -> tuple[MetricWindowRecord, ...]:
+        with sqlite3.connect(self.path) as connection:
+            rows = connection.execute(
+                "SELECT window,start_ns,end_ns,duration_s,availability,"
+                "unavailable_reason FROM metric_windows "
+                "WHERE run_id=? AND scope=? AND scope_id=? "
+                "ORDER BY CASE window "
+                "WHEN 'overall' THEN 0 WHEN 'last30s' THEN 1 "
+                "WHEN 'drop_first_20pct' THEN 2 "
+                "WHEN 'steady_occupancy' THEN 3 "
+                "WHEN 'steady_strip_10pct' THEN 4 ELSE 5 END",
+                [run_id, scope, scope_id],
+            ).fetchall()
+        return tuple(MetricWindowRecord(
+            window=str(row[0]),
+            start_ns=int(row[1]) if row[1] is not None else None,
+            end_ns=int(row[2]) if row[2] is not None else None,
+            duration_s=float(row[3]) if row[3] is not None else None,
+            availability=str(row[4]),
+            unavailable_reason=(
+                str(row[5]) if row[5] is not None else None
+            ),
+        ) for row in rows)
+
     def metric_points(
         self,
         run_id: str,
+        *,
+        scope: str,
+        scope_id: str,
+        window: str,
         names: Collection[str] | None = None,
-    ) -> Mapping[str, Mapping[str, object]]:
-        params: list[object] = [run_id]
-        where = "run_id=?"
+    ) -> Mapping[str, MetricRecord]:
+        params: list[object] = [run_id, scope, scope_id, window]
+        where = "run_id=? AND scope=? AND scope_id=? AND window=?"
         if names:
             ordered = tuple(sorted(set(names)))
             where += f" AND metric IN ({','.join('?' for _ in ordered)})"
             params.extend(ordered)
         with sqlite3.connect(self.path) as connection:
             rows = connection.execute(
-                "SELECT metric,statistic,value,unit,availability,"
-                "unavailable_reason,source FROM metric_points "
+                "SELECT metric,statistic,value,unit,formula_version,"
+                "availability,unavailable_reason,source,valid_sample_count,"
+                "expected_sample_count,missing_sample_count FROM metric_points "
                 f"WHERE {where} ORDER BY metric,statistic",
                 params,
             ).fetchall()
-        result: dict[str, dict[str, object]] = {}
-        for metric, statistic, value, unit, availability, reason, source in rows:
-            point = result.setdefault(metric, {
-                "unit": unit,
-                "availability": availability,
-                "unavailable_reason": reason,
-                "source": source,
-                "statistics": {},
-            })
+        result: dict[str, MetricRecord] = {}
+        for row in rows:
+            metric, statistic, value, unit, version = row[:5]
+            availability, reason, source = row[5:8]
+            if metric not in result:
+                result[metric] = MetricRecord(
+                    unit=str(unit),
+                    formula_version=str(version),
+                    availability="unavailable",
+                    unavailable_reason=(
+                        str(reason) if reason is not None else None
+                    ),
+                    source=str(source) if source is not None else None,
+                    statistics={},
+                    statistic_metadata={},
+                )
+            point = result[metric]
             point["statistics"][statistic] = value
+            point["statistic_metadata"][statistic] = StatisticMetadata(
+                availability=str(availability),
+                unavailable_reason=(
+                    str(reason) if reason is not None else None
+                ),
+                source=str(source) if source is not None else None,
+                valid_sample_count=row[8],
+                expected_sample_count=row[9],
+                missing_sample_count=row[10],
+            )
+            if availability == "available":
+                point["availability"] = "available"
+                point["unavailable_reason"] = None
         return result
+
+    def sweep_points(self, run_id: str) -> tuple[SweepPointRecord, ...]:
+        trials = self.trials(run_id)
+        ordered: dict[str, SweepPointRecord] = {}
+        for trial in trials:
+            parameters = trial["parameters"]
+            point_id = parameters.get("sweep_point_id")
+            if point_id and point_id not in ordered:
+                concurrency = parameters.get("concurrency")
+                if not isinstance(concurrency, int) or isinstance(concurrency, bool):
+                    raise TypeError("sweep concurrency must be an integer")
+                ordered[str(point_id)] = SweepPointRecord(
+                    sweep_point_id=str(point_id),
+                    concurrency=concurrency,
+                )
+        with sqlite3.connect(self.path) as connection:
+            stored = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT DISTINCT scope_id FROM metric_points "
+                    "WHERE run_id=? AND scope='sweep-point'",
+                    [run_id],
+                )
+            }
+        return tuple(value for key, value in ordered.items() if key in stored)
 
 
 class _SQLiteBackend:
     def __init__(self, path: Path, run_row: tuple) -> None:
         self.path = path
         self.run_row = run_row
-        self.connection = None
+        self.connection: sqlite3.Connection
         self.pending = 0
 
     def open(self) -> None:
@@ -109,72 +210,58 @@ class _SQLiteBackend:
             "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             self.run_row,
         )
+        self.connection.commit()
 
     def write_batch(self, items: list[object]) -> None:
-        for kind, payload in items:
+        for item in items:
+            kind, payload = cast(tuple[str, Any], item)
             if kind == "trial":
                 self.connection.execute(
-                    "INSERT INTO trials VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(trial_id) DO UPDATE SET "
-                    "status=excluded.status, started_at=excluded.started_at, "
-                    "finished_at=excluded.finished_at, error=excluded.error, "
-                    "session_count=excluded.session_count, "
-                    "turn_count=excluded.turn_count",
+                    "INSERT OR REPLACE INTO trials VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     payload,
                 )
             elif kind == "session":
-                row, metrics, measurements = payload
                 self.connection.execute(
-                    "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(session_id) DO UPDATE SET "
-                    "status=excluded.status, started_at=excluded.started_at, "
-                    "finished_at=excluded.finished_at, error=excluded.error, "
-                    "metadata_json=excluded.metadata_json, "
-                    "metrics_json=excluded.metrics_json",
-                    row,
-                )
-                self._replace_metrics("session", row[0], metrics)
-                self._replace_measurements(
-                    "session", row[0], measurements
+                    "INSERT OR REPLACE INTO sessions VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?)",
+                    payload,
                 )
             elif kind == "turn":
-                row, metrics, measurements = payload
                 self.connection.execute(
-                    "INSERT INTO turns VALUES "
-                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(turn_id) DO UPDATE SET "
-                    "status=excluded.status, started_at=excluded.started_at, "
-                    "finished_at=excluded.finished_at, error=excluded.error, "
-                    "response_json=excluded.response_json, "
-                    "usage_json=excluded.usage_json, "
-                    "measurements_json=excluded.measurements_json, "
-                    "metrics_json=excluded.metrics_json",
-                    row,
+                    "INSERT OR REPLACE INTO turns VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    payload,
                 )
-                self._replace_metrics("turn", row[0], metrics)
-                self._replace_measurements("turn", row[0], measurements)
-            elif kind == "run":
-                row, metrics, measurements = payload
-                self.connection.execute(
-                    "UPDATE runs SET status=?, started_at=?, finished_at=?, "
-                    "error=?, counts_json=? WHERE run_id=?",
-                    row,
+            elif kind == "measurements":
+                self.connection.executemany(
+                    "INSERT OR REPLACE INTO measurements VALUES (?,?,?,?,?)",
+                    payload,
                 )
-                self._replace_metrics("run", row[-1], metrics)
-                self._replace_measurements(
-                    "run", row[-1], measurements
+            elif kind == "windows":
+                self.connection.executemany(
+                    "INSERT OR REPLACE INTO metric_windows VALUES "
+                    "(?,?,?,?,?,?,?,?,?)",
+                    payload,
+                )
+            elif kind == "points":
+                self.connection.executemany(
+                    "INSERT OR REPLACE INTO metric_points VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    payload,
                 )
             self.pending += 1
         if self.pending >= 100:
             self.connection.commit()
             self.pending = 0
 
-    def commit(self) -> None:
+    def finalize(self, run_row: tuple) -> None:
+        self.connection.execute(
+            "UPDATE runs SET name=?,status=?,created_at=?,started_at=?,"
+            "finished_at=?,error=?,counts_json=? WHERE run_id=?",
+            (*run_row[1:], run_row[0]),
+        )
         self.connection.commit()
-        self.pending = 0
-
-    def rollback(self) -> None:
-        self.connection.rollback()
         self.pending = 0
 
     def close(self) -> None:
@@ -183,56 +270,23 @@ class _SQLiteBackend:
                 self.connection.commit()
             self.connection.close()
 
-    def _replace_measurements(
-        self,
-        scope: str,
-        scope_id: str,
-        rows: list[tuple],
-    ) -> None:
-        self.connection.executemany(
-            "INSERT OR REPLACE INTO measurements VALUES (?, ?, ?, ?, ?)",
-            rows,
-        )
-
-    def _replace_metrics(
-        self,
-        scope: str,
-        scope_id: str,
-        rows: list[tuple],
-    ) -> None:
-        self.connection.execute(
-            "DELETE FROM metric_points "
-            "WHERE run_id=? AND scope=? AND scope_id=?",
-            [self.run_row[0], scope, scope_id],
-        )
-        self.connection.executemany(
-            "INSERT INTO metric_points VALUES "
-            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            rows,
-        )
-
 
 class SQLiteResultSink:
     def __init__(self, path: Path, run: Run, ctx: StageContext) -> None:
         self.path = path
         self.run = run
         self.ctx = ctx
-        run_row = (
-            run.id,
-            run.name,
-            run.status,
-            run.created_at,
-            run.started_at,
-            run.finished_at,
-            run.error,
-            _json(run.counts),
+        self.backend = _SQLiteBackend(path, _run_row(run))
+        scheduler = (
+            ctx.run.config.get("pipeline", {})
+            .get("scheduler", {})
+            .get("settings", {})
         )
-        self.backend = _SQLiteBackend(path, run_row)
-        scheduler = ctx.run.config.get("pipeline", {}).get(
-            "scheduler", {}
-        )
-        concurrency = int(
-            scheduler.get("settings", {}).get("concurrency", 1)
+        values = scheduler.get("concurrencies")
+        concurrency = (
+            max(values)
+            if isinstance(values, list) and values
+            else int(scheduler.get("concurrency", 1))
         )
         self.writer = AsyncBatchWriter(
             self.backend,
@@ -240,119 +294,133 @@ class SQLiteResultSink:
             batch_size=100,
         )
         self.closed = False
+        self.finalized = False
 
     async def start(self) -> None:
         await self.writer.start()
 
-    async def write_trial(self, trial: Trial) -> None:
-        await self.writer.submit((
-            "trial",
-            (
-                trial.id,
-                self.run.id,
-                trial.ordinal,
-                trial.status,
-                trial.started_at,
-                trial.finished_at,
-                trial.error,
-                trial.session_count,
-                trial.turn_count,
-            ),
-        ))
+    async def write_turn(self, turn: Turn) -> None:
+        await self.writer.submit(("turn", (
+            turn.id,
+            turn.session_id,
+            turn.ordinal,
+            turn.status,
+            turn.started_at,
+            turn.finished_at,
+            turn.error,
+            _json(turn.request_messages),
+            _json(turn.response_messages),
+            turn.reference_output,
+            turn.estimated_input_tokens,
+            turn.reference_output_tokens,
+            _json(turn.usage),
+            _json(turn.measurements),
+            _json(turn.metrics),
+            _json(turn.metadata),
+        )))
 
     async def write_session(self, session: Session) -> None:
-        await self.writer.submit((
-            "session",
-            (
-                (
-                    session.id,
-                    session.trial_id,
-                    session.ordinal,
-                    session.status,
-                    session.started_at,
-                    session.finished_at,
-                    session.error,
-                    _json(session.metadata),
-                    _json(session.metrics),
-                ),
-                self._metric_rows(
-                    "session", session.id, session.metrics
-                ),
-                self._measurement_rows(
-                    "session", session.id, session.measurements
-                ),
-            ),
-        ))
+        await self.writer.submit(("session", (
+            session.id,
+            session.trial_id,
+            session.ordinal,
+            session.status,
+            session.started_at,
+            session.finished_at,
+            session.error,
+            _json(session.metadata),
+            _json(session.metrics),
+            len(session.turns),
+        )))
 
-    async def write_turn(self, turn: Turn) -> None:
-        await self.writer.submit((
-            "turn",
-            (
+    async def write_trial(self, trial: Trial) -> None:
+        await self.writer.submit(("trial", (
+            trial.id,
+            trial.run_id,
+            trial.name,
+            trial.ordinal,
+            trial.status,
+            _json(trial.parameters),
+            _json(trial.metadata),
+            trial.started_at,
+            trial.finished_at,
+            trial.error,
+            trial.session_count,
+            trial.turn_count,
+            trial.succeeded_turns,
+            trial.failed_turns + trial.cancelled_turns,
+        )))
+        measurements = {
+            key: value
+            for key, value in trial.measurements.items()
+            if key != "metric_windows"
+        }
+        await self._write_measurements("trial", trial.id, measurements)
+        windows = trial.measurements.get("metric_windows", ())
+        if windows:
+            await self.writer.submit(("windows", [
                 (
-                    turn.id,
-                    turn.session_id,
-                    turn.ordinal,
-                    turn.status,
-                    turn.started_at,
-                    turn.finished_at,
-                    turn.error,
-                    _json(turn.request_messages),
-                    _json(turn.response_messages),
-                    turn.reference_output,
-                    turn.estimated_input_tokens,
-                    turn.reference_output_tokens,
-                    _json(turn.usage),
-                    _json(turn.measurements),
-                    _json(turn.metrics),
-                ),
-                self._metric_rows("turn", turn.id, turn.metrics),
-                self._measurement_rows(
-                    "turn", turn.id, turn.measurements
-                ),
-            ),
-        ))
+                    self.run.id,
+                    "trial",
+                    trial.id,
+                    item["window"],
+                    item["start_ns"],
+                    item["end_ns"],
+                    item["duration_s"],
+                    item["availability"],
+                    item["unavailable_reason"],
+                )
+                for item in windows
+            ]))
+
+    async def write_metric_points(
+        self,
+        points: Collection[MetricPoint],
+    ) -> None:
+        rows = [
+            (
+                self.run.id,
+                point.scope,
+                point.scope_id,
+                point.window,
+                point.metric,
+                point.statistic,
+                point.value,
+                point.unit,
+                point.formula_version,
+                point.availability,
+                point.unavailable_reason,
+                point.source,
+                point.valid_sample_count,
+                point.expected_sample_count,
+                point.missing_sample_count,
+            )
+            for point in points
+        ]
+        for start in range(0, len(rows), 100):
+            await self.writer.submit(("points", rows[start:start + 100]))
 
     async def write_metrics(self, run: Run) -> None:
-        await self.writer.submit((
-            "run",
-            (
-                (
-                    run.status,
-                    run.started_at,
-                    run.finished_at,
-                    run.error,
-                    _json(run.counts),
-                    run.id,
-                ),
-                self._metric_rows("run", run.id, run.metrics),
-                self._measurement_rows(
-                    "run", run.id, run.measurements
-                ),
-            ),
-        ))
+        await self._write_measurements("run", run.id, run.measurements)
 
     async def finalize(self, run: Run) -> SQLiteResultReader:
-        try:
-            await self.write_metrics(run)
-            await self.writer.call(self.backend.commit)
-            await self.ctx.run.events.emit(
-                SAVER_TRANSACTION_COMMITTED,
-                stage="saver",
-                data={"path": str(self.path)},
-            )
-        except Exception as exc:
+        if not self.finalized:
             try:
-                await self.writer.call(self.backend.rollback)
-            finally:
+                await self.write_metrics(run)
+                await self.writer.call(self.backend.finalize, _run_row(run))
+                self.finalized = True
+                await self.ctx.run.events.emit(
+                    SAVER_TRANSACTION_COMMITTED,
+                    stage="saver",
+                    data={"path": str(self.path)},
+                )
+            except BaseException:
                 await self.ctx.run.events.emit(
                     SAVER_TRANSACTION_ROLLED_BACK,
                     stage="saver",
-                    data={
-                        "path": str(self.path),
-                        "error": f"{type(exc).__name__}: {exc}",
-                    },
+                    data={"path": str(self.path)},
                 )
-            raise
+                raise
         return SQLiteResultReader(self.path)
 
     async def close(self) -> None:
@@ -360,60 +428,22 @@ class SQLiteResultSink:
             await self.writer.close()
             self.closed = True
 
-    def _measurement_rows(
+    async def _write_measurements(
         self,
         scope: str,
         scope_id: str,
-        values: dict,
-    ) -> list[tuple]:
-        return [
-            (
-                self.run.id,
-                scope,
-                scope_id,
-                name,
-                _json(value),
-            )
+        values: Mapping[str, object],
+    ) -> None:
+        rows = [
+            (self.run.id, scope, scope_id, name, _json(value))
             for name, value in values.items()
         ]
-
-    def _metric_rows(
-        self,
-        scope: str,
-        scope_id: str,
-        metrics: dict,
-    ) -> list[tuple]:
-        return list(self._points(scope, scope_id, metrics))
-
-    def _points(
-        self,
-        scope: str,
-        scope_id: str,
-        metrics: dict,
-    ) -> Iterable[tuple]:
-        for metric, point in metrics.items():
-            statistics = point.get("statistics", {}) or {"value": None}
-            for statistic, value in statistics.items():
-                yield (
-                    self.run.id,
-                    scope,
-                    scope_id,
-                    metric,
-                    statistic,
-                    value,
-                    str(point.get("unit", "")),
-                    str(point.get("availability", "unavailable")),
-                    point.get("unavailable_reason"),
-                    point.get("source"),
-                )
+        if rows:
+            await self.writer.submit(("measurements", rows))
 
 
 class SQLiteSaver:
-    async def open(
-        self,
-        run: Run,
-        ctx: StageContext,
-    ) -> SQLiteResultSink:
+    async def open(self, run: Run, ctx: StageContext) -> SQLiteResultSink:
         value = ctx.settings.get("path")
         if not value:
             raise ValueError("path is required")
@@ -436,13 +466,37 @@ class SQLiteSaver:
         return sink
 
 
+def _run_row(run: Run) -> tuple:
+    return (
+        run.id,
+        run.name,
+        run.status,
+        run.created_at,
+        run.started_at,
+        run.finished_at,
+        run.error,
+        _json(run.counts),
+    )
+
+
+def _json(value) -> str:
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+
+
+def _json_object(value: str) -> dict[str, Any]:
+    decoded = json.loads(value)
+    if not isinstance(decoded, dict):
+        raise TypeError("stored JSON value must be an object")
+    return decoded
+
+
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
         "sqlite",
         "saver",
         SQLiteSaver,
-        "3",
-        "Asynchronously persist streaming benchmark results",
+        "5",
+        "Persist windowed Trial and sweep-point metrics",
     ))
 
 

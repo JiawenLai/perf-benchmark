@@ -3,17 +3,42 @@ import pytest
 from perf_benchmark.core.models import Run, Turn
 from perf_benchmark.pipeline.measurement import MeasurementFact
 from perf_benchmark.plugins.builtin.metrics.standard import StandardMetrics
+from perf_benchmark.plugins.builtin.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.builtin.metrics.standard.distributions import (
+    repetition_statistics,
+)
+from perf_benchmark.plugins.builtin.metrics.standard.windows import (
+    WINDOW_ORDER,
+    measurement_windows,
+)
 
 
-async def test_metrics_collects_online_facts_and_finalizes_with_duckdb(stage_context) -> None:
+async def test_standard_metrics_builds_complete_five_window_matrix(
+    stage_context,
+) -> None:
     run = Run(name="metrics")
-    ctx = stage_context("metrics", run=run)
-    collector = await StandardMetrics().bind(run, ctx)
+    ctx = stage_context(
+        "metrics",
+        {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}},
+        run,
+    )
+    trial = ctx.run.trial
+    trial.parameters["concurrency"] = 1
+    trial.status = "succeeded"
+    runtime = await StandardMetrics().bind(run, ctx)
+    collector = await runtime.open_trial(trial)
     turn = Turn(
-        id="turn", request_messages=[], status="succeeded",
+        id="turn",
+        request_messages=[],
+        status="succeeded",
         estimated_input_tokens=20,
-        usage={"prompt_tokens": 20, "completion_tokens": 5, "cached_tokens": 2},
+        usage={
+            "prompt_tokens": 20,
+            "completion_tokens": 5,
+            "cached_tokens": 2,
+        },
         measurements={
+            "started_ns": 1_000_000_000,
             "request_started_ns": 1_000_000_000,
             "first_output_ns": 1_100_000_000,
             "request_finished_ns": 1_300_000_000,
@@ -21,23 +46,109 @@ async def test_metrics_collects_online_facts_and_finalizes_with_duckdb(stage_con
         },
     )
     await collector.record(MeasurementFact(
-        "stream.chunk", 1_100_000_000, run.id, turn_id=turn.id
+        "scheduler.occupancy",
+        1_000_000_000,
+        run.id,
+        trial_id=trial.id,
+        data={"kind": "in_flight", "value": 1},
     ))
     await collector.record(MeasurementFact(
-        "stream.chunk", 1_120_000_000, run.id, turn_id=turn.id
+        "stream.chunk",
+        1_100_000_000,
+        run.id,
+        trial_id=trial.id,
+        turn_id=turn.id,
+    ))
+    await collector.record(MeasurementFact(
+        "stream.chunk",
+        1_120_000_000,
+        run.id,
+        trial_id=trial.id,
+        turn_id=turn.id,
     ))
     await collector.complete_turn(turn)
     await collector.record(MeasurementFact(
-        "session.completed", 1_300_000_000, run.id,
-        data={"status": "succeeded", "duration_ms": 300.0, "turns": 1},
+        "scheduler.occupancy",
+        1_300_000_000,
+        run.id,
+        trial_id=trial.id,
+        data={"kind": "in_flight", "value": 0},
     ))
-    await collector.finalize(run)
+    await collector.record(MeasurementFact(
+        "session.completed",
+        1_300_000_000,
+        run.id,
+        trial_id=trial.id,
+        data={
+            "status": "succeeded",
+            "duration_ms": 300.0,
+            "turns": 1,
+            "completed_turns": 1,
+        },
+    ))
+    points = await collector.finalize(trial)
     await collector.close()
+    assert await runtime.finalize(run) == ()
+    await runtime.close()
 
-    assert run.metrics["ttft"]["statistics"]["p50"] == 100.0
-    assert run.metrics["tpot"]["statistics"]["p50"] == 50.0
-    assert run.metrics["itl"]["statistics"]["p50"] == 20.0
-    assert run.metrics["workload_rps"]["statistics"]["value"] == pytest.approx(10 / 3)
-    assert run.metrics["tpot"]["statistics"]["twm"] == 50.0
-    assert run.metrics["actual_in_flight_concurrency"]["statistics"]["value"] == 0.0
-    assert run.metrics["goodput_rate"]["unavailable_reason"] == "slo_not_configured"
+    assert tuple(
+        item["window"] for item in trial.measurements["metric_windows"]
+    ) == WINDOW_ORDER
+    assert len(points) == sum(
+        len(definition.statistics) for definition in METRIC_CATALOG.values()
+    ) * len(WINDOW_ORDER)
+    overall = {
+        (point.metric, point.statistic): point
+        for point in points
+        if point.window == "overall"
+    }
+    assert overall[("ttft", "p50")].value == 100.0
+    assert overall[("tpot", "p50")].value == 50.0
+    assert overall[("tpot", "twm")].value == 50.0
+    assert overall[("itl", "p50")].value == 20.0
+    assert overall[("prefill_throughput", "hm")].value == 200.0
+    assert overall[("ttft", "tm")].value == 100.0
+    assert overall[("workload_rps", "value")].value == pytest.approx(10 / 3)
+    assert (
+        overall[("goodput_rate", "value")].unavailable_reason
+        == "slo_not_configured"
+    )
+
+
+def test_measurement_windows_are_time_windows() -> None:
+    windows, diagnostics = measurement_windows(
+        (0, 100_000_000_000),
+        [
+            (0, 0),
+            (10_000_000_000, 4),
+            (80_000_000_000, 0),
+        ],
+        4,
+        min_ratio=0.9,
+        min_duration_s=1.0,
+    )
+    by_name = {window.name: window for window in windows}
+    assert by_name["last30s"].start_ns == 70_000_000_000
+    assert by_name["drop_first_20pct"].start_ns == 20_000_000_000
+    assert by_name["steady_occupancy"].start_ns == 10_000_000_000
+    assert by_name["steady_occupancy"].end_ns == 80_000_000_000
+    assert by_name["steady_strip_10pct"].start_ns == 17_000_000_000
+    assert by_name["steady_strip_10pct"].end_ns == 73_000_000_000
+    assert diagnostics["steady_occupancy_threshold"] == 4
+
+
+def test_repetition_statistics_cover_all_nine_summaries() -> None:
+    summary = repetition_statistics([1.0, 2.0, 3.0], "point")
+    assert set(summary) == {
+        "median",
+        "mean",
+        "mad",
+        "cv",
+        "min",
+        "max",
+        "trimmed_mean_10pct",
+        "bootstrap_median_ci_lower",
+        "bootstrap_median_ci_upper",
+    }
+    assert summary["median"] == 2.0
+    assert summary["trimmed_mean_10pct"] == 2.0

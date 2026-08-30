@@ -7,7 +7,13 @@ from time import perf_counter_ns
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from perf_benchmark.core.lifecycle import HANDLER_FAILED, INTERCEPTOR_EVENTS, LifecycleEvent, utc_now
+from perf_benchmark.core.lifecycle import (
+    HANDLER_FAILED,
+    INTERCEPTOR_EVENTS,
+    INTERCEPTOR_FIELDS,
+    LifecycleEvent,
+    utc_now,
+)
 from perf_benchmark.core.models import Run
 from perf_benchmark.hooks.contracts import HookContext, LifecycleHook
 from perf_benchmark.hooks.registry import HookRegistry
@@ -111,6 +117,25 @@ class EventDispatcher:
                 self._run.dropped_hook_event_count += 1
                 logger.warning("hook event dropped hook=%s event=%s", worker.name, name)
         return current
+
+    async def intercept(
+        self,
+        name: str,
+        payload: Mapping[str, Any],
+        **event_fields: Any,
+    ) -> dict[str, Any]:
+        if name not in INTERCEPTOR_EVENTS:
+            raise ValueError(f"not an interceptor event: {name}")
+        original = dict(payload)
+        result = await self.emit(name, dict(original), **event_fields)
+        if not isinstance(result, Mapping):
+            raise TypeError(f"{name} must return a mapping")
+        unknown = set(result) - set(INTERCEPTOR_FIELDS[name])
+        if unknown:
+            raise ValueError(
+                f"{name} returned unsupported fields: {', '.join(sorted(unknown))}"
+            )
+        return {**original, **dict(result)}
 
     async def _work(self, worker: _Worker) -> None:
         while True:

@@ -94,6 +94,7 @@ class Session:
 @dataclass(slots=True)
 class Trial:
     id: str = field(default_factory=lambda: new_id("trial"))
+    name: str = "trial"
     run_id: str | None = None
     ordinal: int = 0
     status: str = "pending"
@@ -107,6 +108,8 @@ class Trial:
     cancelled_turns: int = 0
     measurements: dict[str, Any] = field(default_factory=dict)
     metrics: dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def start(self) -> None:
         self.status = "running"
@@ -158,6 +161,7 @@ class Run:
     started_at: str | None = None
     finished_at: str | None = None
     trial_ids: list[str] = field(default_factory=list)
+    trial_outcomes: list[tuple[str, str | None]] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     event_counts: dict[str, int] = field(default_factory=dict)
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
@@ -177,12 +181,36 @@ class Run:
         trial.run_id = self.id
         self.trial_ids.append(trial.id)
 
-    def finish(self, trial: Trial) -> None:
-        self.status = trial.status
-        self.error = (
-            trial.error if trial.status == "succeeded"
-            else trial.error or f"trial {trial.id} {trial.status}"
+    def observe_trial(self, trial: Trial) -> None:
+        self.trial_outcomes.append((trial.status, trial.error))
+        self.counts["trials"] = len(self.trial_outcomes)
+        self.counts["sessions"] = self.counts.get("sessions", 0) + trial.session_count
+        self.counts["turns"] = self.counts.get("turns", 0) + trial.turn_count
+        self.counts["succeeded_turns"] = (
+            self.counts.get("succeeded_turns", 0) + trial.succeeded_turns
         )
+        self.counts["failed_turns"] = (
+            self.counts.get("failed_turns", 0) + trial.failed_turns
+        )
+        self.counts["cancelled_turns"] = (
+            self.counts.get("cancelled_turns", 0) + trial.cancelled_turns
+        )
+
+    def finish(self, cancellation_reason: str | None = None) -> None:
+        if cancellation_reason is not None:
+            self.status = "cancelled"
+            self.error = cancellation_reason
+        else:
+            cancelled = next(
+                (error for status, error in self.trial_outcomes if status == "cancelled"),
+                None,
+            )
+            failed = next(
+                (error for status, error in self.trial_outcomes if status == "failed"),
+                None,
+            )
+            self.status = "cancelled" if cancelled else "failed" if failed else "succeeded"
+            self.error = cancelled or failed
         self.finished_at = now()
         self.measurements["completed_ns"] = perf_counter_ns()
 

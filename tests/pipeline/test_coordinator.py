@@ -12,7 +12,8 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     expected = {
         "loader": ("openqa-jsonl",), "normalization": ("openqa",),
         "selector": ("token-length",), "executor": ("openai-chat",),
-        "scheduler": ("closed-loop",), "metrics": ("standard",),
+        "scheduler": ("closed-loop", "sweep-concurrency"),
+        "metrics": ("standard",),
         "saver": ("sqlite",), "exporter": ("console",),
     }
     assert {stage: registry.names(stage) for stage in StageRegistry.STAGES} == expected

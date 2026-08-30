@@ -40,11 +40,14 @@ class TokenLengthSelector:
                     connection.unregister("_batch")
                 if not initialized:
                     raise ValueError("selector received no normalized records")
-                qualified = int(connection.execute(
+                qualified_row = connection.execute(
                     "SELECT count(DISTINCT session_id) FROM canonical "
                     "WHERE estimated_input_tokens > ? AND reference_output_tokens < ?",
                     [input_gt, output_lt],
-                ).fetchone()[0])
+                ).fetchone()
+                if qualified_row is None:
+                    raise RuntimeError("selector count query returned no row")
+                qualified = int(qualified_row[0])
                 if qualified < limit:
                     raise ValueError(
                         f"only {qualified} of {candidates} candidates satisfy "

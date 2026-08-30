@@ -11,13 +11,13 @@ from perf_benchmark.core.lifecycle import (
     USAGE_RECEIVED,
 )
 from perf_benchmark.core.models import Turn
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import TrialContext
 
 
 async def consume(
     response,
     turn: Turn,
-    ctx: RunContext,
+    ctx: TrialContext,
     *,
     session_id: str,
 ) -> list[dict]:
@@ -119,7 +119,7 @@ def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
 async def _apply(
     event: dict[str, Any],
     turn: Turn,
-    ctx: RunContext,
+    ctx: TrialContext,
     session_id: str,
     content: list[str],
     reasoning: list[str],

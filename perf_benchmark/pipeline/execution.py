@@ -14,28 +14,31 @@ from perf_benchmark.core.lifecycle import (
     RUNTIME_PREPARE_FAILED,
     RUNTIME_PREPARE_STARTED,
     SCHEDULER_CONCURRENCY_CHANGED,
+    SESSION_BEFORE_START,
     SESSION_COMPLETED,
     SESSION_STARTED,
-    TRIAL_COMPLETED,
-    TRIAL_STARTED,
     TURN_ATTEMPT_COMPLETED,
     TURN_ATTEMPT_FAILED,
     TURN_ATTEMPT_STARTED,
+    TURN_BEFORE_EXECUTE,
     TURN_CANCELLED,
     TURN_COMPLETED,
     TURN_FAILED,
     TURN_STARTED,
 )
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import TrialContext
 
 
-async def _interruptible(operation, ctx: RunContext):
+async def _interruptible(operation, ctx: TrialContext):
     if ctx.cancellation.is_cancelled():
         return False, None
     task = asyncio.create_task(operation())
     cancelled = asyncio.create_task(ctx.cancellation.wait())
-    done, _ = await asyncio.wait({task, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+    done, _ = await asyncio.wait(
+        {task, cancelled},
+        return_when=asyncio.FIRST_COMPLETED,
+    )
     if cancelled in done:
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -48,7 +51,14 @@ async def _interruptible(operation, ctx: RunContext):
 
 
 class ExecutionEngine:
-    def __init__(self, run: Run, runtime, metrics, sink, ctx: RunContext) -> None:
+    def __init__(
+        self,
+        run: Run,
+        runtime,
+        metrics,
+        sink,
+        ctx: TrialContext,
+    ) -> None:
         self.domain_run = run
         self.runtime = runtime
         self.metrics = metrics
@@ -60,32 +70,32 @@ class ExecutionEngine:
         self.active_sessions = 0
         self.in_flight = 0
         self.prepared = False
-        self.opened = False
         self.closed = False
 
     async def open(self) -> bool:
-        self.trial.start()
-        await self.sink.write_trial(self.trial)
-        await self.ctx.events.emit(
-            TRIAL_STARTED, stage="scheduler", trial_id=self.trial.id
-        )
-        self.opened = True
         await self.ctx.events.emit(
             RUNTIME_CREATED,
             stage="executor",
+            trial_id=self.trial.id,
             data={"runtime": type(self.runtime).__name__},
         )
         if self.ctx.cancellation.is_cancelled():
             return False
-        await self.ctx.events.emit(RUNTIME_PREPARE_STARTED, stage="executor")
+        await self.ctx.events.emit(
+            RUNTIME_PREPARE_STARTED,
+            stage="executor",
+            trial_id=self.trial.id,
+        )
         try:
             completed, _ = await _interruptible(
-                lambda: self.runtime.prepare(self.domain_run, self.ctx), self.ctx
+                lambda: self.runtime.prepare(self.domain_run, self.ctx),
+                self.ctx,
             )
         except BaseException as exc:
             await self.ctx.events.emit(
                 RUNTIME_PREPARE_FAILED,
                 stage="executor",
+                trial_id=self.trial.id,
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
@@ -93,17 +103,35 @@ class ExecutionEngine:
             await self.ctx.events.emit(
                 RUNTIME_PREPARE_FAILED,
                 stage="executor",
-                data={"error": self.ctx.cancellation.reason, "cancelled": True},
+                trial_id=self.trial.id,
+                data={
+                    "error": self.ctx.cancellation.reason,
+                    "cancelled": True,
+                },
             )
             return False
         self.prepared = True
-        await self.ctx.events.emit(RUNTIME_PREPARE_COMPLETED, stage="executor")
+        await self.ctx.events.emit(
+            RUNTIME_PREPARE_COMPLETED,
+            stage="executor",
+            trial_id=self.trial.id,
+        )
         return True
 
     async def run(self, session: Session) -> None:
         if self.ctx.cancellation.is_cancelled():
             await self.cancel(session, self.ctx.cancellation.reason)
             return
+        payload = await self.ctx.events.intercept(
+            SESSION_BEFORE_START,
+            {"metadata": dict(session.metadata)},
+            stage="scheduler",
+            trial_id=self.trial.id,
+            session_id=session.id,
+        )
+        if not isinstance(payload["metadata"], dict):
+            raise TypeError("session.before_start metadata must be an object")
+        session.metadata = dict(payload["metadata"])
         session.start()
         await self.sink.write_session(session)
         await self.ctx.events.emit(
@@ -153,7 +181,11 @@ class ExecutionEngine:
         if self.closed:
             return
         close_error: BaseException | None = None
-        await self.ctx.events.emit(RUNTIME_CLOSE_STARTED, stage="executor")
+        await self.ctx.events.emit(
+            RUNTIME_CLOSE_STARTED,
+            stage="executor",
+            trial_id=self.trial.id,
+        )
         try:
             await self.runtime.close()
         except BaseException as exc:
@@ -161,36 +193,58 @@ class ExecutionEngine:
             await self.ctx.events.emit(
                 RUNTIME_CLOSE_FAILED,
                 stage="executor",
+                trial_id=self.trial.id,
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
         else:
-            await self.ctx.events.emit(RUNTIME_CLOSE_COMPLETED, stage="executor")
+            await self.ctx.events.emit(
+                RUNTIME_CLOSE_COMPLETED,
+                stage="executor",
+                trial_id=self.trial.id,
+            )
         if outcome == "cancelled":
-            self.trial.finish(cancellation_reason=self.ctx.cancellation.reason)
+            self.trial.finish(
+                cancellation_reason=self.ctx.cancellation.reason
+            )
         elif outcome == "failed":
             reason = (
-                f"{type(error).__name__}: {error}" if error is not None
+                f"{type(error).__name__}: {error}"
+                if error is not None
                 else "execution failed"
             )
             self.trial.finish(failure_reason=reason)
         else:
             self.trial.finish()
-        await self.sink.write_trial(self.trial)
-        await self.ctx.events.emit(
-            TRIAL_COMPLETED,
-            stage="scheduler",
-            trial_id=self.trial.id,
-            data={
-                "status": self.trial.status,
-                "sessions": self.trial.session_count,
-                "turns": self.trial.turn_count,
-            },
-        )
         self.closed = True
         if close_error is not None:
             raise close_error
 
     async def _run_turn(self, session: Session, turn: Turn) -> None:
+        payload = await self.ctx.events.intercept(
+            TURN_BEFORE_EXECUTE,
+            {
+                "request_messages": [
+                    dict(message) for message in turn.request_messages
+                ],
+                "metadata": dict(turn.metadata),
+            },
+            stage="executor",
+            trial_id=self.trial.id,
+            session_id=session.id,
+            turn_id=turn.id,
+        )
+        messages = payload["request_messages"]
+        metadata = payload["metadata"]
+        if (
+            not isinstance(messages, (list, tuple))
+            or not all(isinstance(message, dict) for message in messages)
+            or not isinstance(metadata, dict)
+        ):
+            raise TypeError(
+                "turn.before_execute requires request_messages list and metadata object"
+            )
+        turn.request_messages = [dict(message) for message in messages]
+        turn.metadata = dict(metadata)
         turn.start()
         turn.measurements["attempts"] = 1
         await self.ctx.events.emit(
@@ -219,7 +273,10 @@ class ExecutionEngine:
         await self._occupancy("in_flight", 1)
         try:
             completed, response = await _interruptible(
-                lambda: self.runtime.execute_turn(session, turn, self.ctx), self.ctx
+                lambda: self.runtime.execute_turn(
+                    session, turn, self.ctx
+                ),
+                self.ctx,
             )
             if not completed:
                 turn.cancel(self.ctx.cancellation.reason)
@@ -254,8 +311,10 @@ class ExecutionEngine:
         await self.metrics.complete_turn(turn)
         await self.sink.write_turn(turn)
         event_name = (
-            TURN_COMPLETED if turn.status == "succeeded"
-            else TURN_CANCELLED if turn.status == "cancelled"
+            TURN_COMPLETED
+            if turn.status == "succeeded"
+            else TURN_CANCELLED
+            if turn.status == "cancelled"
             else TURN_FAILED
         )
         await self.ctx.events.emit(
@@ -269,7 +328,10 @@ class ExecutionEngine:
 
     async def _finish_session(self, session: Session) -> None:
         session.finish()
-        duration = session.measurements["completed_ns"] - session.measurements["started_ns"]
+        duration = (
+            session.measurements["completed_ns"]
+            - session.measurements["started_ns"]
+        )
         session.metrics["session_duration"] = _scalar(
             duration / 1e6, "ms", "scheduler"
         )
@@ -283,6 +345,9 @@ class ExecutionEngine:
                 "status": session.status,
                 "duration_ms": duration / 1e6,
                 "turns": len(session.turns),
+                "completed_turns": sum(
+                    turn.status == "succeeded" for turn in session.turns
+                ),
             },
         )
         await self.sink.write_session(session)
@@ -295,14 +360,6 @@ class ExecutionEngine:
         )
         async with self.aggregate_lock:
             self.trial.observe(session)
-            self.domain_run.counts["sessions"] = (
-                self.domain_run.counts.get("sessions", 0) + 1
-            )
-            self.domain_run.counts["turns"] = (
-                self.domain_run.counts.get("turns", 0) + len(
-                session.turns
-                )
-            )
 
     async def _occupancy(self, kind: str, delta: int) -> None:
         async with self.occupancy_lock:

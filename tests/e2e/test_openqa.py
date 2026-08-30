@@ -48,6 +48,13 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     config["pipeline"]["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
     config["pipeline"]["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
     config["pipeline"]["executor"]["settings"]["model"] = "mock"
+    config["pipeline"]["scheduler"]["settings"] = {
+        "concurrencies": [1, 2],
+        "repetitions": 2,
+    }
+    config["pipeline"]["metrics"]["settings"] = {
+        "steady": {"min_ratio": 0.9, "min_duration_s": 0.000001}
+    }
     config["pipeline"]["saver"]["settings"]["path"] = str(tmp_path / "openqa.db")
     try:
         run = await Coordinator().execute(config, base_dir=base_dir)
@@ -57,24 +64,52 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
     summary = reader.summary(run.id)
-    assert summary["trial_count"] == 1
-    assert summary["session_count"] == 10
-    assert summary["turn_count"] == 10
+    assert summary["trial_count"] == 4
+    assert summary["session_count"] == 40
+    assert summary["turn_count"] == 40
     assert summary["metric_count"] > 0
-    assert len(requests) == 10
+    assert len(requests) == 40
+    trials = reader.trials(run.id)
+    assert all(
+        len(reader.metric_windows(
+            run.id,
+            scope="trial",
+            scope_id=trial["trial_id"],
+        )) == 5
+        for trial in trials
+    )
+    overall = reader.metric_points(
+        run.id,
+        scope="trial",
+        scope_id=trials[0]["trial_id"],
+        window="overall",
+    )
+    assert len(overall) == 58
+    assert len(reader.sweep_points(run.id)) == 2
+    repeated = reader.metric_points(
+        run.id,
+        scope="sweep-point",
+        scope_id="concurrency-1",
+        window="overall",
+        names={"ttft"},
+    )
+    assert "p50_median" in repeated["ttft"]["statistics"]
     assert run.event_counts["run.completed"] == 1
-    assert run.event_counts["request.first_output"] == 10
+    assert run.event_counts["request.first_output"] == 40
     assert not hasattr(run, "events")
 
 
-@pytest.mark.real_e2e
-@pytest.mark.skipif(
-    os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
-    reason="set PERF_BENCHMARK_REAL_E2E=1 to use local Ollama",
-)
-async def test_openqa_example_with_real_ollama() -> None:
+# @pytest.mark.real_e2e
+# @pytest.mark.skipif(
+#     os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
+#     reason="set PERF_BENCHMARK_REAL_E2E=1 to use local Ollama",
+# )
+async def test_openqa_example_with_real_ollama(tmp_path) -> None:
     config, base_dir = load_config(EXAMPLE_CONFIG)
+    config["pipeline"]["saver"]["settings"]["path"] = str(
+        tmp_path / "openqa-real.db"
+    )
     run = await Coordinator().execute(config, base_dir=base_dir)
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
-    assert reader.summary(run.id)["turn_count"] == 10
+    assert reader.summary(run.id)["turn_count"] == 30

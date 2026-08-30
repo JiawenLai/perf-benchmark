@@ -2,7 +2,13 @@ import asyncio
 
 import pytest
 
-from perf_benchmark.core.lifecycle import REQUEST_BEFORE_SEND
+from perf_benchmark.core.lifecycle import (
+    REQUEST_BEFORE_SEND,
+    RUN_BEFORE_START,
+    SESSION_BEFORE_START,
+    TRIAL_BEFORE_START,
+    TURN_BEFORE_EXECUTE,
+)
 from perf_benchmark.core.models import Run
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
@@ -33,7 +39,7 @@ async def test_interceptors_chain_and_failures_block(tmp_path) -> None:
             ],
         }}, HookContext(run.id, run.name, tmp_path),
     )
-    result = await dispatcher.emit(
+    result = await dispatcher.intercept(
         REQUEST_BEFORE_SEND, {"url": "x", "headers": {}, "body": {}}
     )
     await dispatcher.close()
@@ -78,3 +84,64 @@ def test_fact_hook_cannot_be_inline(tmp_path) -> None:
             {"events": {"turn.completed": [{"hook": "hook", "mode": "inline"}]}},
             HookContext(run.id, run.name, tmp_path),
         )
+
+
+@pytest.mark.parametrize(
+    "event,payload,field",
+    [
+        (RUN_BEFORE_START, {"name": "run", "metadata": {}}, "metadata"),
+        (TRIAL_BEFORE_START, {"name": "trial", "metadata": {}}, "metadata"),
+        (SESSION_BEFORE_START, {"metadata": {}}, "metadata"),
+        (
+            TURN_BEFORE_EXECUTE,
+            {"request_messages": [], "metadata": {}},
+            "metadata",
+        ),
+    ],
+)
+async def test_domain_interceptors_modify_only_declared_payload(
+    tmp_path, event, payload, field,
+) -> None:
+    class Annotate:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, lifecycle, value, ctx):
+            value[field]["hooked"] = True
+            return value
+
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run,
+        _registry(annotate=Annotate),
+        {"events": {event: [{"hook": "annotate"}]}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+    result = await dispatcher.intercept(event, payload)
+    await dispatcher.close()
+    assert result[field]["hooked"] is True
+
+
+async def test_interceptor_rejects_undeclared_fields(tmp_path) -> None:
+    class Invalid:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, event, payload, ctx):
+            return {**payload, "status": "succeeded"}
+
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run,
+        _registry(invalid=Invalid),
+        {"events": {
+            RUN_BEFORE_START: [{"hook": "invalid"}],
+        }},
+        HookContext(run.id, run.name, tmp_path),
+    )
+    with pytest.raises(ValueError, match="unsupported fields"):
+        await dispatcher.intercept(
+            RUN_BEFORE_START,
+            {"name": "run", "metadata": {}},
+        )
+    await dispatcher.close()

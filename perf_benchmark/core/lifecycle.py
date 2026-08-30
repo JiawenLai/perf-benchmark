@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 RUN_STARTED = "run.started"
+RUN_BEFORE_START = "run.before_start"
 RUN_COMPLETED = "run.completed"
 RUN_FAILED = "run.failed"
 RUN_CANCELLED = "run.cancelled"
@@ -28,10 +29,13 @@ SCHEDULER_CONCURRENCY_CHANGED = "scheduler.concurrency.changed"
 SCHEDULER_WORKER_STARTED = "scheduler.worker.started"
 SCHEDULER_WORKER_STOPPED = "scheduler.worker.stopped"
 TRIAL_STARTED = "trial.started"
+TRIAL_BEFORE_START = "trial.before_start"
 TRIAL_COMPLETED = "trial.completed"
 SESSION_STARTED = "session.started"
+SESSION_BEFORE_START = "session.before_start"
 SESSION_COMPLETED = "session.completed"
 TURN_STARTED = "turn.started"
+TURN_BEFORE_EXECUTE = "turn.before_execute"
 TURN_COMPLETED = "turn.completed"
 TURN_FAILED = "turn.failed"
 TURN_CANCELLED = "turn.cancelled"
@@ -57,7 +61,19 @@ EXPORTER_OUTPUT_COMPLETED = "exporter.output.completed"
 HANDLER_FAILED = "handler.failed"
 
 INTERCEPTOR_EVENTS = frozenset({
+    RUN_BEFORE_START,
+    TRIAL_BEFORE_START,
+    SESSION_BEFORE_START,
+    TURN_BEFORE_EXECUTE,
     REQUEST_BEFORE_SEND,
+})
+
+INTERCEPTOR_FIELDS = MappingProxyType({
+    RUN_BEFORE_START: frozenset({"name", "metadata"}),
+    TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
+    SESSION_BEFORE_START: frozenset({"metadata"}),
+    TURN_BEFORE_EXECUTE: frozenset({"request_messages", "metadata"}),
+    REQUEST_BEFORE_SEND: frozenset({"url", "headers", "body"}),
 })
 
 
@@ -87,4 +103,63 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-__all__ = [name for name in globals() if name.isupper()] + ["LifecycleEvent", "utc_now"]
+__all__ = [
+    "EXECUTOR_BOUND",
+    "EXPORTER_OUTPUT_COMPLETED",
+    "HANDLER_FAILED",
+    "INTERCEPTOR_EVENTS",
+    "INTERCEPTOR_FIELDS",
+    "LOADER_BATCH_LOADED",
+    "LOADER_RECORD_INVALID",
+    "METRICS_CALCULATED",
+    "METRICS_UNAVAILABLE",
+    "NORMALIZATION_BATCH_COMPLETED",
+    "NORMALIZATION_RECORD_FAILED",
+    "REQUEST_BEFORE_SEND",
+    "REQUEST_CANCELLED",
+    "REQUEST_COMPLETED",
+    "REQUEST_FAILED",
+    "REQUEST_FIRST_OUTPUT",
+    "REQUEST_QUEUED",
+    "REQUEST_STARTED",
+    "RUNTIME_CLOSE_COMPLETED",
+    "RUNTIME_CLOSE_FAILED",
+    "RUNTIME_CLOSE_STARTED",
+    "RUNTIME_CREATED",
+    "RUNTIME_PREPARE_COMPLETED",
+    "RUNTIME_PREPARE_FAILED",
+    "RUNTIME_PREPARE_STARTED",
+    "RUN_BEFORE_START",
+    "RUN_CANCELLED",
+    "RUN_COMPLETED",
+    "RUN_FAILED",
+    "RUN_STARTED",
+    "SAVER_ARTIFACT_CREATED",
+    "SAVER_TRANSACTION_COMMITTED",
+    "SAVER_TRANSACTION_ROLLED_BACK",
+    "SAVER_TRANSACTION_STARTED",
+    "SCHEDULER_CONCURRENCY_CHANGED",
+    "SCHEDULER_QUEUE_CHANGED",
+    "SCHEDULER_WORKER_STARTED",
+    "SCHEDULER_WORKER_STOPPED",
+    "SELECTOR_BATCH_COMPLETED",
+    "SELECTOR_COMPLETED",
+    "SESSION_BEFORE_START",
+    "SESSION_COMPLETED",
+    "SESSION_STARTED",
+    "STREAM_CHUNK_RECEIVED",
+    "TRIAL_BEFORE_START",
+    "TRIAL_COMPLETED",
+    "TRIAL_STARTED",
+    "TURN_ATTEMPT_COMPLETED",
+    "TURN_ATTEMPT_FAILED",
+    "TURN_ATTEMPT_STARTED",
+    "TURN_BEFORE_EXECUTE",
+    "TURN_CANCELLED",
+    "TURN_COMPLETED",
+    "TURN_FAILED",
+    "TURN_STARTED",
+    "USAGE_RECEIVED",
+    "LifecycleEvent",
+    "utc_now",
+]

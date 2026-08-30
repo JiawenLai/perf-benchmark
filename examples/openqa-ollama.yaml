@@ -34,11 +34,16 @@ pipeline:
       request_defaults:
         think: false
   scheduler:
-    plugin: closed-loop
+    plugin: sweep-concurrency
     settings:
-      concurrency: 2
+      concurrencies: [1, 2, 4]
+      repetitions: 1
   metrics:
     plugin: standard
+    settings:
+      steady:
+        min_ratio: 0.9
+        min_duration_s: 1.0
   saver:
     plugin: sqlite
     settings:

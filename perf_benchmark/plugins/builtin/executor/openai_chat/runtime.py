@@ -14,7 +14,7 @@ from perf_benchmark.core.lifecycle import (
     REQUEST_STARTED,
 )
 from perf_benchmark.core.models import Run, Session, Turn
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.plugins.builtin.executor.openai_chat.sse import consume
 from perf_benchmark.runtime.http import HttpTransport
 
@@ -43,7 +43,7 @@ class OpenAIChatRuntime:
             float(settings.get("timeout_seconds", 300.0))
         )
 
-    async def prepare(self, run: Run, ctx: RunContext) -> None:
+    async def prepare(self, run: Run, ctx: TrialContext) -> None:
         del run, ctx
         await self.transport.prepare()
 
@@ -51,7 +51,7 @@ class OpenAIChatRuntime:
         self,
         session: Session,
         turn: Turn,
-        ctx: RunContext,
+        ctx: TrialContext,
     ) -> list[dict]:
         max_tokens = turn.reference_output_tokens
         if not isinstance(max_tokens, int) or max_tokens <= 0:
@@ -78,7 +78,7 @@ class OpenAIChatRuntime:
         headers = dict(self.headers)
         if self.api_key:
             headers.setdefault("Authorization", f"Bearer {self.api_key}")
-        request = await ctx.events.emit(
+        request = await ctx.events.intercept(
             REQUEST_BEFORE_SEND,
             {"url": self.url, "headers": headers, "body": body},
             stage="executor",

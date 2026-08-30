@@ -10,10 +10,15 @@ from perf_benchmark.plugins.builtin.executor.openai_chat.runtime import OpenAICh
 
 async def test_executor_binds_unprepared_runtime(stage_context) -> None:
     run = Run(name="executor")
-    runtime = await OpenAIChatExecutor().bind(
+    factory = await OpenAIChatExecutor().bind(
         run, stage_context("executor", {
             "base_url": "http://127.0.0.1:11434", "model": "qwen",
         }, run),
+    )
+    trial = stage_context("executor", run=run).run.trial
+    runtime = await factory.create(
+        trial,
+        stage_context("executor", run=run).run.for_trial(run, trial),
     )
     assert runtime.model == "qwen"
 

@@ -1,16 +1,75 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Collection, Mapping
-from typing import Protocol
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Protocol, TypedDict
 
 import pyarrow as pa
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.context import RunContext, StageContext
+from perf_benchmark.pipeline.context import StageContext, TrialContext
 from perf_benchmark.pipeline.measurement import MeasurementFact
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 SessionStream = AsyncIterator[Session]
+
+
+class RunSummary(TypedDict):
+    run_id: str
+    name: str
+    status: str
+    error: str | None
+    trial_count: int
+    session_count: int
+    turn_count: int
+    metric_count: int
+
+
+class TrialRecord(TypedDict):
+    trial_id: str
+    name: str
+    ordinal: int
+    status: str
+    error: str | None
+    parameters: dict[str, Any]
+    metadata: dict[str, Any]
+    session_count: int
+    turn_count: int
+
+
+class MetricWindowRecord(TypedDict):
+    window: str
+    start_ns: int | None
+    end_ns: int | None
+    duration_s: float | None
+    availability: str
+    unavailable_reason: str | None
+
+
+class StatisticMetadata(TypedDict):
+    availability: str
+    unavailable_reason: str | None
+    source: str | None
+    valid_sample_count: int | None
+    expected_sample_count: int | None
+    missing_sample_count: int | None
+
+
+class MetricRecord(TypedDict):
+    unit: str
+    formula_version: str
+    availability: str
+    unavailable_reason: str | None
+    source: str | None
+    statistics: dict[str, float | None]
+    statistic_metadata: dict[str, StatisticMetadata]
+
+
+class SweepPointRecord(TypedDict):
+    sweep_point_id: str
+    concurrency: int
 
 
 class DatasetSource(Protocol):
@@ -19,15 +78,43 @@ class DatasetSource(Protocol):
 
 
 class ExecutorRuntime(Protocol):
-    async def prepare(self, run: Run, ctx: RunContext) -> None: ...
-    async def execute_turn(self, session: Session, turn: Turn, ctx: RunContext) -> list[dict]: ...
+    async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
+    async def execute_turn(self, session: Session, turn: Turn, ctx: TrialContext) -> list[dict]: ...
     async def close(self) -> None: ...
+
+
+class ExecutorFactory(Protocol):
+    async def create(self, trial: Trial, ctx: TrialContext) -> ExecutorRuntime: ...
 
 
 class MetricsCollector(Protocol):
     async def record(self, fact: MeasurementFact) -> None: ...
     async def complete_turn(self, turn: Turn) -> None: ...
-    async def finalize(self, run: Run) -> None: ...
+    async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
+    async def close(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MetricPoint:
+    scope: str
+    scope_id: str
+    window: str
+    metric: str
+    statistic: str
+    value: float | None
+    unit: str
+    formula_version: str
+    availability: str
+    unavailable_reason: str | None
+    source: str | None
+    valid_sample_count: int | None = None
+    expected_sample_count: int | None = None
+    missing_sample_count: int | None = None
+
+
+class MetricsRuntime(Protocol):
+    async def open_trial(self, trial: Trial) -> MetricsCollector: ...
+    async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
     async def close(self) -> None: ...
 
 
@@ -35,19 +122,39 @@ class ResultReader(Protocol):
     @property
     def location(self) -> str: ...
 
-    def summary(self, run_id: str) -> Mapping[str, object]: ...
+    def summary(self, run_id: str) -> RunSummary: ...
+
+    def trials(self, run_id: str) -> tuple[TrialRecord, ...]: ...
+
+    def metric_windows(
+        self,
+        run_id: str,
+        *,
+        scope: str,
+        scope_id: str,
+    ) -> tuple[MetricWindowRecord, ...]: ...
 
     def metric_points(
         self,
         run_id: str,
+        *,
+        scope: str,
+        scope_id: str,
+        window: str,
         names: Collection[str] | None = None,
-    ) -> Mapping[str, Mapping[str, object]]: ...
+    ) -> Mapping[str, MetricRecord]: ...
+
+    def sweep_points(self, run_id: str) -> tuple[SweepPointRecord, ...]: ...
 
 
 class ResultSink(Protocol):
     async def write_turn(self, turn: Turn) -> None: ...
     async def write_session(self, session: Session) -> None: ...
     async def write_trial(self, trial: Trial) -> None: ...
+    async def write_metric_points(
+        self,
+        points: Collection[MetricPoint],
+    ) -> None: ...
     async def write_metrics(self, run: Run) -> None: ...
     async def finalize(self, run: Run) -> ResultReader: ...
     async def close(self) -> None: ...
@@ -66,20 +173,47 @@ class SelectorPlugin(Protocol):
 
 
 class ExecutorPlugin(Protocol):
-    async def bind(self, run: Run, ctx: StageContext) -> ExecutorRuntime: ...
+    async def bind(self, run: Run, ctx: StageContext) -> ExecutorFactory: ...
+
+
+class SessionRunner(Protocol):
+    async def run(self, session: Session) -> None: ...
+    async def cancel(self, session: Session, reason: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TrialSpec:
+    name: str
+    parameters: Mapping[str, Any]
+    metadata: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+
+@dataclass(slots=True)
+class TrialExecution:
+    trial: Trial
+    sessions: SessionStream
+    runner: SessionRunner
+
+
+class TrialController(Protocol):
+    def open(
+        self,
+        spec: TrialSpec,
+    ) -> AbstractAsyncContextManager[TrialExecution]: ...
 
 
 class SchedulerPlugin(Protocol):
     async def schedule(
         self,
-        sessions: SessionStream,
-        runner: SessionRunner,
+        trials: TrialController,
         ctx: StageContext,
     ) -> None: ...
 
 
 class MetricsPlugin(Protocol):
-    async def bind(self, run: Run, ctx: StageContext) -> MetricsCollector: ...
+    async def bind(self, run: Run, ctx: StageContext) -> MetricsRuntime: ...
 
 
 class SaverPlugin(Protocol):
@@ -90,12 +224,10 @@ class ExporterPlugin(Protocol):
     async def export(self, run_id: str, results: ResultReader, ctx: StageContext) -> None: ...
 
 
-class SessionRunner(Protocol):
-    async def run(self, session: Session) -> None: ...
-    async def cancel(self, session: Session, reason: str) -> None: ...
-
-
 __all__ = [
-    "ArrowBatchStream", "DatasetSource", "ExecutorRuntime", "MetricsCollector",
-    "ResultReader", "ResultSink", "SessionRunner", "SessionStream",
+    "ArrowBatchStream", "DatasetSource", "ExecutorFactory", "ExecutorRuntime",
+    "MetricPoint", "MetricRecord", "MetricWindowRecord", "MetricsCollector",
+    "MetricsRuntime", "ResultReader", "ResultSink", "RunSummary",
+    "SessionRunner", "StatisticMetadata", "SweepPointRecord", "TrialRecord",
+    "SessionStream", "TrialController", "TrialExecution", "TrialSpec",
 ]

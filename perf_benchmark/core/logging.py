@@ -25,7 +25,7 @@ def configure_logging(value: Any) -> None:
             root.removeHandler(current)
             current.close()
     handler = logging.StreamHandler(sys.stdout if stream_name == "stdout" else sys.stderr)
-    handler._perf_benchmark = True
+    setattr(handler, "_perf_benchmark", True)
     handler.setLevel(level)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     root.addHandler(handler)

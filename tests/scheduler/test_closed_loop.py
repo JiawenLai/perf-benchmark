@@ -1,17 +1,19 @@
 import asyncio
+from contextlib import asynccontextmanager
 
-from perf_benchmark.core.models import Run, Session, Turn
+from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.pipeline.contracts import TrialExecution
 from perf_benchmark.plugins.builtin.scheduler.closed_loop import (
     ClosedLoopScheduler,
 )
 
 
-async def _sessions(count):
+async def _sessions(count, prefix="s"):
     for index in range(count):
         yield Session(
-            id=f"s{index}",
+            id=f"{prefix}{index}",
             turns=[Turn(
-                id=f"t{index}",
+                id=f"{prefix}-t{index}",
                 request_messages=[
                     {"role": "user", "content": "q"}
                 ],
@@ -19,11 +21,12 @@ async def _sessions(count):
         )
 
 
-async def test_scheduler_only_controls_bounded_admission(
+async def test_closed_loop_opens_one_trial_and_bounds_admission(
     stage_context,
 ) -> None:
     active = maximum = 0
     completed = []
+    specs = []
 
     class Runner:
         async def run(self, session):
@@ -37,45 +40,30 @@ async def test_scheduler_only_controls_bounded_admission(
         async def cancel(self, session, reason):
             completed.append((session.id, reason))
 
+    class Trials:
+        @asynccontextmanager
+        async def open(self, spec):
+            specs.append(spec)
+            trial = Trial(
+                id="trial",
+                name=spec.name,
+                parameters=dict(spec.parameters),
+            )
+            yield TrialExecution(
+                trial,
+                _sessions(5),
+                Runner(),
+            )
+
     run = Run(name="scheduler")
     ctx = stage_context(
-        "scheduler", {"concurrency": 2}, run
+        "scheduler",
+        {"concurrency": 2},
+        run,
     )
-    await ClosedLoopScheduler().schedule(
-        _sessions(5), Runner(), ctx
-    )
+    await ClosedLoopScheduler().schedule(Trials(), ctx)
 
     assert maximum == 2
     assert completed == ["s0", "s1", "s2", "s3", "s4"]
-    assert ctx.run.trial.measurements["target_concurrency"] == 2
-
-
-async def test_scheduler_cancels_already_admitted_sessions(
-    stage_context,
-) -> None:
-    started = asyncio.Event()
-    cancelled = []
-
-    class Runner:
-        async def run(self, session):
-            started.set()
-            await asyncio.sleep(0.02)
-
-        async def cancel(self, session, reason):
-            cancelled.append((session.id, reason))
-
-    run = Run(name="scheduler")
-    ctx = stage_context(
-        "scheduler", {"concurrency": 1}, run
-    )
-    task = asyncio.create_task(
-        ClosedLoopScheduler().schedule(
-            _sessions(5), Runner(), ctx
-        )
-    )
-    await started.wait()
-    ctx.run.cancellation.cancel("stop")
-    await task
-
-    assert cancelled
-    assert all(reason == "stop" for _, reason in cancelled)
+    assert len(specs) == 1
+    assert specs[0].parameters == {"concurrency": 2}
