@@ -9,16 +9,14 @@ RUN_STARTED = "run.started"
 RUN_COMPLETED = "run.completed"
 RUN_FAILED = "run.failed"
 RUN_CANCELLED = "run.cancelled"
-PLUGIN_CREATED = "plugin.created"
-PLUGIN_CLOSED = "plugin.closed"
 EXECUTOR_BOUND = "executor.bound"
 RUNTIME_CREATED = "runtime.created"
-RUNTIME_PREPARE_BEFORE = "runtime.prepare.before"
 RUNTIME_PREPARE_STARTED = "runtime.prepare.started"
 RUNTIME_PREPARE_COMPLETED = "runtime.prepare.completed"
 RUNTIME_PREPARE_FAILED = "runtime.prepare.failed"
-RUNTIME_CLOSE_BEFORE = "runtime.close.before"
-RUNTIME_CLOSED = "runtime.closed"
+RUNTIME_CLOSE_STARTED = "runtime.close.started"
+RUNTIME_CLOSE_COMPLETED = "runtime.close.completed"
+RUNTIME_CLOSE_FAILED = "runtime.close.failed"
 LOADER_BATCH_LOADED = "loader.batch.loaded"
 LOADER_RECORD_INVALID = "loader.record.invalid"
 NORMALIZATION_BATCH_COMPLETED = "normalization.batch.completed"
@@ -59,8 +57,6 @@ EXPORTER_OUTPUT_COMPLETED = "exporter.output.completed"
 HANDLER_FAILED = "handler.failed"
 
 INTERCEPTOR_EVENTS = frozenset({
-    RUNTIME_PREPARE_BEFORE,
-    RUNTIME_CLOSE_BEFORE,
     REQUEST_BEFORE_SEND,
 })
 

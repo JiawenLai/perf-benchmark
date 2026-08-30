@@ -73,9 +73,8 @@ class Session:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def link(self) -> None:
-        for ordinal, turn in enumerate(self.turns):
+        for turn in self.turns:
             turn.session_id = self.id
-            turn.ordinal = ordinal
 
     def start(self) -> None:
         self.status = "running"
@@ -120,9 +119,31 @@ class Trial:
         self.succeeded_turns += sum(turn.status == "succeeded" for turn in session.turns)
         self.failed_turns += sum(turn.status == "failed" for turn in session.turns)
         self.cancelled_turns += sum(turn.status == "cancelled" for turn in session.turns)
+        if session.status == "cancelled":
+            self.error = session.error or "session cancelled"
+        elif session.status == "failed" and self.error is None:
+            self.error = session.error or "session failed"
 
-    def finish(self) -> None:
-        self.status = "cancelled" if self.cancelled_turns else "failed" if self.failed_turns else "succeeded"
+    def finish(
+        self,
+        *,
+        cancellation_reason: str | None = None,
+        failure_reason: str | None = None,
+    ) -> None:
+        if cancellation_reason is not None:
+            self.status = "cancelled"
+            self.error = cancellation_reason
+        elif failure_reason is not None:
+            self.status = "failed"
+            self.error = failure_reason
+        else:
+            self.status = (
+                "cancelled" if self.cancelled_turns
+                else "failed" if self.failed_turns
+                else "succeeded"
+            )
+            if self.status != "succeeded" and self.error is None:
+                self.error = f"one or more turns {self.status}"
         self.finished_at = now()
         self.measurements["completed_ns"] = perf_counter_ns()
 
@@ -158,7 +179,10 @@ class Run:
 
     def finish(self, trial: Trial) -> None:
         self.status = trial.status
-        self.error = trial.error
+        self.error = (
+            trial.error if trial.status == "succeeded"
+            else trial.error or f"trial {trial.id} {trial.status}"
+        )
         self.finished_at = now()
         self.measurements["completed_ns"] = perf_counter_ns()
 

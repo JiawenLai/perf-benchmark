@@ -56,11 +56,11 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
 
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
-    assert reader.count("run", run.id) == 1
-    assert reader.count("trial", run.id) == 1
-    assert reader.count("session", run.id) == 10
-    assert reader.count("turn", run.id) == 10
-    assert reader.count("metric", run.id) > 0
+    summary = reader.summary(run.id)
+    assert summary["trial_count"] == 1
+    assert summary["session_count"] == 10
+    assert summary["turn_count"] == 10
+    assert summary["metric_count"] > 0
     assert len(requests) == 10
     assert run.event_counts["run.completed"] == 1
     assert run.event_counts["request.first_output"] == 10
@@ -77,4 +77,4 @@ async def test_openqa_example_with_real_ollama() -> None:
     run = await Coordinator().execute(config, base_dir=base_dir)
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
-    assert reader.count("turn", run.id) == 10
+    assert reader.summary(run.id)["turn_count"] == 10

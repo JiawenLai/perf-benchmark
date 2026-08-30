@@ -137,8 +137,7 @@ class EventDispatcher:
         self._run.record_event(failure.to_dict())
         logger.exception("hook failed hook=%s event=%s", hook_name, source.name)
 
-    async def barrier(self, stage: str | None = None) -> None:
-        del stage
+    async def barrier(self) -> None:
         await asyncio.gather(*(worker.queue.join() for worker in self._workers))
 
     async def close(self) -> None:

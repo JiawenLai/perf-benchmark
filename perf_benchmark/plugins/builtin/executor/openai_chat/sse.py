@@ -5,12 +5,22 @@ import json
 from time import perf_counter_ns
 from typing import Any
 
-from perf_benchmark.core.lifecycle import REQUEST_FIRST_OUTPUT, STREAM_CHUNK_RECEIVED, USAGE_RECEIVED
+from perf_benchmark.core.lifecycle import (
+    REQUEST_FIRST_OUTPUT,
+    STREAM_CHUNK_RECEIVED,
+    USAGE_RECEIVED,
+)
 from perf_benchmark.core.models import Turn
 from perf_benchmark.pipeline.context import RunContext
 
 
-async def consume(response, turn: Turn, ctx: RunContext, *, session_id: str) -> list[dict[str, Any]]:
+async def consume(
+    response,
+    turn: Turn,
+    ctx: RunContext,
+    *,
+    session_id: str,
+) -> list[dict]:
     decoder = codecs.getincrementaldecoder("utf-8")()
     buffer = ""
     content: list[str] = []
@@ -18,14 +28,24 @@ async def consume(response, turn: Turn, ctx: RunContext, *, session_id: str) -> 
     role = "assistant"
     usage: dict[str, Any] | None = None
     done = False
-    async for raw in response.content.iter_any():
-        buffer += decoder.decode(raw)
+    last_received_ns = perf_counter_ns()
+    async for received in response.chunks():
+        last_received_ns = received.received_ns
+        buffer += decoder.decode(received.data)
         while "\n" in buffer:
             line, buffer = buffer.split("\n", 1)
             done, event = _event(line.rstrip("\r"))
             if event is not None:
                 role, usage = await _apply(
-                    event, turn, ctx, session_id, content, reasoning, role, usage
+                    event,
+                    turn,
+                    ctx,
+                    session_id,
+                    content,
+                    reasoning,
+                    role,
+                    usage,
+                    received.received_ns,
                 )
             if done:
                 break
@@ -36,20 +56,37 @@ async def consume(response, turn: Turn, ctx: RunContext, *, session_id: str) -> 
         _, event = _event(buffer.rstrip("\r"))
         if event is not None:
             role, usage = await _apply(
-                event, turn, ctx, session_id, content, reasoning, role, usage
+                event,
+                turn,
+                ctx,
+                session_id,
+                content,
+                reasoning,
+                role,
+                usage,
+                last_received_ns,
             )
     if turn.measurements.get("chunk_count", 0) == 0:
         raise RuntimeError("OpenAI stream completed without output chunks")
     if usage is not None:
         _record_usage(turn, usage)
         await ctx.record(
-            "usage.received", session_id=session_id, turn_id=turn.id, data=turn.usage
+            "usage.received",
+            session_id=session_id,
+            turn_id=turn.id,
+            data=turn.usage,
         )
         await ctx.events.emit(
-            USAGE_RECEIVED, stage="scheduler", session_id=session_id,
-            turn_id=turn.id, data=turn.usage,
+            USAGE_RECEIVED,
+            stage="executor",
+            session_id=session_id,
+            turn_id=turn.id,
+            data=turn.usage,
         )
-    message: dict[str, Any] = {"role": role, "content": "".join(content)}
+    message: dict[str, Any] = {
+        "role": role,
+        "content": "".join(content),
+    }
     if reasoning:
         message["reasoning_content"] = "".join(reasoning)
     return [message]
@@ -57,7 +94,11 @@ async def consume(response, turn: Turn, ctx: RunContext, *, session_id: str) -> 
 
 def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
     stripped = line.strip()
-    if not stripped or stripped.startswith(":") or not stripped.startswith("data:"):
+    if (
+        not stripped
+        or stripped.startswith(":")
+        or not stripped.startswith("data:")
+    ):
         return False, None
     data = stripped[5:].strip()
     if data == "[DONE]":
@@ -65,7 +106,9 @@ def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
     try:
         value = json.loads(data)
     except json.JSONDecodeError as exc:
-        raise RuntimeError(f"invalid OpenAI stream event: {data[:200]}") from exc
+        raise RuntimeError(
+            f"invalid OpenAI stream event: {data[:200]}"
+        ) from exc
     if not isinstance(value, dict):
         raise TypeError("OpenAI stream event must be an object")
     if "error" in value:
@@ -74,9 +117,15 @@ def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
 
 
 async def _apply(
-    event: dict[str, Any], turn: Turn, ctx: RunContext, session_id: str,
-    content: list[str], reasoning: list[str], role: str,
+    event: dict[str, Any],
+    turn: Turn,
+    ctx: RunContext,
+    session_id: str,
+    content: list[str],
+    reasoning: list[str],
+    role: str,
     usage: dict[str, Any] | None,
+    observed_ns: int,
 ) -> tuple[str, dict[str, Any] | None]:
     if isinstance(event.get("usage"), dict):
         usage = dict(event["usage"])
@@ -102,23 +151,36 @@ async def _apply(
                 chars += len(thought)
                 emitted = True
     if emitted:
-        observed_ns = perf_counter_ns()
         first = "first_output_ns" not in turn.measurements
         turn.measurements.setdefault("first_output_ns", observed_ns)
-        turn.measurements["chunk_count"] = int(turn.measurements.get("chunk_count", 0)) + 1
+        turn.measurements["chunk_count"] = (
+            int(turn.measurements.get("chunk_count", 0)) + 1
+        )
         await ctx.record(
-            "stream.chunk", at_ns=observed_ns, session_id=session_id,
-            turn_id=turn.id, data={"output_chars": chars},
+            "stream.chunk",
+            at_ns=observed_ns,
+            session_id=session_id,
+            turn_id=turn.id,
+            data={"output_chars": chars},
         )
         if first:
             await ctx.events.emit(
-                REQUEST_FIRST_OUTPUT, stage="scheduler", session_id=session_id,
-                turn_id=turn.id, at_ns=observed_ns,
+                REQUEST_FIRST_OUTPUT,
+                stage="executor",
+                session_id=session_id,
+                turn_id=turn.id,
+                at_ns=observed_ns,
             )
         await ctx.events.emit(
-            STREAM_CHUNK_RECEIVED, stage="scheduler", session_id=session_id,
-            turn_id=turn.id, at_ns=observed_ns,
-            data={"chunk_index": turn.measurements["chunk_count"], "output_chars": chars},
+            STREAM_CHUNK_RECEIVED,
+            stage="executor",
+            session_id=session_id,
+            turn_id=turn.id,
+            at_ns=observed_ns,
+            data={
+                "chunk_index": turn.measurements["chunk_count"],
+                "output_chars": chars,
+            },
         )
     return role, usage
 
@@ -129,7 +191,10 @@ def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
         if isinstance(value, int):
             turn.usage[name] = value
     details = usage.get("prompt_tokens_details")
-    if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
+    if (
+        isinstance(details, dict)
+        and isinstance(details.get("cached_tokens"), int)
+    ):
         turn.usage["cached_tokens"] = details["cached_tokens"]
 
 

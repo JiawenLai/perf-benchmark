@@ -16,7 +16,7 @@ async def test_metrics_collects_online_facts_and_finalizes_with_duckdb(stage_con
         measurements={
             "request_started_ns": 1_000_000_000,
             "first_output_ns": 1_100_000_000,
-            "request_completed_ns": 1_300_000_000,
+            "request_finished_ns": 1_300_000_000,
             "attempts": 1,
         },
     )
@@ -38,4 +38,6 @@ async def test_metrics_collects_online_facts_and_finalizes_with_duckdb(stage_con
     assert run.metrics["tpot"]["statistics"]["p50"] == 50.0
     assert run.metrics["itl"]["statistics"]["p50"] == 20.0
     assert run.metrics["workload_rps"]["statistics"]["value"] == pytest.approx(10 / 3)
+    assert run.metrics["tpot"]["statistics"]["twm"] == 50.0
+    assert run.metrics["actual_in_flight_concurrency"]["statistics"]["value"] == 0.0
     assert run.metrics["goodput_rate"]["unavailable_reason"] == "slo_not_configured"

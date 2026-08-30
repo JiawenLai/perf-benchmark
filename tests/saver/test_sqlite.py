@@ -25,7 +25,9 @@ async def test_sqlite_sink_incrementally_saves_logical_hierarchy(
     reader = await sink.finalize(run)
     await sink.close()
 
-    assert reader.count("turn", run.id) == 1
+    summary = reader.summary(run.id)
+    assert summary["turn_count"] == 1
+    assert reader.location == str(database)
     with sqlite3.connect(database) as connection:
         request, response = connection.execute(
             "SELECT request_json, response_json FROM turns"

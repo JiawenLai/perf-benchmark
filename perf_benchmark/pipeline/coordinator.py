@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from perf_benchmark.core.lifecycle import (
-    PLUGIN_CLOSED, PLUGIN_CREATED, RUN_CANCELLED, RUN_COMPLETED,
-    RUN_FAILED, RUN_STARTED,
+    RUN_CANCELLED,
+    RUN_COMPLETED,
+    RUN_FAILED,
+    RUN_STARTED,
 )
 from perf_benchmark.core.logging import configure_logging
 from perf_benchmark.core.models import Run, Trial
@@ -17,30 +17,15 @@ from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.discovery import load_configured as load_configured_hooks
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.streaming import decode_sessions, streaming_settings
+from perf_benchmark.pipeline.streaming import StreamingInput, streaming_settings
 from perf_benchmark.plugins import create_registry as create_stage_registry
 from perf_benchmark.plugins.discovery import load_configured as load_configured_plugins
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 logger = logging.getLogger("perf_benchmark.coordinator")
-
-
-class _ManagedRuntime:
-    def __init__(self, runtime) -> None:
-        self.runtime = runtime
-        self.closed = False
-
-    async def prepare(self, run, ctx) -> None:
-        await self.runtime.prepare(run, ctx)
-
-    async def execute_turn(self, session, turn, ctx):
-        return await self.runtime.execute_turn(session, turn, ctx)
-
-    async def close(self) -> None:
-        if not self.closed:
-            await self.runtime.close()
-            self.closed = True
+_DATA_STAGES = ("loader", "normalization", "selector")
 
 
 class _StageLifecycle:
@@ -49,54 +34,64 @@ class _StageLifecycle:
         self.states: dict[str, str] = {}
 
     async def start(self, stage: str) -> None:
-        plugin = self.ctx.stage(stage).plugin
         self.states[stage] = "started"
-        await self.ctx.events.emit(f"{stage}.started", stage=stage, data={"plugin": plugin})
         await self.ctx.events.emit(
-            PLUGIN_CREATED, stage=stage, data={"stage": stage, "plugin": plugin}
+            f"{stage}.started",
+            stage=stage,
+            data={"plugin": self.ctx.stage(stage).plugin},
         )
 
     async def complete(self, stage: str, *, status: str = "succeeded") -> None:
-        if self.states.get(stage) != "started":
-            return
-        self.states[stage] = "completed"
-        plugin = self.ctx.stage(stage).plugin
-        await self.ctx.events.emit(
-            f"{stage}.completed", stage=stage,
-            data={"plugin": plugin, "status": status},
-        )
-        await self.ctx.events.emit(
-            PLUGIN_CLOSED, stage=stage, data={"stage": stage, "plugin": plugin}
+        await self._terminal(stage, "completed", status=status)
+
+    async def cancel(self, stage: str) -> None:
+        await self._terminal(
+            stage,
+            "cancelled",
+            status="cancelled",
+            error=self.ctx.cancellation.reason,
         )
 
     async def fail(self, stage: str, error: BaseException) -> None:
-        if self.states.get(stage) != "started":
-            return
-        self.states[stage] = "failed"
-        plugin = self.ctx.stage(stage).plugin
-        await self.ctx.events.emit(
-            f"{stage}.failed", stage=stage,
-            data={"plugin": plugin, "error": f"{type(error).__name__}: {error}"},
-        )
-        await self.ctx.events.emit(
-            PLUGIN_CLOSED, stage=stage, data={"stage": stage, "plugin": plugin}
+        await self._terminal(
+            stage,
+            "failed",
+            status="failed",
+            error=f"{type(error).__name__}: {error}",
         )
 
-    async def fail_open(self, error: BaseException) -> None:
-        for stage in StageRegistry.STAGES:
+    async def complete_open(self) -> None:
+        for stage in _DATA_STAGES:
+            await self.complete(stage)
+
+    async def cancel_open(self) -> None:
+        for stage in _DATA_STAGES:
+            await self.cancel(stage)
+
+    async def fail_open(
+        self,
+        error: BaseException,
+        *,
+        stages: Iterable[str] | None = None,
+    ) -> None:
+        for stage in stages or StageRegistry.STAGES:
             await self.fail(stage, error)
 
-    def stream(self, stage: str, source: AsyncIterator):
-        async def managed():
-            try:
-                async for item in source:
-                    yield item
-            except BaseException as exc:
-                await self.fail(stage, exc)
-                raise
-            else:
-                await self.complete(stage)
-        return managed()
+    async def _terminal(
+        self,
+        stage: str,
+        outcome: str,
+        *,
+        status: str,
+        error: str | None = None,
+    ) -> None:
+        if self.states.get(stage) != "started":
+            return
+        self.states[stage] = outcome
+        data = {"plugin": self.ctx.stage(stage).plugin, "status": status}
+        if error is not None:
+            data["error"] = error
+        await self.ctx.events.emit(f"{stage}.{outcome}", stage=stage, data=data)
 
 
 class Coordinator:
@@ -109,7 +104,10 @@ class Coordinator:
         self.hook_registry = hook_registry or create_hook_registry()
 
     async def execute(
-        self, config: dict[str, Any], *, base_dir: Path | None = None,
+        self,
+        config: dict[str, Any],
+        *,
+        base_dir: Path | None = None,
         cancellation: CancellationToken | None = None,
     ) -> Run:
         self._validate(config)
@@ -122,116 +120,161 @@ class Coordinator:
         trial = Trial(id=f"{run.id}:{trial_name}")
         run.register_trial(trial)
         dispatcher = EventDispatcher(
-            run, self.hook_registry, config.get("hooks", {}),
+            run,
+            self.hook_registry,
+            config.get("hooks", {}),
             HookContext(run.id, run.name, root),
         )
         ctx = RunContext(
-            run.id, run.name, config, root, dispatcher,
-            cancellation or CancellationToken(), trial,
+            run.id,
+            run.name,
+            config,
+            root,
+            dispatcher,
+            cancellation or CancellationToken(),
+            trial,
         )
         stages = _StageLifecycle(ctx)
-        resources = AsyncExitStack()
-        await resources.__aenter__()
-        metrics = sink = None
+        streaming_input = None
+        metrics = sink = engine = None
         run.start()
         try:
-            await dispatcher.emit(RUN_STARTED, stage="coordinator", data={"name": run.name})
-
-            await stages.start("loader")
-            loader = self._create("loader", ctx)
-            source = await loader.open(run, ctx.stage("loader"))
-            resources.push_async_callback(source.close)
-            raw = stages.stream("loader", source.batches())
-
-            await stages.start("normalization")
-            normalizer = self._create("normalization", ctx)
-            normalized = stages.stream(
-                "normalization",
-                normalizer.transform(raw, run, ctx.stage("normalization")),
+            await dispatcher.emit(
+                RUN_STARTED, stage="coordinator", data={"name": run.name}
             )
-
-            await stages.start("selector")
-            selector = self._create("selector", ctx)
-            selected = stages.stream(
-                "selector", selector.select(normalized, run, ctx.stage("selector"))
+            streaming_input = await StreamingInput.open(
+                run,
+                ctx,
+                stages,
+                self._create("loader", ctx),
+                self._create("normalization", ctx),
+                self._create("selector", ctx),
             )
 
             await stages.start("executor")
             executor = self._create("executor", ctx)
-            runtime = _ManagedRuntime(await executor.bind(run, ctx.stage("executor")))
-            resources.push_async_callback(runtime.close)
-            await stages.complete("executor")
+            runtime = await executor.bind(run, ctx.stage("executor"))
 
             await stages.start("metrics")
-            metrics_plugin = self._create("metrics", ctx)
-            metrics = await metrics_plugin.bind(run, ctx.stage("metrics"))
-            resources.push_async_callback(metrics.close)
+            metrics = await self._create("metrics", ctx).bind(
+                run, ctx.stage("metrics")
+            )
             ctx.measurements = metrics
 
             await stages.start("saver")
-            saver = self._create("saver", ctx)
-            sink = await saver.open(run, ctx.stage("saver"))
-            resources.push_async_callback(sink.close)
-
-            await stages.start("scheduler")
-            scheduler = self._create("scheduler", ctx)
-            await scheduler.schedule(
-                run, decode_sessions(selected, trial.id), runtime,
-                metrics, sink, ctx.stage("scheduler"),
+            sink = await self._create("saver", ctx).open(
+                run, ctx.stage("saver")
             )
-            await stages.complete("scheduler")
-            for stage in ("loader", "normalization", "selector"):
-                await stages.complete(stage, status=trial.status)
+
+            engine = ExecutionEngine(run, runtime, metrics, sink, ctx)
+            await stages.start("scheduler")
+            ready = await engine.open()
+            if ready:
+                await self._create("scheduler", ctx).schedule(
+                    streaming_input.sessions(), engine, ctx.stage("scheduler")
+                )
+
+            cancelled = ctx.cancellation.is_cancelled()
+            outcome = "cancelled" if cancelled else "completed"
+            await streaming_input.close(outcome)
+            await engine.close(outcome)
+            if cancelled:
+                await stages.cancel("scheduler")
+                await stages.cancel("executor")
+            else:
+                await stages.complete("scheduler", status=trial.status)
+                await stages.complete("executor", status=trial.status)
 
             run.finish(trial)
             await metrics.finalize(run)
-            await stages.complete("metrics")
+            await stages.complete("metrics", status=run.status)
             results = await sink.finalize(run)
-            await stages.complete("saver")
+            await stages.complete("saver", status=run.status)
 
             await stages.start("exporter")
-            exporter = self._create("exporter", ctx)
-            await exporter.export(run, results, ctx.stage("exporter"))
-            await stages.complete("exporter")
+            await self._create("exporter", ctx).export(
+                run.id, results, ctx.stage("exporter")
+            )
+            await stages.complete("exporter", status=run.status)
 
             terminal = (
                 RUN_CANCELLED if run.status == "cancelled"
                 else RUN_FAILED if run.status == "failed"
                 else RUN_COMPLETED
             )
-            await dispatcher.emit(terminal, stage="coordinator", data={"status": run.status})
+            await dispatcher.emit(
+                terminal, stage="coordinator", data={"status": run.status}
+            )
             return run
         except BaseException as exc:
             run.fail(f"{type(exc).__name__}: {exc}")
             logger.exception("run failed run_id=%s", run.id)
+            if streaming_input is not None and not streaming_input.closed:
+                try:
+                    await streaming_input.close("failed", exc)
+                except BaseException:
+                    logger.exception("stream cleanup failed")
+            if engine is not None and not engine.closed:
+                try:
+                    await engine.close("failed", exc)
+                except BaseException:
+                    logger.exception("execution cleanup failed")
             if metrics is not None and stages.states.get("metrics") == "started":
                 try:
                     await metrics.finalize(run)
                     await stages.complete("metrics", status="partial")
-                except Exception:
+                except BaseException:
                     logger.exception("partial metrics finalization failed")
             if sink is not None and stages.states.get("saver") == "started":
                 try:
                     await sink.finalize(run)
                     await stages.complete("saver", status="partial")
-                except Exception:
+                except BaseException:
                     logger.exception("partial result finalization failed")
             await stages.fail_open(exc)
             try:
                 await dispatcher.emit(
-                    RUN_FAILED, stage="coordinator",
+                    RUN_FAILED,
+                    stage="coordinator",
                     data={"status": run.status, "error": run.error},
                 )
             except Exception:
-                logger.exception("run.failed interceptor failed")
+                logger.exception("run.failed hook failed")
             raise
         finally:
-            await resources.aclose()
+            if engine is not None and not engine.closed:
+                try:
+                    await engine.close(
+                        "failed", RuntimeError("coordinator closed")
+                    )
+                except BaseException:
+                    logger.exception("runtime close failed")
+            if streaming_input is not None and not streaming_input.closed:
+                try:
+                    await streaming_input.close(
+                        "cancelled"
+                        if ctx.cancellation.is_cancelled()
+                        else "failed"
+                    )
+                except BaseException:
+                    logger.exception("stream close failed")
+            if metrics is not None:
+                try:
+                    await metrics.close()
+                except BaseException:
+                    logger.exception("metrics close failed")
+            if sink is not None:
+                try:
+                    await sink.close()
+                except BaseException:
+                    logger.exception("sink close failed")
             await dispatcher.close()
 
     def _create(self, stage: str, ctx: RunContext):
         stage_ctx = ctx.stage(stage)
-        return self.registry.create(stage, stage_ctx.plugin, stage_ctx.settings)
+        return self.registry.create(
+            stage, stage_ctx.plugin, stage_ctx.settings
+        )
 
     @staticmethod
     def _validate(config: dict[str, Any]) -> None:
@@ -243,7 +286,9 @@ class Coordinator:
             if not isinstance(binding, dict) or not binding.get("plugin"):
                 raise ValueError(f"pipeline.{stage}.plugin is required")
             if not isinstance(binding.get("settings", {}), dict):
-                raise ValueError(f"pipeline.{stage}.settings must be an object")
+                raise ValueError(
+                    f"pipeline.{stage}.settings must be an object"
+                )
         streaming_settings(config)
 
 

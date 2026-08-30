@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection, Mapping
 from typing import Protocol
 
 import pyarrow as pa
@@ -32,7 +32,16 @@ class MetricsCollector(Protocol):
 
 
 class ResultReader(Protocol):
-    def count(self, scope: str, run_id: str) -> int: ...
+    @property
+    def location(self) -> str: ...
+
+    def summary(self, run_id: str) -> Mapping[str, object]: ...
+
+    def metric_points(
+        self,
+        run_id: str,
+        names: Collection[str] | None = None,
+    ) -> Mapping[str, Mapping[str, object]]: ...
 
 
 class ResultSink(Protocol):
@@ -62,8 +71,10 @@ class ExecutorPlugin(Protocol):
 
 class SchedulerPlugin(Protocol):
     async def schedule(
-        self, run: Run, sessions: SessionStream, runtime: ExecutorRuntime,
-        metrics: MetricsCollector, sink: ResultSink, ctx: StageContext,
+        self,
+        sessions: SessionStream,
+        runner: SessionRunner,
+        ctx: StageContext,
     ) -> None: ...
 
 
@@ -76,10 +87,15 @@ class SaverPlugin(Protocol):
 
 
 class ExporterPlugin(Protocol):
-    async def export(self, run: Run, results: ResultReader, ctx: StageContext) -> None: ...
+    async def export(self, run_id: str, results: ResultReader, ctx: StageContext) -> None: ...
+
+
+class SessionRunner(Protocol):
+    async def run(self, session: Session) -> None: ...
+    async def cancel(self, session: Session, reason: str) -> None: ...
 
 
 __all__ = [
     "ArrowBatchStream", "DatasetSource", "ExecutorRuntime", "MetricsCollector",
-    "ResultReader", "ResultSink", "SessionStream",
+    "ResultReader", "ResultSink", "SessionRunner", "SessionStream",
 ]
