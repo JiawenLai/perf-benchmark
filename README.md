@@ -1,110 +1,52 @@
 # perf-benchmark
 
-```text
-░█████████  ░██████████ ░█████████  ░██████████        ░████████   ░██████████ ░███    ░██   ░██████  ░██     ░██ ░███     ░███    ░███    ░█████████  ░██     ░██
-░██     ░██ ░██         ░██     ░██ ░██                ░██    ░██  ░██         ░████   ░██  ░██   ░██ ░██     ░██ ░████   ░████   ░██░██   ░██     ░██ ░██    ░██
-░██     ░██ ░██         ░██     ░██ ░██                ░██    ░██  ░██         ░██░██  ░██ ░██        ░██     ░██ ░██░██ ░██░██  ░██  ░██  ░██     ░██ ░██   ░██
-░█████████  ░█████████  ░█████████  ░█████████ ░██████ ░████████   ░█████████  ░██ ░██ ░██ ░██        ░██████████ ░██ ░████ ░██ ░█████████ ░█████████  ░███████
-░██         ░██         ░██   ░██   ░██                ░██     ░██ ░██         ░██  ░██░██ ░██        ░██     ░██ ░██  ░██  ░██ ░██    ░██ ░██   ░██   ░██   ░██
-░██         ░██         ░██    ░██  ░██                ░██     ░██ ░██         ░██   ░████  ░██   ░██ ░██     ░██ ░██       ░██ ░██    ░██ ░██    ░██  ░██    ░██
-░██         ░██████████ ░██     ░██ ░██                ░█████████  ░██████████ ░██    ░███   ░██████  ░██     ░██ ░██       ░██ ░██    ░██ ░██     ░██ ░██     ░██
-```
+精简内核固定执行一条八阶段流水线：
 
-面向大模型和 AI 网关的有界内存负载测试引擎。一次 Run 先编译 Benchmark Definition，再冻结 Prepared Dataset / Selection / Trial Allocation，五种 Trial mode 都进入同一个 `LoadEngine.run_trial(...)`，原始事实写入 SQLite `perf-benchmark-results-v12`。
+    loader -> normalization -> selector -> executor -> scheduler -> metrics -> saver -> exporter
 
-## 当前能做什么
+领域对象只有 `Run -> Trial -> Session -> Turn`。Stage Plugin 完整实现一个阶段；runtime 和
+scheduler 内部策略负责控制流；Lifecycle Hook 只在稳定生命周期点观察或有限拦截。全局 logging
+是固定内核模块，不注册为 Hook。
 
-- **五种负载**：`fixed-concurrency`（closed-loop）、`request-rate`（open-loop）、`historical-replay`、`fixed-active-sessions`、`session-request-rate`。
-- **数据**：本地 JSON/JSONL/CSV/XLSX/Parquet/Arrow、目录、Hugging Face / ModelScope，以及 `generated-dataset` 合成。
-- **协议**：`openai-chat` / `openai-responses` / completions / embeddings / rerank / audio / multimodal，以及 KTS、Mistral、MindIE。
-- **结果**：Logical Request、Attempt、Session、Trial 事实可再投影；导出 HTML/CSV/XLSX；`mysql-result-sink` 走环境变量投递。
-- **交互**：`run` 无头执行；`tui` 在 TTY 启动后先打印上方 logo，再引导编译 Definition；`web` 本地控制面；`observe` scrape 进程内 `/metrics`。
+## Builtin 流程
 
-## 安装并跑通
+    openqa-jsonl -> openqa -> token-length -> openai-chat
+      -> closed-loop -> standard -> sqlite -> console
 
-Python 3.10+，推荐 [uv](https://docs.astral.sh/uv/)：
+一个 Stage 只配置一个 Plugin。Loader 的文件打开、逐行读取和 JSON decode 是 Plugin 私有实现，
+不需要为每个内部动作配置 Hook。
 
-```bash
-uv sync
-uv run perf-benchmark --version
-```
+## 安装与测试
 
-`requests.jsonl`：
+    uv sync
+    uv run pytest -q
 
-```jsonl
-{"id":"q1","messages":[{"role":"user","content":"用一句话解释什么是吞吐量"}]}
-{"id":"q2","messages":[{"role":"user","content":"用一句话解释什么是延迟"}]}
-```
+默认 E2E 读取 `examples/openqa-ollama.yaml`，但替换为临时 OpenQA 数据、测试 tokenizer、mock
+OpenAI SSE 服务和临时 SQLite，因此不要求本地模型服务。
 
-`case.yaml`（相对路径相对该文件；鉴权只走环境变量）：
+真实 Ollama E2E：
 
-```yaml
-benchmark:
-  seed: 2024
-  fact_store:
-    database: results/demo.db
-plugins:
-  - name: demo-corpus
-    plugin: openai-messages-dataset
-    config:
-      path: requests.jsonl
-      work_dir: work/demo
-  - name: demo-selection
-    plugin: selection
-  - name: demo-load
-    plugin: fixed-concurrency
-    config:
-      concurrency: 4
-      measured_candidates_count: 100
-      warmup:
-        kind: disabled
-  - name: demo-api
-    plugin: openai-chat
-    config:
-      base_url: http://127.0.0.1:8000
-      model: your-model
-      endpoint: /v1/chat/completions
-      stream: true
-  - name: demo-html
-    plugin: html-exporter
-    config:
-      output: results/demo.html
-```
+    PERF_BENCHMARK_REAL_E2E=1 uv run pytest -m real_e2e tests/e2e/test_openqa.py -s
 
-```bash
-export PERF_TARGET_API_KEY='your-api-key'
-uv run perf-benchmark run --config case.yaml
-uv run perf-benchmark tui --config case.yaml
-uv run perf-benchmark export --db results/demo.db --run-id RUN_ID --format html --output results/copy.html
-```
+## OpenQA + Ollama OpenAI API
 
-每份 Definition 必须恰好一个 dataset、selection、workload、protocol Plugin instance。字段目录：`uv run perf-benchmark run --help-config`。
+目标服务：
 
-## 命令
+    http://127.0.0.1:11434/v1/chat/completions
 
-`perf-benchmark {run,stats,export,sync,observe,web,tui}`。`run` 与 `tui` 共用合同路径 Direct CLI（`--workload.concurrency=32` 这类 YAML 字面量）。Docker / Helm 见 [运行与部署](docs/operations.md)。
+运行 10 条 OpenQA、固定并发 2：
 
-## 文档
+    uv run perf-benchmark run examples/openqa-ollama.yaml
 
-| 目标 | 入口 |
-| --- | --- |
-| 第一次运行 | [快速开始](docs/quickstart.md) |
-| 已实现能力 | [功能清单](docs/features.md) |
-| 分层与 Run 生命周期 | [架构](docs/architecture.md) |
-| YAML、`--set`、Direct CLI | [配置](docs/configuration.md) |
-| 数据形状与准备 | [数据集](docs/datasets.md) |
-| 命令与退出码 | [CLI](docs/cli.md) |
-| SQLite 事实与导出 | [结果](docs/results.md) |
-| Web、日志、镜像、Helm | [运行与部署](docs/operations.md) |
-| 互斥组合示例 | [examples/](docs/examples/README.md) |
+PyCharm pytest 调试配置：
 
-## 开发
+- Target: `/Users/zcw/.codex/worktrees/38cf/perf-benchmark-refactored/tests/e2e/test_openqa.py`
+- Additional Arguments: `-m real_e2e -s`
+- Environment: `PERF_BENCHMARK_REAL_E2E=1`
+- Working directory: `/Users/zcw/.codex/worktrees/38cf/perf-benchmark-refactored`
+- Python interpreter: `/Users/zcw/.codex/worktrees/38cf/perf-benchmark-refactored/.venv/bin/python`
 
-```bash
-uv run pytest -q
-uv run ruff check perf_benchmark tests
-uv run python -m compileall -q perf_benchmark
-uv lock --check
-```
+结果写入 `examples/debug/results/openqa.db`。SQLite 只保存四层状态、时间和 metric points，
+不保存 prompt、response、凭据或生命周期正文。console exporter 不生成额外文件。
 
-版本在 `pyproject.toml`，当前 `0.4.0`。不要提交 API key、密码、请求正文或结果数据库。
+完整责任边界见 [docs/architecture.md](docs/architecture.md)。

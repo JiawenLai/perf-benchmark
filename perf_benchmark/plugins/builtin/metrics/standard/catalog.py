@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+BASE_STATISTICS = (
+    "n", "eligible_n", "am", "std", "tm", "p1", "p5", "p10",
+    "p50", "p90", "p95", "p99", "min", "max",
+)
+TPOT_STATISTICS = BASE_STATISTICS + ("twm",)
+THROUGHPUT_STATISTICS = BASE_STATISTICS + ("hm", "twm")
+SCALAR_STATISTICS = ("value",)
+
+
+@dataclass(frozen=True, slots=True)
+class MetricDefinition:
+    name: str
+    unit: str
+    statistics: tuple[str, ...]
+
+
+def _definitions() -> tuple[MetricDefinition, ...]:
+    scalar = SCALAR_STATISTICS
+    base = BASE_STATISTICS
+    throughput = THROUGHPUT_STATISTICS
+    return (
+        MetricDefinition("offered", "requests", scalar),
+        MetricDefinition("admitted", "requests", scalar),
+        MetricDefinition("succeeded", "requests", scalar),
+        MetricDefinition("failed", "requests", scalar),
+        MetricDefinition("cancelled", "requests", scalar),
+        MetricDefinition("cancellation_rate", "ratio", scalar),
+        MetricDefinition("policy_cancelled", "attempts", scalar),
+        MetricDefinition("policy_cancellation_rate", "ratio", scalar),
+        MetricDefinition("rejected", "requests", scalar),
+        MetricDefinition("expired", "requests", scalar),
+        MetricDefinition("success_rate", "ratio", scalar),
+        MetricDefinition("goodput_qualified", "requests", scalar),
+        MetricDefinition("workload_rps", "req/s", scalar),
+        MetricDefinition("goodput_rate", "req/s", scalar),
+        MetricDefinition("goodput_percentage", "ratio", scalar),
+        MetricDefinition("total_prompt_tokens", "tokens", scalar),
+        MetricDefinition("total_new_prompt_tokens", "tokens", scalar),
+        MetricDefinition("total_cached_tokens", "tokens", scalar),
+        MetricDefinition("total_completion_tokens", "tokens", scalar),
+        MetricDefinition("mean_input_tokens", "tokens/request", scalar),
+        MetricDefinition("mean_output_tokens", "tokens/request", scalar),
+        MetricDefinition("workload_prompt", "tokens/s", scalar),
+        MetricDefinition("workload_new_prompt", "tokens/s", scalar),
+        MetricDefinition("workload_cached_prompt", "tokens/s", scalar),
+        MetricDefinition("workload_completion", "tokens/s", scalar),
+        MetricDefinition("workload_total", "tokens/s", scalar),
+        MetricDefinition("input_tokens", "tokens", base),
+        MetricDefinition("output_tokens", "tokens", base),
+        MetricDefinition("ttft", "ms", base),
+        MetricDefinition("tpot", "ms/token", TPOT_STATISTICS),
+        MetricDefinition("itl", "ms", base),
+        MetricDefinition("e2e", "ms", base),
+        MetricDefinition("prefill_throughput", "tokens/s", throughput),
+        MetricDefinition("decode_throughput", "tokens/s", throughput),
+        MetricDefinition("session_duration", "ms", base),
+        MetricDefinition("session_turns", "turns", base),
+        MetricDefinition("session_first_turn_ttft", "ms", base),
+        MetricDefinition("session_subsequent_turn_ttft", "ms", base),
+        MetricDefinition("target_concurrency", "requests", scalar),
+        MetricDefinition("target_active_sessions", "sessions", scalar),
+        MetricDefinition("attempts", "attempts", scalar),
+        MetricDefinition("retries", "attempts", scalar),
+        MetricDefinition("token_cache_observable_requests", "requests", scalar),
+        MetricDefinition("token_cache_hit_requests", "requests", scalar),
+        MetricDefinition("token_cache_observation_rate", "ratio", scalar),
+        MetricDefinition("token_cache_request_hit_rate", "ratio", scalar),
+        MetricDefinition("token_cache_token_hit_rate", "ratio", scalar),
+        MetricDefinition("successful_concurrency", "requests", scalar),
+        MetricDefinition("actual_in_flight_concurrency", "requests", scalar),
+        MetricDefinition("actual_active_sessions", "sessions", scalar),
+        MetricDefinition("sessions_started", "sessions", scalar),
+        MetricDefinition("sessions_completed", "sessions", scalar),
+        MetricDefinition("sessions_failed", "sessions", scalar),
+        MetricDefinition("session_completed_turns_total", "turns", scalar),
+        MetricDefinition("session_expected_turns_total", "turns", scalar),
+        MetricDefinition("session_incomplete_count", "sessions", scalar),
+        MetricDefinition("session_arrival_rate", "sessions/s", scalar),
+        MetricDefinition("session_success_rate", "ratio", scalar),
+    )
+
+
+METRIC_CATALOG = {definition.name: definition for definition in _definitions()}
+
+__all__ = ["METRIC_CATALOG", "MetricDefinition"]

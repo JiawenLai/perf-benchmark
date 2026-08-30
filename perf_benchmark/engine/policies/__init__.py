@@ -1,1 +1,0 @@
-"""Canonical architecture package."""

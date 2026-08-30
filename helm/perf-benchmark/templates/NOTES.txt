@@ -1,7 +1,0 @@
-The toolbox pod is {{ include "perf-benchmark.fullname" . }}.
-
-Run a benchmark command inside it with:
-  kubectl exec -it deploy/{{ include "perf-benchmark.fullname" . }} -- perf-benchmark --help
-
-Bundled tokenizer assets are provided by the image at:
-  {{ index .Values.env "PERF_TOKENIZER_REPOSITORY" }}

@@ -4,85 +4,36 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "perf-benchmark"
-version = "0.4.0"
-description = "Bounded-memory LLM inference benchmark engine"
+version = "0.8.0"
+description = "Eight-stage OpenQA closed-loop benchmark kernel"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-  "aiohttp",
-  "duckdb>=1.4",
-  "ijson",
-  "numpy>=1.26",
-  "orjson>=3.10",
-  "pyarrow>=15",
-  "pydantic>=2",
-  "PyYAML>=6",
-  "rich>=13",
-  "textual>=1.0",
-]
+dependencies = ["aiohttp>=3.9", "numpy>=1.26", "PyYAML>=6", "tokenizers>=0.20"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.23"]
-datasets = ["openpyxl>=3.1"]
-tokenizers = ["tokenizers>=0.22", "huggingface-hub>=0.34"]
-huggingface = ["datasets>=2.19"]
-mysql = ["pymysql>=1.1"]
 
 [dependency-groups]
-dev = [
-  "openpyxl>=3.1",
-  "pyarrow>=15",
-  "pytest>=8",
-  "pytest-asyncio>=0.23",
-  "ruff>=0.12",
-  "tokenizers>=0.22",
-]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.12"]
 
 [tool.uv]
 default-groups = ["dev"]
 
 [project.scripts]
-perf-benchmark = "perf_benchmark.cli.entrypoint:console_main"
-
-[project.entry-points."perf_benchmark.plugins"]
-builtin = "perf_benchmark.plugins:register"
+perf-benchmark = "perf_benchmark.app.main:console_main"
 
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
 
-[tool.setuptools.package-data]
-perf_benchmark = [
-  "results/reporting/report_template.html",
-  "application/hosts/web_assets/*.html",
-  "application/hosts/web_assets/*.css",
-  "application/hosts/web_assets/*.js",
-  "tui/*.tcss",
-  "tui/logo.txt",
-]
-
-[tool.setuptools.data-files]
-"repository/datasets" = ["repository/datasets/*.md", "repository/datasets/*.txt"]
-"repository/tokenizer" = ["repository/tokenizer/*.json", "repository/tokenizer/*.md"]
-"repository/tokenizer/deepseek-v3" = ["repository/tokenizer/deepseek-v3/*.json", "repository/tokenizer/deepseek-v3/LICENSE-*"]
-"repository/tokenizer/deepseek-v3-1" = ["repository/tokenizer/deepseek-v3-1/*.json", "repository/tokenizer/deepseek-v3-1/LICENSE"]
-"repository/tokenizer/deepseek-v3-2" = ["repository/tokenizer/deepseek-v3-2/*.json", "repository/tokenizer/deepseek-v3-2/LICENSE"]
-"repository/tokenizer/deepseek-v4" = ["repository/tokenizer/deepseek-v4/*.json", "repository/tokenizer/deepseek-v4/LICENSE"]
-"repository/tokenizer/glm-5" = ["repository/tokenizer/glm-5/*.json", "repository/tokenizer/glm-5/*.jinja", "repository/tokenizer/glm-5/LICENSE"]
-"repository/tokenizer/qwen3-5" = ["repository/tokenizer/qwen3-5/*.json", "repository/tokenizer/qwen3-5/*.jinja", "repository/tokenizer/qwen3-5/*.txt", "repository/tokenizer/qwen3-5/LICENSE"]
-
 [tool.pytest.ini_options]
-addopts = "-ra -m 'not e2e and not qualification'"
+addopts = "-ra --import-mode=importlib"
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = [
-  "e2e: requires Docker, network access, and disposable model downloads",
-  "qualification: resource-intensive memory and scale qualification",
-]
+markers = ["real_e2e: requires the configured local Ollama service and OpenQA files"]
 
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-extend-exclude = ["repository/tokenizer"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

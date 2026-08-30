@@ -1,3 +1,0 @@
-# Preserve tool structure until Protocol encoding
-
-The canonical workload model carries Tool Definitions, Tool Calls, and Tool Results losslessly enough to preserve source order and extensible fields, without enforcing a Provider's wire-level tool semantics during dataset preparation. Dataset Compatibility Profiles convert source `tools`, `tool_calls`, and `tool_call_id` structures into that protocol-independent carrier; OpenAI Chat, Responses, and future Protocols alone validate and encode it into provider wire JSON. Unsupported or malformed tool semantics therefore fail at Protocol request-body conversion, while the post-normalization pipeline remains free of raw dataset rows and does not discard source structure prematurely.

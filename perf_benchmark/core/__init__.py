@@ -1,15 +1,22 @@
-# Dependency-free benchmark domain models and runtime facts.
-
-# Same-name aliases are the static-analysis marker for intentional public re-exports.
-from perf_benchmark.core.models import (
-    ArrivalKind as ArrivalKind,
-    CachePolicy as CachePolicy,
-    CriteriaLogic as CriteriaLogic,
-    ExhaustionPolicy as ExhaustionPolicy,
-    MetricName as MetricName,
-    ReadyDispatch as ReadyDispatch,
-    SamplingGroupField as SamplingGroupField,
-    SessionErrorAction as SessionErrorAction,
-    TrialDataPolicy as TrialDataPolicy,
-    SearchMethod as SearchMethod,
+from perf_benchmark.core.errors import (
+    HookExecutionError,
+    HookNotFound,
+    PipelineError,
+    PluginNotFound,
+    StageError,
 )
+from perf_benchmark.core.lifecycle import LifecycleEvent
+from perf_benchmark.core.models import Run, Session, Trial, Turn
+
+__all__ = [
+    "HookExecutionError",
+    "HookNotFound",
+    "LifecycleEvent",
+    "PipelineError",
+    "PluginNotFound",
+    "Run",
+    "Session",
+    "StageError",
+    "Trial",
+    "Turn",
+]

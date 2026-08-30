@@ -1,3 +1,0 @@
-# Fail Protocol incompatibility at the Protocol seam
-
-Run assembly rejects a static mismatch between a Canonical Workload Record's input kind and the selected Protocol before any Trial starts, while record-specific content that a target cannot encode raises a terminal `ProtocolEncodingError` immediately before request transmission. Neither failure is a normalization error, Normalization Rejection, target-service failure, or reason to retry another Profile; no raw source data is revisited. This keeps Prepared Datasets protocol-independent while giving the Protocol final ownership of request-body compatibility and wire-level validation.

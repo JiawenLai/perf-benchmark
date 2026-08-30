@@ -1,3 +1,0 @@
-# Use one canonical name for each Generation Mode
-
-Public `dataset.generation.kind` accepts exactly `tokenizer-random`, `text-token-random`, or `empirical-random`, mapping one-to-one to the three internal random Dataset Preparation Routes. The former `explicit-synthetic`, `token-corpus`, and `empirical` names are removed rather than retained as runtime aliases; old configurations receive an explicit migration error naming the sole replacement. Ordinary source-dataset preparation remains expressed by omitting `dataset.generation`, so no fourth generation kind or public Route selector is introduced.

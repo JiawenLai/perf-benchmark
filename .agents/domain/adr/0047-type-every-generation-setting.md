@@ -1,3 +1,0 @@
-# Type every Generation setting
-
-Each of the three Generation Modes owns a strict typed configuration model with only `kind`, canonical `input_kind`, `count`, and `seed` shared where valid. Integer distributions such as constant, uniform, normal, lognormal, Poisson, Zipf, weighted, and bounded mixture, plus conversation structure and think-time configuration, are nested discriminated unions rather than `dict[str, Any]`. Kind-specific and input-kind-specific models reject unknown or inapplicable fields, including generative output limits for embeddings and reranking, during configuration assembly. Generation remains a chassis-owned fixed Module, so these typed settings are not Plugin settings or an open extension mapping.

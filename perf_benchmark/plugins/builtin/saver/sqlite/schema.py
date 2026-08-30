@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+SCHEMA_ID = "perf-benchmark-openqa-v1"
+
+SCHEMA = f"""
+CREATE TABLE schema_info (
+  version INTEGER PRIMARY KEY,
+  schema_id TEXT NOT NULL UNIQUE
+);
+INSERT INTO schema_info(version, schema_id) VALUES ({SCHEMA_VERSION}, '{SCHEMA_ID}');
+
+CREATE TABLE runs (
+  run_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  error TEXT
+);
+
+CREATE TABLE trials (
+  trial_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(run_id),
+  status TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  error TEXT
+);
+
+CREATE TABLE sessions (
+  session_id TEXT PRIMARY KEY,
+  trial_id TEXT NOT NULL REFERENCES trials(trial_id),
+  status TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  error TEXT
+);
+
+CREATE TABLE turns (
+  turn_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(session_id),
+  status TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  error TEXT,
+  http_status INTEGER
+);
+
+CREATE TABLE metric_points (
+  run_id TEXT NOT NULL REFERENCES runs(run_id),
+  scope TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  statistic TEXT NOT NULL,
+  value REAL,
+  unit TEXT NOT NULL,
+  availability TEXT NOT NULL,
+  unavailable_reason TEXT,
+  source TEXT,
+  PRIMARY KEY (run_id, scope, scope_id, metric, statistic)
+);
+CREATE INDEX metric_points_lookup ON metric_points(run_id, metric, statistic);
+"""
+
+
+class ResultDatabase:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.path) as connection:
+            _configure(connection)
+            _initialize(connection)
+
+    def connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path)
+        _configure(connection)
+        return connection
+
+
+def _configure(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=30000")
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA synchronous=NORMAL")
+
+
+def _initialize(connection: sqlite3.Connection) -> None:
+    actual = _signature(connection)
+    if not actual:
+        connection.executescript(SCHEMA)
+        connection.commit()
+        return
+    with sqlite3.connect(":memory:") as canonical:
+        canonical.executescript(SCHEMA)
+        expected = _signature(canonical)
+    if actual != expected:
+        raise RuntimeError("incompatible result database structure")
+    identity = connection.execute("SELECT version, schema_id FROM schema_info").fetchall()
+    if identity != [(SCHEMA_VERSION, SCHEMA_ID)]:
+        raise RuntimeError(f"incompatible result database identity: {identity!r}")
+
+
+def _signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        tuple(row)
+        for row in connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        )
+    )
+
+
+__all__ = ["ResultDatabase", "SCHEMA_ID", "SCHEMA_VERSION"]

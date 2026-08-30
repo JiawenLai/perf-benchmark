@@ -1,0 +1,42 @@
+name: openqa-ollama-debug
+logging:
+  level: DEBUG
+  stream: stderr
+hooks:
+  modules: []
+  manifests: []
+  events: {}
+pipeline:
+  loader:
+    plugin: openqa-jsonl
+    settings:
+      source: /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
+  normalization:
+    plugin: openqa
+  selector:
+    plugin: token-length
+    settings:
+      tokenizer_path: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/tokenizer/qwen3-5/tokenizer.json
+      input_tokens_gt: 20
+      output_tokens_lt: 50
+      limit: 10
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:11434
+      model: qwen3.5:0.8b
+      timeout_seconds: 60
+      request_defaults:
+        think: false
+  scheduler:
+    plugin: closed-loop
+    settings:
+      concurrency: 2
+  metrics:
+    plugin: standard
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/openqa.db
+  exporter:
+    plugin: console
