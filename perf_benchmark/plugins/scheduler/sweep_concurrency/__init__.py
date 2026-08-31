@@ -51,7 +51,6 @@ def register(registry: StageRegistry) -> None:
         "sweep-concurrency",
         "scheduler",
         SweepConcurrencyScheduler,
-        "1",
         "Sequential closed-loop concurrency sweep",
     ))
 

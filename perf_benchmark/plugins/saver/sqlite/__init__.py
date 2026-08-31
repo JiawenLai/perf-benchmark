@@ -551,7 +551,6 @@ def register(registry: StageRegistry) -> None:
         "sqlite",
         "saver",
         SQLiteSaver,
-        "5",
         "Persist windowed Trial and sweep-point metrics",
     ))
 

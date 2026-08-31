@@ -26,7 +26,6 @@ def register(registry: StageRegistry) -> None:
         "standard",
         "metrics",
         StandardMetrics,
-        "5",
         "Run-level five-window metrics and repetition aggregates",
     ))
 

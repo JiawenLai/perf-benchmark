@@ -131,7 +131,7 @@ async def _message_chunks(question: str):
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        "openqa", "normalization", OpenQANormalization, "4",
+        "openqa", "normalization", OpenQANormalization,
         "Normalize one raw Arrow row at a time to canonical payload metadata",
     ))
 

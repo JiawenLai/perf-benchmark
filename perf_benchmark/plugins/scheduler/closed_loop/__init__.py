@@ -30,7 +30,6 @@ def register(registry: StageRegistry) -> None:
         "closed-loop",
         "scheduler",
         ClosedLoopScheduler,
-        "4",
         "One bounded fixed-concurrency Trial",
     ))
 

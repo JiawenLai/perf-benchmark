@@ -178,7 +178,7 @@ def _context(
     registry = HookRegistry()
     hooks: dict = {}
     if hook:
-        registry.register(HookSpec("noop", NoopHook, "1", "benchmark noop"))
+        registry.register(HookSpec("noop", NoopHook, "benchmark noop"))
         hooks = {
             "queue_capacity": 1024,
             "events": {"stream.chunk.received": [{"hook": "noop"}]},

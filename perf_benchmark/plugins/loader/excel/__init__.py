@@ -115,7 +115,7 @@ class ExcelLoader:
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        "excel", "loader", ExcelLoader, "1",
+        "excel", "loader", ExcelLoader,
         "Stream XLSX worksheet rows through OpenPyXL read-only mode",
     ))
 

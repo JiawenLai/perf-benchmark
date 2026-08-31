@@ -75,7 +75,7 @@ class DuckDBJSONLoader:
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        "duckdb-json", "loader", DuckDBJSONLoader, "1",
+        "duckdb-json", "loader", DuckDBJSONLoader,
         "Stream top-level JSON record collections through DuckDB",
     ))
 

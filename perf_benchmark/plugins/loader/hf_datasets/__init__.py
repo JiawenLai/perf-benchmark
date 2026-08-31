@@ -130,7 +130,7 @@ def _data_files(dataset: str, value: object, base_dir: Path) -> object:
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        "hf-datasets", "loader", HFDatasetsLoader, "1",
+        "hf-datasets", "loader", HFDatasetsLoader,
         "Stream common local and Hugging Face datasets as Arrow batches",
     ))
 

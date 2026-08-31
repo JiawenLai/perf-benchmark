@@ -14,7 +14,6 @@ logger = logging.getLogger("perf_benchmark.hooks.registry")
 class HookSpec:
     name: str
     entrypoint: Callable[[dict], LifecycleHook]
-    version: str
     description: str
     settings_schema: Callable[[dict], dict] | None = None
 
@@ -27,7 +26,7 @@ class HookRegistry:
         if spec.name in self._specs and not replace:
             raise ValueError(f"hook already registered: {spec.name}")
         self._specs[spec.name] = spec
-        logger.debug("registered hook=%s version=%s replace=%s", spec.name, spec.version, replace)
+        logger.debug("registered hook=%s replace=%s", spec.name, replace)
 
     def resolve(self, name: str) -> HookSpec:
         try:

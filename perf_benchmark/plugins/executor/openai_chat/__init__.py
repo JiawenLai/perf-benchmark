@@ -33,7 +33,6 @@ def register(registry: StageRegistry) -> None:
         "openai-chat",
         "executor",
         OpenAIChatExecutor,
-        "4",
         "Lazy per-Trial OpenAI-compatible chat runtime factory",
     ))
 

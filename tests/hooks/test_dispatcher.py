@@ -18,7 +18,7 @@ from perf_benchmark.hooks.registry import HookRegistry, HookSpec
 def _registry(**factories):
     registry = HookRegistry()
     for name, factory in factories.items():
-        registry.register(HookSpec(name, factory, "1", name))
+        registry.register(HookSpec(name, factory, name))
     return registry
 
 

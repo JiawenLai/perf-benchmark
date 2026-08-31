@@ -14,7 +14,6 @@ class PluginSpec:
     name: str
     stage: str
     entrypoint: Callable[[], object]
-    version: str
     description: str
     settings_schema: Callable[[dict], dict] | None = None
 
@@ -36,8 +35,8 @@ class StageRegistry:
             raise ValueError(f"plugin already registered: {spec.stage}:{spec.name}")
         self._specs[key] = spec
         logger.debug(
-            "registered stage plugin stage=%s plugin=%s version=%s replace=%s",
-            spec.stage, spec.name, spec.version, replace,
+            "registered stage plugin stage=%s plugin=%s replace=%s",
+            spec.stage, spec.name, replace,
         )
 
     def resolve(self, stage: str, name: str) -> PluginSpec:

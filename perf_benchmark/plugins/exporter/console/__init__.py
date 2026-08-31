@@ -36,7 +36,6 @@ def register(registry: StageRegistry) -> None:
         "console",
         "exporter",
         ConsoleExporter,
-        "7",
         "Render benchmark and sweep metric tables in the terminal",
     ))
 

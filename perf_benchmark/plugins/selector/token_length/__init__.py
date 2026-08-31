@@ -89,7 +89,7 @@ class TokenLengthSelector:
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
-        "token-length", "selector", TokenLengthSelector, "2",
+        "token-length", "selector", TokenLengthSelector,
         "Filter and order canonical Arrow data with DuckDB",
     ))
 

@@ -20,8 +20,8 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
 
 def test_plugin_replacement_is_explicit() -> None:
     registry = StageRegistry()
-    first = PluginSpec("sample", "selector", object, "1", "first")
-    second = PluginSpec("sample", "selector", object, "2", "second")
+    first = PluginSpec("sample", "selector", object, "first")
+    second = PluginSpec("sample", "selector", object, "second")
     registry.register(first)
     with pytest.raises(ValueError, match="already registered"):
         registry.register(second)
