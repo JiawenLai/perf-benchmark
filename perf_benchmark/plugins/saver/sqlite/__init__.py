@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, is_dataclass
 import json
 from pathlib import Path
 import sqlite3
@@ -12,10 +13,11 @@ from perf_benchmark.core.lifecycle import (
     SAVER_TRANSACTION_ROLLED_BACK,
     SAVER_TRANSACTION_STARTED,
 )
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import (
+    ComputedTurnResult,
     MetricPoint,
     MetricRecord,
     MetricWindowRecord,
@@ -213,44 +215,44 @@ class _SQLiteBackend:
         self.connection.commit()
 
     def write_batch(self, items: list[object]) -> None:
+        trials: list[tuple] = []
+        sessions: list[tuple] = []
+        turns: list[tuple] = []
+        measurements: list[tuple] = []
+        windows: list[tuple] = []
+        points: list[tuple] = []
         for item in items:
             kind, payload = cast(tuple[str, Any], item)
             if kind == "trial":
-                self.connection.execute(
-                    "INSERT OR REPLACE INTO trials VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    payload,
-                )
+                trials.append(payload)
             elif kind == "session":
-                self.connection.execute(
-                    "INSERT OR REPLACE INTO sessions VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?)",
-                    payload,
-                )
-            elif kind == "turn":
-                self.connection.execute(
-                    "INSERT OR REPLACE INTO turns VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    payload,
-                )
+                sessions.append(payload)
+            elif kind == "turns":
+                turns.extend(payload)
             elif kind == "measurements":
-                self.connection.executemany(
-                    "INSERT OR REPLACE INTO measurements VALUES (?,?,?,?,?)",
-                    payload,
-                )
+                measurements.extend(payload)
             elif kind == "windows":
-                self.connection.executemany(
-                    "INSERT OR REPLACE INTO metric_windows VALUES "
-                    "(?,?,?,?,?,?,?,?,?)",
-                    payload,
-                )
+                windows.extend(payload)
             elif kind == "points":
-                self.connection.executemany(
-                    "INSERT OR REPLACE INTO metric_points VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    payload,
-                )
+                points.extend(payload)
             self.pending += 1
+        statements = (
+            (trials, "INSERT OR REPLACE INTO trials VALUES "
+             "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+            (sessions, "INSERT OR REPLACE INTO sessions VALUES "
+             "(?,?,?,?,?,?,?,?,?,?)"),
+            (turns, "INSERT OR REPLACE INTO turns VALUES "
+             "(?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+            (measurements, "INSERT OR REPLACE INTO measurements VALUES "
+             "(?,?,?,?,?)"),
+            (windows, "INSERT OR REPLACE INTO metric_windows VALUES "
+             "(?,?,?,?,?,?,?,?,?)"),
+            (points, "INSERT OR REPLACE INTO metric_points VALUES "
+             "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+        )
+        for rows, statement in statements:
+            if rows:
+                self.connection.executemany(statement, rows)
         if self.pending >= 100:
             self.connection.commit()
             self.pending = 0
@@ -299,22 +301,30 @@ class SQLiteResultSink:
     async def start(self) -> None:
         await self.writer.start()
 
-    async def write_turn(self, turn: Turn) -> None:
-        await self.writer.submit(("turn", (
-            turn.id,
-            turn.session_id,
-            turn.ordinal,
-            turn.status,
-            turn.started_at,
-            turn.finished_at,
-            turn.error,
-            turn.estimated_input_tokens,
-            turn.reference_output_tokens,
-            _facts_json(turn.usage),
-            _facts_json(turn.measurements),
-            _facts_json(turn.metrics),
-            _facts_json(turn.metadata),
-        )))
+    async def write_turn_batch(
+        self,
+        turns: Collection[ComputedTurnResult],
+    ) -> None:
+        rows = tuple(
+            (
+                turn.id,
+                turn.session_id,
+                turn.ordinal,
+                turn.status,
+                turn.started_at,
+                turn.finished_at,
+                turn.error,
+                turn.estimated_input_tokens,
+                turn.reference_output_tokens,
+                _facts_json(turn.usage),
+                _facts_json(turn.measurements),
+                _facts_json(turn.metrics),
+                _facts_json(turn.metadata),
+            )
+            for turn in turns
+        )
+        if rows:
+            await self.writer.submit(("turns", rows))
 
     async def write_session(self, session: Session) -> None:
         await self.writer.submit(("session", (
@@ -348,24 +358,24 @@ class SQLiteResultSink:
             trial.failed_turns + trial.cancelled_turns,
         )))
         measurements = {
-            key: value
-            for key, value in trial.measurements.items()
-            if key != "metric_windows"
+            "lifecycle": asdict(trial.measurements.lifecycle),
+            "metric_counts": trial.measurements.metric_counts,
+            "diagnostics": trial.measurements.diagnostics,
         }
         await self._write_measurements("trial", trial.id, measurements)
-        windows = trial.measurements.get("metric_windows", ())
+        windows = trial.measurements.metric_windows
         if windows:
             await self.writer.submit(("windows", [
                 (
                     self.run.id,
                     "trial",
                     trial.id,
-                    item["window"],
-                    item["start_ns"],
-                    item["end_ns"],
-                    item["duration_s"],
-                    item["availability"],
-                    item["unavailable_reason"],
+                    item.window,
+                    item.start_ns,
+                    item.end_ns,
+                    item.duration_s,
+                    item.availability,
+                    item.unavailable_reason,
                 )
                 for item in windows
             ]))
@@ -398,7 +408,11 @@ class SQLiteResultSink:
             await self.writer.submit(("points", rows[start:start + 100]))
 
     async def write_metrics(self, run: Run) -> None:
-        await self._write_measurements("run", run.id, run.measurements)
+        await self._write_measurements(
+            "run",
+            run.id,
+            {"lifecycle": asdict(run.measurements.lifecycle)},
+        )
 
     async def finalize(self, run: Run) -> SQLiteResultReader:
         if not self.finalized:
@@ -477,7 +491,12 @@ def _run_row(run: Run) -> tuple:
 
 
 def _json(value) -> str:
-    return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return json.dumps(
+        value,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        default=_json_default,
+    )
 
 
 def _facts_json(value) -> str:
@@ -485,7 +504,16 @@ def _facts_json(value) -> str:
     return _json(value)
 
 
+def _json_default(value):
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
 def _validate_fact_value(value, path: str = "fact") -> None:
+    if is_dataclass(value) and not isinstance(value, type):
+        _validate_fact_value(asdict(value), path)
+        return
     if value is None or isinstance(value, (bool, int, float)):
         return
     if isinstance(value, str):

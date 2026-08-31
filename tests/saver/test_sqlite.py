@@ -1,7 +1,14 @@
 import sqlite3
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.contracts import MetricPoint
+from perf_benchmark.core.models import (
+    MetricWindowMeasurement,
+    Run,
+    Session,
+    Trial,
+    TrialMeasurements,
+    Turn,
+)
+from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 
@@ -23,16 +30,16 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
             "sweep_point_id": "concurrency-2",
         },
         metadata={"label": "small"},
-        measurements={
-            "metric_windows": [{
-                "window": "overall",
-                "start_ns": 1,
-                "end_ns": 2,
-                "duration_s": 1e-9,
-                "availability": "available",
-                "unavailable_reason": None,
-            }],
-        },
+        measurements=TrialMeasurements(metric_windows=(
+            MetricWindowMeasurement(
+                window="overall",
+                start_ns=1,
+                end_ns=2,
+                duration_s=1e-9,
+                availability="available",
+                unavailable_reason=None,
+            ),
+        )),
     )
     session = Session(id="session", trial_id=trial.id, turns=[])
     turn = Turn(
@@ -48,7 +55,21 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     sink = await SQLiteSaver().open(run, ctx)
     await sink.write_trial(trial)
     await sink.write_session(session)
-    await sink.write_turn(turn)
+    await sink.write_turn_batch((ComputedTurnResult(
+        id=turn.id,
+        session_id=turn.session_id,
+        ordinal=turn.ordinal,
+        status=turn.status,
+        started_at=turn.started_at,
+        finished_at=turn.finished_at,
+        error=turn.error,
+        estimated_input_tokens=turn.estimated_input_tokens,
+        reference_output_tokens=turn.reference_output_tokens,
+        usage=turn.usage,
+        measurements=turn.measurements,
+        metrics=turn.metrics,
+        metadata=turn.metadata,
+    ),))
     await sink.write_metric_points((
         MetricPoint(
             "trial", trial.id, "overall", "workload_rps", "value",

@@ -8,7 +8,15 @@ from typing import Any, Protocol, TypedDict
 
 import pyarrow as pa
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import (
+    Metadata,
+    MetricValue,
+    Run,
+    Session,
+    Trial,
+    Turn,
+    TurnMeasurements,
+)
 from perf_benchmark.pipeline.context import StageContext, TrialContext
 from perf_benchmark.pipeline.measurement import MeasurementFact
 from perf_benchmark.pipeline.payloads import PayloadRef
@@ -95,8 +103,13 @@ class ExecutorFactory(Protocol):
 
 class MetricsCollector(Protocol):
     async def record(self, fact: MeasurementFact) -> None: ...
-    async def complete_turn(self, turn: Turn) -> None: ...
+    async def record_turn(self, turn: Turn) -> None: ...
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
+    def iter_turn_results(
+        self,
+        trial_id: str,
+    ) -> AsyncIterator[tuple[ComputedTurnResult, ...]]: ...
+    async def release_trial(self, trial_id: str) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -122,6 +135,23 @@ class MetricPoint:
 class TurnExecutionResult:
     response_payload_ref: PayloadRef | None
     output_chars: int
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedTurnResult:
+    id: str
+    session_id: str | None
+    ordinal: int
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    estimated_input_tokens: int | None
+    reference_output_tokens: int | None
+    usage: dict[str, int]
+    measurements: TurnMeasurements
+    metrics: dict[str, MetricValue]
+    metadata: Metadata
 
 
 class MetricsRuntime(Protocol):
@@ -160,7 +190,10 @@ class ResultReader(Protocol):
 
 
 class ResultSink(Protocol):
-    async def write_turn(self, turn: Turn) -> None: ...
+    async def write_turn_batch(
+        self,
+        turns: Collection[ComputedTurnResult],
+    ) -> None: ...
     async def write_session(self, session: Session) -> None: ...
     async def write_trial(self, trial: Trial) -> None: ...
     async def write_metric_points(

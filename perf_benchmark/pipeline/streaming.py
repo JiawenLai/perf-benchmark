@@ -75,9 +75,12 @@ def batch_policy(config: dict[str, Any]) -> BatchPolicy:
     return BatchPolicy(rows, target, maximum, prefetch)
 
 
-def duckdb_connection(config: dict[str, Any]) -> duckdb.DuckDBPyConnection:
+def duckdb_connection(
+    config: dict[str, Any],
+    database: str = ":memory:",
+) -> duckdb.DuckDBPyConnection:
     _, memory, temporary = streaming_settings(config)
-    connection = duckdb.connect()
+    connection = duckdb.connect(database)
     connection.execute(f"SET memory_limit = '{memory}'")
     connection.execute("SET threads = 1")
     connection.execute("SET preserve_insertion_order = true")

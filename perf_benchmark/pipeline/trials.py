@@ -182,7 +182,12 @@ class _TrialScope:
             if self.metrics is not None and self.trial is not None:
                 try:
                     points = await self.metrics.finalize(self.trial)
+                    async for batch in self.metrics.iter_turn_results(
+                        self.trial.id
+                    ):
+                        await owner.sink.write_turn_batch(batch)
                     await owner.sink.write_metric_points(points)
+                    await self.metrics.release_trial(self.trial.id)
                 except BaseException as exc:
                     cleanup_error = cleanup_error or exc
                     self.trial.finish(

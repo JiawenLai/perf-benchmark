@@ -82,6 +82,8 @@ async def test_unobserved_hot_events_skip_diagnostic_work(tmp_path) -> None:
         HookContext(run.id, run.name, tmp_path),
     )
 
+    assert not dispatcher.has_subscribers("stream.chunk.received")
+
     await dispatcher.emit("stream.chunk.received", data={"chunk_index": 1})
     await dispatcher.emit(
         "scheduler.concurrency.changed",

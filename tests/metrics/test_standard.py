@@ -1,6 +1,12 @@
 import pytest
 
-from perf_benchmark.core.models import Run, Turn
+from perf_benchmark.core.models import (
+    LifecycleMeasurements,
+    RequestMeasurements,
+    Run,
+    Turn,
+    TurnMeasurements,
+)
 from perf_benchmark.pipeline.measurement import MeasurementFact
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
@@ -40,13 +46,16 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
             "completion_tokens": 5,
             "cached_tokens": 2,
         },
-        measurements={
-            "started_ns": 1_000_000_000,
-            "request_started_ns": 1_000_000_000,
-            "first_output_ns": 1_100_000_000,
-            "request_finished_ns": 1_300_000_000,
-            "attempts": 1,
-        },
+        measurements=TurnMeasurements(
+            lifecycle=LifecycleMeasurements(started_ns=1_000_000_000),
+            request=RequestMeasurements(
+                attempts=1,
+                started_ns=1_000_000_000,
+                first_output_ns=1_100_000_000,
+                last_output_ns=1_300_000_000,
+                stream_finished_ns=1_300_000_000,
+            ),
+        ),
     )
     await collector.record(MeasurementFact(
         "scheduler.occupancy",
@@ -56,20 +65,17 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         data={"kind": "in_flight", "value": 1},
     ))
     await collector.record(MeasurementFact(
-        "stream.chunk",
+        "stream.chunks",
         1_100_000_000,
         run.id,
         trial_id=trial.id,
         turn_id=turn.id,
+        data={"samples": (
+            (1, 1_100_000_000, 1),
+            (2, 1_120_000_000, 1),
+        )},
     ))
-    await collector.record(MeasurementFact(
-        "stream.chunk",
-        1_120_000_000,
-        run.id,
-        trial_id=trial.id,
-        turn_id=turn.id,
-    ))
-    await collector.complete_turn(turn)
+    await collector.record_turn(turn)
     await collector.record(MeasurementFact(
         "scheduler.occupancy",
         1_300_000_000,
@@ -90,13 +96,19 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         },
     ))
     points = await collector.finalize(trial)
+    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
+    await collector.release_trial(trial.id)
     await collector.close()
     assert await runtime.finalize(run) == ()
     await runtime.close()
 
     assert tuple(
-        item["window"] for item in trial.measurements["metric_windows"]
+        item.window for item in trial.measurements.metric_windows
     ) == WINDOW_ORDER
+    assert len(batches) == 1
+    computed_turn = batches[0][0]
+    assert computed_turn.metrics["ttft"].statistics["value"] == 100.0
+    assert computed_turn.metrics["tpot"].statistics["value"] == 50.0
     assert len(points) == sum(
         len(definition.statistics) for definition in METRIC_CATALOG.values()
     ) * len(WINDOW_ORDER)
@@ -116,6 +128,45 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         overall[("goodput_rate", "value")].unavailable_reason
         == "slo_not_configured"
     )
+
+
+async def test_standard_metrics_streams_turn_results_in_bounded_batches(
+    stage_context,
+) -> None:
+    run = Run(name="metrics-batches")
+    ctx = stage_context("metrics", run=run)
+    trial = ctx.run.trial
+    trial.parameters["concurrency"] = 1
+    trial.status = "succeeded"
+    runtime = await StandardMetrics().bind(run, ctx)
+    collector = await runtime.open_trial(trial)
+    for index in range(257):
+        await collector.record_turn(Turn(
+            id=f"turn-{index:03d}",
+            session_id="session",
+            request_payload_ref=PayloadRef(
+                f"request:{index}:1", "chat.messages-json-seq.v1", 1
+            ),
+            status="succeeded",
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(started_ns=index + 1),
+                request=RequestMeasurements(
+                    started_ns=index + 1,
+                    first_output_ns=index + 2,
+                    last_output_ns=index + 2,
+                    stream_finished_ns=index + 2,
+                ),
+            ),
+        ))
+    await collector.finalize(trial)
+    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
+    await collector.release_trial(trial.id)
+    await collector.close()
+    await runtime.finalize(run)
+    await runtime.close()
+
+    assert [len(batch) for batch in batches] == [256, 1]
+    assert len({turn.id for batch in batches for turn in batch}) == 257
 
 
 def test_measurement_windows_are_time_windows() -> None:

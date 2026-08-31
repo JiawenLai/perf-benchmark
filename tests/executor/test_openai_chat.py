@@ -7,6 +7,7 @@ from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.payloads import bytes_chunks
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
+from perf_benchmark.plugins.executor.openai_chat.sse import CHUNK_FACT_BATCH
 
 
 async def _turn(ctx, identifier: str, content: str) -> Turn:
@@ -50,6 +51,10 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         for event in (
+            {"choices": [{"delta": {
+                "content": "",
+                "reasoning": "thinking",
+            }}]},
             {"choices": [{"delta": {"content": "hello "}}]},
             {"choices": [{"delta": {"content": "world"}, "finish_reason": "stop"}]},
             {"choices": [], "usage": {
@@ -83,13 +88,66 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     assert received["messages"] == [{"role": "user", "content": "question"}]
     assert received["stream_options"] == {"include_usage": True}
     assert result.response_payload_ref is None
-    assert result.output_chars == 11
+    assert result.output_chars == len("hello worldthinking")
     assert turn.usage == {
         "prompt_tokens": 7, "completion_tokens": 3,
         "total_tokens": 10, "cached_tokens": 2,
     }
-    assert turn.measurements["chunk_count"] == 2
+    assert turn.measurements.request.chunk_count == 3
+    assert (
+        turn.measurements.request.started_ns
+        <= turn.measurements.request.first_output_ns
+    )
     assert not hasattr(turn, "response_messages")
+
+
+async def test_openai_stream_batches_chunk_measurement_facts(
+    stage_context,
+) -> None:
+    async def complete(request):
+        await request.json()
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        for _ in range(CHUNK_FACT_BATCH + 1):
+            await response.write(
+                b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+            )
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    class Recorder:
+        def __init__(self):
+            self.facts = []
+
+        async def record(self, fact):
+            self.facts.append(fact)
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    runtime = OpenAIChatRuntime({
+        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
+    })
+    run = Run(name="runtime")
+    ctx = stage_context("executor", run=run).run
+    recorder = Recorder()
+    ctx.measurements = recorder
+    turn = await _turn(ctx, "turn", "question")
+    turn.reference_output_tokens = CHUNK_FACT_BATCH + 1
+    session = Session(turns=[turn])
+    session.link()
+    try:
+        await runtime.prepare(run, ctx)
+        await runtime.execute_turn(session, turn, ctx)
+    finally:
+        await runtime.close()
+        await server.close()
+
+    batches = [fact for fact in recorder.facts if fact.kind == "stream.chunks"]
+    assert [len(fact.data["samples"]) for fact in batches] == [64, 1]
+    assert batches[0].data["samples"][0][0] == 1
+    assert batches[1].data["samples"][0][0] == 65
 
 
 async def test_openai_stream_spools_only_required_multiturn_history(
@@ -137,44 +195,6 @@ async def test_openai_stream_spools_only_required_multiturn_history(
         {"role": "user", "content": "second"},
     ]
     await ctx.payloads.release_session(session.id)
-
-
-async def test_openai_stream_counts_reasoning_without_retaining_it(
-    stage_context,
-) -> None:
-    async def complete(request):
-        await request.json()
-        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
-        await response.prepare(request)
-        await response.write(
-            b'data: {"choices":[{"delta":{"role":"assistant",'
-            b'"content":"","reasoning":"thinking"}}]}\n\n'
-        )
-        await response.write(b"data: [DONE]\n\n")
-        return response
-
-    app = web.Application()
-    app.router.add_post("/v1/chat/completions", complete)
-    server = TestServer(app)
-    await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    })
-    run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
-    turn = await _turn(ctx, "turn", "question")
-    session = Session(turns=[turn])
-    session.link()
-    try:
-        await runtime.prepare(run, ctx)
-        result = await runtime.execute_turn(session, turn, ctx)
-    finally:
-        await runtime.close()
-        await server.close()
-
-    assert result.response_payload_ref is None
-    assert result.output_chars == len("thinking")
-    assert turn.measurements["chunk_count"] == 1
 
 
 async def test_openai_non_streaming_spools_then_parses_response(
@@ -229,4 +249,4 @@ async def test_openai_non_streaming_spools_then_parses_response(
         "completion_tokens": 3,
         "total_tokens": 7,
     }
-    assert turn.measurements["chunk_count"] == 1
+    assert turn.measurements.request.chunk_count == 1

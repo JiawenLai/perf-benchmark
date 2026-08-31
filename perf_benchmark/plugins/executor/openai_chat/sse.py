@@ -14,6 +14,7 @@ from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.payloads import PayloadRef
 
 MAX_EVENT_BYTES = 1024 * 1024
+CHUNK_FACT_BATCH = 64
 
 
 async def consume(
@@ -28,6 +29,7 @@ async def consume(
     usage: dict[str, Any] | None = None
     done = False
     output_chars = 0
+    samples: list[tuple[int, int, int]] = []
     last_received_ns = perf_counter_ns()
     writer = (
         await ctx.payloads.response_writer(session_id)
@@ -58,6 +60,7 @@ async def consume(
                         usage,
                         received.received_ns,
                         writer,
+                        samples,
                     )
                     output_chars += chars
                 if done:
@@ -77,9 +80,10 @@ async def consume(
                     usage,
                     last_received_ns,
                     writer,
+                    samples,
                 )
                 output_chars += chars
-        if turn.measurements.get("chunk_count", 0) == 0:
+        if turn.measurements.request.chunk_count == 0:
             raise RuntimeError("OpenAI stream completed without output chunks")
         if usage is not None:
             _record_usage(turn, usage)
@@ -103,6 +107,8 @@ async def consume(
         if writer is not None:
             await writer.abort()
         raise
+    finally:
+        await _flush_samples(ctx, session_id, turn.id, samples)
 
 
 def _event(line: bytes) -> tuple[bool, dict[str, Any] | None]:
@@ -136,6 +142,7 @@ async def _apply(
     usage: dict[str, Any] | None,
     observed_ns: int,
     writer,
+    samples: list[tuple[int, int, int]],
 ) -> tuple[dict[str, Any] | None, int]:
     if isinstance(event.get("usage"), dict):
         usage = dict(event["usage"])
@@ -160,18 +167,14 @@ async def _apply(
             chars += len(thought)
             emitted = True
     if emitted:
-        first = "first_output_ns" not in turn.measurements
-        turn.measurements.setdefault("first_output_ns", observed_ns)
-        turn.measurements["chunk_count"] = (
-            int(turn.measurements.get("chunk_count", 0)) + 1
-        )
-        await ctx.record(
-            "stream.chunk",
-            at_ns=observed_ns,
-            session_id=session_id,
-            turn_id=turn.id,
-            data={"output_chars": chars},
-        )
+        first = turn.measurements.request.chunk_count == 0
+        if first:
+            turn.measurements.request.first_output_ns = observed_ns
+        turn.measurements.request.chunk_count += 1
+        turn.measurements.request.last_output_ns = observed_ns
+        samples.append((turn.measurements.request.chunk_count, observed_ns, chars))
+        if len(samples) >= CHUNK_FACT_BATCH:
+            await _flush_samples(ctx, session_id, turn.id, samples)
         if first:
             await ctx.events.emit(
                 REQUEST_FIRST_OUTPUT,
@@ -180,18 +183,38 @@ async def _apply(
                 turn_id=turn.id,
                 at_ns=observed_ns,
             )
-        await ctx.events.emit(
-            STREAM_CHUNK_RECEIVED,
-            stage="executor",
-            session_id=session_id,
-            turn_id=turn.id,
-            at_ns=observed_ns,
-            data={
-                "chunk_index": turn.measurements["chunk_count"],
-                "output_chars": chars,
-            },
-        )
+        if ctx.events.has_subscribers(STREAM_CHUNK_RECEIVED):
+            await ctx.events.emit(
+                STREAM_CHUNK_RECEIVED,
+                stage="executor",
+                session_id=session_id,
+                turn_id=turn.id,
+                at_ns=observed_ns,
+                data={
+                    "chunk_index": turn.measurements.request.chunk_count,
+                    "output_chars": chars,
+                },
+            )
     return usage, chars
+
+
+async def _flush_samples(
+    ctx: TrialContext,
+    session_id: str,
+    turn_id: str,
+    samples: list[tuple[int, int, int]],
+) -> None:
+    if not samples:
+        return
+    batch = tuple(samples)
+    samples.clear()
+    await ctx.record(
+        "stream.chunks",
+        at_ns=batch[0][1],
+        session_id=session_id,
+        turn_id=turn_id,
+        data={"samples": batch},
+    )
 
 
 def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
@@ -207,4 +230,4 @@ def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
         turn.usage["cached_tokens"] = details["cached_tokens"]
 
 
-__all__ = ["MAX_EVENT_BYTES", "consume"]
+__all__ = ["CHUNK_FACT_BATCH", "MAX_EVENT_BYTES", "consume"]

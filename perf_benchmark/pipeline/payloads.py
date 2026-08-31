@@ -14,6 +14,7 @@ from uuid import uuid4
 
 CHUNK_BYTES = 64 * 1024
 WRITE_BUFFER_BYTES = 64 * 1024 * 1024
+RESPONSE_WRITE_BUFFER_BYTES = 8 * 1024
 _WRITE_QUEUE_CHUNKS = WRITE_BUFFER_BYTES // CHUNK_BYTES
 _READ_WORKERS = 8
 _MAX_PENDING_READS = 32
@@ -78,19 +79,21 @@ class ResponsePayloadWriter:
         self._path = path
         self._offset = offset
         self._length = 0
+        self._buffer = bytearray()
         self._closed = False
 
     async def start(self) -> None:
-        await self._write(b'{"role":"assistant","content":"')
+        await self._append(b'{"role":"assistant","content":"')
 
     async def write_content(self, text: str) -> None:
         escaped = json.dumps(text, ensure_ascii=False)[1:-1].encode("utf-8")
-        await self._write(escaped)
+        await self._append(escaped)
 
     async def finish(self) -> PayloadRef:
         if self._closed:
             raise RuntimeError("response payload writer is already closed")
-        await self._write(b'"}')
+        await self._append(b'"}')
+        await self._flush_buffer()
         await self._store._barrier("flush", self._path)
         await self._store._commit_response(self._token, self._length)
         self._closed = True
@@ -102,14 +105,22 @@ class ResponsePayloadWriter:
 
     async def abort(self) -> None:
         if not self._closed:
+            self._buffer.clear()
             await self._store._barrier("flush", self._path)
             self._closed = True
 
-    async def _write(self, data: bytes) -> None:
-        for start in range(0, len(data), CHUNK_BYTES):
-            part = data[start:start + CHUNK_BYTES]
+    async def _append(self, data: bytes) -> None:
+        self._length += len(data)
+        self._buffer.extend(data)
+        while len(self._buffer) >= RESPONSE_WRITE_BUFFER_BYTES:
+            part = bytes(self._buffer[:RESPONSE_WRITE_BUFFER_BYTES])
+            del self._buffer[:RESPONSE_WRITE_BUFFER_BYTES]
             await self._store._enqueue_write(self._path, part)
-            self._length += len(part)
+
+    async def _flush_buffer(self) -> None:
+        if self._buffer:
+            await self._store._enqueue_write(self._path, bytes(self._buffer))
+            self._buffer.clear()
 
 
 class TemporaryPayloadWriter:
@@ -235,6 +246,18 @@ class PayloadStore:
         path, offset, length = self._resolve(ref)
 
         async def generate() -> AsyncIterator[bytes]:
+            if length <= CHUNK_BYTES:
+                data = await self._read_call(
+                    _read_range,
+                    path,
+                    offset,
+                    length,
+                )
+                if len(data) != length:
+                    raise RuntimeError("payload is truncated")
+                if data:
+                    yield data
+                return
             stream = await self._read_call(path.open, "rb")
             try:
                 await self._read_call(stream.seek, offset)
@@ -402,10 +425,17 @@ async def bytes_chunks(data: bytes) -> AsyncIterator[bytes]:
         yield data[start:start + CHUNK_BYTES]
 
 
+def _read_range(path: Path, offset: int, length: int) -> bytes:
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        return stream.read(length)
+
+
 __all__ = [
     "CHUNK_BYTES",
     "PayloadRef",
     "PayloadStore",
+    "RESPONSE_WRITE_BUFFER_BYTES",
     "ResponsePayloadWriter",
     "TemporaryPayloadWriter",
     "WRITE_BUFFER_BYTES",

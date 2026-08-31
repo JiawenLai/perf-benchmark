@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter_ns
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -16,6 +16,79 @@ def new_id(prefix: str) -> str:
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+JsonValue: TypeAlias = (
+    bool
+    | int
+    | float
+    | str
+    | None
+    | list["JsonValue"]
+    | dict[str, "JsonValue"]
+)
+Metadata: TypeAlias = dict[str, JsonValue]
+
+
+@dataclass(slots=True)
+class LifecycleMeasurements:
+    started_ns: int | None = None
+    completed_ns: int | None = None
+
+
+@dataclass(slots=True)
+class RequestMeasurements:
+    attempts: int = 0
+    started_ns: int | None = None
+    first_output_ns: int | None = None
+    last_output_ns: int | None = None
+    stream_finished_ns: int | None = None
+    http_status: int | None = None
+    chunk_count: int = 0
+    output_chars: int = 0
+
+
+@dataclass(slots=True)
+class TurnMeasurements:
+    lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+    request: RequestMeasurements = field(default_factory=RequestMeasurements)
+
+
+@dataclass(slots=True)
+class SessionMeasurements:
+    lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+
+
+@dataclass(slots=True)
+class MetricWindowMeasurement:
+    window: str
+    start_ns: int | None
+    end_ns: int | None
+    duration_s: float | None
+    availability: str
+    unavailable_reason: str | None
+
+
+@dataclass(slots=True)
+class TrialMeasurements:
+    lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+    metric_windows: tuple[MetricWindowMeasurement, ...] = ()
+    metric_counts: dict[str, int] = field(default_factory=dict)
+    diagnostics: Metadata = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class RunMeasurements:
+    lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+
+
+@dataclass(slots=True)
+class MetricValue:
+    unit: str
+    availability: str
+    unavailable_reason: str | None
+    source: str | None
+    statistics: dict[str, int | float | None]
 
 
 @dataclass(slots=True)
@@ -32,32 +105,32 @@ class Turn:
     error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
-    measurements: dict[str, Any] = field(default_factory=dict)
-    metrics: dict[str, Any] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    measurements: TurnMeasurements = field(default_factory=TurnMeasurements)
+    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metadata: Metadata = field(default_factory=dict)
 
     def start(self) -> None:
         self.status = "running"
         self.started_at = now()
-        self.measurements["started_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def succeed(self, response_payload_ref: PayloadRef | None) -> None:
         self.response_payload_ref = response_payload_ref
         self.status = "succeeded"
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def fail(self, error: str) -> None:
         self.error = error
         self.status = "failed"
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def cancel(self, reason: str) -> None:
         self.error = reason
         self.status = "cancelled"
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
 
 @dataclass(slots=True)
@@ -70,9 +143,9 @@ class Session:
     error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
-    measurements: dict[str, Any] = field(default_factory=dict)
-    metrics: dict[str, Any] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    measurements: SessionMeasurements = field(default_factory=SessionMeasurements)
+    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metadata: Metadata = field(default_factory=dict)
 
     def link(self) -> None:
         for turn in self.turns:
@@ -81,7 +154,7 @@ class Session:
     def start(self) -> None:
         self.status = "running"
         self.started_at = now()
-        self.measurements["started_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def finish(self) -> None:
         cancelled = next((turn for turn in self.turns if turn.status == "cancelled"), None)
@@ -90,7 +163,7 @@ class Session:
         terminal = cancelled or failed
         self.error = terminal.error if terminal else None
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
 
 @dataclass(slots=True)
@@ -108,15 +181,15 @@ class Trial:
     succeeded_turns: int = 0
     failed_turns: int = 0
     cancelled_turns: int = 0
-    measurements: dict[str, Any] = field(default_factory=dict)
-    metrics: dict[str, Any] = field(default_factory=dict)
+    measurements: TrialMeasurements = field(default_factory=TrialMeasurements)
+    metrics: dict[str, MetricValue] = field(default_factory=dict)
     parameters: dict[str, Any] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Metadata = field(default_factory=dict)
 
     def start(self) -> None:
         self.status = "running"
         self.started_at = now()
-        self.measurements["started_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def observe(self, session: Session) -> None:
         self.session_count += 1
@@ -150,7 +223,7 @@ class Trial:
             if self.status != "succeeded" and self.error is None:
                 self.error = f"one or more turns {self.status}"
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
 
 @dataclass(slots=True)
@@ -169,15 +242,15 @@ class Run:
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
     handler_failure_count: int = 0
     dropped_hook_event_count: int = 0
-    measurements: dict[str, Any] = field(default_factory=dict)
-    metrics: dict[str, Any] = field(default_factory=dict)
+    measurements: RunMeasurements = field(default_factory=RunMeasurements)
+    metrics: dict[str, MetricValue] = field(default_factory=dict)
     artifacts: dict[str, str] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Metadata = field(default_factory=dict)
 
     def start(self) -> None:
         self.status = "running"
         self.started_at = now()
-        self.measurements["started_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def register_trial(self, trial: Trial) -> None:
         trial.run_id = self.id
@@ -214,13 +287,13 @@ class Run:
             self.status = "cancelled" if cancelled else "failed" if failed else "succeeded"
             self.error = cancelled or failed
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def fail(self, error: str) -> None:
         self.status = "failed"
         self.error = error
         self.finished_at = now()
-        self.measurements["completed_ns"] = perf_counter_ns()
+        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def record_event(self, event: dict[str, Any]) -> None:
         name = str(event["name"])
@@ -230,4 +303,21 @@ class Run:
             del self.diagnostics[:-100]
 
 
-__all__ = ["Run", "Session", "Trial", "Turn", "new_id", "now"]
+__all__ = [
+    "JsonValue",
+    "LifecycleMeasurements",
+    "Metadata",
+    "MetricValue",
+    "MetricWindowMeasurement",
+    "RequestMeasurements",
+    "Run",
+    "RunMeasurements",
+    "Session",
+    "SessionMeasurements",
+    "Trial",
+    "TrialMeasurements",
+    "Turn",
+    "TurnMeasurements",
+    "new_id",
+    "now",
+]

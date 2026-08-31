@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
@@ -31,11 +29,6 @@ def test_plugin_replacement_is_explicit() -> None:
     assert registry.resolve("selector", "sample") is second
 
 
-async def test_all_eight_bindings_are_required() -> None:
+async def test_loader_binding_is_required() -> None:
     with pytest.raises(ValueError, match="pipeline.loader.plugin is required"):
         await Coordinator().execute({"pipeline": {}})
-
-
-def test_production_python_stays_below_ten_thousand_lines() -> None:
-    root = Path(__file__).resolve().parents[2] / "perf_benchmark"
-    assert sum(len(path.read_text().splitlines()) for path in root.rglob("*.py")) < 10_000

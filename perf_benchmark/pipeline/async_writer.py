@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from functools import partial
 from typing import Any, Protocol
-
-_STOP = object()
-
 
 class BatchBackend(Protocol):
     def open(self) -> None: ...
@@ -30,6 +28,8 @@ class AsyncBatchWriter:
         self.task = asyncio.create_task(self._work())
 
     async def submit(self, item: object) -> None:
+        if self.closed:
+            raise RuntimeError("batch writer is closed")
         self._raise_error()
         await self.queue.put(item)
         self._raise_error()
@@ -48,38 +48,33 @@ class AsyncBatchWriter:
     async def close(self) -> None:
         if self.closed:
             return
+        self.closed = True
         failure: BaseException | None = None
         try:
             await self.flush()
         except BaseException as exc:
             failure = exc
         if self.task is not None:
-            await self.queue.put(_STOP)
-            await self.task
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
         loop = asyncio.get_running_loop()
         try:
             await loop.run_in_executor(self.executor, self.backend.close)
         except BaseException as exc:
             failure = failure or exc
         self.executor.shutdown(wait=True)
-        self.closed = True
         if failure is not None:
             raise failure
 
     async def _work(self) -> None:
         while True:
             first = await self.queue.get()
-            if first is _STOP:
-                self.queue.task_done()
-                return
             batch = [first]
             while len(batch) < self.batch_size:
                 try:
                     item = self.queue.get_nowait()
                 except asyncio.QueueEmpty:
-                    break
-                if item is _STOP:
-                    self.queue.task_done()
                     break
                 batch.append(item)
             try:

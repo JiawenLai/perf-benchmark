@@ -97,6 +97,9 @@ class EventDispatcher:
             self._inline[event_name] = tuple(inline)
             self._background[event_name] = tuple(background)
 
+    def has_subscribers(self, name: str) -> bool:
+        return bool(self._inline.get(name) or self._background.get(name))
+
     async def emit(
         self, name: str, payload: object | None = None, *, stage: str | None = None,
         trial_id: str | None = None, session_id: str | None = None,

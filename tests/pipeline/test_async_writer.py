@@ -35,3 +35,21 @@ async def test_batch_writer_keeps_database_work_off_event_loop() -> None:
 
     assert progressed
     assert backend.items == ["row"]
+
+
+async def test_batch_writer_closes_while_worker_is_idle() -> None:
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, items):
+            pass
+
+        def close(self):
+            pass
+
+    writer = AsyncBatchWriter(Backend(), capacity=2)
+    await writer.start()
+    await asyncio.wait_for(writer.close(), timeout=1)
+
+    assert writer.closed

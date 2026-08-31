@@ -26,7 +26,7 @@ from perf_benchmark.core.lifecycle import (
     TURN_FAILED,
     TURN_STARTED,
 )
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import MetricValue, Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
 
 
@@ -235,7 +235,7 @@ class ExecutionEngine:
             raise TypeError("turn.before_execute requires a metadata object")
         turn.metadata = dict(metadata)
         turn.start()
-        turn.measurements["attempts"] = 1
+        turn.measurements.request.attempts = 1
         await self.ctx.events.emit(
             TURN_STARTED,
             stage="scheduler",
@@ -272,7 +272,7 @@ class ExecutionEngine:
             else:
                 if result is None:
                     raise RuntimeError("executor returned no Turn result")
-                turn.measurements["output_chars"] = result.output_chars
+                turn.measurements.request.output_chars = result.output_chars
                 turn.succeed(result.response_payload_ref)
         except Exception as exc:
             turn.fail(f"{type(exc).__name__}: {exc}")
@@ -300,8 +300,7 @@ class ExecutionEngine:
         await self._finish_turn(turn)
 
     async def _finish_turn(self, turn: Turn) -> None:
-        await self.metrics.complete_turn(turn)
-        await self.sink.write_turn(turn)
+        await self.metrics.record_turn(turn)
         event_name = (
             TURN_COMPLETED
             if turn.status == "succeeded"
@@ -320,10 +319,11 @@ class ExecutionEngine:
 
     async def _finish_session(self, session: Session) -> None:
         session.finish()
-        duration = (
-            session.measurements["completed_ns"]
-            - session.measurements["started_ns"]
-        )
+        started_ns = session.measurements.lifecycle.started_ns
+        completed_ns = session.measurements.lifecycle.completed_ns
+        if started_ns is None or completed_ns is None:
+            raise RuntimeError("session lifecycle measurements are incomplete")
+        duration = completed_ns - started_ns
         session.metrics["session_duration"] = _scalar(
             duration / 1e6, "ms", "scheduler"
         )
@@ -380,13 +380,13 @@ class ExecutionEngine:
 
 
 def _scalar(value, unit, source):
-    return {
-        "unit": unit,
-        "availability": "available",
-        "unavailable_reason": None,
-        "source": source,
-        "statistics": {"value": value},
-    }
+    return MetricValue(
+        unit=unit,
+        availability="available",
+        unavailable_reason=None,
+        source=source,
+        statistics={"value": value},
+    )
 
 
 __all__ = ["ExecutionEngine"]

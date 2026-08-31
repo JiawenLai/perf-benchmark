@@ -1,7 +1,10 @@
+import json
+
 import pytest
 
 from perf_benchmark.pipeline.payloads import (
     CHUNK_BYTES,
+    RESPONSE_WRITE_BUFFER_BYTES,
     WRITE_BUFFER_BYTES,
     PayloadStore,
     bytes_chunks,
@@ -18,11 +21,14 @@ async def test_payload_store_bounds_chunks_and_releases_session(tmp_path) -> Non
     assert WRITE_BUFFER_BYTES == 64 * 1024 * 1024
 
     writer = await store.response_writer("session")
-    await writer.write_content("assistant body")
+    content = ('assistant "body" \\ newline\n\u4e2d' * 600)
+    assert len(content.encode()) > RESPONSE_WRITE_BUFFER_BYTES
+    await writer.write_content(content)
     response = await writer.finish()
-    assert b"assistant body" in b"".join([
+    stored = b"".join([
         chunk async for chunk in store.read(response)
     ])
+    assert json.loads(stored)["content"] == content
     await store.release_session("session")
     with pytest.raises(FileNotFoundError):
         _ = [chunk async for chunk in store.read(response)]

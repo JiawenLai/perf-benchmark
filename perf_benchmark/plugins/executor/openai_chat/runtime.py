@@ -119,29 +119,21 @@ class OpenAIChatRuntime:
             refs,
             ctx.payloads,
         )
-        started_ns = perf_counter_ns()
-        turn.measurements["request_started_ns"] = started_ns
-        await ctx.record(
-            "request.started",
-            at_ns=started_ns,
-            session_id=session.id,
-            turn_id=turn.id,
-        )
-        await ctx.events.emit(
-            REQUEST_STARTED,
-            stage="executor",
-            session_id=session.id,
-            turn_id=turn.id,
-            at_ns=started_ns,
+        request = self.transport.post(
+            url,
+            body=body,
+            content_length=content_length,
+            headers={str(key): str(value) for key, value in headers_value.items()},
         )
         try:
-            async with self.transport.post(
-                url,
-                body=body,
-                content_length=content_length,
-                headers={str(key): str(value) for key, value in headers_value.items()},
-            ) as response:
-                turn.measurements["http_status"] = response.status
+            async with request as response:
+                await self._started(
+                    turn,
+                    ctx,
+                    session.id,
+                    response.request_started_ns,
+                )
+                turn.measurements.request.http_status = response.status
                 if response.status >= 400:
                     raise RuntimeError(
                         f"HTTP {response.status}: {await response.text()}"
@@ -166,23 +158,25 @@ class OpenAIChatRuntime:
                         )
                     )
         except asyncio.CancelledError:
+            await self._started_if_available(turn, ctx, session.id, request)
             await self._finished(turn, ctx, session.id, "cancelled")
             await ctx.events.emit(
                 REQUEST_CANCELLED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=turn.measurements["request_finished_ns"],
+                at_ns=turn.measurements.request.stream_finished_ns,
             )
             raise
         except Exception as exc:
+            await self._started_if_available(turn, ctx, session.id, request)
             await self._finished(turn, ctx, session.id, "failed")
             await ctx.events.emit(
                 REQUEST_FAILED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=turn.measurements["request_finished_ns"],
+                at_ns=turn.measurements.request.stream_finished_ns,
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
@@ -198,10 +192,46 @@ class OpenAIChatRuntime:
             stage="executor",
             session_id=session.id,
             turn_id=turn.id,
-            at_ns=turn.measurements["request_finished_ns"],
-            data={"http_status": turn.measurements["http_status"]},
+            at_ns=turn.measurements.request.stream_finished_ns,
+            data={"http_status": turn.measurements.request.http_status},
         )
         return TurnExecutionResult(response_ref, output_chars)
+
+    @staticmethod
+    async def _started(
+        turn: Turn,
+        ctx: TrialContext,
+        session_id: str,
+        started_ns: int,
+    ) -> None:
+        if turn.measurements.request.started_ns is not None:
+            return
+        turn.measurements.request.started_ns = started_ns
+        await ctx.record(
+            "request.started",
+            at_ns=started_ns,
+            session_id=session_id,
+            turn_id=turn.id,
+        )
+        await ctx.events.emit(
+            REQUEST_STARTED,
+            stage="executor",
+            session_id=session_id,
+            turn_id=turn.id,
+            at_ns=started_ns,
+        )
+
+    @classmethod
+    async def _started_if_available(
+        cls,
+        turn: Turn,
+        ctx: TrialContext,
+        session_id: str,
+        request,
+    ) -> None:
+        started_ns = request.request_started_ns
+        if started_ns is not None:
+            await cls._started(turn, ctx, session_id, started_ns)
 
     @staticmethod
     async def _finished(
@@ -212,7 +242,7 @@ class OpenAIChatRuntime:
         at_ns: int | None = None,
     ) -> None:
         finished_ns = at_ns if at_ns is not None else perf_counter_ns()
-        turn.measurements["request_finished_ns"] = finished_ns
+        turn.measurements.request.stream_finished_ns = finished_ns
         await ctx.record(
             "request.finished",
             at_ns=finished_ns,
@@ -251,14 +281,15 @@ class OpenAIChatRuntime:
         if first_ns is None:
             await ctx.payloads.release(temporary_ref)
             raise RuntimeError("OpenAI JSON response is empty")
-        turn.measurements["first_output_ns"] = first_ns
-        turn.measurements["chunk_count"] = 1
+        turn.measurements.request.first_output_ns = first_ns
+        turn.measurements.request.last_output_ns = first_ns
+        turn.measurements.request.chunk_count = 1
         await ctx.record(
-            "stream.chunk",
+            "stream.chunks",
             at_ns=first_ns,
             session_id=session_id,
             turn_id=turn.id,
-            data={"output_chars": 0, "source": "response_body"},
+            data={"samples": ((1, first_ns, 0),), "source": "response_body"},
         )
         await ctx.events.emit(
             REQUEST_FIRST_OUTPUT,

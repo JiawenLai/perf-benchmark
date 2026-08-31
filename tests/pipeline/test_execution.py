@@ -11,17 +11,13 @@ class Metrics:
     async def record(self, fact):
         pass
 
-    async def complete_turn(self, turn):
+    async def record_turn(self, turn):
         self.completed.append(turn.id)
 
 
 class Sink:
     def __init__(self):
-        self.turns = []
         self.sessions = []
-
-    async def write_turn(self, turn):
-        self.turns.append((turn.id, turn.status))
 
     async def write_session(self, session):
         self.sessions.append((session.id, session.status))

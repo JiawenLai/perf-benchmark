@@ -2,16 +2,30 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from copy import deepcopy
+from dataclasses import asdict, dataclass
+import json
 import logging
 import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import duckdb
 from perf_benchmark.core.lifecycle import METRICS_CALCULATED
-from perf_benchmark.core.models import Run, Trial, Turn
+from perf_benchmark.core.models import (
+    LifecycleMeasurements,
+    Metadata,
+    MetricWindowMeasurement,
+    RequestMeasurements,
+    Run,
+    Trial,
+    Turn,
+    TurnMeasurements,
+)
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.contracts import MetricPoint
+from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
 from perf_benchmark.pipeline.streaming import duckdb_connection
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
@@ -27,16 +41,52 @@ from perf_benchmark.plugins.metrics.standard.windows import (
 FORMULA_VERSION = "standard-window-v1"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
+TURN_RESULT_BATCH = 256
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnFactSnapshot:
+    trial_id: str
+    id: str
+    session_id: str | None
+    ordinal: int
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    estimated_input_tokens: int | None
+    reference_output_tokens: int | None
+    usage: dict[str, int]
+    measurements: TurnMeasurements
+    metadata: Metadata
 
 
 class _MetricsBackend:
     def __init__(self, config: dict) -> None:
         self.config = config
         self.db: duckdb.DuckDBPyConnection
+        self.temporary: TemporaryDirectory[str] | None = None
 
     def open(self) -> None:
-        self.db = duckdb_connection(self.config)
+        self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-")
+        database = str(Path(self.temporary.name) / "metrics.duckdb")
+        self.db = duckdb_connection(self.config, database)
         self.db.execute("""
+            CREATE TABLE raw_turns(
+              trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
+              ordinal BIGINT, status VARCHAR, started_at VARCHAR,
+              finished_at VARCHAR, error VARCHAR,
+              estimated_input_tokens BIGINT, reference_output_tokens BIGINT,
+              usage_json VARCHAR, measurements_json VARCHAR,
+              metadata_json VARCHAR, offered_ns BIGINT, request_ns BIGINT,
+              first_ns BIGINT, last_ns BIGINT, finished_ns BIGINT,
+              prompt BIGINT, completion BIGINT, cached BIGINT,
+              attempts BIGINT, input_estimate BIGINT
+            );
+            CREATE TABLE stream_samples(
+              trial_id VARCHAR, turn_id VARCHAR, chunk_indexes BIGINT[],
+              received_values BIGINT[], output_chars BIGINT[]
+            );
             CREATE TABLE turns(
               trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
               ordinal BIGINT, status VARCHAR, offered_ns BIGINT,
@@ -70,30 +120,50 @@ class _MetricsBackend:
         """)
 
     def write_batch(self, items: list[object]) -> None:
+        self.db.begin()
+        raw_turns: list[tuple] = []
+        stream_samples: list[tuple] = []
+        sessions: list[tuple] = []
+        occupancy: list[tuple] = []
         for item in items:
             kind, payload = cast(tuple[str, Any], item)
-            if kind == "turn":
-                row, intervals = payload
-                self.db.execute(
-                    "INSERT INTO turns VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    row,
-                )
-                if intervals:
-                    self.db.executemany(
-                        "INSERT INTO itl VALUES (?, ?, ?)",
-                        [(row[0], row[1], value) for value in intervals],
-                    )
+            if kind == "raw_turn":
+                raw_turns.append(_raw_turn_row(payload))
+            elif kind == "stream_samples":
+                trial_id, turn_id, samples = payload
+                stream_samples.append((
+                    trial_id,
+                    turn_id,
+                    [int(sample[0]) for sample in samples],
+                    [int(sample[1]) for sample in samples],
+                    [int(sample[2]) for sample in samples],
+                ))
             elif kind == "session":
-                self.db.execute(
-                    "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    payload,
-                )
+                sessions.append(payload)
             elif kind == "occupancy":
-                self.db.execute(
-                    "INSERT INTO occupancy VALUES (?, ?, ?, ?)",
-                    payload,
-                )
+                occupancy.append(payload)
+        if raw_turns:
+            self.db.executemany(
+                "INSERT INTO raw_turns VALUES "
+                "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                raw_turns,
+            )
+        if stream_samples:
+            self.db.executemany(
+                "INSERT INTO stream_samples VALUES (?, ?, ?, ?, ?)",
+                stream_samples,
+            )
+        if sessions:
+            self.db.executemany(
+                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                sessions,
+            )
+        if occupancy:
+            self.db.executemany(
+                "INSERT INTO occupancy VALUES (?, ?, ?, ?)",
+                occupancy,
+            )
+        self.db.commit()
 
     def aggregate_trial(
         self,
@@ -107,6 +177,7 @@ class _MetricsBackend:
         list[dict[str, object]],
         dict[str, object],
     ]:
+        self._derive_trial(trial_id)
         target = int(parameters["concurrency"])
         raw_bounds = self._one(
             "SELECT min(request_ns), max(finished_ns) FROM turns "
@@ -192,6 +263,143 @@ class _MetricsBackend:
             },
         })
         return tuple(points), window_rows, diagnostics
+
+    def _derive_trial(self, trial_id: str) -> None:
+        self.db.execute("DELETE FROM turns WHERE trial_id=?", [trial_id])
+        self.db.execute("DELETE FROM itl WHERE trial_id=?", [trial_id])
+        self.db.execute("""
+            INSERT INTO turns
+            WITH base AS (
+              SELECT
+                trial_id, turn_id, session_id, ordinal, status, offered_ns,
+                request_ns, finished_ns, first_ns, prompt, completion, cached,
+                attempts, input_estimate,
+                CASE
+                  WHEN request_ns IS NOT NULL AND first_ns IS NOT NULL
+                  THEN (first_ns - request_ns) / 1000000.0
+                END AS ttft,
+                CASE
+                  WHEN request_ns IS NOT NULL AND finished_ns IS NOT NULL
+                  THEN (finished_ns - request_ns) / 1000000.0
+                END AS e2e,
+                CASE
+                  WHEN first_ns IS NOT NULL AND last_ns IS NOT NULL
+                  THEN last_ns - first_ns
+                END AS decode_ns,
+                CASE
+                  WHEN completion > 1 THEN completion - 1
+                END AS decode_tokens
+              FROM raw_turns WHERE trial_id=?
+            )
+            SELECT
+              trial_id, turn_id, session_id, ordinal, status, offered_ns,
+              request_ns, finished_ns, first_ns, prompt, completion, cached,
+              attempts, input_estimate, ttft,
+              CASE
+                WHEN decode_ns IS NOT NULL AND decode_tokens IS NOT NULL
+                THEN decode_ns / 1000000.0 / decode_tokens
+              END AS tpot,
+              e2e,
+              CASE
+                WHEN prompt IS NOT NULL AND ttft > 0
+                THEN prompt / (ttft / 1000.0)
+              END AS prefill,
+              CASE
+                WHEN decode_tokens IS NOT NULL AND decode_ns > 0
+                THEN decode_tokens / (decode_ns / 1000000000.0)
+              END AS decode,
+              decode_tokens, decode_ns
+            FROM base
+        """, [trial_id])
+        self.db.execute("""
+            INSERT INTO itl
+            SELECT trial_id, turn_id,
+                   (received_ns - previous_ns) / 1000000.0
+            FROM (
+              SELECT trial_id, turn_id, chunk_index, received_ns,
+                     lag(received_ns) OVER (
+                       PARTITION BY trial_id, turn_id ORDER BY chunk_index
+                     ) AS previous_ns
+              FROM (
+                SELECT trial_id, turn_id,
+                       unnest(chunk_indexes) AS chunk_index,
+                       unnest(received_values) AS received_ns
+                FROM stream_samples WHERE trial_id=?
+              )
+            )
+            WHERE previous_ns IS NOT NULL
+        """, [trial_id])
+
+    def fetch_turn_results(
+        self,
+        trial_id: str,
+        after_id: str | None,
+        limit: int,
+    ) -> tuple[ComputedTurnResult, ...]:
+        condition = "" if after_id is None else "AND r.turn_id > ?"
+        parameters: list[object] = [trial_id]
+        if after_id is not None:
+            parameters.append(after_id)
+        parameters.append(limit)
+        cursor = self.db.execute(
+            "SELECT r.turn_id,r.session_id,r.ordinal,r.status,r.started_at,"
+            "r.finished_at,r.error,r.estimated_input_tokens,"
+            "r.reference_output_tokens,r.usage_json,r.measurements_json,"
+            "t.prompt,t.completion,t.ttft,t.tpot,t.e2e,t.prefill,t.decode,"
+            "r.metadata_json FROM raw_turns r JOIN turns t "
+            "ON t.trial_id=r.trial_id AND t.turn_id=r.turn_id "
+            f"WHERE r.trial_id=? {condition} ORDER BY r.turn_id LIMIT ?",
+            parameters,
+        )
+        rows = cursor.fetchmany(limit)
+        results: list[ComputedTurnResult] = []
+        for row in rows:
+            values = (
+                ("input_tokens", row[11], "server_usage"),
+                ("output_tokens", row[12], "server_usage"),
+                ("ttft", row[13], "client_clock"),
+                ("tpot", row[14], "client_clock"),
+                ("e2e", row[15], "client_clock"),
+                ("prefill_throughput", row[16], "server_usage"),
+                ("decode_throughput", row[17], "server_usage"),
+            )
+            results.append(ComputedTurnResult(
+                id=str(row[0]),
+                session_id=str(row[1]) if row[1] is not None else None,
+                ordinal=int(row[2]),
+                status=str(row[3]),
+                started_at=str(row[4]) if row[4] is not None else None,
+                finished_at=str(row[5]) if row[5] is not None else None,
+                error=str(row[6]) if row[6] is not None else None,
+                estimated_input_tokens=(
+                    int(row[7]) if row[7] is not None else None
+                ),
+                reference_output_tokens=(
+                    int(row[8]) if row[8] is not None else None
+                ),
+                usage={
+                    str(name): int(value)
+                    for name, value in json.loads(row[9]).items()
+                },
+                measurements=_turn_measurements(json.loads(row[10])),
+                metrics={
+                    name: scalar(METRIC_CATALOG[name], value, source=source)
+                    for name, value, source in values
+                },
+                metadata=cast(Metadata, json.loads(row[18])),
+            ))
+        return tuple(results)
+
+    def release_trial(self, trial_id: str) -> None:
+        for table in (
+            "stream_samples",
+            "raw_turns",
+            "itl",
+            "turns",
+            "sessions",
+            "occupancy",
+        ):
+            self.db.execute(f"DELETE FROM {table} WHERE trial_id=?", [trial_id])
 
     def aggregate_repetitions(
         self,
@@ -812,6 +1020,9 @@ class _MetricsBackend:
     def close(self) -> None:
         if self.db is not None:
             self.db.close()
+        if self.temporary is not None:
+            self.temporary.cleanup()
+            self.temporary = None
 
 
 class StandardMetricsCollector:
@@ -822,12 +1033,19 @@ class StandardMetricsCollector:
     ) -> None:
         self.runtime = runtime
         self.trial = trial
-        self.chunks: dict[str, list[int]] = {}
+        self.finalized = False
         self.closed = False
 
     async def record(self, fact) -> None:
-        if fact.kind == "stream.chunk" and fact.turn_id is not None:
-            self.chunks.setdefault(fact.turn_id, []).append(fact.at_ns)
+        if fact.kind == "stream.chunks" and fact.turn_id is not None:
+            await self.runtime.writer.submit((
+                "stream_samples",
+                (
+                    self.trial.id,
+                    fact.turn_id,
+                    fact.data.get("samples", ()),
+                ),
+            ))
         elif fact.kind == "scheduler.occupancy":
             await self.runtime.writer.submit((
                 "occupancy",
@@ -853,84 +1071,10 @@ class StandardMetricsCollector:
                 ),
             ))
 
-    async def complete_turn(self, turn: Turn) -> None:
-        request = _integer(turn.measurements.get("request_started_ns"))
-        first = _integer(turn.measurements.get("first_output_ns"))
-        finished = _integer(turn.measurements.get("request_finished_ns"))
-        offered = _integer(turn.measurements.get("started_ns"))
-        prompt = _integer(turn.usage.get("prompt_tokens"))
-        completion = _integer(turn.usage.get("completion_tokens"))
-        cached = _integer(turn.usage.get("cached_tokens"))
-        ttft = (
-            (first - request) / 1e6
-            if request is not None and first is not None else None
-        )
-        e2e = (
-            (finished - request) / 1e6
-            if request is not None and finished is not None else None
-        )
-        decode_ns = (
-            finished - first
-            if finished is not None and first is not None else None
-        )
-        decode_tokens = (
-            completion - 1
-            if completion is not None and completion > 1 else None
-        )
-        tpot = (
-            decode_ns / 1e6 / decode_tokens
-            if decode_ns is not None and decode_tokens else None
-        )
-        prefill = (
-            prompt / (ttft / 1000)
-            if prompt is not None and ttft is not None and ttft > 0 else None
-        )
-        decode = (
-            decode_tokens / (decode_ns / 1e9)
-            if decode_tokens and decode_ns and decode_ns > 0 else None
-        )
-        for name, value, source in (
-            ("input_tokens", prompt, "server_usage"),
-            ("output_tokens", completion, "server_usage"),
-            ("ttft", ttft, "client_clock"),
-            ("tpot", tpot, "client_clock"),
-            ("e2e", e2e, "client_clock"),
-            ("prefill_throughput", prefill, "server_usage"),
-            ("decode_throughput", decode, "server_usage"),
-        ):
-            turn.metrics[name] = scalar(
-                METRIC_CATALOG[name], value, source=source
-            )
-        chunks = self.chunks.pop(turn.id, [])
-        intervals = [
-            (current - previous) / 1e6
-            for previous, current in zip(chunks, chunks[1:])
-        ]
+    async def record_turn(self, turn: Turn) -> None:
         await self.runtime.writer.submit((
-            "turn",
-            ((
-                self.trial.id,
-                turn.id,
-                turn.session_id,
-                turn.ordinal,
-                turn.status,
-                offered,
-                request,
-                finished,
-                first,
-                prompt,
-                completion,
-                cached,
-                int(turn.measurements.get("attempts", 0)),
-                turn.estimated_input_tokens,
-                ttft,
-                tpot,
-                e2e,
-                prefill,
-                decode,
-                decode_tokens,
-                decode_ns,
-            ), intervals),
+            "raw_turn",
+            _snapshot_turn(self.trial.id, turn),
         ))
 
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]:
@@ -944,9 +1088,35 @@ class StandardMetricsCollector:
             self.runtime.min_ratio,
             self.runtime.min_duration_s,
         )
-        trial.measurements["metric_windows"] = windows
-        trial.measurements["metric_counts"] = diagnostics.pop("metric_counts")
-        trial.measurements.update(diagnostics)
+        trial.measurements.metric_windows = tuple(
+            MetricWindowMeasurement(
+                window=str(item["window"]),
+                start_ns=(
+                    int(item["start_ns"])
+                    if item["start_ns"] is not None else None
+                ),
+                end_ns=(
+                    int(item["end_ns"])
+                    if item["end_ns"] is not None else None
+                ),
+                duration_s=(
+                    float(item["duration_s"])
+                    if item["duration_s"] is not None else None
+                ),
+                availability=str(item["availability"]),
+                unavailable_reason=(
+                    str(item["unavailable_reason"])
+                    if item["unavailable_reason"] is not None else None
+                ),
+            )
+            for item in windows
+        )
+        trial.measurements.metric_counts = {
+            str(name): int(value)
+            for name, value in diagnostics.pop("metric_counts").items()
+        }
+        diagnostics.pop("metric_windows", None)
+        trial.measurements.diagnostics = diagnostics
         await self.runtime.ctx.run.events.emit(
             METRICS_CALCULATED,
             stage="metrics",
@@ -983,7 +1153,36 @@ class StandardMetricsCollector:
             overall.get(("tpot", "p95")),
             overall.get(("workload_completion", "value")),
         )
+        self.finalized = True
         return points
+
+    async def iter_turn_results(self, trial_id: str):
+        if trial_id != self.trial.id:
+            raise ValueError("metrics requested for another Trial")
+        if not self.finalized:
+            raise RuntimeError("metrics must be finalized before reading Turns")
+        after_id: str | None = None
+        while True:
+            batch = await self.runtime.writer.call(
+                self.runtime.backend.fetch_turn_results,
+                trial_id,
+                after_id,
+                TURN_RESULT_BATCH,
+            )
+            if not batch:
+                return
+            yield batch
+            after_id = batch[-1].id
+
+    async def release_trial(self, trial_id: str) -> None:
+        if trial_id != self.trial.id:
+            raise ValueError("metrics released for another Trial")
+        if not self.finalized:
+            raise RuntimeError("metrics must be finalized before release")
+        await self.runtime.writer.call(
+            self.runtime.backend.release_trial,
+            trial_id,
+        )
 
     async def close(self) -> None:
         if not self.closed:
@@ -1050,6 +1249,62 @@ class StandardMetricsRuntime:
 
 def _integer(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _snapshot_turn(trial_id: str, turn: Turn) -> _TurnFactSnapshot:
+    return _TurnFactSnapshot(
+        trial_id=trial_id,
+        id=turn.id,
+        session_id=turn.session_id,
+        ordinal=turn.ordinal,
+        status=turn.status,
+        started_at=turn.started_at,
+        finished_at=turn.finished_at,
+        error=turn.error,
+        estimated_input_tokens=turn.estimated_input_tokens,
+        reference_output_tokens=turn.reference_output_tokens,
+        usage=dict(turn.usage),
+        measurements=deepcopy(turn.measurements),
+        metadata=deepcopy(turn.metadata),
+    )
+
+
+def _raw_turn_row(turn: _TurnFactSnapshot) -> tuple[object, ...]:
+    request = turn.measurements.request
+    return (
+        turn.trial_id,
+        turn.id,
+        turn.session_id,
+        turn.ordinal,
+        turn.status,
+        turn.started_at,
+        turn.finished_at,
+        turn.error,
+        turn.estimated_input_tokens,
+        turn.reference_output_tokens,
+        json.dumps(turn.usage, separators=(",", ":"), sort_keys=True),
+        json.dumps(
+            asdict(turn.measurements), separators=(",", ":"), sort_keys=True
+        ),
+        json.dumps(turn.metadata, separators=(",", ":"), sort_keys=True),
+        _integer(turn.measurements.lifecycle.started_ns),
+        _integer(request.started_ns),
+        _integer(request.first_output_ns),
+        _integer(request.last_output_ns),
+        _integer(request.stream_finished_ns),
+        _integer(turn.usage.get("prompt_tokens")),
+        _integer(turn.usage.get("completion_tokens")),
+        _integer(turn.usage.get("cached_tokens")),
+        request.attempts,
+        turn.estimated_input_tokens,
+    )
+
+
+def _turn_measurements(value: dict[str, Any]) -> TurnMeasurements:
+    return TurnMeasurements(
+        lifecycle=LifecycleMeasurements(**value["lifecycle"]),
+        request=RequestMeasurements(**value["request"]),
+    )
 
 
 def _finite(value) -> bool:
