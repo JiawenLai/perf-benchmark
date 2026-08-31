@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
 
 import pyarrow as pa
-from tokenizers import Tokenizer
 
 from perf_benchmark.core.lifecycle import NORMALIZATION_BATCH_COMPLETED, NORMALIZATION_RECORD_FAILED
 from perf_benchmark.core.models import Run
@@ -14,18 +12,12 @@ from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import CHUNK_BYTES
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
+from perf_benchmark.plugins.normalization.tokenizer import load_tokenizer
+
 
 class OpenQANormalization:
     def transform(self, source, run: Run, ctx: StageContext):
-        path_value = ctx.settings.get("tokenizer_path")
-        if not path_value:
-            raise ValueError("normalization tokenizer_path is required")
-        path = Path(str(path_value)).expanduser()
-        if not path.is_absolute():
-            path = ctx.base_dir / path
-        if not path.is_file():
-            raise ValueError("tokenizer.json does not exist")
-        tokenizer = Tokenizer.from_file(str(path))
+        tokenizer = load_tokenizer(ctx)
 
         async def generate():
             async for batch in source.batches():
