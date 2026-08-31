@@ -10,6 +10,8 @@ from perf_benchmark.plugins.executor.openai_chat.runtime import (
 
 
 class OpenAIChatFactory:
+    supported_payload_kinds = frozenset({"chat.messages-json-seq.v1"})
+
     def __init__(self, settings: dict[str, Any]) -> None:
         if not settings.get("base_url") or not settings.get("model"):
             raise ValueError("base_url and model are required")

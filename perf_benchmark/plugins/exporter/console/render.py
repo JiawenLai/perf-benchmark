@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+from perf_benchmark.pipeline.contracts import MetricRecord, ResultReader, TrialRecord
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
+
+WINDOW_LABELS = {
+    "overall": "Overall",
+    "last30s": "Last 30 s",
+    "drop_first_20pct": "Drop first 20%",
+    "steady_occupancy": "Steady occupancy",
+    "steady_strip_10pct": "Steady strip 10%",
+}
+STATISTIC_ORDER = (
+    "n", "am", "std", "tm", "hm", "twm", "p1", "p5", "p10",
+    "p50", "p90", "p95", "p99", "min", "max",
+)
+STATISTIC_LABELS = {
+    "value": "Value",
+    "n": "N / eligible",
+    "am": "AM",
+    "std": "Std",
+    "tm": "Trimmed AM",
+    "hm": "HM",
+    "twm": "Token-WM",
+    "p1": "P1",
+    "p5": "P5",
+    "p10": "P10",
+    "p50": "P50",
+    "p90": "P90",
+    "p95": "P95",
+    "p99": "P99",
+    "min": "Min",
+    "max": "Max",
+}
+
+_DISTRIBUTION_METRICS = (
+    "input_tokens", "output_tokens", "ttft", "tpot", "itl", "e2e",
+    "prefill_throughput", "decode_throughput", "session_duration",
+    "session_turns", "session_first_turn_ttft", "session_subsequent_turn_ttft",
+)
+_OPERATIONAL_METRICS = (
+    "target_concurrency", "target_active_sessions", "attempts", "retries",
+    "token_cache_observable_requests", "token_cache_hit_requests",
+    "token_cache_observation_rate", "token_cache_request_hit_rate",
+    "token_cache_token_hit_rate", "successful_concurrency",
+    "actual_in_flight_concurrency", "actual_active_sessions", "sessions_started",
+    "sessions_completed", "sessions_failed", "session_completed_turns_total",
+    "session_expected_turns_total", "session_incomplete_count",
+    "session_arrival_rate", "session_success_rate",
+)
+_OTHER_GROUPS = frozenset(_DISTRIBUTION_METRICS + _OPERATIONAL_METRICS)
+_LOAD_METRICS = tuple(name for name in METRIC_CATALOG if name not in _OTHER_GROUPS)
+
+_LABEL_OVERRIDES = {
+    "workload_rps": "Request throughput",
+    "workload_prompt": "Input throughput",
+    "workload_new_prompt": "New input throughput",
+    "workload_cached_prompt": "Cached input throughput",
+    "workload_completion": "Output throughput",
+    "workload_total": "Total token throughput",
+    "ttft": "TTFT",
+    "tpot": "TPOT",
+    "itl": "ITL",
+    "e2e": "E2EL",
+    "session_first_turn_ttft": "Session first-turn TTFT",
+    "session_subsequent_turn_ttft": "Session subsequent-turn TTFT",
+}
+
+
+def render_report(console: Console, run_id: str, results: ResultReader) -> None:
+    summary = results.summary(run_id)
+    trials = results.trials(run_id)
+    _render_run_summary(console, summary, results.location)
+    _render_trial_comparison(console, run_id, trials, results)
+    for trial in trials:
+        _render_trial(console, run_id, trial, results)
+    _render_sweep_summary(console, run_id, results)
+
+
+def _render_run_summary(
+    console: Console,
+    summary: Mapping[str, object],
+    location: str,
+) -> None:
+    table = Table(title="Benchmark Summary", border_style="cyan", show_header=False)
+    table.add_column("Field", style="dim")
+    table.add_column("Value")
+    for label, key in (
+        ("Run", "run_id"),
+        ("Name", "name"),
+        ("Status", "status"),
+        ("Trials", "trial_count"),
+        ("Sessions", "session_count"),
+        ("Turns", "turn_count"),
+        ("Metric points", "metric_count"),
+    ):
+        table.add_row(label, str(summary.get(key, "-")))
+    if summary.get("error"):
+        table.add_row("Error", str(summary["error"]))
+    table.add_row("Database", location)
+    console.print(table)
+
+
+def _render_trial_comparison(
+    console: Console,
+    run_id: str,
+    trials: tuple[TrialRecord, ...],
+    results: ResultReader,
+) -> None:
+    table = Table(title="Trial Comparison", border_style="green")
+    for label, justify in (
+        ("Trial", "left"), ("Concurrency", "right"), ("Status", "left"),
+        ("Succeeded", "right"), ("RPS", "right"), ("TTFT P50", "right"),
+        ("TTFT P95", "right"), ("TPOT P50", "right"),
+        ("Output tok/s", "right"),
+    ):
+        table.add_column(label, justify=justify)
+    for trial in trials:
+        metrics = results.metric_points(
+            run_id,
+            scope="trial",
+            scope_id=trial["trial_id"],
+            window="overall",
+            names=("succeeded", "workload_rps", "ttft", "tpot", "workload_completion"),
+        )
+        table.add_row(
+            trial["name"],
+            str(trial["parameters"].get("concurrency", "-")),
+            trial["status"],
+            _metric_value(metrics, "succeeded", "value"),
+            _metric_value(metrics, "workload_rps", "value"),
+            _metric_value(metrics, "ttft", "p50"),
+            _metric_value(metrics, "ttft", "p95"),
+            _metric_value(metrics, "tpot", "p50"),
+            _metric_value(metrics, "workload_completion", "value"),
+        )
+    console.print(table)
+
+
+def _render_trial(
+    console: Console,
+    run_id: str,
+    trial: TrialRecord,
+    results: ResultReader,
+) -> None:
+    heading = Text()
+    heading.append("Trial ", style="bold")
+    heading.append(trial["name"], style="bold cyan")
+    heading.append(f"  status={trial['status']}")
+    heading.append(f"  concurrency={trial['parameters'].get('concurrency', '-')}")
+    console.print(heading)
+    matrix = {
+        window: results.metric_points(
+            run_id,
+            scope="trial",
+            scope_id=trial["trial_id"],
+            window=window,
+        )
+        for window in WINDOW_ORDER
+    }
+    _render_scalar_matrix(console, "Load Overview", _LOAD_METRICS, matrix)
+    _render_distribution_matrix(console, matrix)
+    _render_scalar_matrix(
+        console,
+        "Request, Session, Cache & Concurrency",
+        _OPERATIONAL_METRICS,
+        matrix,
+    )
+    _render_window_diagnostics(console, run_id, trial["trial_id"], results, matrix)
+
+
+def _matrix_table(title: str) -> Table:
+    table = Table(title=title, border_style="blue")
+    table.add_column("Metric", style="dim", no_wrap=True)
+    table.add_column("Statistic", style="dim", no_wrap=True)
+    table.add_column("Unit", no_wrap=True)
+    for window in WINDOW_ORDER:
+        table.add_column(WINDOW_LABELS[window], justify="right", overflow="fold")
+    return table
+
+
+def _render_scalar_matrix(
+    console: Console,
+    title: str,
+    names: tuple[str, ...],
+    matrix: Mapping[str, Mapping[str, MetricRecord]],
+) -> None:
+    table = _matrix_table(title)
+    for name in names:
+        if not any(name in matrix[window] for window in WINDOW_ORDER):
+            continue
+        definition = METRIC_CATALOG[name]
+        table.add_row(
+            _label(name),
+            STATISTIC_LABELS["value"],
+            definition.unit,
+            *(_cell(matrix[window].get(name), "value", definition.unit) for window in WINDOW_ORDER),
+        )
+    console.print(table)
+
+
+def _render_distribution_matrix(
+    console: Console,
+    matrix: Mapping[str, Mapping[str, MetricRecord]],
+) -> None:
+    table = _matrix_table("Latency & Throughput Statistics")
+    for name in _DISTRIBUTION_METRICS:
+        if not any(name in matrix[window] for window in WINDOW_ORDER):
+            continue
+        definition = METRIC_CATALOG[name]
+        for statistic in STATISTIC_ORDER:
+            if statistic not in definition.statistics:
+                continue
+            table.add_row(
+                _label(name),
+                STATISTIC_LABELS[statistic],
+                "samples" if statistic == "n" else definition.unit,
+                *(
+                    _cell(matrix[window].get(name), statistic, definition.unit)
+                    for window in WINDOW_ORDER
+                ),
+            )
+    console.print(table)
+
+
+def _render_window_diagnostics(
+    console: Console,
+    run_id: str,
+    trial_id: str,
+    results: ResultReader,
+    matrix: Mapping[str, Mapping[str, MetricRecord]],
+) -> None:
+    table = Table(title="Window Availability", border_style="yellow")
+    for column in ("Window", "Status", "Duration", "Reason"):
+        table.add_column(column)
+    for window in results.metric_windows(run_id, scope="trial", scope_id=trial_id):
+        duration = window["duration_s"]
+        table.add_row(
+            WINDOW_LABELS.get(window["window"], window["window"]),
+            window["availability"],
+            "-" if duration is None else f"{duration:.3f} s",
+            window["unavailable_reason"] or "-",
+        )
+    console.print(table)
+
+    reasons: Counter[tuple[str, str]] = Counter()
+    for window, metrics in matrix.items():
+        for point in metrics.values():
+            reason = point.get("unavailable_reason")
+            if point.get("availability") != "available" and reason:
+                reasons[(window, reason)] += 1
+    if not reasons:
+        return
+    diagnostics = Table(title="Unavailable Metric Points", border_style="yellow")
+    diagnostics.add_column("Window")
+    diagnostics.add_column("Reason")
+    diagnostics.add_column("Count", justify="right")
+    for (window, reason), count in reasons.items():
+        diagnostics.add_row(WINDOW_LABELS.get(window, window), reason, str(count))
+    console.print(diagnostics)
+
+
+def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) -> None:
+    sweeps = results.sweep_points(run_id)
+    if not sweeps:
+        return
+    table = Table(title="Sweep Point Robust Summary", border_style="magenta")
+    for label in (
+        "Point", "Concurrency", "RPS median", "TTFT P50 median",
+        "TPOT P50 median", "Output tok/s median", "Status", "Samples",
+    ):
+        table.add_column(label, justify="right" if label not in {"Point", "Status"} else "left")
+    for sweep in sweeps:
+        metrics = results.metric_points(
+            run_id,
+            scope="sweep-point",
+            scope_id=sweep["sweep_point_id"],
+            window="overall",
+            names=("workload_rps", "ttft", "tpot", "workload_completion"),
+        )
+        coordinates = (
+            ("workload_rps", "value_median"),
+            ("ttft", "p50_median"),
+            ("tpot", "p50_median"),
+            ("workload_completion", "value_median"),
+        )
+        cells = [_metric_value(metrics, metric, statistic) for metric, statistic in coordinates]
+        metadata = metrics.get("workload_rps", {}).get("statistic_metadata", {}).get(
+            "value_median", {}
+        )
+        valid = metadata.get("valid_sample_count")
+        expected = metadata.get("expected_sample_count")
+        status = metrics.get("workload_rps", {}).get("availability", "unavailable")
+        table.add_row(
+            sweep["sweep_point_id"],
+            str(sweep["concurrency"]),
+            *cells,
+            str(status),
+            "-" if valid is None else f"{valid}/{expected or 0}",
+        )
+    console.print(table)
+
+
+def _metric_value(
+    metrics: Mapping[str, MetricRecord],
+    name: str,
+    statistic: str,
+) -> str:
+    point = metrics.get(name)
+    unit = METRIC_CATALOG[name].unit
+    return _cell(point, statistic, unit)
+
+
+def _cell(point: MetricRecord | None, statistic: str, unit: str) -> str:
+    if point is None:
+        return "-"
+    metadata = point.get("statistic_metadata", {}).get(statistic, {})
+    if metadata and metadata.get("availability") != "available":
+        return "unavailable"
+    if point.get("availability") != "available":
+        return "unavailable"
+    value = point.get("statistics", {}).get(statistic)
+    if statistic == "n":
+        if value is None:
+            return "-"
+        eligible = point.get("statistics", {}).get("eligible_n")
+        return f"{int(value):,}" if eligible is None else f"{int(value):,}/{int(eligible):,}"
+    return _format_value(value, unit)
+
+
+def _format_value(value: object, unit: str) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "-"
+    numeric = float(value)
+    if unit in {"requests", "attempts", "sessions", "samples", "tokens", "turns"}:
+        return f"{int(numeric):,}"
+    if unit == "ratio":
+        return f"{numeric * 100:.2f}%"
+    if numeric and (abs(numeric) >= 1e9 or abs(numeric) < 1e-3):
+        return f"{numeric:.3e}"
+    return f"{numeric:.3f}"
+
+
+def _label(name: str) -> str:
+    return _LABEL_OVERRIDES.get(name, name.replace("_", " ").capitalize())
+
+
+__all__ = ["render_report"]

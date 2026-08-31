@@ -18,6 +18,7 @@ EXAMPLE_CONFIG = PROJECT_ROOT / "examples" / "openqa-ollama.yaml"
 
 async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None:
     requests = []
+    sensitive = "SENSITIVE_PROMPT_BODY"
 
     async def complete(request):
         requests.append(await request.json())
@@ -38,13 +39,13 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     source = tmp_path / "openqa.jsonl"
     source.write_text("".join(
         json.dumps({
-            "id": f"sample-{index}", "question": " ".join(["question"] * 21),
+            "id": f"sample-{index}", "question": " ".join([sensitive] * 21),
             "chatgpt_answers": ["short answer"], "human_answers": [],
         }) + "\n" for index in range(10)
     ))
     config, base_dir = load_config(EXAMPLE_CONFIG)
     config["logging"] = {"level": "WARNING", "stream": "stderr"}
-    config["pipeline"]["loader"]["settings"]["source"] = str(source)
+    config["pipeline"]["loader"]["settings"]["data_files"] = [str(source)]
     config["pipeline"]["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
     config["pipeline"]["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
     config["pipeline"]["executor"]["settings"]["model"] = "mock"
@@ -97,13 +98,16 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     assert run.event_counts["run.completed"] == 1
     assert run.event_counts["request.first_output"] == 40
     assert not hasattr(run, "events")
+    database_bytes = Path(run.artifacts["database"]).read_bytes()
+    assert sensitive.encode() not in database_bytes
+    assert str(source).encode() not in database_bytes
 
 
-# @pytest.mark.real_e2e
-# @pytest.mark.skipif(
-#     os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
-#     reason="set PERF_BENCHMARK_REAL_E2E=1 to use local Ollama",
-# )
+@pytest.mark.real_e2e
+@pytest.mark.skipif(
+    os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
+    reason="set PERF_BENCHMARK_REAL_E2E=1 to use local Ollama",
+)
 async def test_openqa_example_with_real_ollama(tmp_path) -> None:
     config, base_dir = load_config(EXAMPLE_CONFIG)
     config["pipeline"]["saver"]["settings"]["path"] = str(

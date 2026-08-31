@@ -72,8 +72,8 @@ INTERCEPTOR_FIELDS = MappingProxyType({
     RUN_BEFORE_START: frozenset({"name", "metadata"}),
     TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
     SESSION_BEFORE_START: frozenset({"metadata"}),
-    TURN_BEFORE_EXECUTE: frozenset({"request_messages", "metadata"}),
-    REQUEST_BEFORE_SEND: frozenset({"url", "headers", "body"}),
+    TURN_BEFORE_EXECUTE: frozenset({"metadata"}),
+    REQUEST_BEFORE_SEND: frozenset({"url", "headers", "parameters"}),
 })
 
 

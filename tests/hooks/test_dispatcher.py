@@ -40,7 +40,8 @@ async def test_interceptors_chain_and_failures_block(tmp_path) -> None:
         }}, HookContext(run.id, run.name, tmp_path),
     )
     result = await dispatcher.intercept(
-        REQUEST_BEFORE_SEND, {"url": "x", "headers": {}, "body": {}}
+        REQUEST_BEFORE_SEND,
+        {"url": "x", "headers": {}, "parameters": {"model": "m"}},
     )
     await dispatcher.close()
     assert result["headers"] == {"trace": "trace"}
@@ -114,7 +115,7 @@ def test_fact_hook_cannot_be_inline(tmp_path) -> None:
         (SESSION_BEFORE_START, {"metadata": {}}, "metadata"),
         (
             TURN_BEFORE_EXECUTE,
-            {"request_messages": [], "metadata": {}},
+            {"metadata": {}},
             "metadata",
         ),
     ],

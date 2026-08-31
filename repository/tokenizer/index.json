@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-07-22",
+  "entries": [
+    {
+      "id": "deepseek-v4",
+      "path": "deepseek-v4",
+      "source_model": "deepseek-ai/DeepSeek-V4-Pro",
+      "supported_models": [
+        "deepseek-ai/DeepSeek-V4-Pro",
+        "deepseek-ai/DeepSeek-V4-Flash"
+      ],
+      "confidence": "verified",
+      "reason": "DeepSeek-V4-Pro and DeepSeek-V4-Flash publish identical tokenizer files.",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v4-(?:pro|flash)(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3-2",
+      "path": "deepseek-v3-2",
+      "source_model": "deepseek-ai/DeepSeek-V3.2",
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3-2(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3-1",
+      "path": "deepseek-v3-1",
+      "source_model": "deepseek-ai/DeepSeek-V3.1",
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3-1(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3",
+      "path": "deepseek-v3",
+      "source_model": "deepseek-ai/DeepSeek-V3",
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3(?:-0324)?(?:-|$)"
+      ]
+    },
+    {
+      "id": "glm-5",
+      "path": "glm-5",
+      "source_model": "ZhipuAI/GLM-5.2",
+      "confidence": "verified",
+      "patterns": [
+        "glm-5(?:-[12])?(?:-|$)"
+      ]
+    },
+    {
+      "id": "qwen3-5",
+      "path": "qwen3-5",
+      "source_model": "Qwen/Qwen3.5-35B-A3B",
+      "confidence": "verified",
+      "patterns": [
+        "qwen(?:-qwen)?3-5(?:-|$)"
+      ]
+    },
+    {
+      "id": "qwen3-6-fallback",
+      "path": "qwen3-5",
+      "source_model": "Qwen/Qwen3.5-35B-A3B",
+      "confidence": "unverified",
+      "reason": "No Qwen3.6 tokenizer repository was available from ModelScope when the cache was built.",
+      "patterns": [
+        "qwen(?:-qwen)?3-6(?:-|$)"
+      ]
+    }
+  ]
+}

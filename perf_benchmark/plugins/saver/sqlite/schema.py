@@ -26,9 +26,8 @@ CREATE TABLE sessions(
 CREATE TABLE turns(
   turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id),
   ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
-  finished_at TEXT, error TEXT, request_json TEXT NOT NULL,
-  response_json TEXT NOT NULL, reference_output TEXT,
-  estimated_input_tokens INTEGER, reference_output_tokens INTEGER,
+  finished_at TEXT, error TEXT, estimated_input_tokens INTEGER,
+  reference_output_tokens INTEGER,
   usage_json TEXT NOT NULL, measurements_json TEXT NOT NULL,
   metrics_json TEXT NOT NULL, metadata_json TEXT NOT NULL
 );

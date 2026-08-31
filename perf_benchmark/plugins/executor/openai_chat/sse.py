@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import codecs
 import json
 from time import perf_counter_ns
 from typing import Any
@@ -12,6 +11,9 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.core.models import Turn
 from perf_benchmark.pipeline.context import TrialContext
+from perf_benchmark.pipeline.payloads import PayloadRef
+
+MAX_EVENT_BYTES = 1024 * 1024
 
 
 async def consume(
@@ -20,95 +22,105 @@ async def consume(
     ctx: TrialContext,
     *,
     session_id: str,
-) -> list[dict]:
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    buffer = ""
-    content: list[str] = []
-    reasoning: list[str] = []
-    role = "assistant"
+    retain_output: bool,
+) -> tuple[PayloadRef | None, int, int]:
+    buffer = bytearray()
     usage: dict[str, Any] | None = None
     done = False
+    output_chars = 0
     last_received_ns = perf_counter_ns()
-    async for received in response.chunks():
-        last_received_ns = received.received_ns
-        buffer += decoder.decode(received.data)
-        while "\n" in buffer:
-            line, buffer = buffer.split("\n", 1)
-            done, event = _event(line.rstrip("\r"))
+    writer = (
+        await ctx.payloads.response_writer(session_id)
+        if retain_output
+        else None
+    )
+    try:
+        async for received in response.chunks():
+            last_received_ns = received.received_ns
+            buffer.extend(received.data)
+            while True:
+                newline = buffer.find(b"\n")
+                if newline < 0:
+                    if len(buffer) > MAX_EVENT_BYTES:
+                        raise RuntimeError("OpenAI SSE event exceeds 1 MiB")
+                    break
+                line = bytes(buffer[:newline]).rstrip(b"\r")
+                del buffer[:newline + 1]
+                if len(line) > MAX_EVENT_BYTES:
+                    raise RuntimeError("OpenAI SSE event exceeds 1 MiB")
+                done, event = _event(line)
+                if event is not None:
+                    usage, chars = await _apply(
+                        event,
+                        turn,
+                        ctx,
+                        session_id,
+                        usage,
+                        received.received_ns,
+                        writer,
+                    )
+                    output_chars += chars
+                if done:
+                    break
+            if done:
+                break
+        if not done and buffer.strip():
+            if len(buffer) > MAX_EVENT_BYTES:
+                raise RuntimeError("OpenAI SSE event exceeds 1 MiB")
+            _, event = _event(bytes(buffer).rstrip(b"\r"))
             if event is not None:
-                role, usage = await _apply(
+                usage, chars = await _apply(
                     event,
                     turn,
                     ctx,
                     session_id,
-                    content,
-                    reasoning,
-                    role,
                     usage,
-                    received.received_ns,
+                    last_received_ns,
+                    writer,
                 )
-            if done:
-                break
-        if done:
-            break
-    buffer += decoder.decode(b"", final=True)
-    if not done and buffer.strip():
-        _, event = _event(buffer.rstrip("\r"))
-        if event is not None:
-            role, usage = await _apply(
-                event,
-                turn,
-                ctx,
-                session_id,
-                content,
-                reasoning,
-                role,
-                usage,
-                last_received_ns,
+                output_chars += chars
+        if turn.measurements.get("chunk_count", 0) == 0:
+            raise RuntimeError("OpenAI stream completed without output chunks")
+        if usage is not None:
+            _record_usage(turn, usage)
+            await ctx.record(
+                "usage.received",
+                session_id=session_id,
+                turn_id=turn.id,
+                data=turn.usage,
             )
-    if turn.measurements.get("chunk_count", 0) == 0:
-        raise RuntimeError("OpenAI stream completed without output chunks")
-    if usage is not None:
-        _record_usage(turn, usage)
-        await ctx.record(
-            "usage.received",
-            session_id=session_id,
-            turn_id=turn.id,
-            data=turn.usage,
-        )
-        await ctx.events.emit(
-            USAGE_RECEIVED,
-            stage="executor",
-            session_id=session_id,
-            turn_id=turn.id,
-            data=turn.usage,
-        )
-    message: dict[str, Any] = {
-        "role": role,
-        "content": "".join(content),
-    }
-    if reasoning:
-        message["reasoning_content"] = "".join(reasoning)
-    return [message]
+            await ctx.events.emit(
+                USAGE_RECEIVED,
+                stage="executor",
+                session_id=session_id,
+                turn_id=turn.id,
+                data=turn.usage,
+            )
+        stream_finished_ns = last_received_ns
+        response_ref = await writer.finish() if writer is not None else None
+        return response_ref, output_chars, stream_finished_ns
+    except BaseException:
+        if writer is not None:
+            await writer.abort()
+        raise
 
 
-def _event(line: str) -> tuple[bool, dict[str, Any] | None]:
+def _event(line: bytes) -> tuple[bool, dict[str, Any] | None]:
     stripped = line.strip()
     if (
         not stripped
-        or stripped.startswith(":")
-        or not stripped.startswith("data:")
+        or stripped.startswith(b":")
+        or not stripped.startswith(b"data:")
     ):
         return False, None
     data = stripped[5:].strip()
-    if data == "[DONE]":
+    if data == b"[DONE]":
         return True, None
     try:
         value = json.loads(data)
     except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"invalid OpenAI stream event: {data[:200]}"
-        ) from exc
+        excerpt = data[:200].decode(errors="replace")
+        raise RuntimeError(f"invalid OpenAI stream event: {excerpt}") from exc
     if not isinstance(value, dict):
         raise TypeError("OpenAI stream event must be an object")
     if "error" in value:
@@ -121,12 +133,10 @@ async def _apply(
     turn: Turn,
     ctx: TrialContext,
     session_id: str,
-    content: list[str],
-    reasoning: list[str],
-    role: str,
     usage: dict[str, Any] | None,
     observed_ns: int,
-) -> tuple[str, dict[str, Any] | None]:
+    writer,
+) -> tuple[dict[str, Any] | None, int]:
     if isinstance(event.get("usage"), dict):
         usage = dict(event["usage"])
     emitted = False
@@ -135,21 +145,20 @@ async def _apply(
         if not isinstance(choice, dict):
             continue
         delta = choice.get("delta", {})
-        if isinstance(delta, dict):
-            if delta.get("role"):
-                role = str(delta["role"])
-            text = delta.get("content")
-            thought = delta.get("reasoning_content")
-            if not isinstance(thought, str) or not thought:
-                thought = delta.get("reasoning")
-            if isinstance(text, str) and text:
-                content.append(text)
-                chars += len(text)
-                emitted = True
-            if isinstance(thought, str) and thought:
-                reasoning.append(thought)
-                chars += len(thought)
-                emitted = True
+        if not isinstance(delta, dict):
+            continue
+        text = delta.get("content")
+        thought = delta.get("reasoning_content")
+        if not isinstance(thought, str) or not thought:
+            thought = delta.get("reasoning")
+        if isinstance(text, str) and text:
+            if writer is not None:
+                await writer.write_content(text)
+            chars += len(text)
+            emitted = True
+        if isinstance(thought, str) and thought:
+            chars += len(thought)
+            emitted = True
     if emitted:
         first = "first_output_ns" not in turn.measurements
         turn.measurements.setdefault("first_output_ns", observed_ns)
@@ -182,7 +191,7 @@ async def _apply(
                 "output_chars": chars,
             },
         )
-    return role, usage
+    return usage, chars
 
 
 def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
@@ -198,4 +207,4 @@ def _record_usage(turn: Turn, usage: dict[str, Any]) -> None:
         turn.usage["cached_tokens"] = details["cached_tokens"]
 
 
-__all__ = ["consume"]
+__all__ = ["MAX_EVENT_BYTES", "consume"]

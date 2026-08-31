@@ -10,10 +10,13 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "aiohttp>=3.9",
+    "datasets>=4.0",
     "duckdb>=1.1",
+    "openpyxl>=3.1",
     "pyarrow>=17",
     "pyrefly>=0.60.0",
     "PyYAML>=6",
+    "rich>=13.9",
     "tokenizers>=0.20",
 ]
 
@@ -36,7 +39,10 @@ include = ["perf_benchmark*"]
 addopts = "-ra --import-mode=importlib"
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = ["real_e2e: requires the configured local Ollama service and OpenQA files"]
+markers = [
+    "real_e2e: requires the configured local Ollama service and OpenQA files",
+    "real_dataset: requires the local GSM8K, OpenQA, and SWE-Bench fixtures",
+]
 
 [tool.ruff]
 target-version = "py310"

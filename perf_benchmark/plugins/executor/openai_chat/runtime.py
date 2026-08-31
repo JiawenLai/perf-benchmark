@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Mapping
+import json
 import os
 from time import perf_counter_ns
-from typing import Any, Mapping
+from typing import Any
 
 from perf_benchmark.core.lifecycle import (
     REQUEST_BEFORE_SEND,
@@ -12,26 +14,33 @@ from perf_benchmark.core.lifecycle import (
     REQUEST_FAILED,
     REQUEST_FIRST_OUTPUT,
     REQUEST_STARTED,
+    USAGE_RECEIVED,
 )
 from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.context import TrialContext
+from perf_benchmark.pipeline.contracts import TurnExecutionResult
+from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.executor.openai_chat.sse import consume
 from perf_benchmark.runtime.http import HttpTransport
+
+_MAX_PARAMETERS_BYTES = 64 * 1024
 
 
 class OpenAIChatRuntime:
     def __init__(self, settings: dict[str, Any]) -> None:
         if not settings.get("base_url") or not settings.get("model"):
             raise ValueError("base_url and model are required")
+        self.stream = bool(settings.get("stream", True))
         self.url = (
             f"{str(settings['base_url']).rstrip('/')}/v1/chat/completions"
         )
         self.model = str(settings["model"])
-        self.stream = bool(settings.get("stream", True))
         defaults = settings.get("request_defaults", {})
         headers = settings.get("headers", {})
         if not isinstance(defaults, dict) or not isinstance(headers, dict):
             raise TypeError("request_defaults and headers must be objects")
+        if "messages" in defaults:
+            raise ValueError("request_defaults must not contain messages")
         self.defaults = dict(defaults)
         self.headers = {
             str(key): str(value) for key, value in headers.items()
@@ -42,6 +51,7 @@ class OpenAIChatRuntime:
         self.transport = HttpTransport(
             float(settings.get("timeout_seconds", 300.0))
         )
+        self._json_parse_lock = asyncio.Lock()
 
     async def prepare(self, run: Run, ctx: TrialContext) -> None:
         del run, ctx
@@ -52,26 +62,25 @@ class OpenAIChatRuntime:
         session: Session,
         turn: Turn,
         ctx: TrialContext,
-    ) -> list[dict]:
+    ) -> TurnExecutionResult:
         max_tokens = turn.reference_output_tokens
         if not isinstance(max_tokens, int) or max_tokens <= 0:
             raise ValueError(
                 f"{turn.id}: reference_output_tokens must be positive"
             )
-        body = {
+        stream_options = self.defaults.get("stream_options", {})
+        if not isinstance(stream_options, dict):
+            raise TypeError(
+                "request_defaults.stream_options must be an object"
+            )
+        parameters = {
             **self.defaults,
             "model": self.model,
-            "messages": self._messages(session, turn),
             "max_tokens": max_tokens,
             "stream": self.stream,
         }
         if self.stream:
-            stream_options = self.defaults.get("stream_options", {})
-            if not isinstance(stream_options, dict):
-                raise TypeError(
-                    "request_defaults.stream_options must be an object"
-                )
-            body["stream_options"] = {
+            parameters["stream_options"] = {
                 **stream_options,
                 "include_usage": True,
             }
@@ -80,7 +89,11 @@ class OpenAIChatRuntime:
             headers.setdefault("Authorization", f"Bearer {self.api_key}")
         request = await ctx.events.intercept(
             REQUEST_BEFORE_SEND,
-            {"url": self.url, "headers": headers, "body": body},
+            {
+                "url": self.url,
+                "headers": headers,
+                "parameters": parameters,
+            },
             stage="executor",
             session_id=session.id,
             turn_id=turn.id,
@@ -88,16 +101,24 @@ class OpenAIChatRuntime:
         if not isinstance(request, Mapping):
             raise TypeError("request.before_send must return a mapping")
         url = request.get("url")
-        headers = request.get("headers")
-        body = request.get("body")
+        headers_value = request.get("headers")
+        parameters_value = request.get("parameters")
         if (
             not isinstance(url, str)
-            or not isinstance(headers, Mapping)
-            or not isinstance(body, Mapping)
+            or not isinstance(headers_value, Mapping)
+            or not isinstance(parameters_value, Mapping)
         ):
             raise TypeError(
-                "request.before_send payload requires url, headers and body"
+                "request.before_send requires url, headers and parameters"
             )
+        if "messages" in parameters_value:
+            raise ValueError("request parameters must not contain messages")
+        refs = _message_refs(session, turn)
+        body, content_length = _request_body(
+            parameters_value,
+            refs,
+            ctx.payloads,
+        )
         started_ns = perf_counter_ns()
         turn.measurements["request_started_ns"] = started_ns
         await ctx.record(
@@ -115,154 +136,255 @@ class OpenAIChatRuntime:
         )
         try:
             async with self.transport.post(
-                url, body=body, headers=headers
+                url,
+                body=body,
+                content_length=content_length,
+                headers={str(key): str(value) for key, value in headers_value.items()},
             ) as response:
                 turn.measurements["http_status"] = response.status
                 if response.status >= 400:
                     raise RuntimeError(
-                        f"HTTP {response.status}: "
-                        f"{(await response.text())[:500]}"
+                        f"HTTP {response.status}: {await response.text()}"
                     )
+                retain_output = session.turns[-1] is not turn
                 if self.stream:
-                    messages = await consume(
-                        response, turn, ctx, session_id=session.id
+                    response_ref, output_chars, stream_finished_ns = await consume(
+                        response,
+                        turn,
+                        ctx,
+                        session_id=session.id,
+                        retain_output=retain_output,
                     )
                 else:
-                    payload, observed_ns = await response.json_received()
-                    messages = self._non_stream(payload, turn)
-                    turn.measurements["first_output_ns"] = observed_ns
-                    turn.measurements["chunk_count"] = 1
-                    await ctx.record(
-                        "stream.chunk",
-                        at_ns=observed_ns,
-                        session_id=session.id,
-                        turn_id=turn.id,
-                        data={
-                            "output_chars": len(
-                                str(messages[0].get("content", ""))
-                            )
-                        },
-                    )
-                    await ctx.events.emit(
-                        REQUEST_FIRST_OUTPUT,
-                        stage="executor",
-                        session_id=session.id,
-                        turn_id=turn.id,
-                        at_ns=observed_ns,
+                    response_ref, output_chars, stream_finished_ns = (
+                        await self._consume_json(
+                            response,
+                            turn,
+                            ctx,
+                            session_id=session.id,
+                            retain_output=retain_output,
+                        )
                     )
         except asyncio.CancelledError:
-            finished_ns = perf_counter_ns()
-            turn.measurements["request_finished_ns"] = finished_ns
-            await ctx.record(
-                "request.finished",
-                at_ns=finished_ns,
-                session_id=session.id,
-                turn_id=turn.id,
-                data={"status": "cancelled"},
-            )
+            await self._finished(turn, ctx, session.id, "cancelled")
             await ctx.events.emit(
                 REQUEST_CANCELLED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=finished_ns,
+                at_ns=turn.measurements["request_finished_ns"],
             )
             raise
         except Exception as exc:
-            finished_ns = perf_counter_ns()
-            turn.measurements["request_finished_ns"] = finished_ns
-            await ctx.record(
-                "request.finished",
-                at_ns=finished_ns,
-                session_id=session.id,
-                turn_id=turn.id,
-                data={"status": "failed"},
-            )
+            await self._finished(turn, ctx, session.id, "failed")
             await ctx.events.emit(
                 REQUEST_FAILED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=finished_ns,
+                at_ns=turn.measurements["request_finished_ns"],
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
-        finished_ns = perf_counter_ns()
-        turn.measurements["request_finished_ns"] = finished_ns
-        await ctx.record(
-            "request.finished",
-            at_ns=finished_ns,
-            session_id=session.id,
-            turn_id=turn.id,
-            data={"status": "succeeded"},
+        await self._finished(
+            turn,
+            ctx,
+            session.id,
+            "succeeded",
+            at_ns=stream_finished_ns,
         )
         await ctx.events.emit(
             REQUEST_COMPLETED,
             stage="executor",
             session_id=session.id,
             turn_id=turn.id,
-            at_ns=finished_ns,
+            at_ns=turn.measurements["request_finished_ns"],
             data={"http_status": turn.measurements["http_status"]},
         )
-        return messages
+        return TurnExecutionResult(response_ref, output_chars)
 
     @staticmethod
-    def _non_stream(payload: Any, turn: Turn) -> list[dict]:
-        if not isinstance(payload, dict):
-            raise TypeError("OpenAI response must be an object")
-        choices = payload.get("choices")
-        if (
-            not isinstance(choices, list)
-            or not choices
-            or not isinstance(choices[0], dict)
-        ):
-            raise RuntimeError("OpenAI response has no choices")
-        message = choices[0].get("message")
-        if not isinstance(message, dict):
-            raise RuntimeError("OpenAI response has no message")
-        _record_usage(turn, payload.get("usage"))
-        return [dict(message)]
-
-    @staticmethod
-    def _messages(
-        session: Session,
-        current: Turn,
-    ) -> list[dict[str, Any]]:
-        messages: list[dict[str, Any]] = []
-        for turn in session.turns:
-            if turn is current:
-                messages.extend(
-                    dict(message) for message in turn.request_messages
-                )
-                break
-            if turn.status == "succeeded":
-                messages.extend(
-                    dict(message) for message in turn.request_messages
-                )
-                messages.extend(
-                    dict(message) for message in turn.response_messages
-                )
-        if not messages:
-            raise TypeError("Turn request messages must not be empty")
-        return messages
+    async def _finished(
+        turn: Turn,
+        ctx: TrialContext,
+        session_id: str,
+        status: str,
+        at_ns: int | None = None,
+    ) -> None:
+        finished_ns = at_ns if at_ns is not None else perf_counter_ns()
+        turn.measurements["request_finished_ns"] = finished_ns
+        await ctx.record(
+            "request.finished",
+            at_ns=finished_ns,
+            session_id=session_id,
+            turn_id=turn.id,
+            data={"status": status},
+        )
 
     async def close(self) -> None:
         await self.transport.close()
 
+    async def _consume_json(
+        self,
+        response,
+        turn: Turn,
+        ctx: TrialContext,
+        *,
+        session_id: str,
+        retain_output: bool,
+    ) -> tuple[PayloadRef | None, int, int]:
+        writer = await ctx.payloads.temporary_writer(
+            kind="openai.chat-completion-response-json.v1"
+        )
+        first_ns: int | None = None
+        finished_ns = perf_counter_ns()
+        try:
+            async for received in response.chunks():
+                if received.data:
+                    first_ns = first_ns or received.received_ns
+                    finished_ns = received.received_ns
+                    await writer.write(received.data)
+            temporary_ref = await writer.finish()
+        except BaseException:
+            await writer.abort()
+            raise
+        if first_ns is None:
+            await ctx.payloads.release(temporary_ref)
+            raise RuntimeError("OpenAI JSON response is empty")
+        turn.measurements["first_output_ns"] = first_ns
+        turn.measurements["chunk_count"] = 1
+        await ctx.record(
+            "stream.chunk",
+            at_ns=first_ns,
+            session_id=session_id,
+            turn_id=turn.id,
+            data={"output_chars": 0, "source": "response_body"},
+        )
+        await ctx.events.emit(
+            REQUEST_FIRST_OUTPUT,
+            stage="executor",
+            session_id=session_id,
+            turn_id=turn.id,
+            at_ns=first_ns,
+        )
+        try:
+            async with self._json_parse_lock:
+                body = b"".join([
+                    chunk async for chunk in ctx.payloads.read(temporary_ref)
+                ])
+                value = json.loads(body)
+                del body
+            if not isinstance(value, dict):
+                raise TypeError("OpenAI JSON response must be an object")
+            choices = value.get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise RuntimeError("OpenAI JSON response has no choices")
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                raise RuntimeError("OpenAI JSON response choice must be an object")
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                raise RuntimeError("OpenAI JSON response has no message")
+            content = message.get("content")
+            if not isinstance(content, str):
+                content = ""
+            reasoning = message.get(
+                "reasoning_content",
+                message.get("reasoning", ""),
+            )
+            if not isinstance(reasoning, str):
+                reasoning = ""
+            response_ref = None
+            if retain_output:
+                output = await ctx.payloads.response_writer(session_id)
+                await output.write_content(content)
+                response_ref = await output.finish()
+            usage = value.get("usage")
+            if isinstance(usage, dict):
+                _record_usage(turn, usage)
+                await ctx.record(
+                    "usage.received",
+                    session_id=session_id,
+                    turn_id=turn.id,
+                    data=turn.usage,
+                )
+                await ctx.events.emit(
+                    USAGE_RECEIVED,
+                    stage="executor",
+                    session_id=session_id,
+                    turn_id=turn.id,
+                    data=turn.usage,
+                )
+            return response_ref, len(content) + len(reasoning), finished_ns
+        finally:
+            await ctx.payloads.release(temporary_ref)
 
-def _record_usage(turn: Turn, usage: Any) -> None:
-    if not isinstance(usage, dict):
-        return
+
+def _message_refs(session: Session, current: Turn) -> tuple[PayloadRef, ...]:
+    refs: list[PayloadRef] = []
+    found = False
+    for turn in session.turns:
+        refs.append(turn.request_payload_ref)
+        if turn is current:
+            found = True
+            break
+        if turn.status != "succeeded" or turn.response_payload_ref is None:
+            raise RuntimeError(
+                f"previous Turn payload is unavailable: {turn.id}"
+            )
+        refs.append(turn.response_payload_ref)
+    if not found:
+        raise ValueError(f"Turn is not part of Session: {current.id}")
+    return tuple(refs)
+
+
+def _request_body(
+    parameters: Mapping[str, object],
+    refs: tuple[PayloadRef, ...],
+    payloads,
+) -> tuple[AsyncIterator[bytes], int]:
+    encoded = json.dumps(
+        dict(parameters),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if len(encoded) > _MAX_PARAMETERS_BYTES:
+        raise ValueError("request parameters exceed 64 KiB")
+    prefix = (
+        b'{"messages":['
+        if encoded == b"{}"
+        else encoded[:-1] + b',"messages":['
+    )
+    suffix = b"]}"
+    length = (
+        len(prefix)
+        + len(suffix)
+        + max(0, len(refs) - 1)
+        + sum(ref.byte_length for ref in refs)
+    )
+
+    async def generate() -> AsyncIterator[bytes]:
+        yield prefix
+        for index, ref in enumerate(refs):
+            if index:
+                yield b","
+            async for chunk in payloads.read(ref):
+                yield chunk
+        yield suffix
+
+    return generate(), length
+
+
+def _record_usage(turn: Turn, usage: Mapping[str, object]) -> None:
     for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
         value = usage.get(name)
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             turn.usage[name] = value
     details = usage.get("prompt_tokens_details")
-    if (
-        isinstance(details, dict)
-        and isinstance(details.get("cached_tokens"), int)
-    ):
-        turn.usage["cached_tokens"] = details["cached_tokens"]
+    if isinstance(details, Mapping):
+        cached = details.get("cached_tokens")
+        if isinstance(cached, int) and not isinstance(cached, bool):
+            turn.usage["cached_tokens"] = cached
 
 
 __all__ = ["OpenAIChatRuntime"]

@@ -32,7 +32,7 @@ class TokenLengthSelector:
                     if not batch.schema.equals(CANONICAL_SCHEMA):
                         raise TypeError("normalization output does not match canonical schema")
                     candidates += batch.num_rows
-                    connection.register("_batch", pa.Table.from_batches([batch]))
+                    connection.register("_batch", batch)
                     if not initialized:
                         connection.execute("CREATE TEMP TABLE canonical AS SELECT * FROM _batch LIMIT 0")
                         initialized = True
@@ -68,7 +68,7 @@ class TokenLengthSelector:
                 batch_rows, _, _ = streaming_settings(ctx.run.config)
                 reader = connection.execute(
                     query, [input_gt, output_lt, limit]
-                ).to_arrow_reader(batch_rows)
+                ).to_arrow_reader(batch_size=batch_rows)
                 selected_rows = 0
                 for index, batch in enumerate(reader):
                     batch = batch.cast(CANONICAL_SCHEMA)

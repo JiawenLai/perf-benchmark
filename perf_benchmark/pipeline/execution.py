@@ -223,9 +223,6 @@ class ExecutionEngine:
         payload = await self.ctx.events.intercept(
             TURN_BEFORE_EXECUTE,
             {
-                "request_messages": [
-                    dict(message) for message in turn.request_messages
-                ],
                 "metadata": dict(turn.metadata),
             },
             stage="executor",
@@ -233,17 +230,9 @@ class ExecutionEngine:
             session_id=session.id,
             turn_id=turn.id,
         )
-        messages = payload["request_messages"]
         metadata = payload["metadata"]
-        if (
-            not isinstance(messages, (list, tuple))
-            or not all(isinstance(message, dict) for message in messages)
-            or not isinstance(metadata, dict)
-        ):
-            raise TypeError(
-                "turn.before_execute requires request_messages list and metadata object"
-            )
-        turn.request_messages = [dict(message) for message in messages]
+        if not isinstance(metadata, dict):
+            raise TypeError("turn.before_execute requires a metadata object")
         turn.metadata = dict(metadata)
         turn.start()
         turn.measurements["attempts"] = 1
@@ -272,7 +261,7 @@ class ExecutionEngine:
         )
         await self._occupancy("in_flight", 1)
         try:
-            completed, response = await _interruptible(
+            completed, result = await _interruptible(
                 lambda: self.runtime.execute_turn(
                     session, turn, self.ctx
                 ),
@@ -281,7 +270,10 @@ class ExecutionEngine:
             if not completed:
                 turn.cancel(self.ctx.cancellation.reason)
             else:
-                turn.succeed(response or [])
+                if result is None:
+                    raise RuntimeError("executor returned no Turn result")
+                turn.measurements["output_chars"] = result.output_chars
+                turn.succeed(result.response_payload_ref)
         except Exception as exc:
             turn.fail(f"{type(exc).__name__}: {exc}")
             await self.ctx.events.emit(
@@ -360,6 +352,9 @@ class ExecutionEngine:
         )
         async with self.aggregate_lock:
             self.trial.observe(session)
+        await self.ctx.payloads.release_session(session.id)
+        for turn in session.turns:
+            turn.response_payload_ref = None
 
     async def _occupancy(self, kind: str, delta: int) -> None:
         async with self.occupancy_lock:

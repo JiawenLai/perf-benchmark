@@ -1,5 +1,7 @@
 from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.execution import ExecutionEngine
+from perf_benchmark.pipeline.contracts import TurnExecutionResult
+from perf_benchmark.pipeline.payloads import PayloadRef
 
 
 class Metrics:
@@ -36,7 +38,7 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
 
         async def execute_turn(self, session, turn, ctx):
             calls.append(turn.id)
-            return [{"role": "assistant", "content": "ok"}]
+            return TurnExecutionResult(None, 2)
 
         async def close(self):
             calls.append("close")
@@ -58,9 +60,9 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
         trial_id=trial.id,
         turns=[Turn(
             id="turn",
-            request_messages=[
-                {"role": "user", "content": "q"}
-            ],
+            request_payload_ref=PayloadRef(
+                "request:0:1", "chat.messages-json-seq.v1", 1
+            ),
         )],
     )
     session.link()
@@ -73,6 +75,7 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
     assert metrics.completed == ["turn"]
     assert session.status == "succeeded"
     assert trial.status == "succeeded"
+    assert not hasattr(session.turns[0], "response_messages")
 
 
 async def test_execution_engine_skips_prepare_when_already_cancelled(

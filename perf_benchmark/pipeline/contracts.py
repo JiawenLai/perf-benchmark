@@ -11,6 +11,7 @@ import pyarrow as pa
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import StageContext, TrialContext
 from perf_benchmark.pipeline.measurement import MeasurementFact
+from perf_benchmark.pipeline.payloads import PayloadRef
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 SessionStream = AsyncIterator[Session]
@@ -73,17 +74,22 @@ class SweepPointRecord(TypedDict):
 
 
 class DatasetSource(Protocol):
+    @property
+    def schema(self) -> pa.Schema: ...
     def batches(self) -> ArrowBatchStream: ...
     async def close(self) -> None: ...
 
 
 class ExecutorRuntime(Protocol):
     async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
-    async def execute_turn(self, session: Session, turn: Turn, ctx: TrialContext) -> list[dict]: ...
+    async def execute_turn(
+        self, session: Session, turn: Turn, ctx: TrialContext
+    ) -> TurnExecutionResult: ...
     async def close(self) -> None: ...
 
 
 class ExecutorFactory(Protocol):
+    supported_payload_kinds: frozenset[str]
     async def create(self, trial: Trial, ctx: TrialContext) -> ExecutorRuntime: ...
 
 
@@ -110,6 +116,12 @@ class MetricPoint:
     valid_sample_count: int | None = None
     expected_sample_count: int | None = None
     missing_sample_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnExecutionResult:
+    response_payload_ref: PayloadRef | None
+    output_chars: int
 
 
 class MetricsRuntime(Protocol):
@@ -165,7 +177,7 @@ class LoaderPlugin(Protocol):
 
 
 class NormalizationPlugin(Protocol):
-    def transform(self, source: ArrowBatchStream, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
+    def transform(self, source: DatasetSource, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
 
 
 class SelectorPlugin(Protocol):
@@ -230,4 +242,5 @@ __all__ = [
     "MetricsRuntime", "ResultReader", "ResultSink", "RunSummary",
     "SessionRunner", "StatisticMetadata", "SweepPointRecord", "TrialRecord",
     "SessionStream", "TrialController", "TrialExecution", "TrialSpec",
+    "TurnExecutionResult",
 ]

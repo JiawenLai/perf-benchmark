@@ -10,7 +10,8 @@ from perf_benchmark.plugins import create_registry
 def test_builtin_registry_contains_all_stage_plugins() -> None:
     registry = create_registry()
     expected = {
-        "loader": ("openqa-jsonl",), "normalization": ("openqa",),
+        "loader": ("duckdb-json", "excel", "hf-datasets"),
+        "normalization": ("openqa",),
         "selector": ("token-length",), "executor": ("openai-chat",),
         "scheduler": ("closed-loop", "sweep-concurrency"),
         "metrics": ("standard",),

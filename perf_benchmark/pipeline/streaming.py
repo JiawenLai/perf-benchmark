@@ -13,6 +13,8 @@ import pyarrow as pa
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.datasets import BatchPolicy
+from perf_benchmark.pipeline.payloads import PayloadRef
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 T = TypeVar("T")
@@ -22,8 +24,9 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("session_id", pa.string(), nullable=False),
     pa.field("turn_id", pa.string(), nullable=False),
     pa.field("turn_ordinal", pa.int32(), nullable=False),
-    pa.field("messages_json", pa.string(), nullable=False),
-    pa.field("reference_output", pa.string()),
+    pa.field("request_payload_ref", pa.string(), nullable=False),
+    pa.field("request_payload_kind", pa.string(), nullable=False),
+    pa.field("request_payload_bytes", pa.int64(), nullable=False),
     pa.field("estimated_input_tokens", pa.int32(), nullable=False),
     pa.field("reference_output_tokens", pa.int32()),
     pa.field("created_at", pa.timestamp("us", tz="UTC")),
@@ -35,14 +38,41 @@ def streaming_settings(config: dict[str, Any]) -> tuple[int, str, Path | None]:
     value = config.get("streaming", {})
     if not isinstance(value, dict):
         raise TypeError("streaming must be an object")
-    rows = int(value.get("batch_rows", 1024))
+    rows = int(value.get("reader_batch_rows", 128))
     memory = str(value.get("memory_limit", "512MB")).upper()
     if rows <= 0:
-        raise ValueError("streaming.batch_rows must be positive")
+        raise ValueError("streaming.reader_batch_rows must be positive")
     if not re.fullmatch(r"[1-9][0-9]*(KB|MB|GB)", memory):
         raise ValueError("streaming.memory_limit must use KB, MB or GB")
     temporary = value.get("temp_directory")
     return rows, memory, Path(str(temporary)).expanduser() if temporary else None
+
+
+def _byte_size(value: object, name: str) -> int:
+    if isinstance(value, int):
+        size = value
+    else:
+        match = re.fullmatch(r"([1-9][0-9]*)(KIB|MIB|GIB)", str(value).upper())
+        if match is None:
+            raise ValueError(f"streaming.{name} must use KiB, MiB or GiB")
+        scale = {"KIB": 1024, "MIB": 1024**2, "GIB": 1024**3}[match.group(2)]
+        size = int(match.group(1)) * scale
+    if size <= 0:
+        raise ValueError(f"streaming.{name} must be positive")
+    return size
+
+
+def batch_policy(config: dict[str, Any]) -> BatchPolicy:
+    value = config.get("streaming", {})
+    rows, _, _ = streaming_settings(config)
+    target = _byte_size(value.get("target_batch_bytes", "16MiB"), "target_batch_bytes")
+    maximum = _byte_size(value.get("max_batch_bytes", "64MiB"), "max_batch_bytes")
+    prefetch = int(value.get("prefetch_batches", 1))
+    if maximum < target:
+        raise ValueError("streaming.max_batch_bytes must not be smaller than target_batch_bytes")
+    if prefetch <= 0:
+        raise ValueError("streaming.prefetch_batches must be positive")
+    return BatchPolicy(rows, target, maximum, prefetch)
 
 
 def duckdb_connection(config: dict[str, Any]) -> duckdb.DuckDBPyConnection:
@@ -73,8 +103,9 @@ class _ReplayBackend:
               session_id VARCHAR NOT NULL,
               turn_id VARCHAR NOT NULL,
               turn_ordinal INTEGER NOT NULL,
-              messages_json VARCHAR NOT NULL,
-              reference_output VARCHAR,
+              request_payload_ref VARCHAR NOT NULL,
+              request_payload_kind VARCHAR NOT NULL,
+              request_payload_bytes BIGINT NOT NULL,
               estimated_input_tokens INTEGER NOT NULL,
               reference_output_tokens INTEGER,
               created_at TIMESTAMPTZ,
@@ -119,11 +150,16 @@ class _ReplayStore:
             thread_name_prefix="benchmark-replay",
         )
         self.closed = False
+        self.payload_kinds: set[str] = set()
 
     async def start(self) -> None:
         await self._call(self.backend.open)
 
     async def append(self, batch: pa.RecordBatch) -> None:
+        kind_column = batch.column(
+            batch.schema.get_field_index("request_payload_kind")
+        )
+        self.payload_kinds.update(str(value.as_py()) for value in kind_column)
         await self._call(self.backend.append, batch)
 
     async def batches(self) -> ArrowBatchStream:
@@ -200,18 +236,18 @@ async def decode_sessions(
                     "turn ordinal is not strictly increasing in session "
                     f"{source_session_id}"
                 )
-            messages = json.loads(row["messages_json"])
             metadata = json.loads(row["metadata_json"])
-            if not isinstance(messages, list) or not isinstance(metadata, dict):
-                raise TypeError(
-                    "canonical messages and metadata must decode to list/object"
-                )
+            if not isinstance(metadata, dict):
+                raise TypeError("canonical metadata must decode to an object")
             source_turn_id = str(row["turn_id"])
             turns.append(Turn(
                 id=f"{trial.id}:turn-{current_order}-{ordinal}",
                 ordinal=ordinal,
-                request_messages=[dict(message) for message in messages],
-                reference_output=row["reference_output"],
+                request_payload_ref=PayloadRef(
+                    str(row["request_payload_ref"]),
+                    str(row["request_payload_kind"]),
+                    int(row["request_payload_bytes"]),
+                ),
                 estimated_input_tokens=int(row["estimated_input_tokens"]),
                 reference_output_tokens=(
                     int(row["reference_output_tokens"])
@@ -250,11 +286,9 @@ class StreamingInput:
         try:
             await lifecycle.start("loader")
             source = await loader.open(run, ctx.stage("loader"))
-            raw = source.batches()
-            streams.append(raw)
             await lifecycle.start("normalization")
             normalized = normalizer.transform(
-                raw, run, ctx.stage("normalization")
+                source, run, ctx.stage("normalization")
             )
             streams.append(normalized)
             await lifecycle.start("selector")
@@ -294,6 +328,14 @@ class StreamingInput:
     def sessions(self, trial: Trial) -> AsyncIterator[Session]:
         return decode_sessions(self.replay.batches(), trial)
 
+    def validate_payload_kinds(self, supported: frozenset[str]) -> None:
+        unsupported = self.replay.payload_kinds - supported
+        if unsupported:
+            raise ValueError(
+                "executor does not support canonical payload kinds: "
+                + ", ".join(sorted(unsupported))
+            )
+
     async def close(self) -> None:
         if not self.closed:
             await self.replay.close()
@@ -304,6 +346,7 @@ __all__ = [
     "ArrowBatchStream",
     "CANONICAL_SCHEMA",
     "StreamingInput",
+    "batch_policy",
     "decode_sessions",
     "duckdb_connection",
     "streaming_settings",

@@ -2,6 +2,7 @@ import sqlite3
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.contracts import MetricPoint
+from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 
 
@@ -37,9 +38,9 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     turn = Turn(
         id="turn",
         session_id=session.id,
-        request_messages=[{"role": "user", "content": "q"}],
-        reference_output="a",
-        response_messages=[{"role": "assistant", "content": "ok"}],
+        request_payload_ref=PayloadRef(
+            "request:0:18", "chat.messages-json-seq.v1", 18
+        ),
         status="succeeded",
         usage={"prompt_tokens": 1},
     )
@@ -79,8 +80,10 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
             "SELECT count(*) FROM sqlite_master "
             "WHERE type='table' AND name='schema_info'"
         ).fetchone() == (0,)
-        request, response = connection.execute(
-            "SELECT request_json,response_json FROM turns"
-        ).fetchone()
-        assert '"content":"q"' in request
-        assert '"content":"ok"' in response
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(turns)")
+        }
+        assert not {
+            "request_json", "response_json", "reference_output"
+        }.intersection(columns)
+    assert b'"content"' not in database.read_bytes()

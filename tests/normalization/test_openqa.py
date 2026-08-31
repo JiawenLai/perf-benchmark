@@ -1,37 +1,85 @@
+import json
+
 import pyarrow as pa
 
 from perf_benchmark.core.models import Run
+from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
-from perf_benchmark.plugins.normalization.openqa import OpenQANormalization
+from perf_benchmark.plugins.normalization.openqa import (
+    OpenQANormalization,
+    PAYLOAD_KIND,
+)
 
 
-async def _source(batch):
-    yield batch
+class _Source:
+    def __init__(self, records):
+        self.records = records
+
+    @property
+    def schema(self):
+        return pa.schema([
+            pa.field("id", pa.string()),
+            pa.field("question", pa.string()),
+            pa.field("chatgpt_answers", pa.list_(pa.string())),
+            pa.field(SOURCE_ORDER_COLUMN, pa.int64(), False),
+        ])
+
+    async def batches(self):
+        rows = [
+            {**record, SOURCE_ORDER_COLUMN: index}
+            for index, record in enumerate(self.records)
+        ]
+        yield pa.RecordBatch.from_pylist(rows, schema=self.schema)
+
+    async def close(self):
+        pass
 
 
-async def test_normalization_maps_arrow_and_adds_token_estimates(
-    tokenizer_path, stage_context,
+async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
+    tokenizer_path,
+    stage_context,
 ) -> None:
-    raw = pa.RecordBatch.from_pylist([{
-        "source_order": 0,
-        "id": "sample",
-        "question": "one two three",
-        "chatgpt_answers": ["short answer"],
-        "human_answers": [],
-    }])
+    records = [
+        {
+            "id": "sample",
+            "question": "one two three",
+            "chatgpt_answers": ["short answer"],
+        },
+        {
+            "id": "sample-2",
+            "question": "four five six",
+            "chatgpt_answers": ["other answer"],
+        },
+    ]
+    source = _Source(records)
     run = Run(name="normalization")
     ctx = stage_context(
-        "normalization", {"tokenizer_path": str(tokenizer_path)}, run
+        "normalization",
+        {"tokenizer_path": str(tokenizer_path)},
+        run,
     )
 
     batches = [
-        batch async for batch in OpenQANormalization().transform(_source(raw), run, ctx)
+        batch async for batch in OpenQANormalization().transform(source, run, ctx)
     ]
+    rows = batches[0].to_pylist()
+    first = b"".join([
+        chunk async for chunk in ctx.run.payloads.read(
+            PayloadRef(
+                rows[0]["request_payload_ref"],
+                rows[0]["request_payload_kind"],
+                rows[0]["request_payload_bytes"],
+            )
+        )
+    ])
 
     assert batches[0].schema.equals(CANONICAL_SCHEMA)
-    row = batches[0].to_pylist()[0]
-    assert row["session_id"] == f"{run.id}:sample"
-    assert row["turn_id"] == f"{run.id}:sample:turn-1"
-    assert row["estimated_input_tokens"] == 3
-    assert row["reference_output_tokens"] == 2
+    assert rows[0]["session_id"] == f"{run.id}:sample"
+    assert rows[0]["estimated_input_tokens"] == 3
+    assert rows[0]["reference_output_tokens"] == 2
+    assert rows[0]["request_payload_kind"] == PAYLOAD_KIND
+    assert json.loads(first) == {"role": "user", "content": "one two three"}
+    assert "question" not in batches[0].schema.names
+    assert "chatgpt_answers" not in batches[0].schema.names
     assert run.event_counts["normalization.batch.completed"] == 1

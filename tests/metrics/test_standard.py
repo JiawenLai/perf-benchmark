@@ -2,6 +2,7 @@ import pytest
 
 from perf_benchmark.core.models import Run, Turn
 from perf_benchmark.pipeline.measurement import MeasurementFact
+from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
@@ -29,7 +30,9 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="turn",
-        request_messages=[],
+        request_payload_ref=PayloadRef(
+            "request:0:1", "chat.messages-json-seq.v1", 1
+        ),
         status="succeeded",
         estimated_input_tokens=20,
         usage={

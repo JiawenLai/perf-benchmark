@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.contracts import TrialExecution
+from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.scheduler.closed_loop import (
     ClosedLoopScheduler,
 )
@@ -14,9 +15,9 @@ async def _sessions(count, prefix="s"):
             id=f"{prefix}{index}",
             turns=[Turn(
                 id=f"{prefix}-t{index}",
-                request_messages=[
-                    {"role": "user", "content": "q"}
-                ],
+                request_payload_ref=PayloadRef(
+                    f"request:{index}:1", "chat.messages-json-seq.v1", 1
+                ),
             )],
         )
 

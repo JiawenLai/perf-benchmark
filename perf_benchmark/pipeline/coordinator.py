@@ -24,6 +24,7 @@ from perf_benchmark.hooks.discovery import (
 )
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.payloads import PayloadStore
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin,
     ExporterPlugin,
@@ -184,6 +185,7 @@ class Coordinator:
             root,
             dispatcher,
             cancellation or CancellationToken(),
+            PayloadStore(streaming_settings(config)[2]),
         )
         stages = _StageLifecycle(ctx)
         streaming_input = None
@@ -213,6 +215,9 @@ class Coordinator:
             )
             executor_factory = await executor_plugin.bind(
                 run, ctx.stage("executor")
+            )
+            streaming_input.validate_payload_kinds(
+                executor_factory.supported_payload_kinds
             )
             await dispatcher.emit(
                 EXECUTOR_BOUND,
@@ -347,6 +352,10 @@ class Coordinator:
                     await streaming_input.close()
                 except BaseException:
                     logger.exception("streaming input close failed")
+            try:
+                await ctx.payloads.close()
+            except BaseException:
+                logger.exception("payload store close failed")
             if sink is not None:
                 try:
                     await sink.close()

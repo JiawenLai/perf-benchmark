@@ -95,8 +95,8 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 - `run.before_start` 只允许修改 name 和 metadata。
 - `trial.before_start` 只允许修改 name 和 metadata，不允许修改 parameters。
 - `session.before_start` 只允许修改 metadata。
-- `turn.before_execute` 只允许修改 request_messages 和 metadata。
-- `request.before_send` 可以修改待发送请求的 URL、headers 或 body。
+- `turn.before_execute` 只允许修改 metadata。
+- `request.before_send` 只允许修改 URL、headers 和不含 messages 的小型 parameters。
 - ID、parent ID、ordinal、status、measurements、并发和取消决策始终由底座或 Stage Plugin 管理。
 - Fact Hook 通过后台 worker 观察不可变 snapshot。
 - Background Hook 失败只记录日志和计数，不改变 Run 状态。
@@ -107,6 +107,14 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 ## 流式处理与性能规则
 
 - Stage 边界使用 `pyarrow.RecordBatch`，禁止将整个数据集物化为 Python 对象。
+- Loader 通过 `DatasetSource` 输出有界 raw Arrow batch；常见格式复用 HF Datasets，顶层 JSON array 使用 DuckDB，XLSX 使用 OpenPyXL read-only。
+- Loader 的同步 Reader 必须通过单线程、有界队列桥接到 asyncio，并同时受行数提示和 16/64 MiB 字节预算约束。
+- Normalization 每次最多完整物化一条源记录，并将 canonical 正文写入一次性 Run PayloadStore。
+- Selector、DuckDB、ReplayStore 和 Scheduler 只处理类型化 `PayloadRef` 与 metadata，不得复制正文。
+- Executor 必须声明支持的 payload kind，并从 PayloadStore 分块组合协议请求体。
+- Loader 按配置的有限 RecordBatch 流式读取；Normalization 必须逐条转换正文，不得对正文 Batch 调用 `to_pylist()`。
+- 请求正文写入 Run 临时 PayloadStore，领域对象和 canonical Arrow 只持有引用；发送时由异步生成器按需读取，不得预构造完整 request body。
+- PayloadStore 写入使用共享的全局有界生产消费队列；请求发送读取直接服从 HTTP socket 反压，不得为每个请求增加预取队列。
 - canonical Arrow schema 由流式 Pipeline 契约统一管理。
 - 内存必须受 batch 大小、单个 Session、Scheduler 并发/预取以及 writer 队列容量约束。
 - 尚未从 `SessionStream` 解码的行不是领域对象。
@@ -114,6 +122,7 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
 - 数据库 writer 必须有界、由单线程独占，并在 `finalize()` 中完整 flush。
 - HTTP 接收时间戳必须在字节到达时记录，早于 JSON/SSE 解析和 Hook 分发。
+- 正文只允许在临时 PayloadStore 中流式读写；领域对象、Hook、日志和 SQLite 禁止保存正文。
 - TTFT、ITL、TPOT 和 E2E 不得包含协议解析、Hook 或数据库延迟。
 - 全局日志必须通过后台线程异步输出，不得在 event loop 中格式化、写流或 flush。
 - SSE chunk、occupancy 等高频性能事件不得逐条写全局日志；没有订阅 Hook 时必须走无 Event 分配的快速路径。

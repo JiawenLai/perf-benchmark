@@ -4,8 +4,25 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from perf_benchmark.core.models import Run, Session, Turn
+from perf_benchmark.pipeline.payloads import bytes_chunks
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
+
+
+async def _turn(ctx, identifier: str, content: str) -> Turn:
+    payload = json.dumps(
+        {"role": "user", "content": content},
+        separators=(",", ":"),
+    ).encode()
+    ref = await ctx.payloads.append(
+        bytes_chunks(payload),
+        kind="chat.messages-json-seq.v1",
+    )
+    return Turn(
+        id=identifier,
+        request_payload_ref=ref,
+        reference_output_tokens=3,
+    )
 
 
 async def test_executor_binds_unprepared_runtime(stage_context) -> None:
@@ -23,7 +40,9 @@ async def test_executor_binds_unprepared_runtime(stage_context) -> None:
     assert runtime.model == "qwen"
 
 
-async def test_openai_stream_records_usage_without_chunk_history(tmp_path, stage_context) -> None:
+async def test_openai_stream_records_usage_without_retaining_final_body(
+    stage_context,
+) -> None:
     received = {}
 
     async def complete(request):
@@ -49,32 +68,80 @@ async def test_openai_stream_records_usage_without_chunk_history(tmp_path, stage
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
     })
-    turn = Turn(
-        request_messages=[{"role": "user", "content": "question"}],
-        reference_output_tokens=3,
-    )
-    session = Session(turns=[turn])
-    session.link()
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
+    turn = await _turn(ctx, "turn", "question")
+    session = Session(turns=[turn])
+    session.link()
     try:
         await runtime.prepare(run, ctx)
-        messages = await runtime.execute_turn(session, turn, ctx)
+        result = await runtime.execute_turn(session, turn, ctx)
     finally:
         await runtime.close()
         await server.close()
 
+    assert received["messages"] == [{"role": "user", "content": "question"}]
     assert received["stream_options"] == {"include_usage": True}
-    assert messages[0]["content"] == "hello world"
+    assert result.response_payload_ref is None
+    assert result.output_chars == 11
     assert turn.usage == {
         "prompt_tokens": 7, "completion_tokens": 3,
         "total_tokens": 10, "cached_tokens": 2,
     }
     assert turn.measurements["chunk_count"] == 2
-    assert "output_chunk_offsets_ns" not in turn.measurements
+    assert not hasattr(turn, "response_messages")
 
 
-async def test_openai_stream_accepts_ollama_reasoning_delta(stage_context) -> None:
+async def test_openai_stream_spools_only_required_multiturn_history(
+    stage_context,
+) -> None:
+    requests = []
+
+    async def complete(request):
+        requests.append(await request.json())
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(
+            b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+        )
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    runtime = OpenAIChatRuntime({
+        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
+    })
+    run = Run(name="runtime")
+    ctx = stage_context("executor", run=run).run
+    first = await _turn(ctx, "turn-1", "first")
+    second = await _turn(ctx, "turn-2", "second")
+    session = Session(id="session", turns=[first, second])
+    session.link()
+    try:
+        await runtime.prepare(run, ctx)
+        first_result = await runtime.execute_turn(session, first, ctx)
+        first.succeed(first_result.response_payload_ref)
+        second_result = await runtime.execute_turn(session, second, ctx)
+    finally:
+        await runtime.close()
+        await server.close()
+
+    assert first_result.response_payload_ref is not None
+    assert second_result.response_payload_ref is None
+    assert requests[1]["messages"] == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "second"},
+    ]
+    await ctx.payloads.release_session(session.id)
+
+
+async def test_openai_stream_counts_reasoning_without_retaining_it(
+    stage_context,
+) -> None:
     async def complete(request):
         await request.json()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -93,22 +160,73 @@ async def test_openai_stream_accepts_ollama_reasoning_delta(stage_context) -> No
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
     })
-    turn = Turn(
-        request_messages=[{"role": "user", "content": "question"}],
-        reference_output_tokens=3,
-    )
-    session = Session(turns=[turn])
-    session.link()
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
+    turn = await _turn(ctx, "turn", "question")
+    session = Session(turns=[turn])
+    session.link()
     try:
         await runtime.prepare(run, ctx)
-        messages = await runtime.execute_turn(session, turn, ctx)
+        result = await runtime.execute_turn(session, turn, ctx)
     finally:
         await runtime.close()
         await server.close()
 
-    assert messages == [{
-        "role": "assistant", "content": "", "reasoning_content": "thinking",
-    }]
+    assert result.response_payload_ref is None
+    assert result.output_chars == len("thinking")
+    assert turn.measurements["chunk_count"] == 1
+
+
+async def test_openai_non_streaming_spools_then_parses_response(
+    stage_context,
+) -> None:
+    received = {}
+
+    async def complete(request):
+        received.update(await request.json())
+        return web.json_response({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "non-stream answer",
+                },
+                "finish_reason": "stop",
+            }],
+            "usage": {
+                "prompt_tokens": 4,
+                "completion_tokens": 3,
+                "total_tokens": 7,
+            },
+        })
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    runtime = OpenAIChatRuntime({
+        "base_url": str(server.make_url("")).rstrip("/"),
+        "model": "debug",
+        "stream": False,
+    })
+    run = Run(name="runtime")
+    ctx = stage_context("executor", run=run).run
+    turn = await _turn(ctx, "turn", "question")
+    session = Session(turns=[turn])
+    session.link()
+    try:
+        await runtime.prepare(run, ctx)
+        result = await runtime.execute_turn(session, turn, ctx)
+    finally:
+        await runtime.close()
+        await server.close()
+
+    assert received["stream"] is False
+    assert "stream_options" not in received
+    assert result.response_payload_ref is None
+    assert result.output_chars == len("non-stream answer")
+    assert turn.usage == {
+        "prompt_tokens": 4,
+        "completion_tokens": 3,
+        "total_tokens": 7,
+    }
     assert turn.measurements["chunk_count"] == 1

@@ -1,5 +1,21 @@
+from io import StringIO
+
+from rich.console import Console
+
 from perf_benchmark.core.models import Run
 from perf_benchmark.plugins.exporter.console import ConsoleExporter
+
+
+def _point(unit, statistics, *, availability="available", reason=None, metadata=None):
+    return {
+        "unit": unit,
+        "formula_version": "test",
+        "availability": availability,
+        "unavailable_reason": reason,
+        "source": "test",
+        "statistics": statistics,
+        "statistic_metadata": metadata or {},
+    }
 
 
 class Reader:
@@ -7,69 +23,106 @@ class Reader:
 
     def summary(self, run_id):
         return {
+            "run_id": run_id,
+            "name": "table-test",
             "status": "succeeded",
+            "error": None,
             "trial_count": 1,
             "session_count": 10,
             "turn_count": 10,
+            "metric_count": 100,
         }
 
     def trials(self, run_id):
         return ({
             "trial_id": "trial-1",
             "name": "concurrency-2-repetition-1",
+            "ordinal": 0,
             "status": "succeeded",
+            "error": None,
             "parameters": {"concurrency": 2},
+            "metadata": {},
+            "session_count": 10,
+            "turn_count": 10,
         },)
 
-    def metric_points(
-        self,
-        run_id,
-        *,
-        scope,
-        scope_id,
-        window,
-        names=None,
-    ):
+    def metric_windows(self, run_id, *, scope, scope_id):
+        return tuple(
+            {
+                "window": window,
+                "start_ns": 0 if window == "overall" else None,
+                "end_ns": 1_000_000_000 if window == "overall" else None,
+                "duration_s": 1.0 if window == "overall" else None,
+                "availability": "available" if window == "overall" else "unavailable",
+                "unavailable_reason": None if window == "overall" else "target_not_reached",
+            }
+            for window in (
+                "overall", "last30s", "drop_first_20pct",
+                "steady_occupancy", "steady_strip_10pct",
+            )
+        )
+
+    def metric_points(self, run_id, *, scope, scope_id, window, names=None):
+        if scope == "sweep-point":
+            return {
+                "workload_rps": _point(
+                    "req/s",
+                    {"value_median": 3.1},
+                    metadata={
+                        "value_median": {
+                            "availability": "available",
+                            "valid_sample_count": 3,
+                            "expected_sample_count": 3,
+                        }
+                    },
+                ),
+                "ttft": _point("ms", {"p50_median": 100.0}),
+                "tpot": _point("ms/token", {"p50_median": 5.0}),
+                "workload_completion": _point("tokens/s", {"value_median": 40.0}),
+            }
         if window != "overall":
-            return {}
-        return {
-            "workload_rps": {
-                "unit": "req/s",
-                "availability": "available",
-                "statistics": {"value": 3.25},
-            },
-            "ttft": {
-                "unit": "ms",
-                "availability": "available",
-                "statistics": {"p50": 100.0, "p95": 150.0},
-            },
+            return {
+                "ttft": _point(
+                    "ms", {}, availability="unavailable", reason="target_not_reached"
+                )
+            }
+        points = {
+            "succeeded": _point("requests", {"value": 10.0}),
+            "workload_rps": _point("req/s", {"value": 3.25}),
+            "workload_completion": _point("tokens/s", {"value": 42.0}),
+            "ttft": _point(
+                "ms",
+                {"n": 10.0, "eligible_n": 10.0, "am": 110.0, "p50": 100.0, "p95": 150.0},
+            ),
+            "tpot": _point("ms/token", {"p50": 5.0}),
+            "target_concurrency": _point("requests", {"value": 2.0}),
         }
+        return points if names is None else {name: points[name] for name in names if name in points}
 
     def sweep_points(self, run_id):
-        return ()
+        return ({"sweep_point_id": "concurrency-2", "concurrency": 2},)
 
 
-async def test_console_labels_window_metric_and_statistics(
-    caplog,
-    stage_context,
-) -> None:
+async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> None:
+    output = StringIO()
+    console = Console(file=output, width=180, force_terminal=False, color_system=None)
     run = Run(id="run-console", name="console")
-    with caplog.at_level(
-        "INFO",
-        logger="perf_benchmark.exporter.console",
-    ):
-        await ConsoleExporter().export(
-            run.id,
-            Reader(),
-            stage_context("exporter", run=run),
-        )
-    output = caplog.text
-    assert "sessions=10 turns=10" in output
-    assert (
-        "trial=concurrency-2-repetition-1 concurrency=2 "
-        "window=overall metric=workload_rps"
-    ) in output
-    assert "value=3.250" in output
-    assert "window=overall metric=ttft" in output
-    assert "p50=100.000" in output
-    assert "database=/tmp/results.db" in output
+
+    await ConsoleExporter(console).export(
+        run.id,
+        Reader(),
+        stage_context("exporter", run=run),
+    )
+
+    text = output.getvalue()
+    assert "Benchmark Summary" in text
+    assert "Trial Comparison" in text
+    assert "Load Overview" in text
+    assert "Latency & Throughput Statistics" in text
+    assert "Request, Session, Cache & Concurrency" in text
+    assert "Window Availability" in text
+    assert "Sweep Point Robust Summary" in text
+    assert "TTFT" in text
+    assert "100.000" in text
+    assert "target_not_reached" in text
+    assert "/tmp/results.db" in text

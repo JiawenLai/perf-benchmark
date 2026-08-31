@@ -3,8 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter_ns
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from perf_benchmark.pipeline.payloads import PayloadRef
 
 
 def new_id(prefix: str) -> str:
@@ -17,14 +20,13 @@ def now() -> str:
 
 @dataclass(slots=True)
 class Turn:
-    request_messages: list[dict[str, Any]]
+    request_payload_ref: PayloadRef
     id: str = field(default_factory=lambda: new_id("turn"))
     session_id: str | None = None
     ordinal: int = 0
-    reference_output: str | None = None
+    response_payload_ref: PayloadRef | None = None
     estimated_input_tokens: int | None = None
     reference_output_tokens: int | None = None
-    response_messages: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=dict)
     status: str = "pending"
     error: str | None = None
@@ -39,8 +41,8 @@ class Turn:
         self.started_at = now()
         self.measurements["started_ns"] = perf_counter_ns()
 
-    def succeed(self, messages: list[dict[str, Any]]) -> None:
-        self.response_messages = messages
+    def succeed(self, response_payload_ref: PayloadRef | None) -> None:
+        self.response_payload_ref = response_payload_ref
         self.status = "succeeded"
         self.finished_at = now()
         self.measurements["completed_ns"] = perf_counter_ns()

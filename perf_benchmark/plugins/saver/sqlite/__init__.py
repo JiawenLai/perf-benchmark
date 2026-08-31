@@ -230,7 +230,7 @@ class _SQLiteBackend:
             elif kind == "turn":
                 self.connection.execute(
                     "INSERT OR REPLACE INTO turns VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     payload,
                 )
             elif kind == "measurements":
@@ -308,15 +308,12 @@ class SQLiteResultSink:
             turn.started_at,
             turn.finished_at,
             turn.error,
-            _json(turn.request_messages),
-            _json(turn.response_messages),
-            turn.reference_output,
             turn.estimated_input_tokens,
             turn.reference_output_tokens,
-            _json(turn.usage),
-            _json(turn.measurements),
-            _json(turn.metrics),
-            _json(turn.metadata),
+            _facts_json(turn.usage),
+            _facts_json(turn.measurements),
+            _facts_json(turn.metrics),
+            _facts_json(turn.metadata),
         )))
 
     async def write_session(self, session: Session) -> None:
@@ -481,6 +478,37 @@ def _run_row(run: Run) -> tuple:
 
 def _json(value) -> str:
     return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+
+
+def _facts_json(value) -> str:
+    _validate_fact_value(value)
+    return _json(value)
+
+
+def _validate_fact_value(value, path: str = "fact") -> None:
+    if value is None or isinstance(value, (bool, int, float)):
+        return
+    if isinstance(value, str):
+        if len(value) > 4096:
+            raise ValueError(f"{path} string exceeds 4096 characters")
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_fact_value(item, f"{path}[{index}]")
+        return
+    if isinstance(value, dict):
+        forbidden = {
+            "messages", "request_messages", "response_messages", "body", "content",
+        }
+        overlap = forbidden.intersection(value)
+        if overlap:
+            raise ValueError(
+                f"{path} contains body field: {sorted(overlap)[0]}"
+            )
+        for key, item in value.items():
+            _validate_fact_value(item, f"{path}.{key}")
+        return
+    raise TypeError(f"{path} contains unsupported {type(value).__name__}")
 
 
 def _json_object(value: str) -> dict[str, Any]:

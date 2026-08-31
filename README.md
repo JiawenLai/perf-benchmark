@@ -10,11 +10,12 @@ scheduler 内部策略负责控制流；Lifecycle Hook 只在稳定生命周期�
 
 ## Builtin 流程
 
-    openqa-jsonl -> openqa -> token-length -> openai-chat
+    hf-datasets -> openqa -> token-length -> openai-chat
       -> closed-loop -> standard -> sqlite -> console
 
-一个 Stage 只配置一个 Plugin。Loader 的文件打开、逐行读取和 JSON decode 是 Plugin 私有实现，
-不需要为每个内部动作配置 Hook。
+一个 Stage 只配置一个 Plugin。常规文本、CSV、JSONL、Parquet 和 Arrow 由 `hf-datasets`
+流式加载；顶层 JSON array 使用 `duckdb-json`；XLSX 使用 `excel`。Loader 统一输出受限的
+PyArrow RecordBatch，Normalization 随即将正文写入临时 PayloadStore。
 
 ## 安装与测试
 
@@ -27,6 +28,10 @@ OpenAI SSE 服务和临时 SQLite，因此不要求本地模型服务。
 真实 Ollama E2E：
 
     PERF_BENCHMARK_REAL_E2E=1 uv run pytest -m real_e2e tests/e2e/test_openqa.py -s
+
+真实大数据 Loader 验证：
+
+    PERF_BENCHMARK_REAL_DATASET=1 uv run pytest -m real_dataset tests/loader/test_real_datasets.py -s
 
 ## OpenQA + Ollama OpenAI API
 
@@ -47,6 +52,7 @@ PyCharm pytest 调试配置：
 - Python interpreter: `/Users/zcw/.codex/worktrees/38cf/perf-benchmark-refactored/.venv/bin/python`
 
 结果写入 `examples/debug/results/openqa.db`。SQLite 只保存四层状态、时间和 metric points，
-不保存 prompt、response、凭据或生命周期正文。console exporter 不生成额外文件。
+不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
+不生成额外文件。
 
 完整责任边界见 [docs/architecture.md](docs/architecture.md)。

@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.core.models import Run
+from perf_benchmark.hooks.contracts import HookContext
+from perf_benchmark.hooks.dispatcher import EventDispatcher
+from perf_benchmark.hooks.registry import HookRegistry
+from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.plugins.loader.duckdb_json import DuckDBJSONLoader
+from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
+from perf_benchmark.runtime.cancellation import CancellationToken
+
+DATA_ROOT = Path("/Users/zcw/Downloads/sangfor/性能测试工具")
+GSM8K = DATA_ROOT / "gsm8k"
+OPEN_QA = DATA_ROOT / "open_qa.jsonl"
+SWE_BENCH = DATA_ROOT / "swe_bench_openai_new_matched_v6"
+MAX_BATCH_BYTES = 64 * 1024 * 1024
+
+pytestmark = [
+    pytest.mark.real_dataset,
+    pytest.mark.skipif(
+        os.getenv("PERF_BENCHMARK_REAL_DATASET") != "1",
+        reason="set PERF_BENCHMARK_REAL_DATASET=1 to scan local datasets",
+    ),
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ScanResult:
+    rows: int
+    batches: int
+    arrow_bytes: int
+    max_batch_bytes: int
+    first_order: int | None
+    last_order: int | None
+    columns: tuple[str, ...]
+    loaded_events: int
+
+
+async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
+    run = Run(name="real-loader-dataset")
+    events = EventDispatcher(
+        run,
+        HookRegistry(),
+        {},
+        HookContext(run.id, run.name, tmp_path),
+    )
+    config = {
+        "streaming": {
+            "reader_batch_rows": 128,
+            "target_batch_bytes": "16MiB",
+            "max_batch_bytes": "64MiB",
+            "prefetch_batches": 1,
+            "memory_limit": "512MB",
+            "temp_directory": str(tmp_path / "duckdb"),
+        },
+        "pipeline": {
+            "loader": {
+                "plugin": type(loader).__name__,
+                "settings": settings,
+            }
+        },
+    }
+    payloads = PayloadStore(tmp_path)
+    context = RunContext(
+        run.id,
+        run.name,
+        config,
+        tmp_path,
+        events,
+        CancellationToken(),
+        payloads,
+    )
+    source = None
+    try:
+        source = await loader.open(run, context.stage("loader"))
+        rows = 0
+        batches = 0
+        arrow_bytes = 0
+        max_batch_bytes = 0
+        first_order = None
+        last_order = None
+        async for batch in source.batches():
+            rows += batch.num_rows
+            batches += 1
+            arrow_bytes += batch.nbytes
+            max_batch_bytes = max(max_batch_bytes, batch.nbytes)
+            order = batch.column(batch.schema.get_field_index(SOURCE_ORDER_COLUMN))
+            if first_order is None:
+                first_order = int(order[0].as_py())
+            last_order = int(order[-1].as_py())
+        return ScanResult(
+            rows,
+            batches,
+            arrow_bytes,
+            max_batch_bytes,
+            first_order,
+            last_order,
+            tuple(source.schema.names),
+            run.event_counts.get("loader.batch.loaded", 0),
+        )
+    finally:
+        if source is not None:
+            await source.close()
+        await payloads.close()
+        await events.close()
+
+
+def _require(path: Path) -> None:
+    if not path.exists():
+        pytest.skip(f"local fixture does not exist: {path}")
+
+
+async def test_gsm8k_parquet_loader(tmp_path) -> None:
+    _require(GSM8K)
+    files = sorted(str(path) for path in GSM8K.glob("*/*.parquet"))
+    assert len(files) == 4
+    result = await _scan(
+        HFDatasetsLoader(),
+        {"dataset": "parquet", "data_files": files, "split": "train"},
+        tmp_path,
+    )
+    assert result.rows == 17_584
+    assert result.columns == ("question", "answer", SOURCE_ORDER_COLUMN)
+    _assert_bounded_and_ordered(result)
+
+
+async def test_openqa_jsonl_loader(tmp_path) -> None:
+    _require(OPEN_QA)
+    result = await _scan(
+        HFDatasetsLoader(),
+        {"dataset": "json", "data_files": [str(OPEN_QA)], "split": "train"},
+        tmp_path,
+    )
+    assert result.rows == 3_293
+    assert result.columns == (
+        "question",
+        "human_answers",
+        "chatgpt_answers",
+        SOURCE_ORDER_COLUMN,
+    )
+    _assert_bounded_and_ordered(result)
+
+
+async def test_swe_bench_json_directory_loader(tmp_path) -> None:
+    _require(SWE_BENCH)
+    result = await _scan(
+        DuckDBJSONLoader(),
+        {"source": str(SWE_BENCH), "format": "unstructured"},
+        tmp_path,
+    )
+    assert result.rows == 9_600
+    assert result.columns == (
+        "id",
+        "usage",
+        "messages",
+        "created",
+        "response_body_content",
+        "token_name",
+        "tools",
+        SOURCE_ORDER_COLUMN,
+    )
+    _assert_bounded_and_ordered(result)
+
+
+def _assert_bounded_and_ordered(result: ScanResult) -> None:
+    assert result.rows > 0
+    assert result.batches > 0
+    assert result.arrow_bytes > 0
+    assert result.max_batch_bytes <= MAX_BATCH_BYTES
+    assert result.first_order == 0
+    assert result.last_order == result.rows - 1
+    assert result.loaded_events == result.batches
