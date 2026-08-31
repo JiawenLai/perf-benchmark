@@ -4,7 +4,7 @@ from typing import Any
 
 from perf_benchmark.pipeline.context import StageContext, TrialContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.builtin.executor.openai_chat.runtime import (
+from perf_benchmark.plugins.executor.openai_chat.runtime import (
     OpenAIChatRuntime,
 )
 

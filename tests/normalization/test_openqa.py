@@ -2,7 +2,7 @@ import pyarrow as pa
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
-from perf_benchmark.plugins.builtin.normalization.openqa import OpenQANormalization
+from perf_benchmark.plugins.normalization.openqa import OpenQANormalization
 
 
 async def _source(batch):

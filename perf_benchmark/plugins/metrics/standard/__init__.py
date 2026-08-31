@@ -3,7 +3,7 @@ from __future__ import annotations
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.builtin.metrics.standard.runtime import (
+from perf_benchmark.plugins.metrics.standard.runtime import (
     StandardMetricsCollector,
     StandardMetricsRuntime,
 )

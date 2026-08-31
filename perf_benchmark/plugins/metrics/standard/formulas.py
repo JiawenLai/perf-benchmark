@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 
-from perf_benchmark.plugins.builtin.metrics.standard.catalog import MetricDefinition
+from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
 
 
 def unavailable(definition: MetricDefinition, reason: str) -> dict:

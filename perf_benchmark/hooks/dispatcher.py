@@ -20,6 +20,18 @@ from perf_benchmark.hooks.registry import HookRegistry
 
 logger = logging.getLogger("perf_benchmark.hooks.dispatcher")
 _STOP = object()
+_HOT_EVENTS = frozenset({
+    "scheduler.concurrency.changed",
+    "stream.chunk.received",
+})
+_PERFORMANCE_PREFIXES = (
+    "request.",
+    "scheduler.",
+    "session.",
+    "stream.",
+    "turn.",
+    "usage.",
+)
 
 
 def _freeze(value: Any) -> Any:
@@ -91,15 +103,34 @@ class EventDispatcher:
         turn_id: str | None = None, attempt: int | None = None,
         data: Mapping[str, Any] | None = None, at_ns: int | None = None,
     ) -> object | None:
+        inline = self._inline.get(name, ())
+        background = self._background.get(name, ())
+        if name in _HOT_EVENTS and not inline and not background:
+            return payload
         event = LifecycleEvent(
             name=name, at=utc_now(), at_ns=at_ns if at_ns is not None else perf_counter_ns(),
             run_id=self._run.id, stage=stage, trial_id=trial_id, session_id=session_id,
             turn_id=turn_id, attempt=attempt, data=_freeze(dict(data or {})),
         )
         self._run.record_event(event.to_dict())
-        logger.debug("event=%s run_id=%s stage=%s data=%s", name, self._run.id, stage, dict(event.data))
+        if (
+            logger.isEnabledFor(logging.DEBUG)
+            and not name.startswith(_PERFORMANCE_PREFIXES)
+        ):
+            logger.debug(
+                "event=%s run_id=%s trial_id=%s session_id=%s "
+                "turn_id=%s attempt=%s stage=%s data=%s",
+                name,
+                self._run.id,
+                trial_id,
+                session_id,
+                turn_id,
+                attempt,
+                stage,
+                dict(event.data),
+            )
         current = payload
-        for hook_name, hook in self._inline.get(name, ()):
+        for hook_name, hook in inline:
             try:
                 result = await hook.handle(event, current, self._context.for_stage(stage))
             except Exception as exc:
@@ -107,15 +138,17 @@ class EventDispatcher:
                 raise
             if result is not None:
                 current = result
-        snapshot = _freeze(event.to_dict() if payload is None else payload)
-        for worker in self._background.get(name, ()):
-            if worker.task is None:
-                worker.task = asyncio.create_task(self._work(worker))
-            try:
-                worker.queue.put_nowait((event, snapshot))
-            except asyncio.QueueFull:
-                self._run.dropped_hook_event_count += 1
-                logger.warning("hook event dropped hook=%s event=%s", worker.name, name)
+        if background:
+            snapshot = _freeze(
+                event.to_dict() if payload is None else payload
+            )
+            for worker in background:
+                if worker.task is None:
+                    worker.task = asyncio.create_task(self._work(worker))
+                try:
+                    worker.queue.put_nowait((event, snapshot))
+                except asyncio.QueueFull:
+                    self._run.dropped_hook_event_count += 1
         return current
 
     async def intercept(
@@ -174,6 +207,12 @@ class EventDispatcher:
             *(worker.task for worker in self._workers if worker.task is not None),
             return_exceptions=True,
         )
+        if self._run.dropped_hook_event_count:
+            logger.warning(
+                "hook events dropped run_id=%s count=%d",
+                self._run.id,
+                self._run.dropped_hook_event_count,
+            )
 
 
 __all__ = ["EventDispatcher"]

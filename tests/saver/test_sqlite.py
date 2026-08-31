@@ -2,7 +2,7 @@ import sqlite3
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.contracts import MetricPoint
-from perf_benchmark.plugins.builtin.saver.sqlite import SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 
 
 async def test_sqlite_saves_windowed_trial_and_sweep_metrics(

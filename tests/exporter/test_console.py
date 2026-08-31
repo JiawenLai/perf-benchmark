@@ -1,5 +1,5 @@
 from perf_benchmark.core.models import Run
-from perf_benchmark.plugins.builtin.exporter.console import ConsoleExporter
+from perf_benchmark.plugins.exporter.console import ConsoleExporter
 
 
 class Reader:

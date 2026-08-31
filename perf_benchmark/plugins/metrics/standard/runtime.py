@@ -13,13 +13,13 @@ from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import MetricPoint
 from perf_benchmark.pipeline.streaming import duckdb_connection
-from perf_benchmark.plugins.builtin.metrics.standard.catalog import METRIC_CATALOG
-from perf_benchmark.plugins.builtin.metrics.standard.distributions import (
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
     repetition_statistics,
 )
-from perf_benchmark.plugins.builtin.metrics.standard.formulas import scalar
-from perf_benchmark.plugins.builtin.metrics.standard.windows import (
+from perf_benchmark.plugins.metrics.standard.formulas import scalar
+from perf_benchmark.plugins.metrics.standard.windows import (
     MeasurementWindow,
     measurement_windows,
 )

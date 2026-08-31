@@ -12,7 +12,7 @@ from perf_benchmark.core.lifecycle import (
     RUN_FAILED,
     RUN_STARTED,
 )
-from perf_benchmark.core.logging import configure_logging
+from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run
 from perf_benchmark.hooks import (
     HookRegistry,
@@ -39,9 +39,6 @@ from perf_benchmark.pipeline.streaming import (
 from perf_benchmark.pipeline.trials import TrialController
 from perf_benchmark.plugins import (
     create_registry as create_stage_registry,
-)
-from perf_benchmark.plugins.discovery import (
-    load_configured as load_configured_plugins,
 )
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -145,32 +142,31 @@ class Coordinator:
     ) -> Run:
         self._validate(config)
         configure_logging(config.get("logging"))
-        root = base_dir or Path.cwd()
-        load_configured_plugins(
-            self.registry,
-            config.get("plugins", {}),
-            root,
-        )
-        load_configured_hooks(
-            self.hook_registry,
-            config.get("hooks", {}),
-            root,
-        )
-        run = Run(name=str(config.get("name", "run")))
-        dispatcher = EventDispatcher(
-            run,
-            self.hook_registry,
-            config.get("hooks", {}),
-            HookContext(run.id, run.name, root),
-        )
-        before = await dispatcher.intercept(
-            RUN_BEFORE_START,
-            {
-                "name": run.name,
-                "metadata": dict(run.metadata),
-            },
-            stage="coordinator",
-        )
+        try:
+            root = base_dir or Path.cwd()
+            load_configured_hooks(
+                self.hook_registry,
+                config.get("hooks", {}),
+                root,
+            )
+            run = Run(name=str(config.get("name", "run")))
+            dispatcher = EventDispatcher(
+                run,
+                self.hook_registry,
+                config.get("hooks", {}),
+                HookContext(run.id, run.name, root),
+            )
+            before = await dispatcher.intercept(
+                RUN_BEFORE_START,
+                {
+                    "name": run.name,
+                    "metadata": dict(run.metadata),
+                },
+                stage="coordinator",
+            )
+        except BaseException:
+            shutdown_logging()
+            raise
         if (
             not isinstance(before["name"], str)
             or not before["name"]
@@ -361,7 +357,10 @@ class Coordinator:
                     await metrics_runtime.close()
                 except BaseException:
                     logger.exception("metrics runtime close failed")
-            await dispatcher.close()
+            try:
+                await dispatcher.close()
+            finally:
+                shutdown_logging()
 
     def _create(self, stage: str, ctx: RunContext):
         stage_ctx = ctx.stage(stage)
@@ -373,6 +372,11 @@ class Coordinator:
 
     @staticmethod
     def _validate(config: dict[str, Any]) -> None:
+        if "plugins" in config:
+            raise ValueError(
+                "plugins configuration is not supported; "
+                "register Stage Plugins in perf_benchmark.plugins"
+            )
         pipeline = config.get("pipeline")
         if not isinstance(pipeline, dict):
             raise ValueError("pipeline must be an object")

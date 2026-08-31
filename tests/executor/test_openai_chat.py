@@ -4,8 +4,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from perf_benchmark.core.models import Run, Session, Turn
-from perf_benchmark.plugins.builtin.executor.openai_chat import OpenAIChatExecutor
-from perf_benchmark.plugins.builtin.executor.openai_chat.runtime import OpenAIChatRuntime
+from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
+from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 
 
 async def test_executor_binds_unprepared_runtime(stage_context) -> None:

@@ -1,7 +1,7 @@
 import json
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.plugins.builtin.loader.openqa_jsonl import OpenQAJsonLinesLoader
+from perf_benchmark.plugins.loader.openqa_jsonl import OpenQAJsonLinesLoader
 
 
 async def test_loader_streams_duckdb_arrow_batches(tmp_path, stage_context) -> None:

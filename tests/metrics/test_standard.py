@@ -2,12 +2,12 @@ import pytest
 
 from perf_benchmark.core.models import Run, Turn
 from perf_benchmark.pipeline.measurement import MeasurementFact
-from perf_benchmark.plugins.builtin.metrics.standard import StandardMetrics
-from perf_benchmark.plugins.builtin.metrics.standard.catalog import METRIC_CATALOG
-from perf_benchmark.plugins.builtin.metrics.standard.distributions import (
+from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.distributions import (
     repetition_statistics,
 )
-from perf_benchmark.plugins.builtin.metrics.standard.windows import (
+from perf_benchmark.plugins.metrics.standard.windows import (
     WINDOW_ORDER,
     measurement_windows,
 )

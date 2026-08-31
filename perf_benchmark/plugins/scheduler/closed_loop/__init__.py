@@ -3,7 +3,7 @@ from __future__ import annotations
 from perf_benchmark.pipeline.contracts import TrialSpec
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.builtin.scheduler._closed_loop import (
+from perf_benchmark.plugins.scheduler._closed_loop import (
     run_closed_loop,
 )
 

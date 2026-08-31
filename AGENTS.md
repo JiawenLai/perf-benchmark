@@ -80,7 +80,9 @@ loader
 
 - 一个 Stage Plugin 完整替换一个 Stage 的能力。
 - Plugin 接口定义在 `perf_benchmark/pipeline/contracts.py`。
-- Plugin 实现在 `perf_benchmark/plugins/builtin/<stage>/<plugin>/` 下。
+- Plugin 实现在 `perf_benchmark/plugins/<stage>/<plugin>/` 下。
+- Plugin 表示 Stage 的具体能力实现，不区分内置、外部或第三方来源。
+- 新增 Plugin 后必须在 `perf_benchmark/plugins/__init__.py` 中显式注册，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
 - Stage 元数据属于 `PluginSpec`，不要在 Plugin 实例中重复定义名称、版本等属性。
 - 协议相关的请求构造和响应解析必须保留在 Executor Plugin 内。
 - retry、并发、速率和 admission 策略必须放在 Scheduler Plugin 或其私有策略内。
@@ -113,6 +115,9 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 - 数据库 writer 必须有界、由单线程独占，并在 `finalize()` 中完整 flush。
 - HTTP 接收时间戳必须在字节到达时记录，早于 JSON/SSE 解析和 Hook 分发。
 - TTFT、ITL、TPOT 和 E2E 不得包含协议解析、Hook 或数据库延迟。
+- 全局日志必须通过后台线程异步输出，不得在 event loop 中格式化、写流或 flush。
+- SSE chunk、occupancy 等高频性能事件不得逐条写全局日志；没有订阅 Hook 时必须走无 Event 分配的快速路径。
+- Run 结束后必须等待已入队日志完整输出，但日志 flush 不得进入请求测量区间。
 
 ## 指标与结果
 
@@ -133,7 +138,7 @@ perf_benchmark/
   core/         领域模型、生命周期、日志和错误
   hooks/        Hook 契约、注册、分发和发现
   pipeline/     契约、Coordinator、Context 和流式输入
-  plugins/      Stage Plugin 发现和内置实现
+  plugins/      按 Stage 组织的 Plugin 实现和显式能力注册表
   runtime/      取消、执行引擎、transport/runtime 支持
 tests/
   <stage>/      各 Stage Plugin 的独立测试

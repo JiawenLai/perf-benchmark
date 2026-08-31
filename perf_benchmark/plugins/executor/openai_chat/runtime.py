@@ -15,7 +15,7 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.context import TrialContext
-from perf_benchmark.plugins.builtin.executor.openai_chat.sse import consume
+from perf_benchmark.plugins.executor.openai_chat.sse import consume
 from perf_benchmark.runtime.http import HttpTransport
 
 

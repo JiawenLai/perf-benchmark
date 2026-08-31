@@ -25,7 +25,7 @@ from perf_benchmark.pipeline.contracts import (
     TrialRecord,
 )
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.builtin.saver.sqlite.schema import ResultDatabase
+from perf_benchmark.plugins.saver.sqlite.schema import ResultDatabase
 
 
 class SQLiteResultReader:

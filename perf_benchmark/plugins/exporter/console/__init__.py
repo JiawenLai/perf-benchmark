@@ -6,11 +6,11 @@ import logging
 from perf_benchmark.core.lifecycle import EXPORTER_OUTPUT_COMPLETED
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.builtin.metrics.standard.catalog import METRIC_CATALOG
-from perf_benchmark.plugins.builtin.metrics.standard.distributions import (
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
 )
-from perf_benchmark.plugins.builtin.metrics.standard.windows import WINDOW_ORDER
+from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 
 logger = logging.getLogger("perf_benchmark.exporter.console")
 

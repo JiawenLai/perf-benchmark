@@ -72,6 +72,26 @@ async def test_background_failure_does_not_fail_run_and_queue_is_bounded(tmp_pat
     assert run.handler_failure_count == 1
 
 
+async def test_unobserved_hot_events_skip_diagnostic_work(tmp_path) -> None:
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run,
+        _registry(),
+        {"events": {}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+
+    await dispatcher.emit("stream.chunk.received", data={"chunk_index": 1})
+    await dispatcher.emit(
+        "scheduler.concurrency.changed",
+        data={"kind": "in_flight", "value": 1},
+    )
+    await dispatcher.close()
+
+    assert "stream.chunk.received" not in run.event_counts
+    assert "scheduler.concurrency.changed" not in run.event_counts
+
+
 def test_fact_hook_cannot_be_inline(tmp_path) -> None:
     class Hook:
         def __init__(self, settings):

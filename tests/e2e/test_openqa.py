@@ -10,7 +10,7 @@ import pytest
 
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
-from perf_benchmark.plugins.builtin.saver.sqlite import SQLiteResultReader
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_CONFIG = PROJECT_ROOT / "examples" / "openqa-ollama.yaml"
