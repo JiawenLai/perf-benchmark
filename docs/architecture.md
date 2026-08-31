@@ -39,6 +39,11 @@ runtime 固定调用 `/v1/chat/completions`，使用 streaming 和 usage，按 S
 `stream.chunk.received` 先记录 `perf_counter_ns` 和 Turn measurements，再投递 background Hook，
 避免 Handler 耗时进入 TTFT、ITL 和 TPOT。
 
+性能保护线是测试验收标准，不是生产运行时策略。生产路径只记录原始观测并通过
+有界队列与 socket 反压维持资源边界；不得根据 event-loop lag、吞吐比、in-flight
+占用率、server write 等待或队列满载阈值做隐式拒绝、降级、限流或自动改写。
+这些阈值只存放在显式启用的性能压力测试中。
+
 ## Measurements、Metrics 与 SQLite
 
 `measurements` 保存 runtime 与 scheduler 原始观测，`metrics` 保存派生指标。标准 metrics 覆盖

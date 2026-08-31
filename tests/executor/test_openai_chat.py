@@ -145,6 +145,9 @@ async def test_openai_stream_batches_chunk_measurement_facts(
 
     batches = [fact for fact in recorder.facts if fact.kind == "stream.chunks"]
     assert [len(fact.data["samples"]) for fact in batches] == [64, 1]
+    assert sum(len(fact.data["samples"]) for fact in batches) == (
+        turn.measurements.request.chunk_count
+    )
     assert batches[0].data["samples"][0][0] == 1
     assert batches[1].data["samples"][0][0] == 65
 

@@ -40,6 +40,7 @@ addopts = "-ra --import-mode=importlib"
 testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
+    "performance_guardrail: opt-in client saturation acceptance test",
     "real_e2e: requires the configured local Ollama service and OpenQA files",
     "real_dataset: requires the local GSM8K, OpenQA, and SWE-Bench fixtures",
 ]
