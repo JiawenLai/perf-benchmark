@@ -216,9 +216,6 @@ class Coordinator:
             executor_factory = await executor_plugin.bind(
                 run, ctx.stage("executor")
             )
-            streaming_input.validate_payload_kinds(
-                executor_factory.supported_payload_kinds
-            )
             await dispatcher.emit(
                 EXECUTOR_BOUND,
                 stage="executor",

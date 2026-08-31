@@ -57,7 +57,7 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
         turns=[Turn(
             id="turn",
             request_payload_ref=PayloadRef(
-                "request:0:1", "chat.messages-json-seq.v1", 1
+                "request:0:1", 1
             ),
         )],
     )

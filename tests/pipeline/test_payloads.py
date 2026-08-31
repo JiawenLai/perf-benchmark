@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.payloads import (
 async def test_payload_store_bounds_chunks_and_releases_session(tmp_path) -> None:
     store = PayloadStore(tmp_path)
     data = b"x" * (CHUNK_BYTES * 2 + 17)
-    request = await store.append(bytes_chunks(data), kind="test.bytes.v1")
+    request = await store.append(bytes_chunks(data))
     chunks = [chunk async for chunk in store.read(request)]
     assert b"".join(chunks) == data
     assert max(map(len, chunks)) <= CHUNK_BYTES
@@ -33,7 +33,7 @@ async def test_payload_store_bounds_chunks_and_releases_session(tmp_path) -> Non
     with pytest.raises(FileNotFoundError):
         _ = [chunk async for chunk in store.read(response)]
 
-    temporary_writer = await store.temporary_writer(kind="test.temporary.v1")
+    temporary_writer = await store.temporary_writer()
     await temporary_writer.write(b"temporary")
     temporary = await temporary_writer.finish()
     assert b"".join([

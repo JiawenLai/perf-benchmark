@@ -15,9 +15,6 @@ from perf_benchmark.pipeline.payloads import CHUNK_BYTES
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
 
-PAYLOAD_KIND = "chat.messages-json-seq.v1"
-
-
 class OpenQANormalization:
     def transform(self, source, run: Run, ctx: StageContext):
         path_value = ctx.settings.get("tokenizer_path")
@@ -73,7 +70,6 @@ class OpenQANormalization:
                             created = None
                         payload_ref = await ctx.run.payloads.append(
                             _message_chunks(question),
-                            kind=PAYLOAD_KIND,
                         )
                         rows.append({
                             "source_order": source_order,
@@ -81,7 +77,6 @@ class OpenQANormalization:
                             "turn_id": f"{run.id}:{source_turn_id}",
                             "turn_ordinal": int(record.get("turn_ordinal", 0)),
                             "request_payload_ref": payload_ref.value,
-                            "request_payload_kind": payload_ref.kind,
                             "request_payload_bytes": payload_ref.byte_length,
                             "estimated_input_tokens": len(
                                 tokenizer.encode(question, add_special_tokens=False).ids
@@ -136,4 +131,4 @@ def register(registry: StageRegistry) -> None:
     ))
 
 
-__all__ = ["OpenQANormalization", "PAYLOAD_KIND", "register"]
+__all__ = ["OpenQANormalization", "register"]

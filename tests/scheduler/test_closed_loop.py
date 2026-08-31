@@ -16,7 +16,7 @@ async def _sessions(count, prefix="s"):
             turns=[Turn(
                 id=f"{prefix}-t{index}",
                 request_payload_ref=PayloadRef(
-                    f"request:{index}:1", "chat.messages-json-seq.v1", 1
+                    f"request:{index}:1", 1
                 ),
             )],
         )

@@ -6,10 +6,7 @@ from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
-from perf_benchmark.plugins.normalization.openqa import (
-    OpenQANormalization,
-    PAYLOAD_KIND,
-)
+from perf_benchmark.plugins.normalization.openqa import OpenQANormalization
 
 
 class _Source:
@@ -68,7 +65,6 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
         chunk async for chunk in ctx.run.payloads.read(
             PayloadRef(
                 rows[0]["request_payload_ref"],
-                rows[0]["request_payload_kind"],
                 rows[0]["request_payload_bytes"],
             )
         )
@@ -78,7 +74,6 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
     assert rows[0]["session_id"] == f"{run.id}:sample"
     assert rows[0]["estimated_input_tokens"] == 3
     assert rows[0]["reference_output_tokens"] == 2
-    assert rows[0]["request_payload_kind"] == PAYLOAD_KIND
     assert json.loads(first) == {"role": "user", "content": "one two three"}
     assert "question" not in batches[0].schema.names
     assert "chatgpt_answers" not in batches[0].schema.names

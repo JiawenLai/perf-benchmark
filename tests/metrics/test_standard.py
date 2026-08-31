@@ -37,7 +37,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     turn = Turn(
         id="turn",
         request_payload_ref=PayloadRef(
-            "request:0:1", "chat.messages-json-seq.v1", 1
+            "request:0:1", 1
         ),
         status="succeeded",
         estimated_input_tokens=20,
@@ -145,7 +145,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
             id=f"turn-{index:03d}",
             session_id="session",
             request_payload_ref=PayloadRef(
-                f"request:{index}:1", "chat.messages-json-seq.v1", 1
+                f"request:{index}:1", 1
             ),
             status="succeeded",
             measurements=TurnMeasurements(

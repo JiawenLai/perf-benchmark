@@ -97,7 +97,6 @@ class ExecutorRuntime(Protocol):
 
 
 class ExecutorFactory(Protocol):
-    supported_payload_kinds: frozenset[str]
     async def create(self, trial: Trial, ctx: TrialContext) -> ExecutorRuntime: ...
 
 

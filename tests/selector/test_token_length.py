@@ -12,7 +12,6 @@ def _batch():
         values.append({
             "source_order": index, "session_id": f"s{index}", "turn_id": f"t{index}",
             "turn_ordinal": 0, "request_payload_ref": f"request:{index}:1",
-            "request_payload_kind": "chat.messages-json-seq.v1",
             "request_payload_bytes": 1, "estimated_input_tokens": counts[0],
             "reference_output_tokens": counts[1], "created_at": None,
             "metadata_json": "{}",

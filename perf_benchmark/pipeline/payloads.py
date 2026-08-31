@@ -23,7 +23,6 @@ _MAX_PENDING_READS = 32
 @dataclass(frozen=True, slots=True)
 class PayloadRef:
     value: str
-    kind: str
     byte_length: int
 
 
@@ -99,7 +98,6 @@ class ResponsePayloadWriter:
         self._closed = True
         return PayloadRef(
             f"response:{self._token}:{self._offset}:{self._length}",
-            "chat.messages-json-seq.v1",
             self._length,
         )
 
@@ -124,11 +122,10 @@ class ResponsePayloadWriter:
 
 
 class TemporaryPayloadWriter:
-    def __init__(self, store, token: str, path: Path, kind: str) -> None:
+    def __init__(self, store, token: str, path: Path) -> None:
         self._store = store
         self._token = token
         self._path = path
-        self._kind = kind
         self._length = 0
         self._closed = False
 
@@ -147,7 +144,6 @@ class TemporaryPayloadWriter:
         self._closed = True
         return PayloadRef(
             f"temporary:{self._token}:0:{self._length}",
-            self._kind,
             self._length,
         )
 
@@ -193,12 +189,8 @@ class PayloadStore:
     async def append(
         self,
         chunks: AsyncIterator[bytes],
-        *,
-        kind: str,
     ) -> PayloadRef:
         self._ensure_open()
-        if not kind:
-            raise ValueError("payload kind is required")
         async with self._request_lock:
             offset = self._request_size
             length = 0
@@ -211,7 +203,7 @@ class PayloadStore:
                     length += len(part)
             await self._barrier("flush", self._requests)
             self._request_size += length
-        return PayloadRef(f"request:{offset}:{length}", kind, length)
+        return PayloadRef(f"request:{offset}:{length}", length)
 
     async def response_writer(self, session_id: str) -> ResponsePayloadWriter:
         self._ensure_open()
@@ -223,16 +215,13 @@ class PayloadStore:
         await writer.start()
         return writer
 
-    async def temporary_writer(self, *, kind: str) -> TemporaryPayloadWriter:
+    async def temporary_writer(self) -> TemporaryPayloadWriter:
         self._ensure_open()
-        if not kind:
-            raise ValueError("payload kind is required")
         token = uuid4().hex
         return TemporaryPayloadWriter(
             self,
             token,
             self._temporary / f"{token}.bin",
-            kind,
         )
 
     def read(

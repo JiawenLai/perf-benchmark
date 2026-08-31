@@ -25,7 +25,6 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("turn_id", pa.string(), nullable=False),
     pa.field("turn_ordinal", pa.int32(), nullable=False),
     pa.field("request_payload_ref", pa.string(), nullable=False),
-    pa.field("request_payload_kind", pa.string(), nullable=False),
     pa.field("request_payload_bytes", pa.int64(), nullable=False),
     pa.field("estimated_input_tokens", pa.int32(), nullable=False),
     pa.field("reference_output_tokens", pa.int32()),
@@ -107,7 +106,6 @@ class _ReplayBackend:
               turn_id VARCHAR NOT NULL,
               turn_ordinal INTEGER NOT NULL,
               request_payload_ref VARCHAR NOT NULL,
-              request_payload_kind VARCHAR NOT NULL,
               request_payload_bytes BIGINT NOT NULL,
               estimated_input_tokens INTEGER NOT NULL,
               reference_output_tokens INTEGER,
@@ -153,16 +151,11 @@ class _ReplayStore:
             thread_name_prefix="benchmark-replay",
         )
         self.closed = False
-        self.payload_kinds: set[str] = set()
 
     async def start(self) -> None:
         await self._call(self.backend.open)
 
     async def append(self, batch: pa.RecordBatch) -> None:
-        kind_column = batch.column(
-            batch.schema.get_field_index("request_payload_kind")
-        )
-        self.payload_kinds.update(str(value.as_py()) for value in kind_column)
         await self._call(self.backend.append, batch)
 
     async def batches(self) -> ArrowBatchStream:
@@ -248,7 +241,6 @@ async def decode_sessions(
                 ordinal=ordinal,
                 request_payload_ref=PayloadRef(
                     str(row["request_payload_ref"]),
-                    str(row["request_payload_kind"]),
                     int(row["request_payload_bytes"]),
                 ),
                 estimated_input_tokens=int(row["estimated_input_tokens"]),
@@ -330,14 +322,6 @@ class StreamingInput:
 
     def sessions(self, trial: Trial) -> AsyncIterator[Session]:
         return decode_sessions(self.replay.batches(), trial)
-
-    def validate_payload_kinds(self, supported: frozenset[str]) -> None:
-        unsupported = self.replay.payload_kinds - supported
-        if unsupported:
-            raise ValueError(
-                "executor does not support canonical payload kinds: "
-                + ", ".join(sorted(unsupported))
-            )
 
     async def close(self) -> None:
         if not self.closed:

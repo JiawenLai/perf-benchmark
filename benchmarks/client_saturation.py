@@ -267,7 +267,6 @@ async def _runtime_case(
         ctx = _context(root, run, trial, concurrency, hook=hook)
         ref = await ctx.payloads.append(
             bytes_chunks(_request_payload()),
-            kind="chat.messages-json-seq.v1",
         )
         runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
         await runtime.prepare(run, ctx.for_trial(run, trial))
@@ -346,7 +345,6 @@ async def _full_case(
         await sink.write_trial(trial)
         ref = await ctx.payloads.append(
             bytes_chunks(_request_payload()),
-            kind="chat.messages-json-seq.v1",
         )
         runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
         engine = ExecutionEngine(

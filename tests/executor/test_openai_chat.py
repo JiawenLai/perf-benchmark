@@ -17,7 +17,6 @@ async def _turn(ctx, identifier: str, content: str) -> Turn:
     ).encode()
     ref = await ctx.payloads.append(
         bytes_chunks(payload),
-        kind="chat.messages-json-seq.v1",
     )
     return Turn(
         id=identifier,

@@ -263,9 +263,7 @@ class OpenAIChatRuntime:
         session_id: str,
         retain_output: bool,
     ) -> tuple[PayloadRef | None, int, int]:
-        writer = await ctx.payloads.temporary_writer(
-            kind="openai.chat-completion-response-json.v1"
-        )
+        writer = await ctx.payloads.temporary_writer()
         first_ns: int | None = None
         finished_ns = perf_counter_ns()
         try:
