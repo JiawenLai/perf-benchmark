@@ -24,7 +24,6 @@ from perf_benchmark.hooks.discovery import (
 )
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.dataset_cache import dataset_cache_settings
 from perf_benchmark.pipeline.payloads import PayloadStore
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin,
@@ -193,13 +192,7 @@ class Coordinator:
         sink = None
         metrics_runtime = None
         metrics_finalized = False
-        run.start()
         try:
-            await dispatcher.emit(
-                RUN_STARTED,
-                stage="coordinator",
-                data={"name": run.name},
-            )
             streaming_input = await StreamingInput.open(
                 run,
                 ctx,
@@ -207,6 +200,12 @@ class Coordinator:
                 self._create("loader", ctx),
                 self._create("normalization", ctx),
                 self._create("selector", ctx),
+            )
+            run.start()
+            await dispatcher.emit(
+                RUN_STARTED,
+                stage="coordinator",
+                data={"name": run.name},
             )
 
             await stages.start("executor")
@@ -398,7 +397,15 @@ class Coordinator:
                     f"pipeline.{stage}.settings must be an object"
                 )
         streaming_settings(config)
-        dataset_cache_settings(config, base_dir=Path.cwd())
+        removed = {
+            "dataset_cache",
+            "dataset_cache_directory",
+            "dataset_cache_max_bytes",
+        }.intersection(config.get("streaming", {}))
+        if removed:
+            raise ValueError(
+                "unsupported streaming settings: " + ", ".join(sorted(removed))
+            )
 
 
 __all__ = ["Coordinator"]

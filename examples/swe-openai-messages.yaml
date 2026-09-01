@@ -7,10 +7,12 @@ streaming:
   memory_limit: 512MB
 pipeline:
   loader:
-    plugin: duckdb-json
+    plugin: hf-datasets
     settings:
-      source: /Users/zcw/Downloads/sangfor/性能测试工具/swe_bench_openai_new_matched_v6
-      format: unstructured
+      dataset: json
+      data_files: /Users/zcw/Downloads/sangfor/性能测试工具/swe_bench_openai_new_matched_v6
+      split: train
+      cache_dir: ~/.cache/perf-benchmark/datasets
   normalization:
     plugin: openai-messages
     settings:

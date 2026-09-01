@@ -8,7 +8,7 @@ from perf_benchmark.plugins import create_registry
 def test_builtin_registry_contains_all_stage_plugins() -> None:
     registry = create_registry()
     expected = {
-        "loader": ("duckdb-json", "excel", "hf-datasets"),
+        "loader": ("hf-datasets",),
         "normalization": (
             "embedding",
             "gsm8k",
@@ -41,3 +41,19 @@ def test_plugin_replacement_is_explicit() -> None:
 async def test_loader_binding_is_required() -> None:
     with pytest.raises(ValueError, match="pipeline.loader.plugin is required"):
         await Coordinator().execute({"pipeline": {}})
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ("dataset_cache", "dataset_cache_directory", "dataset_cache_max_bytes"),
+)
+async def test_removed_cache_settings_are_rejected(setting) -> None:
+    config = {
+        "streaming": {setting: True},
+        "pipeline": {
+            stage: {"plugin": "fixture"}
+            for stage in StageRegistry.STAGES
+        },
+    }
+    with pytest.raises(ValueError, match="unsupported streaming settings"):
+        await Coordinator().execute(config)

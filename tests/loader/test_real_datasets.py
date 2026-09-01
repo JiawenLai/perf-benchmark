@@ -14,7 +14,6 @@ from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef, PayloadStore
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
-from perf_benchmark.plugins.loader.duckdb_json import DuckDBJSONLoader
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
 from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
 from perf_benchmark.plugins.normalization.openai_messages import (
@@ -66,7 +65,6 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
             "prefetch_batches": 1,
             "memory_limit": "512MB",
             "temp_directory": str(tmp_path / "duckdb"),
-            "dataset_cache": False,
         },
         "pipeline": {
             "loader": {
@@ -212,8 +210,13 @@ async def test_openqa_jsonl_loader(tmp_path) -> None:
 async def test_swe_bench_json_directory_loader(tmp_path) -> None:
     _require(SWE_BENCH)
     result = await _scan(
-        DuckDBJSONLoader(),
-        {"source": str(SWE_BENCH), "format": "unstructured"},
+        HFDatasetsLoader(),
+        {
+            "dataset": "json",
+            "data_files": str(SWE_BENCH),
+            "split": "train",
+            "cache_dir": str(tmp_path / "cache"),
+        },
         tmp_path,
     )
     assert result.rows == 9_600
@@ -253,8 +256,13 @@ async def test_gsm8k_real_first_batch_normalizes(tmp_path) -> None:
 async def test_swe_real_first_batch_normalizes_openai_snapshot(tmp_path) -> None:
     _require(SWE_BENCH)
     batch, row, payload = await _normalize_first(
-        DuckDBJSONLoader(),
-        {"source": str(SWE_BENCH), "format": "unstructured"},
+        HFDatasetsLoader(),
+        {
+            "dataset": "json",
+            "data_files": str(SWE_BENCH),
+            "split": "train",
+            "cache_dir": str(tmp_path / "cache"),
+        },
         OpenAIMessagesNormalization(),
         {"multi_turn": False},
         tmp_path,

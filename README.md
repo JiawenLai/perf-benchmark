@@ -20,9 +20,9 @@ Normalization 当前显式注册：
     hf-datasets -> gsm8k/sharegpt/openqa -> token-length -> openai-chat
       -> closed-loop -> standard -> sqlite -> console
 
-一个 Stage 只配置一个 Plugin。常规文本、CSV、JSONL、Parquet 和 Arrow 由 `hf-datasets`
-流式加载；顶层 JSON array 使用 `duckdb-json`；XLSX 使用 `excel`。Loader 统一输出受限的
-PyArrow RecordBatch，Normalization 随即将正文写入临时 PayloadStore。
+一个 Stage 只配置一个 Plugin。文本、CSV、JSON/JSONL、Parquet 和 Arrow 统一由
+`hf-datasets` prepare 为持久化 Arrow cache，再以有界 PyArrow RecordBatch 读取。
+Normalization 随即将正文写入临时 PayloadStore。Excel 不属于支持格式。
 
 Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
 `context_mode=snapshot|recorded|live` 描述执行语义。`snapshot` 的 ref 是完整请求输入；
@@ -35,31 +35,21 @@ Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
 `embedding`、`rerank` 本次只有 normalization；与 `openai-chat` 配对会按 `input_kind`
 立即失败。
 
-本地数据集默认同时使用最多 4 个连续文件 shard，并将 raw Arrow 以 Zstandard 压缩写入
-系统用户缓存。缓存默认使用 10 GiB LRU；第二次读取相同文件和 loader settings 时直接读取
-Arrow cache，同一个完整 cache entry 可以被多个 Run 并发读取。缓存目录和容量可以配置：
+本地结构化文件默认由 Hugging Face Datasets 在 benchmark 开始前完成解析和 Arrow cache
+构建。第二次读取相同文件和 loader settings 时复用 HF cache；本地文件 prepare 不联网。
+Loader 可以指定唯一的缓存目录：
 
 ```yaml
-streaming:
-  dataset_cache: true
-  dataset_cache_directory: /data/perf-benchmark-cache
-  dataset_cache_max_bytes: 10GiB
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      cache_dir: /data/perf-benchmark-cache
 ```
 
-配置目录下会使用版本子目录（当前为 `v1`）；相对路径按配置文件目录解析。缓存可能包含数据集
-正文，敏感数据应设置 `dataset_cache: false`。
-
-清理当前未被 Run 使用的缓存：
-
-```bash
-uv run perf-benchmark cache clear
-uv run perf-benchmark cache clear --config benchmark.yaml
-```
-
-第二条命令清理该配置指定的缓存目录。两种命令都会跳过正在读取或构建的 entry。
-
-DuckDB JSON、HF 本地 text/CSV/JSONL/Parquet/Arrow 和 XLSX 使用该路径；远程 HF dataset、
-远程 URL 以及本地/远程混合输入继续使用原 streaming reader，不写入跨 Run dataset cache。
+`cache_dir` 相对路径按配置文件目录解析；未配置时使用系统用户缓存目录下的
+`perf-benchmark/datasets`。缓存始终启用，不提供容量、LRU 或运行中清理接口。停止 benchmark
+后可以直接删除该目录。Hub 数据遵守 `HF_HUB_OFFLINE=1`，离线未命中时立即失败。
 
 ## 安装与测试
 

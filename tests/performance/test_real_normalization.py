@@ -14,7 +14,7 @@ from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import PayloadStore
-from perf_benchmark.plugins.loader.duckdb_json import DuckDBJSONLoader
+from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
 )
@@ -62,15 +62,15 @@ def _context(
             "prefetch_batches": 1,
             "memory_limit": "512MB",
             "temp_directory": str(tmp_path / "duckdb"),
-            "dataset_cache": True,
-            "dataset_cache_directory": str(tmp_path.parent / "dataset-cache"),
         },
         "pipeline": {
             "loader": {
-                "plugin": "duckdb-json",
+                "plugin": "hf-datasets",
                 "settings": {
-                    "source": str(SWE_BENCH),
-                    "format": "unstructured",
+                    "dataset": "json",
+                    "data_files": str(SWE_BENCH),
+                    "split": "train",
+                    "cache_dir": str(tmp_path.parent / "dataset-cache"),
                 },
             },
             "normalization": {
@@ -109,7 +109,7 @@ async def _consume(
     stream = None
     started = perf_counter()
     try:
-        source = await DuckDBJSONLoader().open(run, context.stage("loader"))
+        source = await HFDatasetsLoader().open(run, context.stage("loader"))
         normalized = OpenAIMessagesNormalization().transform(
             source,
             run,

@@ -8,8 +8,6 @@ streaming:
   max_batch_bytes: 64MiB
   prefetch_batches: 1
   memory_limit: 512MB
-  dataset_cache: true
-  dataset_cache_max_bytes: 10GiB
 hooks:
   modules: []
   manifests: []
@@ -22,6 +20,7 @@ pipeline:
       data_files:
         - /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
       split: train
+      cache_dir: ~/.cache/perf-benchmark/datasets
   normalization:
     plugin: openqa
     settings:
