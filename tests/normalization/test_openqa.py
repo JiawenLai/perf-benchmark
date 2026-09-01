@@ -74,7 +74,9 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
     assert rows[0]["session_id"] == f"{run.id}:sample"
     assert rows[0]["estimated_input_tokens"] == 3
     assert rows[0]["reference_output_tokens"] == 2
-    assert json.loads(first) == {"role": "user", "content": "one two three"}
+    assert json.loads(first) == {
+        "messages": [{"role": "user", "content": "one two three"}],
+    }
     assert "question" not in batches[0].schema.names
     assert "chatgpt_answers" not in batches[0].schema.names
     assert run.event_counts["normalization.batch.completed"] == 1

@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+
+import pyarrow as pa
+import pytest
+
+from perf_benchmark.core.models import Run
+from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.plugins.normalization.embedding import EmbeddingNormalization
+from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
+from perf_benchmark.plugins.normalization.longalpaca import LongAlpacaNormalization
+from perf_benchmark.plugins.normalization.longbench_v1 import LongbenchV1Normalization
+from perf_benchmark.plugins.normalization.rerank import RerankNormalization
+from perf_benchmark.plugins.normalization.sharegpt import ShareGPTNormalization
+
+
+class _Source:
+    def __init__(self, records):
+        self.records = records
+
+    async def batches(self):
+        table = pa.Table.from_pylist(self.records)
+        orders = pa.array(range(len(self.records)), type=pa.int64())
+        yield table.append_column(SOURCE_ORDER_COLUMN, orders).to_batches()[0]
+
+
+async def _normalize(plugin, records, stage_context, tokenizer_path, settings=None):
+    run = Run(name="normalization")
+    values = {"tokenizer_path": str(tokenizer_path), **(settings or {})}
+    ctx = stage_context("normalization", values, run)
+    rows = []
+    async for batch in plugin.transform(_Source(records), run, ctx):
+        rows.extend(batch.to_pylist())
+    return rows, ctx
+
+
+async def _payload(ctx, row, name="request"):
+    ref = PayloadRef(
+        row[f"{name}_payload_ref"],
+        row[f"{name}_payload_bytes"],
+    )
+    return json.loads(b"".join([chunk async for chunk in ctx.run.payloads.read(ref)]))
+
+
+@pytest.mark.parametrize(
+    ("plugin", "record", "settings", "kind", "payload", "input_tokens", "output_tokens"),
+    [
+        (
+            GSM8KNormalization(),
+            {"question": "one two", "answer": "three four"},
+            {},
+            "chat",
+            {"messages": [{"role": "user", "content": (
+                "one two\nPlease reason step by step, and put your final answer "
+                "within \\boxed{}."
+            )}]},
+            17,
+            2,
+        ),
+        (
+            LongbenchV1Normalization(),
+            {"question": "one two"},
+            {"output_tokens": 17},
+            "chat",
+            {"messages": [{"role": "user", "content": "one two"}]},
+            2,
+            17,
+        ),
+        (
+            LongAlpacaNormalization(),
+            {"instruction": "one two", "input": "three", "output": "four five"},
+            {},
+            "chat",
+            {"messages": [{"role": "user", "content": "one two\nthree"}]},
+            3,
+            2,
+        ),
+        (
+            EmbeddingNormalization(),
+            {"input": ["one two", "three"]},
+            {},
+            "embedding",
+            {"input": ["one two", "three"]},
+            3,
+            0,
+        ),
+        (
+            RerankNormalization(),
+            {"query": "one", "documents": ["two three", "four"]},
+            {},
+            "rerank",
+            {"query": "one", "documents": ["two three", "four"]},
+            4,
+            0,
+        ),
+    ],
+)
+async def test_builtin_normalizers_map_valid_rows(
+    plugin,
+    record,
+    settings,
+    kind,
+    payload,
+    input_tokens,
+    output_tokens,
+    stage_context,
+    tokenizer_path,
+) -> None:
+    rows, ctx = await _normalize(
+        plugin, [record], stage_context, tokenizer_path, settings
+    )
+    assert len(rows) == 1
+    assert rows[0]["input_kind"] == kind
+    assert rows[0]["context_mode"] == "snapshot"
+    assert rows[0]["estimated_input_tokens"] == input_tokens
+    assert rows[0]["reference_output_tokens"] == output_tokens
+    assert await _payload(ctx, rows[0]) == payload
+
+
+@pytest.mark.parametrize(
+    ("plugin", "record", "settings", "message"),
+    [
+        (GSM8KNormalization(), {"question": "q"}, {}, "answer"),
+        (LongbenchV1Normalization(), {"question": "q"}, {}, "output_tokens"),
+        (LongAlpacaNormalization(), {"instruction": "q", "output": 3}, {}, "output"),
+        (EmbeddingNormalization(), {"input": []}, {}, "input"),
+        (RerankNormalization(), {"query": "q", "documents": [3]}, {}, "documents"),
+    ],
+)
+async def test_builtin_normalizers_reject_invalid_rows(
+    plugin,
+    record,
+    settings,
+    message,
+    stage_context,
+    tokenizer_path,
+) -> None:
+    with pytest.raises((TypeError, ValueError), match=message):
+        await _normalize(plugin, [record], stage_context, tokenizer_path, settings)
+
+
+_CONVERSATION = {
+    "id": "conversation",
+    "conversations": [
+        {"from": "human", "value": "first question"},
+        {"from": "gpt", "value": "recorded first answer"},
+        {"from": "human", "value": "second question"},
+        {"from": "gpt", "value": "recorded second answer"},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("settings", "mode", "turns", "has_recorded"),
+    [
+        ({}, "snapshot", 1, False),
+        ({"multi_turn": True}, "recorded", 2, True),
+        ({"multi_turn": True, "live_continuation": True}, "live", 2, False),
+    ],
+)
+async def test_sharegpt_context_modes(
+    settings,
+    mode,
+    turns,
+    has_recorded,
+    stage_context,
+    tokenizer_path,
+) -> None:
+    rows, ctx = await _normalize(
+        ShareGPTNormalization(),
+        [_CONVERSATION],
+        stage_context,
+        tokenizer_path,
+        settings,
+    )
+    assert [row["turn_ordinal"] for row in rows] == list(range(turns))
+    assert {row["context_mode"] for row in rows} == {mode}
+    assert all((row["recorded_response_payload_ref"] is not None) == has_recorded
+               for row in rows)
+    if mode == "snapshot":
+        assert await _payload(ctx, rows[0]) == {
+            "messages": [{"role": "user", "content": "first question"}],
+        }
+    else:
+        assert await _payload(ctx, rows[1]) == {
+            "role": "user", "content": "second question",
+        }
+    if has_recorded:
+        assert await _payload(ctx, rows[0], "recorded_response") == {
+            "role": "assistant", "content": "recorded first answer",
+        }
+
+
+@pytest.mark.parametrize(
+    "conversation",
+    [
+        [],
+        [{"from": "human", "value": "unpaired"}],
+        [
+            {"from": "gpt", "value": "wrong"},
+            {"from": "human", "value": "order"},
+        ],
+    ],
+)
+async def test_sharegpt_rejects_incomplete_or_misordered_pairs(
+    conversation, stage_context, tokenizer_path
+) -> None:
+    with pytest.raises(ValueError, match="pairs|alternate"):
+        await _normalize(
+            ShareGPTNormalization(),
+            [{"id": "bad", "conversations": conversation}],
+            stage_context,
+            tokenizer_path,
+        )
+
+
+async def test_sharegpt_live_requires_multi_turn(stage_context, tokenizer_path) -> None:
+    with pytest.raises(ValueError, match="requires multi_turn"):
+        await _normalize(
+            ShareGPTNormalization(),
+            [_CONVERSATION],
+            stage_context,
+            tokenizer_path,
+            {"live_continuation": True},
+        )

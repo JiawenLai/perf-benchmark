@@ -9,18 +9,22 @@ from perf_benchmark.pipeline.streaming import (
 )
 
 
-def _row(session_id, turn_id, ordinal):
+def _row(session_id, turn_id, ordinal, metadata="{}"):
     return {
         "source_order": ordinal,
         "session_id": session_id,
         "turn_id": turn_id,
         "turn_ordinal": ordinal,
+        "input_kind": "chat",
+        "context_mode": "snapshot",
         "request_payload_ref": f"request:{ordinal}:1",
         "request_payload_bytes": 1,
+        "recorded_response_payload_ref": None,
+        "recorded_response_payload_bytes": None,
         "estimated_input_tokens": 1,
         "reference_output_tokens": 1,
         "created_at": None,
-        "metadata_json": "{}",
+        "metadata_json": metadata,
     }
 
 
@@ -54,6 +58,22 @@ async def test_session_decoder_preserves_ordinals_and_namespaces_ids() -> None:
         1,
     )
     assert not hasattr(sessions[0].turns[0], "request_messages")
+
+
+async def test_session_decoder_preserves_source_session_metadata() -> None:
+    sessions = [
+        item async for item in decode_sessions(
+            _batches([_row(
+                "run:request-id",
+                "run:turn-id",
+                0,
+                '{"source_session_id":"source-token"}',
+            )]),
+            Trial(id="trial"),
+        )
+    ]
+    assert sessions[0].metadata["source_session_id"] == "source-token"
+    assert sessions[0].turns[0].metadata["source_session_id"] == "source-token"
 
 
 async def test_session_decoder_rejects_non_increasing_turns() -> None:

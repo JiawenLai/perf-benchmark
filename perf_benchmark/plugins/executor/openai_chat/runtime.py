@@ -23,7 +23,7 @@ from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.executor.openai_chat.sse import consume
 from perf_benchmark.runtime.http import HttpTransport
 
-_MAX_PARAMETERS_BYTES = 64 * 1024
+_MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
 
 class OpenAIChatRuntime:
@@ -63,6 +63,10 @@ class OpenAIChatRuntime:
         turn: Turn,
         ctx: TrialContext,
     ) -> TurnExecutionResult:
+        if turn.input_kind != "chat":
+            raise TypeError(
+                f"openai-chat requires chat input, got {turn.input_kind}"
+            )
         max_tokens = turn.reference_output_tokens
         if not isinstance(max_tokens, int) or max_tokens <= 0:
             raise ValueError(
@@ -113,12 +117,15 @@ class OpenAIChatRuntime:
             )
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
-        refs = _message_refs(session, turn)
-        body, content_length = _request_body(
-            parameters_value,
-            refs,
-            ctx.payloads,
-        )
+        if turn.context_mode == "snapshot":
+            body, content_length = _snapshot_body(
+                parameters_value, turn.request_payload_ref, ctx.payloads
+            )
+        else:
+            refs = _message_refs(session, turn)
+            body, content_length = _request_body(
+                parameters_value, refs, ctx.payloads,
+            )
         request = self.transport.post(
             url,
             body=body,
@@ -138,7 +145,10 @@ class OpenAIChatRuntime:
                     raise RuntimeError(
                         f"HTTP {response.status}: {await response.text()}"
                     )
-                retain_output = session.turns[-1] is not turn
+                retain_output = (
+                    turn.context_mode == "live"
+                    and session.turns[-1] is not turn
+                )
                 if self.stream:
                     response_ref, output_chars, stream_finished_ns = await consume(
                         response,
@@ -357,14 +367,60 @@ def _message_refs(session: Session, current: Turn) -> tuple[PayloadRef, ...]:
         if turn is current:
             found = True
             break
-        if turn.status != "succeeded" or turn.response_payload_ref is None:
-            raise RuntimeError(
-                f"previous Turn payload is unavailable: {turn.id}"
-            )
-        refs.append(turn.response_payload_ref)
+        if current.context_mode == "recorded":
+            response_ref = turn.recorded_response_payload_ref
+            if response_ref is None:
+                raise RuntimeError(
+                    f"recorded Turn payload is unavailable: {turn.id}"
+                )
+        elif current.context_mode == "live":
+            if turn.status != "succeeded" or turn.response_payload_ref is None:
+                raise RuntimeError(
+                    f"previous Turn payload is unavailable: {turn.id}"
+                )
+            response_ref = turn.response_payload_ref
+        else:
+            raise ValueError(f"unsupported context mode: {current.context_mode}")
+        refs.append(response_ref)
     if not found:
         raise ValueError(f"Turn is not part of Session: {current.id}")
     return tuple(refs)
+
+
+def _snapshot_body(
+    parameters: Mapping[str, object],
+    snapshot: PayloadRef,
+    payloads,
+) -> tuple[AsyncIterator[bytes], int]:
+    encoded = json.dumps(
+        dict(parameters), ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
+        raise ValueError("inline request parameters exceed 64 KiB")
+    prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
+    length = len(prefix) + snapshot.byte_length - 2 + 1
+
+    async def generate() -> AsyncIterator[bytes]:
+        yield prefix
+        first = True
+        tail = b""
+        async for chunk in payloads.read(snapshot):
+            data = tail + chunk
+            if first:
+                if not data.startswith(b"{"):
+                    raise ValueError("snapshot payload must be a JSON object")
+                data = data[1:]
+                first = False
+            if len(data) > 1:
+                yield data[:-1]
+                tail = data[-1:]
+            else:
+                tail = data
+        if first or tail != b"}":
+            raise ValueError("snapshot payload must be a JSON object")
+        yield b"}"
+
+    return generate(), length
 
 
 def _request_body(
@@ -377,8 +433,8 @@ def _request_body(
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")
-    if len(encoded) > _MAX_PARAMETERS_BYTES:
-        raise ValueError("request parameters exceed 64 KiB")
+    if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
+        raise ValueError("inline request parameters exceed 64 KiB")
     prefix = (
         b'{"messages":['
         if encoded == b"{}"

@@ -1,0 +1,35 @@
+name: gsm8k-openai
+streaming:
+  reader_batch_rows: 128
+  target_batch_bytes: 16MiB
+  max_batch_bytes: 64MiB
+  prefetch_batches: 1
+  memory_limit: 512MB
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: parquet
+      data_files: /Users/zcw/Downloads/sangfor/性能测试工具/gsm8k/main/test-00000-of-00001.parquet
+      split: train
+  normalization:
+    plugin: gsm8k
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5/tokenizer.json
+  selector:
+    plugin: token-length
+    settings: {input_tokens_gt: 0, output_tokens_lt: 4096, limit: 10}
+  executor:
+    plugin: openai-chat
+    settings: {base_url: http://127.0.0.1:8000, model: benchmark-model}
+  scheduler:
+    plugin: closed-loop
+    settings: {concurrency: 1}
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings: {path: debug/results/gsm8k.db}
+  exporter:
+    plugin: console

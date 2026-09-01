@@ -2,19 +2,28 @@ import json
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+import pytest
 
-from perf_benchmark.core.models import Run, Session, Turn
+from perf_benchmark.core.models import ContextMode, Run, Session, Turn
 from perf_benchmark.pipeline.payloads import bytes_chunks
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.executor.openai_chat.sse import CHUNK_FACT_BATCH
 
 
-async def _turn(ctx, identifier: str, content: str) -> Turn:
-    payload = json.dumps(
-        {"role": "user", "content": content},
-        separators=(",", ":"),
-    ).encode()
+async def _turn(
+    ctx,
+    identifier: str,
+    content: str,
+    *,
+    context_mode: ContextMode = "snapshot",
+) -> Turn:
+    value = (
+        {"messages": [{"role": "user", "content": content}]}
+        if context_mode == "snapshot"
+        else {"role": "user", "content": content}
+    )
+    payload = json.dumps(value, separators=(",", ":")).encode()
     ref = await ctx.payloads.append(
         bytes_chunks(payload),
     )
@@ -22,6 +31,7 @@ async def _turn(ctx, identifier: str, content: str) -> Turn:
         id=identifier,
         request_payload_ref=ref,
         reference_output_tokens=3,
+        context_mode=context_mode,
     )
 
 
@@ -173,8 +183,8 @@ async def test_openai_stream_spools_only_required_multiturn_history(
     })
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
-    first = await _turn(ctx, "turn-1", "first")
-    second = await _turn(ctx, "turn-2", "second")
+    first = await _turn(ctx, "turn-1", "first", context_mode="live")
+    second = await _turn(ctx, "turn-2", "second", context_mode="live")
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
@@ -194,6 +204,76 @@ async def test_openai_stream_spools_only_required_multiturn_history(
         {"role": "user", "content": "second"},
     ]
     await ctx.payloads.release_session(session.id)
+
+
+async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
+    stage_context,
+) -> None:
+    requests = []
+
+    async def complete(request):
+        requests.append(await request.json())
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(
+            b'data: {"choices":[{"delta":{"content":"measured answer"}}]}\n\n'
+        )
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    runtime = OpenAIChatRuntime({
+        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
+    })
+    run = Run(name="runtime")
+    ctx = stage_context("executor", run=run).run
+    first = await _turn(ctx, "turn-1", "first", context_mode="recorded")
+    second = await _turn(ctx, "turn-2", "second", context_mode="recorded")
+    recorded = json.dumps(
+        {"role": "assistant", "content": "recorded answer"},
+        separators=(",", ":"),
+    ).encode()
+    first.recorded_response_payload_ref = await ctx.payloads.append(
+        bytes_chunks(recorded)
+    )
+    second.recorded_response_payload_ref = await ctx.payloads.append(
+        bytes_chunks(recorded)
+    )
+    session = Session(id="session", turns=[first, second])
+    session.link()
+    try:
+        await runtime.prepare(run, ctx)
+        result = await runtime.execute_turn(session, first, ctx)
+        first.succeed(result.response_payload_ref)
+        await runtime.execute_turn(session, second, ctx)
+    finally:
+        await runtime.close()
+        await server.close()
+
+    assert result.response_payload_ref is None
+    assert requests[1]["messages"] == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "recorded answer"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
+    run = Run(name="runtime")
+    ctx = stage_context("executor", run=run).run
+    turn = await _turn(ctx, "turn", "input")
+    turn.input_kind = "embedding"
+    session = Session(turns=[turn])
+    session.link()
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "debug"})
+    try:
+        with pytest.raises(TypeError, match="requires chat input"):
+            await runtime.execute_turn(session, turn, ctx)
+    finally:
+        await runtime.close()
 
 
 async def test_openai_non_streaming_spools_then_parses_response(

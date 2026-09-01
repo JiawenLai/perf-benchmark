@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import asyncio
-
-import pyarrow as pa
-
 from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
 from perf_benchmark.core.models import Run
+from perf_benchmark.pipeline.async_duckdb import AsyncDuckDB
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA, duckdb_connection, streaming_settings
+from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA, streaming_settings
 
 
 class TokenLengthSelector:
@@ -24,73 +21,91 @@ class TokenLengthSelector:
             raise ValueError("selector thresholds and limit are invalid")
 
         async def generate():
-            connection = duckdb_connection(ctx.run.config)
+            database = AsyncDuckDB(ctx.run.config, "benchmark-selector")
+            await database.open()
+            await database.execute(_CREATE)
             try:
-                initialized = False
-                candidates = 0
                 async for batch in source:
                     if not batch.schema.equals(CANONICAL_SCHEMA):
                         raise TypeError("normalization output does not match canonical schema")
-                    candidates += batch.num_rows
-                    connection.register("_batch", batch)
-                    if not initialized:
-                        connection.execute("CREATE TEMP TABLE canonical AS SELECT * FROM _batch LIMIT 0")
-                        initialized = True
-                    connection.execute("INSERT INTO canonical SELECT * FROM _batch")
-                    connection.unregister("_batch")
-                if not initialized:
+                    await database.insert("canonical", batch)
+                candidates = int(await database.scalar(
+                    "SELECT count(DISTINCT session_id) FROM canonical"
+                ))
+                if candidates == 0:
                     raise ValueError("selector received no normalized records")
-                qualified_row = connection.execute(
-                    "SELECT count(DISTINCT session_id) FROM canonical "
-                    "WHERE estimated_input_tokens > ? AND reference_output_tokens < ?",
-                    [input_gt, output_lt],
-                ).fetchone()
-                if qualified_row is None:
-                    raise RuntimeError("selector count query returned no row")
-                qualified = int(qualified_row[0])
+                parameters = [input_gt, output_lt]
+                qualified = int(await database.scalar(_QUALIFIED, parameters))
                 if qualified < limit:
                     raise ValueError(
                         f"only {qualified} of {candidates} candidates satisfy "
-                        f"input_tokens>{input_gt} and output_tokens<{output_lt}; required {limit}"
+                        f"every Turn input_tokens>{input_gt} and "
+                        f"output_tokens<{output_lt}; required {limit}"
                     )
-                query = """
-                    WITH qualified AS (
-                      SELECT * FROM canonical
-                      WHERE estimated_input_tokens > ? AND reference_output_tokens < ?
-                    ), chosen AS (
-                      SELECT session_id, min(source_order) AS session_order
-                      FROM qualified GROUP BY session_id
-                      ORDER BY session_order LIMIT ?
-                    )
-                    SELECT q.* FROM qualified q JOIN chosen c USING (session_id)
-                    ORDER BY c.session_order, q.turn_ordinal
-                """
                 batch_rows, _, _ = streaming_settings(ctx.run.config)
-                reader = connection.execute(
-                    query, [input_gt, output_lt, limit]
-                ).to_arrow_reader(batch_size=batch_rows)
+                await database.query(_SELECTED, [*parameters, limit], batch_rows)
                 selected_rows = 0
-                for index, batch in enumerate(reader):
-                    batch = batch.cast(CANONICAL_SCHEMA)
-                    selected_rows += batch.num_rows
+                batch_index = 0
+                while True:
+                    batch = await database.next_batch()
+                    if batch is None:
+                        break
+                    output = batch.cast(CANONICAL_SCHEMA)
+                    selected_rows += output.num_rows
                     await ctx.run.events.emit(
-                        SELECTOR_BATCH_COMPLETED, stage="selector",
-                        data={"batch_index": index, "rows": batch.num_rows},
+                        SELECTOR_BATCH_COMPLETED,
+                        stage="selector",
+                        data={"batch_index": batch_index, "rows": output.num_rows},
                     )
-                    yield batch
-                    await asyncio.sleep(0)
+                    batch_index += 1
+                    yield output
                 run.counts.update({
-                    "candidates": candidates, "qualified": qualified, "selected": limit,
+                    "candidates": candidates,
+                    "qualified": qualified,
+                    "selected": limit,
+                    "selected_turns": selected_rows,
                 })
             finally:
-                connection.close()
+                await database.close()
+
         return generate()
+
+
+_CREATE = """
+CREATE TABLE canonical(
+  source_order BIGINT, session_id VARCHAR, turn_id VARCHAR, turn_ordinal INTEGER,
+  input_kind VARCHAR, context_mode VARCHAR,
+  request_payload_ref VARCHAR, request_payload_bytes BIGINT,
+  recorded_response_payload_ref VARCHAR, recorded_response_payload_bytes BIGINT,
+  estimated_input_tokens INTEGER, reference_output_tokens INTEGER,
+  created_at TIMESTAMPTZ, metadata_json VARCHAR
+)
+"""
+_QUALIFIED = """
+SELECT count(*) FROM (
+  SELECT session_id FROM canonical GROUP BY session_id
+  HAVING bool_and(estimated_input_tokens > ?)
+     AND bool_and(reference_output_tokens < ?)
+)
+"""
+_SELECTED = """
+WITH eligible AS (
+  SELECT session_id, min(source_order) AS session_order
+  FROM canonical GROUP BY session_id
+  HAVING bool_and(estimated_input_tokens > ?)
+     AND bool_and(reference_output_tokens < ?)
+), chosen AS (
+  SELECT * FROM eligible ORDER BY session_order, session_id LIMIT ?
+)
+SELECT canonical.* FROM canonical JOIN chosen USING (session_id)
+ORDER BY chosen.session_order, canonical.turn_ordinal, canonical.source_order
+"""
 
 
 def register(registry: StageRegistry) -> None:
     registry.register(PluginSpec(
         "token-length", "selector", TokenLengthSelector,
-        "Filter and order canonical Arrow data with DuckDB",
+        "Select complete Sessions whose every Turn meets token limits",
     ))
 
 
