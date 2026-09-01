@@ -127,6 +127,7 @@ async def _consume(
         rows = 0
         async for batch in stream:
             rows += batch.num_rows
+        await context.payloads.seal_requests()
         return perf_counter() - started, rows
     finally:
         if stream is not None:

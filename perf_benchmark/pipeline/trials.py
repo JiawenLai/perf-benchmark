@@ -18,6 +18,7 @@ from perf_benchmark.pipeline.contracts import (
     TrialSpec,
 )
 from perf_benchmark.pipeline.execution import ExecutionEngine
+from perf_benchmark.pipeline.streaming import _PreparedSessionStream
 
 logger = logging.getLogger("perf_benchmark.pipeline.trials")
 
@@ -62,6 +63,13 @@ class _TrialScope:
             raise RuntimeError("cannot open Trial after cancellation")
         if not self.spec.name:
             raise ValueError("TrialSpec.name must not be empty")
+        concurrency = self.spec.parameters.get("concurrency")
+        if (
+            not isinstance(concurrency, int)
+            or isinstance(concurrency, bool)
+            or concurrency <= 0
+        ):
+            raise ValueError("TrialSpec.parameters.concurrency must be positive")
         owner.active = True
         ordinal = len(owner.run.trial_ids)
         trial = Trial(
@@ -108,25 +116,32 @@ class _TrialScope:
                 owner.sink,
                 trial_ctx,
             )
-            trial.start()
-            await owner.sink.write_trial(trial)
-            await owner.ctx.events.emit(
-                TRIAL_STARTED,
-                stage="scheduler",
-                trial_id=trial.id,
-                data={
-                    "name": trial.name,
-                    "parameters": MappingProxyType(
-                        dict(trial.parameters)
-                    ),
-                },
-            )
             ready = await self.engine.open()
+            if ready:
+                self.engine.open_ready_window(concurrency)
             sessions: SessionStream = (
-                owner.streaming_input.sessions(trial)
+                await _PreparedSessionStream.open(
+                    owner.streaming_input.sessions(trial),
+                    self.engine.prepare_session,
+                    concurrency,
+                )
                 if ready
                 else _empty_sessions()
             )
+            if ready:
+                trial.start()
+                await owner.sink.write_trial(trial)
+                await owner.ctx.events.emit(
+                    TRIAL_STARTED,
+                    stage="scheduler",
+                    trial_id=trial.id,
+                    data={
+                        "name": trial.name,
+                        "parameters": MappingProxyType(
+                            dict(trial.parameters)
+                        ),
+                    },
+                )
             self.entered = True
             return TrialExecution(trial, sessions, self.engine)
         except BaseException as exc:

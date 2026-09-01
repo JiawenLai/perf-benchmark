@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import asyncio
+from collections import deque
 import json
 import re
-from collections.abc import AsyncIterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from typing import Any, Callable, TypeVar, cast
+from typing import Any, cast
 
 import duckdb
 import pyarrow as pa
@@ -15,9 +14,9 @@ from perf_benchmark.core.models import ContextMode, InputKind, Run, Session, Tri
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.datasets import BatchPolicy
 from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.replay import ReplayStore
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
-T = TypeVar("T")
 
 CANONICAL_SCHEMA = pa.schema([
     pa.field("source_order", pa.int64(), nullable=False),
@@ -92,112 +91,6 @@ def duckdb_connection(
         escaped = str(temporary).replace("'", "''")
         connection.execute(f"SET temp_directory = '{escaped}'")
     return connection
-
-
-class _ReplayBackend:
-    def __init__(self, config: dict[str, Any], batch_rows: int) -> None:
-        self.config = config
-        self.batch_rows = batch_rows
-        self.db: duckdb.DuckDBPyConnection
-        self.reader: pa.RecordBatchReader
-
-    def open(self) -> None:
-        self.db = duckdb_connection(self.config)
-        self.db.execute("""
-            CREATE TABLE canonical(
-              source_order BIGINT NOT NULL,
-              session_id VARCHAR NOT NULL,
-              turn_id VARCHAR NOT NULL,
-              turn_ordinal INTEGER NOT NULL,
-              input_kind VARCHAR NOT NULL,
-              context_mode VARCHAR NOT NULL,
-              request_payload_ref VARCHAR NOT NULL,
-              request_payload_bytes BIGINT NOT NULL,
-              recorded_response_payload_ref VARCHAR,
-              recorded_response_payload_bytes BIGINT,
-              estimated_input_tokens INTEGER NOT NULL,
-              reference_output_tokens INTEGER,
-              created_at TIMESTAMPTZ,
-              metadata_json VARCHAR NOT NULL
-            )
-        """)
-
-    def append(self, batch: pa.RecordBatch) -> None:
-        if not batch.schema.equals(CANONICAL_SCHEMA):
-            raise TypeError("selector output does not match canonical Arrow schema")
-        self.db.register("_canonical_batch", batch)
-        try:
-            self.db.execute("INSERT INTO canonical SELECT * FROM _canonical_batch")
-        finally:
-            self.db.unregister("_canonical_batch")
-
-    def open_cursor(self) -> None:
-        self.reader = self.db.execute(
-            "WITH ordered AS ("
-            " SELECT canonical.*, min(source_order) OVER "
-            " (PARTITION BY session_id) AS session_order"
-            " FROM canonical"
-            ") SELECT * EXCLUDE(session_order) FROM ordered "
-            "ORDER BY session_order, session_id, turn_ordinal, source_order"
-        ).to_arrow_reader(batch_size=self.batch_rows)
-
-    def next_batch(self) -> pa.RecordBatch | None:
-        try:
-            return self.reader.read_next_batch().cast(CANONICAL_SCHEMA)
-        except StopIteration:
-            return None
-
-    def close_cursor(self) -> None:
-        self.reader.close()
-
-    def close(self) -> None:
-        self.db.close()
-
-
-class _ReplayStore:
-    def __init__(self, config: dict[str, Any]) -> None:
-        batch_rows, _, _ = streaming_settings(config)
-        self.backend = _ReplayBackend(config, batch_rows)
-        self.executor = ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="benchmark-replay",
-        )
-        self.closed = False
-
-    async def start(self) -> None:
-        await self._call(self.backend.open)
-
-    async def append(self, batch: pa.RecordBatch) -> None:
-        await self._call(self.backend.append, batch)
-
-    async def batches(self) -> ArrowBatchStream:
-        await self._call(self.backend.open_cursor)
-        try:
-            while True:
-                batch = await self._call(self.backend.next_batch)
-                if batch is None:
-                    break
-                yield batch
-        finally:
-            await self._call(self.backend.close_cursor)
-
-    async def close(self) -> None:
-        if self.closed:
-            return
-        await self._call(self.backend.close)
-        self.executor.shutdown(wait=True)
-        self.closed = True
-
-    async def _call(
-        self,
-        function: Callable[..., T],
-        *args: object,
-    ) -> T:
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            self.executor,
-            lambda: function(*args),
-        )
 
 
 async def decode_sessions(
@@ -298,8 +191,76 @@ async def decode_sessions(
         yield build_session(current_source_id, turns)
 
 
+class _PreparedSessionStream:
+    def __init__(
+        self,
+        source: AsyncIterator[Session],
+        prepare_session: Callable[[Session], Awaitable[None]],
+        capacity: int,
+    ) -> None:
+        self._source = source
+        self._prepare_session = prepare_session
+        self._capacity = capacity
+        self._primed: deque[Session] = deque()
+        self._done = False
+        self._closed = False
+
+    @classmethod
+    async def open(
+        cls,
+        source: AsyncIterator[Session],
+        prepare_session: Callable[[Session], Awaitable[None]],
+        capacity: int,
+    ) -> _PreparedSessionStream:
+        stream = cls(source, prepare_session, capacity)
+        try:
+            await stream._prime()
+        except BaseException:
+            await stream.aclose()
+            raise
+        return stream
+
+    async def _prime(self) -> None:
+        while len(self._primed) < self._capacity:
+            try:
+                session = await anext(self._source)
+            except StopAsyncIteration:
+                self._done = True
+                break
+            await self._prepare(session)
+            self._primed.append(session)
+
+    async def _prepare(self, session: Session) -> None:
+        await self._prepare_session(session)
+
+    def __aiter__(self) -> _PreparedSessionStream:
+        return self
+
+    async def __anext__(self) -> Session:
+        if self._primed:
+            return self._primed.popleft()
+        if self._done:
+            raise StopAsyncIteration
+        try:
+            session = await anext(self._source)
+        except StopAsyncIteration:
+            self._done = True
+            raise
+        await self._prepare(session)
+        return session
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._primed.clear()
+        close = getattr(self._source, "aclose", None)
+        if close is not None:
+            await close()
+
+
 class StreamingInput:
-    def __init__(self, replay: _ReplayStore) -> None:
+    def __init__(self, replay: ReplayStore) -> None:
         self.replay = replay
         self.closed = False
 
@@ -315,7 +276,7 @@ class StreamingInput:
     ) -> StreamingInput:
         source = None
         streams: list[ArrowBatchStream] = []
-        replay = _ReplayStore(ctx.config)
+        replay = ReplayStore(CANONICAL_SCHEMA, streaming_settings(ctx.config)[2])
         await replay.start()
         try:
             await lifecycle.start("loader")
@@ -339,6 +300,8 @@ class StreamingInput:
             if cancelled:
                 await lifecycle.cancel_open()
             else:
+                await ctx.payloads.seal_requests()
+                await replay.seal()
                 await lifecycle.complete_open()
             return cls(replay)
         except BaseException as exc:

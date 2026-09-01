@@ -209,7 +209,7 @@ class _SQLiteBackend:
     def open(self) -> None:
         self.connection = ResultDatabase(self.path).connect()
         self.connection.execute(
-            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             self.run_row,
         )
         self.connection.commit()
@@ -259,7 +259,7 @@ class _SQLiteBackend:
 
     def finalize(self, run_row: tuple) -> None:
         self.connection.execute(
-            "UPDATE runs SET name=?,status=?,created_at=?,started_at=?,"
+            "UPDATE runs SET name=?,status=?,created_at=?,preparing_at=?,started_at=?,"
             "finished_at=?,error=?,counts_json=? WHERE run_id=?",
             (*run_row[1:], run_row[0]),
         )
@@ -483,6 +483,7 @@ def _run_row(run: Run) -> tuple:
         run.name,
         run.status,
         run.created_at,
+        run.preparing_at,
         run.started_at,
         run.finished_at,
         run.error,

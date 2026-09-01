@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from itertools import chain
+from queue import Full
 from typing import Any
 
+import janus
 import pyarrow as pa
 from tokenizers import Tokenizer
 
@@ -73,6 +76,10 @@ class _TokenizerState:
 
 
 _END = object()
+_MICROBATCH_ROWS = 16
+_MICROBATCH_BYTES = 4 * 1024**2
+_MAX_RECORD_BYTES = 16 * 1024**2
+_MAX_DRAFTS_PER_RECORD = 128
 
 
 class AdapterNormalization:
@@ -92,32 +99,37 @@ class AdapterNormalization:
     async def canonical_rows(
         self, source, run: Run, ctx: StageContext,
     ) -> AsyncIterator[dict[str, object]]:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=1)
+        queue: janus.Queue = janus.Queue(maxsize=1)
         executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="benchmark-normalization-prepare",
         )
         tokenizer, loop = _TokenizerState(ctx), asyncio.get_running_loop()
+        stop = threading.Event()
 
         async def produce() -> None:
             try:
                 async for batch in source.batches():
-                    rows = await loop.run_in_executor(
-                        executor, _prepare_batch, self, batch, ctx.settings, tokenizer,
+                    await loop.run_in_executor(
+                        executor,
+                        _prepare_loader_batch,
+                        self,
+                        batch,
+                        ctx.settings,
+                        tokenizer,
+                        queue.sync_q,
+                        stop,
                     )
-                    taken = asyncio.Event()
-                    await queue.put((rows, taken))
-                    await taken.wait()
             except asyncio.CancelledError:
                 return
             except BaseException as exc:
-                await queue.put(exc)
+                await queue.async_q.put(exc)
                 return
-            await queue.put(_END)
+            await queue.async_q.put(_END)
 
         producer = asyncio.create_task(produce(), name="normalization-prepare")
         try:
             while True:
-                item = await queue.get()
+                item = await queue.async_q.get()
                 if item is _END:
                     break
                 if isinstance(item, BaseException):
@@ -130,9 +142,12 @@ class AdapterNormalization:
                 for row in await _canonical_batch(rows, run, ctx):
                     yield row
         finally:
+            stop.set()
             producer.cancel()
             await asyncio.gather(producer, return_exceptions=True)
             await asyncio.to_thread(executor.shutdown, wait=True, cancel_futures=True)
+            queue.close()
+            await queue.wait_closed()
 
     def normalize_record(
         self, record: Mapping[str, Any], source_order: int,
@@ -152,24 +167,95 @@ async def _emit_record_error(error: _RecordError, ctx: StageContext) -> None:
     )
 
 
-def _prepare_batch(adapter, batch, settings, tokenizer) -> list[tuple[int, Draft]]:
+def _prepare_record(adapter, batch, settings, tokenizer) -> list[tuple[int, Draft]]:
     if SOURCE_ORDER_COLUMN not in batch.schema.names:
         raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
+    if batch.num_rows != 1:
+        raise ValueError("normalization preparation requires one source record")
     order_column = batch.column(batch.schema.get_field_index(SOURCE_ORDER_COLUMN))
-    prepared = []
-    for index in range(batch.num_rows):
-        source_order = int(order_column[index].as_py())
-        try:
-            record = {
-                name: batch.column(batch.schema.get_field_index(name))[index].as_py()
-                for name in batch.schema.names if name != SOURCE_ORDER_COLUMN
-            }
-            for draft in adapter.normalize_record(record, source_order, settings):
-                _validate_draft(draft)
-                prepared.append((source_order, _dataset_tokens(record, draft)))
-        except BaseException as exc:
-            raise _RecordError(source_order, exc) from exc
+    source_order = int(order_column[0].as_py())
+    try:
+        record = {}
+        for name in batch.schema.names:
+            if name == SOURCE_ORDER_COLUMN:
+                continue
+            field_type = batch.schema.field(name).type
+            value = batch.column(batch.schema.get_field_index(name))[0].as_py()
+            if getattr(field_type, "extension_name", None) == "arrow.json":
+                value = json.loads(value)
+            record[name] = value
+        prepared = []
+        for count, draft in enumerate(
+            adapter.normalize_record(record, source_order, settings),
+            1,
+        ):
+            if count > _MAX_DRAFTS_PER_RECORD:
+                raise ValueError(
+                    "normalization record produces more than "
+                    f"{_MAX_DRAFTS_PER_RECORD} Drafts"
+                )
+            _validate_draft(draft)
+            prepared.append((source_order, _dataset_tokens(record, draft)))
+    except BaseException as exc:
+        raise _RecordError(source_order, exc) from exc
     return _resolve_tokens(prepared, tokenizer)
+
+
+def _prepare_loader_batch(
+    adapter,
+    batch,
+    settings,
+    tokenizer,
+    output,
+    stop,
+) -> None:
+    for microbatch in _normalization_batches(batch):
+        for index in range(microbatch.num_rows):
+            if stop.is_set():
+                return
+            rows = _prepare_record(
+                adapter,
+                microbatch.slice(index, 1),
+                settings,
+                tokenizer,
+            )
+            taken = threading.Event()
+            while not stop.is_set():
+                try:
+                    output.put((rows, taken), timeout=0.1)
+                    break
+                except Full:
+                    continue
+            if stop.is_set():
+                return
+            while not stop.is_set() and not taken.wait(timeout=0.1):
+                pass
+
+
+def _normalization_batches(batch: pa.RecordBatch) -> Iterator[pa.RecordBatch]:
+    if SOURCE_ORDER_COLUMN not in batch.schema.names:
+        raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
+    pending = [batch]
+    while pending:
+        value = pending.pop()
+        if value.num_rows == 1:
+            if value.nbytes > _MAX_RECORD_BYTES:
+                order = value.column(SOURCE_ORDER_COLUMN)[0].as_py()
+                raise _RecordError(
+                    int(order),
+                    ValueError(
+                        f"source record is {value.nbytes} bytes; "
+                        f"normalization limit is {_MAX_RECORD_BYTES} bytes"
+                    ),
+                )
+            yield value
+            continue
+        if value.num_rows <= _MICROBATCH_ROWS and value.nbytes <= _MICROBATCH_BYTES:
+            yield value
+            continue
+        midpoint = value.num_rows // 2
+        pending.append(value.slice(midpoint))
+        pending.append(value.slice(0, midpoint))
 
 
 def _validate_draft(draft: Draft) -> None:

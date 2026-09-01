@@ -68,6 +68,27 @@ async def test_hf_cache_refreshes_after_local_source_change(tmp_path, stage_cont
     assert second[0]["question"] == "second"
 
 
+async def test_hf_datasets_caches_multiline_json_objects_with_mixed_content(
+    tmp_path, stage_context, monkeypatch
+) -> None:
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    path = tmp_path / "record.json"
+    record = {
+        "messages": [
+            {"role": "user", "content": "plain"},
+            {"role": "user", "content": [{"type": "text", "text": "nested"}]},
+        ]
+    }
+    path.write_text(json.dumps(record, indent=2))
+    settings = {
+        "dataset": "json", "data_files": [str(path)], "split": "train",
+        "cache_dir": str(tmp_path / "cache"),
+    }
+    rows, _ = await _rows(settings, stage_context)
+    assert json.loads(rows[0]["messages"]) == record["messages"]
+    assert any((tmp_path / "cache").rglob("*.arrow"))
+
+
 async def test_hf_datasets_orders_local_directory(tmp_path, stage_context) -> None:
     directory = tmp_path / "parts"
     directory.mkdir()

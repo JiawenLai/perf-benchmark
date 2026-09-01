@@ -18,6 +18,12 @@ class RequestTiming:
     started_ns: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PreparedBody:
+    segments: tuple[bytes | memoryview, ...]
+    content_length: int
+
+
 class HttpResponse:
     def __init__(
         self,
@@ -47,38 +53,41 @@ class HttpResponse:
 
 
 class _ResponseContext:
-    def __init__(self, request, timing: RequestTiming) -> None:
-        self.request = request
+    def __init__(self, session, url, body, headers, timing: RequestTiming) -> None:
+        self._session = session
+        self._url = url
+        self._body = body
+        self._headers = headers
         self.timing = timing
+        self.request = None
 
     @property
     def request_started_ns(self) -> int | None:
         return self.timing.started_ns
 
     async def __aenter__(self) -> HttpResponse:
+        self.timing.started_ns = perf_counter_ns()
+        self.request = self._session.post(
+            self._url,
+            data=_PreparedJsonPayload(self._body),
+            headers=self._headers,
+        )
         return HttpResponse(await self.request.__aenter__(), self.timing)
 
     async def __aexit__(self, exc_type, exc, traceback) -> None:
-        await self.request.__aexit__(exc_type, exc, traceback)
+        if self.request is not None:
+            await self.request.__aexit__(exc_type, exc, traceback)
 
 
-class _StreamingJsonPayload(aiohttp.payload.Payload):
-    def __init__(
-        self,
-        chunks: AsyncIterator[bytes],
-        size: int,
-        timing: RequestTiming,
-    ) -> None:
-        super().__init__(chunks, content_type="application/json")
-        self._chunks = chunks
-        self._size = size
-        self._timing = timing
+class _PreparedJsonPayload(aiohttp.payload.Payload):
+    def __init__(self, body: PreparedBody) -> None:
+        super().__init__(body, content_type="application/json")
+        self._segments = body.segments
+        self._size = body.content_length
 
     async def write(self, writer) -> None:
-        async for chunk in self._chunks:
-            if self._timing.started_ns is None:
-                self._timing.started_ns = perf_counter_ns()
-            await writer.write(chunk)
+        for segment in self._segments:
+            await writer.write(segment)
 
     def decode(
         self,
@@ -107,19 +116,17 @@ class HttpTransport:
         self,
         url: str,
         *,
-        body: AsyncIterator[bytes],
-        content_length: int,
+        body: PreparedBody,
         headers: Mapping[str, str],
     ):
         if self._session is None:
             raise RuntimeError("HTTP transport is not prepared")
         timing = RequestTiming()
         return _ResponseContext(
-            self._session.post(
-                url,
-                data=_StreamingJsonPayload(body, content_length, timing),
-                headers=dict(headers),
-            ),
+            self._session,
+            url,
+            body,
+            dict(headers),
             timing,
         )
 
@@ -129,4 +136,4 @@ class HttpTransport:
             self._session = None
 
 
-__all__ = ["HttpResponse", "HttpTransport", "ReceivedChunk"]
+__all__ = ["HttpResponse", "HttpTransport", "PreparedBody", "ReceivedChunk"]

@@ -47,6 +47,7 @@ async def _normalize(records, stage_context, settings=None, *, batches=False):
 
 
 async def _payload(ctx, row):
+    await ctx.run.payloads.seal_requests()
     ref = PayloadRef(row["request_payload_ref"], row["request_payload_bytes"])
     return json.loads(b"".join([chunk async for chunk in ctx.run.payloads.read(ref)]))
 

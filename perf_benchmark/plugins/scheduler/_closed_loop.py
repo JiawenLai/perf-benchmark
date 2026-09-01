@@ -12,8 +12,9 @@ _STOP = object()
 
 
 async def run_closed_loop(execution, concurrency: int, ctx) -> None:
-    queue: asyncio.Queue = asyncio.Queue(maxsize=2 * concurrency)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=concurrency)
     trial = execution.trial
+    initial_ready = asyncio.Event()
 
     async def produce() -> None:
         try:
@@ -21,6 +22,8 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
                 if ctx.run.cancellation.is_cancelled():
                     break
                 await queue.put(session)
+                if queue.qsize() >= concurrency:
+                    initial_ready.set()
                 await ctx.run.events.emit(
                     SCHEDULER_QUEUE_CHANGED,
                     stage="scheduler",
@@ -29,11 +32,14 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
                     data={"depth": queue.qsize()},
                 )
         finally:
-            close = getattr(execution.sessions, "aclose", None)
-            if close is not None:
-                await close()
-            for _ in range(concurrency):
-                await queue.put(_STOP)
+            try:
+                close = getattr(execution.sessions, "aclose", None)
+                if close is not None:
+                    await close()
+            finally:
+                initial_ready.set()
+                for _ in range(concurrency):
+                    await queue.put(_STOP)
 
     async def worker(worker_id: int) -> None:
         await ctx.run.events.emit(
@@ -65,7 +71,9 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
                 data={"worker": worker_id},
             )
 
-    tasks = [asyncio.create_task(produce())]
+    producer = asyncio.create_task(produce())
+    await initial_ready.wait()
+    tasks = [producer]
     tasks.extend(
         asyncio.create_task(worker(index + 1))
         for index in range(concurrency)

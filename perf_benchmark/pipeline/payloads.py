@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -63,6 +64,20 @@ class _WriteBackend:
                     stream.flush()
                     stream.close()
                 self.streams.clear()
+
+
+def _pread_exact(fd: int, offset: int, length: int) -> bytes:
+    parts: list[bytes] = []
+    position = offset
+    remaining = length
+    while remaining:
+        part = os.pread(fd, remaining, position)
+        if not part:
+            raise RuntimeError("payload is truncated")
+        parts.append(part)
+        position += len(part)
+        remaining -= len(part)
+    return b"".join(parts)
 
 
 class ResponsePayloadWriter:
@@ -163,6 +178,7 @@ class PayloadStore:
             dir=str(root) if root is not None else None,
         ))
         self._requests = self.directory / "requests.bin"
+        self._requests.touch()
         self._responses = self.directory / "responses"
         self._responses.mkdir()
         self._temporary = self.directory / "temporary"
@@ -170,6 +186,8 @@ class PayloadStore:
         self._request_lock = asyncio.Lock()
         self._response_lock = asyncio.Lock()
         self._request_size = 0
+        self._request_fd: int | None = None
+        self._requests_sealed = False
         self._response_sizes: dict[str, int] = {}
         self._write_queue: asyncio.Queue[_WriteItem | None] | None = None
         self._writer_task: asyncio.Task[None] | None = None
@@ -199,6 +217,8 @@ class PayloadStore:
     ) -> tuple[PayloadRef, ...]:
         self._ensure_open()
         async with self._request_lock:
+            if self._requests_sealed:
+                raise RuntimeError("request payload store is sealed")
             refs: list[PayloadRef] = []
             batch_length = 0
             for chunks in payloads:
@@ -213,9 +233,52 @@ class PayloadStore:
                         length += len(part)
                 refs.append(PayloadRef(f"request:{offset}:{length}", length))
                 batch_length += length
-            await self._barrier("flush", self._requests)
             self._request_size += batch_length
         return tuple(refs)
+
+    async def seal_requests(self) -> None:
+        self._ensure_open()
+        async with self._request_lock:
+            if self._requests_sealed:
+                return
+            await self._barrier("close", self._requests)
+            self._request_fd = await self._read_call(
+                os.open,
+                self._requests,
+                os.O_RDONLY,
+            )
+            self._requests_sealed = True
+
+    async def materialize_many(
+        self,
+        refs: Sequence[PayloadRef],
+    ) -> tuple[bytes, ...]:
+        self._ensure_open()
+        return await self._materialize_uncached(refs)
+
+    async def _materialize_uncached(
+        self,
+        refs: Sequence[PayloadRef],
+    ) -> tuple[bytes, ...]:
+        return tuple(await asyncio.gather(*(
+            self._materialize_ref(ref) for ref in refs
+        )))
+
+    async def _materialize_ref(self, ref: PayloadRef) -> bytes:
+        path, offset, length = self._resolve(ref)
+        if ref.value.startswith("request:"):
+            if self._request_fd is None:
+                raise RuntimeError("request payload store is not sealed")
+            return await self._read_call(
+                _pread_exact,
+                self._request_fd,
+                offset,
+                length,
+            )
+        data = await self._read_call(_read_range, path, offset, length)
+        if len(data) != length:
+            raise RuntimeError("payload is truncated")
+        return data
 
     async def response_writer(self, session_id: str) -> ResponsePayloadWriter:
         self._ensure_open()
@@ -245,8 +308,27 @@ class PayloadStore:
         if chunk_bytes <= 0 or chunk_bytes > CHUNK_BYTES:
             raise ValueError(f"chunk_bytes must be between 1 and {CHUNK_BYTES}")
         path, offset, length = self._resolve(ref)
+        request_fd = self._request_fd if ref.value.startswith("request:") else None
+        if ref.value.startswith("request:") and request_fd is None:
+            raise RuntimeError("request payload store is not sealed")
 
         async def generate() -> AsyncIterator[bytes]:
+            if request_fd is not None:
+                position = offset
+                remaining = length
+                while remaining:
+                    data = await self._read_call(
+                        os.pread,
+                        request_fd,
+                        min(chunk_bytes, remaining),
+                        position,
+                    )
+                    if not data:
+                        raise RuntimeError("payload is truncated")
+                    position += len(data)
+                    remaining -= len(data)
+                    yield data
+                return
             if length <= CHUNK_BYTES:
                 data = await self._read_call(
                     _read_range,
@@ -302,6 +384,9 @@ class PayloadStore:
                 assert self._write_queue is not None
                 await self._write_queue.put(None)
                 await self._writer_task
+        if self._request_fd is not None:
+            await self._read_call(os.close, self._request_fd)
+            self._request_fd = None
         self._write_executor.shutdown(wait=True)
         await self._read_call(shutil.rmtree, self.directory, True)
         self._read_executor.shutdown(wait=True)

@@ -19,6 +19,7 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
 ) -> None:
     database = tmp_path / "results.db"
     run = Run(id="run", name="saver")
+    run.prepare()
     run.start()
     trial = Trial(
         id="trial",

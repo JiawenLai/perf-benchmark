@@ -7,6 +7,7 @@ from perf_benchmark.pipeline.streaming import (
     CANONICAL_SCHEMA,
     decode_sessions,
 )
+from perf_benchmark.pipeline.replay import ReplayStore
 
 
 def _row(session_id, turn_id, ordinal, metadata="{}"):
@@ -87,3 +88,33 @@ async def test_session_decoder_rejects_non_increasing_turns() -> None:
                 Trial(id="trial"),
             )
         ]
+
+
+async def test_arrow_replay_store_replays_and_removes_temporary_files(tmp_path) -> None:
+    store = ReplayStore(CANONICAL_SCHEMA, tmp_path)
+    await store.start()
+    await store.append(pa.RecordBatch.from_pylist(
+        [_row("session", "turn", 0)],
+        schema=CANONICAL_SCHEMA,
+    ))
+    await store.seal()
+    first = [row async for batch in store.batches() for row in batch.to_pylist()]
+    second = [row async for batch in store.batches() for row in batch.to_pylist()]
+    assert first == second
+    await store.close()
+    assert not list(tmp_path.iterdir())
+
+
+async def test_arrow_replay_store_rejects_non_contiguous_sessions(tmp_path) -> None:
+    store = ReplayStore(CANONICAL_SCHEMA, tmp_path)
+    await store.start()
+    await store.append(pa.RecordBatch.from_pylist(
+        [_row("a", "a-0", 0), _row("b", "b-0", 0)],
+        schema=CANONICAL_SCHEMA,
+    ))
+    with pytest.raises(ValueError, match="not contiguous"):
+        await store.append(pa.RecordBatch.from_pylist(
+            [_row("a", "a-1", 1)],
+            schema=CANONICAL_SCHEMA,
+        ))
+    await store.close()

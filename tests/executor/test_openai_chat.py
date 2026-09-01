@@ -35,6 +35,11 @@ async def _turn(
     )
 
 
+async def _execute(runtime, session, turn, ctx):
+    prepared = await runtime.prepare_turn(session, turn, ctx)
+    return await runtime.execute_turn(session, turn, prepared, ctx)
+
+
 async def test_executor_binds_unprepared_runtime(stage_context) -> None:
     run = Run(name="executor")
     factory = await OpenAIChatExecutor().bind(
@@ -85,11 +90,12 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")
+    await ctx.payloads.seal_requests()
     session = Session(turns=[turn])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        result = await runtime.execute_turn(session, turn, ctx)
+        result = await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
         await server.close()
@@ -143,12 +149,13 @@ async def test_openai_stream_batches_chunk_measurement_facts(
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
+    await ctx.payloads.seal_requests()
     turn.reference_output_tokens = CHUNK_FACT_BATCH + 1
     session = Session(turns=[turn])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        await runtime.execute_turn(session, turn, ctx)
+        await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
         await server.close()
@@ -188,13 +195,14 @@ async def test_openai_stream_spools_only_required_multiturn_history(
     ctx = stage_context("executor", run=run).run
     first = await _turn(ctx, "turn-1", "first", context_mode="live")
     second = await _turn(ctx, "turn-2", "second", context_mode="live")
+    await ctx.payloads.seal_requests()
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        first_result = await runtime.execute_turn(session, first, ctx)
+        first_result = await _execute(runtime, session, first, ctx)
         first.succeed(first_result.response_payload_ref)
-        second_result = await runtime.execute_turn(session, second, ctx)
+        second_result = await _execute(runtime, session, second, ctx)
     finally:
         await runtime.close()
         await server.close()
@@ -245,13 +253,14 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     second.recorded_response_payload_ref = await ctx.payloads.append(
         bytes_chunks(recorded)
     )
+    await ctx.payloads.seal_requests()
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        result = await runtime.execute_turn(session, first, ctx)
+        result = await _execute(runtime, session, first, ctx)
         first.succeed(result.response_payload_ref)
-        await runtime.execute_turn(session, second, ctx)
+        await _execute(runtime, session, second, ctx)
     finally:
         await runtime.close()
         await server.close()
@@ -268,13 +277,14 @@ async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "input")
+    await ctx.payloads.seal_requests()
     turn.input_kind = "embedding"
     session = Session(turns=[turn])
     session.link()
     runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "debug"})
     try:
         with pytest.raises(TypeError, match="requires chat input"):
-            await runtime.execute_turn(session, turn, ctx)
+            await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
 
@@ -313,11 +323,12 @@ async def test_openai_non_streaming_spools_then_parses_response(
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")
+    await ctx.payloads.seal_requests()
     session = Session(turns=[turn])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        result = await runtime.execute_turn(session, turn, ctx)
+        result = await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
         await server.close()

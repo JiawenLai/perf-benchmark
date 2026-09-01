@@ -1,6 +1,5 @@
 import pyarrow as pa
 import pytest
-import threading
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
@@ -27,8 +26,8 @@ def _multi_batch():
     values = []
     for order, (session, ordinal, counts) in enumerate((
         ("keep", 0, (21, 2)),
-        ("drop", 0, (25, 3)),
         ("keep", 1, (22, 4)),
+        ("drop", 0, (25, 3)),
         ("drop", 1, (19, 4)),
     )):
         values.append({
@@ -54,7 +53,7 @@ async def _source():
     yield _batch()
 
 
-async def test_selector_uses_duckdb_strict_boundaries_and_limit(stage_context) -> None:
+async def test_selector_uses_strict_boundaries_and_limit(stage_context) -> None:
     run = Run(name="selector")
     ctx = stage_context("selector", {
         "input_tokens_gt": 20, "output_tokens_lt": 50, "limit": 2,
@@ -106,24 +105,20 @@ async def test_selector_requires_every_turn_and_keeps_complete_session(
     assert run.counts["selected_turns"] == 2
 
 
-async def test_selector_runs_duckdb_on_background_thread(
-    stage_context,
-    monkeypatch,
-) -> None:
-    import perf_benchmark.pipeline.async_duckdb as async_duckdb
+async def test_selector_stops_upstream_after_limit(stage_context) -> None:
+    closed = False
 
-    event_loop_thread = threading.get_ident()
-    observed = []
-    original = async_duckdb.duckdb_connection
+    async def source():
+        nonlocal closed
+        try:
+            yield _batch()
+            raise AssertionError("selector consumed beyond its limit")
+        finally:
+            closed = True
 
-    def checked(*args, **kwargs):
-        observed.append(threading.get_ident())
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(async_duckdb, "duckdb_connection", checked)
     run = Run(name="selector")
     stream = TokenLengthSelector().select(
-        _source(),
+        source(),
         run,
         stage_context("selector", {
             "input_tokens_gt": 20,
@@ -132,4 +127,5 @@ async def test_selector_runs_duckdb_on_background_thread(
         }, run),
     )
     _ = [batch async for batch in stream]
-    assert observed and all(thread != event_loop_thread for thread in observed)
+    assert closed
+    assert run.counts["candidates"] == 1

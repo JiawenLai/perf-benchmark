@@ -10,6 +10,7 @@ from perf_benchmark.core.lifecycle import (
     RUN_CANCELLED,
     RUN_COMPLETED,
     RUN_FAILED,
+    RUN_PREPARING,
     RUN_STARTED,
 )
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
@@ -193,6 +194,12 @@ class Coordinator:
         metrics_runtime = None
         metrics_finalized = False
         try:
+            run.prepare()
+            await dispatcher.emit(
+                RUN_PREPARING,
+                stage="coordinator",
+                data={"name": run.name},
+            )
             streaming_input = await StreamingInput.open(
                 run,
                 ctx,
@@ -201,12 +208,15 @@ class Coordinator:
                 self._create("normalization", ctx),
                 self._create("selector", ctx),
             )
-            run.start()
-            await dispatcher.emit(
-                RUN_STARTED,
-                stage="coordinator",
-                data={"name": run.name},
-            )
+            if ctx.cancellation.is_cancelled():
+                run.finish(ctx.cancellation.reason)
+            else:
+                run.start()
+                await dispatcher.emit(
+                    RUN_STARTED,
+                    stage="coordinator",
+                    data={"name": run.name},
+                )
 
             await stages.start("executor")
             executor_plugin = cast(

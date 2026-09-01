@@ -29,6 +29,8 @@ from perf_benchmark.core.lifecycle import (
 from perf_benchmark.core.models import MetricValue, Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
 
+_MISSING = object()
+
 
 async def _interruptible(operation, ctx: TrialContext):
     if ctx.cancellation.is_cancelled():
@@ -70,7 +72,41 @@ class ExecutionEngine:
         self.active_sessions = 0
         self.in_flight = 0
         self.prepared = False
+        self.ready_slots: asyncio.Semaphore | None = None
+        self.ready_turns: dict[str, object] = {}
         self.closed = False
+
+    def open_ready_window(self, capacity: int) -> None:
+        if capacity <= 0:
+            raise ValueError("request-ready window capacity must be positive")
+        if self.ready_slots is not None:
+            raise RuntimeError("request-ready window is already open")
+        self.ready_slots = asyncio.Semaphore(capacity)
+
+    async def prepare_session(self, session: Session) -> None:
+        slots = self.ready_slots
+        if slots is None:
+            raise RuntimeError("request-ready window is not open")
+        if not session.turns:
+            raise ValueError("Session must contain at least one Turn")
+        turn = session.turns[0]
+        await slots.acquire()
+        try:
+            prepared = await self.runtime.prepare_turn(session, turn, self.ctx)
+            if prepared is None:
+                raise RuntimeError("executor returned no prepared request")
+            self.ready_turns[turn.id] = prepared
+        except BaseException:
+            slots.release()
+            raise
+
+    def _take_ready(self, turn: Turn) -> object | None:
+        prepared = self.ready_turns.pop(turn.id, _MISSING)
+        if prepared is _MISSING:
+            return None
+        assert self.ready_slots is not None
+        self.ready_slots.release()
+        return prepared
 
     async def open(self) -> bool:
         await self.ctx.events.emit(
@@ -132,6 +168,9 @@ class ExecutionEngine:
         if not isinstance(payload["metadata"], dict):
             raise TypeError("session.before_start metadata must be an object")
         session.metadata = dict(payload["metadata"])
+        prepared = self._take_ready(session.turns[0])
+        if prepared is None:
+            raise RuntimeError("Session entered execution without a ready request")
         session.start()
         await self.sink.write_session(session)
         await self.ctx.events.emit(
@@ -142,12 +181,16 @@ class ExecutionEngine:
         )
         await self._occupancy("active_sessions", 1)
         try:
-            for turn in session.turns:
+            for index, turn in enumerate(session.turns):
                 if self.ctx.cancellation.is_cancelled():
                     turn.cancel(self.ctx.cancellation.reason)
                     await self._finish_turn(turn)
                     continue
-                await self._run_turn(session, turn)
+                await self._run_turn(
+                    session,
+                    turn,
+                    prepared if index == 0 else None,
+                )
                 if turn.status != "succeeded":
                     break
             for turn in session.turns:
@@ -159,6 +202,8 @@ class ExecutionEngine:
             await self._occupancy("active_sessions", -1)
 
     async def cancel(self, session: Session, reason: str) -> None:
+        if session.turns:
+            self._take_ready(session.turns[0])
         session.start()
         await self.sink.write_session(session)
         await self.ctx.events.emit(
@@ -202,6 +247,8 @@ class ExecutionEngine:
                 stage="executor",
                 trial_id=self.trial.id,
             )
+        self.ready_turns.clear()
+        self.ready_slots = None
         if outcome == "cancelled":
             self.trial.finish(
                 cancellation_reason=self.ctx.cancellation.reason
@@ -219,7 +266,12 @@ class ExecutionEngine:
         if close_error is not None:
             raise close_error
 
-    async def _run_turn(self, session: Session, turn: Turn) -> None:
+    async def _run_turn(
+        self,
+        session: Session,
+        turn: Turn,
+        prepared: object | None,
+    ) -> None:
         payload = await self.ctx.events.intercept(
             TURN_BEFORE_EXECUTE,
             {
@@ -251,29 +303,45 @@ class ExecutionEngine:
             turn_id=turn.id,
             attempt=1,
         )
-        await self.ctx.events.emit(
-            REQUEST_QUEUED,
-            stage="scheduler",
-            trial_id=self.trial.id,
-            session_id=session.id,
-            turn_id=turn.id,
-            attempt=1,
-        )
-        await self._occupancy("in_flight", 1)
+        occupied = False
         try:
-            completed, result = await _interruptible(
-                lambda: self.runtime.execute_turn(
-                    session, turn, self.ctx
-                ),
-                self.ctx,
-            )
+            if prepared is None:
+                completed, prepared = await _interruptible(
+                    lambda: self.runtime.prepare_turn(
+                        session, turn, self.ctx
+                    ),
+                    self.ctx,
+                )
+            else:
+                completed = True
             if not completed:
                 turn.cancel(self.ctx.cancellation.reason)
             else:
-                if result is None:
-                    raise RuntimeError("executor returned no Turn result")
-                turn.measurements.request.output_chars = result.output_chars
-                turn.succeed(result.response_payload_ref)
+                if prepared is None:
+                    raise RuntimeError("executor returned no prepared request")
+                await self.ctx.events.emit(
+                    REQUEST_QUEUED,
+                    stage="scheduler",
+                    trial_id=self.trial.id,
+                    session_id=session.id,
+                    turn_id=turn.id,
+                    attempt=1,
+                )
+                await self._occupancy("in_flight", 1)
+                occupied = True
+                completed, result = await _interruptible(
+                    lambda: self.runtime.execute_turn(
+                        session, turn, prepared, self.ctx
+                    ),
+                    self.ctx,
+                )
+                if not completed:
+                    turn.cancel(self.ctx.cancellation.reason)
+                else:
+                    if result is None:
+                        raise RuntimeError("executor returned no Turn result")
+                    turn.measurements.request.output_chars = result.output_chars
+                    turn.succeed(result.response_payload_ref)
         except Exception as exc:
             turn.fail(f"{type(exc).__name__}: {exc}")
             await self.ctx.events.emit(
@@ -296,7 +364,8 @@ class ExecutionEngine:
                     attempt=1,
                 )
         finally:
-            await self._occupancy("in_flight", -1)
+            if occupied:
+                await self._occupancy("in_flight", -1)
         await self._finish_turn(turn)
 
     async def _finish_turn(self, turn: Turn) -> None:

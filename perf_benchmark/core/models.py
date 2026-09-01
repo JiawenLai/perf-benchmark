@@ -81,6 +81,7 @@ class TrialMeasurements:
 
 @dataclass(slots=True)
 class RunMeasurements:
+    preparation: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
     lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
 
 
@@ -238,6 +239,7 @@ class Run:
     status: str = "pending"
     error: str | None = None
     created_at: str = field(default_factory=now)
+    preparing_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
     trial_ids: list[str] = field(default_factory=list)
@@ -252,9 +254,19 @@ class Run:
     artifacts: dict[str, str] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
 
+    def prepare(self) -> None:
+        if self.status != "pending":
+            raise RuntimeError("Run can only prepare from pending")
+        self.status = "preparing"
+        self.preparing_at = now()
+        self.measurements.preparation.started_ns = perf_counter_ns()
+
     def start(self) -> None:
+        if self.status != "preparing":
+            raise RuntimeError("Run can only start from preparing")
         self.status = "running"
         self.started_at = now()
+        self.measurements.preparation.completed_ns = perf_counter_ns()
         self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def register_trial(self, trial: Trial) -> None:
@@ -277,6 +289,11 @@ class Run:
         )
 
     def finish(self, cancellation_reason: str | None = None) -> None:
+        if (
+            self.measurements.preparation.started_ns is not None
+            and self.measurements.preparation.completed_ns is None
+        ):
+            self.measurements.preparation.completed_ns = perf_counter_ns()
         if cancellation_reason is not None:
             self.status = "cancelled"
             self.error = cancellation_reason
@@ -295,6 +312,11 @@ class Run:
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def fail(self, error: str) -> None:
+        if (
+            self.measurements.preparation.started_ns is not None
+            and self.measurements.preparation.completed_ns is None
+        ):
+            self.measurements.preparation.completed_ns = perf_counter_ns()
         self.status = "failed"
         self.error = error
         self.finished_at = now()

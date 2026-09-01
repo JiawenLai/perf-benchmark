@@ -68,3 +68,45 @@ async def test_closed_loop_opens_one_trial_and_bounds_admission(
     assert completed == ["s0", "s1", "s2", "s3", "s4"]
     assert len(specs) == 1
     assert specs[0].parameters == {"concurrency": 2}
+
+
+async def test_closed_loop_waits_when_ready_input_is_delayed(stage_context) -> None:
+    release = asyncio.Event()
+    first_completed = asyncio.Event()
+    completed = []
+
+    async def starving_sessions():
+        yield Session(id="s0", turns=[Turn(
+            id="t0", request_payload_ref=PayloadRef("request:0:1", 1)
+        )])
+        await release.wait()
+        yield Session(id="s1", turns=[Turn(
+            id="t1", request_payload_ref=PayloadRef("request:1:1", 1)
+        )])
+
+    class Runner:
+        async def run(self, session):
+            completed.append(session.id)
+            if session.id == "s0":
+                first_completed.set()
+
+        async def cancel(self, session, reason):
+            pass
+
+    class Trials:
+        @asynccontextmanager
+        async def open(self, spec):
+            yield TrialExecution(
+                Trial(id="trial", parameters=dict(spec.parameters)),
+                starving_sessions(),
+                Runner(),
+            )
+
+    ctx = stage_context("scheduler", {"concurrency": 1}, Run(name="scheduler"))
+    scheduled = asyncio.create_task(ClosedLoopScheduler().schedule(Trials(), ctx))
+    await asyncio.wait_for(first_completed.wait(), timeout=1)
+    await asyncio.sleep(0)
+    assert not scheduled.done()
+    release.set()
+    await scheduled
+    assert completed == ["s0", "s1"]

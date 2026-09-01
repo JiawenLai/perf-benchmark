@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 RUN_STARTED = "run.started"
+RUN_PREPARING = "run.preparing"
 RUN_BEFORE_START = "run.before_start"
 RUN_COMPLETED = "run.completed"
 RUN_FAILED = "run.failed"
@@ -133,6 +134,7 @@ __all__ = [
     "RUN_CANCELLED",
     "RUN_COMPLETED",
     "RUN_FAILED",
+    "RUN_PREPARING",
     "RUN_STARTED",
     "SAVER_ARTIFACT_CREATED",
     "SAVER_TRANSACTION_COMMITTED",

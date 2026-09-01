@@ -16,6 +16,10 @@
 所有 Stage 必须显式配置。Normalization 和 Selector 逐批流式转换；直到 ReplayStore 解码时，
 canonical row 才成为 `Session` 和 `Turn` 领域对象。
 
+Normalization 将 Loader batch 切成最多 16 行、目标 4 MiB 的 Arrow 微批，随后逐源记录完成 Python 转换、tokenizer 和 PayloadStore 写入。单记录超过 16 MiB 或生成超过 128 个 Draft 时 Stage 失败；容量为 1 的队列只允许当前记录写入与下一条记录 preparation 重叠。
+
+Run 启动前，Pipeline 完整消费 Loader、Normalization 和 Selector，并将 canonical metadata 与 PayloadRef 写入私有 Arrow IPC ReplayStore。ReplayStore seal 后 Run 才从 `preparing` 进入 `running`；单 Trial 和 sweep 使用同一准备路径，ReplayStore 不暴露给任何 Plugin。
+
 ## DatasetSource 与缓存
 
 Coordinator、normalization 和 selector 只依赖 `DatasetSource.schema/batches/close`。文本、CSV、
@@ -34,8 +38,10 @@ asyncio Pipeline 之间传递 RecordBatch。Loader 按 `reader_batch_rows` 和�
 ## Normalization 批处理
 
 Normalization support 在固定 `NormalizationPlugin.transform` seam 后统一处理并发、token 解析和
-PayloadStore 提交。容量为 1 的 prepared-batch queue 允许单个 preparation worker 处理下一批，
-当前批仍按 source order 提交；任一失败或取消都会停止 producer 并回收 worker。
+PayloadStore 提交。Loader batch 在转成 Python 对象前切为最多 16 行、目标 4 MiB 的内部微批；
+单条源记录超过 16 MiB 或生成超过 128 个 Draft 时立即失败。容量为 1 的 prepared-batch queue
+允许单个 preparation worker 处理下一微批，当前微批仍按 source order 提交；任一失败或取消
+都会停止 producer 并回收 worker。
 
 Token 按“plugin 明确固定值、`usage`、顶层 token 字段、message `token_count`、tokenizer”顺序
 分别解析输入与输出。Dataset 已给出合法计数时不加载 tokenizer；缺失文本在每个 prepared batch

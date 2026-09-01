@@ -61,6 +61,7 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
         batch async for batch in OpenQANormalization().transform(source, run, ctx)
     ]
     rows = batches[0].to_pylist()
+    await ctx.run.payloads.seal_requests()
     first = b"".join([
         chunk async for chunk in ctx.run.payloads.read(
             PayloadRef(

@@ -90,8 +90,15 @@ class DatasetSource(Protocol):
 
 class ExecutorRuntime(Protocol):
     async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
-    async def execute_turn(
+    async def prepare_turn(
         self, session: Session, turn: Turn, ctx: TrialContext
+    ) -> Any: ...
+    async def execute_turn(
+        self,
+        session: Session,
+        turn: Turn,
+        prepared: Any,
+        ctx: TrialContext,
     ) -> TurnExecutionResult: ...
     async def close(self) -> None: ...
 

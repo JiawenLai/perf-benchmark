@@ -188,6 +188,7 @@ async def test_dataset_token_fields_reject_invalid_values(
 
 
 async def _payload(ctx, row, name="request"):
+    await ctx.run.payloads.seal_requests()
     ref = PayloadRef(
         row[f"{name}_payload_ref"],
         row[f"{name}_payload_bytes"],

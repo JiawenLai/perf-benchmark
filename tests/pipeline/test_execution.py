@@ -32,7 +32,11 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
         async def prepare(self, run, ctx):
             calls.append("prepare")
 
-        async def execute_turn(self, session, turn, ctx):
+        async def prepare_turn(self, session, turn, ctx):
+            calls.append(f"prepare-{turn.id}")
+            return object()
+
+        async def execute_turn(self, session, turn, prepared, ctx):
             calls.append(turn.id)
             return TurnExecutionResult(None, 2)
 
@@ -64,10 +68,12 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
     session.link()
 
     assert await engine.open()
+    engine.open_ready_window(1)
+    await engine.prepare_session(session)
     await engine.run(session)
     await engine.close("completed")
 
-    assert calls == ["prepare", "turn", "close"]
+    assert calls == ["prepare", "prepare-turn", "turn", "close"]
     assert metrics.completed == ["turn"]
     assert session.status == "succeeded"
     assert trial.status == "succeeded"

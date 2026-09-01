@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 import json
 import os
 from time import perf_counter_ns
@@ -21,9 +22,16 @@ from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.contracts import TurnExecutionResult
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.executor.openai_chat.sse import consume
-from perf_benchmark.runtime.http import HttpTransport
+from perf_benchmark.runtime.http import HttpTransport, PreparedBody
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedRequest:
+    url: str
+    headers: dict[str, str]
+    body: PreparedBody
 
 
 class OpenAIChatRuntime:
@@ -57,12 +65,12 @@ class OpenAIChatRuntime:
         del run, ctx
         await self.transport.prepare()
 
-    async def execute_turn(
+    async def prepare_turn(
         self,
         session: Session,
         turn: Turn,
         ctx: TrialContext,
-    ) -> TurnExecutionResult:
+    ) -> _PreparedRequest:
         if turn.input_kind != "chat":
             raise TypeError(
                 f"openai-chat requires chat input, got {turn.input_kind}"
@@ -118,19 +126,35 @@ class OpenAIChatRuntime:
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
         if turn.context_mode == "snapshot":
-            body, content_length = _snapshot_body(
-                parameters_value, turn.request_payload_ref, ctx.payloads
+            body = await _snapshot_body(
+                parameters_value,
+                turn.request_payload_ref,
+                ctx.payloads,
             )
         else:
             refs = _message_refs(session, turn)
-            body, content_length = _request_body(
+            body = await _request_body(
                 parameters_value, refs, ctx.payloads,
             )
-        request = self.transport.post(
-            url,
-            body=body,
-            content_length=content_length,
+        return _PreparedRequest(
+            url=url,
             headers={str(key): str(value) for key, value in headers_value.items()},
+            body=body,
+        )
+
+    async def execute_turn(
+        self,
+        session: Session,
+        turn: Turn,
+        prepared: object,
+        ctx: TrialContext,
+    ) -> TurnExecutionResult:
+        if not isinstance(prepared, _PreparedRequest):
+            raise TypeError("openai-chat requires a prepared request")
+        request = self.transport.post(
+            prepared.url,
+            body=prepared.body,
+            headers=prepared.headers,
         )
         try:
             async with request as response:
@@ -387,47 +411,32 @@ def _message_refs(session: Session, current: Turn) -> tuple[PayloadRef, ...]:
     return tuple(refs)
 
 
-def _snapshot_body(
+async def _snapshot_body(
     parameters: Mapping[str, object],
     snapshot: PayloadRef,
     payloads,
-) -> tuple[AsyncIterator[bytes], int]:
+) -> PreparedBody:
     encoded = json.dumps(
         dict(parameters), ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
-    length = len(prefix) + snapshot.byte_length - 2 + 1
-
-    async def generate() -> AsyncIterator[bytes]:
-        yield prefix
-        first = True
-        tail = b""
-        async for chunk in payloads.read(snapshot):
-            data = tail + chunk
-            if first:
-                if not data.startswith(b"{"):
-                    raise ValueError("snapshot payload must be a JSON object")
-                data = data[1:]
-                first = False
-            if len(data) > 1:
-                yield data[:-1]
-                tail = data[-1:]
-            else:
-                tail = data
-        if first or tail != b"}":
-            raise ValueError("snapshot payload must be a JSON object")
-        yield b"}"
-
-    return generate(), length
+    value, = await payloads.materialize_many((snapshot,))
+    if len(value) < 2 or value[:1] != b"{" or value[-1:] != b"}":
+        raise ValueError("snapshot payload must be a JSON object")
+    inner = memoryview(value)[1:-1]
+    return PreparedBody(
+        (prefix, inner, b"}"),
+        len(prefix) + len(inner) + 1,
+    )
 
 
-def _request_body(
+async def _request_body(
     parameters: Mapping[str, object],
     refs: tuple[PayloadRef, ...],
     payloads,
-) -> tuple[AsyncIterator[bytes], int]:
+) -> PreparedBody:
     encoded = json.dumps(
         dict(parameters),
         ensure_ascii=False,
@@ -441,23 +450,17 @@ def _request_body(
         else encoded[:-1] + b',"messages":['
     )
     suffix = b"]}"
-    length = (
-        len(prefix)
-        + len(suffix)
-        + max(0, len(refs) - 1)
-        + sum(ref.byte_length for ref in refs)
+    values = await payloads.materialize_many(refs)
+    segments: list[bytes | memoryview] = [prefix]
+    for index, value in enumerate(values):
+        if index:
+            segments.append(b",")
+        segments.append(value)
+    segments.append(suffix)
+    return PreparedBody(
+        tuple(segments),
+        sum(len(segment) for segment in segments),
     )
-
-    async def generate() -> AsyncIterator[bytes]:
-        yield prefix
-        for index, ref in enumerate(refs):
-            if index:
-                yield b","
-            async for chunk in payloads.read(ref):
-                yield chunk
-        yield suffix
-
-    return generate(), length
 
 
 def _record_usage(turn: Turn, usage: Mapping[str, object]) -> None:

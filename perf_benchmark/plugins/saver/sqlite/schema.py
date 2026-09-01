@@ -6,7 +6,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
-  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error TEXT,
+  created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
+  finished_at TEXT, error TEXT,
   counts_json TEXT NOT NULL
 );
 CREATE TABLE trials(

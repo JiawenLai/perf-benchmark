@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -9,7 +10,10 @@ from platformdirs import user_cache_path
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import DatasetSource
-from perf_benchmark.pipeline.datasets import PreparedDatasetSource, resolve_local_files
+from perf_benchmark.pipeline.datasets import (
+    PreparedDatasetSource,
+    resolve_local_files,
+)
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import batch_policy
 
@@ -69,7 +73,24 @@ def _load_dataset(
 
     datasets.disable_progress_bars()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    if data_files is None and Path(dataset).is_dir():
+    object_files = _json_object_files(dataset, data_files)
+    if object_files is not None:
+        from datasets.data_files import DataFilesList
+
+        files = DataFilesList.from_local_or_remote(
+            [str(path) for path in object_files]
+        )
+        features = _json_object_features(datasets, object_files[0])
+        loaded = datasets.Dataset.from_generator(
+            _generate_json_objects,
+            features=features,
+            gen_kwargs={"files": files, "columns": tuple(features)},
+            cache_dir=str(cache_dir),
+            keep_in_memory=False,
+            num_proc=min(8, len(files)),
+            split=split,
+        )
+    elif data_files is None and Path(dataset).is_dir():
         try:
             loaded = datasets.load_from_disk(str(dataset), keep_in_memory=False)
         except FileNotFoundError:
@@ -94,6 +115,70 @@ def _load_dataset(
     if len(loaded) == 0:
         raise ValueError("dataset is empty")
     return loaded
+
+
+def _json_object_files(dataset: str, data_files: object) -> tuple[Path, ...] | None:
+    if dataset != "json" or not isinstance(data_files, list) or not data_files:
+        return None
+    paths = tuple(Path(value) for value in data_files if not urlparse(str(value)).scheme)
+    if len(paths) != len(data_files) or any(path.suffix.lower() != ".json" for path in paths):
+        return None
+    markers = {_first_non_whitespace(path) for path in paths}
+    if markers == {"{"}:
+        return paths
+    if "{" in markers:
+        raise ValueError("local JSON data_files cannot mix object and array documents")
+    return None
+
+
+def _first_non_whitespace(path: Path) -> str:
+    with path.open(encoding="utf-8") as stream:
+        while True:
+            value = stream.read(1)
+            if not value:
+                raise ValueError(f"JSON file is empty: {path}")
+            if not value.isspace():
+                return value
+
+
+def _generate_json_objects(files, columns):
+    for path in files:
+        record = _read_json_object(Path(path))
+        if set(record) != set(columns):
+            raise ValueError(
+                f"JSON object files must have identical top-level fields: {path}"
+            )
+        yield record
+
+
+def _json_object_features(datasets, path: Path):
+    record = _read_json_object(path)
+    return datasets.Features({
+        name: _json_feature(datasets, value)
+        for name, value in record.items()
+    })
+
+
+def _json_feature(datasets, value: object):
+    if value is None or isinstance(value, (dict, list)):
+        return datasets.Json()
+    if isinstance(value, bool):
+        return datasets.Value("bool")
+    if isinstance(value, int):
+        return datasets.Value("int64")
+    if isinstance(value, float):
+        return datasets.Value("float64")
+    if isinstance(value, str):
+        return datasets.Value("string")
+    raise TypeError(f"unsupported top-level JSON value: {type(value).__name__}")
+
+
+def _read_json_object(path: Path) -> dict[str, object]:
+    with path.open(encoding="utf-8") as stream:
+        record = json.load(stream)
+    if not isinstance(record, dict):
+        raise TypeError(f"JSON object file must contain one object: {path}")
+    return record
 
 
 def _cache_dir(value: object, base_dir: Path) -> Path:

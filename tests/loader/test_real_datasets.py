@@ -162,6 +162,8 @@ async def _normalize_first(
         batch = await anext(stream)
         row = batch.to_pylist()[0]
         ref = PayloadRef(row["request_payload_ref"], row["request_payload_bytes"])
+        await stream.aclose()
+        await payloads.seal_requests()
         payload = b"".join([chunk async for chunk in payloads.read(ref)])
         return batch, row, payload
     finally:

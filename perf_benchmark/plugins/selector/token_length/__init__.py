@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import pyarrow as pa
+
 from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.async_duckdb import AsyncDuckDB
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA, streaming_settings
@@ -21,37 +22,27 @@ class TokenLengthSelector:
             raise ValueError("selector thresholds and limit are invalid")
 
         async def generate():
-            database = AsyncDuckDB(ctx.run.config, "benchmark-selector")
-            await database.open()
-            await database.execute(_CREATE)
-            try:
-                async for batch in source:
-                    if not batch.schema.equals(CANONICAL_SCHEMA):
-                        raise TypeError("normalization output does not match canonical schema")
-                    await database.insert("canonical", batch)
-                candidates = int(await database.scalar(
-                    "SELECT count(DISTINCT session_id) FROM canonical"
-                ))
-                if candidates == 0:
-                    raise ValueError("selector received no normalized records")
-                parameters = [input_gt, output_lt]
-                qualified = int(await database.scalar(_QUALIFIED, parameters))
-                if qualified < limit:
-                    raise ValueError(
-                        f"only {qualified} of {candidates} candidates satisfy "
-                        f"every Turn input_tokens>{input_gt} and "
-                        f"output_tokens<{output_lt}; required {limit}"
+            batch_rows, _, _ = streaming_settings(ctx.run.config)
+            current_session = None
+            current_rows = []
+            completed = set()
+            output_rows = []
+            candidates = 0
+            qualified = 0
+            selected = 0
+            selected_rows = 0
+            batch_index = 0
+
+            async def emit(complete):
+                nonlocal batch_index
+                while len(output_rows) >= batch_rows or (complete and output_rows):
+                    size = min(batch_rows, len(output_rows))
+                    rows = output_rows[:size]
+                    del output_rows[:size]
+                    output = pa.RecordBatch.from_pylist(
+                        rows,
+                        schema=CANONICAL_SCHEMA,
                     )
-                batch_rows, _, _ = streaming_settings(ctx.run.config)
-                await database.query(_SELECTED, [*parameters, limit], batch_rows)
-                selected_rows = 0
-                batch_index = 0
-                while True:
-                    batch = await database.next_batch()
-                    if batch is None:
-                        break
-                    output = batch.cast(CANONICAL_SCHEMA)
-                    selected_rows += output.num_rows
                     await ctx.run.events.emit(
                         SELECTOR_BATCH_COMPLETED,
                         stage="selector",
@@ -59,47 +50,83 @@ class TokenLengthSelector:
                     )
                     batch_index += 1
                     yield output
+
+            def select_session(rows):
+                nonlocal candidates, qualified, selected, selected_rows
+                candidates += 1
+                outputs = [
+                    row["reference_output_tokens"]
+                    for row in rows
+                    if row["reference_output_tokens"] is not None
+                ]
+                keep = (
+                    all(row["estimated_input_tokens"] > input_gt for row in rows)
+                    and bool(outputs)
+                    and all(value < output_lt for value in outputs)
+                )
+                if keep:
+                    qualified += 1
+                    selected += 1
+                    selected_rows += len(rows)
+                    output_rows.extend(rows)
+
+            try:
+                async for batch in source:
+                    if not batch.schema.equals(CANONICAL_SCHEMA):
+                        raise TypeError("normalization output does not match canonical schema")
+                    for row in batch.to_pylist():
+                        session = str(row["session_id"])
+                        if current_session is None:
+                            current_session = session
+                        elif session != current_session:
+                            completed.add(current_session)
+                            if session in completed:
+                                raise ValueError(f"session_id is not contiguous: {session}")
+                            select_session(current_rows)
+                            current_rows = []
+                            current_session = session
+                            async for output in emit(False):
+                                yield output
+                            if selected == limit:
+                                async for output in emit(True):
+                                    yield output
+                                run.counts.update({
+                                    "candidates": candidates,
+                                    "qualified": qualified,
+                                    "selected": selected,
+                                    "selected_turns": selected_rows,
+                                })
+                                return
+                        if current_rows and row["turn_ordinal"] <= current_rows[-1]["turn_ordinal"]:
+                            raise ValueError(
+                                "turn ordinal is not strictly increasing in session "
+                                f"{session}"
+                            )
+                        current_rows.append(row)
+                if current_rows:
+                    select_session(current_rows)
+                    async for output in emit(False):
+                        yield output
+                if selected < limit:
+                    raise ValueError(
+                        f"only {qualified} of {candidates} candidates satisfy "
+                        f"every Turn input_tokens>{input_gt} and "
+                        f"output_tokens<{output_lt}; required {limit}"
+                    )
+                async for output in emit(True):
+                    yield output
                 run.counts.update({
                     "candidates": candidates,
                     "qualified": qualified,
-                    "selected": limit,
+                    "selected": selected,
                     "selected_turns": selected_rows,
                 })
             finally:
-                await database.close()
+                close = getattr(source, "aclose", None)
+                if close is not None:
+                    await close()
 
         return generate()
-
-
-_CREATE = """
-CREATE TABLE canonical(
-  source_order BIGINT, session_id VARCHAR, turn_id VARCHAR, turn_ordinal INTEGER,
-  input_kind VARCHAR, context_mode VARCHAR,
-  request_payload_ref VARCHAR, request_payload_bytes BIGINT,
-  recorded_response_payload_ref VARCHAR, recorded_response_payload_bytes BIGINT,
-  estimated_input_tokens INTEGER, reference_output_tokens INTEGER,
-  created_at TIMESTAMPTZ, metadata_json VARCHAR
-)
-"""
-_QUALIFIED = """
-SELECT count(*) FROM (
-  SELECT session_id FROM canonical GROUP BY session_id
-  HAVING bool_and(estimated_input_tokens > ?)
-     AND bool_and(reference_output_tokens < ?)
-)
-"""
-_SELECTED = """
-WITH eligible AS (
-  SELECT session_id, min(source_order) AS session_order
-  FROM canonical GROUP BY session_id
-  HAVING bool_and(estimated_input_tokens > ?)
-     AND bool_and(reference_output_tokens < ?)
-), chosen AS (
-  SELECT * FROM eligible ORDER BY session_order, session_id LIMIT ?
-)
-SELECT canonical.* FROM canonical JOIN chosen USING (session_id)
-ORDER BY chosen.session_order, canonical.turn_ordinal, canonical.source_order
-"""
 
 
 def register(registry: StageRegistry) -> None:
