@@ -46,6 +46,44 @@ async def test_payload_store_bounds_chunks_and_releases_session(tmp_path) -> Non
     assert not directory.exists()
 
 
+async def test_payload_store_appends_many_payloads_with_contiguous_refs(tmp_path) -> None:
+    store = PayloadStore(tmp_path)
+    values = (
+        b'{"first":1}',
+        b"x" * (CHUNK_BYTES + 17),
+        "中文正文".encode(),
+    )
+
+    refs = await store.append_many(tuple(bytes_chunks(value) for value in values))
+    assert [ref.value for ref in refs] == [
+        f"request:0:{len(values[0])}",
+        f"request:{len(values[0])}:{len(values[1])}",
+        f"request:{len(values[0]) + len(values[1])}:{len(values[2])}",
+    ]
+    stored = []
+    for ref in refs:
+        stored.append(b"".join([chunk async for chunk in store.read(ref)]))
+    assert stored == list(values)
+
+    following = await store.append(bytes_chunks(b"after"))
+    assert following.value == f"request:{sum(map(len, values))}:5"
+    assert b"".join([chunk async for chunk in store.read(following)]) == b"after"
+    await store.close()
+
+
+async def test_payload_store_append_matches_single_item_append_many(tmp_path) -> None:
+    first = PayloadStore(tmp_path / "first")
+    second = PayloadStore(tmp_path / "second")
+    value = b"same payload"
+
+    append_ref = await first.append(bytes_chunks(value))
+    append_many_ref, = await second.append_many((bytes_chunks(value),))
+
+    assert append_ref == append_many_ref
+    await first.close()
+    await second.close()
+
+
 def test_turn_domain_has_no_body_fields() -> None:
     from perf_benchmark.core.models import Turn
 

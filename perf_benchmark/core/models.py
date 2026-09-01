@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter_ns
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -28,6 +28,8 @@ JsonValue: TypeAlias = (
     | dict[str, "JsonValue"]
 )
 Metadata: TypeAlias = dict[str, JsonValue]
+InputKind: TypeAlias = Literal["chat", "embedding", "rerank"]
+ContextMode: TypeAlias = Literal["snapshot", "recorded", "live"]
 
 
 @dataclass(slots=True)
@@ -94,6 +96,9 @@ class MetricValue:
 @dataclass(slots=True)
 class Turn:
     request_payload_ref: PayloadRef
+    input_kind: InputKind = "chat"
+    context_mode: ContextMode = "snapshot"
+    recorded_response_payload_ref: PayloadRef | None = None
     id: str = field(default_factory=lambda: new_id("turn"))
     session_id: str | None = None
     ordinal: int = 0
@@ -305,6 +310,8 @@ class Run:
 
 __all__ = [
     "JsonValue",
+    "ContextMode",
+    "InputKind",
     "LifecycleMeasurements",
     "Metadata",
     "MetricValue",

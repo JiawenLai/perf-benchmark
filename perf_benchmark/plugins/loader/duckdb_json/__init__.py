@@ -127,7 +127,6 @@ class DuckDBJSONLoader:
                 source_kind="duckdb-json",
                 files=files,
                 identity={"format": mode},
-                library_version=duckdb.__version__,
                 infer_schema=plan.infer_schema,
                 open_shard=plan.open_shard,
             ),

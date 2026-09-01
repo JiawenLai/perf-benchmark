@@ -5,7 +5,14 @@ from perf_benchmark.plugins.loader.duckdb_json import register as register_duckd
 from perf_benchmark.plugins.loader.excel import register as register_excel
 from perf_benchmark.plugins.loader.hf_datasets import register as register_hf_datasets
 from perf_benchmark.plugins.metrics.standard import register as register_metrics
+from perf_benchmark.plugins.normalization.embedding import register as register_embedding
+from perf_benchmark.plugins.normalization.gsm8k import register as register_gsm8k
+from perf_benchmark.plugins.normalization.longalpaca import register as register_longalpaca
+from perf_benchmark.plugins.normalization.longbench_v1 import register as register_longbench
+from perf_benchmark.plugins.normalization.openai_messages import register as register_openai_messages
 from perf_benchmark.plugins.normalization.openqa import register as register_normalization
+from perf_benchmark.plugins.normalization.rerank import register as register_rerank
+from perf_benchmark.plugins.normalization.sharegpt import register as register_sharegpt
 from perf_benchmark.plugins.saver.sqlite import register as register_saver
 from perf_benchmark.plugins.scheduler.closed_loop import register as register_scheduler
 from perf_benchmark.plugins.scheduler.sweep_concurrency import (
@@ -19,6 +26,13 @@ def register_plugins(registry: StageRegistry) -> None:
     register_duckdb_json(registry)
     register_excel(registry)
     register_normalization(registry)
+    register_gsm8k(registry)
+    register_openai_messages(registry)
+    register_longbench(registry)
+    register_sharegpt(registry)
+    register_longalpaca(registry)
+    register_embedding(registry)
+    register_rerank(registry)
     register_selector(registry)
     register_executor(registry)
     register_scheduler(registry)

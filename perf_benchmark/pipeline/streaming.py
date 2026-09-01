@@ -6,12 +6,12 @@ import re
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, TypeVar, cast
 
 import duckdb
 import pyarrow as pa
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import ContextMode, InputKind, Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.datasets import BatchPolicy
 from perf_benchmark.pipeline.payloads import PayloadRef
@@ -24,8 +24,12 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("session_id", pa.string(), nullable=False),
     pa.field("turn_id", pa.string(), nullable=False),
     pa.field("turn_ordinal", pa.int32(), nullable=False),
+    pa.field("input_kind", pa.string(), nullable=False),
+    pa.field("context_mode", pa.string(), nullable=False),
     pa.field("request_payload_ref", pa.string(), nullable=False),
     pa.field("request_payload_bytes", pa.int64(), nullable=False),
+    pa.field("recorded_response_payload_ref", pa.string()),
+    pa.field("recorded_response_payload_bytes", pa.int64()),
     pa.field("estimated_input_tokens", pa.int32(), nullable=False),
     pa.field("reference_output_tokens", pa.int32()),
     pa.field("created_at", pa.timestamp("us", tz="UTC")),
@@ -45,16 +49,6 @@ def streaming_settings(config: dict[str, Any]) -> tuple[int, str, Path | None]:
         raise ValueError("streaming.memory_limit must use KB, MB or GB")
     temporary = value.get("temp_directory")
     return rows, memory, Path(str(temporary)).expanduser() if temporary else None
-
-
-def dataset_cache_enabled(config: dict[str, Any]) -> bool:
-    value = config.get("streaming", {})
-    if not isinstance(value, dict):
-        raise TypeError("streaming must be an object")
-    enabled = value.get("dataset_cache", True)
-    if not isinstance(enabled, bool):
-        raise TypeError("streaming.dataset_cache must be a boolean")
-    return enabled
 
 
 def _byte_size(value: object, name: str) -> int:
@@ -115,8 +109,12 @@ class _ReplayBackend:
               session_id VARCHAR NOT NULL,
               turn_id VARCHAR NOT NULL,
               turn_ordinal INTEGER NOT NULL,
+              input_kind VARCHAR NOT NULL,
+              context_mode VARCHAR NOT NULL,
               request_payload_ref VARCHAR NOT NULL,
               request_payload_bytes BIGINT NOT NULL,
+              recorded_response_payload_ref VARCHAR,
+              recorded_response_payload_bytes BIGINT,
               estimated_input_tokens INTEGER NOT NULL,
               reference_output_tokens INTEGER,
               created_at TIMESTAMPTZ,
@@ -135,8 +133,12 @@ class _ReplayBackend:
 
     def open_cursor(self) -> None:
         self.reader = self.db.execute(
-            "SELECT * FROM canonical "
-            "ORDER BY source_order, session_id, turn_ordinal"
+            "WITH ordered AS ("
+            " SELECT canonical.*, min(source_order) OVER "
+            " (PARTITION BY session_id) AS session_order"
+            " FROM canonical"
+            ") SELECT * EXCLUDE(session_order) FROM ordered "
+            "ORDER BY session_order, session_id, turn_ordinal, source_order"
         ).to_arrow_reader(batch_size=self.batch_rows)
 
     def next_batch(self) -> pa.RecordBatch | None:
@@ -208,12 +210,15 @@ async def decode_sessions(
     seen: set[str] = set()
 
     def build_session(source_id: str, values: list[Turn]) -> Session:
+        metadata_source_id = values[0].metadata.get(
+            "source_session_id", source_id
+        )
         session = Session(
             id=f"{trial.id}:session-{current_order}",
             trial_id=trial.id,
             ordinal=current_order,
             turns=values,
-            metadata={"source_session_id": source_id},
+            metadata={"source_session_id": metadata_source_id},
         )
         session.link()
         return session
@@ -245,13 +250,37 @@ async def decode_sessions(
             metadata = json.loads(row["metadata_json"])
             if not isinstance(metadata, dict):
                 raise TypeError("canonical metadata must decode to an object")
+            input_kind = str(row["input_kind"])
+            if input_kind not in {"chat", "embedding", "rerank"}:
+                raise ValueError(f"unsupported canonical input_kind: {input_kind}")
+            context_mode = str(row["context_mode"])
+            if context_mode not in {"snapshot", "recorded", "live"}:
+                raise ValueError(
+                    f"unsupported canonical context_mode: {context_mode}"
+                )
+            response_ref_value = row["recorded_response_payload_ref"]
+            response_ref_bytes = row["recorded_response_payload_bytes"]
+            if (response_ref_value is None) != (response_ref_bytes is None):
+                raise ValueError("recorded response payload ref is incomplete")
+            if context_mode == "recorded" and response_ref_value is None:
+                raise ValueError("recorded Turn requires an assistant response payload")
             source_turn_id = str(row["turn_id"])
             turns.append(Turn(
                 id=f"{trial.id}:turn-{current_order}-{ordinal}",
                 ordinal=ordinal,
+                input_kind=cast(InputKind, input_kind),
+                context_mode=cast(ContextMode, context_mode),
                 request_payload_ref=PayloadRef(
                     str(row["request_payload_ref"]),
                     int(row["request_payload_bytes"]),
+                ),
+                recorded_response_payload_ref=(
+                    PayloadRef(
+                        str(row["recorded_response_payload_ref"]),
+                        int(row["recorded_response_payload_bytes"]),
+                    )
+                    if response_ref_value is not None
+                    else None
                 ),
                 estimated_input_tokens=int(row["estimated_input_tokens"]),
                 reference_output_tokens=(
@@ -260,9 +289,9 @@ async def decode_sessions(
                     else None
                 ),
                 metadata={
-                    **metadata,
                     "source_session_id": source_session_id,
                     "source_turn_id": source_turn_id,
+                    **metadata,
                 },
             ))
     if current_source_id is not None:
@@ -344,7 +373,6 @@ __all__ = [
     "CANONICAL_SCHEMA",
     "StreamingInput",
     "batch_policy",
-    "dataset_cache_enabled",
     "decode_sessions",
     "duckdb_connection",
     "streaming_settings",

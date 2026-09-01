@@ -5,16 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "perf-benchmark"
 version = "0.8.0"
-description = "Eight-stage OpenQA closed-loop benchmark kernel"
+description = "Streaming eight-stage LLM performance benchmark kernel"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "aiohttp>=3.9",
     "datasets>=4.0",
     "duckdb>=1.1",
-    "filelock>=3.16",
     "openpyxl>=3.1",
     "platformdirs>=4.3",
+    "portalocker[win32]>=4.1",
     "pyarrow>=17",
     "pyrefly>=0.60.0",
     "PyYAML>=6",
@@ -45,6 +45,7 @@ markers = [
     "performance_guardrail: opt-in client saturation acceptance test",
     "real_e2e: requires the configured local Ollama service and OpenQA files",
     "real_dataset: requires the local GSM8K, OpenQA, and SWE-Bench fixtures",
+    "real_dataset_performance: opt-in SWE normalization performance acceptance",
 ]
 
 [tool.ruff]

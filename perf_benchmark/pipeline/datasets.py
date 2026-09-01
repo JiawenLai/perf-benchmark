@@ -16,7 +16,11 @@ import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import LOADER_BATCH_LOADED
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.dataset_cache import CacheLease, DatasetCache
+from perf_benchmark.pipeline.dataset_cache import (
+    CacheLease,
+    DatasetCache,
+    dataset_cache_settings,
+)
 
 SOURCE_ORDER_COLUMN = "__pb_source_order"
 logger = logging.getLogger("perf_benchmark.pipeline.datasets")
@@ -41,7 +45,6 @@ class LocalDatasetPlan:
     source_kind: str
     files: tuple[Path, ...]
     identity: dict[str, object]
-    library_version: str
     infer_schema: Callable[[], pa.Schema]
     open_shard: Callable[[tuple[Path, ...], pa.Schema, int], SyncBatchBackend]
     implementation_revision: int = 1
@@ -243,36 +246,47 @@ class LocalDatasetSource:
     ) -> LocalDatasetSource:
         from perf_benchmark.pipeline.streaming import (
             batch_policy,
-            dataset_cache_enabled,
             streaming_settings,
         )
 
         policy = batch_policy(ctx.run.config)
         _, memory, temporary_root = streaming_settings(ctx.run.config)
+        cache_settings = dataset_cache_settings(
+            ctx.run.config,
+            base_dir=ctx.base_dir,
+        )
         memory_bytes = _memory_bytes(memory)
         workers = max(1, min(
             4,
             len(plan.files),
             max(1, memory_bytes // policy.max_batch_bytes),
         ))
-        cache = cache or DatasetCache()
+        cache = cache or DatasetCache(
+            cache_settings.root,
+            max_bytes=cache_settings.max_bytes,
+        )
         key = cache.key(
             source_kind=plan.source_kind,
             identity=plan.identity,
-            library_version=plan.library_version,
             implementation_revision=plan.implementation_revision,
             reader_batch_rows=policy.reader_batch_rows,
             files=plan.files,
         )
         loop = asyncio.get_running_loop()
-        lease = await loop.run_in_executor(
+        acquire_future = loop.run_in_executor(
             None,
             lambda: cache.acquire(
                 key,
-                enabled=dataset_cache_enabled(ctx.run.config),
+                enabled=cache_settings.enabled,
                 temporary_root=temporary_root,
             ),
         )
+        try:
+            lease = await asyncio.shield(acquire_future)
+        except asyncio.CancelledError:
+            lease = await acquire_future
+            await loop.run_in_executor(None, lease.close)
+            raise
         try:
             if lease.hit:
                 raw_schema = await loop.run_in_executor(

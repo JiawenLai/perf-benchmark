@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from importlib.metadata import version
 from pathlib import Path
 import shutil
 import tempfile
 from urllib.parse import urlparse
 
 import pyarrow as pa
+import pyarrow.csv as pa_csv
+import pyarrow.json as pa_json
+import pyarrow.parquet as pa_parquet
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
@@ -114,15 +116,12 @@ class _HFDatasetsPlan:
         self.features = None
 
     def infer_schema(self) -> pa.Schema:
-        backend = self._backend(self.files)
-        try:
-            schema = backend.open()
-            import datasets
+        schemas = [_infer_file_schema(self.dataset, path) for path in self.files]
+        schema = pa.unify_schemas(schemas, promote_options="permissive")
+        import datasets
 
-            self.features = datasets.Features.from_arrow_schema(schema)
-            return schema
-        finally:
-            backend.close()
+        self.features = datasets.Features.from_arrow_schema(schema)
+        return schema
 
     def open_shard(
         self,
@@ -178,7 +177,6 @@ class HFDatasetsLoader:
                     source_kind="hf-datasets",
                     files=local_files,
                     identity={"builder": dataset, "split": split},
-                    library_version=version("datasets"),
                     infer_schema=plan.infer_schema,
                     open_shard=plan.open_shard,
                 ),
@@ -227,6 +225,30 @@ def _all_local_files(dataset: str, data_files: object) -> tuple[Path, ...] | Non
     if not all(isinstance(item, str) and not urlparse(item).scheme for item in data_files):
         return None
     return tuple(Path(item) for item in data_files)
+
+
+def _infer_file_schema(dataset: str, path: Path) -> pa.Schema:
+    if dataset == "text":
+        return pa.schema([pa.field("text", pa.string())])
+    if dataset == "parquet":
+        return pa_parquet.read_schema(path)
+    if dataset == "csv":
+        options = (
+            pa_csv.ParseOptions(delimiter="\t")
+            if path.suffix.lower() == ".tsv"
+            else None
+        )
+        return pa_csv.open_csv(path, parse_options=options).schema
+    if dataset == "json":
+        return pa_json.open_json(path).schema
+    if dataset == "arrow":
+        with path.open("rb") as stream:
+            try:
+                return pa.ipc.open_file(stream).schema
+            except pa.ArrowInvalid:
+                stream.seek(0)
+                return pa.ipc.open_stream(stream).schema
+    raise ValueError("unsupported local Hugging Face builder")
 
 
 def register(registry: StageRegistry) -> None:

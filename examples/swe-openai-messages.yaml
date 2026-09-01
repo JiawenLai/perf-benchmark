@@ -1,0 +1,35 @@
+name: swe-openai-messages
+streaming:
+  reader_batch_rows: 32
+  target_batch_bytes: 16MiB
+  max_batch_bytes: 64MiB
+  prefetch_batches: 1
+  memory_limit: 512MB
+pipeline:
+  loader:
+    plugin: duckdb-json
+    settings:
+      source: /Users/zcw/Downloads/sangfor/性能测试工具/swe_bench_openai_new_matched_v6
+      format: unstructured
+  normalization:
+    plugin: openai-messages
+    settings:
+      multi_turn: false
+      live_continuation: false
+  selector:
+    plugin: token-length
+    settings: {input_tokens_gt: 0, output_tokens_lt: 100000, limit: 10}
+  executor:
+    plugin: openai-chat
+    settings: {base_url: http://127.0.0.1:8000, model: benchmark-model}
+  scheduler:
+    plugin: closed-loop
+    settings: {concurrency: 1}
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings: {path: debug/results/swe-openai-messages.db}
+  exporter:
+    plugin: console

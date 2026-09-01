@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from importlib.metadata import version
 from pathlib import Path
 
 import pyarrow as pa
@@ -135,7 +134,6 @@ class ExcelLoader:
                 source_kind="excel",
                 files=files,
                 identity={"sheet": sheet},
-                library_version=version("openpyxl"),
                 infer_schema=plan.infer_schema,
                 open_shard=plan.open_shard,
             ),

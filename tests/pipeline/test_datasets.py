@@ -1,9 +1,9 @@
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 import time
 
 import pyarrow as pa
-import pytest
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.dataset_cache import DatasetCache
@@ -14,7 +14,6 @@ from perf_benchmark.pipeline.datasets import (
     SOURCE_ORDER_COLUMN,
     split_record_batch,
 )
-from perf_benchmark.pipeline.streaming import dataset_cache_enabled
 
 
 def test_record_batch_is_split_by_byte_budget() -> None:
@@ -25,16 +24,6 @@ def test_record_batch_is_split_by_byte_budget() -> None:
     parts = list(split_record_batch(batch, policy))
     assert sum(part.num_rows for part in parts) == 10
     assert all(part.nbytes <= 4000 or part.num_rows == 1 for part in parts)
-
-
-def test_dataset_cache_is_enabled_by_default_and_can_be_disabled() -> None:
-    assert dataset_cache_enabled({}) is True
-    assert dataset_cache_enabled({"streaming": {"dataset_cache": False}}) is False
-
-
-def test_dataset_cache_setting_requires_boolean() -> None:
-    with pytest.raises(TypeError, match="streaming.dataset_cache must be a boolean"):
-        dataset_cache_enabled({"streaming": {"dataset_cache": "false"}})
 
 
 @dataclass
@@ -91,16 +80,18 @@ async def test_local_dataset_source_builds_parallel_cache_and_reuses_it(
         source_kind="fixture",
         files=files,
         identity={"format": "fixture"},
-        library_version="1",
         infer_schema=lambda: pa.schema([pa.field("value", pa.int64())]),
         open_shard=lambda shard, schema, memory: _FileBackend(shard, state),
     )
-    ctx = stage_context("loader", run=Run(name="cache-miss"))
+    first_run = Run(name="cache-miss")
+    ctx = stage_context("loader", run=first_run)
     ctx.run.config["streaming"]["dataset_cache"] = True
     cache = DatasetCache(tmp_path / "cache")
 
     first = await LocalDatasetSource.open(plan, ctx, cache=cache)
+    first_schema = first.schema
     first_rows = await _read_rows(first)
+    first_events = first_run.event_counts["loader.batch.loaded"]
 
     assert [row["value"] for row in first_rows] == list(range(8))
     assert [row[SOURCE_ORDER_COLUMN] for row in first_rows] == list(range(8))
@@ -113,13 +104,98 @@ async def test_local_dataset_source_builds_parallel_cache_and_reuses_it(
         source_kind="fixture",
         files=files,
         identity={"format": "fixture"},
-        library_version="1",
         infer_schema=fail,
         open_shard=lambda shard, schema, memory: fail(),
     )
-    cached_ctx = stage_context("loader", run=Run(name="cache-hit"))
+    cached_run = Run(name="cache-hit")
+    cached_ctx = stage_context("loader", run=cached_run)
     cached_ctx.run.config["streaming"]["dataset_cache"] = True
     second = await LocalDatasetSource.open(cached_plan, cached_ctx, cache=cache)
+    assert second.schema.equals(first_schema)
     second_rows = await _read_rows(second)
 
     assert second_rows == first_rows
+    assert cached_run.event_counts["loader.batch.loaded"] == first_events
+
+    disabled_run = Run(name="cache-disabled")
+    disabled_ctx = stage_context("loader", run=disabled_run)
+    disabled = await LocalDatasetSource.open(plan, disabled_ctx, cache=cache)
+    assert disabled.schema.equals(first_schema)
+    disabled_rows = await _read_rows(disabled)
+
+    assert disabled_rows == first_rows
+    assert disabled_run.event_counts["loader.batch.loaded"] == first_events
+
+
+async def test_local_dataset_source_cancel_cleans_unpublished_shards(
+    tmp_path,
+    stage_context,
+) -> None:
+    files = tuple(tmp_path / f"{index}.txt" for index in range(40))
+    for index, path in enumerate(files):
+        path.write_text(str(index))
+    state = _Concurrency()
+    plan = LocalDatasetPlan(
+        source_kind="fixture",
+        files=files,
+        identity={"format": "fixture"},
+        infer_schema=lambda: pa.schema([pa.field("value", pa.int64())]),
+        open_shard=lambda shard, schema, memory: _FileBackend(shard, state),
+    )
+    ctx = stage_context("loader", run=Run(name="cancel"))
+    ctx.run.config["streaming"]["dataset_cache"] = True
+    cache = DatasetCache(tmp_path / "cache")
+    source = await LocalDatasetSource.open(plan, ctx, cache=cache)
+    stream = source.batches()
+
+    await anext(stream)
+    await stream.aclose()
+    await asyncio.wait_for(source.close(), timeout=2)
+    await source.close()
+
+    assert not any(
+        (entry / "complete").is_file()
+        for entry in cache.entries.iterdir()
+        if entry.is_dir()
+    )
+
+
+async def test_concurrent_sources_build_one_cache_entry(
+    tmp_path,
+    stage_context,
+) -> None:
+    files = tuple(tmp_path / f"{index}.txt" for index in range(4))
+    for index, path in enumerate(files):
+        path.write_text(str(index))
+    state = _Concurrency()
+    schema_calls = 0
+
+    def infer_schema() -> pa.Schema:
+        nonlocal schema_calls
+        schema_calls += 1
+        return pa.schema([pa.field("value", pa.int64())])
+
+    plan = LocalDatasetPlan(
+        source_kind="fixture",
+        files=files,
+        identity={"format": "fixture"},
+        infer_schema=infer_schema,
+        open_shard=lambda shard, schema, memory: _FileBackend(shard, state),
+    )
+    cache = DatasetCache(tmp_path / "cache")
+
+    async def read(name: str) -> list[dict]:
+        ctx = stage_context("loader", run=Run(name=name))
+        ctx.run.config["streaming"]["dataset_cache"] = True
+        source = await LocalDatasetSource.open(plan, ctx, cache=cache)
+        return await _read_rows(source)
+
+    first, second = await asyncio.gather(read("first"), read("second"))
+
+    assert first == second
+    assert schema_calls == 1
+    assert len([
+        entry
+        for entry in cache.entries.iterdir()
+        if (entry / "complete").is_file()
+    ]) == 1
