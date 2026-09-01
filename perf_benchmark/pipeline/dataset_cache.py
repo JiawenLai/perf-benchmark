@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 from importlib.metadata import version
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ import pyarrow as pa
 
 MAX_CACHE_BYTES = 10 * 1024**3
 CACHE_FORMAT_VERSION = 1
+logger = logging.getLogger("perf_benchmark.pipeline.dataset_cache")
 
 
 @dataclass(slots=True)
@@ -42,7 +44,16 @@ class CacheLease:
         size = _directory_size(self.directory)
         if size > self.cache.max_bytes:
             return False
-        self.cache._evict_for(size, exclude=self.key)
+        removed_entries, removed_bytes = self.cache._evict_for(
+            size,
+            exclude=self.key,
+        )
+        if removed_entries:
+            logger.info(
+                "dataset cache LRU removed_entries=%d removed_bytes=%d",
+                removed_entries,
+                removed_bytes,
+            )
         destination = self.cache.entries / self.key
         if destination.exists():
             shutil.rmtree(self.directory)
@@ -98,17 +109,18 @@ class DatasetCache:
         removed_bytes = 0
         skipped = 0
         for entry in sorted(self.entries.iterdir()):
-            if not entry.is_dir():
+            if not entry.is_dir() or entry.name.startswith("."):
                 continue
-            if not (entry / "complete").is_file():
-                continue
-            lock = FileLock(self.locks / f"{entry.name}.lock")
+            lock = _file_lock(self.locks / f"{entry.name}.lock")
             try:
                 lock.acquire(timeout=0)
             except Timeout:
                 skipped += 1
                 continue
             try:
+                if not (entry / "complete").is_file():
+                    shutil.rmtree(entry, ignore_errors=True)
+                    continue
                 size = _directory_size(entry)
                 shutil.rmtree(entry)
                 removed_entries += 1
@@ -177,13 +189,21 @@ class DatasetCache:
                 dir=str(temporary_root) if temporary_root is not None else None,
             ))
             return CacheLease(self, key, False, False, directory, None)
-        lock = FileLock(self.locks / f"{key}.lock")
+        lock = _file_lock(self.locks / f"{key}.lock")
         lock.acquire()
         entry = self.entries / key
         if self._valid_entry(entry):
             self.touch(entry)
+            removed_entries, removed_bytes = self._evict_for(0, exclude=key)
+            if removed_entries:
+                logger.info(
+                    "dataset cache LRU removed_entries=%d removed_bytes=%d",
+                    removed_entries,
+                    removed_bytes,
+                )
             return CacheLease(self, key, True, True, entry, lock)
         if entry.exists():
+            logger.info("dataset cache corruption rebuild key=%s", key)
             shutil.rmtree(entry, ignore_errors=True)
         directory = self.entries / f".{key}.{uuid4().hex}.tmp"
         directory.mkdir(mode=0o700)
@@ -211,12 +231,18 @@ class DatasetCache:
             return False
         return True
 
-    def _evict_for(self, incoming: int, *, exclude: str) -> None:
+    def _evict_for(self, incoming: int, *, exclude: str) -> tuple[int, int]:
         entries = []
         total = 0
+        removed_entries = 0
+        removed_bytes = 0
         for entry in self.entries.iterdir():
             complete = entry / "complete"
-            if not entry.is_dir() or not complete.is_file():
+            if (
+                not entry.is_dir()
+                or entry.name.startswith(".")
+                or not complete.is_file()
+            ):
                 continue
             size = _directory_size(entry)
             total += size
@@ -225,7 +251,7 @@ class DatasetCache:
         for _, entry, size in sorted(entries):
             if total + incoming <= self.max_bytes:
                 break
-            lock = FileLock(self.locks / f"{entry.name}.lock")
+            lock = _file_lock(self.locks / f"{entry.name}.lock")
             try:
                 lock.acquire(timeout=0)
             except Timeout:
@@ -234,8 +260,11 @@ class DatasetCache:
                 if entry.exists():
                     shutil.rmtree(entry)
                     total -= size
+                    removed_entries += 1
+                    removed_bytes += size
             finally:
                 lock.release()
+        return removed_entries, removed_bytes
 
     @staticmethod
     def _prepare_directory(path: Path) -> None:
@@ -253,7 +282,7 @@ class DatasetCache:
             if len(pieces) < 4:
                 continue
             key = pieces[1]
-            lock = FileLock(self.locks / f"{key}.lock")
+            lock = _file_lock(self.locks / f"{key}.lock")
             try:
                 lock.acquire(timeout=0)
             except Timeout:
@@ -266,6 +295,10 @@ class DatasetCache:
 
 def _directory_size(path: Path) -> int:
     return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+
+
+def _file_lock(path: Path) -> FileLock:
+    return FileLock(path, thread_local=False)
 
 
 __all__ = [

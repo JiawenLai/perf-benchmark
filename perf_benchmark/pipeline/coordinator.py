@@ -35,6 +35,7 @@ from perf_benchmark.pipeline.contracts import (
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.streaming import (
     StreamingInput,
+    dataset_cache_enabled,
     streaming_settings,
 )
 from perf_benchmark.pipeline.trials import TrialController
@@ -397,6 +398,7 @@ class Coordinator:
                     f"pipeline.{stage}.settings must be an object"
                 )
         streaming_settings(config)
+        dataset_cache_enabled(config)
 
 
 __all__ = ["Coordinator"]
