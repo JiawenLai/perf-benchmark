@@ -53,10 +53,8 @@ async def test_hf_datasets_streams_common_formats(
             for row in batch.to_pylist()
         ]
     finally:
-        cache_dir = source._backend.cache_dir
         await source.close()
     assert [row[SOURCE_ORDER_COLUMN] for row in rows] == [0, 1]
-    assert not cache_dir.exists()
     assert run.event_counts["loader.batch.loaded"] >= 1
 
 

@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from importlib.metadata import version
 from pathlib import Path
 
 import pyarrow as pa
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.datasets import ThreadedDatasetSource, resolve_local_files
+from perf_benchmark.pipeline.contracts import DatasetSource
+from perf_benchmark.pipeline.datasets import (
+    LocalDatasetPlan,
+    LocalDatasetSource,
+    SyncBatchBackend,
+    resolve_local_files,
+)
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import batch_policy
 
@@ -86,8 +93,31 @@ class _ExcelBackend:
         return pa.Table.from_pylist(values) if values else None
 
 
+class _ExcelPlan:
+    def __init__(self, files: tuple[Path, ...], sheet: str, reader_rows: int) -> None:
+        self.files = files
+        self.sheet = sheet
+        self.reader_rows = reader_rows
+
+    def infer_schema(self) -> pa.Schema:
+        backend = _ExcelBackend(self.files, self.sheet, self.reader_rows)
+        try:
+            return backend.open()
+        finally:
+            backend.close()
+
+    def open_shard(
+        self,
+        files: tuple[Path, ...],
+        schema: pa.Schema,
+        memory_bytes: int,
+    ) -> SyncBatchBackend:
+        del schema, memory_bytes
+        return _ExcelBackend(files, self.sheet, self.reader_rows)
+
+
 class ExcelLoader:
-    async def open(self, run: Run, ctx: StageContext) -> ThreadedDatasetSource:
+    async def open(self, run: Run, ctx: StageContext) -> DatasetSource:
         del run
         sheet = ctx.settings.get("sheet")
         if not isinstance(sheet, str) or not sheet:
@@ -99,18 +129,18 @@ class ExcelLoader:
             source_value, base_dir=ctx.base_dir, suffixes=frozenset({".xlsx"})
         )
         policy = batch_policy(ctx.run.config)
-        source = ThreadedDatasetSource(
-            _ExcelBackend(files, sheet, policy.reader_batch_rows),
-            policy,
+        plan = _ExcelPlan(files, sheet, policy.reader_batch_rows)
+        return await LocalDatasetSource.open(
+            LocalDatasetPlan(
+                source_kind="excel",
+                files=files,
+                identity={"sheet": sheet},
+                library_version=version("openpyxl"),
+                infer_schema=plan.infer_schema,
+                open_shard=plan.open_shard,
+            ),
             ctx,
-            source_kind="excel",
         )
-        try:
-            await source.start()
-        except BaseException:
-            await source.close()
-            raise
-        return source
 
 
 def register(registry: StageRegistry) -> None:

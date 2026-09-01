@@ -47,6 +47,16 @@ def streaming_settings(config: dict[str, Any]) -> tuple[int, str, Path | None]:
     return rows, memory, Path(str(temporary)).expanduser() if temporary else None
 
 
+def dataset_cache_enabled(config: dict[str, Any]) -> bool:
+    value = config.get("streaming", {})
+    if not isinstance(value, dict):
+        raise TypeError("streaming must be an object")
+    enabled = value.get("dataset_cache", True)
+    if not isinstance(enabled, bool):
+        raise TypeError("streaming.dataset_cache must be a boolean")
+    return enabled
+
+
 def _byte_size(value: object, name: str) -> int:
     if isinstance(value, int):
         size = value
@@ -334,6 +344,7 @@ __all__ = [
     "CANONICAL_SCHEMA",
     "StreamingInput",
     "batch_policy",
+    "dataset_cache_enabled",
     "decode_sessions",
     "duckdb_connection",
     "streaming_settings",
