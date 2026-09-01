@@ -12,15 +12,21 @@ from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.pipeline.payloads import PayloadRef, PayloadStore
+from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
 from perf_benchmark.plugins.loader.duckdb_json import DuckDBJSONLoader
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
+from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
+from perf_benchmark.plugins.normalization.openai_messages import (
+    OpenAIMessagesNormalization,
+)
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 DATA_ROOT = Path("/Users/zcw/Downloads/sangfor/性能测试工具")
 GSM8K = DATA_ROOT / "gsm8k"
 OPEN_QA = DATA_ROOT / "open_qa.jsonl"
 SWE_BENCH = DATA_ROOT / "swe_bench_openai_new_matched_v6"
+TOKENIZER = Path(__file__).resolve().parents[2] / "repository/tokenizer/qwen3-5/tokenizer.json"
 MAX_BATCH_BYTES = 64 * 1024 * 1024
 
 pytestmark = [
@@ -113,6 +119,59 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
         await events.close()
 
 
+async def _normalize_first(
+    loader,
+    loader_settings: dict,
+    normalizer,
+    normalization_settings: dict,
+    tmp_path: Path,
+):
+    run = Run(name="real-normalization-dataset")
+    events = EventDispatcher(
+        run, HookRegistry(), {}, HookContext(run.id, run.name, tmp_path)
+    )
+    config = {
+        "streaming": {
+            "reader_batch_rows": 32,
+            "target_batch_bytes": "16MiB",
+            "max_batch_bytes": "64MiB",
+            "prefetch_batches": 1,
+            "memory_limit": "512MB",
+            "temp_directory": str(tmp_path / "duckdb"),
+        },
+        "pipeline": {
+            "loader": {"plugin": "fixture", "settings": loader_settings},
+            "normalization": {
+                "plugin": "fixture",
+                "settings": normalization_settings,
+            },
+        },
+    }
+    payloads = PayloadStore(tmp_path)
+    context = RunContext(
+        run.id,
+        run.name,
+        config,
+        tmp_path,
+        events,
+        CancellationToken(),
+        payloads,
+    )
+    source = await loader.open(run, context.stage("loader"))
+    stream = normalizer.transform(source, run, context.stage("normalization"))
+    try:
+        batch = await anext(stream)
+        row = batch.to_pylist()[0]
+        ref = PayloadRef(row["request_payload_ref"], row["request_payload_bytes"])
+        payload = b"".join([chunk async for chunk in payloads.read(ref)])
+        return batch, row, payload
+    finally:
+        await stream.aclose()
+        await source.close()
+        await payloads.close()
+        await events.close()
+
+
 def _require(path: Path) -> None:
     if not path.exists():
         pytest.skip(f"local fixture does not exist: {path}")
@@ -168,6 +227,42 @@ async def test_swe_bench_json_directory_loader(tmp_path) -> None:
         SOURCE_ORDER_COLUMN,
     )
     _assert_bounded_and_ordered(result)
+
+
+async def test_gsm8k_real_first_batch_normalizes(tmp_path) -> None:
+    _require(GSM8K)
+    _require(TOKENIZER)
+    batch, row, payload = await _normalize_first(
+        HFDatasetsLoader(),
+        {
+            "dataset": "parquet",
+            "data_files": [str(GSM8K / "main/test-00000-of-00001.parquet")],
+            "split": "train",
+        },
+        GSM8KNormalization(),
+        {"tokenizer_path": str(TOKENIZER)},
+        tmp_path,
+    )
+    assert batch.schema.equals(CANONICAL_SCHEMA)
+    assert row["input_kind"] == "chat"
+    assert row["reference_output_tokens"] > 0
+    assert b"\\\\boxed{}" in payload
+
+
+async def test_swe_real_first_batch_normalizes_openai_snapshot(tmp_path) -> None:
+    _require(SWE_BENCH)
+    batch, row, payload = await _normalize_first(
+        DuckDBJSONLoader(),
+        {"source": str(SWE_BENCH), "format": "unstructured"},
+        OpenAIMessagesNormalization(),
+        {"multi_turn": False},
+        tmp_path,
+    )
+    assert batch.schema.equals(CANONICAL_SCHEMA)
+    assert row["context_mode"] == "snapshot"
+    assert row["estimated_input_tokens"] > 0
+    assert row["reference_output_tokens"] > 0
+    assert b'"messages"' in payload and b'"tools"' in payload
 
 
 def _assert_bounded_and_ordered(result: ScanResult) -> None:

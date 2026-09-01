@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "perf-benchmark"
 version = "0.8.0"
-description = "Eight-stage OpenQA closed-loop benchmark kernel"
+description = "Streaming eight-stage LLM performance benchmark kernel"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

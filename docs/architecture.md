@@ -1,24 +1,24 @@
-# 八阶段 OpenQA 基准内核
+# 八阶段 LLM 基准内核
 
 ## 固定数据流
 
 | Stage | 输入 | 输出与责任 |
 | --- | --- | --- |
-| loader | 空 Run | 原始 JSONL object 列表 |
-| normalization | raw_records | Run/Trial/Session/Turn 四层结构 |
-| selector | 已归一化 Run | tokenizer 过滤后的完整 Session |
+| loader | 数据集配置 | 有界 raw Arrow batch |
+| normalization | raw Arrow batch | canonical Arrow batch 与 PayloadRef |
+| selector | canonical Arrow stream | 筛选后的完整 Session rows |
 | executor | Run + StageContext | lazy `ExecutorFactory` |
 | scheduler | Run + RunContext.factory | 状态、响应和原始 measurements |
 | metrics | 完成调度的 Run | 各层派生 metrics |
 | saver | Run | SQLite database artifact |
 | exporter | Run | 控制台摘要 |
 
-所有 Stage 必须显式配置。除 executor 返回 factory 外，Plugin 必须返回同一个 Run。
+所有 Stage 必须显式配置。Normalization 和 Selector 逐批流式转换；直到 ReplayStore 解码时，
+canonical row 才成为 `Session` 和 `Turn` 领域对象。
 
 ## Plugin、Strategy 与 Hook
 
-Stage Plugin 完整替换阶段实现，按 Stage 分包并由 `StageRegistry` 管理。外部包通过
-`perf_benchmark.plugins` entrypoint 或 `plugins.modules/manifests` 注册。
+Stage Plugin 完整替换阶段实现，按 Stage 分包并由 `StageRegistry` 显式注册，不做自动扫描。
 
 runtime、SSE、固定并发、未来 retry/backoff 都是 Executor 或 Scheduler 的内部策略，不通过
 Hook 决定控制流。
@@ -35,7 +35,10 @@ Lifecycle Hook 由独立 `HookRegistry` 和 `EventDispatcher` 管理。Fact Even
 closed-loop scheduler 仅在存在 pending Turn 时创建 runtime。一个 Run 只创建一个 runtime 和
 一个 `aiohttp.ClientSession`。Session 内 Turn 串行，不同 Session 由固定 worker 并发。
 
-runtime 固定调用 `/v1/chat/completions`，使用 streaming 和 usage，按 Session 组装历史。
+openai-chat runtime 固定调用 `/v1/chat/completions`，使用 streaming 和 usage。Snapshot Turn
+直接流式转发完整 canonical 请求输入；recorded Turn 用数据集回答组装历史；live Turn 用上一轮
+实测回答组装历史。所有正文都只存在 PayloadStore，Session/Turn、Hook、日志和 SQLite 只保留
+引用或统计值。
 `stream.chunk.received` 先记录 `perf_counter_ns` 和 Turn measurements，再投递 background Hook，
 避免 Handler 耗时进入 TTFT、ITL 和 TPOT。
 

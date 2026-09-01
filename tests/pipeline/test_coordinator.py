@@ -9,7 +9,16 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     registry = create_registry()
     expected = {
         "loader": ("duckdb-json", "excel", "hf-datasets"),
-        "normalization": ("openqa",),
+        "normalization": (
+            "embedding",
+            "gsm8k",
+            "longalpaca",
+            "longbench_v1",
+            "openai-messages",
+            "openqa",
+            "rerank",
+            "sharegpt",
+        ),
         "selector": ("token-length",), "executor": ("openai-chat",),
         "scheduler": ("closed-loop", "sweep-concurrency"),
         "metrics": ("standard",),
