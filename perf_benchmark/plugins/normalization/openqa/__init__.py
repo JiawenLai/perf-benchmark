@@ -1,14 +1,12 @@
 from collections.abc import Mapping
 from typing import Any
 
-from tokenizers import Tokenizer
-
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.plugins.normalization._support import (
     AdapterNormalization,
     Draft,
     required_text,
-    tokens,
+    token_texts,
 )
 
 
@@ -17,7 +15,6 @@ class OpenQANormalization(AdapterNormalization):
         self,
         record: Mapping[str, Any],
         source_order: int,
-        tokenizer: Tokenizer | None,
         settings: Mapping[str, Any],
     ):
         del settings
@@ -31,8 +28,8 @@ class OpenQANormalization(AdapterNormalization):
             str(record.get("turn_id") or f"{identifier}:turn-1"),
             int(record.get("turn_ordinal", 0)),
             {"messages": [{"role": "user", "content": question}]},
-            tokens(tokenizer, question),
-            tokens(tokenizer, answers[0]),
+            token_texts(question),
+            token_texts(answers[0]),
         )
 
 

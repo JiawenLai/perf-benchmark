@@ -40,6 +40,7 @@ def stage_context(tmp_path: Path):
                 "max_batch_bytes": "64KiB",
                 "prefetch_batches": 1,
                 "memory_limit": "64MB",
+                "dataset_cache": False,
             },
             "pipeline": {stage: {"plugin": "fixture", "settings": settings or {}}},
         }

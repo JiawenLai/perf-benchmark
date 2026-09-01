@@ -6,10 +6,20 @@ import tempfile
 from urllib.parse import urlparse
 
 import pyarrow as pa
+import pyarrow.csv as pa_csv
+import pyarrow.json as pa_json
+import pyarrow.parquet as pa_parquet
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.datasets import ThreadedDatasetSource, resolve_local_files
+from perf_benchmark.pipeline.contracts import DatasetSource
+from perf_benchmark.pipeline.datasets import (
+    LocalDatasetPlan,
+    LocalDatasetSource,
+    SyncBatchBackend,
+    ThreadedDatasetSource,
+    resolve_local_files,
+)
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
 from perf_benchmark.pipeline.streaming import batch_policy, streaming_settings
 
@@ -24,12 +34,21 @@ _SUFFIXES = {
 
 
 class _HFDatasetsBackend:
-    def __init__(self, dataset, data_files, split, cache_dir, reader_rows) -> None:
+    def __init__(
+        self,
+        dataset,
+        data_files,
+        split,
+        cache_dir,
+        reader_rows,
+        features=None,
+    ) -> None:
         self.dataset = dataset
         self.data_files = data_files
         self.split = split
         self.cache_dir = cache_dir
         self.reader_rows = reader_rows
+        self.features = features
         self.iterator = None
         self.first: pa.Table | None = None
 
@@ -43,6 +62,7 @@ class _HFDatasetsBackend:
             split=self.split,
             streaming=True,
             cache_dir=str(self.cache_dir),
+            features=self.features,
         )
         if not isinstance(loaded, datasets.IterableDataset):
             raise TypeError("hf-datasets loader requires one streaming split")
@@ -79,8 +99,60 @@ class _HFDatasetsBackend:
         shutil.rmtree(self.cache_dir, ignore_errors=True)
 
 
+class _HFDatasetsPlan:
+    def __init__(
+        self,
+        dataset: str,
+        files: tuple[Path, ...],
+        split: str,
+        reader_rows: int,
+        temporary_root: Path | None,
+    ) -> None:
+        self.dataset = dataset
+        self.files = files
+        self.split = split
+        self.reader_rows = reader_rows
+        self.temporary_root = temporary_root
+        self.features = None
+
+    def infer_schema(self) -> pa.Schema:
+        schemas = [_infer_file_schema(self.dataset, path) for path in self.files]
+        schema = pa.unify_schemas(schemas, promote_options="permissive")
+        import datasets
+
+        self.features = datasets.Features.from_arrow_schema(schema)
+        return schema
+
+    def open_shard(
+        self,
+        files: tuple[Path, ...],
+        schema: pa.Schema,
+        memory_bytes: int,
+    ) -> SyncBatchBackend:
+        del schema, memory_bytes
+        if self.features is None:
+            raise RuntimeError("Hugging Face schema was not inferred")
+        return self._backend(files, features=self.features)
+
+    def _backend(self, files: tuple[Path, ...], features=None) -> _HFDatasetsBackend:
+        if self.temporary_root is not None:
+            self.temporary_root.mkdir(parents=True, exist_ok=True)
+        cache_dir = Path(tempfile.mkdtemp(
+            prefix="perf-benchmark-hf-",
+            dir=str(self.temporary_root) if self.temporary_root is not None else None,
+        ))
+        return _HFDatasetsBackend(
+            self.dataset,
+            [str(path) for path in files],
+            self.split,
+            cache_dir,
+            self.reader_rows,
+            features,
+        )
+
+
 class HFDatasetsLoader:
-    async def open(self, run: Run, ctx: StageContext) -> ThreadedDatasetSource:
+    async def open(self, run: Run, ctx: StageContext) -> DatasetSource:
         del run
         dataset = ctx.settings.get("dataset")
         split = ctx.settings.get("split")
@@ -90,13 +162,32 @@ class HFDatasetsLoader:
             raise ValueError("hf-datasets split is required")
         data_files = _data_files(dataset, ctx.settings.get("data_files"), ctx.base_dir)
         _, _, temp_root = streaming_settings(ctx.run.config)
+        policy = batch_policy(ctx.run.config)
+        local_files = _all_local_files(dataset, data_files)
+        if local_files is not None:
+            plan = _HFDatasetsPlan(
+                dataset,
+                local_files,
+                split,
+                policy.reader_batch_rows,
+                temp_root,
+            )
+            return await LocalDatasetSource.open(
+                LocalDatasetPlan(
+                    source_kind="hf-datasets",
+                    files=local_files,
+                    identity={"builder": dataset, "split": split},
+                    infer_schema=plan.infer_schema,
+                    open_shard=plan.open_shard,
+                ),
+                ctx,
+            )
         if temp_root is not None:
             temp_root.mkdir(parents=True, exist_ok=True)
         cache_dir = Path(tempfile.mkdtemp(
             prefix="perf-benchmark-hf-",
             dir=str(temp_root) if temp_root is not None else None,
         ))
-        policy = batch_policy(ctx.run.config)
         source = ThreadedDatasetSource(
             _HFDatasetsBackend(dataset, data_files, split, cache_dir, policy.reader_batch_rows),
             policy,
@@ -126,6 +217,38 @@ def _data_files(dataset: str, value: object, base_dir: Path) -> object:
         files = resolve_local_files(local, base_dir=base_dir, suffixes=_SUFFIXES[dataset])
         resolved.extend(str(path) for path in files)
     return resolved
+
+
+def _all_local_files(dataset: str, data_files: object) -> tuple[Path, ...] | None:
+    if dataset not in _BUILDERS or not isinstance(data_files, list):
+        return None
+    if not all(isinstance(item, str) and not urlparse(item).scheme for item in data_files):
+        return None
+    return tuple(Path(item) for item in data_files)
+
+
+def _infer_file_schema(dataset: str, path: Path) -> pa.Schema:
+    if dataset == "text":
+        return pa.schema([pa.field("text", pa.string())])
+    if dataset == "parquet":
+        return pa_parquet.read_schema(path)
+    if dataset == "csv":
+        options = (
+            pa_csv.ParseOptions(delimiter="\t")
+            if path.suffix.lower() == ".tsv"
+            else None
+        )
+        return pa_csv.open_csv(path, parse_options=options).schema
+    if dataset == "json":
+        return pa_json.open_json(path).schema
+    if dataset == "arrow":
+        with path.open("rb") as stream:
+            try:
+                return pa.ipc.open_file(stream).schema
+            except pa.ArrowInvalid:
+                stream.seek(0)
+                return pa.ipc.open_stream(stream).schema
+    raise ValueError("unsupported local Hugging Face builder")
 
 
 def register(registry: StageRegistry) -> None:

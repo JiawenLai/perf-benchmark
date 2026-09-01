@@ -12,15 +12,17 @@ from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA, streaming_settin
 from perf_benchmark.plugins.normalization._support import (
     AdapterNormalization,
     Draft,
+    combine_tokens,
+    compact_json_text,
+    message_tokens,
     parse_created,
     required_text,
     setting_bool,
+    token_texts,
 )
 
 
 class OpenAIMessagesNormalization(AdapterNormalization):
-    requires_tokenizer = False
-
     def transform(self, source, run, ctx):
         multi_turn = setting_bool(ctx.settings, "multi_turn")
         if setting_bool(ctx.settings, "live_continuation"):
@@ -35,7 +37,7 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             batch_rows, _, _ = streaming_settings(ctx.run.config)
             pending = []
             try:
-                async for row in self.canonical_rows(source, run, ctx, None):
+                async for row in self.canonical_rows(source, run, ctx):
                     pending.append(row)
                     if len(pending) >= batch_rows:
                         await database.insert(
@@ -71,8 +73,7 @@ class OpenAIMessagesNormalization(AdapterNormalization):
         return generate()
 
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
-                         tokenizer, settings: Mapping[str, Any]):
-        del tokenizer
+                         settings: Mapping[str, Any]):
         identifier = required_text(record, "id")
         source_session = required_text(record, "token_name")
         created = parse_created(record.get("created"))
@@ -81,11 +82,6 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             isinstance(item, Mapping) for item in messages
         ):
             raise ValueError("messages must be a non-empty object array")
-        usage = record.get("usage")
-        if not isinstance(usage, Mapping):
-            raise TypeError("usage must be an object")
-        prompt_tokens = _usage(usage, "prompt_tokens")
-        completion_tokens = _usage(usage, "completion_tokens")
         request: dict[str, object] = {"messages": messages}
         tools = record.get("tools")
         if tools is not None:
@@ -94,24 +90,47 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             request["tools"] = tools
         if record.get("tool_choice") is not None:
             request["tool_choice"] = record["tool_choice"]
+        if any(message.get("token_count") is not None for message in messages):
+            input_tokens = combine_tokens(*(
+                message_tokens(message, _message_text(message))
+                for message in messages
+            ))
+            request_extras = {
+                name: request[name]
+                for name in ("tools", "tool_choice")
+                if name in request
+            }
+            if request_extras:
+                input_tokens = combine_tokens(
+                    input_tokens,
+                    token_texts(compact_json_text(request_extras)),
+                )
+        else:
+            input_tokens = token_texts(compact_json_text(request))
+        response = record.get("response_body_content")
+        output_tokens = (
+            token_texts(
+                response if isinstance(response, str) else compact_json_text(response)
+            )
+            if response is not None
+            else None
+        )
         multi_turn = setting_bool(settings, "multi_turn")
         yield Draft(
             source_session if multi_turn else identifier,
             identifier,
             0,
             request,
-            prompt_tokens,
-            completion_tokens,
+            input_tokens,
+            output_tokens,
             created_at=created,
             metadata={"source_session_id": source_session},
         )
 
 
-def _usage(usage: Mapping[str, Any], name: str) -> int:
-    value = usage.get(name)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"usage.{name} must be a non-negative integer")
-    return value
+def _message_text(message: Mapping[str, Any]) -> str:
+    content = message.get("content")
+    return content if isinstance(content, str) else compact_json_text(message)
 
 
 _CREATE = """

@@ -1,15 +1,13 @@
 from collections.abc import Mapping
 from typing import Any
 
-from tokenizers import Tokenizer
-
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, required_text, tokens
+from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, fixed_tokens, required_text, token_texts
 
 
 class RerankNormalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
-                         tokenizer: Tokenizer | None, settings: Mapping[str, Any]):
+                         settings: Mapping[str, Any]):
         del settings
         query = required_text(record, "query")
         documents = record.get("documents")
@@ -20,7 +18,7 @@ class RerankNormalization(AdapterNormalization):
         identifier = str(record.get("id") or f"rerank-{source_order + 1}")
         yield Draft(identifier, f"{identifier}:turn-1", 0,
                     {"query": query, "documents": documents},
-                    tokens(tokenizer, query, *documents), 0, input_kind="rerank")
+                    token_texts(query, *documents), fixed_tokens(0), input_kind="rerank")
 
 
 def register(registry: StageRegistry) -> None:

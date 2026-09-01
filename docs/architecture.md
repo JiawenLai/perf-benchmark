@@ -16,6 +16,53 @@
 所有 Stage 必须显式配置。Normalization 和 Selector 逐批流式转换；直到 ReplayStore 解码时，
 canonical row 才成为 `Session` 和 `Turn` 领域对象。
 
+## 本地 DatasetSource 与缓存
+
+Coordinator、normalization 和 selector 只依赖 `DatasetSource.schema/batches/close`。
+DuckDB JSON、HF 本地文件和 Excel adapter 在该接口后提供 `LocalDatasetPlan`：排序文件列表、
+影响内容的 settings、全局 schema 推断和 shard reader。worker、IPC shard、锁、cache key 与
+source order 都不越过该边界。
+
+本地文件默认 worker 数为：
+
+```text
+min(4, 文件数, floor(streaming.memory_limit / streaming.max_batch_bytes))
+```
+
+文件按连续区间分 shard。shard 0 一边读取、一边输出、一边写压缩 Arrow IPC；其他 shard
+并行写入 Run 临时文件，随后严格按 shard 编号重放，因此文件顺序、文件内顺序和
+`__pb_source_order` 在 miss、hit 与禁用缓存时一致。每个 DuckDB worker 使用独立 connection
+且 `threads=1`；HF worker 使用独立 streaming iterator；Excel worker 独占 read-only workbook。
+
+跨 Run cache 默认启用，位于平台用户缓存目录的 `perf-benchmark/datasets/v1`，采用 Zstandard
+Arrow IPC 和默认 10 GiB LRU。key 只包含 loader 类型、内容相关 settings、loader implementation
+revision、batch rows 以及有序源文件的绝对路径和 stat metadata。构建使用跨进程 exclusive
+entry lock、唯一临时目录和完成后的原子发布；完整 entry 的读者持有 shared lock，因此同 key
+可以被多个 Run 并发读取。LRU 与 `cache clear` 只在取得 non-blocking exclusive lock 后删除，
+会跳过活跃 entry。没有 `complete` marker、损坏或 schema 不一致的 entry 不可命中，直接删除
+重建，不迁移。
+
+缓存会持久保存原始 dataset 正文且不加密，仅依赖用户缓存目录权限。敏感数据使用
+`streaming.dataset_cache: false`；这只禁用跨 Run 持久化，并不禁用临时 shard 并发。
+`streaming.dataset_cache_directory` 配置缓存父目录，`streaming.dataset_cache_max_bytes` 配置
+LRU 容量。`perf-benchmark cache clear [--config CONFIG]` 只清理可再生成且当前未使用的 dataset
+cache，不删除源文件、SQLite 结果或 Run artifact。远程 HF dataset、URL 和本地/远程混合输入
+不进入该缓存路径。
+
+## Normalization 批处理
+
+Normalization support 在固定 `NormalizationPlugin.transform` seam 后统一处理并发、token 解析和
+PayloadStore 提交。容量为 1 的 prepared-batch queue 允许单个 preparation worker 处理下一批，
+当前批仍按 source order 提交；任一失败或取消都会停止 producer 并回收 worker。
+
+Token 按“plugin 明确固定值、`usage`、顶层 token 字段、message `token_count`、tokenizer”顺序
+分别解析输入与输出。Dataset 已给出合法计数时不加载 tokenizer；缺失文本在每个 prepared batch
+中通过一次 `Tokenizer.encode_batch` 计算。非法、布尔或负数 token 值立即失败。
+
+正文仍逐记录 JSON 编码，但先将 `iterencode` 的小文本片段合并，再形成不超过 64 KiB 的 bytes
+chunk。`PayloadStore.append_many` 为整批连续分配 ref offset，并只做一次 flush；请求与 recorded
+response 仍按 Draft 顺序写入全局 64 MiB 有界 writer queue，不物化整批正文。
+
 ## Plugin、Strategy 与 Hook
 
 Stage Plugin 完整替换阶段实现，按 Stage 分包并由 `StageRegistry` 显式注册，不做自动扫描。

@@ -66,6 +66,7 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
             "prefetch_batches": 1,
             "memory_limit": "512MB",
             "temp_directory": str(tmp_path / "duckdb"),
+            "dataset_cache": False,
         },
         "pipeline": {
             "loader": {

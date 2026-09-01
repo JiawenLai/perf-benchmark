@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
@@ -190,20 +190,32 @@ class PayloadStore:
         self,
         chunks: AsyncIterator[bytes],
     ) -> PayloadRef:
+        ref, = await self.append_many((chunks,))
+        return ref
+
+    async def append_many(
+        self,
+        payloads: Iterable[AsyncIterator[bytes]],
+    ) -> tuple[PayloadRef, ...]:
         self._ensure_open()
         async with self._request_lock:
-            offset = self._request_size
-            length = 0
-            async for chunk in chunks:
-                if not isinstance(chunk, bytes):
-                    raise TypeError("payload chunks must be bytes")
-                for start in range(0, len(chunk), CHUNK_BYTES):
-                    part = chunk[start:start + CHUNK_BYTES]
-                    await self._enqueue_write(self._requests, part)
-                    length += len(part)
+            refs: list[PayloadRef] = []
+            batch_length = 0
+            for chunks in payloads:
+                offset = self._request_size + batch_length
+                length = 0
+                async for chunk in chunks:
+                    if not isinstance(chunk, bytes):
+                        raise TypeError("payload chunks must be bytes")
+                    for start in range(0, len(chunk), CHUNK_BYTES):
+                        part = chunk[start:start + CHUNK_BYTES]
+                        await self._enqueue_write(self._requests, part)
+                        length += len(part)
+                refs.append(PayloadRef(f"request:{offset}:{length}", length))
+                batch_length += length
             await self._barrier("flush", self._requests)
-            self._request_size += length
-        return PayloadRef(f"request:{offset}:{length}", length)
+            self._request_size += batch_length
+        return tuple(refs)
 
     async def response_writer(self, session_id: str) -> ResponsePayloadWriter:
         self._ensure_open()

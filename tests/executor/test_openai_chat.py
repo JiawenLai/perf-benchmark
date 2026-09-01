@@ -103,10 +103,10 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
         "total_tokens": 10, "cached_tokens": 2,
     }
     assert turn.measurements.request.chunk_count == 3
-    assert (
-        turn.measurements.request.started_ns
-        <= turn.measurements.request.first_output_ns
-    )
+    started_ns = turn.measurements.request.started_ns
+    first_output_ns = turn.measurements.request.first_output_ns
+    assert started_ns is not None and first_output_ns is not None
+    assert started_ns <= first_output_ns
     assert not hasattr(turn, "response_messages")
 
 

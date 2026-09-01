@@ -95,6 +95,49 @@ async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context
     assert payload["tool_choice"] == record["tool_choice"]
 
 
+async def test_top_level_tokens_are_used_without_loading_tokenizer(
+    stage_context,
+    monkeypatch,
+) -> None:
+    record = _record("request", "session", 1_700_000_000)
+    record.pop("usage")
+    record["input_tokens"] = 23
+    record["output_tokens"] = 5
+
+    def unexpected_load(_ctx):
+        raise AssertionError("tokenizer must not be loaded")
+
+    monkeypatch.setattr(
+        "perf_benchmark.plugins.normalization._support.load_tokenizer",
+        unexpected_load,
+    )
+    rows, _ = await _normalize([record], stage_context)
+
+    assert rows[0]["estimated_input_tokens"] == 23
+    assert rows[0]["reference_output_tokens"] == 5
+
+
+async def test_message_token_counts_are_used_when_usage_is_missing(
+    stage_context,
+    monkeypatch,
+) -> None:
+    record = _record("request", "session", 1_700_000_000)
+    record.pop("usage")
+    record["messages"][0]["token_count"] = 13
+
+    def unexpected_load(_ctx):
+        raise AssertionError("tokenizer must not be loaded")
+
+    monkeypatch.setattr(
+        "perf_benchmark.plugins.normalization._support.load_tokenizer",
+        unexpected_load,
+    )
+    rows, _ = await _normalize([record], stage_context)
+
+    assert rows[0]["estimated_input_tokens"] == 13
+    assert rows[0]["reference_output_tokens"] is None
+
+
 async def test_multi_turn_groups_and_sorts_with_duckdb(stage_context) -> None:
     records = [
         _record("a-later", "session-a", 30),
@@ -134,7 +177,6 @@ async def test_live_continuation_is_explicitly_unsupported(stage_context) -> Non
         (lambda row: row.pop("token_name"), "token_name"),
         (lambda row: row.pop("created"), "created"),
         (lambda row: row.update(messages="bad"), "messages"),
-        (lambda row: row.update(usage={"prompt_tokens": 1}), "completion_tokens"),
         (lambda row: row.update(created="2026-01-01"), "timezone"),
     ],
 )
