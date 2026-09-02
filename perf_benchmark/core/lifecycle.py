@@ -50,7 +50,6 @@ REQUEST_FIRST_OUTPUT = "request.first_output"
 REQUEST_COMPLETED = "request.completed"
 REQUEST_FAILED = "request.failed"
 REQUEST_CANCELLED = "request.cancelled"
-STREAM_CHUNK_RECEIVED = "stream.chunk.received"
 USAGE_RECEIVED = "usage.received"
 METRICS_CALCULATED = "metrics.calculated"
 METRICS_UNAVAILABLE = "metrics.unavailable"
@@ -60,6 +59,12 @@ SAVER_TRANSACTION_ROLLED_BACK = "saver.transaction.rolled_back"
 SAVER_ARTIFACT_CREATED = "saver.artifact.created"
 EXPORTER_OUTPUT_COMPLETED = "exporter.output.completed"
 HANDLER_FAILED = "handler.failed"
+
+EVENT_NAMES = frozenset(
+    value
+    for name, value in tuple(globals().items())
+    if name.isupper() and isinstance(value, str)
+)
 
 INTERCEPTOR_EVENTS = frozenset({
     RUN_BEFORE_START,
@@ -106,6 +111,7 @@ def utc_now() -> str:
 
 __all__ = [
     "EXECUTOR_BOUND",
+    "EVENT_NAMES",
     "EXPORTER_OUTPUT_COMPLETED",
     "HANDLER_FAILED",
     "INTERCEPTOR_EVENTS",
@@ -149,7 +155,6 @@ __all__ = [
     "SESSION_BEFORE_START",
     "SESSION_COMPLETED",
     "SESSION_STARTED",
-    "STREAM_CHUNK_RECEIVED",
     "TRIAL_BEFORE_START",
     "TRIAL_COMPLETED",
     "TRIAL_STARTED",

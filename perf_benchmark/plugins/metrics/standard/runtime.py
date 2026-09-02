@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import logging
@@ -19,13 +18,18 @@ from perf_benchmark.core.models import (
     MetricWindowMeasurement,
     RequestMeasurements,
     Run,
+    Session,
     Trial,
     Turn,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
+from perf_benchmark.pipeline.async_writer import (
+    AsyncBatchWriter,
+    BatchWriterOverloaded,
+)
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
+from perf_benchmark.pipeline.measurement import StreamSample, StreamTrace
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
@@ -78,6 +82,7 @@ class _TurnFactSnapshot:
     usage: dict[str, int]
     measurements: TurnMeasurements
     metadata: Metadata
+    stream_samples: tuple[StreamSample, ...]
 
 
 class _MetricsBackend:
@@ -146,17 +151,16 @@ class _MetricsBackend:
         occupancy: list[tuple] = []
         for item in items:
             kind, payload = cast(tuple[str, Any], item)
-            if kind == "raw_turn":
+            if kind == "turn":
                 raw_turns.append(_raw_turn_row(payload))
-            elif kind == "stream_samples":
-                trial_id, turn_id, samples = payload
-                stream_samples.append((
-                    trial_id,
-                    turn_id,
-                    [int(sample[0]) for sample in samples],
-                    [int(sample[1]) for sample in samples],
-                    [int(sample[2]) for sample in samples],
-                ))
+                if payload.stream_samples:
+                    stream_samples.append((
+                        payload.trial_id,
+                        payload.id,
+                        [int(sample[0]) for sample in payload.stream_samples],
+                        [int(sample[1]) for sample in payload.stream_samples],
+                        [int(sample[2]) for sample in payload.stream_samples],
+                    ))
             elif kind == "session":
                 sessions.append(payload)
             elif kind == "occupancy":
@@ -1054,51 +1058,61 @@ class StandardMetricsCollector:
         self.trial = trial
         self.finalized = False
         self.closed = False
+        self.streams: dict[str, StreamTrace] = {}
 
-    async def record(self, fact) -> None:
-        if fact.kind == "stream.chunks" and fact.turn_id is not None:
-            await self.runtime.writer.submit((
-                "stream_samples",
-                (
-                    self.trial.id,
-                    fact.turn_id,
-                    fact.data.get("samples", ()),
-                ),
-            ))
-        elif fact.kind == "scheduler.occupancy":
-            await self.runtime.writer.submit((
-                "occupancy",
-                (
-                    self.trial.id,
-                    fact.data["kind"],
-                    fact.at_ns,
-                    fact.data["value"],
-                ),
-            ))
-        elif fact.kind == "session.completed":
-            duration_ms = float(fact.data["duration_ms"])
-            await self.runtime.writer.submit((
-                "session",
-                (
-                    self.trial.id,
-                    fact.data["status"],
-                    fact.at_ns - int(duration_ms * 1e6),
-                    fact.at_ns,
-                    duration_ms,
-                    fact.data["turns"],
-                    fact.data.get("completed_turns", fact.data["turns"]),
-                ),
-            ))
+    def attach_stream(self, trace: StreamTrace) -> None:
+        if trace.turn_id in self.streams:
+            raise RuntimeError(f"duplicate stream trace: {trace.turn_id}")
+        self.streams[trace.turn_id] = trace
 
-    async def record_turn(self, turn: Turn) -> None:
-        await self.runtime.writer.submit((
-            "raw_turn",
-            _snapshot_turn(self.trial.id, turn),
+    def record_turn(self, turn: Turn) -> None:
+        trace = self.streams.pop(turn.id, None)
+        self._submit((
+            "turn",
+            _snapshot_turn(
+                self.trial.id,
+                turn,
+                trace.samples if trace is not None else (),
+            ),
         ))
+
+    def record_session(self, session: Session) -> None:
+        started_ns = session.measurements.lifecycle.started_ns
+        completed_ns = session.measurements.lifecycle.completed_ns
+        if started_ns is None or completed_ns is None:
+            raise RuntimeError("session lifecycle measurements are incomplete")
+        self._submit((
+            "session",
+            (
+                self.trial.id,
+                session.status,
+                started_ns,
+                completed_ns,
+                (completed_ns - started_ns) / 1e6,
+                len(session.turns),
+                sum(turn.status == "succeeded" for turn in session.turns),
+            ),
+        ))
+
+    def record_occupancy(self, kind: str, at_ns: int, value: int) -> None:
+        self._submit((
+            "occupancy",
+            (self.trial.id, kind, at_ns, value),
+        ))
+
+    def _submit(self, item: object) -> None:
+        try:
+            self.runtime.writer.submit(item)
+        except BatchWriterOverloaded as exc:
+            self.runtime.ctx.run.cancellation.cancel(str(exc))
+            raise
 
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]:
         if trial.id != self.trial.id:
             raise ValueError("metrics collector finalized for another Trial")
+        if self.streams:
+            identifiers = ", ".join(sorted(self.streams)[:3])
+            raise RuntimeError(f"orphan stream traces: {identifiers}")
         points, windows, diagnostics = await self.runtime.writer.call(
             self.runtime.backend.aggregate_trial,
             trial.id,
@@ -1236,7 +1250,7 @@ class StandardMetricsRuntime:
         self.backend = _MetricsBackend(ctx.settings)
         self.writer = AsyncBatchWriter(
             self.backend,
-            capacity=max(100, 4 * concurrency),
+            capacity=max(1024, 8 * concurrency),
             batch_size=100,
         )
         self.active_trial: str | None = None
@@ -1270,7 +1284,13 @@ def _integer(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _snapshot_turn(trial_id: str, turn: Turn) -> _TurnFactSnapshot:
+def _snapshot_turn(
+    trial_id: str,
+    turn: Turn,
+    stream_samples: tuple[StreamSample, ...],
+) -> _TurnFactSnapshot:
+    lifecycle = turn.measurements.lifecycle
+    request = turn.measurements.request
     return _TurnFactSnapshot(
         trial_id=trial_id,
         id=turn.id,
@@ -1283,8 +1303,24 @@ def _snapshot_turn(trial_id: str, turn: Turn) -> _TurnFactSnapshot:
         estimated_input_tokens=turn.estimated_input_tokens,
         reference_output_tokens=turn.reference_output_tokens,
         usage=dict(turn.usage),
-        measurements=deepcopy(turn.measurements),
-        metadata=deepcopy(turn.metadata),
+        measurements=TurnMeasurements(
+            lifecycle=LifecycleMeasurements(
+                started_ns=lifecycle.started_ns,
+                completed_ns=lifecycle.completed_ns,
+            ),
+            request=RequestMeasurements(
+                attempts=request.attempts,
+                started_ns=request.started_ns,
+                first_output_ns=request.first_output_ns,
+                last_output_ns=request.last_output_ns,
+                stream_finished_ns=request.stream_finished_ns,
+                http_status=request.http_status,
+                chunk_count=request.chunk_count,
+                output_chars=request.output_chars,
+            ),
+        ),
+        metadata=dict(turn.metadata),
+        stream_samples=stream_samples,
     )
 
 

@@ -18,6 +18,12 @@ class PreparedBody:
     content_length: int
 
 
+@dataclass(frozen=True, slots=True)
+class ReceivedChunk:
+    data: bytes
+    received_ns: int
+
+
 class HttpResponse:
     def __init__(
         self,
@@ -41,8 +47,12 @@ class HttpResponse:
         data = await self._response.content.read(500)
         return data.decode(errors="replace")
 
-    def chunks(self) -> AsyncIterator[bytes]:
-        return self._response.content.iter_any()
+    async def chunks(self) -> AsyncIterator[ReceivedChunk]:
+        async for data in self._response.content.iter_any():
+            yield ReceivedChunk(data, perf_counter_ns())
+
+    def close(self) -> None:
+        self._response.close()
 
 
 class _ResponseContext:
@@ -129,4 +139,4 @@ class HttpTransport:
             self._session = None
 
 
-__all__ = ["HttpResponse", "HttpTransport", "PreparedBody"]
+__all__ = ["HttpResponse", "HttpTransport", "PreparedBody", "ReceivedChunk"]

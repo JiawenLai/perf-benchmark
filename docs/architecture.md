@@ -70,8 +70,25 @@ Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
 `Turn` 不保存 response body 或 response PayloadRef。`TurnExecutionResult` 只返回可选的 live
-continuation bytes 和 `output_chars`。非 live JSON/SSE response 在当前请求内解析并计算
-usage/metrics 后丢弃。
+continuation bytes 和 `output_chars`。snapshot/live 请求组装都在后台 worker thread 中完成，
+不会与正在收流的 event loop 竞争同步 JSON 工作。
+
+## 请求接收与后台解析
+
+`HttpResponse.chunks()` 在 aiohttp 交出每段原始 bytes 后立即创建
+`ReceivedChunk(data, received_ns)`。时间戳使用 `perf_counter_ns()`，早于 SSE framing、JSON、Hook、
+Metrics 和数据库操作。
+
+每个 Trial 的 openai-chat runtime 创建私有 `StreamDecoderPool`：线程数为
+`min(concurrency, cpu_count)`，请求按 round-robin 固定到一个 shard，同一请求严格有序。event loop
+只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限为 `2 × C`。后台线程增量完成
+SSE/JSON 解析、usage、continuation 和 stream sample 构造。队列满时立即取消 Run 并将测量判为
+invalid，不等待也不丢核心 Measurement。
+
+每个 Turn 的 `StreamTrace` 先暂存在 Metrics collector，Turn 终态时与不可变标量快照合并，只向
+Metrics writer 提交一次。DuckDB owner thread 在同一事务写 raw Turn 和 stream samples；event loop
+不执行 deepcopy、JSON serialization、指标公式或数据库语句。`request.started`、首输出与 usage Hook
+在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
 
 ## 结果与可观测性
 

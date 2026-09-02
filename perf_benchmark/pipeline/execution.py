@@ -377,7 +377,7 @@ class ExecutionEngine:
         await self._finish_turn(turn)
 
     async def _finish_turn(self, turn: Turn) -> None:
-        await self.metrics.record_turn(turn)
+        self.metrics.record_turn(turn)
         event_name = (
             TURN_COMPLETED
             if turn.status == "succeeded"
@@ -407,18 +407,7 @@ class ExecutionEngine:
         session.metrics["session_turns"] = _scalar(
             len(session.turns), "turns", "scheduler"
         )
-        await self.ctx.record(
-            "session.completed",
-            session_id=session.id,
-            data={
-                "status": session.status,
-                "duration_ms": duration / 1e6,
-                "turns": len(session.turns),
-                "completed_turns": sum(
-                    turn.status == "succeeded" for turn in session.turns
-                ),
-            },
-        )
+        self.metrics.record_session(session)
         await self.sink.write_session(session)
         await self.ctx.events.emit(
             SESSION_COMPLETED,
@@ -439,11 +428,7 @@ class ExecutionEngine:
                 self.in_flight += delta
                 value = self.in_flight
             at_ns = perf_counter_ns()
-        await self.ctx.record(
-            "scheduler.occupancy",
-            at_ns=at_ns,
-            data={"kind": kind, "value": value},
-        )
+        self.metrics.record_occupancy(kind, at_ns, value)
         await self.ctx.events.emit(
             SCHEDULER_CONCURRENCY_CHANGED,
             stage="scheduler",

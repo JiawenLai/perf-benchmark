@@ -4,10 +4,12 @@ from perf_benchmark.core.models import (
     LifecycleMeasurements,
     RequestMeasurements,
     Run,
+    Session,
+    SessionMeasurements,
     Turn,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.measurement import MeasurementFact
+from perf_benchmark.pipeline.measurement import StreamSample, StreamTrace
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
@@ -57,43 +59,24 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
             ),
         ),
     )
-    await collector.record(MeasurementFact(
-        "scheduler.occupancy",
-        1_000_000_000,
-        run.id,
+    collector.record_occupancy("in_flight", 1_000_000_000, 1)
+    collector.attach_stream(StreamTrace(turn.id, (
+        StreamSample(1, 1_100_000_000, 1),
+        StreamSample(2, 1_120_000_000, 1),
+    )))
+    collector.record_turn(turn)
+    collector.record_occupancy("in_flight", 1_300_000_000, 0)
+    collector.record_session(Session(
+        id="session",
         trial_id=trial.id,
-        data={"kind": "in_flight", "value": 1},
-    ))
-    await collector.record(MeasurementFact(
-        "stream.chunks",
-        1_100_000_000,
-        run.id,
-        trial_id=trial.id,
-        turn_id=turn.id,
-        data={"samples": (
-            (1, 1_100_000_000, 1),
-            (2, 1_120_000_000, 1),
-        )},
-    ))
-    await collector.record_turn(turn)
-    await collector.record(MeasurementFact(
-        "scheduler.occupancy",
-        1_300_000_000,
-        run.id,
-        trial_id=trial.id,
-        data={"kind": "in_flight", "value": 0},
-    ))
-    await collector.record(MeasurementFact(
-        "session.completed",
-        1_300_000_000,
-        run.id,
-        trial_id=trial.id,
-        data={
-            "status": "succeeded",
-            "duration_ms": 300.0,
-            "turns": 1,
-            "completed_turns": 1,
-        },
+        turns=[turn],
+        status="succeeded",
+        measurements=SessionMeasurements(
+            lifecycle=LifecycleMeasurements(
+                started_ns=1_000_000_000,
+                completed_ns=1_300_000_000,
+            ),
+        ),
     ))
     points = await collector.finalize(trial)
     batches = [batch async for batch in collector.iter_turn_results(trial.id)]
@@ -141,7 +124,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
     runtime = await StandardMetrics().bind(run, ctx)
     collector = await runtime.open_trial(trial)
     for index in range(257):
-        await collector.record_turn(Turn(
+        collector.record_turn(Turn(
             id=f"turn-{index:03d}",
             session_id="session",
             request_payload_ref=PayloadRef(
@@ -167,6 +150,30 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
 
     assert [len(batch) for batch in batches] == [256, 1]
     assert len({turn.id for batch in batches for turn in batch}) == 257
+
+
+async def test_standard_metrics_rejects_orphan_stream_trace(stage_context) -> None:
+    run = Run(name="metrics-orphan")
+    ctx = stage_context("metrics", run=run)
+    trial = ctx.run.trial
+    trial.parameters["concurrency"] = 1
+    runtime = await StandardMetrics().bind(run, ctx)
+    collector = await runtime.open_trial(trial)
+    collector.attach_stream(StreamTrace(
+        "missing-turn",
+        (StreamSample(1, 1, 1),),
+    ))
+
+    try:
+        with pytest.raises(RuntimeError, match="orphan stream traces"):
+            await collector.finalize(trial)
+    finally:
+        collector.record_turn(Turn(
+            id="missing-turn",
+            request_payload_ref=PayloadRef(0, 1),
+        ))
+        await collector.close()
+        await runtime.close()
 
 
 def test_measurement_windows_are_time_windows() -> None:

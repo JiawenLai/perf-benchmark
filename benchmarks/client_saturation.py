@@ -52,22 +52,33 @@ class Recorder:
         self.end_ns = end_ns
         self.delegate = delegate
 
-    async def record(self, fact) -> None:
-        if fact.kind == "stream.chunks":
-            samples = fact.data["samples"]
-            if (
-                samples
-                and self.start_ns <= int(samples[0][1])
-                and int(samples[-1][1]) < self.end_ns
-            ):
-                self.result.chunks += len(samples)
-            else:
-                self.result.chunks += sum(
-                    self.start_ns <= int(sample[1]) < self.end_ns
-                    for sample in samples
-                )
+    def attach_stream(self, trace) -> None:
+        samples = trace.samples
+        if (
+            samples
+            and self.start_ns <= int(samples[0][1])
+            and int(samples[-1][1]) < self.end_ns
+        ):
+            self.result.chunks += len(samples)
+        else:
+            self.result.chunks += sum(
+                self.start_ns <= int(sample[1]) < self.end_ns
+                for sample in samples
+            )
         if self.delegate is not None:
-            await self.delegate.record(fact)
+            self.delegate.attach_stream(trace)
+
+    def record_turn(self, turn) -> None:
+        if self.delegate is not None:
+            self.delegate.record_turn(turn)
+
+    def record_session(self, session) -> None:
+        if self.delegate is not None:
+            self.delegate.record_session(session)
+
+    def record_occupancy(self, kind, at_ns, value) -> None:
+        if self.delegate is not None:
+            self.delegate.record_occupancy(kind, at_ns, value)
 
 
 class NoopHook:
@@ -230,7 +241,7 @@ def _context(
         registry.register(HookSpec("noop", NoopHook, "benchmark noop"))
         hooks = {
             "queue_capacity": 1024,
-            "events": {"stream.chunk.received": [{"hook": "noop"}]},
+            "events": {"request.completed": [{"hook": "noop"}]},
         }
     dispatcher = EventDispatcher(
         run,
@@ -324,7 +335,10 @@ async def _runtime_case(
         ctx = _context(root, run, trial, concurrency, hook=hook)
         ref = ctx.payloads.append(_request_payload())
         ctx.payloads.seal()
-        runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
+        runtime = OpenAIChatRuntime(
+            {"base_url": base_url, "model": "benchmark"},
+            concurrency,
+        )
         await runtime.prepare(run, ctx.for_trial(run, trial))
         sample_start = perf_counter() + warmup
         deadline = sample_start + duration
@@ -339,7 +353,10 @@ async def _runtime_case(
             sample_start,
             deadline,
             result,
-            {},
+            {
+                f"decoder-{index}": queue
+                for index, queue in enumerate(runtime.decoder.queues)
+            },
             lambda: active_requests,
         ))
 
@@ -421,7 +438,10 @@ async def _full_case(
         await sink.write_trial(trial)
         ref = ctx.payloads.append(_request_payload())
         ctx.payloads.seal()
-        runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
+        runtime = OpenAIChatRuntime(
+            {"base_url": base_url, "model": "benchmark"},
+            concurrency,
+        )
         engine = ExecutionEngine(
             run,
             runtime,
@@ -447,6 +467,10 @@ async def _full_case(
             {
                 "metrics": metrics_runtime.writer.queue,
                 "saver": sink.writer.queue,
+                **{
+                    f"decoder-{index}": queue
+                    for index, queue in enumerate(runtime.decoder.queues)
+                },
             },
             lambda: active_requests,
         ))

@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from perf_benchmark.core.lifecycle import (
+    EVENT_NAMES,
     HANDLER_FAILED,
     INTERCEPTOR_EVENTS,
     INTERCEPTOR_FIELDS,
@@ -20,10 +21,7 @@ from perf_benchmark.hooks.registry import HookRegistry
 
 logger = logging.getLogger("perf_benchmark.hooks.dispatcher")
 _STOP = object()
-_HOT_EVENTS = frozenset({
-    "scheduler.concurrency.changed",
-    "stream.chunk.received",
-})
+_HOT_EVENTS = frozenset({"scheduler.concurrency.changed"})
 _PERFORMANCE_PREFIXES = (
     "request.",
     "scheduler.",
@@ -75,6 +73,8 @@ class EventDispatcher:
         for event_name, items in events.items():
             if not isinstance(event_name, str) or not isinstance(items, list):
                 raise TypeError("hooks.events values must be lists")
+            if event_name not in EVENT_NAMES:
+                raise ValueError(f"unknown hook event: {event_name}")
             inline: list[tuple[str, LifecycleHook]] = []
             background: list[_Worker] = []
             for index, item in enumerate(items):
