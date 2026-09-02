@@ -14,7 +14,10 @@ from perf_benchmark.core.lifecycle import (
     SAVER_TRANSACTION_STARTED,
 )
 from perf_benchmark.core.models import Run, Session, Trial
-from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
+from perf_benchmark.pipeline.async_writer import (
+    AsyncBatchWriter,
+    BatchWriterOverloaded,
+)
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import (
     ComputedTurnResult,
@@ -292,11 +295,18 @@ class SQLiteResultSink:
         )
         self.writer = AsyncBatchWriter(
             self.backend,
-            capacity=max(100, 4 * concurrency),
+            capacity=max(1024, 8 * concurrency),
             batch_size=100,
         )
         self.closed = False
         self.finalized = False
+
+    def _submit(self, item: object) -> None:
+        try:
+            self.writer.submit(item)
+        except BatchWriterOverloaded as exc:
+            self.ctx.run.cancellation.cancel(str(exc))
+            raise
 
     async def start(self) -> None:
         await self.writer.start()
@@ -324,10 +334,10 @@ class SQLiteResultSink:
             for turn in turns
         )
         if rows:
-            await self.writer.submit(("turns", rows))
+            self._submit(("turns", rows))
 
     async def write_session(self, session: Session) -> None:
-        await self.writer.submit(("session", (
+        self._submit(("session", (
             session.id,
             session.trial_id,
             session.ordinal,
@@ -341,7 +351,7 @@ class SQLiteResultSink:
         )))
 
     async def write_trial(self, trial: Trial) -> None:
-        await self.writer.submit(("trial", (
+        self._submit(("trial", (
             trial.id,
             trial.run_id,
             trial.name,
@@ -365,7 +375,7 @@ class SQLiteResultSink:
         await self._write_measurements("trial", trial.id, measurements)
         windows = trial.measurements.metric_windows
         if windows:
-            await self.writer.submit(("windows", [
+            self._submit(("windows", [
                 (
                     self.run.id,
                     "trial",
@@ -405,7 +415,7 @@ class SQLiteResultSink:
             for point in points
         ]
         for start in range(0, len(rows), 100):
-            await self.writer.submit(("points", rows[start:start + 100]))
+            self._submit(("points", rows[start:start + 100]))
 
     async def write_metrics(self, run: Run) -> None:
         await self._write_measurements(
@@ -450,7 +460,7 @@ class SQLiteResultSink:
             for name, value in values.items()
         ]
         if rows:
-            await self.writer.submit(("measurements", rows))
+            self._submit(("measurements", rows))
 
 
 class SQLiteSaver:

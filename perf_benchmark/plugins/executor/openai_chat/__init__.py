@@ -16,8 +16,11 @@ class OpenAIChatFactory:
         self.settings = dict(settings)
 
     async def create(self, trial, ctx: TrialContext) -> OpenAIChatRuntime:
-        del trial, ctx
-        return OpenAIChatRuntime(dict(self.settings))
+        del ctx
+        concurrency = trial.parameters.get("concurrency")
+        if not isinstance(concurrency, int) or isinstance(concurrency, bool):
+            raise TypeError("Trial concurrency must be an integer")
+        return OpenAIChatRuntime(dict(self.settings), concurrency)
 
 
 class OpenAIChatExecutor:

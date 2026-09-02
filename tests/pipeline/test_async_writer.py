@@ -1,7 +1,12 @@
 import asyncio
 import time
 
-from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
+import pytest
+
+from perf_benchmark.pipeline.async_writer import (
+    AsyncBatchWriter,
+    BatchWriterOverloaded,
+)
 
 
 async def test_batch_writer_keeps_database_work_off_event_loop() -> None:
@@ -22,7 +27,7 @@ async def test_batch_writer_keeps_database_work_off_event_loop() -> None:
     backend = Backend()
     writer = AsyncBatchWriter(backend, capacity=2)
     await writer.start()
-    await writer.submit("row")
+    writer.submit("row")
     progressed = False
 
     async def ticker():
@@ -35,6 +40,25 @@ async def test_batch_writer_keeps_database_work_off_event_loop() -> None:
 
     assert progressed
     assert backend.items == ["row"]
+
+
+async def test_batch_writer_never_waits_when_queue_is_full() -> None:
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, items):
+            pass
+
+        def close(self):
+            pass
+
+    writer = AsyncBatchWriter(Backend(), capacity=1)
+    await writer.start()
+    writer.submit("accepted")
+    with pytest.raises(BatchWriterOverloaded, match="measurement is invalid"):
+        writer.submit("rejected")
+    await writer.close()
 
 
 async def test_batch_writer_closes_while_worker_is_idle() -> None:

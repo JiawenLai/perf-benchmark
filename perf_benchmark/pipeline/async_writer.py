@@ -12,6 +12,10 @@ class BatchBackend(Protocol):
     def close(self) -> None: ...
 
 
+class BatchWriterOverloaded(RuntimeError):
+    """The background writer cannot accept another item without waiting."""
+
+
 class AsyncBatchWriter:
     def __init__(self, backend: BatchBackend, *, capacity: int, batch_size: int = 100) -> None:
         self.backend = backend
@@ -27,11 +31,16 @@ class AsyncBatchWriter:
         await loop.run_in_executor(self.executor, self.backend.open)
         self.task = asyncio.create_task(self._work())
 
-    async def submit(self, item: object) -> None:
+    def submit(self, item: object) -> None:
         if self.closed:
             raise RuntimeError("batch writer is closed")
         self._raise_error()
-        await self.queue.put(item)
+        try:
+            self.queue.put_nowait(item)
+        except asyncio.QueueFull as exc:
+            raise BatchWriterOverloaded(
+                "background writer queue is full; measurement is invalid"
+            ) from exc
         self._raise_error()
 
     async def flush(self) -> None:
@@ -94,4 +103,4 @@ class AsyncBatchWriter:
             raise self.error
 
 
-__all__ = ["AsyncBatchWriter", "BatchBackend"]
+__all__ = ["AsyncBatchWriter", "BatchBackend", "BatchWriterOverloaded"]

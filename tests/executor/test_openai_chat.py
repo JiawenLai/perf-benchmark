@@ -1,4 +1,5 @@
 import json
+from threading import current_thread
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -7,7 +8,13 @@ import pytest
 from perf_benchmark.core.models import ContextMode, Run, Session, Turn
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
-from perf_benchmark.plugins.executor.openai_chat.sse import CHUNK_FACT_BATCH
+from perf_benchmark.plugins.executor.openai_chat.sse import (
+    MAX_EVENT_BYTES,
+    StreamDecoderOverloaded,
+    StreamDecoderPool,
+    consume,
+)
+from perf_benchmark.runtime.http import ReceivedChunk
 
 
 async def _turn(
@@ -39,6 +46,164 @@ async def _execute(runtime, session, turn, ctx, live_history=None):
     return await runtime.execute_turn(session, turn, prepared, ctx)
 
 
+async def test_decoder_preserves_timestamps_across_fragmented_events(
+    monkeypatch,
+) -> None:
+    from perf_benchmark.plugins.executor.openai_chat import sse
+
+    parser_threads = []
+    loads = sse.orjson.loads
+
+    def tracked_loads(value):
+        parser_threads.append(current_thread().name)
+        return loads(value)
+
+    monkeypatch.setattr(sse.orjson, "loads", tracked_loads)
+    closed = []
+    pool = StreamDecoderPool(2)
+    handle = pool.open(
+        "turn",
+        mode="sse",
+        retain_output=True,
+        on_terminal=lambda: closed.append(True),
+    )
+    try:
+        handle.offer(ReceivedChunk(
+            b'data: {"choices":[{"delta":{"content":"hel',
+            10,
+        ))
+        handle.offer(ReceivedChunk(
+            b'lo"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":"x"}}]}\n\n',
+            20,
+        ))
+        handle.offer(ReceivedChunk(
+            b'data: {"choices":[],"usage":{"prompt_tokens":2,'
+            b'"completion_tokens":2}}\n\ndata: [DO',
+            30,
+        ))
+        handle.offer(ReceivedChunk(b'NE]\n\n', 40))
+        decoded = await handle.finish()
+    finally:
+        await pool.close()
+
+    assert decoded.error is None
+    assert decoded.continuation_payload == (
+        b'{"role":"assistant","content":"hello"}'
+    )
+    assert decoded.output_chars == 6
+    assert decoded.usage == {"prompt_tokens": 2, "completion_tokens": 2}
+    assert tuple(decoded.trace.samples) == ((1, 20, 5), (2, 20, 1))
+    assert decoded.finished_ns == 40
+    assert closed == [True]
+    assert parser_threads
+    assert all(name.startswith("perf-stream-decoder") for name in parser_threads)
+
+
+async def test_decoder_returns_partial_trace_with_parse_error() -> None:
+    pool = StreamDecoderPool(1)
+    handle = pool.open(
+        "turn",
+        mode="sse",
+        retain_output=False,
+        on_terminal=lambda: None,
+    )
+    try:
+        handle.offer(ReceivedChunk(
+            b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+            10,
+        ))
+        handle.offer(ReceivedChunk(b"data: {bad}\n\n", 20))
+        decoded = await handle.finish()
+    finally:
+        await pool.close()
+
+    assert tuple(decoded.trace.samples) == ((1, 10, 2),)
+    assert isinstance(decoded.error, RuntimeError)
+    assert "invalid OpenAI stream event" in str(decoded.error)
+
+
+async def test_decoder_offer_fails_instead_of_waiting_when_saturated() -> None:
+    pool = StreamDecoderPool(1)
+    handle = pool.open(
+        "turn",
+        mode="sse",
+        retain_output=False,
+        on_terminal=lambda: None,
+    )
+    assert pool.chunk_slots.acquire(blocking=False)
+    assert pool.chunk_slots.acquire(blocking=False)
+    try:
+        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
+            handle.offer(ReceivedChunk(b"data: x\n", 10))
+    finally:
+        pool.chunk_slots.release()
+        pool.chunk_slots.release()
+        await handle.finish()
+        await pool.close()
+
+
+async def test_decoder_rejects_oversized_event() -> None:
+    pool = StreamDecoderPool(1)
+    handle = pool.open(
+        "turn",
+        mode="sse",
+        retain_output=False,
+        on_terminal=lambda: None,
+    )
+    try:
+        handle.offer(ReceivedChunk(
+            b"data: " + b"x" * (MAX_EVENT_BYTES + 1) + b"\n",
+            10,
+        ))
+        decoded = await handle.finish()
+    finally:
+        await pool.close()
+
+    assert isinstance(decoded.error, RuntimeError)
+    assert "exceeds 1 MiB" in str(decoded.error)
+
+
+async def test_transport_failure_keeps_partial_stream_trace(stage_context) -> None:
+    class Response:
+        async def chunks(self):
+            yield ReceivedChunk(
+                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+                10,
+            )
+            raise ConnectionError("disconnected")
+
+        def close(self):
+            pass
+
+    class Recorder:
+        def __init__(self):
+            self.traces = []
+
+        def attach_stream(self, trace):
+            self.traces.append(trace)
+
+    run = Run(name="partial")
+    ctx = stage_context("executor", run=run).run
+    recorder = Recorder()
+    ctx.measurements = recorder
+    turn = await _turn(ctx, "turn", "question")
+    pool = StreamDecoderPool(1)
+    try:
+        with pytest.raises(ConnectionError, match="disconnected"):
+            await consume(
+                Response(),
+                turn,
+                ctx,
+                pool,
+                retain_output=False,
+            )
+    finally:
+        await pool.close()
+
+    assert len(recorder.traces) == 1
+    assert tuple(recorder.traces[0].samples) == ((1, 10, 2),)
+
+
 async def test_executor_binds_unprepared_runtime(stage_context) -> None:
     run = Run(name="executor")
     factory = await OpenAIChatExecutor().bind(
@@ -47,6 +212,7 @@ async def test_executor_binds_unprepared_runtime(stage_context) -> None:
         }, run),
     )
     trial = stage_context("executor", run=run).run.trial
+    trial.parameters["concurrency"] = 1
     runtime = await factory.create(
         trial,
         stage_context("executor", run=run).run.for_trial(run, trial),
@@ -63,7 +229,7 @@ async def test_prepared_body_uses_read_only_mmap_segment(stage_context) -> None:
     session.link()
     runtime = OpenAIChatRuntime({
         "base_url": "http://127.0.0.1:1", "model": "debug",
-    })
+    }, 1)
 
     prepared = await runtime.prepare_turn(session, turn, {}, ctx)
 
@@ -105,7 +271,7 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     await server.start_server()
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    })
+    }, 1)
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")
@@ -135,14 +301,14 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     assert not hasattr(turn, "response_messages")
 
 
-async def test_openai_stream_batches_chunk_measurement_facts(
+async def test_openai_stream_submits_one_terminal_trace(
     stage_context,
 ) -> None:
     async def complete(request):
         await request.json()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        for _ in range(CHUNK_FACT_BATCH + 1):
+        for _ in range(65):
             await response.write(
                 b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
             )
@@ -151,10 +317,10 @@ async def test_openai_stream_batches_chunk_measurement_facts(
 
     class Recorder:
         def __init__(self):
-            self.facts = []
+            self.traces = []
 
-        async def record(self, fact):
-            self.facts.append(fact)
+        def attach_stream(self, trace):
+            self.traces.append(trace)
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
@@ -162,14 +328,14 @@ async def test_openai_stream_batches_chunk_measurement_facts(
     await server.start_server()
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    })
+    }, 1)
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    turn.reference_output_tokens = CHUNK_FACT_BATCH + 1
+    turn.reference_output_tokens = 65
     session = Session(turns=[turn])
     session.link()
     try:
@@ -179,13 +345,10 @@ async def test_openai_stream_batches_chunk_measurement_facts(
         await runtime.close()
         await server.close()
 
-    batches = [fact for fact in recorder.facts if fact.kind == "stream.chunks"]
-    assert [len(fact.data["samples"]) for fact in batches] == [64, 1]
-    assert sum(len(fact.data["samples"]) for fact in batches) == (
-        turn.measurements.request.chunk_count
-    )
-    assert batches[0].data["samples"][0][0] == 1
-    assert batches[1].data["samples"][0][0] == 65
+    assert len(recorder.traces) == 1
+    assert len(recorder.traces[0].samples) == turn.measurements.request.chunk_count
+    assert recorder.traces[0].samples[0].index == 1
+    assert recorder.traces[0].samples[-1].index == 65
 
 
 async def test_openai_stream_retains_only_required_multiturn_history(
@@ -209,7 +372,7 @@ async def test_openai_stream_retains_only_required_multiturn_history(
     await server.start_server()
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    })
+    }, 1)
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     first = await _turn(ctx, "turn-1", "first", context_mode="live")
@@ -264,7 +427,7 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     await server.start_server()
     runtime = OpenAIChatRuntime({
         "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    })
+    }, 1)
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     first = await _turn(ctx, "turn-1", "first", context_mode="recorded")
@@ -303,7 +466,10 @@ async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
     turn.input_kind = "embedding"
     session = Session(turns=[turn])
     session.link()
-    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "debug"})
+    runtime = OpenAIChatRuntime(
+        {"base_url": "http://127.0.0.1:1", "model": "debug"},
+        1,
+    )
     try:
         with pytest.raises(TypeError, match="requires chat input"):
             await _execute(runtime, session, turn, ctx)
@@ -341,7 +507,7 @@ async def test_openai_non_streaming_parses_response_in_request_memory(
         "base_url": str(server.make_url("")).rstrip("/"),
         "model": "debug",
         "stream": False,
-    })
+    }, 1)
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")

@@ -21,7 +21,10 @@ from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.contracts import TurnExecutionResult
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.plugins.executor.openai_chat.sse import consume
+from perf_benchmark.plugins.executor.openai_chat.sse import (
+    StreamDecoderPool,
+    consume,
+)
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
@@ -35,9 +38,11 @@ class _PreparedRequest:
 
 
 class OpenAIChatRuntime:
-    def __init__(self, settings: dict[str, Any]) -> None:
+    def __init__(self, settings: dict[str, Any], concurrency: int) -> None:
         if not settings.get("base_url") or not settings.get("model"):
             raise ValueError("base_url and model are required")
+        if concurrency <= 0:
+            raise ValueError("executor concurrency must be positive")
         self.stream = bool(settings.get("stream", True))
         self.url = (
             f"{str(settings['base_url']).rstrip('/')}/v1/chat/completions"
@@ -59,10 +64,13 @@ class OpenAIChatRuntime:
         self.transport = HttpTransport(
             float(settings.get("timeout_seconds", 300.0))
         )
-        self._json_parse_lock = asyncio.Lock()
+        self.concurrency = concurrency
+        self.decoder: StreamDecoderPool | None = None
 
     async def prepare(self, run: Run, ctx: TrialContext) -> None:
         del run, ctx
+        if self.decoder is None:
+            self.decoder = StreamDecoderPool(self.concurrency)
         await self.transport.prepare()
 
     async def prepare_turn(
@@ -127,16 +135,19 @@ class OpenAIChatRuntime:
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
         if turn.context_mode == "snapshot":
-            body = _snapshot_body(
+            body = await asyncio.to_thread(
+                _snapshot_body,
                 parameters_value,
                 turn.request_payload_ref,
                 ctx.payloads,
             )
         else:
-            messages = _messages(
+            messages = await asyncio.to_thread(
+                _messages,
                 session, turn, live_history, ctx.payloads
             )
-            body = _request_body(
+            body = await asyncio.to_thread(
+                _request_body,
                 parameters_value, messages,
             )
         return _PreparedRequest(
@@ -161,12 +172,7 @@ class OpenAIChatRuntime:
         )
         try:
             async with request as response:
-                await self._started(
-                    turn,
-                    ctx,
-                    session.id,
-                    response.request_started_ns,
-                )
+                self._started(turn, response.request_started_ns)
                 turn.measurements.request.http_status = response.status
                 if response.status >= 400:
                     raise RuntimeError(
@@ -181,22 +187,22 @@ class OpenAIChatRuntime:
                         response,
                         turn,
                         ctx,
-                        session_id=session.id,
+                        self._decoder(),
                         retain_output=retain_output,
                     )
                 else:
-                    continuation, output_chars, stream_finished_ns = (
-                        await self._consume_json(
-                            response,
-                            turn,
-                            ctx,
-                            session_id=session.id,
-                            retain_output=retain_output,
-                        )
+                    continuation, output_chars, stream_finished_ns = await consume(
+                        response,
+                        turn,
+                        ctx,
+                        self._decoder(),
+                        retain_output=retain_output,
+                        mode="json",
                     )
         except asyncio.CancelledError:
-            await self._started_if_available(turn, ctx, session.id, request)
-            await self._finished(turn, ctx, session.id, "cancelled")
+            self._started_if_available(turn, request)
+            self._finished(turn)
+            await self._emit_observations(turn, ctx, session.id)
             await ctx.events.emit(
                 REQUEST_CANCELLED,
                 stage="executor",
@@ -206,8 +212,9 @@ class OpenAIChatRuntime:
             )
             raise
         except Exception as exc:
-            await self._started_if_available(turn, ctx, session.id, request)
-            await self._finished(turn, ctx, session.id, "failed")
+            self._started_if_available(turn, request)
+            self._finished(turn)
+            await self._emit_observations(turn, ctx, session.id)
             await ctx.events.emit(
                 REQUEST_FAILED,
                 stage="executor",
@@ -217,13 +224,8 @@ class OpenAIChatRuntime:
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
-        await self._finished(
-            turn,
-            ctx,
-            session.id,
-            "succeeded",
-            at_ns=stream_finished_ns,
-        )
+        self._finished(turn, at_ns=stream_finished_ns)
+        await self._emit_observations(turn, ctx, session.id)
         await ctx.events.emit(
             REQUEST_COMPLETED,
             stage="executor",
@@ -235,148 +237,74 @@ class OpenAIChatRuntime:
         return TurnExecutionResult(continuation, output_chars)
 
     @staticmethod
-    async def _started(
+    def _started(
         turn: Turn,
-        ctx: TrialContext,
-        session_id: str,
         started_ns: int,
     ) -> None:
         if turn.measurements.request.started_ns is not None:
             return
         turn.measurements.request.started_ns = started_ns
-        await ctx.record(
-            "request.started",
-            at_ns=started_ns,
-            session_id=session_id,
-            turn_id=turn.id,
-        )
-        await ctx.events.emit(
-            REQUEST_STARTED,
-            stage="executor",
-            session_id=session_id,
-            turn_id=turn.id,
-            at_ns=started_ns,
-        )
 
-    @classmethod
-    async def _started_if_available(
-        cls,
+    @staticmethod
+    def _started_if_available(
         turn: Turn,
-        ctx: TrialContext,
-        session_id: str,
         request,
     ) -> None:
         started_ns = request.request_started_ns
         if started_ns is not None:
-            await cls._started(turn, ctx, session_id, started_ns)
+            OpenAIChatRuntime._started(turn, started_ns)
 
     @staticmethod
-    async def _finished(
+    def _finished(
         turn: Turn,
-        ctx: TrialContext,
-        session_id: str,
-        status: str,
         at_ns: int | None = None,
     ) -> None:
         finished_ns = at_ns if at_ns is not None else perf_counter_ns()
         turn.measurements.request.stream_finished_ns = finished_ns
-        await ctx.record(
-            "request.finished",
-            at_ns=finished_ns,
-            session_id=session_id,
-            turn_id=turn.id,
-            data={"status": status},
-        )
 
-    async def close(self) -> None:
-        await self.transport.close()
-
-    async def _consume_json(
-        self,
-        response,
+    @staticmethod
+    async def _emit_observations(
         turn: Turn,
         ctx: TrialContext,
-        *,
         session_id: str,
-        retain_output: bool,
-    ) -> tuple[bytes | None, int, int]:
-        body = bytearray()
-        first_ns: int | None = None
-        finished_ns = perf_counter_ns()
-        async for chunk in response.chunks():
-            received_ns = perf_counter_ns()
-            if chunk:
-                first_ns = first_ns or received_ns
-                finished_ns = received_ns
-                body.extend(chunk)
-        if first_ns is None:
-            raise RuntimeError("OpenAI JSON response is empty")
-        turn.measurements.request.first_output_ns = first_ns
-        turn.measurements.request.last_output_ns = first_ns
-        turn.measurements.request.chunk_count = 1
-        await ctx.record(
-            "stream.chunks",
-            at_ns=first_ns,
-            session_id=session_id,
-            turn_id=turn.id,
-            data={"samples": ((1, first_ns, 0),), "source": "response_body"},
-        )
-        await ctx.events.emit(
-            REQUEST_FIRST_OUTPUT,
-            stage="executor",
-            session_id=session_id,
-            turn_id=turn.id,
-            at_ns=first_ns,
-        )
-        async with self._json_parse_lock:
-            value = json.loads(body)
-        del body
-        if not isinstance(value, dict):
-            raise TypeError("OpenAI JSON response must be an object")
-        choices = value.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise RuntimeError("OpenAI JSON response has no choices")
-        choice = choices[0]
-        if not isinstance(choice, dict):
-            raise RuntimeError("OpenAI JSON response choice must be an object")
-        message = choice.get("message")
-        if not isinstance(message, dict):
-            raise RuntimeError("OpenAI JSON response has no message")
-        content = message.get("content")
-        if not isinstance(content, str):
-            content = ""
-        reasoning = message.get(
-            "reasoning_content",
-            message.get("reasoning", ""),
-        )
-        if not isinstance(reasoning, str):
-            reasoning = ""
-        continuation = (
-            json.dumps(
-                {"role": "assistant", "content": content},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
-            if retain_output
-            else None
-        )
-        usage = value.get("usage")
-        if isinstance(usage, dict):
-            _record_usage(turn, usage)
-            await ctx.record(
-                "usage.received",
+    ) -> None:
+        request = turn.measurements.request
+        if request.started_ns is not None:
+            await ctx.events.emit(
+                REQUEST_STARTED,
+                stage="executor",
                 session_id=session_id,
                 turn_id=turn.id,
-                data=turn.usage,
+                at_ns=request.started_ns,
             )
+        if request.first_output_ns is not None:
+            await ctx.events.emit(
+                REQUEST_FIRST_OUTPUT,
+                stage="executor",
+                session_id=session_id,
+                turn_id=turn.id,
+                at_ns=request.first_output_ns,
+            )
+        if turn.usage:
             await ctx.events.emit(
                 USAGE_RECEIVED,
                 stage="executor",
                 session_id=session_id,
                 turn_id=turn.id,
-                data=turn.usage,
+                at_ns=request.stream_finished_ns,
+                data=dict(turn.usage),
             )
-        return continuation, len(content) + len(reasoning), finished_ns
+
+    async def close(self) -> None:
+        await self.transport.close()
+        if self.decoder is not None:
+            await self.decoder.close()
+            self.decoder = None
+
+    def _decoder(self) -> StreamDecoderPool:
+        if self.decoder is None:
+            raise RuntimeError("OpenAI runtime is not prepared")
+        return self.decoder
 
 
 def _messages(
@@ -462,18 +390,6 @@ def _request_body(
         tuple(segments),
         sum(len(segment) for segment in segments),
     )
-
-
-def _record_usage(turn: Turn, usage: Mapping[str, object]) -> None:
-    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        value = usage.get(name)
-        if isinstance(value, int) and not isinstance(value, bool):
-            turn.usage[name] = value
-    details = usage.get("prompt_tokens_details")
-    if isinstance(details, Mapping):
-        cached = details.get("cached_tokens")
-        if isinstance(cached, int) and not isinstance(cached, bool):
-            turn.usage["cached_tokens"] = cached
 
 
 __all__ = ["OpenAIChatRuntime"]

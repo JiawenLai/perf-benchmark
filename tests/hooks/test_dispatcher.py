@@ -82,16 +82,12 @@ async def test_unobserved_hot_events_skip_diagnostic_work(tmp_path) -> None:
         HookContext(run.id, run.name, tmp_path),
     )
 
-    assert not dispatcher.has_subscribers("stream.chunk.received")
-
-    await dispatcher.emit("stream.chunk.received", data={"chunk_index": 1})
     await dispatcher.emit(
         "scheduler.concurrency.changed",
         data={"kind": "in_flight", "value": 1},
     )
     await dispatcher.close()
 
-    assert "stream.chunk.received" not in run.event_counts
     assert "scheduler.concurrency.changed" not in run.event_counts
 
 
@@ -130,12 +126,12 @@ async def test_hot_event_drops_when_observer_already_has_backlog(tmp_path) -> No
     dispatcher = EventDispatcher(
         run,
         _registry(observer=SlowObserver),
-        {"events": {"stream.chunk.received": [{"hook": "observer"}]}},
+        {"events": {"scheduler.concurrency.changed": [{"hook": "observer"}]}},
         HookContext(run.id, run.name, tmp_path),
     )
 
-    await dispatcher.emit("stream.chunk.received", data={"samples": ()})
-    await dispatcher.emit("stream.chunk.received", data={"samples": ()})
+    await dispatcher.emit("scheduler.concurrency.changed", data={"value": 1})
+    await dispatcher.emit("scheduler.concurrency.changed", data={"value": 2})
 
     assert run.dropped_hook_event_count == 1
     gate.set()
@@ -152,6 +148,21 @@ def test_fact_hook_cannot_be_inline(tmp_path) -> None:
         EventDispatcher(
             run, _registry(hook=Hook),
             {"events": {"turn.completed": [{"hook": "hook", "mode": "inline"}]}},
+            HookContext(run.id, run.name, tmp_path),
+        )
+
+
+def test_retired_chunk_hook_cannot_be_configured(tmp_path) -> None:
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+    run = Run(name="hook")
+    with pytest.raises(ValueError, match="unknown hook event"):
+        EventDispatcher(
+            run,
+            _registry(hook=Hook),
+            {"events": {"stream.chunk.received": [{"hook": "hook"}]}},
             HookContext(run.id, run.name, tmp_path),
         )
 

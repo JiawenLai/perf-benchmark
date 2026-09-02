@@ -17,8 +17,7 @@ from perf_benchmark.core.models import (
     Turn,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.context import StageContext, TrialContext
-from perf_benchmark.pipeline.measurement import MeasurementFact
+from perf_benchmark.pipeline.context import MeasurementRecorder, StageContext, TrialContext
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 SessionStream = AsyncIterator[Session]
@@ -110,9 +109,7 @@ class ExecutorFactory(Protocol):
     async def create(self, trial: Trial, ctx: TrialContext) -> ExecutorRuntime: ...
 
 
-class MetricsCollector(Protocol):
-    async def record(self, fact: MeasurementFact) -> None: ...
-    async def record_turn(self, turn: Turn) -> None: ...
+class MetricsCollector(MeasurementRecorder, Protocol):
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
     def iter_turn_results(
         self,
