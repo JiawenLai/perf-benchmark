@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sqlite3
 
 import pytest
@@ -10,13 +12,194 @@ from perf_benchmark.core.models import (
     TrialMeasurements,
     Turn,
 )
-from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
+from perf_benchmark.pipeline.contracts import (
+    ComputedResultBatch,
+    ComputedSessionResult,
+    ComputedTurnResult,
+    MetricPoint,
+)
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 from perf_benchmark.plugins.saver.sqlite.schema import (
     ARTIFACT_SCHEMA_VERSION,
     MEASUREMENT_CONTRACT,
+    ResultDatabase,
 )
+from perf_benchmark.plugins.metrics.standard import StandardMetrics
+
+
+async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_context):
+    run = Run(id="live-run", name="continuous persistence")
+    run.prepare()
+    run.start()
+    ctx = stage_context("metrics", run=run)
+    trial = Trial(id="trial", run_id=run.id)
+    trial.parameters["concurrency"] = 1
+    trial.start()
+    session = Session(id="session", trial_id=trial.id, turns=[])
+    session.start()
+    turn = Turn(id="completed", session_id=session.id, request_payload_ref=PayloadRef(0, 1))
+    turn.start()
+    turn.measurements.request.response_mode = "non_stream"
+    turn.measurements.request.started_ns = 1_000_000_000
+    turn.measurements.request.response_completed_ns = 1_250_000_000
+    turn.succeed()
+    session.turns.append(turn)
+    database = tmp_path / "live.db"
+    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    metrics = None
+    try:
+        await sink.write_trial(trial)
+        await sink.write_session(session)
+        metrics = await StandardMetrics().bind(run, ctx, publish_results=sink.write_results)
+        collector = await metrics.open_trial(trial)
+        collector.record_turn(turn)
+        session.finish()
+        collector.record_session(session)
+
+        async def visible():
+            while True:
+                reader = await asyncio.to_thread(SQLiteResultReader, database)
+                if (await asyncio.to_thread(reader.summary, run.id))["turn_count"] == 1:
+                    return
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(visible(), 5)
+        assert trial.status == "running"
+
+        def read_result():
+            with sqlite3.connect(database) as db:
+                return db.execute("SELECT metrics_json FROM turns").fetchone()[0]
+
+        values = json.loads(await asyncio.to_thread(read_result))
+        assert values["e2e"]["statistics"]["value"] == 250.0
+        trial.finish()
+        await collector.finalize(trial)
+        await collector.close()
+        await sink.flush()
+        assert (await asyncio.to_thread(reader_summary, database, run.id))["turn_count"] == 1
+    finally:
+        if metrics is not None:
+            await metrics.close()
+        await sink.close()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+async def test_non_finite_metric_fails_without_losing_committed_results(
+    tmp_path, stage_context, value
+):
+    run = Run(name="invalid-metric")
+    database = tmp_path / "invalid.db"
+    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    trial = Trial(id="trial", run_id=run.id)
+    await sink.write_trial(trial)
+    await sink.flush()
+    try:
+        with pytest.raises(ValueError, match="non-finite"):
+            await sink.write_metric_points(
+                (
+                    MetricPoint(
+                        "trial",
+                        trial.id,
+                        "overall",
+                        "ttft",
+                        "value",
+                        value,
+                        "ms",
+                        "test",
+                        "available",
+                        None,
+                        "test",
+                    ),
+                )
+            )
+    finally:
+        with pytest.raises(ValueError, match="non-finite"):
+            await sink.close()
+    summary = await asyncio.to_thread(reader_summary, database, run.id)
+    assert summary["trial_count"] == 1
+    assert summary["metric_count"] == 0
+
+
+def reader_summary(database, run_id):
+    return SQLiteResultReader(database).summary(run_id)
+
+
+async def test_finalization_can_record_a_later_export_failure(tmp_path, stage_context):
+    database = tmp_path / "export-failure.db"
+    run = Run(name="late failure")
+    run.prepare()
+    run.start()
+    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    try:
+        run.finish()
+        await sink.finalize(run)
+        run.fail("exporter failed")
+        await sink.finalize(run)
+    finally:
+        await sink.close()
+    summary = await asyncio.to_thread(reader_summary, database, run.id)
+    assert summary["status"] == "failed"
+    assert summary["error"] == "exporter failed"
+
+
+async def test_terminal_sessions_do_not_scan_all_persisted_turns(
+    tmp_path, stage_context, monkeypatch
+):
+    # A VM-work budget is deterministic; a wall-clock threshold depends on the host.
+    checking, calls = False, 0
+    connect = ResultDatabase.connect
+
+    def bounded_connection(database):
+        connection = connect(database)
+
+        def progress():
+            nonlocal calls
+            if checking:
+                calls += 1
+            return calls > 10
+
+        connection.set_progress_handler(progress, 10_000)
+        return connection
+
+    monkeypatch.setattr(ResultDatabase, "connect", bounded_connection)
+    database = tmp_path / "many-turns.db"
+    run = Run(name="session updates")
+    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    trial = Trial(id="trial", run_id=run.id)
+    sessions = [Session(id=f"s{i}", trial_id=trial.id, turns=[]) for i in range(100)]
+    try:
+        await sink.write_trial(trial)
+        for session in sessions:
+            session.start()
+            await sink.write_session(session)
+        await sink.flush()
+
+        def seed_turns():
+            with sqlite3.connect(database) as db:
+                db.executemany(
+                    "INSERT INTO turns(turn_id,session_id,ordinal,status,usage_json,"
+                    "measurements_json,metrics_json,metadata_json) VALUES(?,?,?,'succeeded',"
+                    "'{}','{}','{}','{}')",
+                    ((f"t{i}", f"s{i // 100}", i % 100) for i in range(10_000)),
+                )
+
+        await asyncio.to_thread(seed_turns)
+        checking = True
+        for session in sessions:
+            session.finish()
+        await sink.write_results(
+            ComputedResultBatch(
+                sessions=tuple(ComputedSessionResult.snapshot(session) for session in sessions)
+            )
+        )
+        await sink.flush()
+    finally:
+        checking = False
+        await sink.close()
+    summary = await asyncio.to_thread(reader_summary, database, run.id)
+    assert summary["session_count"] == 100
+    assert summary["turn_count"] == 10_000
 
 
 async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
@@ -37,24 +220,24 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
             "sweep_point_id": "concurrency-2",
         },
         metadata={"label": "small"},
-        measurements=TrialMeasurements(metric_windows=(
-            MetricWindowMeasurement(
-                window="overall",
-                start_ns=1,
-                end_ns=2,
-                duration_s=1e-9,
-                availability="available",
-                unavailable_reason=None,
-            ),
-        )),
+        measurements=TrialMeasurements(
+            metric_windows=(
+                MetricWindowMeasurement(
+                    window="overall",
+                    start_ns=1,
+                    end_ns=2,
+                    duration_s=1e-9,
+                    availability="available",
+                    unavailable_reason=None,
+                ),
+            )
+        ),
     )
     session = Session(id="session", trial_id=trial.id, turns=[])
     turn = Turn(
         id="turn",
         session_id=session.id,
-        request_payload_ref=PayloadRef(
-            0, 18
-        ),
+        request_payload_ref=PayloadRef(0, 18),
         status="succeeded",
         usage={"prompt_tokens": 1},
     )
@@ -62,39 +245,65 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     sink = await SQLiteSaver().open(run, ctx)
     await sink.write_trial(trial)
     await sink.write_session(session)
-    await sink.write_turn_batch((ComputedTurnResult(
-        id=turn.id,
-        session_id=turn.session_id,
-        ordinal=turn.ordinal,
-        status=turn.status,
-        started_at=turn.started_at,
-        finished_at=turn.finished_at,
-        error=turn.error,
-        estimated_input_tokens=turn.estimated_input_tokens,
-        reference_output_tokens=turn.reference_output_tokens,
-        usage=turn.usage,
-        measurements=turn.measurements,
-        metrics=turn.metrics,
-        metadata=turn.metadata,
-    ),))
-    await sink.write_metric_points((
-        MetricPoint(
-            "trial", trial.id, "overall", "workload_rps", "value",
-            3.0, "req/s", "test", "available", None, "client_clock"
-        ),
-        MetricPoint(
-            "sweep-point", "concurrency-2", "overall",
-            "workload_rps", "value_median", 3.0, "req/s",
-            "test", "available", None, "repetition", 2, 2, 0
-        ),
-    ))
+    await sink.write_results(
+        ComputedResultBatch(
+            turns=(
+                ComputedTurnResult(
+                    id=turn.id,
+                    session_id=turn.session_id,
+                    ordinal=turn.ordinal,
+                    status=turn.status,
+                    started_at=turn.started_at,
+                    finished_at=turn.finished_at,
+                    error=turn.error,
+                    estimated_input_tokens=turn.estimated_input_tokens,
+                    reference_output_tokens=turn.reference_output_tokens,
+                    usage=turn.usage,
+                    measurements=turn.measurements,
+                    metrics=turn.metrics,
+                    metadata=turn.metadata,
+                ),
+            )
+        )
+    )
+    await sink.write_metric_points(
+        (
+            MetricPoint(
+                "trial",
+                trial.id,
+                "overall",
+                "workload_rps",
+                "value",
+                3.0,
+                "req/s",
+                "test",
+                "available",
+                None,
+                "client_clock",
+            ),
+            MetricPoint(
+                "sweep-point",
+                "concurrency-2",
+                "overall",
+                "workload_rps",
+                "value_median",
+                3.0,
+                "req/s",
+                "test",
+                "available",
+                None,
+                "repetition",
+                2,
+                2,
+                0,
+            ),
+        )
+    )
     reader = await sink.finalize(run)
     await sink.close()
 
     assert reader.summary(run.id)["turn_count"] == 1
-    assert reader.metric_windows(
-        run.id, scope="trial", scope_id=trial.id
-    )[0]["window"] == "overall"
+    assert reader.metric_windows(run.id, scope="trial", scope_id=trial.id)[0]["window"] == "overall"
     metrics = reader.metric_points(
         run.id,
         scope="trial",
@@ -106,29 +315,24 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     with sqlite3.connect(database) as connection:
         assert connection.execute(
             "SELECT schema_version,measurement_contract FROM artifact_meta"
-        ).fetchall() == [(
-            ARTIFACT_SCHEMA_VERSION,
-            MEASUREMENT_CONTRACT,
-        )]
+        ).fetchall() == [
+            (
+                ARTIFACT_SCHEMA_VERSION,
+                MEASUREMENT_CONTRACT,
+            )
+        ]
         assert connection.execute(
-            "SELECT count(*) FROM sqlite_master "
-            "WHERE type='table' AND name='schema_info'"
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_info'"
         ).fetchone() == (0,)
-        columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(turns)")
-        }
-        assert not {
-            "request_json", "response_json", "reference_output"
-        }.intersection(columns)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(turns)")}
+        assert not {"request_json", "response_json", "reference_output"}.intersection(columns)
     assert b'"content"' not in database.read_bytes()
 
 
 def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
     database = tmp_path / "old.db"
     with sqlite3.connect(database) as connection:
-        connection.execute(
-            "CREATE TABLE runs(run_id TEXT PRIMARY KEY, name TEXT NOT NULL)"
-        )
+        connection.execute("CREATE TABLE runs(run_id TEXT PRIMARY KEY, name TEXT NOT NULL)")
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
         SQLiteResultReader(database)

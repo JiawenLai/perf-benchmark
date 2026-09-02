@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, Iterable, cast
 
@@ -34,6 +36,7 @@ from perf_benchmark.pipeline.contracts import (
     SchedulerPlugin,
 )
 from perf_benchmark.pipeline.registry import StageRegistry
+from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.streaming import PreparedCorpus
 from perf_benchmark.pipeline.trials import TrialController
 from perf_benchmark.plugins import (
@@ -141,6 +144,8 @@ class Coordinator:
     ) -> Run:
         self._validate(config)
         configure_logging(config.get("logging"))
+        resources = AsyncExitStack()
+        resources.callback(shutdown_logging)
         try:
             root = base_dir or Path.cwd()
             load_configured_hooks(
@@ -155,6 +160,7 @@ class Coordinator:
                 config.get("hooks", {}),
                 HookContext(run.id, run.name, root),
             )
+            own(resources, dispatcher.close)
             before = await dispatcher.intercept(
                 RUN_BEFORE_START,
                 {
@@ -163,30 +169,29 @@ class Coordinator:
                 },
                 stage="coordinator",
             )
-        except BaseException:
-            shutdown_logging()
-            raise
-        if (
-            not isinstance(before["name"], str)
-            or not before["name"]
-            or not isinstance(before["metadata"], dict)
-        ):
-            raise TypeError(
-                "run.before_start requires non-empty name and metadata object"
+            if (
+                not isinstance(before["name"], str)
+                or not before["name"]
+                or not isinstance(before["metadata"], dict)
+            ):
+                raise TypeError("run.before_start requires non-empty name and metadata object")
+            run.name = before["name"]
+            run.metadata = dict(before["metadata"])
+            ctx = RunContext(
+                run.id,
+                run.name,
+                config,
+                root,
+                dispatcher,
+                cancellation or CancellationToken(),
+                BlobStore(),
             )
-        run.name = before["name"]
-        run.metadata = dict(before["metadata"])
-        ctx = RunContext(
-            run.id,
-            run.name,
-            config,
-            root,
-            dispatcher,
-            cancellation or CancellationToken(),
-            BlobStore(),
-        )
+        except BaseException:
+            await resources.__aexit__(*sys.exc_info())
+            raise
         stages = _StageLifecycle(ctx)
-        streaming_input = None
+        streaming_input = PreparedCorpus(ctx.payloads)
+        own(resources, streaming_input.close)
         sink = None
         metrics_runtime = None
         metrics_finalized = False
@@ -197,7 +202,7 @@ class Coordinator:
                 stage="coordinator",
                 data={"name": run.name},
             )
-            streaming_input = await PreparedCorpus.open(
+            await streaming_input.prepare(
                 run,
                 ctx,
                 stages,
@@ -220,25 +225,13 @@ class Coordinator:
                 ExecutorPlugin,
                 self._create("executor", ctx),
             )
-            executor_factory = await executor_plugin.bind(
-                run, ctx.stage("executor")
-            )
+            executor_factory = await executor_plugin.bind(run, ctx.stage("executor"))
             await dispatcher.emit(
                 EXECUTOR_BOUND,
                 stage="executor",
                 data={
                     "factory": type(executor_factory).__name__,
                 },
-            )
-
-            await stages.start("metrics")
-            metrics_plugin = cast(
-                MetricsPlugin,
-                self._create("metrics", ctx),
-            )
-            metrics_runtime = await metrics_plugin.bind(
-                run,
-                ctx.stage("metrics"),
             )
 
             await stages.start("saver")
@@ -250,6 +243,17 @@ class Coordinator:
                 run,
                 ctx.stage("saver"),
             )
+
+            close_sink = own(resources, sink.close)
+
+            await stages.start("metrics")
+            metrics_plugin = cast(MetricsPlugin, self._create("metrics", ctx))
+            metrics_runtime = await metrics_plugin.bind(
+                run,
+                ctx.stage("metrics"),
+                publish_results=sink.write_results,
+            )
+            close_metrics = own(resources, metrics_runtime.close)
 
             await stages.start("scheduler")
             trials = TrialController(
@@ -288,7 +292,7 @@ class Coordinator:
             metric_points = await metrics_runtime.finalize(run)
             await sink.write_metric_points(metric_points)
             metrics_finalized = True
-            await metrics_runtime.close()
+            await close_metrics()
             await stages.complete("metrics", status=run.status)
             results = await sink.finalize(run)
             await stages.complete("saver", status=run.status)
@@ -304,6 +308,7 @@ class Coordinator:
                 ctx.stage("exporter"),
             )
             await stages.complete("exporter", status=run.status)
+            await close_sink()
 
             terminal = (
                 RUN_CANCELLED
@@ -329,14 +334,12 @@ class Coordinator:
                     metrics_finalized = True
                 except BaseException:
                     logger.exception("partial metrics finalization failed")
-            if sink is not None and stages.states.get("saver") == "started":
+            if sink is not None:
                 try:
                     await sink.finalize(run)
                     await stages.complete("saver", status="partial")
                 except BaseException:
-                    logger.exception(
-                        "partial result finalization failed"
-                    )
+                    logger.exception("partial result finalization failed")
             await stages.fail_open(exc)
             try:
                 await dispatcher.emit(
@@ -351,29 +354,7 @@ class Coordinator:
                 logger.exception("run.failed hook failed")
             raise
         finally:
-            if streaming_input is not None:
-                try:
-                    await streaming_input.close()
-                except BaseException:
-                    logger.exception("streaming input close failed")
-            try:
-                ctx.payloads.close()
-            except BaseException:
-                logger.exception("payload store close failed")
-            if sink is not None:
-                try:
-                    await sink.close()
-                except BaseException:
-                    logger.exception("sink close failed")
-            if metrics_runtime is not None:
-                try:
-                    await metrics_runtime.close()
-                except BaseException:
-                    logger.exception("metrics runtime close failed")
-            try:
-                await dispatcher.close()
-            finally:
-                shutdown_logging()
+            await resources.__aexit__(*sys.exc_info())
 
     def _create(self, stage: str, ctx: RunContext):
         stage_ctx = ctx.stage(stage)
@@ -396,13 +377,9 @@ class Coordinator:
         for stage in StageRegistry.STAGES:
             binding = pipeline.get(stage)
             if not isinstance(binding, dict) or not binding.get("plugin"):
-                raise ValueError(
-                    f"pipeline.{stage}.plugin is required"
-                )
+                raise ValueError(f"pipeline.{stage}.plugin is required")
             if not isinstance(binding.get("settings", {}), dict):
-                raise ValueError(
-                    f"pipeline.{stage}.settings must be an object"
-                )
+                raise ValueError(f"pipeline.{stage}.settings must be an object")
         if "streaming" in config:
             raise ValueError("streaming configuration is not supported")
 

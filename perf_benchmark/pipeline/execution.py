@@ -26,7 +26,7 @@ from perf_benchmark.core.lifecycle import (
     TURN_FAILED,
     TURN_STARTED,
 )
-from perf_benchmark.core.models import MetricValue, Run, Session, Trial, Turn
+from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
 
 _MISSING = object()
@@ -49,12 +49,10 @@ class ExecutionEngine:
         self.trial: Trial = ctx.trial
         self.active_sessions = 0
         self.in_flight = 0
-        self.prepared = False
         self.cancellation_watcher: asyncio.Task[None] | None = None
         self.interruptible_tasks: set[asyncio.Task] = set()
         self.ready_slots: asyncio.Semaphore | None = None
         self.ready_turns: dict[str, object] = {}
-        self.closed = False
 
     def open_ready_window(self, capacity: int) -> None:
         if capacity <= 0:
@@ -72,9 +70,7 @@ class ExecutionEngine:
         turn = session.turns[0]
         await slots.acquire()
         try:
-            prepared = await self.runtime.prepare_turn(
-                session, turn, {}, self.ctx
-            )
+            prepared = await self.runtime.prepare_turn(session, turn, {}, self.ctx)
             if prepared is None:
                 raise RuntimeError("executor returned no prepared request")
             self.ready_turns[turn.id] = prepared
@@ -91,9 +87,7 @@ class ExecutionEngine:
         return prepared
 
     async def open(self) -> bool:
-        self.cancellation_watcher = asyncio.create_task(
-            self._cancel_active_tasks()
-        )
+        self.cancellation_watcher = asyncio.create_task(self._cancel_active_tasks())
         await self.ctx.events.emit(
             RUNTIME_CREATED,
             stage="executor",
@@ -130,7 +124,6 @@ class ExecutionEngine:
                 },
             )
             return False
-        self.prepared = True
         await self.ctx.events.emit(
             RUNTIME_PREPARE_COMPLETED,
             stage="executor",
@@ -205,58 +198,33 @@ class ExecutionEngine:
             await self._finish_turn(turn)
         await self._finish_session(session)
 
-    async def close(
-        self,
-        outcome: str,
-        error: BaseException | None = None,
-    ) -> None:
-        if self.closed:
-            return
-        close_error: BaseException | None = None
-        await self.ctx.events.emit(
-            RUNTIME_CLOSE_STARTED,
-            stage="executor",
-            trial_id=self.trial.id,
-        )
+    async def close(self) -> None:
+        # Release runtime even when emitting a lifecycle observation fails.
         try:
-            await self.runtime.close()
-        except BaseException as exc:
-            close_error = exc
             await self.ctx.events.emit(
-                RUNTIME_CLOSE_FAILED,
-                stage="executor",
-                trial_id=self.trial.id,
-                data={"error": f"{type(exc).__name__}: {exc}"},
+                RUNTIME_CLOSE_STARTED, stage="executor", trial_id=self.trial.id
             )
-        else:
-            await self.ctx.events.emit(
-                RUNTIME_CLOSE_COMPLETED,
-                stage="executor",
-                trial_id=self.trial.id,
-            )
-        self.ready_turns.clear()
-        self.ready_slots = None
-        if self.cancellation_watcher is not None:
-            self.cancellation_watcher.cancel()
-            with suppress(asyncio.CancelledError):
-                await self.cancellation_watcher
-            self.cancellation_watcher = None
-        if outcome == "cancelled":
-            self.trial.finish(
-                cancellation_reason=self.ctx.cancellation.reason
-            )
-        elif outcome == "failed":
-            reason = (
-                f"{type(error).__name__}: {error}"
-                if error is not None
-                else "execution failed"
-            )
-            self.trial.finish(failure_reason=reason)
-        else:
-            self.trial.finish()
-        self.closed = True
-        if close_error is not None:
-            raise close_error
+        finally:
+            try:
+                await self.runtime.close()
+            except BaseException as exc:
+                await self.ctx.events.emit(
+                    RUNTIME_CLOSE_FAILED,
+                    stage="executor",
+                    trial_id=self.trial.id,
+                    data={"error": f"{type(exc).__name__}: {exc}"},
+                )
+                raise
+            finally:
+                self.ready_turns.clear()
+                self.ready_slots = None
+                if self.cancellation_watcher is not None:
+                    self.cancellation_watcher.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await self.cancellation_watcher
+        await self.ctx.events.emit(
+            RUNTIME_CLOSE_COMPLETED, stage="executor", trial_id=self.trial.id
+        )
 
     async def _run_turn(
         self,
@@ -300,9 +268,7 @@ class ExecutionEngine:
         try:
             if prepared is None:
                 completed, prepared = await self._interruptible(
-                    lambda: self.runtime.prepare_turn(
-                        session, turn, live_history, self.ctx
-                    ),
+                    lambda: self.runtime.prepare_turn(session, turn, live_history, self.ctx),
                 )
             else:
                 completed = True
@@ -322,9 +288,7 @@ class ExecutionEngine:
                 await self._occupancy("in_flight", 1)
                 occupied = True
                 completed, result = await self._interruptible(
-                    lambda: self.runtime.execute_turn(
-                        session, turn, prepared, self.ctx
-                    ),
+                    lambda: self.runtime.execute_turn(session, turn, prepared, self.ctx),
                 )
                 if not completed:
                     turn.cancel(self.ctx.cancellation.reason)
@@ -382,19 +346,7 @@ class ExecutionEngine:
 
     async def _finish_session(self, session: Session) -> None:
         session.finish()
-        started_ns = session.measurements.lifecycle.started_ns
-        completed_ns = session.measurements.lifecycle.completed_ns
-        if started_ns is None or completed_ns is None:
-            raise RuntimeError("session lifecycle measurements are incomplete")
-        duration = completed_ns - started_ns
-        session.metrics["session_duration"] = _scalar(
-            duration / 1e6, "ms", "scheduler"
-        )
-        session.metrics["session_turns"] = _scalar(
-            len(session.turns), "turns", "scheduler"
-        )
         self.metrics.record_session(session)
-        await self.sink.write_session(session)
         await self.ctx.events.emit(
             SESSION_COMPLETED,
             stage="scheduler",
@@ -448,16 +400,6 @@ class ExecutionEngine:
         await self.ctx.cancellation.wait()
         for task in tuple(self.interruptible_tasks):
             task.cancel()
-
-
-def _scalar(value, unit, source):
-    return MetricValue(
-        unit=unit,
-        availability="available",
-        unavailable_reason=None,
-        source=source,
-        statistics={"value": value},
-    )
 
 
 __all__ = ["ExecutionEngine"]

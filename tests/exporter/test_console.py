@@ -1,4 +1,5 @@
 from io import StringIO
+from threading import current_thread, main_thread
 
 from rich.console import Console
 
@@ -34,17 +35,19 @@ class Reader:
         }
 
     def trials(self, run_id):
-        return ({
-            "trial_id": "trial-1",
-            "name": "concurrency-2-repetition-1",
-            "ordinal": 0,
-            "status": "succeeded",
-            "error": None,
-            "parameters": {"concurrency": 2},
-            "metadata": {},
-            "session_count": 10,
-            "turn_count": 10,
-        },)
+        return (
+            {
+                "trial_id": "trial-1",
+                "name": "concurrency-2-repetition-1",
+                "ordinal": 0,
+                "status": "succeeded",
+                "error": None,
+                "parameters": {"concurrency": 2},
+                "metadata": {},
+                "session_count": 10,
+                "turn_count": 10,
+            },
+        )
 
     def metric_windows(self, run_id, *, scope, scope_id):
         return tuple(
@@ -57,8 +60,11 @@ class Reader:
                 "unavailable_reason": None if window == "overall" else "target_not_reached",
             }
             for window in (
-                "overall", "last30s", "drop_first_20pct",
-                "steady_occupancy", "steady_strip_10pct",
+                "overall",
+                "last30s",
+                "drop_first_20pct",
+                "steady_occupancy",
+                "steady_strip_10pct",
             )
         )
 
@@ -82,9 +88,7 @@ class Reader:
             }
         if window != "overall":
             return {
-                "ttft": _point(
-                    "ms", {}, availability="unavailable", reason="target_not_reached"
-                )
+                "ttft": _point("ms", {}, availability="unavailable", reason="target_not_reached")
             }
         points = {
             "succeeded": _point("requests", {"value": 10.0}),
@@ -126,3 +130,39 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "100.000" in text
     assert "target_not_reached" in text
     assert "/tmp/results.db" in text
+
+
+async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_context) -> None:
+    threads = []
+
+    class PluginReader(Reader):
+        def summary(self, run_id):
+            threads.append(current_thread())
+            return super().summary(run_id)
+
+        def metric_windows(self, run_id, *, scope, scope_id):
+            return (
+                {
+                    "window": "custom_window",
+                    "duration_s": 1.0,
+                    "availability": "available",
+                    "unavailable_reason": None,
+                },
+            )
+
+        def metric_points(self, run_id, *, scope, scope_id, window, names=None):
+            return {"custom_score": _point("points", {"value": 123.0})}
+
+        def sweep_points(self, run_id):
+            return ()
+
+    output = StringIO()
+    await ConsoleExporter(Console(file=output, width=180)).export(
+        "run",
+        PluginReader(),
+        stage_context("exporter"),
+    )
+    assert threads and all(thread is not main_thread() for thread in threads)
+    assert "Custom score" in output.getvalue()
+    assert "custom_window" in output.getvalue()
+    assert "123" in output.getvalue()

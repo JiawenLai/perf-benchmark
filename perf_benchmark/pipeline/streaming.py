@@ -6,6 +6,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 import json
+import sys
+from contextlib import AsyncExitStack
 from typing import cast
 
 import pyarrow as pa
@@ -21,44 +23,50 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.resources import own
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 
-NORMALIZED_SCHEMA = pa.schema([
-    pa.field("source_order", pa.int64(), nullable=False),
-    pa.field("session_id", pa.string(), nullable=False),
-    pa.field("turn_id", pa.string(), nullable=False),
-    pa.field("turn_order_key", pa.int64(), nullable=False),
-    pa.field("input_kind", pa.string(), nullable=False),
-    pa.field("context_mode", pa.string(), nullable=False),
-    pa.field("request_payload_offset", pa.int64(), nullable=False),
-    pa.field("request_payload_bytes", pa.int64(), nullable=False),
-    pa.field("recorded_response_payload_offset", pa.int64()),
-    pa.field("recorded_response_payload_bytes", pa.int64()),
-    pa.field("estimated_input_tokens", pa.int32(), nullable=False),
-    pa.field("reference_output_tokens", pa.int32()),
-    pa.field("created_at", pa.timestamp("us", tz="UTC")),
-    pa.field("metadata_json", pa.string(), nullable=False),
-])
+NORMALIZED_SCHEMA = pa.schema(
+    [
+        pa.field("source_order", pa.int64(), nullable=False),
+        pa.field("session_id", pa.string(), nullable=False),
+        pa.field("turn_id", pa.string(), nullable=False),
+        pa.field("turn_order_key", pa.int64(), nullable=False),
+        pa.field("input_kind", pa.string(), nullable=False),
+        pa.field("context_mode", pa.string(), nullable=False),
+        pa.field("request_payload_offset", pa.int64(), nullable=False),
+        pa.field("request_payload_bytes", pa.int64(), nullable=False),
+        pa.field("recorded_response_payload_offset", pa.int64()),
+        pa.field("recorded_response_payload_bytes", pa.int64()),
+        pa.field("estimated_input_tokens", pa.int32(), nullable=False),
+        pa.field("reference_output_tokens", pa.int32()),
+        pa.field("created_at", pa.timestamp("us", tz="UTC")),
+        pa.field("metadata_json", pa.string(), nullable=False),
+    ]
+)
 
-SELECTED_SCHEMA = pa.schema([
-    pa.field("source_order", pa.int64(), nullable=False),
-    pa.field("session_ordinal", pa.int32(), nullable=False),
-    pa.field("session_id", pa.string(), nullable=False),
-    pa.field("turn_id", pa.string(), nullable=False),
-    pa.field("turn_order_key", pa.int64(), nullable=False),
-    pa.field("turn_ordinal", pa.int32(), nullable=False),
-    pa.field("input_kind", pa.string(), nullable=False),
-    pa.field("context_mode", pa.string(), nullable=False),
-    pa.field("request_payload_offset", pa.int64(), nullable=False),
-    pa.field("request_payload_bytes", pa.int64(), nullable=False),
-    pa.field("recorded_response_payload_offset", pa.int64()),
-    pa.field("recorded_response_payload_bytes", pa.int64()),
-    pa.field("estimated_input_tokens", pa.int32(), nullable=False),
-    pa.field("reference_output_tokens", pa.int32()),
-    pa.field("created_at", pa.timestamp("us", tz="UTC")),
-    pa.field("metadata_json", pa.string(), nullable=False),
-])
+SELECTED_SCHEMA = pa.schema(
+    [
+        pa.field("source_order", pa.int64(), nullable=False),
+        pa.field("session_ordinal", pa.int32(), nullable=False),
+        pa.field("session_id", pa.string(), nullable=False),
+        pa.field("turn_id", pa.string(), nullable=False),
+        pa.field("turn_order_key", pa.int64(), nullable=False),
+        pa.field("turn_ordinal", pa.int32(), nullable=False),
+        pa.field("input_kind", pa.string(), nullable=False),
+        pa.field("context_mode", pa.string(), nullable=False),
+        pa.field("request_payload_offset", pa.int64(), nullable=False),
+        pa.field("request_payload_bytes", pa.int64(), nullable=False),
+        pa.field("recorded_response_payload_offset", pa.int64()),
+        pa.field("recorded_response_payload_bytes", pa.int64()),
+        pa.field("estimated_input_tokens", pa.int32(), nullable=False),
+        pa.field("reference_output_tokens", pa.int32()),
+        pa.field("created_at", pa.timestamp("us", tz="UTC")),
+        pa.field("metadata_json", pa.string(), nullable=False),
+    ]
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _TurnPlan:
@@ -92,11 +100,13 @@ def _decode_session_plans(
         if not turns:
             raise ValueError(f"session has no Turns: {source_id}")
         metadata_source_id = turns[0].metadata.get("source_session_id", source_id)
-        sessions.append(_SessionPlan(
-            ordinal=ordinal,
-            source_session_id=str(metadata_source_id),
-            turns=tuple(turns),
-        ))
+        sessions.append(
+            _SessionPlan(
+                ordinal=ordinal,
+                source_session_id=str(metadata_source_id),
+                turns=tuple(turns),
+            )
+        )
 
     for batch in batches:
         if not batch.schema.equals(SELECTED_SCHEMA):
@@ -121,9 +131,7 @@ def _decode_session_plans(
 
             ordinal = int(row["turn_ordinal"])
             if ordinal != len(turns):
-                raise ValueError(
-                    f"turn ordinal is not contiguous in session {source_session_id}"
-                )
+                raise ValueError(f"turn ordinal is not contiguous in session {source_session_id}")
             metadata = json.loads(row["metadata_json"])
             if not isinstance(metadata, dict):
                 raise TypeError("canonical metadata must decode to an object")
@@ -140,29 +148,33 @@ def _decode_session_plans(
             if context_mode == "recorded" and response_offset is None:
                 raise ValueError("recorded Turn requires an assistant response payload")
             source_turn_id = str(row["turn_id"])
-            turns.append(_TurnPlan(
-                ordinal=ordinal,
-                input_kind=cast(InputKind, input_kind),
-                context_mode=cast(ContextMode, context_mode),
-                request_payload_ref=PayloadRef(
-                    int(row["request_payload_offset"]),
-                    int(row["request_payload_bytes"]),
-                ),
-                recorded_response_payload_ref=(
-                    PayloadRef(int(response_offset), int(response_bytes))
-                    if response_offset is not None else None
-                ),
-                estimated_input_tokens=int(row["estimated_input_tokens"]),
-                reference_output_tokens=(
-                    int(row["reference_output_tokens"])
-                    if row["reference_output_tokens"] is not None else None
-                ),
-                metadata={
-                    "source_session_id": source_session_id,
-                    "source_turn_id": source_turn_id,
-                    **metadata,
-                },
-            ))
+            turns.append(
+                _TurnPlan(
+                    ordinal=ordinal,
+                    input_kind=cast(InputKind, input_kind),
+                    context_mode=cast(ContextMode, context_mode),
+                    request_payload_ref=PayloadRef(
+                        int(row["request_payload_offset"]),
+                        int(row["request_payload_bytes"]),
+                    ),
+                    recorded_response_payload_ref=(
+                        PayloadRef(int(response_offset), int(response_bytes))
+                        if response_offset is not None
+                        else None
+                    ),
+                    estimated_input_tokens=int(row["estimated_input_tokens"]),
+                    reference_output_tokens=(
+                        int(row["reference_output_tokens"])
+                        if row["reference_output_tokens"] is not None
+                        else None
+                    ),
+                    metadata={
+                        "source_session_id": source_session_id,
+                        "source_turn_id": source_turn_id,
+                        **metadata,
+                    },
+                )
+            )
     if current_source_id is not None:
         assert current_session_ordinal is not None
         append_session(current_source_id, current_session_ordinal)
@@ -268,32 +280,30 @@ class PreparedCorpus:
     def __init__(
         self,
         payloads: BlobStore,
-        plans: tuple[_SessionPlan, ...],
+        plans: tuple[_SessionPlan, ...] = (),
     ) -> None:
         self.payloads = payloads
         self.plans = plans
-        self.closed = False
 
-    @classmethod
-    async def open(
-        cls,
+    async def prepare(
+        self,
         run: Run,
         ctx: RunContext,
         lifecycle,
         loader,
         normalizer,
         selector,
-    ) -> PreparedCorpus:
-        source = None
-        streams: list[ArrowBatchStream] = []
+    ) -> None:
+        resources = AsyncExitStack()
         normalized_batches: list[pa.RecordBatch] = []
         selected_batches: list[pa.RecordBatch] = []
         try:
             await lifecycle.start("loader")
             source = await loader.open(run, ctx.stage("loader"))
+            own(resources, source.close)
             await lifecycle.start("normalization")
             normalized = normalizer.transform(source, run, ctx.stage("normalization"))
-            streams.append(normalized)
+            own(resources, normalized.aclose)
             async for batch in normalized:
                 if not batch.schema.equals(NORMALIZED_SCHEMA):
                     raise TypeError("normalization output does not match normalized schema")
@@ -308,7 +318,7 @@ class PreparedCorpus:
                     yield batch
 
             selected = selector.select(normalized_source(), run, ctx.stage("selector"))
-            streams.append(selected)
+            own(resources, selected.aclose)
             if not ctx.cancellation.is_cancelled():
                 async for batch in selected:
                     if not batch.schema.equals(SELECTED_SCHEMA):
@@ -332,26 +342,12 @@ class PreparedCorpus:
                     raise ValueError("selector produced no records")
                 selected_batches.clear()
                 await lifecycle.complete_open()
-            return cls(ctx.payloads, plans)
+            self.plans = plans
         except BaseException as exc:
-            try:
-                await lifecycle.fail_open(
-                    exc,
-                    stages=("loader", "normalization", "selector"),
-                )
-            finally:
-                ctx.payloads.close()
+            await lifecycle.fail_open(exc, stages=("loader", "normalization", "selector"))
             raise
         finally:
-            for stream in reversed(streams):
-                close = getattr(stream, "aclose", None)
-                if close is not None:
-                    try:
-                        await close()
-                    except BaseException:
-                        pass
-            if source is not None:
-                await source.close()
+            await resources.__aexit__(*sys.exc_info())
 
     def payload(self, ref: PayloadRef) -> memoryview:
         return self.payloads.view(ref)
@@ -360,11 +356,8 @@ class PreparedCorpus:
         return _materialize_sessions(self.plans, trial)
 
     async def close(self) -> None:
-        if self.closed:
-            return
         self.plans = ()
         self.payloads.close()
-        self.closed = True
 
 
 __all__ = [

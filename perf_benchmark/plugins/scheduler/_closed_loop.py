@@ -19,12 +19,12 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
     async def produce() -> None:
         try:
             async for session in execution.sessions:
-                if ctx.run.cancellation.is_cancelled():
+                if ctx.cancellation.is_cancelled():
                     break
                 await queue.put(session)
                 if queue.qsize() >= concurrency:
                     initial_ready.set()
-                await ctx.run.events.emit(
+                await ctx.events.emit(
                     SCHEDULER_QUEUE_CHANGED,
                     stage="scheduler",
                     trial_id=trial.id,
@@ -32,17 +32,13 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
                     data={"depth": queue.qsize()},
                 )
         finally:
-            try:
-                close = getattr(execution.sessions, "aclose", None)
-                if close is not None:
-                    await close()
-            finally:
-                initial_ready.set()
-                for _ in range(concurrency):
-                    await queue.put(_STOP)
+            initial_ready.set()
+        # On failure gather cancels the workers; no consumer can drain sentinels.
+        for _ in range(concurrency):
+            await queue.put(_STOP)
 
     async def worker(worker_id: int) -> None:
-        await ctx.run.events.emit(
+        await ctx.events.emit(
             SCHEDULER_WORKER_STARTED,
             stage="scheduler",
             trial_id=trial.id,
@@ -54,17 +50,17 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
                 try:
                     if item is _STOP:
                         return
-                    if ctx.run.cancellation.is_cancelled():
+                    if ctx.cancellation.is_cancelled():
                         await execution.runner.cancel(
                             item,
-                            ctx.run.cancellation.reason,
+                            ctx.cancellation.reason,
                         )
                     else:
                         await execution.runner.run(item)
                 finally:
                     queue.task_done()
         finally:
-            await ctx.run.events.emit(
+            await ctx.events.emit(
                 SCHEDULER_WORKER_STOPPED,
                 stage="scheduler",
                 trial_id=trial.id,
@@ -72,13 +68,10 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
             )
 
     producer = asyncio.create_task(produce())
-    await initial_ready.wait()
     tasks = [producer]
-    tasks.extend(
-        asyncio.create_task(worker(index + 1))
-        for index in range(concurrency)
-    )
     try:
+        await initial_ready.wait()
+        tasks.extend(asyncio.create_task(worker(index + 1)) for index in range(concurrency))
         await asyncio.gather(*tasks)
     except BaseException:
         for task in tasks:

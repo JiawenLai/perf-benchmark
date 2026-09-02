@@ -15,7 +15,7 @@ class ClosedLoopScheduler:
         concurrency = int(ctx.settings["concurrency"])
         if concurrency <= 0:
             raise ValueError("concurrency must be positive")
-        if ctx.run.cancellation.is_cancelled():
+        if ctx.cancellation.is_cancelled():
             return
         spec = TrialSpec(
             name=f"concurrency-{concurrency}",
@@ -26,12 +26,14 @@ class ClosedLoopScheduler:
 
 
 def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "closed-loop",
-        "scheduler",
-        ClosedLoopScheduler,
-        "One bounded fixed-concurrency Trial",
-    ))
+    registry.register(
+        PluginSpec(
+            "closed-loop",
+            "scheduler",
+            ClosedLoopScheduler,
+            "One bounded fixed-concurrency Trial",
+        )
+    )
 
 
 __all__ = ["ClosedLoopScheduler", "register"]

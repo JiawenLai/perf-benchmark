@@ -15,18 +15,17 @@ class _Source:
 
     @property
     def schema(self):
-        return pa.schema([
-            pa.field("id", pa.string()),
-            pa.field("question", pa.string()),
-            pa.field("chatgpt_answers", pa.list_(pa.string())),
-            pa.field(SOURCE_ORDER_COLUMN, pa.int64(), False),
-        ])
+        return pa.schema(
+            [
+                pa.field("id", pa.string()),
+                pa.field("question", pa.string()),
+                pa.field("chatgpt_answers", pa.list_(pa.string())),
+                pa.field(SOURCE_ORDER_COLUMN, pa.int64(), False),
+            ]
+        )
 
     async def batches(self):
-        rows = [
-            {**record, SOURCE_ORDER_COLUMN: index}
-            for index, record in enumerate(self.records)
-        ]
+        rows = [{**record, SOURCE_ORDER_COLUMN: index} for index, record in enumerate(self.records)]
         yield pa.RecordBatch.from_pylist(rows, schema=self.schema)
 
     async def close(self):
@@ -57,15 +56,17 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
         run,
     )
 
-    batches = [
-        batch async for batch in OpenQANormalization().transform(source, run, ctx)
-    ]
+    batches = [batch async for batch in OpenQANormalization().transform(source, run, ctx)]
     rows = batches[0].to_pylist()
-    ctx.run.payloads.seal()
-    first = bytes(ctx.run.payloads.view(PayloadRef(
-        rows[0]["request_payload_offset"],
-        rows[0]["request_payload_bytes"],
-    )))
+    ctx.payloads.seal()
+    first = bytes(
+        ctx.payloads.view(
+            PayloadRef(
+                rows[0]["request_payload_offset"],
+                rows[0]["request_payload_bytes"],
+            )
+        )
+    )
 
     assert batches[0].schema.equals(NORMALIZED_SCHEMA)
     assert rows[0]["session_id"] == f"{run.id}:sample"

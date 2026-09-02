@@ -7,9 +7,10 @@ from perf_benchmark.core.models import (
     Session,
     SessionMeasurements,
     Turn,
+    Trial,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.measurement import OutputEventSample, ResponseTrace
+from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
@@ -31,16 +32,20 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}},
         run,
     )
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="turn",
-        request_payload_ref=PayloadRef(
-            0, 1
-        ),
+        request_payload_ref=PayloadRef(0, 1),
         status="succeeded",
         estimated_input_tokens=20,
         usage={
@@ -62,52 +67,50 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         ),
     )
     collector.record_occupancy("in_flight", 1_000_000_000, 1)
-    collector.attach_response(ResponseTrace(turn.id, (
-        OutputEventSample(1, 1_100_000_000, 1),
-        OutputEventSample(2, 1_120_000_000, 1),
-        OutputEventSample(3, 1_300_000_000, 1),
-    )))
+    collector.attach_response(
+        ResponseTrace(
+            turn.id,
+            (
+                (1, 1_100_000_000, 1),
+                (2, 1_120_000_000, 1),
+                (3, 1_300_000_000, 1),
+            ),
+        )
+    )
     collector.record_turn(turn)
     collector.record_occupancy("in_flight", 1_350_000_000, 0)
-    collector.record_session(Session(
-        id="session",
-        trial_id=trial.id,
-        turns=[turn],
-        status="succeeded",
-        measurements=SessionMeasurements(
-            lifecycle=LifecycleMeasurements(
-                started_ns=1_000_000_000,
-                completed_ns=1_350_000_000,
+    collector.record_session(
+        Session(
+            id="session",
+            trial_id=trial.id,
+            turns=[turn],
+            status="succeeded",
+            measurements=SessionMeasurements(
+                lifecycle=LifecycleMeasurements(
+                    started_ns=1_000_000_000,
+                    completed_ns=1_350_000_000,
+                ),
             ),
-        ),
-    ))
+        )
+    )
     points = await collector.finalize(trial)
-    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
-    await collector.release_trial(trial.id)
     await collector.close()
     assert await runtime.finalize(run) == ()
     await runtime.close()
 
-    assert tuple(
-        item.window for item in trial.measurements.metric_windows
-    ) == WINDOW_ORDER
+    assert tuple(item.window for item in trial.measurements.metric_windows) == WINDOW_ORDER
     assert len(batches) == 1
     computed_turn = batches[0][0]
     assert computed_turn.metrics["ttft"].statistics["value"] == 100.0
     assert computed_turn.metrics["tpot"].statistics["value"] == 50.0
     assert computed_turn.metrics["e2e"].statistics["value"] == 350.0
-    assert (
-        computed_turn.metrics["time_to_last_output"].statistics["value"]
-        == 300.0
-    )
+    assert computed_turn.metrics["time_to_last_output"].statistics["value"] == 300.0
     assert computed_turn.metrics["response_drain"].statistics["value"] == 50.0
     assert len(points) == sum(
         len(definition.statistics) for definition in METRIC_CATALOG.values()
     ) * len(WINDOW_ORDER)
     overall = {
-        (point.metric, point.statistic): point
-        for point in points
-        if point.window == "overall"
+        (point.metric, point.statistic): point for point in points if point.window == "overall"
     }
     assert overall[("ttft", "p50")].value == 100.0
     assert overall[("tpot", "p50")].value == 50.0
@@ -120,16 +123,9 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("response_drain", "p50")].value == 50.0
     assert overall[("prefill_throughput", "hm")].value == 200.0
     assert overall[("ttft", "tm")].value == 100.0
-    assert overall[("workload_rps", "value")].value == pytest.approx(
-        1 / 0.350000001
-    )
-    assert trial.measurements.diagnostics["itl_contract"] == (
-        "output_event_interval"
-    )
-    assert (
-        overall[("goodput_rate", "value")].unavailable_reason
-        == "slo_not_configured"
-    )
+    assert overall[("workload_rps", "value")].value == pytest.approx(1 / 0.350000001)
+    assert trial.measurements.diagnostics["itl_contract"] == ("output_event_interval")
+    assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
 
 
 async def test_non_streaming_metrics_expose_only_observable_latencies(
@@ -137,29 +133,35 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
 ) -> None:
     run = Run(name="metrics-non-stream")
     ctx = stage_context("metrics", run=run)
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
-    collector.record_turn(Turn(
-        id="non-stream",
-        request_payload_ref=PayloadRef(0, 1),
-        status="succeeded",
-        usage={"prompt_tokens": 4, "completion_tokens": 3},
-        measurements=TurnMeasurements(
-            lifecycle=LifecycleMeasurements(started_ns=100_000_000),
-            request=RequestMeasurements(
-                attempts=1,
-                response_mode="non_stream",
-                started_ns=100_000_000,
-                response_completed_ns=350_000_000,
+    collector.record_turn(
+        Turn(
+            id="non-stream",
+            request_payload_ref=PayloadRef(0, 1),
+            status="succeeded",
+            usage={"prompt_tokens": 4, "completion_tokens": 3},
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(started_ns=100_000_000),
+                request=RequestMeasurements(
+                    attempts=1,
+                    response_mode="non_stream",
+                    started_ns=100_000_000,
+                    response_completed_ns=350_000_000,
+                ),
             ),
-        ),
-    ))
+        )
+    )
     await collector.finalize(trial)
-    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
-    await collector.release_trial(trial.id)
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -183,10 +185,16 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
 ) -> None:
     run = Run(name="metrics-zero-itl")
     ctx = stage_context("metrics", run=run)
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="same-timestamp",
@@ -206,36 +214,31 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
             ),
         ),
     )
-    collector.attach_response(ResponseTrace(turn.id, (
-        OutputEventSample(1, 2_000_000, 1),
-        OutputEventSample(2, 2_000_000, 1),
-    )))
+    collector.attach_response(
+        ResponseTrace(
+            turn.id,
+            (
+                (1, 2_000_000, 1),
+                (2, 2_000_000, 1),
+            ),
+        )
+    )
     collector.record_turn(turn)
     points = await collector.finalize(trial)
-    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
-    await collector.release_trial(trial.id)
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
 
     computed = batches[0][0].metrics
     assert computed["tpot"].availability == "unavailable"
-    assert computed["tpot"].unavailable_reason == (
-        "decode_interval_not_observable"
-    )
-    assert computed["decode_throughput"].unavailable_reason == (
-        "decode_interval_not_observable"
-    )
+    assert computed["tpot"].unavailable_reason == ("decode_interval_not_observable")
+    assert computed["decode_throughput"].unavailable_reason == ("decode_interval_not_observable")
     overall = {
-        (point.metric, point.statistic): point
-        for point in points
-        if point.window == "overall"
+        (point.metric, point.statistic): point for point in points if point.window == "overall"
     }
     assert overall[("itl", "p50")].value == 0.0
     assert overall[("tpot", "p50")].availability == "unavailable"
-    assert overall[("tpot", "p50")].unavailable_reason == (
-        "decode_interval_not_observable"
-    )
+    assert overall[("tpot", "p50")].unavailable_reason == ("decode_interval_not_observable")
 
 
 async def test_tpot_reports_single_event_and_missing_usage_reasons(
@@ -243,10 +246,16 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
 ) -> None:
     run = Run(name="metrics-tpot-reasons")
     ctx = stage_context("metrics", run=run)
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     cases = (
         (
@@ -254,29 +263,27 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
             {},
             2,
             (
-                OutputEventSample(1, 2_000_000, 1),
-                OutputEventSample(2, 3_000_000, 1),
+                (1, 2_000_000, 1),
+                (2, 3_000_000, 1),
             ),
         ),
         (
             "single-event",
             {"completion_tokens": 2},
             1,
-            (OutputEventSample(1, 6_000_000, 1),),
+            ((1, 6_000_000, 1),),
         ),
     )
     for index, (identifier, usage, event_count, samples) in enumerate(cases):
-        first_ns = samples[0].received_ns
-        last_ns = samples[-1].received_ns
+        first_ns = samples[0][1]
+        last_ns = samples[-1][1]
         turn = Turn(
             id=identifier,
             request_payload_ref=PayloadRef(index, 1),
             status="succeeded",
             usage=usage,
             measurements=TurnMeasurements(
-                lifecycle=LifecycleMeasurements(
-                    started_ns=first_ns - 1_000_000
-                ),
+                lifecycle=LifecycleMeasurements(started_ns=first_ns - 1_000_000),
                 request=RequestMeasurements(
                     response_mode="stream",
                     started_ns=first_ns - 1_000_000,
@@ -290,16 +297,12 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
         collector.attach_response(ResponseTrace(turn.id, samples))
         collector.record_turn(turn)
     await collector.finalize(trial)
-    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
-    await collector.release_trial(trial.id)
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
 
     by_id = {turn.id: turn for batch in batches for turn in batch}
-    assert by_id["missing-usage"].metrics["tpot"].unavailable_reason == (
-        "usage_not_reported"
-    )
+    assert by_id["missing-usage"].metrics["tpot"].unavailable_reason == ("usage_not_reported")
     assert by_id["single-event"].metrics["tpot"].unavailable_reason == (
         "insufficient_output_events"
     )
@@ -314,10 +317,16 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}},
         run,
     )
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turns = (
         Turn(
@@ -354,7 +363,6 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     for turn in turns:
         collector.record_turn(turn)
     points = await collector.finalize(trial)
-    await collector.release_trial(trial.id)
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -369,9 +377,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     assert steady[("workload_rps", "value")].value == pytest.approx(0.1)
     assert steady[("total_completion_tokens", "value")].value == 4
     assert steady[("mean_output_tokens", "value")].value == 2
-    assert trial.measurements.diagnostics["window_cohorts"][
-        "steady_occupancy"
-    ] == {
+    assert trial.measurements.diagnostics["window_cohorts"]["steady_occupancy"] == {
         "offered": 1,
         "started": 1,
         "completed": 1,
@@ -386,61 +392,122 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
 ) -> None:
     run = Run(name="metrics-batches")
     ctx = stage_context("metrics", run=run)
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
     trial.status = "succeeded"
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     for index in range(257):
-        collector.record_turn(Turn(
-            id=f"turn-{index:03d}",
-            session_id="session",
-            request_payload_ref=PayloadRef(
-                f"request:{index}:1", 1
-            ),
-            status="succeeded",
-            measurements=TurnMeasurements(
-                lifecycle=LifecycleMeasurements(started_ns=index + 1),
-                request=RequestMeasurements(
-                    response_mode="non_stream",
-                    started_ns=index + 1,
-                    response_completed_ns=index + 2,
+        collector.record_turn(
+            Turn(
+                id=f"turn-{index:03d}",
+                session_id="session",
+                request_payload_ref=PayloadRef(f"request:{index}:1", 1),
+                status="succeeded",
+                measurements=TurnMeasurements(
+                    lifecycle=LifecycleMeasurements(started_ns=index + 1),
+                    request=RequestMeasurements(
+                        response_mode="non_stream",
+                        started_ns=index + 1,
+                        response_completed_ns=index + 2,
+                    ),
                 ),
-            ),
-        ))
+            )
+        )
     await collector.finalize(trial)
-    batches = [batch async for batch in collector.iter_turn_results(trial.id)]
-    await collector.release_trial(trial.id)
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
 
-    assert [len(batch) for batch in batches] == [256, 1]
+    assert sum(map(len, batches)) == 257
+    assert all(len(batch) <= 100 for batch in batches)
     assert len({turn.id for batch in batches for turn in batch}) == 257
 
 
 async def test_standard_metrics_rejects_orphan_response_trace(stage_context) -> None:
     run = Run(name="metrics-orphan")
     ctx = stage_context("metrics", run=run)
-    trial = ctx.run.trial
+    trial = Trial(id="trial")
     trial.parameters["concurrency"] = 1
-    runtime = await StandardMetrics().bind(run, ctx)
+    batches = []
+
+    async def publish(batch):
+        if batch.turns:
+            batches.append(batch.turns)
+
+    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
-    collector.attach_response(ResponseTrace(
-        "missing-turn",
-        (OutputEventSample(1, 1, 1),),
-    ))
+    collector.attach_response(
+        ResponseTrace(
+            "missing-turn",
+            ((1, 1, 1),),
+        )
+    )
 
     try:
         with pytest.raises(RuntimeError, match="orphan response traces"):
             await collector.finalize(trial)
     finally:
-        collector.record_turn(Turn(
-            id="missing-turn",
-            request_payload_ref=PayloadRef(0, 1),
-        ))
+        collector.record_turn(
+            Turn(
+                id="missing-turn",
+                request_payload_ref=PayloadRef(0, 1),
+            )
+        )
         await collector.close()
+    await runtime.close()
+
+
+async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(stage_context):
+    run = Run(name="failed repetition")
+
+    async def publish(batch):
+        pass
+
+    runtime = await StandardMetrics().bind(
+        run, stage_context("metrics", run=run), publish_results=publish
+    )
+    try:
+        for index, status in enumerate(("succeeded", "failed"), 1):
+            trial = Trial(
+                id=f"trial-{index}",
+                status=status,
+                parameters={
+                    "concurrency": 1,
+                    "sweep_point_id": "c1",
+                    "repetition": index,
+                    "expected_repetitions": 2,
+                },
+            )
+            collector = await runtime.open_trial(trial)
+            turn = Turn(
+                id=f"turn-{index}", status="succeeded", request_payload_ref=PayloadRef(0, 1)
+            )
+            turn.measurements.request = RequestMeasurements(
+                response_mode="non_stream", started_ns=100, response_completed_ns=200
+            )
+            collector.record_turn(turn)
+            await collector.finalize(trial)
+            await collector.close()
+        points = await runtime.finalize(run)
+    finally:
         await runtime.close()
+    overall = {
+        (point.metric, point.statistic): point for point in points if point.window == "overall"
+    }
+    assert overall[("repetition_valid", "value")].value == 1
+    assert overall[("repetition_expected", "value")].value == 2
+    assert overall[("repetition_qualified", "value")].value == 0
+    summary = overall[("e2e", "p50_median")]
+    assert summary.value is None
+    assert summary.unavailable_reason == "insufficient_metric_samples"
+    assert (summary.valid_sample_count, summary.expected_sample_count) == (1, 2)
 
 
 def test_measurement_windows_are_time_windows() -> None:

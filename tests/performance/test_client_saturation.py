@@ -68,13 +68,11 @@ def test_client_does_not_pollute_server_measurements() -> None:
         for record in (json.loads(line),)
     }
     assert set(results) == {"raw", "single", "multi", "full", "hook"}
+    print(json.dumps(results, indent=2))
 
     for name, result in results.items():
         assert result["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name
-        assert (
-            result["average_in_flight"]
-            >= concurrency * IN_FLIGHT_RATIO_MIN
-        ), name
+        assert result["average_in_flight"] >= concurrency * IN_FLIGHT_RATIO_MIN, name
         for queue in result["queue_peaks"]:
             ratio = result["queue_full_ratios"].get(queue, 0.0)
             assert ratio <= QUEUE_FULL_SAMPLE_RATIO_MAX, f"{name}:{queue}"
@@ -82,19 +80,16 @@ def test_client_does_not_pollute_server_measurements() -> None:
         early = result["server_write_early_average_ms"]
         late = result["server_write_late_average_ms"]
         assert early is not None and late is not None, name
-        assert late <= (
-            early * SERVER_WRITE_GROWTH_RATIO_MAX
-            + SERVER_WRITE_GROWTH_TOLERANCE_MS
-        ), name
+        assert late <= (early * SERVER_WRITE_GROWTH_RATIO_MAX + SERVER_WRITE_GROWTH_TOLERANCE_MS), (
+            name
+        )
 
     assert "payload" not in results["single"]["queue_peaks"]
     assert "payload" not in results["hook"]["queue_peaks"]
     assert {"metrics", "saver"} <= results["full"]["queue_peaks"].keys()
+    assert results["full"]["committed_turns_during_run"] > 0
 
-    assert (
-        results["full"]["chunks_s"]
-        >= results["raw"]["chunks_s"] * FULL_TO_RAW_THROUGHPUT_MIN
-    )
+    assert results["full"]["chunks_s"] >= results["raw"]["chunks_s"] * FULL_TO_RAW_THROUGHPUT_MIN
     assert (
         results["hook"]["chunks_s"]
         >= results["single"]["chunks_s"] * HOOK_TO_BASELINE_THROUGHPUT_MIN

@@ -61,10 +61,30 @@ async def test_sweep_opens_repetitions_strictly_in_order(stage_context) -> None:
         "concurrency-4-repetition-2",
     ]
     assert [item.parameters for item in opened] == [
-        {"concurrency": 1, "repetition": 1, "sweep_point_id": "concurrency-1"},
-        {"concurrency": 1, "repetition": 2, "sweep_point_id": "concurrency-1"},
-        {"concurrency": 4, "repetition": 1, "sweep_point_id": "concurrency-4"},
-        {"concurrency": 4, "repetition": 2, "sweep_point_id": "concurrency-4"},
+        {
+            "concurrency": 1,
+            "repetition": 1,
+            "expected_repetitions": 2,
+            "sweep_point_id": "concurrency-1",
+        },
+        {
+            "concurrency": 1,
+            "repetition": 2,
+            "expected_repetitions": 2,
+            "sweep_point_id": "concurrency-1",
+        },
+        {
+            "concurrency": 4,
+            "repetition": 1,
+            "expected_repetitions": 2,
+            "sweep_point_id": "concurrency-4",
+        },
+        {
+            "concurrency": 4,
+            "repetition": 2,
+            "expected_repetitions": 2,
+            "sweep_point_id": "concurrency-4",
+        },
     ]
     assert active == 0
 

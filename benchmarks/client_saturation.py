@@ -8,6 +8,7 @@ import json
 import multiprocessing
 from pathlib import Path
 import socket
+import sqlite3
 import tempfile
 from time import perf_counter
 
@@ -19,7 +20,7 @@ from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
-from perf_benchmark.pipeline.context import RunContext, StageContext
+from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
@@ -37,6 +38,7 @@ class Result:
     queue_full_samples: dict[str, int] = field(default_factory=dict)
     monitor_samples: int = 0
     in_flight_sum: int = 0
+    committed_turns_during_run: int = 0
 
 
 class Recorder:
@@ -54,16 +56,11 @@ class Recorder:
 
     def attach_response(self, trace) -> None:
         samples = trace.samples
-        if (
-            samples
-            and self.start_ns <= int(samples[0][1])
-            and int(samples[-1][1]) < self.end_ns
-        ):
+        if samples and self.start_ns <= int(samples[0][1]) and int(samples[-1][1]) < self.end_ns:
             self.result.chunks += len(samples)
         else:
             self.result.chunks += sum(
-                self.start_ns <= int(sample[1]) < self.end_ns
-                for sample in samples
+                self.start_ns <= int(sample[1]) < self.end_ns for sample in samples
             )
         if self.delegate is not None:
             self.delegate.attach_response(trace)
@@ -112,9 +109,7 @@ def _server_process(
         interval = 1.0 / rate
         for _ in range(chunks):
             started = perf_counter()
-            await response.write(
-                b'data: {"choices":[{"delta":{"content":"xxxxxxxx"}}]}\n\n'
-            )
+            await response.write(b'data: {"choices":[{"delta":{"content":"xxxxxxxx"}}]}\n\n')
             elapsed_ms = (perf_counter() - started) * 1000
             with maximum_write_ms.get_lock():
                 maximum_write_ms.value = max(maximum_write_ms.value, elapsed_ms)
@@ -129,14 +124,16 @@ def _server_process(
                             write_phase_stats[offset + 2], elapsed_ms
                         )
             await asyncio.sleep(interval)
-        usage = json.dumps({
-            "choices": [],
-            "usage": {
-                "prompt_tokens": 8,
-                "completion_tokens": chunks,
-                "total_tokens": chunks + 8,
-            },
-        }).encode()
+        usage = json.dumps(
+            {
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 8,
+                    "completion_tokens": chunks,
+                    "total_tokens": chunks + 8,
+                },
+            }
+        ).encode()
         await response.write(b"data: " + usage + b"\n\n")
         await response.write(b"data: [DONE]\n\n")
         return response
@@ -189,9 +186,7 @@ async def _monitor(
                     queue.qsize(),
                 )
                 if queue.full():
-                    result.queue_full_samples[name] = (
-                        result.queue_full_samples.get(name, 0) + 1
-                    )
+                    result.queue_full_samples[name] = result.queue_full_samples.get(name, 0) + 1
         expected = current + interval
 
 
@@ -267,7 +262,6 @@ def _context(
         dispatcher,
         CancellationToken(),
         BlobStore(),
-        trial,
     )
 
 
@@ -282,25 +276,26 @@ async def _raw_case(
     result = Result()
     stop = asyncio.Event()
     active_requests = 0
-    monitor = asyncio.create_task(_monitor(
-        stop,
-        sample_start,
-        deadline,
-        result,
-        {},
-        lambda: active_requests,
-    ))
+    monitor = asyncio.create_task(
+        _monitor(
+            stop,
+            sample_start,
+            deadline,
+            result,
+            {},
+            lambda: active_requests,
+        )
+    )
     connector = aiohttp.TCPConnector(limit=0)
     async with aiohttp.ClientSession(connector=connector) as client:
+
         async def worker() -> None:
             nonlocal active_requests
             while perf_counter() < deadline:
                 request_started = perf_counter()
                 active_requests += 1
                 try:
-                    async with client.post(
-                        url, json={"model": "benchmark"}
-                    ) as response:
+                    async with client.post(url, json={"model": "benchmark"}) as response:
                         async for data in response.content.iter_any():
                             current = perf_counter()
                             if sample_start <= current < deadline:
@@ -339,26 +334,26 @@ async def _runtime_case(
             {"base_url": base_url, "model": "benchmark"},
             concurrency,
         )
-        await runtime.prepare(run, ctx.for_trial(run, trial))
+        trial_ctx = ctx.for_trial(run, trial)
+        await runtime.prepare(run, trial_ctx)
         sample_start = perf_counter() + warmup
         deadline = sample_start + duration
         result = Result()
         start_ns = int(sample_start * 1e9)
         end_ns = int(deadline * 1e9)
-        ctx.measurements = Recorder(result, start_ns, end_ns)
+        trial_ctx.measurements = Recorder(result, start_ns, end_ns)
         stop = asyncio.Event()
         active_requests = 0
-        monitor = asyncio.create_task(_monitor(
-            stop,
-            sample_start,
-            deadline,
-            result,
-            {
-                f"decoder-{index}": queue
-                for index, queue in enumerate(runtime.decoder.queues)
-            },
-            lambda: active_requests,
-        ))
+        monitor = asyncio.create_task(
+            _monitor(
+                stop,
+                sample_start,
+                deadline,
+                result,
+                {f"decoder-{index}": queue for index, queue in enumerate(runtime.decoder.queues)},
+                lambda: active_requests,
+            )
+        )
 
         async def worker() -> None:
             nonlocal active_requests
@@ -373,13 +368,13 @@ async def _runtime_case(
                             session,
                             turn,
                             live_history,
-                            ctx.for_trial(run, trial),
+                            trial_ctx,
                         )
                         value = await runtime.execute_turn(
                             session,
                             turn,
                             prepared,
-                            ctx.for_trial(run, trial),
+                            trial_ctx,
                         )
                     finally:
                         prepared = None
@@ -389,12 +384,8 @@ async def _runtime_case(
                     turn.succeed()
                 live_history.clear()
                 result.requests += sum(
-                    start_ns <= int(
-                        turn.measurements.request.started_ns or 0
-                    )
-                    and int(
-                        turn.measurements.request.response_completed_ns or 0
-                    ) < end_ns
+                    start_ns <= int(turn.measurements.request.started_ns or 0)
+                    and int(turn.measurements.request.response_completed_ns or 0) < end_ns
                     for turn in session.turns
                 )
 
@@ -427,16 +418,17 @@ async def _full_case(
         ctx = _context(root, run, trial, concurrency)
         database = root / "results.db"
         ctx.config["pipeline"]["saver"]["settings"] = {"path": str(database)}
-        metrics_runtime = await StandardMetrics().bind(
-            run,
-            StageContext(ctx, "metrics", "standard", {}),
-        )
-        collector = await metrics_runtime.open_trial(trial)
-        ctx.measurements = collector
         sink = await SQLiteSaver().open(
             run,
-            StageContext(ctx, "saver", "sqlite", {"path": str(database)}),
+            ctx.stage("saver"),
         )
+        metrics_runtime = await StandardMetrics().bind(
+            run,
+            ctx.stage("metrics"),
+            publish_results=sink.write_results,
+        )
+        collector = await metrics_runtime.open_trial(trial)
+        trial_ctx = ctx.for_trial(run, trial, collector)
         await sink.write_trial(trial)
         ref = ctx.payloads.append(_request_payload())
         ctx.payloads.seal()
@@ -449,7 +441,7 @@ async def _full_case(
             runtime,
             collector,
             sink,
-            ctx.for_trial(run, trial),
+            trial_ctx,
         )
         await engine.open()
         engine.open_ready_window(concurrency)
@@ -458,24 +450,40 @@ async def _full_case(
         result = Result()
         start_ns = int(sample_start * 1e9)
         end_ns = int(deadline * 1e9)
-        ctx.measurements = Recorder(result, start_ns, end_ns, collector)
+        trial_ctx.measurements = Recorder(result, start_ns, end_ns, collector)
+
+        async def sample_committed_turns():
+            await asyncio.sleep(warmup + duration / 2)
+
+            def count():
+                connection = sqlite3.connect(database)
+                try:
+                    return connection.execute("SELECT count(*) FROM turns").fetchone()[0]
+                finally:
+                    connection.close()
+
+            result.committed_turns_during_run = await asyncio.to_thread(count)
+
+        persistence_sample = asyncio.create_task(sample_committed_turns())
         stop = asyncio.Event()
         active_requests = 0
-        monitor = asyncio.create_task(_monitor(
-            stop,
-            sample_start,
-            deadline,
-            result,
-            {
-                "metrics": metrics_runtime.writer.queue,
-                "saver": sink.writer.queue,
-                **{
-                    f"decoder-{index}": queue
-                    for index, queue in enumerate(runtime.decoder.queues)
+        monitor = asyncio.create_task(
+            _monitor(
+                stop,
+                sample_start,
+                deadline,
+                result,
+                {
+                    "metrics": metrics_runtime.writer.queue,
+                    "saver": sink.writer.queue,
+                    **{
+                        f"decoder-{index}": queue
+                        for index, queue in enumerate(runtime.decoder.queues)
+                    },
                 },
-            },
-            lambda: active_requests,
-        ))
+                lambda: active_requests,
+            )
+        )
 
         async def worker() -> None:
             nonlocal active_requests
@@ -488,28 +496,23 @@ async def _full_case(
                 finally:
                     active_requests -= 1
                 result.requests += sum(
-                    start_ns <= int(
-                        turn.measurements.request.started_ns or 0
-                    )
-                    and int(
-                        turn.measurements.request.response_completed_ns or 0
-                    ) < end_ns
+                    start_ns <= int(turn.measurements.request.started_ns or 0)
+                    and int(turn.measurements.request.response_completed_ns or 0) < end_ns
                     for turn in session.turns
                 )
 
         try:
             await asyncio.gather(*(worker() for _ in range(concurrency)))
-            await engine.close("completed")
+            await engine.close()
+            trial.finish()
             points = await collector.finalize(trial)
-            async for batch in collector.iter_turn_results(trial.id):
-                await sink.write_turn_batch(batch)
-            await collector.release_trial(trial.id)
             await sink.write_trial(trial)
             await sink.write_metric_points(points)
             run.observe_trial(trial)
             run.finish()
             await sink.finalize(run)
         finally:
+            await persistence_sample
             stop.set()
             await monitor
             await collector.close()
@@ -546,9 +549,7 @@ async def _run(args) -> None:
     base_url = f"http://127.0.0.1:{port}"
     request_url = f"{base_url}/v1/chat/completions"
     scenarios = (
-        ("raw", "single", "multi", "full", "hook")
-        if args.scenario == "all"
-        else (args.scenario,)
+        ("raw", "single", "multi", "full", "hook") if args.scenario == "all" else (args.scenario,)
     )
     try:
         for concurrency in args.concurrency:
@@ -589,14 +590,15 @@ async def _run(args) -> None:
                     await phase_task
                 chunks_s = result.chunks / args.duration
                 target = concurrency * args.rate
-                queues = ",".join(
-                    f"{name}:{value}/full={result.queue_full_samples.get(name, 0)}"
-                    for name, value in sorted(result.queue_peaks.items())
-                ) or "none"
+                queues = (
+                    ",".join(
+                        f"{name}:{value}/full={result.queue_full_samples.get(name, 0)}"
+                        for name, value in sorted(result.queue_peaks.items())
+                    )
+                    or "none"
+                )
                 average_in_flight = (
-                    result.in_flight_sum / result.monitor_samples
-                    if result.monitor_samples
-                    else 0.0
+                    result.in_flight_sum / result.monitor_samples if result.monitor_samples else 0.0
                 )
                 early_count, early_total, _ = write_phase_stats[:3]
                 late_count, late_total, _ = write_phase_stats[3:]
@@ -616,6 +618,7 @@ async def _run(args) -> None:
                         late_total / late_count if late_count else None
                     ),
                     "queue_peaks": dict(result.queue_peaks),
+                    "committed_turns_during_run": result.committed_turns_during_run,
                     "queue_full_ratios": {
                         name: count / result.monitor_samples
                         for name, count in result.queue_full_samples.items()
@@ -645,18 +648,14 @@ def main() -> None:
         choices=("all", "raw", "single", "multi", "full", "hook"),
         default="all",
     )
-    parser.add_argument(
-        "--concurrency", type=int, nargs="+", default=[500, 1000, 2000]
-    )
+    parser.add_argument("--concurrency", type=int, nargs="+", default=[500, 1000, 2000])
     parser.add_argument("--warmup", type=float, default=5.0)
     parser.add_argument("--duration", type=float, default=20.0)
     parser.add_argument("--chunks", type=int, default=64)
     parser.add_argument("--rate", type=float, default=20.0)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    if min(args.concurrency) <= 0 or min(
-        args.warmup, args.duration, args.chunks, args.rate
-    ) <= 0:
+    if min(args.concurrency) <= 0 or min(args.warmup, args.duration, args.chunks, args.rate) <= 0:
         parser.error("all benchmark values must be positive")
     uvloop.run(_run(args))
 

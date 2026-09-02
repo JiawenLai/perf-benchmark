@@ -10,7 +10,7 @@
 
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
-- 生产环境 Python 代码保持在 10,000 行以内。
+- 生产代码努力接近 6,000 行，第一轮以 6,500–7,000 行为软目标；保留必要协议、指标和隔离职责，不压缩排版或搬成 SQL 制造降幅。按同一口径计入手写 SQL，Python 上限仍为 10,000 行。
 - 领域实体只有 `Run -> Trial -> Session -> Turn`。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 不生成 JSON snapshot、Turn JSONL 或用户可见的 DuckDB artifact。
@@ -36,7 +36,7 @@ loader
 ```text
 组装：
   loader -> normalization -> selector -> SessionStream
-  executor.bind + metrics.bind + saver.open
+  executor.bind + saver.open + metrics.bind(publish_results=saver.write_results)
 
 执行：
   scheduler -> SessionRunner -> runtime -> metrics -> saver
@@ -59,7 +59,7 @@ loader
 
 - 组装 `DatasetSource`、normalization、selector、selected metadata 和 sealed BlobStore。
 - 区分 normalized 与 selected Arrow schema，并在 preparation 结束后释放未选择 metadata。
-- 为 Trial 提供可重放的 `SessionStream` 和 mmap-backed payload view。
+- 每个 Trial 开始前全量创建轻量 Session/Turn，再提供 `SessionStream` 和 mmap-backed payload view；接受 O(N) 对象内存。
 - 统一清理 preparation 的临时正文资源。
 
 ### ExecutionEngine / SessionRunner
@@ -117,10 +117,11 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 - Scheduler 只保留容量等于并发数的 ready window；不得增加更前置的正文预取层或每请求读取队列。
 - 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
 - Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存 response PayloadRef。
-- 尚未从 `SessionStream` 解码的行不是领域对象。
-- 取消时持久化已 admitted 和 active 的部分结果，不为尚未读取的输入虚构实体。
+- 取消时只持久化已 admitted/active 的部分结果，不把预建但未执行的对象写成失败记录。
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
-- 数据库 writer 必须有界、由单线程独占，并在 `finalize()` 中完整 flush。
+- Metrics 与 Saver 的输入队列各固定为 8,192 条记录，按实际记录计数，不读取 Scheduler 配置；每批最多 100 条，首条到达后最多等待 100 ms 组批。
+- 数据库 writer 必须由单线程独占；SQLite 每批提交事务。`flush()` 等待排队、处理和结果转交；Saver 的 flush 还确认提交完成。
+- 队列过载或 writer 故障必须使 Run 失败，保留已提交结果，不丢弃核心事实后继续声称成功。
 - HTTP 接收时间戳必须在字节到达时记录，早于 JSON/SSE 解析和 Hook 分发。
 - 正文只允许在临时 BlobStore 或当前 live Session 私有内存中存在；领域对象、Hook、日志和 SQLite 禁止保存正文。
 - TTFT、ITL、TPOT 和 E2E 不得包含协议解析、Hook 或数据库延迟。
@@ -131,7 +132,9 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 ## 指标与结果
 
 - Runtime 和 transport 记录事实；Metrics 负责公式和聚合语义。
-- Turn 持久化前必须完成该 Turn 的 measurements 计算。
+- Turn/Session 终态事实由 Metrics 在运行中批量计算，通过 `publish_results(ComputedResultBatch)` 直接发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
+- 原始 response samples 在批内派生后释放；Trial 收尾仅聚合窗口与汇总，不重建 Turn 结果。结果转交复用 writer 的异步消费循环，不增加第三条队列。
+- StageContext 只提供本 Stage settings、事件、取消、正文访问和基础标识，不暴露 RunContext/config；Sweep 的 `expected_repetitions` 属于 Trial 参数。
 - Run 级别的分布指标和时间加权指标通过 DuckDB 完成最终计算。
 - 无法观测的指标必须保留在指标目录中，并明确记录 availability 和 reason。
 - 不得静默修改指标定义、单位、权重或 measured duration 边界。

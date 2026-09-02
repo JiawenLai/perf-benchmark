@@ -62,7 +62,7 @@ class PreparedDatasetSource:
                 orders = pa.array(range(order, order + batch.num_rows), type=pa.int64())
                 order += batch.num_rows
                 output = batch.append_column(SOURCE_ORDER_COLUMN, orders)
-                await self._ctx.run.events.emit(
+                await self._ctx.events.emit(
                     LOADER_BATCH_LOADED,
                     stage="loader",
                     data={
@@ -96,7 +96,8 @@ def resolve_local_files(
         path = path.resolve()
         if path.is_dir():
             files.extend(
-                candidate for candidate in sorted(path.iterdir())
+                candidate
+                for candidate in sorted(path.iterdir())
                 if candidate.is_file() and candidate.suffix.lower() in suffixes
             )
         elif path.is_file() and path.suffix.lower() in suffixes:

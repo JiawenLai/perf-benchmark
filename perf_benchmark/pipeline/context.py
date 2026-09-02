@@ -20,14 +20,15 @@ class MeasurementRecorder(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class StageContext:
-    run: RunContext
     stage: str
     plugin: str
     settings: dict[str, Any]
-
-    @property
-    def base_dir(self) -> Path:
-        return self.run.base_dir
+    run_id: str
+    run_name: str
+    base_dir: Path
+    events: EventDispatcher
+    cancellation: CancellationToken
+    payloads: BlobStore
 
 
 @dataclass(slots=True)
@@ -39,41 +40,39 @@ class RunContext:
     events: EventDispatcher
     cancellation: CancellationToken
     payloads: BlobStore
-    trial: Trial | None = None
-    measurements: MeasurementRecorder | None = None
 
     def stage(self, name: str) -> StageContext:
         binding = self.config["pipeline"][name]
-        return StageContext(self, name, str(binding["plugin"]), dict(binding.get("settings", {})))
+        return StageContext(
+            name,
+            str(binding["plugin"]),
+            dict(binding.get("settings", {})),
+            self.run_id,
+            self.run_name,
+            self.base_dir,
+            self.events,
+            self.cancellation,
+            self.payloads,
+        )
+
+    def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
+        return TrialContext(
+            domain_run, trial, self.events, self.cancellation, self.payloads, measurements
+        )
+
+
+@dataclass(slots=True)
+class TrialContext:
+    domain_run: Run
+    trial: Trial
+    events: EventDispatcher
+    cancellation: CancellationToken
+    payloads: BlobStore
+    measurements: MeasurementRecorder | None = None
 
     def attach_response(self, trace: ResponseTrace) -> None:
         if self.measurements is not None:
             self.measurements.attach_response(trace)
-
-    def for_trial(self, domain_run: Run, trial: Trial) -> TrialContext:
-        return TrialContext(domain_run, trial, self)
-
-
-@dataclass(frozen=True, slots=True)
-class TrialContext:
-    domain_run: Run
-    trial: Trial
-    run: RunContext
-
-    @property
-    def events(self) -> EventDispatcher:
-        return self.run.events
-
-    @property
-    def cancellation(self) -> CancellationToken:
-        return self.run.cancellation
-
-    @property
-    def payloads(self) -> BlobStore:
-        return self.run.payloads
-
-    def attach_response(self, trace: ResponseTrace) -> None:
-        self.run.attach_response(trace)
 
 
 __all__ = ["RunContext", "StageContext", "TrialContext"]

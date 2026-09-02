@@ -52,13 +52,15 @@ async def test_dataset_usage_tokens_override_top_level_and_skip_tokenizer(
     )
     rows, _ = await _normalize(
         GSM8KNormalization(),
-        [{
-            "question": "one two",
-            "answer": "three four",
-            "usage": {"prompt_tokens": 101, "completion_tokens": 102},
-            "input_tokens": 201,
-            "output_tokens": 202,
-        }],
+        [
+            {
+                "question": "one two",
+                "answer": "three four",
+                "usage": {"prompt_tokens": 101, "completion_tokens": 102},
+                "input_tokens": 201,
+                "output_tokens": 202,
+            }
+        ],
         stage_context,
     )
 
@@ -79,12 +81,14 @@ async def test_dataset_top_level_tokens_skip_tokenizer(
     )
     rows, _ = await _normalize(
         LongAlpacaNormalization(),
-        [{
-            "instruction": "one two",
-            "output": "three four",
-            "input_tokens": 17,
-            "output_tokens": 9,
-        }],
+        [
+            {
+                "instruction": "one two",
+                "output": "three four",
+                "input_tokens": 17,
+                "output_tokens": 9,
+            }
+        ],
         stage_context,
     )
 
@@ -97,10 +101,12 @@ async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
 ) -> None:
     rows, _ = await _normalize(
         LongbenchV1Normalization(),
-        [{
-            "question": "one two",
-            "usage": {"prompt_tokens": 8, "completion_tokens": 99},
-        }],
+        [
+            {
+                "question": "one two",
+                "usage": {"prompt_tokens": 8, "completion_tokens": 99},
+            }
+        ],
         stage_context,
         settings={"output_tokens": 17},
     )
@@ -110,10 +116,12 @@ async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
     with pytest.raises(ValueError, match="completion_tokens"):
         await _normalize(
             LongbenchV1Normalization(),
-            [{
-                "question": "one two",
-                "usage": {"prompt_tokens": 8, "completion_tokens": -1},
-            }],
+            [
+                {
+                    "question": "one two",
+                    "usage": {"prompt_tokens": 8, "completion_tokens": -1},
+                }
+            ],
             stage_context,
             settings={"output_tokens": 17},
         )
@@ -177,23 +185,25 @@ async def test_dataset_token_fields_reject_invalid_values(
     with pytest.raises((TypeError, ValueError), match="token"):
         await _normalize(
             OpenQANormalization(),
-            [{
-                "question": "question",
-                "chatgpt_answers": ["answer"],
-                **record,
-            }],
+            [
+                {
+                    "question": "question",
+                    "chatgpt_answers": ["answer"],
+                    **record,
+                }
+            ],
             stage_context,
             tokenizer_path,
         )
 
 
 async def _payload(ctx, row, name="request"):
-    ctx.run.payloads.seal()
+    ctx.payloads.seal()
     ref = PayloadRef(
         row[f"{name}_payload_offset"],
         row[f"{name}_payload_bytes"],
     )
-    return json.loads(bytes(ctx.run.payloads.view(ref)))
+    return json.loads(bytes(ctx.payloads.view(ref)))
 
 
 @pytest.mark.parametrize(
@@ -204,10 +214,17 @@ async def _payload(ctx, row, name="request"):
             {"question": "one two", "answer": "three four"},
             {},
             "chat",
-            {"messages": [{"role": "user", "content": (
-                "one two\nPlease reason step by step, and put your final answer "
-                "within \\boxed{}."
-            )}]},
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            "one two\nPlease reason step by step, and put your final answer "
+                            "within \\boxed{}."
+                        ),
+                    }
+                ]
+            },
             17,
             2,
         ),
@@ -260,9 +277,7 @@ async def test_builtin_normalizers_map_valid_rows(
     stage_context,
     tokenizer_path,
 ) -> None:
-    rows, ctx = await _normalize(
-        plugin, [record], stage_context, tokenizer_path, settings
-    )
+    rows, ctx = await _normalize(plugin, [record], stage_context, tokenizer_path, settings)
     assert len(rows) == 1
     assert rows[0]["input_kind"] == kind
     assert rows[0]["context_mode"] == "snapshot"
@@ -329,19 +344,22 @@ async def test_sharegpt_context_modes(
     )
     assert [row["turn_order_key"] for row in rows] == list(range(turns))
     assert {row["context_mode"] for row in rows} == {mode}
-    assert all((row["recorded_response_payload_offset"] is not None) == has_recorded
-               for row in rows)
+    assert all(
+        (row["recorded_response_payload_offset"] is not None) == has_recorded for row in rows
+    )
     if mode == "snapshot":
         assert await _payload(ctx, rows[0]) == {
             "messages": [{"role": "user", "content": "first question"}],
         }
     else:
         assert await _payload(ctx, rows[1]) == {
-            "role": "user", "content": "second question",
+            "role": "user",
+            "content": "second question",
         }
     if has_recorded:
         assert await _payload(ctx, rows[0], "recorded_response") == {
-            "role": "assistant", "content": "recorded first answer",
+            "role": "assistant",
+            "content": "recorded first answer",
         }
 
 

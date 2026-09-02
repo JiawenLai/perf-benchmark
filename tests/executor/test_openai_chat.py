@@ -68,28 +68,33 @@ async def test_decoder_preserves_timestamps_across_fragmented_events(
         on_terminal=lambda: closed.append(True),
     )
     try:
-        handle.offer(ReceivedChunk(
-            b'data: {"choices":[{"delta":{"content":"hel',
-            10,
-        ))
-        handle.offer(ReceivedChunk(
-            b'lo"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":"x"}}]}\n\n',
-            20,
-        ))
-        handle.offer(ReceivedChunk(
-            b'data: {"choices":[],"usage":{"prompt_tokens":2,'
-            b'"completion_tokens":2}}\n\ndata: [DO',
-            30,
-        ))
-        handle.offer(ReceivedChunk(b'NE]\n\n', 40))
+        handle.offer(
+            ReceivedChunk(
+                b'data: {"choices":[{"delta":{"content":"hel',
+                10,
+            )
+        )
+        handle.offer(
+            ReceivedChunk(
+                b'lo"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":"x"}}]}\n\n',
+                20,
+            )
+        )
+        handle.offer(
+            ReceivedChunk(
+                b'data: {"choices":[],"usage":{"prompt_tokens":2,'
+                b'"completion_tokens":2}}\n\ndata: [DO',
+                30,
+            )
+        )
+        handle.offer(ReceivedChunk(b"NE]\n\n", 40))
         decoded = await handle.finish()
     finally:
         await pool.close()
 
     assert decoded.error is None
     assert decoded.continuation_payload == (
-        b'{"role":"assistant","content":"hello",'
-        b'"reasoning_content":"x"}'
+        b'{"role":"assistant","content":"hello","reasoning_content":"x"}'
     )
     assert decoded.output_chars == 6
     assert decoded.usage == {"prompt_tokens": 2, "completion_tokens": 2}
@@ -109,10 +114,12 @@ async def test_decoder_returns_partial_trace_with_parse_error() -> None:
         on_terminal=lambda: None,
     )
     try:
-        handle.offer(ReceivedChunk(
-            b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
-            10,
-        ))
+        handle.offer(
+            ReceivedChunk(
+                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+                10,
+            )
+        )
         handle.offer(ReceivedChunk(b"data: {bad}\n\n", 20))
         decoded = await handle.finish()
     finally:
@@ -132,22 +139,26 @@ async def test_decoder_counts_only_semantic_output_events() -> None:
         on_terminal=lambda: None,
     )
     try:
-        handle.offer(ReceivedChunk(
-            b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
-            b'data: {"choices":[{"delta":{"content":""}}]}\n\n'
-            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
-            b'"id":"call-1","type":"function","function":'
-            b'{"name":"search","arguments":"{\\"q\\":"}}]}}]}\n\n',
-            10,
-        ))
-        handle.offer(ReceivedChunk(
-            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
-            b'"function":{"arguments":"\\"x\\"}"}}]}}]}\n\n'
-            b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
-            b'data: {"choices":[],"usage":{"completion_tokens":2}}\n\n'
-            b'data: [DONE]\n\n',
-            20,
-        ))
+        handle.offer(
+            ReceivedChunk(
+                b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+                b'data: {"choices":[{"delta":{"content":""}}]}\n\n'
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+                b'"id":"call-1","type":"function","function":'
+                b'{"name":"search","arguments":"{\\"q\\":"}}]}}]}\n\n',
+                10,
+            )
+        )
+        handle.offer(
+            ReceivedChunk(
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+                b'"function":{"arguments":"\\"x\\"}"}}]}}]}\n\n'
+                b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+                b'data: {"choices":[],"usage":{"completion_tokens":2}}\n\n'
+                b"data: [DONE]\n\n",
+                20,
+            )
+        )
         decoded = await handle.finish()
     finally:
         await pool.close()
@@ -159,11 +170,13 @@ async def test_decoder_counts_only_semantic_output_events() -> None:
     assert json.loads(decoded.continuation_payload) == {
         "role": "assistant",
         "content": "",
-        "tool_calls": [{
-            "id": "call-1",
-            "type": "function",
-            "function": {"name": "search", "arguments": '{"q":"x"}'},
-        }],
+        "tool_calls": [
+            {
+                "id": "call-1",
+                "type": "function",
+                "function": {"name": "search", "arguments": '{"q":"x"}'},
+            }
+        ],
     }
 
 
@@ -221,10 +234,12 @@ async def test_decoder_rejects_oversized_event() -> None:
         on_terminal=lambda: None,
     )
     try:
-        handle.offer(ReceivedChunk(
-            b"data: " + b"x" * (MAX_EVENT_BYTES + 1) + b"\n",
-            10,
-        ))
+        handle.offer(
+            ReceivedChunk(
+                b"data: " + b"x" * (MAX_EVENT_BYTES + 1) + b"\n",
+                10,
+            )
+        )
         decoded = await handle.finish()
     finally:
         await pool.close()
@@ -233,7 +248,7 @@ async def test_decoder_rejects_oversized_event() -> None:
     assert "exceeds 1 MiB" in str(decoded.error)
 
 
-async def test_transport_failure_keeps_partial_stream_trace(stage_context) -> None:
+async def test_transport_failure_keeps_partial_stream_trace(trial_context) -> None:
     class Response:
         async def chunks(self):
             yield ReceivedChunk(
@@ -253,7 +268,7 @@ async def test_transport_failure_keeps_partial_stream_trace(stage_context) -> No
             self.traces.append(trace)
 
     run = Run(name="partial")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
@@ -274,32 +289,42 @@ async def test_transport_failure_keeps_partial_stream_trace(stage_context) -> No
     assert tuple(recorder.traces[0].samples) == ((1, 10, 2),)
 
 
-async def test_executor_binds_unprepared_runtime(stage_context) -> None:
+async def test_executor_binds_unprepared_runtime(trial_context, stage_context) -> None:
     run = Run(name="executor")
     factory = await OpenAIChatExecutor().bind(
-        run, stage_context("executor", {
-            "base_url": "http://127.0.0.1:11434", "model": "qwen",
-        }, run),
+        run,
+        stage_context(
+            "executor",
+            {
+                "base_url": "http://127.0.0.1:11434",
+                "model": "qwen",
+            },
+            run,
+        ),
     )
-    trial = stage_context("executor", run=run).run.trial
+    trial = trial_context("executor", run=run).trial
     trial.parameters["concurrency"] = 1
     runtime = await factory.create(
         trial,
-        stage_context("executor", run=run).run.for_trial(run, trial),
+        trial_context("executor", run=run),
     )
     assert runtime.model == "qwen"
 
 
-async def test_prepared_body_uses_read_only_mmap_segment(stage_context) -> None:
+async def test_prepared_body_uses_read_only_mmap_segment(trial_context) -> None:
     run = Run(name="mmap-body")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
-    runtime = OpenAIChatRuntime({
-        "base_url": "http://127.0.0.1:1", "model": "debug",
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": "http://127.0.0.1:1",
+            "model": "debug",
+        },
+        1,
+    )
 
     prepared = await runtime.prepare_turn(session, turn, {}, ctx)
 
@@ -311,7 +336,7 @@ async def test_prepared_body_uses_read_only_mmap_segment(stage_context) -> None:
 
 
 async def test_openai_stream_records_usage_without_retaining_final_body(
-    stage_context,
+    trial_context,
 ) -> None:
     received = {}
 
@@ -320,16 +345,27 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         for event in (
-            {"choices": [{"delta": {
-                "content": "",
-                "reasoning": "thinking",
-            }}]},
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "content": "",
+                            "reasoning": "thinking",
+                        }
+                    }
+                ]
+            },
             {"choices": [{"delta": {"content": "hello "}}]},
             {"choices": [{"delta": {"content": "world"}, "finish_reason": "stop"}]},
-            {"choices": [], "usage": {
-                "prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10,
-                "prompt_tokens_details": {"cached_tokens": 2},
-            }},
+            {
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 7,
+                    "completion_tokens": 3,
+                    "total_tokens": 10,
+                    "prompt_tokens_details": {"cached_tokens": 2},
+                },
+            },
         ):
             await response.write(f"data: {json.dumps(event)}\n\n".encode())
         await response.write(b"data: [DONE]\n\n")
@@ -339,11 +375,15 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": str(server.make_url("")).rstrip("/"),
+            "model": "debug",
+        },
+        1,
+    )
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     session = Session(turns=[turn])
@@ -360,8 +400,10 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     assert result.continuation_payload is None
     assert result.output_chars == len("hello worldthinking")
     assert turn.usage == {
-        "prompt_tokens": 7, "completion_tokens": 3,
-        "total_tokens": 10, "cached_tokens": 2,
+        "prompt_tokens": 7,
+        "completion_tokens": 3,
+        "total_tokens": 10,
+        "cached_tokens": 2,
     }
     assert turn.measurements.request.response_mode == "stream"
     assert turn.measurements.request.output_event_count == 3
@@ -373,16 +415,14 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
 
 
 async def test_openai_stream_submits_one_terminal_trace(
-    stage_context,
+    trial_context,
 ) -> None:
     async def complete(request):
         await request.json()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         for _ in range(65):
-            await response.write(
-                b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
-            )
+            await response.write(b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n')
         await response.write(b"data: [DONE]\n\n")
         return response
 
@@ -397,11 +437,15 @@ async def test_openai_stream_submits_one_terminal_trace(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": str(server.make_url("")).rstrip("/"),
+            "model": "debug",
+        },
+        1,
+    )
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
@@ -417,16 +461,13 @@ async def test_openai_stream_submits_one_terminal_trace(
         await server.close()
 
     assert len(recorder.traces) == 1
-    assert (
-        len(recorder.traces[0].samples)
-        == turn.measurements.request.output_event_count
-    )
-    assert recorder.traces[0].samples[0].index == 1
-    assert recorder.traces[0].samples[-1].index == 65
+    assert len(recorder.traces[0].samples) == turn.measurements.request.output_event_count
+    assert recorder.traces[0].samples[0][0] == 1
+    assert recorder.traces[0].samples[-1][0] == 65
 
 
 async def test_openai_stream_retains_only_required_multiturn_history(
-    stage_context,
+    trial_context,
 ) -> None:
     requests = []
 
@@ -434,9 +475,7 @@ async def test_openai_stream_retains_only_required_multiturn_history(
         requests.append(await request.json())
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        await response.write(
-            b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
-        )
+        await response.write(b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n')
         await response.write(b"data: [DONE]\n\n")
         return response
 
@@ -444,11 +483,15 @@ async def test_openai_stream_retains_only_required_multiturn_history(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": str(server.make_url("")).rstrip("/"),
+            "model": "debug",
+        },
+        1,
+    )
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     first = await _turn(ctx, "turn-1", "first", context_mode="live")
     second = await _turn(ctx, "turn-2", "second", context_mode="live")
     ctx.payloads.seal()
@@ -457,21 +500,15 @@ async def test_openai_stream_retains_only_required_multiturn_history(
     try:
         await runtime.prepare(run, ctx)
         live_history = {}
-        first_result = await _execute(
-            runtime, session, first, ctx, live_history
-        )
+        first_result = await _execute(runtime, session, first, ctx, live_history)
         first.succeed()
         live_history[first.id] = first_result.continuation_payload
-        second_result = await _execute(
-            runtime, session, second, ctx, live_history
-        )
+        second_result = await _execute(runtime, session, second, ctx, live_history)
     finally:
         await runtime.close()
         await server.close()
 
-    assert first_result.continuation_payload == (
-        b'{"role":"assistant","content":"answer"}'
-    )
+    assert first_result.continuation_payload == (b'{"role":"assistant","content":"answer"}')
     assert second_result.continuation_payload is None
     assert requests[1]["messages"] == [
         {"role": "user", "content": "first"},
@@ -481,7 +518,7 @@ async def test_openai_stream_retains_only_required_multiturn_history(
 
 
 async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
-    stage_context,
+    trial_context,
 ) -> None:
     requests = []
 
@@ -489,9 +526,7 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
         requests.append(await request.json())
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        await response.write(
-            b'data: {"choices":[{"delta":{"content":"measured answer"}}]}\n\n'
-        )
+        await response.write(b'data: {"choices":[{"delta":{"content":"measured answer"}}]}\n\n')
         await response.write(b"data: [DONE]\n\n")
         return response
 
@@ -499,11 +534,15 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"), "model": "debug",
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": str(server.make_url("")).rstrip("/"),
+            "model": "debug",
+        },
+        1,
+    )
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     first = await _turn(ctx, "turn-1", "first", context_mode="recorded")
     second = await _turn(ctx, "turn-2", "second", context_mode="recorded")
     recorded = json.dumps(
@@ -532,9 +571,9 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     ]
 
 
-async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
+async def test_openai_chat_rejects_non_chat_input(trial_context) -> None:
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "input")
     ctx.payloads.seal()
     turn.input_kind = "embedding"
@@ -552,38 +591,45 @@ async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
 
 
 async def test_openai_non_streaming_parses_response_in_request_memory(
-    stage_context,
+    trial_context,
 ) -> None:
     received = {}
 
     async def complete(request):
         received.update(await request.json())
-        return web.json_response({
-            "choices": [{
-                "message": {
-                    "role": "assistant",
-                    "content": "non-stream answer",
+        return web.json_response(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "non-stream answer",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 4,
+                    "completion_tokens": 3,
+                    "total_tokens": 7,
                 },
-                "finish_reason": "stop",
-            }],
-            "usage": {
-                "prompt_tokens": 4,
-                "completion_tokens": 3,
-                "total_tokens": 7,
-            },
-        })
+            }
+        )
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = OpenAIChatRuntime({
-        "base_url": str(server.make_url("")).rstrip("/"),
-        "model": "debug",
-        "stream": False,
-    }, 1)
+    runtime = OpenAIChatRuntime(
+        {
+            "base_url": str(server.make_url("")).rstrip("/"),
+            "model": "debug",
+            "stream": False,
+        },
+        1,
+    )
     run = Run(name="runtime")
-    ctx = stage_context("executor", run=run).run
+    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     session = Session(turns=[turn])

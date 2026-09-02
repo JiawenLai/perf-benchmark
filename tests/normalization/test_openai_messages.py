@@ -47,9 +47,9 @@ async def _normalize(records, stage_context, settings=None, *, batches=False):
 
 
 async def _payload(ctx, row):
-    ctx.run.payloads.seal()
+    ctx.payloads.seal()
     ref = PayloadRef(row["request_payload_offset"], row["request_payload_bytes"])
-    return json.loads(bytes(ctx.run.payloads.view(ref)))
+    return json.loads(bytes(ctx.payloads.view(ref)))
 
 
 async def test_single_turn_keeps_same_token_name_in_separate_sessions(
@@ -60,7 +60,8 @@ async def test_single_turn_keeps_same_token_name_in_separate_sessions(
     rows, _ = await _normalize([[first], [second]], stage_context, batches=True)
     assert len({row["session_id"] for row in rows}) == 2
     assert [json.loads(row["metadata_json"])["source_session_id"] for row in rows] == [
-        "source-session", "source-session",
+        "source-session",
+        "source-session",
     ]
     assert [row["estimated_input_tokens"] for row in rows] == [11, 11]
     assert [row["reference_output_tokens"] for row in rows] == [7, 7]
@@ -74,18 +75,22 @@ async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context
         {
             "role": "assistant",
             "content": None,
-            "tool_calls": [{
-                "id": "call-1",
-                "type": "function",
-                "function": {"name": "lookup", "arguments": "{}"},
-            }],
+            "tool_calls": [
+                {
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{}"},
+                }
+            ],
         },
         {"role": "tool", "tool_call_id": "call-1", "content": "result"},
     ]
-    record["tools"] = [{
-        "type": "function",
-        "function": {"name": "lookup", "parameters": {"type": "object"}},
-    }]
+    record["tools"] = [
+        {
+            "type": "function",
+            "function": {"name": "lookup", "parameters": {"type": "object"}},
+        }
+    ]
     record["tool_choice"] = {"type": "function", "function": {"name": "lookup"}}
     rows, ctx = await _normalize([record], stage_context)
     payload = await _payload(ctx, rows[0])

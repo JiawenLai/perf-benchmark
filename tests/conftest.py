@@ -24,21 +24,46 @@ def tokenizer_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def stage_context(tmp_path: Path):
-    def create(stage: str, settings: dict | None = None, run: Run | None = None) -> StageContext:
+def run_context(tmp_path: Path):
+    def create(stage: str, settings: dict | None = None, run: Run | None = None) -> RunContext:
         domain_run = run or Run(name="contract")
-        trial = Trial(id="trial")
-        domain_run.register_trial(trial)
         dispatcher = EventDispatcher(
-            domain_run, HookRegistry(), {},
+            domain_run,
+            HookRegistry(),
+            {},
             HookContext(domain_run.id, domain_run.name, tmp_path),
         )
         config = {
             "pipeline": {stage: {"plugin": "fixture", "settings": settings or {}}},
         }
         context = RunContext(
-            domain_run.id, domain_run.name, config, tmp_path, dispatcher,
-            CancellationToken(), BlobStore(), trial,
+            domain_run.id,
+            domain_run.name,
+            config,
+            tmp_path,
+            dispatcher,
+            CancellationToken(),
+            BlobStore(),
         )
-        return StageContext(context, stage, "fixture", settings or {})
+        return context
+
+    return create
+
+
+@pytest.fixture
+def stage_context(run_context):
+    def create(stage: str, settings: dict | None = None, run: Run | None = None) -> StageContext:
+        return run_context(stage, settings, run).stage(stage)
+
+    return create
+
+
+@pytest.fixture
+def trial_context(run_context):
+    def create(stage, settings=None, run=None):
+        domain_run = run or Run(name="contract")
+        trial = Trial(id="trial")
+        domain_run.register_trial(trial)
+        return run_context(stage, settings, domain_run).for_trial(domain_run, trial)
+
     return create

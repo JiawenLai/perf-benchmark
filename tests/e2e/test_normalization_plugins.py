@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import sqlite3
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 def _config(
@@ -91,13 +96,16 @@ async def test_gsm8k_mock_openai_e2e(tmp_path, tokenizer_path) -> None:
     requests = []
     server = await _mock_server(requests)
     try:
-        run = await Coordinator().execute(_config(
-            source,
-            "gsm8k",
-            {"tokenizer_path": str(tokenizer_path)},
-            str(server.make_url("")).rstrip("/"),
-            tmp_path / "gsm8k.db",
-        ), base_dir=tmp_path)
+        run = await Coordinator().execute(
+            _config(
+                source,
+                "gsm8k",
+                {"tokenizer_path": str(tokenizer_path)},
+                str(server.make_url("")).rstrip("/"),
+                tmp_path / "gsm8k.db",
+            ),
+            base_dir=tmp_path,
+        )
     finally:
         await server.close()
     assert run.status == "succeeded"
@@ -109,25 +117,31 @@ async def test_sharegpt_recorded_and_live_mock_openai_e2e(
     tokenizer_path,
 ) -> None:
     source = tmp_path / "sharegpt.jsonl"
-    _write(source, {
-        "id": "conversation",
-        "conversations": [
-            {"from": "human", "value": "first"},
-            {"from": "gpt", "value": "recorded-first"},
-            {"from": "human", "value": "second"},
-            {"from": "gpt", "value": "recorded-second"},
-        ],
-    })
+    _write(
+        source,
+        {
+            "id": "conversation",
+            "conversations": [
+                {"from": "human", "value": "first"},
+                {"from": "gpt", "value": "recorded-first"},
+                {"from": "human", "value": "second"},
+                {"from": "gpt", "value": "recorded-second"},
+            ],
+        },
+    )
     recorded_requests = []
     server = await _mock_server(recorded_requests)
     try:
-        recorded = await Coordinator().execute(_config(
-            source,
-            "sharegpt",
-            {"tokenizer_path": str(tokenizer_path), "multi_turn": True},
-            str(server.make_url("")).rstrip("/"),
-            tmp_path / "sharegpt-recorded.db",
-        ), base_dir=tmp_path)
+        recorded = await Coordinator().execute(
+            _config(
+                source,
+                "sharegpt",
+                {"tokenizer_path": str(tokenizer_path), "multi_turn": True},
+                str(server.make_url("")).rstrip("/"),
+                tmp_path / "sharegpt-recorded.db",
+            ),
+            base_dir=tmp_path,
+        )
     finally:
         await server.close()
     assert recorded.status == "succeeded"
@@ -136,17 +150,20 @@ async def test_sharegpt_recorded_and_live_mock_openai_e2e(
     live_requests = []
     server = await _mock_server(live_requests)
     try:
-        live = await Coordinator().execute(_config(
-            source,
-            "sharegpt",
-            {
-                "tokenizer_path": str(tokenizer_path),
-                "multi_turn": True,
-                "live_continuation": True,
-            },
-            str(server.make_url("")).rstrip("/"),
-            tmp_path / "sharegpt-live.db",
-        ), base_dir=tmp_path)
+        live = await Coordinator().execute(
+            _config(
+                source,
+                "sharegpt",
+                {
+                    "tokenizer_path": str(tokenizer_path),
+                    "multi_turn": True,
+                    "live_continuation": True,
+                },
+                str(server.make_url("")).rstrip("/"),
+                tmp_path / "sharegpt-live.db",
+            ),
+            base_dir=tmp_path,
+        )
     finally:
         await server.close()
     assert live.status == "succeeded"
@@ -155,33 +172,197 @@ async def test_sharegpt_recorded_and_live_mock_openai_e2e(
 
 async def test_openai_messages_snapshot_mock_openai_e2e(tmp_path) -> None:
     source = tmp_path / "messages.jsonl"
-    _write(source, {
-        "id": "request",
-        "token_name": "source-session",
-        "created": "2026-08-31T12:00:00Z",
-        "messages": [{"role": "system", "content": "system"}, {
-            "role": "user", "content": "use the tool",
-        }],
-        "tools": [{
-            "type": "function",
-            "function": {"name": "lookup", "parameters": {"type": "object"}},
-        }],
-        "tool_choice": "auto",
-        "usage": {"prompt_tokens": 11, "completion_tokens": 7},
-    })
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "source-session",
+            "created": "2026-08-31T12:00:00Z",
+            "messages": [
+                {"role": "system", "content": "system"},
+                {
+                    "role": "user",
+                    "content": "use the tool",
+                },
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}},
+                }
+            ],
+            "tool_choice": "auto",
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+        },
+    )
     requests = []
     server = await _mock_server(requests)
     try:
-        run = await Coordinator().execute(_config(
-            source,
-            "openai-messages",
-            {},
-            str(server.make_url("")).rstrip("/"),
-            tmp_path / "messages.db",
-        ), base_dir=tmp_path)
+        run = await Coordinator().execute(
+            _config(
+                source,
+                "openai-messages",
+                {},
+                str(server.make_url("")).rstrip("/"),
+                tmp_path / "messages.db",
+            ),
+            base_dir=tmp_path,
+        )
     finally:
         await server.close()
     assert run.status == "succeeded"
     assert requests[0]["messages"][0]["role"] == "system"
     assert requests[0]["tools"][0]["function"]["name"] == "lookup"
     assert requests[0]["tool_choice"] == "auto"
+
+
+async def test_http_error_body_and_credentials_never_reach_results_or_hooks(tmp_path):
+    secret = "HTTP_ERROR_BODY_MUST_NOT_ESCAPE"
+    observed = []
+
+    class Observer:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, event, payload, ctx):
+            observed.append(str(payload))
+
+    async def complete(request):
+        return web.Response(status=401, text=secret)
+
+    source = tmp_path / "error.jsonl"
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "session",
+            "created": "2026-08-31T12:00:00Z",
+            "messages": [{"role": "user", "content": "hello"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        },
+    )
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    database = tmp_path / "error.db"
+    config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
+    config["pipeline"]["executor"]["settings"]["api_key"] = "PRIVATE_AUTH_TOKEN"
+    config["hooks"] = {"events": {"request.failed": [{"hook": "observer"}]}}
+    registry = HookRegistry()
+    registry.register(HookSpec("observer", Observer, "observe safe failure"))
+    try:
+        run = await Coordinator(hook_registry=registry).execute(config, base_dir=tmp_path)
+    finally:
+        await server.close()
+    assert run.status == "failed"
+    assert secret not in str(observed)
+    assert "PRIVATE_AUTH_TOKEN" not in str(observed)
+
+    def errors():
+        with sqlite3.connect(database) as connection:
+            return connection.execute("SELECT error,measurements_json FROM turns").fetchone()
+
+    error, measurements = await asyncio.to_thread(errors)
+    assert "401" in error and secret not in error
+    assert json.loads(measurements)["request"]["http_status"] == 401
+    assert secret.encode() not in database.read_bytes()
+    assert b"PRIVATE_AUTH_TOKEN" not in database.read_bytes()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admitted_work(
+    tmp_path, cancel
+):
+    blocked, release = asyncio.Event(), asyncio.Event()
+    requests = 0
+
+    async def complete(request):
+        nonlocal requests
+        requests += 1
+        if requests == 2:
+            blocked.set()
+            await release.wait()
+        return web.json_response(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    class SlowBrokenHook:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, event, payload, ctx):
+            await asyncio.sleep(0.02)
+            raise RuntimeError("observer failed")
+
+    source = tmp_path / "ongoing.jsonl"
+    source.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": f"request-{index}",
+                    "token_name": f"session-{index}",
+                    "created": "2026-08-31T12:00:00Z",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }
+            )
+            + "\n"
+            for index in range(10)
+        )
+    )
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    server = TestServer(app)
+    await server.start_server()
+    database = tmp_path / "ongoing.db"
+    config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
+    config["pipeline"]["selector"]["settings"]["limit"] = 10
+    config["pipeline"]["executor"]["settings"]["stream"] = False
+    config["hooks"] = {"queue_capacity": 1, "events": {"turn.completed": [{"hook": "broken"}]}}
+    hooks = HookRegistry()
+    hooks.register(HookSpec("broken", SlowBrokenHook, "slow observer"))
+    cancellation = CancellationToken()
+
+    def committed():
+        with sqlite3.connect(database) as connection:
+            return connection.execute("SELECT status,metrics_json FROM turns").fetchall()
+
+    task = asyncio.create_task(
+        Coordinator(hook_registry=hooks).execute(
+            config,
+            base_dir=tmp_path,
+            cancellation=cancellation,
+        )
+    )
+    try:
+        await asyncio.wait_for(blocked.wait(), 5)
+
+        async def wait_for_first_result():
+            while not (rows := await asyncio.to_thread(committed)):
+                await asyncio.sleep(0.01)
+            return rows
+
+        rows = await asyncio.wait_for(wait_for_first_result(), 5)
+        assert not task.done()
+        assert rows[0][0] == "succeeded"
+        assert json.loads(rows[0][1])["e2e"]["availability"] == "available"
+        if cancel:
+            cancellation.cancel("user cancellation")
+        else:
+            release.set()
+        run = await asyncio.wait_for(task, 10)
+        rows = await asyncio.to_thread(committed)
+        assert run.status == ("cancelled" if cancel else "succeeded")
+        assert 1 <= len(rows) < 10 if cancel else len(rows) == 10
+        assert run.handler_failure_count > 0
+        assert run.counts["turns"] == len(rows)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await server.close()

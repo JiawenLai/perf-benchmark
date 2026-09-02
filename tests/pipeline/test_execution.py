@@ -32,7 +32,7 @@ class Sink:
 
 
 async def test_execution_engine_owns_runtime_and_domain_lifecycle(
-    stage_context,
+    trial_context,
 ) -> None:
     calls = []
 
@@ -53,26 +53,24 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
             calls.append("close")
 
     run = Run(name="engine")
-    run_ctx = stage_context(
-        "scheduler", {"concurrency": 1}, run
-    ).run
+    run_ctx = trial_context("scheduler", {"concurrency": 1}, run)
     trial = run_ctx.trial
     trial.parameters["concurrency"] = 1
     trial.start()
     metrics = Metrics()
     sink = Sink()
     run_ctx.measurements = metrics
-    ctx = run_ctx.for_trial(run, trial)
+    ctx = run_ctx
     engine = ExecutionEngine(run, Runtime(), metrics, sink, ctx)
     session = Session(
         id="session",
         trial_id=trial.id,
-        turns=[Turn(
-            id="turn",
-            request_payload_ref=PayloadRef(
-                0, 1
-            ),
-        )],
+        turns=[
+            Turn(
+                id="turn",
+                request_payload_ref=PayloadRef(0, 1),
+            )
+        ],
     )
     session.link()
 
@@ -80,18 +78,16 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(
     engine.open_ready_window(1)
     await engine.prepare_session(session)
     await engine.run(session)
-    await engine.close("completed")
+    await engine.close()
 
     assert calls == ["prepare", "prepare-turn", "turn", "close"]
     assert metrics.completed == ["turn"]
     assert session.status == "succeeded"
-    assert trial.status == "succeeded"
-    assert not hasattr(session.turns[0], "response_messages")
-    assert not hasattr(session.turns[0], "response_payload_ref")
+    assert trial.succeeded_turns == 1
 
 
 async def test_execution_engine_releases_live_history_after_session(
-    stage_context,
+    trial_context,
 ) -> None:
     histories = []
 
@@ -102,24 +98,18 @@ async def test_execution_engine_releases_live_history_after_session(
         async def prepare_turn(self, session, turn, live_history, ctx):
             histories.append(live_history)
             if turn.ordinal:
-                assert live_history == {
-                    "first": b'{"role":"assistant","content":"answer"}'
-                }
+                assert live_history == {"first": b'{"role":"assistant","content":"answer"}'}
             return object()
 
         async def execute_turn(self, session, turn, prepared, ctx):
-            continuation = (
-                b'{"role":"assistant","content":"answer"}'
-                if turn.ordinal == 0
-                else None
-            )
+            continuation = b'{"role":"assistant","content":"answer"}' if turn.ordinal == 0 else None
             return TurnExecutionResult(continuation, 6)
 
         async def close(self):
             pass
 
     run = Run(name="live-history")
-    run_ctx = stage_context("scheduler", {"concurrency": 1}, run).run
+    run_ctx = trial_context("scheduler", {"concurrency": 1}, run)
     trial = run_ctx.trial
     trial.parameters["concurrency"] = 1
     trial.start()
@@ -128,7 +118,7 @@ async def test_execution_engine_releases_live_history_after_session(
         Runtime(),
         Metrics(),
         Sink(),
-        run_ctx.for_trial(run, trial),
+        run_ctx,
     )
     session = Session(
         id="session",
@@ -149,7 +139,7 @@ async def test_execution_engine_releases_live_history_after_session(
 
 
 async def test_execution_engine_skips_prepare_when_already_cancelled(
-    stage_context,
+    trial_context,
 ) -> None:
     calls = []
 
@@ -161,9 +151,7 @@ async def test_execution_engine_skips_prepare_when_already_cancelled(
             calls.append("close")
 
     run = Run(name="cancel")
-    run_ctx = stage_context(
-        "scheduler", {"concurrency": 1}, run
-    ).run
+    run_ctx = trial_context("scheduler", {"concurrency": 1}, run)
     trial = run_ctx.trial
     trial.parameters["concurrency"] = 1
     trial.start()
@@ -173,40 +161,40 @@ async def test_execution_engine_skips_prepare_when_already_cancelled(
         Runtime(),
         Metrics(),
         Sink(),
-        run_ctx.for_trial(run, trial),
+        run_ctx,
     )
 
     assert not await engine.open()
-    await engine.close("cancelled")
+    await engine.close()
 
     assert calls == ["close"]
-    assert trial.status == "cancelled"
-    assert trial.error == "stop"
 
 
 async def test_execution_engine_bounds_ready_requests_to_concurrency(
-    stage_context,
+    trial_context,
 ) -> None:
     class Runtime:
         async def prepare_turn(self, session, turn, live_history, ctx):
             return object()
 
     run = Run(name="ready-window")
-    run_ctx = stage_context("scheduler", {"concurrency": 2}, run).run
+    run_ctx = trial_context("scheduler", {"concurrency": 2}, run)
     engine = ExecutionEngine(
         run,
         Runtime(),
         Metrics(),
         Sink(),
-        run_ctx.for_trial(run, run_ctx.trial),
+        run_ctx,
     )
     sessions = [
         Session(
             id=f"session-{index}",
-            turns=[Turn(
-                id=f"turn-{index}",
-                request_payload_ref=PayloadRef(index, 1),
-            )],
+            turns=[
+                Turn(
+                    id=f"turn-{index}",
+                    request_payload_ref=PayloadRef(index, 1),
+                )
+            ],
         )
         for index in range(3)
     ]

@@ -217,7 +217,7 @@ class _DecodeState:
             chars += self._tool_delta_chars(delta)
         if chars:
             self.output_chars += chars
-            self.samples.append(OutputEventSample(
+            self.samples.append((
                 len(self.samples) + 1,
                 received_ns,
                 chars,
@@ -440,8 +440,8 @@ async def consume(
     ctx.attach_response(decoded.trace)
     request = turn.measurements.request
     if decoded.trace.samples:
-        request.first_output_ns = decoded.trace.samples[0].received_ns
-        request.last_output_ns = decoded.trace.samples[-1].received_ns
+        request.first_output_ns = decoded.trace.samples[0][1]
+        request.last_output_ns = decoded.trace.samples[-1][1]
         request.output_event_count = len(decoded.trace.samples)
     turn.usage.update(decoded.usage)
     if isinstance(transport_error, StreamDecoderOverloaded):

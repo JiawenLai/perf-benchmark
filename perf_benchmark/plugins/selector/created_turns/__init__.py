@@ -1,13 +1,8 @@
 from __future__ import annotations
 
-from collections import defaultdict
-
-import pyarrow as pa
-
-from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, SELECTED_SCHEMA
+from perf_benchmark.plugins.selector._arrow import metadata_query, select_batches, selected_batches
 
 
 class CreatedTurnsSelector:
@@ -16,89 +11,64 @@ class CreatedTurnsSelector:
         if limit <= 0:
             raise ValueError("created-turns limit must be positive")
 
-        async def generate():
-            rows: list[dict[str, object]] = []
-            async for batch in source:
-                if not batch.schema.equals(NORMALIZED_SCHEMA):
-                    raise TypeError("normalization output does not match normalized schema")
-                rows.extend(batch.to_pylist())
-            if len(rows) < limit:
-                raise ValueError(
-                    f"only {len(rows)} Turns are available; required {limit}"
-                )
-            by_session: dict[str, list[dict[str, object]]] = defaultdict(list)
-            seen_keys: set[tuple[str, int]] = set()
-            for row in rows:
-                if row["created_at"] is None:
+        def select(table):
+            if table.num_rows < limit:
+                raise ValueError(f"only {table.num_rows} Turns are available; required {limit}")
+            with metadata_query(table) as db:
+                if table.column("created_at").null_count:
                     raise ValueError("created-turns requires created_at")
-                session = str(row["session_id"])
-                key = int(row["turn_order_key"])
-                identity = (session, key)
-                if identity in seen_keys:
-                    raise ValueError(
-                        f"session has ambiguous turn_order_key: {session}"
-                    )
-                seen_keys.add(identity)
-                by_session[session].append(row)
-
-            ranked = sorted(
-                rows,
-                key=lambda row: (row["created_at"], int(row["source_order"])),
-            )
-            chosen = ranked[:limit]
-            chosen_by_session: dict[str, list[dict[str, object]]] = defaultdict(list)
-            first_rank: dict[str, int] = {}
-            for rank, row in enumerate(chosen):
-                session = str(row["session_id"])
-                first_rank.setdefault(session, rank)
-                chosen_by_session[session].append(row)
-
-            ordered_sessions = sorted(first_rank, key=first_rank.__getitem__)
-            selected: list[dict[str, object]] = []
-            for session_ordinal, session in enumerate(ordered_sessions):
-                all_turns = sorted(
-                    by_session[session], key=lambda row: int(row["turn_order_key"])
+                candidates = db.execute(
+                    "SELECT count(DISTINCT session_id) FROM metadata"
+                ).fetchone()[0]
+                db.execute(
+                    """
+                    CREATE TEMP TABLE chosen AS
+                    SELECT *, row_number() OVER (
+                        PARTITION BY session_id ORDER BY turn_order_key
+                    ) - 1 AS turn_ordinal,
+                    row_number() OVER (
+                        ORDER BY created_at, source_order, input_ordinal
+                    ) AS selection_rank
+                    FROM metadata ORDER BY selection_rank LIMIT ?
+                """,
+                    [limit],
                 )
-                turns = sorted(
-                    chosen_by_session[session],
-                    key=lambda row: int(row["turn_order_key"]),
-                )
-                if [row["turn_id"] for row in turns] != [
-                    row["turn_id"] for row in all_turns[:len(turns)]
-                ]:
-                    raise ValueError(
-                        f"selected Turns are not a Session prefix: {session}"
-                    )
-                for turn_ordinal, row in enumerate(turns):
-                    selected.append({
-                        **row,
-                        "session_ordinal": session_ordinal,
-                        "turn_ordinal": turn_ordinal,
-                    })
+                invalid = db.execute("""
+                    SELECT session_id FROM chosen GROUP BY session_id
+                    HAVING max(turn_ordinal) != count(*) - 1 LIMIT 1
+                """).fetchone()
+                if invalid:
+                    raise ValueError(f"selected Turns are not a Session prefix: {invalid[0]}")
+                selected = db.execute("SELECT count(DISTINCT session_id) FROM chosen").fetchone()[0]
+                db.execute("""
+                    SELECT chosen.*, sessions.session_ordinal
+                    FROM chosen JOIN (
+                        SELECT session_id, row_number() OVER (
+                            ORDER BY min(selection_rank)
+                        ) - 1 AS session_ordinal
+                        FROM chosen GROUP BY session_id
+                    ) sessions USING (session_id)
+                    ORDER BY session_ordinal, turn_ordinal
+                """)
+                batches, turns = selected_batches(db)
+                return batches, {
+                    "candidates": candidates,
+                    "selected": selected,
+                    "selected_turns": turns,
+                }
 
-            output = pa.RecordBatch.from_pylist(selected, schema=SELECTED_SCHEMA)
-            run.counts.update({
-                "candidates": len(by_session),
-                "selected": len(ordered_sessions),
-                "selected_turns": len(selected),
-            })
-            await ctx.run.events.emit(
-                SELECTOR_BATCH_COMPLETED,
-                stage="selector",
-                data={"batch_index": 0, "rows": output.num_rows},
-            )
-            yield output
-
-        return generate()
+        return select_batches(source, run, ctx, select)
 
 
 def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "created-turns",
-        "selector",
-        CreatedTurnsSelector,
-        "Select the earliest complete Session prefixes by Turn creation time",
-    ))
+    registry.register(
+        PluginSpec(
+            "created-turns",
+            "selector",
+            CreatedTurnsSelector,
+            "Select the earliest complete Session prefixes by Turn creation time",
+        )
+    )
 
 
 __all__ = ["CreatedTurnsSelector", "register"]

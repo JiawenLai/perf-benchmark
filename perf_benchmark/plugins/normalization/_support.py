@@ -82,7 +82,7 @@ class AdapterNormalization:
                         batch,
                         ctx.settings,
                         tokenizer,
-                        ctx.run.payloads,
+                        ctx.payloads,
                         run,
                     )
                 except _RecordError as exc:
@@ -91,12 +91,13 @@ class AdapterNormalization:
                 if not rows:
                     continue
                 output = pa.RecordBatch.from_pylist(rows, schema=NORMALIZED_SCHEMA)
-                await ctx.run.events.emit(
+                await ctx.events.emit(
                     NORMALIZATION_BATCH_COMPLETED,
                     stage="normalization",
                     data={"rows": output.num_rows, "metadata_bytes": output.nbytes},
                 )
                 yield output
+
         return generate()
 
     def normalize_record(
@@ -109,7 +110,7 @@ class AdapterNormalization:
 
 
 async def _emit_record_error(error: _RecordError, ctx: StageContext) -> None:
-    await ctx.run.events.emit(
+    await ctx.events.emit(
         NORMALIZATION_RECORD_FAILED,
         stage="normalization",
         data={
@@ -149,10 +150,7 @@ def _prepare_loader_batch(
         except BaseException as exc:
             raise _RecordError(source_order, exc) from exc
     resolved = _resolve_tokens(prepared, tokenizer)
-    return [
-        _normalized_row(source_order, draft, run, payloads)
-        for source_order, draft in resolved
-    ]
+    return [_normalized_row(source_order, draft, run, payloads) for source_order, draft in resolved]
 
 
 def _validate_draft(draft: Draft) -> None:
@@ -172,7 +170,8 @@ def _dataset_tokens(record: Mapping[str, Any], draft: Draft) -> Draft:
         estimated_input_tokens=_choose_token(draft.estimated_input_tokens, input_count),
         reference_output_tokens=(
             _choose_token(draft.reference_output_tokens, output_count)
-            if draft.reference_output_tokens is not None else output_count
+            if draft.reference_output_tokens is not None
+            else output_count
         ),
     )
 
@@ -184,7 +183,9 @@ def _choose_token(fallback: TokenValue, declared: int | None) -> TokenValue:
 
 
 def _declared_token(
-    record: Mapping[str, Any], usage_name: str, top_level_name: str,
+    record: Mapping[str, Any],
+    usage_name: str,
+    top_level_name: str,
 ) -> int | None:
     usage = record.get("usage")
     if usage is not None:
@@ -198,7 +199,8 @@ def _declared_token(
 
 
 def _resolve_tokens(
-    prepared: list[tuple[int, Draft]], tokenizer: _TokenizerState,
+    prepared: list[tuple[int, Draft]],
+    tokenizer: _TokenizerState,
 ) -> list[tuple[int, Draft]]:
     texts: list[str] = []
     plans = []
@@ -206,7 +208,8 @@ def _resolve_tokens(
         input_plan = _token_plan(draft.estimated_input_tokens, "input token count")
         output_plan = (
             _token_plan(draft.reference_output_tokens, "output token count")
-            if draft.reference_output_tokens is not None else None
+            if draft.reference_output_tokens is not None
+            else None
         )
         plans.append((input_plan, output_plan))
         for plan in (input_plan, output_plan):
@@ -214,16 +217,19 @@ def _resolve_tokens(
                 texts.extend(plan.texts)
     lengths: Iterator[int] = iter(tokenizer.encode(texts) if texts else ())
     resolved: list[tuple[int, Draft]] = []
-    for (source_order, draft), (input_plan, output_plan) in zip(
-        prepared, plans, strict=True
-    ):
-        resolved.append((source_order, replace(
-            draft,
-            estimated_input_tokens=_resolve_token(input_plan, lengths),
-            reference_output_tokens=(
-                _resolve_token(output_plan, lengths) if output_plan is not None else None
-            ),
-        )))
+    for (source_order, draft), (input_plan, output_plan) in zip(prepared, plans, strict=True):
+        resolved.append(
+            (
+                source_order,
+                replace(
+                    draft,
+                    estimated_input_tokens=_resolve_token(input_plan, lengths),
+                    reference_output_tokens=(
+                        _resolve_token(output_plan, lengths) if output_plan is not None else None
+                    ),
+                ),
+            )
+        )
     return resolved
 
 
@@ -251,7 +257,8 @@ def _normalized_row(
     request_ref = payloads.append(_json_bytes(draft.request))
     response_ref = (
         payloads.append(_json_bytes(draft.recorded_response))
-        if draft.recorded_response is not None else None
+        if draft.recorded_response is not None
+        else None
     )
     metadata = {
         "source_order": source_order,
@@ -293,8 +300,10 @@ def fixed_tokens(value: int) -> FixedTokens:
 
 def message_tokens(message: Mapping[str, Any], fallback_text: str) -> TokenValue:
     value = message.get("token_count")
-    return token_texts(fallback_text) if value is None else _token_integer(
-        value, "message token_count"
+    return (
+        token_texts(fallback_text)
+        if value is None
+        else _token_integer(value, "message token_count")
     )
 
 
@@ -345,7 +354,8 @@ def parse_created(value: object) -> datetime:
     if isinstance(value, datetime):
         return (
             value.replace(tzinfo=timezone.utc)
-            if value.tzinfo is None else value.astimezone(timezone.utc)
+            if value.tzinfo is None
+            else value.astimezone(timezone.utc)
         )
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, tz=timezone.utc)

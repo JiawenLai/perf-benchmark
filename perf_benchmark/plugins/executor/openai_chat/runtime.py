@@ -44,9 +44,7 @@ class OpenAIChatRuntime:
         if concurrency <= 0:
             raise ValueError("executor concurrency must be positive")
         self.stream = bool(settings.get("stream", True))
-        self.url = (
-            f"{str(settings['base_url']).rstrip('/')}/v1/chat/completions"
-        )
+        self.url = f"{str(settings['base_url']).rstrip('/')}/v1/chat/completions"
         self.model = str(settings["model"])
         defaults = settings.get("request_defaults", {})
         headers = settings.get("headers", {})
@@ -55,15 +53,9 @@ class OpenAIChatRuntime:
         if "messages" in defaults:
             raise ValueError("request_defaults must not contain messages")
         self.defaults = dict(defaults)
-        self.headers = {
-            str(key): str(value) for key, value in headers.items()
-        }
-        self.api_key = os.getenv(
-            str(settings.get("api_key_env", "PERF_TARGET_API_KEY"))
-        )
-        self.transport = HttpTransport(
-            float(settings.get("timeout_seconds", 300.0))
-        )
+        self.headers = {str(key): str(value) for key, value in headers.items()}
+        self.api_key = os.getenv(str(settings.get("api_key_env", "PERF_TARGET_API_KEY")))
+        self.transport = HttpTransport(float(settings.get("timeout_seconds", 300.0)))
         self.concurrency = concurrency
         self.decoder: StreamDecoderPool | None = None
 
@@ -81,19 +73,13 @@ class OpenAIChatRuntime:
         ctx: TrialContext,
     ) -> _PreparedRequest:
         if turn.input_kind != "chat":
-            raise TypeError(
-                f"openai-chat requires chat input, got {turn.input_kind}"
-            )
+            raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
         max_tokens = turn.reference_output_tokens
         if not isinstance(max_tokens, int) or max_tokens <= 0:
-            raise ValueError(
-                f"{turn.id}: reference_output_tokens must be positive"
-            )
+            raise ValueError(f"{turn.id}: reference_output_tokens must be positive")
         stream_options = self.defaults.get("stream_options", {})
         if not isinstance(stream_options, dict):
-            raise TypeError(
-                "request_defaults.stream_options must be an object"
-            )
+            raise TypeError("request_defaults.stream_options must be an object")
         parameters = {
             **self.defaults,
             "model": self.model,
@@ -129,9 +115,7 @@ class OpenAIChatRuntime:
             or not isinstance(headers_value, Mapping)
             or not isinstance(parameters_value, Mapping)
         ):
-            raise TypeError(
-                "request.before_send requires url, headers and parameters"
-            )
+            raise TypeError("request.before_send requires url, headers and parameters")
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
         if turn.context_mode == "snapshot":
@@ -142,13 +126,11 @@ class OpenAIChatRuntime:
                 ctx.payloads,
             )
         else:
-            messages = await asyncio.to_thread(
-                _messages,
-                session, turn, live_history, ctx.payloads
-            )
+            messages = await asyncio.to_thread(_messages, session, turn, live_history, ctx.payloads)
             body = await asyncio.to_thread(
                 _request_body,
-                parameters_value, messages,
+                parameters_value,
+                messages,
             )
         return _PreparedRequest(
             url=url,
@@ -165,9 +147,7 @@ class OpenAIChatRuntime:
     ) -> TurnExecutionResult:
         if not isinstance(prepared, _PreparedRequest):
             raise TypeError("openai-chat requires a prepared request")
-        turn.measurements.request.response_mode = (
-            "stream" if self.stream else "non_stream"
-        )
+        turn.measurements.request.response_mode = "stream" if self.stream else "non_stream"
         request = self.transport.post(
             prepared.url,
             body=prepared.body,
@@ -178,30 +158,16 @@ class OpenAIChatRuntime:
                 self._started(turn, response.request_started_ns)
                 turn.measurements.request.http_status = response.status
                 if response.status >= 400:
-                    raise RuntimeError(
-                        f"HTTP {response.status}: {await response.text()}"
-                    )
-                retain_output = (
-                    turn.context_mode == "live"
-                    and session.turns[-1] is not turn
+                    raise RuntimeError(f"HTTP {response.status}: upstream request rejected")
+                retain_output = turn.context_mode == "live" and session.turns[-1] is not turn
+                continuation, output_chars, response_completed_ns = await consume(
+                    response,
+                    turn,
+                    ctx,
+                    self._decoder(),
+                    retain_output=retain_output,
+                    mode="sse" if self.stream else "json",
                 )
-                if self.stream:
-                    continuation, output_chars, response_completed_ns = await consume(
-                        response,
-                        turn,
-                        ctx,
-                        self._decoder(),
-                        retain_output=retain_output,
-                    )
-                else:
-                    continuation, output_chars, response_completed_ns = await consume(
-                        response,
-                        turn,
-                        ctx,
-                        self._decoder(),
-                        retain_output=retain_output,
-                        mode="json",
-                    )
         except asyncio.CancelledError:
             self._started_if_available(turn, request)
             self._completed(turn)
@@ -326,15 +292,11 @@ def _messages(
         if current.context_mode == "recorded":
             response_ref = turn.recorded_response_payload_ref
             if response_ref is None:
-                raise RuntimeError(
-                    f"recorded Turn payload is unavailable: {turn.id}"
-                )
+                raise RuntimeError(f"recorded Turn payload is unavailable: {turn.id}")
         elif current.context_mode == "live":
             response = live_history.get(turn.id)
             if turn.status != "succeeded" or response is None:
-                raise RuntimeError(
-                    f"previous Turn payload is unavailable: {turn.id}"
-                )
+                raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
             messages.append(response)
             continue
         else:
@@ -350,9 +312,9 @@ def _snapshot_body(
     snapshot: PayloadRef,
     payloads: BlobStore,
 ) -> PreparedBody:
-    encoded = json.dumps(
-        dict(parameters), ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
+    encoded = json.dumps(dict(parameters), ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
@@ -377,11 +339,7 @@ def _request_body(
     ).encode("utf-8")
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
-    prefix = (
-        b'{"messages":['
-        if encoded == b"{}"
-        else encoded[:-1] + b',"messages":['
-    )
+    prefix = b'{"messages":[' if encoded == b"{}" else encoded[:-1] + b',"messages":['
     suffix = b"]}"
     segments: list[bytes | memoryview] = [prefix]
     for index, value in enumerate(messages):

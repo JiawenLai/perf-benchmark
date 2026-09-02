@@ -16,9 +16,7 @@ class _Events:
 
 class _Dataset:
     def __init__(self) -> None:
-        self.features = SimpleNamespace(
-            arrow_schema=pa.schema([pa.field("text", pa.string())])
-        )
+        self.features = SimpleNamespace(arrow_schema=pa.schema([pa.field("text", pa.string())]))
 
     def with_format(self, name):
         assert name == "arrow"
@@ -44,9 +42,7 @@ async def test_dataset_source_loads_one_batch_at_a_time_with_source_order(
 
     monkeypatch.setattr(datasets.asyncio, "to_thread", to_thread)
     events = _Events()
-    source = PreparedDatasetSource(
-        _Dataset(), 2, SimpleNamespace(run=SimpleNamespace(events=events))
-    )
+    source = PreparedDatasetSource(_Dataset(), 2, SimpleNamespace(events=events))
 
     batches = [batch async for batch in source.batches()]
 
@@ -54,9 +50,7 @@ async def test_dataset_source_loads_one_batch_at_a_time_with_source_order(
     assert [
         value.as_py()
         for batch in batches
-        for value in batch.column(
-            batch.schema.get_field_index(SOURCE_ORDER_COLUMN)
-        )
+        for value in batch.column(batch.schema.get_field_index(SOURCE_ORDER_COLUMN))
     ] == [0, 1, 2]
     assert calls == 3
     assert events.rows == [2, 1]

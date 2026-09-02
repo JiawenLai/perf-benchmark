@@ -43,13 +43,16 @@ def _row(
 
 async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> None:
     payloads = BlobStore()
-    first = payloads.append(b'{}')
-    second = payloads.append(b'[]')
+    first = payloads.append(b"{}")
+    second = payloads.append(b"[]")
     payloads.seal()
-    selected = pa.RecordBatch.from_pylist([
-        _row("source-session", "turn-0", 0, 0, first),
-        _row("source-session", "turn-1", 0, 1, second),
-    ], schema=SELECTED_SCHEMA)
+    selected = pa.RecordBatch.from_pylist(
+        [
+            _row("source-session", "turn-0", 0, 0, first),
+            _row("source-session", "turn-1", 0, 1, second),
+        ],
+        schema=SELECTED_SCHEMA,
+    )
     corpus = PreparedCorpus(payloads, _decode_session_plans((selected,)))
 
     first_pass = corpus.materialize_sessions(Trial(id="trial-a"))
@@ -67,13 +70,16 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
 
 async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
     payloads = BlobStore()
-    ref = payloads.append(b'x')
+    ref = payloads.append(b"x")
     payloads.seal()
-    selected = pa.RecordBatch.from_pylist([
-        _row("a", "a-0", 0, 0, ref),
-        _row("b", "b-0", 1, 0, ref),
-        _row("a", "a-1", 2, 0, ref),
-    ], schema=SELECTED_SCHEMA)
+    selected = pa.RecordBatch.from_pylist(
+        [
+            _row("a", "a-0", 0, 0, ref),
+            _row("b", "b-0", 1, 0, ref),
+            _row("a", "a-1", 2, 0, ref),
+        ],
+        schema=SELECTED_SCHEMA,
+    )
     with pytest.raises(ValueError, match="not contiguous"):
         _decode_session_plans((selected,))
     payloads.close()
@@ -81,18 +87,21 @@ async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
 
 def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
     payloads = BlobStore()
-    ref = payloads.append(b'{}')
+    ref = payloads.append(b"{}")
     payloads.seal()
-    selected = pa.RecordBatch.from_pylist([
-        _row(
-            "source-session",
-            "turn-0",
-            0,
-            0,
-            ref,
-            metadata={"nested": {"labels": ["original"]}},
-        ),
-    ], schema=SELECTED_SCHEMA)
+    selected = pa.RecordBatch.from_pylist(
+        [
+            _row(
+                "source-session",
+                "turn-0",
+                0,
+                0,
+                ref,
+                metadata={"nested": {"labels": ["original"]}},
+            ),
+        ],
+        schema=SELECTED_SCHEMA,
+    )
     plans = _decode_session_plans((selected,))
     corpus = PreparedCorpus(payloads, plans)
 
@@ -116,13 +125,15 @@ def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
     payloads.close()
 
 
-async def test_preparation_failure_closes_blob_store(stage_context) -> None:
+async def test_preparation_failure_closes_blob_store(run_context) -> None:
     run = Run(name="failed-preparation")
-    stage = stage_context("loader", run=run)
-    stage.run.config["pipeline"].update({
-        "normalization": {"plugin": "fixture", "settings": {}},
-        "selector": {"plugin": "fixture", "settings": {}},
-    })
+    stage = run_context("loader", run=run)
+    stage.config["pipeline"].update(
+        {
+            "normalization": {"plugin": "fixture", "settings": {}},
+            "selector": {"plugin": "fixture", "settings": {}},
+        }
+    )
 
     class Lifecycle:
         async def start(self, stage):
@@ -144,16 +155,21 @@ async def test_preparation_failure_closes_blob_store(stage_context) -> None:
             async def failed():
                 raise ValueError("bad record")
                 yield
+
             return failed()
 
-    with pytest.raises(ValueError, match="bad record"):
-        await PreparedCorpus.open(
-            run,
-            stage.run,
-            Lifecycle(),
-            Loader(),
-            Normalizer(),
-            object(),
-        )
+    corpus = PreparedCorpus(stage.payloads)
+    try:
+        with pytest.raises(ValueError, match="bad record"):
+            await corpus.prepare(
+                run,
+                stage,
+                Lifecycle(),
+                Loader(),
+                Normalizer(),
+                object(),
+            )
+    finally:
+        await corpus.close()
     with pytest.raises(RuntimeError, match="closed"):
-        stage.run.payloads.append(b"late")
+        stage.payloads.append(b"late")

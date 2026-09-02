@@ -35,23 +35,27 @@ async def test_normalization_emits_metadata_and_appends_bodies(stage_context) ->
 
     run = Run(name="normalization")
     ctx = stage_context("normalization", {}, run)
-    source = _Source([
-        {"value": "first", SOURCE_ORDER_COLUMN: 0},
-        {"value": "second", SOURCE_ORDER_COLUMN: 1},
-    ])
-    batches = [
-        batch async for batch in Normalization().transform(source, run, ctx)
-    ]
+    source = _Source(
+        [
+            {"value": "first", SOURCE_ORDER_COLUMN: 0},
+            {"value": "second", SOURCE_ORDER_COLUMN: 1},
+        ]
+    )
+    batches = [batch async for batch in Normalization().transform(source, run, ctx)]
 
     assert len(batches) == 1
     assert batches[0].schema.equals(NORMALIZED_SCHEMA)
     assert not any("body" in name for name in batches[0].schema.names)
     rows = batches[0].to_pylist()
-    ctx.run.payloads.seal()
+    ctx.payloads.seal()
     payloads = [
-        json.loads(bytes(ctx.run.payloads.view(PayloadRef(
-            row["request_payload_offset"], row["request_payload_bytes"]
-        ))))
+        json.loads(
+            bytes(
+                ctx.payloads.view(
+                    PayloadRef(row["request_payload_offset"], row["request_payload_bytes"])
+                )
+            )
+        )
         for row in rows
     ]
     assert payloads == [{"value": "first"}, {"value": "second"}]

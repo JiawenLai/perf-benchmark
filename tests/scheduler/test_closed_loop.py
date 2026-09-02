@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
+
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.contracts import TrialExecution
 from perf_benchmark.pipeline.payloads import PayloadRef
@@ -13,10 +15,12 @@ async def _sessions(count, prefix="s"):
     for index in range(count):
         yield Session(
             id=f"{prefix}{index}",
-            turns=[Turn(
-                id=f"{prefix}-t{index}",
-                request_payload_ref=PayloadRef(index, 1),
-            )],
+            turns=[
+                Turn(
+                    id=f"{prefix}-t{index}",
+                    request_payload_ref=PayloadRef(index, 1),
+                )
+            ],
         )
 
 
@@ -74,13 +78,9 @@ async def test_closed_loop_waits_when_ready_input_is_delayed(stage_context) -> N
     completed = []
 
     async def starving_sessions():
-        yield Session(id="s0", turns=[Turn(
-            id="t0", request_payload_ref=PayloadRef(0, 1)
-        )])
+        yield Session(id="s0", turns=[Turn(id="t0", request_payload_ref=PayloadRef(0, 1))])
         await release.wait()
-        yield Session(id="s1", turns=[Turn(
-            id="t1", request_payload_ref=PayloadRef(1, 1)
-        )])
+        yield Session(id="s1", turns=[Turn(id="t1", request_payload_ref=PayloadRef(1, 1))])
 
     class Runner:
         async def run(self, session):
@@ -108,3 +108,19 @@ async def test_closed_loop_waits_when_ready_input_is_delayed(stage_context) -> N
     release.set()
     await scheduled
     assert completed == ["s0", "s1"]
+
+
+async def test_worker_failure_does_not_block_on_full_ready_queue(stage_context):
+    class Runner:
+        async def run(self, session):
+            await asyncio.sleep(0)
+            raise RuntimeError("writer failed")
+
+    class Trials:
+        @asynccontextmanager
+        async def open(self, spec):
+            yield TrialExecution(Trial(id="trial"), _sessions(100), Runner())
+
+    ctx = stage_context("scheduler", {"concurrency": 1}, Run(name="scheduler"))
+    with pytest.raises(RuntimeError, match="writer failed"):
+        await asyncio.wait_for(ClosedLoopScheduler().schedule(Trials(), ctx), timeout=1)

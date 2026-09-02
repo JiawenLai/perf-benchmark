@@ -43,10 +43,6 @@ class HttpResponse:
             raise RuntimeError("request body was not started")
         return self._timing.started_ns
 
-    async def text(self) -> str:
-        data = await self._response.content.read(500)
-        return data.decode(errors="replace")
-
     async def chunks(self) -> AsyncIterator[ReceivedChunk]:
         async for data in self._response.content.iter_any():
             yield ReceivedChunk(data, perf_counter_ns())

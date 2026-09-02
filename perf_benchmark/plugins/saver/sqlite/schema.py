@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import closing
+
 import sqlite3
 from pathlib import Path
 
@@ -69,13 +71,17 @@ class ResultDatabase:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection:
             _configure(connection)
             _initialize(connection)
 
     def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
-        _configure(connection)
+        try:
+            _configure(connection)
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
 
@@ -99,7 +105,7 @@ def validate_result_database(path: str | Path) -> None:
     database = Path(path)
     if not database.is_file():
         raise FileNotFoundError(f"result database not found: {database}")
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         _validate(connection, _signature(connection))
 
 
@@ -107,7 +113,7 @@ def _validate(
     connection: sqlite3.Connection,
     actual: tuple[tuple[object, ...], ...],
 ) -> None:
-    with sqlite3.connect(":memory:") as canonical:
+    with closing(sqlite3.connect(":memory:")) as canonical:
         canonical.executescript(SCHEMA)
         expected = _signature(canonical)
     if actual != expected:

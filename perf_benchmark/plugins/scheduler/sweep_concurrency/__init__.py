@@ -14,24 +14,17 @@ class SweepConcurrencyScheduler:
         if not isinstance(values, list) or not values:
             raise ValueError("concurrencies must be a non-empty list")
         if any(
-            not isinstance(value, int)
-            or isinstance(value, bool)
-            or value <= 0
-            for value in values
+            not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in values
         ):
             raise ValueError("concurrencies must contain positive integers")
         if len(set(values)) != len(values):
             raise ValueError("concurrencies must not contain duplicates")
         repetitions = ctx.settings.get("repetitions", 1)
-        if (
-            not isinstance(repetitions, int)
-            or isinstance(repetitions, bool)
-            or repetitions <= 0
-        ):
+        if not isinstance(repetitions, int) or isinstance(repetitions, bool) or repetitions <= 0:
             raise ValueError("repetitions must be a positive integer")
         for concurrency in values:
             for repetition in range(1, repetitions + 1):
-                if ctx.run.cancellation.is_cancelled():
+                if ctx.cancellation.is_cancelled():
                     return
                 point_id = f"concurrency-{concurrency}"
                 spec = TrialSpec(
@@ -39,6 +32,7 @@ class SweepConcurrencyScheduler:
                     parameters={
                         "concurrency": concurrency,
                         "repetition": repetition,
+                        "expected_repetitions": repetitions,
                         "sweep_point_id": point_id,
                     },
                 )
@@ -47,12 +41,14 @@ class SweepConcurrencyScheduler:
 
 
 def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "sweep-concurrency",
-        "scheduler",
-        SweepConcurrencyScheduler,
-        "Sequential closed-loop concurrency sweep",
-    ))
+    registry.register(
+        PluginSpec(
+            "sweep-concurrency",
+            "scheduler",
+            SweepConcurrencyScheduler,
+            "Sequential closed-loop concurrency sweep",
+        )
+    )
 
 
 __all__ = ["SweepConcurrencyScheduler", "register"]

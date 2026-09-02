@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import TypeAlias
 
 
-class OutputEventSample(NamedTuple):
-    index: int
-    received_ns: int
-    output_chars: int
+# (event index, raw receive timestamp in ns, output characters).
+# Exact tuples of integers can be untracked by GC; tuple subclasses cannot.
+OutputEventSample: TypeAlias = tuple[int, int, int]
 
 
 @dataclass(frozen=True, slots=True)

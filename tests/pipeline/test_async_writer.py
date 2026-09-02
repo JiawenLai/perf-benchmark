@@ -9,6 +9,42 @@ from perf_benchmark.pipeline.async_writer import (
 )
 
 
+async def test_flush_waits_until_batch_results_are_published() -> None:
+    published = []
+    publishing = asyncio.Event()
+    release = asyncio.Event()
+
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, items):
+            return tuple(items)
+
+        def close(self):
+            pass
+
+    async def publish(result):
+        publishing.set()
+        await release.wait()
+        published.extend(result)
+
+    writer = AsyncBatchWriter(Backend(), capacity=2, publish=publish)
+    await writer.start()
+    writer.submit("completed turn")
+    flushing = asyncio.create_task(writer.flush())
+    try:
+        await asyncio.wait_for(publishing.wait(), 1)
+        assert not flushing.done()
+        release.set()
+        await asyncio.wait_for(flushing, 1)
+        assert published == ["completed turn"]
+    finally:
+        release.set()
+        await flushing
+        await writer.close()
+
+
 async def test_batch_writer_keeps_database_work_off_event_loop() -> None:
     class Backend:
         def __init__(self):
@@ -58,7 +94,8 @@ async def test_batch_writer_never_waits_when_queue_is_full() -> None:
     writer.submit("accepted")
     with pytest.raises(BatchWriterOverloaded, match="measurement is invalid"):
         writer.submit("rejected")
-    await writer.close()
+    with pytest.raises(BatchWriterOverloaded):
+        await writer.close()
 
 
 async def test_batch_writer_closes_while_worker_is_idle() -> None:
@@ -77,3 +114,61 @@ async def test_batch_writer_closes_while_worker_is_idle() -> None:
     await asyncio.wait_for(writer.close(), timeout=1)
 
     assert writer.closed
+
+
+async def test_overload_counts_records_and_drains_already_accepted_facts() -> None:
+    stored, failures = [], []
+
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, items):
+            stored.extend(items)
+
+        def close(self):
+            pass
+
+    writer = AsyncBatchWriter(Backend(), capacity=3, on_error=failures.append)
+    await writer.start()
+    writer.submit_many((1, 2))
+    with pytest.raises(BatchWriterOverloaded):
+        writer.submit_many((3, 4))
+    with pytest.raises(BatchWriterOverloaded):
+        await writer.flush()
+    with pytest.raises(BatchWriterOverloaded):
+        await writer.close()
+    assert stored == [1, 2]
+    assert len(failures) == 1
+
+
+@pytest.mark.parametrize("failure", ["backend", "publish"])
+async def test_writer_failure_reaches_flush_and_close_without_hanging(failure):
+    stored, closed, failures = [], [], []
+
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, items):
+            if failure == "backend":
+                raise ValueError("backend failed")
+            stored.extend(items)
+            return items
+
+        def close(self):
+            closed.append(True)
+
+    async def publish(items):
+        raise ValueError("publish failed")
+
+    writer = AsyncBatchWriter(Backend(), publish=publish, on_error=failures.append)
+    await writer.start()
+    writer.submit_many((1, 2))
+    with pytest.raises(ValueError, match=f"{failure} failed"):
+        await asyncio.wait_for(writer.flush(), 1)
+    with pytest.raises(ValueError, match=f"{failure} failed"):
+        await asyncio.wait_for(writer.close(), 1)
+    assert closed == [True]
+    assert len(failures) == 1
+    assert stored == ([] if failure == "backend" else [1, 2])

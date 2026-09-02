@@ -14,12 +14,12 @@ loader -> normalization -> selector -> PreparedCorpus
 | --- | --- |
 | loader | 按 `batch_rows` 读取 raw Arrow batch，并追加稳定的 `source_order` |
 | normalization | 定义 Session 与 Turn 顺序语义，将正文追加到 BlobStore，输出 normalized metadata |
-| selector | 全量处理轻量 metadata，完成排序、过滤、limit 和最终 ordinal |
+| selector | 在线程中直接查询 Arrow metadata，完成排序、过滤、limit 和最终 ordinal |
 | executor | 构造并发送协议请求，记录 transport 事实 |
 | scheduler | admission、并发、worker 和容量为并发数的 ready window |
-| metrics | 公式、聚合以及 DuckDB memory/temp 设置 |
-| saver | 增量写入唯一持久化 SQLite artifact |
-| exporter | 只通过 `ResultReader` 读取结果 |
+| metrics | 批内派生 Turn/Session 结果、窗口和 sweep 聚合、DuckDB memory/temp 设置 |
+| saver | 后台序列化和逐批提交唯一持久化 SQLite artifact |
+| exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
 
 ## Preparation
 
@@ -38,7 +38,7 @@ Selector 负责真正执行排序和选择。`token-length` 按完整 Session �
 开始的前缀。Selector 输出 `SELECTED_SCHEMA`，其中 Session 连续且最终 ordinal 已生成。
 
 Coordinator 完整消费 normalized metadata 后才调用 Selector。metadata 允许随 Turn 数线性增长，
-因为它不含正文。选择完成后 normalized batches 立即释放；`PreparedCorpus.open()` 在线程中把
+因为它不含正文。选择完成后 normalized batches 立即释放；`PreparedCorpus.prepare()` 在线程中把
 selected rows 一次性解码、校验为不可变 `SessionPlan/TurnPlan`，随后也释放 selected batches。
 
 ## BlobStore 与 PreparedCorpus
@@ -59,7 +59,13 @@ close()        -> close mmap and temporary file
 Trial 在 `trial.start()` 前从相同 plans 一次性构造全部轻量 Session/Turn；嵌套 metadata 深复制，
 因此 Trial 与 Hook 修改互不影响。执行期间不再调用 Arrow `to_pylist()`、`json.loads()` 或构造领域
 对象。正文仍只有 `PayloadRef`，不会因全量领域对象物化而复制。正常、取消和失败路径都由
-Coordinator/PreparedCorpus 统一关闭临时资源；Trial 结束后立即释放该 Trial 的 Session/Turn。
+PreparedCorpus 独占 BlobStore 的关闭；Trial 结束后立即释放该 Trial 的 Session/Turn。
+
+Run 和 Trial 通过标准库 `AsyncExitStack` 管理已获取资源。业务 finalize 和资源 close 分离；
+每个资源只登记一次关闭动作，提前关闭会消费该动作。清理异常不能覆盖原始业务失败。
+Trial 持有 runtime、collector 和 SessionStream；Run 持有 MetricsRuntime、Saver、Hook dispatcher
+与 PreparedCorpus。StageContext 只包含本 Stage settings、基础标识、事件、取消和正文访问，
+不暴露完整 config。TrialContext 直接持有本 Trial 的 recorder，不通过 RunContext 转发。
 
 ## 执行内存与多轮历史
 
@@ -88,9 +94,17 @@ SSE/JSON 解析、usage、continuation 和 output-event sample 构造。队列�
 invalid，不等待也不丢核心 Measurement。
 
 每个 Turn 的 `ResponseTrace` 先暂存在 Metrics collector，Turn 终态时与不可变标量快照合并，只向
-Metrics writer 提交一次。DuckDB owner thread 在同一事务写 raw Turn 和 response samples；event loop
-不执行 deepcopy、JSON serialization、指标公式或数据库语句。`request.started`、首输出与 usage Hook
+Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标量与 ITL 聚合输入，随后释放
+原始 samples；只保留窗口、分布和 sweep 真正需要的列。event loop 不执行 JSON serialization、
+指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
+输出样本为不可变的 `(event_index, received_ns, output_chars)` 整数 tuple；不使用每条都要被 GC
+跟踪的 tuple 子类。生产代码不关闭 GC、不修改 GC 阈值，接收时间戳仍在字节到达时记录。
+
+聚合使用 DuckDB 内存连接与临时表，受 `memory_limit` 约束，超出后写入 `temp_directory`；
+不为可丢弃的中间数据支付持久化 WAL 提交成本。SQLite 的事务提交和耐久性设置不变。
+这一选择复用 [DuckDB 临时表与溢写能力](https://duckdb.org/docs/current/sql/statements/create_table#temporary-tables)，
+不将所有聚合数据无上限留在 Python 内存中。
 
 ## 响应测量合同
 
@@ -129,3 +143,44 @@ Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runti
 Metrics 定义公式和聚合语义。SQLite 是唯一用户可见持久化 artifact；`artifact_meta` 同时保存
 artifact schema version 与 measurement contract。Saver 或 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
+
+```text
+Turn / Session 终态事实
+  -> Metrics queue (8,192 records)
+  -> DuckDB owner thread：批内派生、保留聚合输入
+  -> AsyncBatchWriter 异步消费循环：publish_results(ComputedResultBatch)
+  -> Saver queue (8,192 records)
+  -> SQLite owner thread：允许类型与正文/凭据/非有限数校验、orjson、事务提交
+
+Trial finalize：排空事实和结果发布 -> 窗口聚合 -> 保存汇总 -> flush SQLite
+Run finalize：sweep 聚合 -> Saver.finalize -> ResultReader -> Exporter
+```
+
+没有第三条结果队列或核心 Hook 总线。每批最多 100 条输入，从首条开始最多等待 100 ms 组批；
+队列容量按记录而非批次数计数。SQLite 每批提交；`flush()` 等待排队、处理和结果转交完成，
+Saver 的 flush 还确认事务提交。大于队列容量的最终汇总在测量区间外分块写入并 flush。
+SQLite 使用原位 UPSERT 更新结果，不用 `INSERT OR REPLACE` 删除并重新插入父行，避免持续
+落盘后 Session/Trial 终态更新对已有子记录反复做外键扫描。写入语句只在 owner thread 打开
+固定 schema 时生成一次；无 ORM、动态 schema 或 migration。
+Turn 结果在请求结束后的运行过程中可被独立连接读取；收尾不分页读取、反序列化或重建 Turn。
+Engine 只写 Session 启动状态，Session 终态与指标由 Metrics 发布。
+
+普通取消停止 admission，收敛 active/ready 工作后排空已接受事实，不写未 admitted 的预建对象。
+过载和 writer 故障使 Run 失败；已提交结果保留，不保证硬终止前尚未提交的数据可恢复。
+HTTP 错误只保留状态码和安全诊断，不读取错误响应正文。
+
+分布家族共用一次排名聚合查询，继续使用 `quantile_disc`、`stddev_samp` 和原有权重；
+sweep 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重复实验语义不变。
+Sweep Scheduler 通过 Trial 参数传递 `expected_repetitions`，Metrics/Saver 不读取 Scheduler 配置。
+Exporter 根据 ResultReader 返回的指标集合、统计量、单位和窗口展示，不导入标准 Metrics 实现。
+
+## 收敛验证
+
+常规执行 `uv lock --check`、`uv run pytest`、ruff、compileall 与 `git diff --check`。
+`PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest tests/performance/test_client_saturation.py`
+显式检查客户端饱和门槛，full 场景还必须在运行中观测到已提交 Turn。
+
+`benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
+seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
+峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。性能门槛与行数软目标
+互不替代，不通过删除功能、校验、必要注释或将 Python 搬成 SQL 达标。

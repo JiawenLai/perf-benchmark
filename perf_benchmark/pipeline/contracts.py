@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -111,11 +111,6 @@ class ExecutorFactory(Protocol):
 
 class MetricsCollector(MeasurementRecorder, Protocol):
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
-    def iter_turn_results(
-        self,
-        trial_id: str,
-    ) -> AsyncIterator[tuple[ComputedTurnResult, ...]]: ...
-    async def release_trial(self, trial_id: str) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -160,6 +155,44 @@ class ComputedTurnResult:
     metadata: Metadata
 
 
+@dataclass(frozen=True, slots=True)
+class ComputedSessionResult:
+    id: str
+    trial_id: str | None
+    ordinal: int
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    metadata: Metadata
+    metrics: dict[str, MetricValue]
+    turn_count: int
+
+    @classmethod
+    def snapshot(cls, session: Session) -> ComputedSessionResult:
+        return cls(
+            session.id,
+            session.trial_id,
+            session.ordinal,
+            session.status,
+            session.started_at,
+            session.finished_at,
+            session.error,
+            dict(session.metadata),
+            dict(session.metrics),
+            len(session.turns),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedResultBatch:
+    turns: tuple[ComputedTurnResult, ...] = ()
+    sessions: tuple[ComputedSessionResult, ...] = ()
+
+
+ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
+
+
 class MetricsRuntime(Protocol):
     async def open_trial(self, trial: Trial) -> MetricsCollector: ...
     async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
@@ -196,10 +229,7 @@ class ResultReader(Protocol):
 
 
 class ResultSink(Protocol):
-    async def write_turn_batch(
-        self,
-        turns: Collection[ComputedTurnResult],
-    ) -> None: ...
+    async def write_results(self, batch: ComputedResultBatch) -> None: ...
     async def write_session(self, session: Session) -> None: ...
     async def write_trial(self, trial: Trial) -> None: ...
     async def write_metric_points(
@@ -207,6 +237,7 @@ class ResultSink(Protocol):
         points: Collection[MetricPoint],
     ) -> None: ...
     async def write_metrics(self, run: Run) -> None: ...
+    async def flush(self) -> None: ...
     async def finalize(self, run: Run) -> ResultReader: ...
     async def close(self) -> None: ...
 
@@ -236,9 +267,7 @@ class SessionRunner(Protocol):
 class TrialSpec:
     name: str
     parameters: Mapping[str, Any]
-    metadata: Mapping[str, Any] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(slots=True)
@@ -264,7 +293,13 @@ class SchedulerPlugin(Protocol):
 
 
 class MetricsPlugin(Protocol):
-    async def bind(self, run: Run, ctx: StageContext) -> MetricsRuntime: ...
+    async def bind(
+        self,
+        run: Run,
+        ctx: StageContext,
+        *,
+        publish_results: ResultPublisher,
+    ) -> MetricsRuntime: ...
 
 
 class SaverPlugin(Protocol):
@@ -276,10 +311,29 @@ class ExporterPlugin(Protocol):
 
 
 __all__ = [
-    "ArrowBatchStream", "DatasetSource", "ExecutorFactory", "ExecutorRuntime",
-    "MetricPoint", "MetricRecord", "MetricWindowRecord", "MetricsCollector",
-    "MetricsRuntime", "ResultReader", "ResultSink", "RunSummary",
-    "SessionRunner", "StatisticMetadata", "SweepPointRecord", "TrialRecord",
-    "SessionStream", "TrialController", "TrialExecution", "TrialSpec",
+    "ComputedTurnResult",
+    "ComputedSessionResult",
+    "ComputedResultBatch",
+    "ResultPublisher",
+    "ArrowBatchStream",
+    "DatasetSource",
+    "ExecutorFactory",
+    "ExecutorRuntime",
+    "MetricPoint",
+    "MetricRecord",
+    "MetricWindowRecord",
+    "MetricsCollector",
+    "MetricsRuntime",
+    "ResultReader",
+    "ResultSink",
+    "RunSummary",
+    "SessionRunner",
+    "StatisticMetadata",
+    "SweepPointRecord",
+    "TrialRecord",
+    "SessionStream",
+    "TrialController",
+    "TrialExecution",
+    "TrialSpec",
     "TurnExecutionResult",
 ]

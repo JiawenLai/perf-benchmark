@@ -1,0 +1,213 @@
+from collections import Counter
+
+import pyarrow as pa
+import pytest
+
+from perf_benchmark.pipeline.contracts import TurnExecutionResult
+from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
+from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
+from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
+from perf_benchmark.runtime.cancellation import CancellationToken
+
+
+def pipeline_resources(*, fail=None, cancel=None):
+    closed = Counter()
+    saved = []
+    faults = {fail} if isinstance(fail, str) else set(fail or ())
+
+    def close(name):
+        closed[name] += 1
+        if f"{name}.close" in faults:
+            raise RuntimeError(f"{name}.close")
+
+    class Source:
+        async def close(self):
+            close("source")
+
+    class Loader:
+        async def open(self, run, ctx):
+            return Source()
+
+    class Normalizer:
+        async def transform(self, source, run, ctx):
+            if "normalization" in faults:
+                raise ValueError("normalization")
+            ref = ctx.payloads.append(b"{}")
+            yield pa.RecordBatch.from_pylist(
+                [
+                    {
+                        "source_order": 0,
+                        "session_id": "session",
+                        "turn_id": "turn",
+                        "turn_order_key": 0,
+                        "input_kind": "chat",
+                        "context_mode": "snapshot",
+                        "request_payload_offset": ref.offset,
+                        "request_payload_bytes": ref.byte_length,
+                        "estimated_input_tokens": 1,
+                        "reference_output_tokens": 1,
+                        "metadata_json": "{}",
+                    }
+                ],
+                schema=NORMALIZED_SCHEMA,
+            )
+
+    class Runtime:
+        async def prepare(self, run, ctx):
+            if "runtime.prepare" in faults:
+                raise ValueError("runtime.prepare")
+            if cancel:
+                cancel.cancel("requested stop")
+
+        async def prepare_turn(self, *args):
+            return object()
+
+        async def execute_turn(self, *args):
+            return TurnExecutionResult(None, 0)
+
+        async def close(self):
+            close("runtime")
+
+    class Executor:
+        async def bind(self, run, ctx):
+            return self
+
+        async def create(self, trial, ctx):
+            return Runtime()
+
+    class Collector:
+        def record_turn(self, turn):
+            pass
+
+        def record_session(self, session):
+            pass
+
+        def record_occupancy(self, *args):
+            pass
+
+        async def finalize(self, trial):
+            if "collector.finalize" in faults:
+                raise ValueError("collector.finalize")
+            return ()
+
+        async def close(self):
+            close("collector")
+
+    class Metrics:
+        async def bind(self, run, ctx, *, publish_results):
+            return self
+
+        async def open_trial(self, trial):
+            return Collector()
+
+        async def finalize(self, run):
+            return ()
+
+        async def close(self):
+            close("metrics")
+
+    class Saver:
+        async def open(self, run, ctx):
+            return self
+
+        async def write_trial(self, trial):
+            pass
+
+        async def write_session(self, session):
+            pass
+
+        async def write_results(self, batch):
+            pass
+
+        async def write_metric_points(self, points):
+            pass
+
+        async def flush(self):
+            pass
+
+        async def finalize(self, run):
+            saved.append(run.status)
+            return object()
+
+        async def close(self):
+            close("saver")
+
+    class Exporter:
+        async def export(self, *args):
+            if "exporter" in faults:
+                raise ValueError("exporter")
+
+    registry = StageRegistry()
+    for stage, factory in zip(
+        StageRegistry.STAGES,
+        (
+            Loader,
+            Normalizer,
+            TokenLengthSelector,
+            Executor,
+            ClosedLoopScheduler,
+            Metrics,
+            Saver,
+            Exporter,
+        ),
+    ):
+        registry.register(PluginSpec("test", stage, factory, "test resource boundary"))
+    config = {
+        "logging": {"level": "WARNING"},
+        "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES},
+    }
+    config["pipeline"]["selector"]["settings"] = {
+        "input_tokens_gt": 0,
+        "output_tokens_lt": 2,
+        "limit": 1,
+    }
+    config["pipeline"]["scheduler"]["settings"] = {"concurrency": 1}
+    return Coordinator(registry), config, closed, saved
+
+
+async def test_run_and_trial_resources_close_once(tmp_path):
+    coordinator, config, closed, saved = pipeline_resources()
+    run = await coordinator.execute(config, base_dir=tmp_path)
+    assert run.status == "succeeded"
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+    assert saved == ["succeeded"]
+    for stage in StageRegistry.STAGES:
+        assert run.event_counts[f"{stage}.completed"] == 1
+        assert not run.event_counts.get(f"{stage}.failed", 0)
+        assert not run.event_counts.get(f"{stage}.cancelled", 0)
+
+
+@pytest.mark.parametrize("failure", ["runtime.prepare", "collector.finalize"])
+async def test_original_failure_survives_collector_close_failure(tmp_path, failure):
+    coordinator, config, closed, saved = pipeline_resources(fail=(failure, "collector.close"))
+    with pytest.raises(ValueError, match=failure):
+        await coordinator.execute(config, base_dir=tmp_path)
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+    assert saved[-1] == "failed"
+
+
+async def test_cancelled_run_closes_acquired_resources_once(tmp_path):
+    cancellation = CancellationToken()
+    coordinator, config, closed, saved = pipeline_resources(cancel=cancellation)
+    run = await coordinator.execute(config, base_dir=tmp_path, cancellation=cancellation)
+    assert run.status == "cancelled"
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+    assert saved == ["cancelled"]
+
+
+async def test_exporter_failure_updates_saved_run_and_closes_once(tmp_path):
+    coordinator, config, closed, saved = pipeline_resources(fail="exporter")
+    with pytest.raises(ValueError, match="exporter"):
+        await coordinator.execute(config, base_dir=tmp_path)
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+    assert saved == ["succeeded", "failed"]
+
+
+async def test_preparation_failure_closes_source_before_execution(tmp_path):
+    coordinator, config, closed, saved = pipeline_resources(fail="normalization")
+    with pytest.raises(ValueError, match="normalization"):
+        await coordinator.execute(config, base_dir=tmp_path)
+    assert closed == {"source": 1}
+    assert saved == []

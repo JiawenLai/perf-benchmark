@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from rich.console import Console
 
 from perf_benchmark.core.lifecycle import EXPORTER_OUTPUT_COMPLETED
@@ -23,8 +25,8 @@ class ConsoleExporter:
         if console is None:
             terminal = Console()
             console = Console(width=max(terminal.size.width, 140))
-        render_report(console, run_id, results)
-        await ctx.run.events.emit(
+        await asyncio.to_thread(render_report, console, run_id, results)
+        await ctx.events.emit(
             EXPORTER_OUTPUT_COMPLETED,
             stage="exporter",
             data={"stream": "stdout", "format": "rich-table"},
@@ -32,12 +34,14 @@ class ConsoleExporter:
 
 
 def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "console",
-        "exporter",
-        ConsoleExporter,
-        "Render benchmark and sweep metric tables in the terminal",
-    ))
+    registry.register(
+        PluginSpec(
+            "console",
+            "exporter",
+            ConsoleExporter,
+            "Render benchmark and sweep metric tables in the terminal",
+        )
+    )
 
 
 __all__ = ["ConsoleExporter", "register"]

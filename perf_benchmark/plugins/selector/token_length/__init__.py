@@ -1,13 +1,8 @@
 from __future__ import annotations
 
-from collections import defaultdict
-
-import pyarrow as pa
-
-from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, SELECTED_SCHEMA
+from perf_benchmark.plugins.selector._arrow import metadata_query, select_batches, selected_batches
 
 
 class TokenLengthSelector:
@@ -22,84 +17,66 @@ class TokenLengthSelector:
         if input_gt < 0 or output_lt <= 0 or limit <= 0:
             raise ValueError("selector thresholds and limit are invalid")
 
-        async def generate():
-            sessions: dict[str, list[dict[str, object]]] = defaultdict(list)
-            first_order: dict[str, int] = {}
-            seen_keys: set[tuple[str, int]] = set()
-            async for batch in source:
-                if not batch.schema.equals(NORMALIZED_SCHEMA):
-                    raise TypeError("normalization output does not match normalized schema")
-                for row in batch.to_pylist():
-                    session = str(row["session_id"])
-                    key = int(row["turn_order_key"])
-                    identity = (session, key)
-                    if identity in seen_keys:
-                        raise ValueError(
-                            f"session has ambiguous turn_order_key: {session}"
-                        )
-                    seen_keys.add(identity)
-                    sessions[session].append(row)
-                    first_order[session] = min(
-                        first_order.get(session, int(row["source_order"])),
-                        int(row["source_order"]),
+        def select(table):
+            with metadata_query(table) as db:
+                db.execute(
+                    """
+                    CREATE TEMP TABLE sessions AS
+                    SELECT session_id, min(source_order) AS first_order,
+                           min(input_ordinal) AS first_seen,
+                           bool_and(estimated_input_tokens > ?)
+                           AND count(reference_output_tokens) > 0
+                           AND max(reference_output_tokens) < ? AS qualified
+                    FROM metadata GROUP BY session_id
+                """,
+                    [input_gt, output_lt],
+                )
+                candidates, qualified = db.execute(
+                    "SELECT count(*), count(*) FILTER (WHERE qualified) FROM sessions"
+                ).fetchone()
+                if qualified < limit:
+                    raise ValueError(
+                        f"only {qualified} of {candidates} candidates satisfy "
+                        f"every Turn input_tokens>{input_gt} and "
+                        f"output_tokens<{output_lt}; required {limit}"
                     )
-
-            qualified: list[str] = []
-            for session in sorted(sessions, key=first_order.__getitem__):
-                turns = sessions[session]
-                outputs = [
-                    int(row["reference_output_tokens"])
-                    for row in turns
-                    if row["reference_output_tokens"] is not None
-                ]
-                if (
-                    all(int(row["estimated_input_tokens"]) > input_gt for row in turns)
-                    and outputs
-                    and all(value < output_lt for value in outputs)
-                ):
-                    qualified.append(session)
-            if len(qualified) < limit:
-                raise ValueError(
-                    f"only {len(qualified)} of {len(sessions)} candidates satisfy "
-                    f"every Turn input_tokens>{input_gt} and "
-                    f"output_tokens<{output_lt}; required {limit}"
+                db.execute(
+                    """
+                    SELECT metadata.*, chosen.session_ordinal,
+                           row_number() OVER (
+                               PARTITION BY session_id ORDER BY turn_order_key
+                           ) - 1 AS turn_ordinal
+                    FROM metadata JOIN (
+                        SELECT session_id, row_number() OVER (
+                            ORDER BY first_order, first_seen
+                        ) - 1 AS session_ordinal
+                        FROM sessions WHERE qualified
+                        ORDER BY first_order, first_seen LIMIT ?
+                    ) chosen USING (session_id)
+                    ORDER BY session_ordinal, turn_ordinal
+                """,
+                    [limit],
                 )
+                batches, turns = selected_batches(db)
+                return batches, {
+                    "candidates": candidates,
+                    "qualified": qualified,
+                    "selected": limit,
+                    "selected_turns": turns,
+                }
 
-            selected: list[dict[str, object]] = []
-            for session_ordinal, session in enumerate(qualified[:limit]):
-                turns = sorted(
-                    sessions[session], key=lambda row: int(row["turn_order_key"])
-                )
-                for turn_ordinal, row in enumerate(turns):
-                    selected.append({
-                        **row,
-                        "session_ordinal": session_ordinal,
-                        "turn_ordinal": turn_ordinal,
-                    })
-            output = pa.RecordBatch.from_pylist(selected, schema=SELECTED_SCHEMA)
-            run.counts.update({
-                "candidates": len(sessions),
-                "qualified": len(qualified),
-                "selected": limit,
-                "selected_turns": len(selected),
-            })
-            await ctx.run.events.emit(
-                SELECTOR_BATCH_COMPLETED,
-                stage="selector",
-                data={"batch_index": 0, "rows": output.num_rows},
-            )
-            yield output
-
-        return generate()
+        return select_batches(source, run, ctx, select)
 
 
 def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "token-length",
-        "selector",
-        TokenLengthSelector,
-        "Select complete Sessions whose every Turn meets token limits",
-    ))
+    registry.register(
+        PluginSpec(
+            "token-length",
+            "selector",
+            TokenLengthSelector,
+            "Select complete Sessions whose every Turn meets token limits",
+        )
+    )
 
 
 __all__ = ["TokenLengthSelector", "register"]
