@@ -656,3 +656,143 @@ async def test_openai_non_streaming_parses_response_in_request_memory(
     assert request.first_output_ns is None
     assert request.last_output_ns is None
     assert request.response_completed_ns is not None
+
+
+@pytest.mark.parametrize("send", [False, True])
+async def test_runtime_releases_unsent_body_with_retained_preparation(trial_context, send):
+    ctx = trial_context("executor", run=Run(name="release"))
+    turn = await _turn(ctx, "turn", "question")
+    ctx.payloads.seal()
+    session = Session(turns=[turn])
+    session.link()
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "test"}, 1)
+    prepared = await runtime.prepare_turn(session, turn, {}, ctx)
+    retained = []
+    if send:
+        try:
+            # Failure before entering the aiohttp request context still owns a body.
+            await runtime.execute_turn(session, turn, prepared, ctx)
+        except RuntimeError as exc:
+            retained.append(exc)
+    await runtime.close()
+    await runtime.close()
+    ctx.payloads.close()
+    assert len(retained) == int(send)
+    with pytest.raises(ValueError, match="released memoryview"):
+        bytes(prepared.body.segments[1])
+
+
+@pytest.mark.parametrize("failure", ["snapshot", "live", "recorded", "parameters"])
+async def test_body_construction_failure_releases_partial_views(trial_context, failure):
+    ctx = trial_context("executor", run=Run(name="partial-body"))
+    mode = "snapshot" if failure == "snapshot" else "recorded" if failure == "recorded" else "live"
+    first = await _turn(ctx, "first", "question", context_mode=mode)
+    turns = [first]
+    if failure in ("live", "recorded"):
+        turns.append(await _turn(ctx, "second", "follow up", context_mode=mode))
+    if failure == "snapshot":
+        first.request_payload_ref = ctx.payloads.append(b"[]")
+    ctx.payloads.seal()
+    session = Session(turns=turns)
+    session.link()
+    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    if failure == "parameters":
+        settings["request_defaults"] = {"extra": "x" * 65536}
+    runtime = OpenAIChatRuntime(settings, 1)
+    with pytest.raises((ValueError, RuntimeError)) as retained:
+        await runtime.prepare_turn(session, turns[-1], {}, ctx)
+    await runtime.close()
+    ctx.payloads.close()
+    assert retained.value.__traceback__ is not None
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, monkeypatch, live):
+    import asyncio
+    import threading
+    from perf_benchmark.plugins.executor.openai_chat import runtime as runtime_module
+
+    ctx = trial_context("executor", run=Run(name="cancel-prepare"))
+    mode = "live" if live else "snapshot"
+    first = await _turn(ctx, "first", "question", context_mode=mode)
+    turns = [first]
+    history = {}
+    if live:
+        first.succeed()
+        history[first.id] = b'{"role":"assistant","content":"retained history"}'
+        turns.append(await _turn(ctx, "second", "follow up", context_mode=mode))
+    ctx.payloads.seal()
+    session = Session(turns=turns)
+    session.link()
+    entered, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    original = runtime_module._build_body
+    bodies, encoded = [], []
+
+    def blocked(*args):
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(5):
+            raise TimeoutError("test did not release preparation")
+        body = original(*args)
+        bodies.append(body)
+        encoded.append(b"".join(body.segments))
+        return body
+
+    monkeypatch.setattr(runtime_module, "_build_body", blocked)
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "test"}, 1)
+    preparing = asyncio.create_task(runtime.prepare_turn(session, turns[-1], history, ctx))
+    await asyncio.wait_for(entered.wait(), 2)
+    preparing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await preparing
+    history.clear()
+    closing = asyncio.create_task(runtime.close())
+    try:
+        await asyncio.sleep(0)
+        closing.cancel()
+        await asyncio.sleep(0)
+        closing.cancel()
+        await asyncio.sleep(0)
+        assert not closing.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(closing, 3)
+    await runtime.close()
+    ctx.payloads.close()
+    assert len(bodies) == 1
+    if live:
+        assert b"retained history" in encoded[0]
+    with pytest.raises(RuntimeError, match="closed"):
+        await runtime.prepare_turn(session, turns[-1], {}, ctx)
+
+
+async def test_runtime_keeps_first_close_error_and_releases_body(trial_context):
+    ctx = trial_context("executor", run=Run(name="close-errors"))
+    turn = await _turn(ctx, "turn", "question")
+    ctx.payloads.seal()
+    session = Session(turns=[turn])
+    session.link()
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "test"}, 1)
+    prepared = await runtime.prepare_turn(session, turn, {}, ctx)
+    closed = []
+
+    class Broken:
+        def __init__(self, name):
+            self.name = name
+
+        async def close(self):
+            closed.append(self.name)
+            raise RuntimeError(self.name)
+
+    runtime.transport = Broken("transport")
+    runtime.decoder = Broken("decoder")
+    with pytest.raises(RuntimeError, match="transport") as retained:
+        await runtime.close()
+    with pytest.raises(RuntimeError, match="transport"):
+        await runtime.close()
+    assert closed == ["transport", "decoder"]
+    assert any("decoder" in note for note in retained.value.__notes__)
+    ctx.payloads.close()
+    with pytest.raises(ValueError, match="released memoryview"):
+        bytes(prepared.body.segments[1])

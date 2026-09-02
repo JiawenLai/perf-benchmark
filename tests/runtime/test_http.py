@@ -95,3 +95,33 @@ async def test_http_payload_releases_mmap_view_after_socket_write() -> None:
     assert written == [b"body"]
     with pytest.raises(ValueError, match="released memoryview"):
         len(view)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_prepared_body_release_does_not_depend_on_traceback_collection(fail):
+    from perf_benchmark.pipeline.payloads import BlobStore
+    from perf_benchmark.runtime.http import _PreparedJsonPayload
+
+    store = BlobStore()
+    ref = store.append(b"request")
+    store.seal()
+    body = PreparedBody((store.view(ref),), 7)
+    retained = []
+
+    class Writer:
+        async def write(self, segment):
+            assert bytes(segment) == b"request"
+            if fail:
+                raise ConnectionError("socket write failed")
+
+    payload = _PreparedJsonPayload(body)
+    try:
+        await payload.write(Writer())
+    except ConnectionError as exc:
+        retained.append(exc)
+    body.release()
+    body.release()
+    store.close()
+    assert len(retained) == int(fail)
+    with pytest.raises(ValueError, match="released memoryview"):
+        bytes(body.segments[0])

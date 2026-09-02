@@ -1,664 +1,1276 @@
+"""Opt-in, process-isolated client measurements; no production telemetry changes."""
+
 from __future__ import annotations
 
 import argparse
 import asyncio
-from dataclasses import dataclass, field
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+import cProfile
 import gc
+from hashlib import sha256
+from dataclasses import dataclass, field
+from importlib.metadata import version
 import json
-import multiprocessing
+import multiprocessing as mp
+import os
 from pathlib import Path
-import socket
+import platform
+import pstats
+import resource
 import sqlite3
+import subprocess
+import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter_ns, process_time_ns, thread_time_ns
+from unittest.mock import patch
 
 import aiohttp
 from aiohttp import web
+import orjson
 import uvloop
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.pipeline.resources import finish_task, own
+from perf_benchmark.core.lifecycle import (
+    REQUEST_CANCELLED,
+    REQUEST_COMPLETED,
+    REQUEST_FAILED,
+    SCHEDULER_WORKER_STARTED,
+)
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.contracts import TrialExecution, TurnExecutionResult
+from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.streaming import _PreparedSessionStream
+from perf_benchmark.plugins.executor.openai_chat import sse
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
 from perf_benchmark.runtime.cancellation import CancellationToken
 
+TEXT = "\u4f60abcdefg"
+EVENT_LINE = b"data: " + orjson.dumps({"choices": [{"delta": {"content": TEXT}}]})
+EVENT = EVENT_LINE + b"\n\n"
+EMPTY_EVENT = b'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n'
+SCENARIOS = ("raw", "single", "multi", "full", "hook")
 
-@dataclass(slots=True)
+
+def percentile(values, ratio=0.99):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * ratio))]
+
+
+def overlap_ns(start, end, window_start, window_end):
+    return max(0, min(end, window_end) - max(start, window_start))
+
+
+def resident_mib():
+    # Called only before the measurement window and after resource cleanup.
+    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+
+
+class RawFramer:
+    """Count the known fixture's complete records, not substrings in TCP buffers."""
+
+    def __init__(self):
+        self.tail = b""
+        self.events = 0
+        self.usage = None
+        self.done = False
+
+    def feed(self, data):
+        parts = (self.tail + data).split(b"\n")
+        self.tail = parts.pop()
+        count = 0
+        for line in parts:
+            line = line.rstrip(b"\r")
+            if self.done or not line or line.startswith(b":"):
+                continue
+            if line == EVENT_LINE:
+                count += 1
+                self.events += 1
+            elif line == b"data: [DONE]":
+                self.done = True
+            elif line.startswith(b"data:"):
+                value = orjson.loads(line[5:])
+                if "error" in value:
+                    raise RuntimeError("fixture stream error")
+                if "usage" in value:
+                    self.usage = value["usage"]
+                elif value.get("choices") != [{"delta": {"role": "assistant", "content": ""}}]:
+                    raise ValueError("unexpected fixture event")
+        return count
+
+    def finish(self, expected):
+        if self.tail.strip() or not self.done or self.events != expected:
+            raise ValueError("incomplete fixture stream")
+        if self.usage is None or self.usage.get("completion_tokens") != expected:
+            raise ValueError("incorrect fixture usage")
+
+
+@dataclass
 class Result:
+    start: int = 0
+    end: int = 0
+    events: int = 0
+    chars: int = 0
+    reads: int = 0
+    bytes: int = 0
+    http_ns: int = 0
+    http_requests: int = 0
     requests: int = 0
-    chunks: int = 0
-    loop_lag_ms: list[float] = field(default_factory=list)
-    queue_peaks: dict[str, int] = field(default_factory=dict)
-    queue_full_samples: dict[str, int] = field(default_factory=dict)
-    monitor_samples: int = 0
-    in_flight_sum: int = 0
-    committed_turns_during_run: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    accuracy_errors: int = 0
+    overloads: int = 0
+    committed: int = 0
+    committed_after: int = 0
+    fatal: str | None = None
+    lag: list = field(default_factory=list)
+    ttft: list = field(default_factory=list)
+    e2e: list = field(default_factory=list)
+    peaks: dict = field(default_factory=dict)
+    rss_samples: list = field(default_factory=list)
+    profile_samples: dict = field(
+        default_factory=lambda: {"offer_us": [], "decode_cpu_us": [], "decode_lag_us": []}
+    )
+    cpu_start: int = 0
+    cpu_end: int = 0
+    rss_initial: float = 0
+    transport_outcomes: dict = field(
+        default_factory=lambda: {"started": 0, "succeeded": 0, "failed": 0, "cancelled": 0}
+    )
+    body_sizes: set = field(default_factory=set)
+    cleanup_errors: list = field(default_factory=list)
+    first_body_sha256: str | None = None
+
+    def contains(self, at):
+        return self.start <= at < self.end
+
+    def turn(self, turn, expected, streaming):
+        status = turn.status
+        if status == "succeeded":
+            self.succeeded += 1
+            request = turn.measurements.request
+            correct = (
+                request.output_chars == expected * len(TEXT)
+                and turn.usage
+                == {"prompt_tokens": 8, "completion_tokens": expected, "total_tokens": expected + 8}
+                and request.output_event_count == (expected if streaming else 0)
+            )
+            self.accuracy_errors += not correct
+            if self.contains(request.response_completed_ns or 0):
+                self.requests += 1
+                self.e2e.append((request.response_completed_ns - request.started_ns) / 1e6)
+                if request.first_output_ns is not None:
+                    self.ttft.append((request.first_output_ns - request.started_ns) / 1e6)
+        elif status == "cancelled":
+            self.cancelled += 1
+        else:
+            self.failed += 1
 
 
 class Recorder:
-    def __init__(
-        self,
-        result: Result,
-        start_ns: int,
-        end_ns: int,
-        delegate=None,
-    ) -> None:
-        self.result = result
-        self.start_ns = start_ns
-        self.end_ns = end_ns
-        self.delegate = delegate
+    def __init__(self, result, args, delegate=None):
+        self.result, self.args, self.delegate = result, args, delegate
 
-    def attach_response(self, trace) -> None:
-        samples = trace.samples
-        if samples and self.start_ns <= int(samples[0][1]) and int(samples[-1][1]) < self.end_ns:
-            self.result.chunks += len(samples)
-        else:
-            self.result.chunks += sum(
-                self.start_ns <= int(sample[1]) < self.end_ns for sample in samples
-            )
-        if self.delegate is not None:
+    def attach_response(self, trace):
+        if self.args.transport == "python":
+            for _, at, chars in trace.samples:
+                if self.result.contains(at):
+                    self.result.events += 1
+                    self.result.chars += chars
+        if self.delegate:
             self.delegate.attach_response(trace)
 
-    def record_turn(self, turn) -> None:
-        if self.delegate is not None:
+    def record_turn(self, turn):
+        self.result.turn(turn, self.args.chunks, not self.args.non_stream)
+        request = turn.measurements.request
+        if (
+            self.args.non_stream
+            and self.args.transport == "python"
+            and turn.status == "succeeded"
+            and self.result.contains(request.response_completed_ns or 0)
+        ):
+            self.result.chars += request.output_chars
+        if self.delegate:
             self.delegate.record_turn(turn)
 
-    def record_session(self, session) -> None:
-        if self.delegate is not None:
+    def record_session(self, session):
+        if self.delegate:
             self.delegate.record_session(session)
 
-    def record_occupancy(self, kind, at_ns, value) -> None:
-        if self.delegate is not None:
-            self.delegate.record_occupancy(kind, at_ns, value)
+    def record_occupancy(self, *args):
+        if self.delegate:
+            self.delegate.record_occupancy(*args)
+
+
+class ObservedRequest:
+    def __init__(self, request, result):
+        self.request, self.result = request, result
+        self.last = None
+
+    @property
+    def request_started_ns(self):
+        return self.request.request_started_ns
+
+    async def __aenter__(self):
+        self.result.transport_outcomes["started"] += 1
+        try:
+            response = await self.request.__aenter__()
+        except BaseException as exc:
+            self.result.transport_outcomes[
+                "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+            ] += 1
+            raise
+        original_chunks = response.chunks
+
+        async def chunks():
+            async for chunk in original_chunks():
+                self.last = chunk.received_ns
+                if self.result.contains(chunk.received_ns):
+                    self.result.reads += 1
+                    self.result.bytes += len(chunk.data)
+                yield chunk
+
+        response.chunks = chunks
+        return response
+
+    async def __aexit__(self, *exc):
+        outcome = (
+            "cancelled"
+            if isinstance(exc[1], asyncio.CancelledError)
+            else "failed"
+            if exc[0]
+            else "succeeded"
+        )
+        try:
+            await self.request.__aexit__(*exc)
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            self.result.transport_outcomes[outcome] += 1
+            start = self.request_started_ns
+            if start is not None:
+                self.result.http_requests += 1
+                self.result.http_ns += overlap_ns(
+                    start, self.last or perf_counter_ns(), self.result.start, self.result.end
+                )
 
 
 class NoopHook:
-    def __init__(self, settings) -> None:
-        del settings
+    def __init__(self, settings):
+        pass
 
     async def handle(self, event, payload, ctx):
-        del event, ctx
         return payload
 
 
-def _free_port() -> int:
-    with socket.socket() as stream:
-        stream.bind(("127.0.0.1", 0))
-        return int(stream.getsockname()[1])
+class GoDriver:
+    """Private comparison adapter; request preparation and admission stay in Python."""
+
+    def __init__(self, binary, result):
+        self.binary, self.result = binary, result
+        self.process = self.reader = None
+        self.pending = {}
+        self.requests = {}
+        self.error = None
+        self._close_task = None
+        self.sequence = 0
+        self.anchor_ns = 0
+        self.uncertainty_ns = 0
+        self.handoff_ms = []
+        self.stats = {}
+
+    async def open(self):
+        self.process = await asyncio.create_subprocess_exec(
+            self.binary,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            limit=4 * 1024 * 1024,
+        )
+        self.reader = asyncio.create_task(self._read())
+        candidates = []
+        for _ in range(5):
+            before = perf_counter_ns()
+            value = await self.call("hello")
+            after = perf_counter_ns()
+            # Map a Go elapsed duration to a Python-local anchor. Never subtract
+            # clocks from different runtimes to derive TTFT/ITL/E2E.
+            candidates.append((after - before, (before + after) // 2 - value["elapsed_ns"]))
+        roundtrip, self.anchor_ns = min(candidates)
+        self.uncertainty_ns = roundtrip // 2
+
+    async def _read(self):
+        try:
+            while line := await self.process.stdout.readline():
+                value = orjson.loads(line)
+                self._resolve(value["id"], value=value)
+            if self.pending:
+                raise RuntimeError("Go worker exited with requests pending")
+        except BaseException as exc:
+            self.error = exc
+            for token in tuple(self.pending):
+                self._resolve(token, error=exc)
+
+    def _resolve(self, token, *, value=None, error=None):
+        future = self.pending.pop(token)
+        before = self.requests.pop(token, None)
+        if before is not None:
+            outcome = (
+                "failed" if error is not None else
+                "cancelled" if value["cancelled"] else
+                "failed" if value["error"] else "succeeded"
+            )
+            self.result.transport_outcomes[outcome] += 1
+            if value is not None:
+                self.handoff_ms.append(
+                    max(0, perf_counter_ns() - before - value["duration_ns"]) / 1e6
+                )
+                self.result.http_ns += value["http_ns"]
+                self.result.reads += value["reads"]
+                self.result.bytes += value["bytes"]
+                self.result.events += value["window_events"]
+                self.result.chars += value["window_chars"]
+        if not future.done():
+            if error is None:
+                future.set_result(value)
+            else:
+                future.set_exception(error)
+                # Its caller may already have been cancelled; close also raises it.
+                future.exception()
+
+    def send(self, kind, *, before=None, **fields):
+        if self.error is not None:
+            raise self.error
+        self.sequence += 1
+        token = self.sequence
+        encoded = orjson.dumps({"id": token, "kind": kind, **fields}) + b"\n"
+        future = asyncio.get_running_loop().create_future()
+        self.pending[token] = future
+        if kind == "request":
+            self.requests[token] = before if before is not None else perf_counter_ns()
+            self.result.transport_outcomes["started"] += 1
+        try:
+            self.process.stdin.write(encoded)
+        except BaseException as exc:
+            self._resolve(token, error=exc)
+            raise
+        return token, future
+
+    async def call(self, kind, **fields):
+        _, future = self.send(kind, **fields)
+        await self.process.stdin.drain()
+        return await future
+
+    async def execute(self, prepared, streaming, retain):
+        before = perf_counter_ns()
+        try:
+            body = b"".join(prepared.body.segments)
+            self.result.body_sizes.add(len(body))
+            if self.result.first_body_sha256 is None:
+                self.result.first_body_sha256 = sha256(body).hexdigest()
+            token, future = self.send(
+                "request", before=before,
+                url=prepared.url, headers=prepared.headers,
+                body=orjson.Fragment(body), stream=streaming, retain=retain,
+            )
+        finally:
+            prepared.body.release()
+        try:
+            await self.process.stdin.drain()
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            if not future.done():
+                self.process.stdin.write(
+                    orjson.dumps({"kind": "cancel", "target": token}) + b"\n"
+                )
+            settlement = asyncio.create_task(asyncio.wait_for(asyncio.shield(future), 5))
+            try:
+                value = await finish_task(settlement)
+            except asyncio.CancelledError:
+                value = settlement.result()
+            return {**value, "cancel_requested": True}
+
+    async def close(self):
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close())
+        await finish_task(self._close_task)
+
+    async def _close(self):
+        if self.process is None:
+            return
+        self.process.stdin.close()
+        with suppress(BrokenPipeError, ConnectionResetError):
+            await self.process.stdin.wait_closed()
+        try:
+            await asyncio.wait_for(self.process.wait(), 10)
+        except TimeoutError:
+            self.process.kill()
+            await self.process.wait()
+            await self.reader
+            raise
+        await self.reader
+        if self.error is not None:
+            raise self.error
+        if self.process.returncode != 0:
+            raise RuntimeError(f"Go worker exited with {self.process.returncode}")
 
 
-def _server_process(
-    port,
-    ready,
-    chunks,
-    rate,
-    maximum_write_ms,
-    write_phase=None,
-    write_phase_stats=None,
-) -> None:
-    async def complete(request: web.Request) -> web.StreamResponse:
-        await request.read()
+class GoRuntime(OpenAIChatRuntime):
+    def __init__(self, settings, concurrency, driver):
+        super().__init__(settings, concurrency)
+        self.driver = driver
+
+    async def prepare(self, run, ctx):
+        await self.driver.open()
+
+    async def execute_turn(self, session, turn, prepared, ctx):
+        retain = turn.context_mode == "live" and session.turns[-1] is not turn
+        try:
+            value = await self.driver.execute(prepared, self.stream, retain)
+        finally:
+            self._release_prepared(prepared)
+        request = turn.measurements.request
+        request.response_mode = "stream" if self.stream else "non_stream"
+        request.started_ns = self.driver.anchor_ns + value["start_ns"]
+        request.response_completed_ns = request.started_ns + value["duration_ns"]
+        request.http_status = value["status"]
+        samples = tuple(
+            (index, request.started_ns + delta, chars) for index, delta, chars in value["samples"]
+        )
+        request.output_event_count = len(samples)
+        request.output_chars = value["chars"]
+        if samples:
+            request.first_output_ns, request.last_output_ns = samples[0][1], samples[-1][1]
+        turn.usage.update(value["usage"] or {})
+        ctx.attach_response(ResponseTrace(turn.id, samples))
+        await self._emit_observations(turn, ctx, session.id)
+        event = (
+            REQUEST_CANCELLED
+            if value.get("cancelled")
+            else REQUEST_FAILED
+            if value["error"]
+            else REQUEST_COMPLETED
+        )
+        await ctx.events.emit(
+            event,
+            stage="executor",
+            session_id=session.id,
+            turn_id=turn.id,
+            at_ns=request.response_completed_ns,
+            data={"http_status": request.http_status},
+        )
+        if value.get("cancelled") or value.get("cancel_requested"):
+            raise asyncio.CancelledError
+        if value["error"]:
+            raise RuntimeError(value["error"])
+        continuation = (
+            orjson.dumps({"role": "assistant", "content": value["content"]}) if retain else None
+        )
+        return TurnExecutionResult(continuation, value["chars"])
+
+    async def _close(self):
+        async with AsyncExitStack() as resources:
+            own(resources, super()._close)
+            await self.driver.close()
+
+
+async def server(args, pipe):
+    window = [0, 0]
+    stats = {
+        "events": 0,
+        "bytes": 0,
+        "disconnects": 0,
+        "requests": 0,
+        "live_requests": 0,
+        "write_count": [0, 0],
+        "write_ms": [0.0, 0.0],
+        "lag_us": [],
+        "late_events": 0,
+    }
+    done = asyncio.Event()
+
+    async def start(request):
+        settings = await request.json()
+        window[0] = perf_counter_ns() + int(settings["warmup"] * 1e9)
+        window[1] = window[0] + int(settings["duration"] * 1e9)
+        return web.json_response({"start": window[0], "end": window[1]})
+
+    async def snapshot(request):
+        return web.json_response(
+            {**stats, "lag_us": percentile(stats["lag_us"]), "cpu_seconds": process_time_ns() / 1e9}
+        )
+
+    async def stop(request):
+        done.set()
+        return web.Response()
+
+    async def complete(request):
+        body = await request.json()
+        if not body.get("messages") or body.get("model") != "benchmark":
+            return web.Response(status=400)
+        stats["requests"] += 1
+        stats["live_requests"] += len(body["messages"]) > 1
+        if args.fault == "http":
+            return web.Response(status=503)
+        usage = {
+            "prompt_tokens": 8,
+            "completion_tokens": args.chunks,
+            "total_tokens": args.chunks + 8,
+        }
+        if not body["stream"]:
+            return web.json_response(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": TEXT * args.chunks}}],
+                    "usage": usage,
+                }
+            )
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        interval = 1.0 / rate
-        for _ in range(chunks):
-            started = perf_counter()
-            await response.write(b'data: {"choices":[{"delta":{"content":"xxxxxxxx"}}]}\n\n')
-            elapsed_ms = (perf_counter() - started) * 1000
-            with maximum_write_ms.get_lock():
-                maximum_write_ms.value = max(maximum_write_ms.value, elapsed_ms)
-            if write_phase is not None and write_phase_stats is not None:
-                phase = write_phase.value
-                if phase in (0, 1):
-                    offset = phase * 3
-                    with write_phase_stats.get_lock():
-                        write_phase_stats[offset] += 1
-                        write_phase_stats[offset + 1] += elapsed_ms
-                        write_phase_stats[offset + 2] = max(
-                            write_phase_stats[offset + 2], elapsed_ms
-                        )
-            await asyncio.sleep(interval)
-        usage = json.dumps(
-            {
-                "choices": [],
-                "usage": {
-                    "prompt_tokens": 8,
-                    "completion_tokens": chunks,
-                    "total_tokens": chunks + 8,
-                },
-            }
-        ).encode()
-        await response.write(b"data: " + usage + b"\n\n")
-        await response.write(b"data: [DONE]\n\n")
+        target = perf_counter_ns()
+        sent = 0
+        try:
+            await response.write(EMPTY_EVENT)
+            while sent < args.chunks:
+                count = min(4 if args.framing == "coalesced" else 1, args.chunks - sent)
+                target += int(count * 1e9 / args.rate)
+                await asyncio.sleep(max(0, (target - perf_counter_ns()) / 1e9))
+                payload = EVENT * count
+                before = perf_counter_ns()
+                if args.framing == "split":
+                    cut = payload.index(TEXT.encode()) + 1
+                    await response.write(payload[:cut])
+                    await asyncio.sleep(0)
+                    await response.write(payload[cut:])
+                else:
+                    await response.write(payload)
+                after = perf_counter_ns()
+                if window[0] <= before < window[1]:
+                    phase = int(before >= (window[0] + window[1]) // 2)
+                    stats["write_count"][phase] += 1
+                    stats["write_ms"][phase] += (after - before) / 1e6
+                    stats["events"] += count
+                    stats["bytes"] += len(payload)
+                    stats["late_events"] += (before - target) > 10_000_000
+                    if stats["events"] % 128 == 0:
+                        stats["lag_us"].append(max(0, before - target) / 1000)
+                sent += count
+                if args.fault == "disconnect":
+                    request.transport.close()
+                    return response
+                if args.fault == "stream":
+                    await response.write(b'data: {"error":{"message":"fixture"}}\n\n')
+                    return response
+            await response.write(
+                b"data: " + orjson.dumps({"choices": [], "usage": usage}) + b"\n\n"
+            )
+            if args.framing == "split":
+                await response.write(b"data: [DO")
+                await asyncio.sleep(0)
+                await response.write(b"NE]\n\n")
+            else:
+                await response.write(b"data: [DONE]\n\n")
+        except (ConnectionError, asyncio.CancelledError):
+            stats["disconnects"] += 1
         return response
 
-    async def started(app: web.Application) -> None:
-        del app
-        ready.set()
-
-    app = web.Application()
+    app = web.Application(client_max_size=16 * 1024 * 1024)
     app.router.add_post("/v1/chat/completions", complete)
-    app.on_startup.append(started)
-    web.run_app(
-        app,
-        host="127.0.0.1",
-        port=port,
-        backlog=4096,
-        handle_signals=False,
-        print=None,
-    )
+    app.router.add_post("/control/start", start)
+    app.router.add_get("/control/stats", snapshot)
+    app.router.add_post("/control/stop", stop)
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0, backlog=4096)
+    await site.start()
+    pipe.send(f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}")
+    try:
+        await done.wait()
+    finally:
+        await runner.cleanup()
 
 
-def _percentile(values: list[float], ratio: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    index = min(len(ordered) - 1, int(len(ordered) * ratio))
-    return ordered[index]
+def _server_entry(args, pipe):
+    try:
+        uvloop.run(server(args, pipe))
+    finally:
+        pipe.close()
 
 
-async def _monitor(
-    stop: asyncio.Event,
-    sample_start: float,
-    sample_end: float,
-    result: Result,
-    queues: dict[str, asyncio.Queue],
-    active_requests,
-) -> None:
-    interval = 0.01
-    expected = perf_counter() + interval
-    while not stop.is_set():
-        await asyncio.sleep(interval)
-        current = perf_counter()
-        if sample_start <= current < sample_end:
-            result.monitor_samples += 1
-            result.in_flight_sum += active_requests()
-            result.loop_lag_ms.append(max(0.0, current - expected) * 1000)
-            for name, queue in queues.items():
-                result.queue_peaks[name] = max(
-                    result.queue_peaks.get(name, 0),
-                    queue.qsize(),
-                )
-                if queue.full():
-                    result.queue_full_samples[name] = result.queue_full_samples.get(name, 0) + 1
-        expected = current + interval
+def payload_bytes(size, live=False):
+    base = {"role": "user", "content": ""}
+    value = base if live else {"messages": [base]}
+    base["content"] = "x" * max(0, size - len(orjson.dumps(value)))
+    return orjson.dumps(value)
 
 
-async def _write_phases(phase, warmup: float, duration: float) -> None:
-    phase.value = -1
-    await asyncio.sleep(warmup)
-    phase.value = 0
-    await asyncio.sleep(duration / 2)
-    phase.value = 1
-    await asyncio.sleep(duration / 2)
-    phase.value = -1
-
-
-def _request_payload() -> bytes:
-    return json.dumps(
-        {"role": "user", "content": "benchmark"},
-        separators=(",", ":"),
-    ).encode()
-
-
-def _session(ref, turns: int, output_tokens: int, trial_id: str | None = None):
+def make_session(ref, trial_id, chunks, live=False):
     session = Session(
         trial_id=trial_id,
         turns=[
             Turn(
                 request_payload_ref=ref,
-                reference_output_tokens=output_tokens,
+                reference_output_tokens=chunks,
+                ordinal=i,
+                context_mode="live" if live else "snapshot",
             )
-            for _ in range(turns)
+            for i in range(2 if live else 1)
         ],
     )
     session.link()
     return session
 
 
-def _context(
-    root: Path,
-    run: Run,
-    trial: Trial,
-    concurrency: int,
-    *,
-    hook: bool = False,
-) -> RunContext:
+def context(root, run, args):
     registry = HookRegistry()
-    hooks: dict = {}
-    if hook:
+    hooks = {}
+    if args.scenario == "hook":
         registry.register(HookSpec("noop", NoopHook, "benchmark noop"))
-        hooks = {
-            "queue_capacity": 1024,
-            "events": {"request.completed": [{"hook": "noop"}]},
-        }
-    dispatcher = EventDispatcher(
-        run,
-        registry,
-        hooks,
-        HookContext(run.id, run.name, root),
-    )
+        hooks = {"queue_capacity": 1024, "events": {"request.completed": [{"hook": "noop"}]}}
+    events = EventDispatcher(run, registry, hooks, HookContext(run.id, run.name, root))
     config = {
         "pipeline": {
-            "scheduler": {
-                "plugin": "closed_loop",
-                "settings": {"concurrency": concurrency},
-            },
+            "scheduler": {"plugin": "closed-loop", "settings": {"concurrency": args.concurrency}},
             "metrics": {"plugin": "standard", "settings": {}},
-            "saver": {"plugin": "sqlite", "settings": {}},
-        },
+            "saver": {"plugin": "sqlite", "settings": {"path": str(root / "results.db")}},
+        }
     }
-    return RunContext(
-        run.id,
-        run.name,
-        config,
-        root,
-        dispatcher,
-        CancellationToken(),
-        BlobStore(),
-    )
+    return RunContext(run.id, run.name, config, root, events, CancellationToken(), BlobStore())
 
 
-async def _raw_case(
-    url: str,
-    concurrency: int,
-    warmup: float,
-    duration: float,
-) -> Result:
-    sample_start = perf_counter() + warmup
-    deadline = sample_start + duration
+def observe(runtime, result, args, stack):
+    original_post = runtime.transport.post
+
+    def observed_post(*a, **k):
+        result.body_sizes.add(k["body"].content_length)
+        if result.first_body_sha256 is None:
+            digest = sha256()
+            for segment in k["body"].segments:
+                digest.update(segment)
+            result.first_body_sha256 = digest.hexdigest()
+        return ObservedRequest(original_post(*a, **k), result)
+
+    runtime.transport.post = observed_post
+    if runtime.decoder is None:
+        return
+    offer = runtime.decoder._offer
+
+    def observed_offer(*values):
+        sampled = args.profile and result.reads % 128 == 0
+        before = perf_counter_ns() if sampled else 0
+        try:
+            return offer(*values)
+        except sse.StreamDecoderOverloaded:
+            result.overloads += 1
+            raise
+        finally:
+            if sampled:
+                result.profile_samples["offer_us"].append((perf_counter_ns() - before) / 1000)
+
+    runtime.decoder._offer = observed_offer
+    if args.profile:
+        feed = sse._DecodeState.feed
+
+        def measured_feed(state, chunk):
+            sampled = len(state.samples) % 128 == 0
+            cpu = thread_time_ns() if sampled else 0
+            if sampled:
+                result.profile_samples["decode_lag_us"].append(
+                    (perf_counter_ns() - chunk.received_ns) / 1000
+                )
+            try:
+                return feed(state, chunk)
+            finally:
+                if sampled:
+                    result.profile_samples["decode_cpu_us"].append((thread_time_ns() - cpu) / 1000)
+
+        stack.enter_context(patch.object(sse._DecodeState, "feed", measured_feed))
+
+
+async def monitor(result, queues):
+    await asyncio.sleep(max(0, (result.start - perf_counter_ns()) / 1e9))
+    result.cpu_start = process_time_ns()
+    expected = perf_counter_ns() + 10_000_000
+    while perf_counter_ns() < result.end:
+        await asyncio.sleep(max(0, (min(expected, result.end) - perf_counter_ns()) / 1e9))
+        now = perf_counter_ns()
+        if now < result.end:
+            result.lag.append(max(0, now - expected) / 1e6)
+            for name, queue in queues.items():
+                result.peaks[name] = max(result.peaks.get(name, 0), queue.qsize())
+            if len(result.lag) % 100 == 0:
+                scale = 1024**2 if sys.platform == "darwin" else 1024
+                result.rss_samples.append(
+                    resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale
+                )
+        expected = now + 10_000_000
+    result.cpu_end = process_time_ns()
+
+
+async def client(args, url):
     result = Result()
-    stop = asyncio.Event()
-    active_requests = 0
-    monitor = asyncio.create_task(
-        _monitor(
-            stop,
-            sample_start,
-            deadline,
-            result,
-            {},
-            lambda: active_requests,
-        )
+    driver = (
+        GoDriver(args.go_binary, result)
+        if args.transport == "go" and args.scenario != "raw"
+        else None
     )
-    connector = aiohttp.TCPConnector(limit=0)
-    async with aiohttp.ClientSession(connector=connector) as client:
 
-        async def worker() -> None:
-            nonlocal active_requests
-            while perf_counter() < deadline:
-                request_started = perf_counter()
-                active_requests += 1
-                try:
-                    async with client.post(url, json={"model": "benchmark"}) as response:
-                        async for data in response.content.iter_any():
-                            current = perf_counter()
-                            if sample_start <= current < deadline:
-                                result.chunks += data.count(b'"content"')
-                finally:
-                    active_requests -= 1
-                completed = perf_counter()
-                if sample_start <= request_started and completed < deadline:
-                    result.requests += 1
-
-        await asyncio.gather(*(worker() for _ in range(concurrency)))
-    stop.set()
-    await monitor
-    return result
-
-
-async def _runtime_case(
-    base_url: str,
-    concurrency: int,
-    warmup: float,
-    duration: float,
-    turns: int,
-    output_tokens: int,
-    *,
-    hook: bool = False,
-) -> Result:
-    with tempfile.TemporaryDirectory(prefix="client-saturation-") as value:
-        root = Path(value)
-        run = Run(name="client-saturation")
-        trial = Trial(id="trial", parameters={"concurrency": concurrency})
-        run.register_trial(trial)
-        ctx = _context(root, run, trial, concurrency, hook=hook)
-        ref = ctx.payloads.append(_request_payload())
-        ctx.payloads.seal()
-        runtime = OpenAIChatRuntime(
-            {"base_url": base_url, "model": "benchmark"},
-            concurrency,
-        )
-        trial_ctx = ctx.for_trial(run, trial)
-        await runtime.prepare(run, trial_ctx)
-        sample_start = perf_counter() + warmup
-        deadline = sample_start + duration
-        result = Result()
-        start_ns = int(sample_start * 1e9)
-        end_ns = int(deadline * 1e9)
-        trial_ctx.measurements = Recorder(result, start_ns, end_ns)
-        stop = asyncio.Event()
-        active_requests = 0
-        monitor = asyncio.create_task(
-            _monitor(
-                stop,
-                sample_start,
-                deadline,
-                result,
-                {f"decoder-{index}": queue for index, queue in enumerate(runtime.decoder.queues)},
-                lambda: active_requests,
-            )
-        )
-
-        async def worker() -> None:
-            nonlocal active_requests
-            while perf_counter() < deadline:
-                session = _session(ref, turns, output_tokens, trial.id)
-                live_history: dict[str, bytes] = {}
-                for turn in session.turns:
-                    prepared = None
-                    active_requests += 1
-                    try:
-                        prepared = await runtime.prepare_turn(
-                            session,
-                            turn,
-                            live_history,
-                            trial_ctx,
-                        )
-                        value = await runtime.execute_turn(
-                            session,
-                            turn,
-                            prepared,
-                            trial_ctx,
-                        )
-                    finally:
-                        prepared = None
-                        active_requests -= 1
-                    if value.continuation_payload is not None:
-                        live_history[turn.id] = value.continuation_payload
-                    turn.succeed()
-                live_history.clear()
-                result.requests += sum(
-                    start_ns <= int(turn.measurements.request.started_ns or 0)
-                    and int(turn.measurements.request.response_completed_ns or 0) < end_ns
-                    for turn in session.turns
-                )
-
+    async def close_resource(resource):
         try:
-            await asyncio.gather(*(worker() for _ in range(concurrency)))
-        finally:
-            stop.set()
-            await monitor
-            await runtime.close()
-            await ctx.events.close()
-            ctx.payloads.close()
-        return result
+            await resource.close()
+        except Exception as exc:
+            error = f"cleanup {type(exc).__name__}: {exc}"
+            result.cleanup_errors.append(error)
+            result.fatal = result.fatal or error
 
+    with tempfile.TemporaryDirectory(prefix="client-saturation-") as directory:
+        root = Path(directory)
+        async with AsyncExitStack() as resources:
+            run = Run(name="client-saturation")
+            run.prepare()
+            run.start()
+            trial = Trial(id="trial", parameters={"concurrency": args.concurrency})
+            run.register_trial(trial)
+            trial.start()
+            ctx = context(root, run, args)
 
-async def _full_case(
-    base_url: str,
-    concurrency: int,
-    warmup: float,
-    duration: float,
-    output_tokens: int,
-) -> Result:
-    with tempfile.TemporaryDirectory(prefix="client-saturation-full-") as value:
-        root = Path(value)
-        run = Run(name="client-saturation-full")
-        run.prepare()
-        run.start()
-        trial = Trial(id="trial", parameters={"concurrency": concurrency})
-        run.register_trial(trial)
-        trial.start()
-        ctx = _context(root, run, trial, concurrency)
-        database = root / "results.db"
-        ctx.config["pipeline"]["saver"]["settings"] = {"path": str(database)}
-        sink = await SQLiteSaver().open(
-            run,
-            ctx.stage("saver"),
-        )
-        metrics_runtime = await StandardMetrics().bind(
-            run,
-            ctx.stage("metrics"),
-            publish_results=sink.write_results,
-        )
-        collector = await metrics_runtime.open_trial(trial)
-        trial_ctx = ctx.for_trial(run, trial, collector)
-        await sink.write_trial(trial)
-        ref = ctx.payloads.append(_request_payload())
-        ctx.payloads.seal()
-        runtime = OpenAIChatRuntime(
-            {"base_url": base_url, "model": "benchmark"},
-            concurrency,
-        )
-        engine = ExecutionEngine(
-            run,
-            runtime,
-            collector,
-            sink,
-            trial_ctx,
-        )
-        await engine.open()
-        engine.open_ready_window(concurrency)
-        sample_start = perf_counter() + warmup
-        deadline = sample_start + duration
-        result = Result()
-        start_ns = int(sample_start * 1e9)
-        end_ns = int(deadline * 1e9)
-        trial_ctx.measurements = Recorder(result, start_ns, end_ns, collector)
-
-        async def sample_committed_turns():
-            await asyncio.sleep(warmup + duration / 2)
-
-            def count():
-                connection = sqlite3.connect(database)
+            def close_payloads():
                 try:
-                    return connection.execute("SELECT count(*) FROM turns").fetchone()[0]
-                finally:
-                    connection.close()
+                    ctx.payloads.close()
+                except Exception as exc:
+                    error = f"payload cleanup {type(exc).__name__}: {exc}"
+                    result.cleanup_errors.append(error)
+                    result.fatal = result.fatal or error
 
-            result.committed_turns_during_run = await asyncio.to_thread(count)
-
-        persistence_sample = asyncio.create_task(sample_committed_turns())
-        stop = asyncio.Event()
-        active_requests = 0
-        monitor = asyncio.create_task(
-            _monitor(
-                stop,
-                sample_start,
-                deadline,
-                result,
-                {
-                    "metrics": metrics_runtime.writer.queue,
-                    "saver": sink.writer.queue,
-                    **{
-                        f"decoder-{index}": queue
-                        for index, queue in enumerate(runtime.decoder.queues)
-                    },
-                },
-                lambda: active_requests,
+            resources.callback(close_payloads)
+            resources.push_async_callback(ctx.events.close)
+            ref = ctx.payloads.append(payload_bytes(args.payload_bytes, args.scenario == "multi"))
+            ctx.payloads.seal()
+            collector = metrics_runtime = sink = engine = None
+            if args.scenario == "full":
+                sink = await SQLiteSaver().open(run, ctx.stage("saver"))
+                resources.push_async_callback(close_resource, sink)
+                metrics_runtime = await StandardMetrics().bind(
+                    run, ctx.stage("metrics"), publish_results=sink.write_results
+                )
+                resources.push_async_callback(close_resource, metrics_runtime)
+                collector = await metrics_runtime.open_trial(trial)
+                resources.push_async_callback(close_resource, collector)
+                await sink.write_trial(trial)
+            recorder = Recorder(result, args, collector)
+            trial_ctx = ctx.for_trial(run, trial, recorder)
+            settings = {"base_url": url, "model": "benchmark", "stream": not args.non_stream}
+            runtime = (
+                GoRuntime(settings, args.concurrency, driver)
+                if driver
+                else OpenAIChatRuntime(settings, args.concurrency)
             )
-        )
-
-        async def worker() -> None:
-            nonlocal active_requests
-            while perf_counter() < deadline:
-                session = _session(ref, 2, output_tokens, trial.id)
-                active_requests += 1
-                try:
-                    await engine.prepare_session(session)
-                    await engine.run(session)
-                finally:
-                    active_requests -= 1
-                result.requests += sum(
-                    start_ns <= int(turn.measurements.request.started_ns or 0)
-                    and int(turn.measurements.request.response_completed_ns or 0) < end_ns
-                    for turn in session.turns
-                )
-
-        try:
-            await asyncio.gather(*(worker() for _ in range(concurrency)))
-            await engine.close()
-            trial.finish()
-            points = await collector.finalize(trial)
-            await sink.write_trial(trial)
-            await sink.write_metric_points(points)
-            run.observe_trial(trial)
-            run.finish()
-            await sink.finalize(run)
-        finally:
-            await persistence_sample
-            stop.set()
-            await monitor
-            await collector.close()
-            await metrics_runtime.close()
-            await sink.close()
-            await ctx.events.close()
-            ctx.payloads.close()
-        return result
-
-
-async def _run(args) -> None:
-    port = _free_port()
-    ready = multiprocessing.Event()
-    maximum_write_ms = multiprocessing.Value("d", 0.0)
-    write_phase = multiprocessing.Value("i", -1)
-    write_phase_stats = multiprocessing.Array("d", 6)
-    process = multiprocessing.Process(
-        target=_server_process,
-        args=(
-            port,
-            ready,
-            args.chunks,
-            args.rate,
-            maximum_write_ms,
-            write_phase,
-            write_phase_stats,
-        ),
-        daemon=True,
-    )
-    process.start()
-    if not ready.wait(timeout=10):
-        process.terminate()
-        raise RuntimeError("benchmark SSE server did not start")
-    base_url = f"http://127.0.0.1:{port}"
-    request_url = f"{base_url}/v1/chat/completions"
-    scenarios = (
-        ("raw", "single", "multi", "full", "hook") if args.scenario == "all" else (args.scenario,)
-    )
-    try:
-        for concurrency in args.concurrency:
-            for scenario in scenarios:
-                gc.collect()
-                with maximum_write_ms.get_lock():
-                    maximum_write_ms.value = 0.0
-                with write_phase_stats.get_lock():
-                    for index in range(len(write_phase_stats)):
-                        write_phase_stats[index] = 0.0
-                phase_task = asyncio.create_task(
-                    _write_phases(write_phase, args.warmup, args.duration)
-                )
-                try:
-                    if scenario == "raw":
-                        result = await _raw_case(
-                            request_url, concurrency, args.warmup, args.duration
-                        )
-                    elif scenario in {"single", "multi", "hook"}:
-                        result = await _runtime_case(
-                            base_url,
-                            concurrency,
-                            args.warmup,
-                            args.duration,
-                            2 if scenario == "multi" else 1,
-                            args.chunks,
-                            hook=scenario == "hook",
-                        )
-                    else:
-                        result = await _full_case(
-                            base_url,
-                            concurrency,
-                            args.warmup,
-                            args.duration,
-                            args.chunks,
-                        )
-                finally:
-                    await phase_task
-                chunks_s = result.chunks / args.duration
-                target = concurrency * args.rate
-                queues = (
-                    ",".join(
-                        f"{name}:{value}/full={result.queue_full_samples.get(name, 0)}"
-                        for name, value in sorted(result.queue_peaks.items())
-                    )
-                    or "none"
-                )
-                average_in_flight = (
-                    result.in_flight_sum / result.monitor_samples if result.monitor_samples else 0.0
-                )
-                early_count, early_total, _ = write_phase_stats[:3]
-                late_count, late_total, _ = write_phase_stats[3:]
-                record = {
-                    "scenario": scenario,
-                    "concurrency": concurrency,
-                    "requests_s": result.requests / args.duration,
-                    "chunks_s": chunks_s,
-                    "target_pct": chunks_s / target,
-                    "loop_lag_p99_ms": _percentile(result.loop_lag_ms, 0.99),
-                    "average_in_flight": average_in_flight,
-                    "server_write_max_ms": maximum_write_ms.value,
-                    "server_write_early_average_ms": (
-                        early_total / early_count if early_count else None
-                    ),
-                    "server_write_late_average_ms": (
-                        late_total / late_count if late_count else None
-                    ),
-                    "queue_peaks": dict(result.queue_peaks),
-                    "committed_turns_during_run": result.committed_turns_during_run,
-                    "queue_full_ratios": {
-                        name: count / result.monitor_samples
-                        for name, count in result.queue_full_samples.items()
-                    },
-                }
-                if args.json:
-                    print(json.dumps(record, separators=(",", ":")))
+            if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
+                with patch.object(sse.os, "cpu_count", return_value=1):
+                    runtime.decoder = sse.StreamDecoderPool(args.concurrency)
+            if sink:
+                engine = ExecutionEngine(run, runtime, recorder, sink, trial_ctx)
+                await engine.open()
+                engine.open_ready_window(args.concurrency)
+                resources.push_async_callback(close_resource, engine)
+            else:
+                resources.push_async_callback(close_resource, runtime)
+                if args.scenario == "raw":
+                    await runtime.transport.prepare()
                 else:
-                    print(
-                        f"scenario={scenario} concurrency={concurrency} "
-                        f"requests_s={record['requests_s']:.2f} "
-                        f"chunks_s={chunks_s:.2f} target_pct={chunks_s / target:.3f} "
-                        f"loop_lag_p99_ms={record['loop_lag_p99_ms']:.3f} "
-                        f"average_in_flight={average_in_flight:.3f} "
-                        f"server_write_max_ms={maximum_write_ms.value:.3f} "
-                        f"queue_peaks={queues}"
+                    await runtime.prepare(run, trial_ctx)
+            if not driver:
+                observe(runtime, result, args, resources)
+            decoder_worker_count = runtime.decoder.worker_count if runtime.decoder else 0
+            if args.profile:
+                gc_starts = {}
+
+                def measured_gc(phase, info):
+                    generation = info["generation"]
+                    if phase == "start":
+                        gc_starts[generation] = perf_counter_ns()
+                    elif generation in gc_starts:
+                        result.profile_samples.setdefault(f"gc_{generation}_us", []).append(
+                            (perf_counter_ns() - gc_starts.pop(generation)) / 1000
+                        )
+
+                gc.callbacks.append(measured_gc)
+                resources.callback(gc.callbacks.remove, measured_gc)
+            if sink:
+                metrics_runtime.writer.batch_size = args.writer_batch_size
+                sink.writer.batch_size = args.writer_batch_size
+            if args.profile and sink:
+                for label, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer)):
+                    original = writer.backend.write_batch
+                    result.profile_samples[label + "_batch_cpu_us"] = []
+                    result.profile_samples[label + "_batch_wall_us"] = []
+
+                    def measured_batch(items, original=original, label=label):
+                        before, cpu = perf_counter_ns(), thread_time_ns()
+                        try:
+                            return original(items)
+                        finally:
+                            result.profile_samples[label + "_batch_cpu_us"].append(
+                                (thread_time_ns() - cpu) / 1000
+                            )
+                            result.profile_samples[label + "_batch_wall_us"].append(
+                                (perf_counter_ns() - before) / 1000
+                            )
+
+                    writer.backend.write_batch = measured_batch
+
+            def sessions():
+                while (
+                    not result.end or perf_counter_ns() < result.end
+                ) and not ctx.cancellation.is_cancelled():
+                    yield make_session(ref, trial.id, args.chunks)
+
+            stream = None
+            if engine:
+                stream = await _PreparedSessionStream.open(
+                    iter(sessions()), engine.prepare_session, args.concurrency
+                )
+                resources.push_async_callback(stream.aclose)
+            async with aiohttp.ClientSession() as control:
+                result.rss_initial = resident_mib()
+                async with control.post(
+                    url + "/control/start", json={"warmup": args.warmup, "duration": args.duration}
+                ) as response:
+                    window = await response.json()
+                result.start, result.end = window["start"], window["end"]
+                if driver:
+                    await driver.call(
+                        "window",
+                        start=result.start - driver.anchor_ns,
+                        end=result.end - driver.anchor_ns,
+                        concurrency=args.concurrency,
                     )
+                queues = {}
+                if runtime.decoder:
+                    queues.update({f"decoder-{i}": q for i, q in enumerate(runtime.decoder.queues)})
+                if sink:
+                    queues.update(metrics=metrics_runtime.writer.queue, saver=sink.writer.queue)
+                monitor_task = asyncio.create_task(monitor(result, queues))
+
+                def count_committed():
+                    with sqlite3.connect(root / "results.db") as db:
+                        return db.execute("SELECT count(*) FROM turns").fetchone()[0]
+
+                async def persistence_sample():
+                    await asyncio.sleep(
+                        max(0, ((result.start + result.end) // 2 - perf_counter_ns()) / 1e9)
+                    )
+                    result.committed = await asyncio.to_thread(count_committed)
+
+                persistence = asyncio.create_task(persistence_sample()) if sink else None
+
+                async def cancel_during_measurement():
+                    await asyncio.sleep(
+                        max(0, ((result.start + result.end) // 2 - perf_counter_ns()) / 1e9)
+                    )
+                    if args.fault == "cancel":
+                        ctx.cancellation.cancel("benchmark cancellation")
+                        return
+                    try:
+                        await metrics_runtime.writer.flush()
+                        await sink.flush()
+                        writer = (
+                            metrics_runtime.writer if args.fault == "metrics-overload"
+                            else sink.writer
+                        )
+                        # Reject a whole batch without admitting synthetic records.
+                        writer.submit_many((None,) * (writer.queue.maxsize + 1))
+                    except Exception as exc:
+                        result.fatal = result.fatal or f"{type(exc).__name__}: {exc}"
+                        ctx.cancellation.cancel(result.fatal)
+
+                cancellation = (
+                    asyncio.create_task(cancel_during_measurement())
+                    if args.fault in ("cancel", "metrics-overload", "saver-overload")
+                    else None
+                )
+
+                async def raw_turn(session, turn, prepared):
+                    framer = RawFramer()
+                    first_output = None
+                    body = bytearray()
+                    request = runtime.transport.post(
+                        prepared.url, body=prepared.body, headers=prepared.headers
+                    )
+                    async with request as response:
+                        if response.status != 200:
+                            raise RuntimeError(f"HTTP {response.status}")
+                        async for chunk in response.chunks():
+                            if args.non_stream:
+                                body.extend(chunk.data)
+                            else:
+                                count = framer.feed(chunk.data)
+                                if count and first_output is None:
+                                    first_output = chunk.received_ns
+                                if result.contains(chunk.received_ns):
+                                    result.events += count
+                                    result.chars += count * len(TEXT)
+                        if args.non_stream:
+                            value = orjson.loads(body)
+                            if (
+                                value["usage"]["completion_tokens"] != args.chunks
+                                or value["choices"][0]["message"]["content"] != TEXT * args.chunks
+                            ):
+                                raise ValueError("incorrect JSON fixture")
+                        else:
+                            framer.finish(args.chunks)
+                            if framer.usage != {
+                                "prompt_tokens": 8,
+                                "completion_tokens": args.chunks,
+                                "total_tokens": args.chunks + 8,
+                            }:
+                                raise ValueError("incorrect fixture usage")
+                    result.succeeded += 1
+                    if result.contains(request.last or 0):
+                        result.requests += 1
+                        if args.non_stream:
+                            result.chars += args.chunks * len(TEXT)
+                        result.e2e.append((request.last - request.request_started_ns) / 1e6)
+                        if first_output is not None:
+                            result.ttft.append((first_output - request.request_started_ns) / 1e6)
+
+                async def worker():
+                    while perf_counter_ns() < result.end and not ctx.cancellation.is_cancelled():
+                        session = make_session(ref, trial.id, args.chunks, args.scenario == "multi")
+                        history = {}
+                        for turn in session.turns:
+                            turn.start()
+                            try:
+                                prepared = await runtime.prepare_turn(
+                                    session, turn, history, trial_ctx
+                                )
+                                if args.scenario == "raw":
+                                    await raw_turn(session, turn, prepared)
+                                else:
+                                    value = await runtime.execute_turn(
+                                        session, turn, prepared, trial_ctx
+                                    )
+                                    turn.measurements.request.output_chars = value.output_chars
+                                    if value.continuation_payload is not None:
+                                        history[turn.id] = value.continuation_payload
+                                    turn.succeed()
+                                    recorder.record_turn(turn)
+                            except Exception as exc:
+                                turn.fail(type(exc).__name__)
+                                if args.scenario == "raw":
+                                    result.failed += 1
+                                else:
+                                    recorder.record_turn(turn)
+                                ctx.cancellation.cancel("client benchmark request failed")
+                                break
+
+                class Runner:
+                    async def run(self, session):
+                        if perf_counter_ns() < result.end:
+                            await engine.run(session)
+                        else:
+                            engine._take_ready(session.turns[0])
+
+                    async def cancel(self, session, reason):
+                        await engine.cancel(session, reason)
+
+                class Trials:
+                    @asynccontextmanager
+                    async def open(self, spec):
+                        assert dict(spec.parameters) == trial.parameters
+                        yield TrialExecution(trial, stream, Runner())
+
+                try:
+                    if engine:
+                        await ClosedLoopScheduler().schedule(Trials(), ctx.stage("scheduler"))
+                    else:
+                        await asyncio.gather(*(worker() for _ in range(args.concurrency)))
+                    if sink:
+                        trial.finish()
+                        points = await collector.finalize(trial)
+                        await sink.write_trial(trial)
+                        await sink.write_metric_points(points)
+                        run.observe_trial(trial)
+                        run.finish()
+                        await sink.finalize(run)
+                        result.committed_after = await asyncio.to_thread(count_committed)
+                except Exception as exc:
+                    result.fatal = f"{type(exc).__name__}: {exc}"
+                finally:
+                    await monitor_task
+                    if persistence:
+                        await persistence
+                    if cancellation:
+                        await cancellation
+                    if sink:
+                        with suppress(Exception):
+                            await sink.writer.flush()
+                        result.committed_after = await asyncio.to_thread(count_committed)
+                if driver:
+                    driver.stats = await driver.call("stats")
+                async with control.get(url + "/control/stats") as response:
+                    server_stats = await response.json()
+                scheduler_workers = run.event_counts.get(SCHEDULER_WORKER_STARTED, 0)
+                hook_drops = run.dropped_hook_event_count
+    duration = args.duration
+    cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
+    return {
+        "scenario": args.scenario,
+        "concurrency": args.concurrency,
+        "rate": args.rate,
+        "repetition": args.repetition,
+        "duration": duration,
+        "warmup": args.warmup,
+        "payload_bytes": args.payload_bytes,
+        "framing": args.framing,
+        "request_body_bytes": sorted(result.body_sizes),
+        "first_body_sha256": result.first_body_sha256,
+        "decoder_workers": args.decoder_workers,
+        "profile": args.profile,
+        "transport": "go" if driver else "python",
+        "writer_batch_size": args.writer_batch_size,
+        "decoder_worker_count": decoder_worker_count,
+        "requests_s": result.requests / duration,
+        "events_s": result.events / duration,
+        "network_reads_s": result.reads / duration,
+        "bytes_s": result.bytes / duration,
+        "output_chars": result.chars,
+        "target_pct": result.events / duration / (args.concurrency * args.rate),
+        "average_in_flight": result.http_ns / (result.end - result.start),
+        "loop_lag_p99_ms": percentile(result.lag),
+        "cpu_seconds": cpu,
+        "cpu_cores": cpu / duration,
+        "rss_high_water_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        / (1024**2 if sys.platform == "darwin" else 1024),
+        "rss_high_water_samples_mib": result.rss_samples,
+        "rss_before_mib": result.rss_initial,
+        "rss_after_cleanup_mib": resident_mib(),
+        "ttft_p99_ms": percentile(result.ttft),
+        "e2e_p99_ms": percentile(result.e2e),
+        "queue_peaks": result.peaks,
+        "decoder_overloads": result.overloads,
+        "failed": result.failed,
+        "cancelled": result.cancelled,
+        "succeeded": result.succeeded,
+        "accuracy_errors": result.accuracy_errors,
+        "fatal": result.fatal,
+        "transport_outcomes": {
+            **result.transport_outcomes,
+            "unresolved": result.transport_outcomes["started"]
+            - sum(result.transport_outcomes[key] for key in ("succeeded", "failed", "cancelled")),
+        },
+        "committed_turns_during_run": result.committed,
+        "scheduler_workers": scheduler_workers,
+        "committed_turns_after_run": result.committed_after,
+        "hook_drops": hook_drops,
+        "server": server_stats,
+        "writer_errors": {
+            name: str(writer.error or writer.rejection)
+            if writer.error or writer.rejection
+            else None
+            for name, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer))
+        }
+        if sink
+        else {},
+        "go": {
+            "cpu_seconds": driver.stats["cpu_seconds"],
+            "cpu_cores": driver.stats["cpu_seconds"] / duration,
+            "rss_high_water_mib": driver.stats["rss_high_water_mib"],
+            "loop_lag_p99_ms": driver.stats["loop_lag_p99_ms"],
+            "clock_uncertainty_ms": driver.uncertainty_ns / 1e6,
+            "http_to_lifecycle_gap_p99_ms": percentile(driver.handoff_ms),
+            "pending_after_cleanup": len(driver.pending),
+            "exit_code": driver.process.returncode,
+        }
+        if driver
+        else None,
+        "cleanup": {
+            "ready_requests": len(engine.ready_turns) if engine else 0,
+            "http_open": runtime.transport._session is not None,
+            "decoder_open": runtime.decoder is not None,
+            "response_traces": len(collector.responses) if collector else 0,
+            "errors": result.cleanup_errors,
+        },
+        "profile_samples_p99": {k: percentile(v) for k, v in result.profile_samples.items()},
+    }
+
+
+def _client_entry(args, url, pipe):
+    profiler = cProfile.Profile() if args.cprofile else None
+    try:
+        if profiler:
+            profiler.enable()
+        record = uvloop.run(client(args, url))
+        if profiler:
+            profiler.disable()
+            entries = pstats.Stats(profiler).stats
+            record["profile_top"] = [
+                {
+                    "function": f"{key[0]}:{key[1]}:{key[2]}",
+                    "calls": value[1],
+                    "self_s": value[2],
+                    "cumulative_s": value[3],
+                }
+                for key, value in sorted(
+                    entries.items(), key=lambda item: item[1][3], reverse=True
+                )[:25]
+            ]
+        pipe.send(record)
+    except BaseException as exc:
+        import traceback
+
+        pipe.send({"fatal": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()})
     finally:
-        process.terminate()
-        process.join(timeout=5)
+        pipe.close()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--scenario",
-        choices=("all", "raw", "single", "multi", "full", "hook"),
-        default="all",
-    )
-    parser.add_argument("--concurrency", type=int, nargs="+", default=[500, 1000, 2000])
-    parser.add_argument("--warmup", type=float, default=5.0)
-    parser.add_argument("--duration", type=float, default=20.0)
+def run_isolated(args):
+    context = mp.get_context("spawn")
+    server_rx, server_tx = context.Pipe(duplex=False)
+    client_rx, client_tx = context.Pipe(duplex=False)
+    target = context.Process(target=_server_entry, args=(args, server_tx))
+    worker = None
+    target.start()
+    server_tx.close()
+    try:
+        if not server_rx.poll(15):
+            raise TimeoutError("SSE server startup")
+        url = server_rx.recv()
+        worker = context.Process(target=_client_entry, args=(args, url, client_tx))
+        worker.start()
+        client_tx.close()
+        timeout = args.warmup + args.duration + 2 * args.chunks / args.rate + 60
+        if not client_rx.poll(timeout):
+            raise TimeoutError("client benchmark completion")
+        record = client_rx.recv()
+        worker.join(timeout=10)
+        record.update(
+            {
+                "scenario": args.scenario,
+                "concurrency": args.concurrency,
+                "rate": args.rate,
+                "repetition": args.repetition,
+            }
+        )
+        return record
+    finally:
+        for process in (worker, target):
+            if process is not None:
+                if process.is_alive():
+                    process.terminate()
+                process.join(timeout=5)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+        server_rx.close()
+        client_rx.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", choices=("all", *SCENARIOS), default="all")
+    parser.add_argument("--concurrency", type=int, nargs="+", default=[1000])
+    parser.add_argument("--warmup", type=float, default=5)
+    parser.add_argument("--duration", type=float, default=20)
     parser.add_argument("--chunks", type=int, default=64)
-    parser.add_argument("--rate", type=float, default=20.0)
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--rate", type=float, default=20)
+    parser.add_argument("--repetitions", type=int, default=3)
+    parser.add_argument("--payload-bytes", type=int, default=4096)
+    parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
+    parser.add_argument("--decoder-workers", choices=("current", "one"), default="current")
+    parser.add_argument("--non-stream", action="store_true")
+    parser.add_argument(
+        "--fault",
+        choices=("none", "http", "disconnect", "stream", "cancel", "metrics-overload", "saver-overload"),
+        default="none",
+    )
+    parser.add_argument("--profile", action="store_true")
+    parser.add_argument(
+        "--cprofile", action="store_true", help="also enable intrusive call profiling"
+    )
+    parser.add_argument(
+        "--writer-batch-size", type=int, default=100, help="benchmark-only batch-size comparison"
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("python", "go"),
+        default="python",
+        help="Go is a benchmark-only executor comparison",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
+    )
     args = parser.parse_args()
-    if min(args.concurrency) <= 0 or min(args.warmup, args.duration, args.chunks, args.rate) <= 0:
-        parser.error("all benchmark values must be positive")
-    uvloop.run(_run(args))
+    args.profile |= args.cprofile
+    if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
+        parser.error("the cancellation fixture requires --scenario full")
+    if not 1 <= args.writer_batch_size <= 100:
+        parser.error("writer-batch-size must be in [1, 100]")
+    if (
+        min(*args.concurrency, args.warmup, args.duration, args.chunks, args.rate, args.repetitions)
+        <= 0
+        or args.payload_bytes < 64
+    ):
+        parser.error("positive values and payload-bytes >= 64 required")
+    environment = {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "cpus": os.cpu_count(),
+        "aiohttp": version("aiohttp"),
+        "orjson": version("orjson"),
+        "uvloop": version("uvloop"),
+    }
+    scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="client-saturation-go-") as build:
+        args.go_binary = str(Path(build) / "worker")
+        if args.transport == "go":
+            environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()
+            subprocess.run(
+                [
+                    "go",
+                    "build",
+                    "-o",
+                    args.go_binary,
+                    str(Path(__file__).with_name("client_saturation_go.go")),
+                ],
+                check=True,
+            )
+        for concurrency in args.concurrency:
+            for repetition in range(1, args.repetitions + 1):
+                for scenario in scenarios:
+                    case = argparse.Namespace(
+                        **{
+                            **vars(args),
+                            "scenario": scenario,
+                            "concurrency": concurrency,
+                            "repetition": repetition,
+                        }
+                    )
+                    record = run_isolated(case)
+                    record["environment"] = environment
+                    failed |= bool(
+                        record.get("fatal")
+                        or record.get("failed")
+                        or record.get("cancelled")
+                        or record.get("accuracy_errors")
+                        or record.get("decoder_overloads")
+                    )
+                    print(
+                        json.dumps(record, separators=(",", ":") if args.json else None), flush=True
+                    )
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

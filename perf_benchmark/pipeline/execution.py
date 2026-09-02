@@ -399,7 +399,8 @@ class ExecutionEngine:
     async def _cancel_active_tasks(self) -> None:
         await self.ctx.cancellation.wait()
         for task in tuple(self.interruptible_tasks):
-            task.cancel()
+            if not task.cancelling():
+                task.cancel()
 
 
 __all__ = ["ExecutionEngine"]

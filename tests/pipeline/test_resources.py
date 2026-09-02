@@ -211,3 +211,116 @@ async def test_preparation_failure_closes_source_before_execution(tmp_path):
         await coordinator.execute(config, base_dir=tmp_path)
     assert closed == {"source": 1}
     assert saved == []
+
+
+async def test_owned_close_finishes_once_despite_repeated_waiter_cancellation():
+    import asyncio
+    from contextlib import AsyncExitStack
+    from perf_benchmark.pipeline.resources import own
+
+    started, release = asyncio.Event(), asyncio.Event()
+    closed = []
+
+    async def close():
+        started.set()
+        await release.wait()
+        closed.append("done")
+
+    scope = AsyncExitStack()
+    early_close = own(scope, close)
+    closing = asyncio.create_task(early_close())
+    await started.wait()
+    closing.cancel()
+    await asyncio.sleep(0)
+    closing.cancel()
+    await asyncio.sleep(0)
+    assert not closing.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(closing, 1)
+    await early_close()
+    await scope.aclose()
+    assert closed == ["done"]
+
+
+async def test_primary_error_survives_multiple_close_errors_and_cancellation():
+    import asyncio
+    from contextlib import AsyncExitStack
+    from perf_benchmark.pipeline.resources import own
+
+    started, release = asyncio.Event(), asyncio.Event()
+    closed = []
+    primary = ValueError("original failure")
+
+    async def first():
+        started.set()
+        await release.wait()
+        closed.append("first")
+        raise RuntimeError("first close")
+
+    async def second():
+        closed.append("second")
+        raise RuntimeError("second close")
+
+    async def run():
+        async with AsyncExitStack() as scope:
+            own(scope, second)
+            own(scope, first)
+            raise primary
+
+    running = asyncio.create_task(run())
+    await started.wait()
+    running.cancel()
+    await asyncio.sleep(0)
+    running.cancel()
+    release.set()
+    with pytest.raises(ValueError, match="original failure") as retained:
+        await asyncio.wait_for(running, 1)
+    assert retained.value is primary
+    assert closed == ["first", "second"]
+    assert any("first close" in note for note in primary.__notes__)
+    assert any("second close" in note for note in primary.__notes__)
+
+
+async def test_scheduler_drains_workers_before_rethrowing_original_failure():
+    import asyncio
+    from types import SimpleNamespace
+    from perf_benchmark.plugins.scheduler._closed_loop import run_closed_loop
+
+    entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    closed = []
+    primary = ValueError("producer failure")
+
+    async def sessions():
+        yield SimpleNamespace(id="session")
+        await entered.wait()
+        raise primary
+
+    class Runner:
+        async def run(self, session):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning.set()
+                await release.wait()
+                closed.append(session.id)
+
+    class Events:
+        async def emit(self, *args, **kwargs):
+            pass
+
+    execution = SimpleNamespace(trial=SimpleNamespace(id="trial"), sessions=sessions(), runner=Runner())
+    ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
+    running = asyncio.create_task(run_closed_loop(execution, 1, ctx))
+    await asyncio.wait_for(cleaning.wait(), 1)
+    running.cancel()
+    await asyncio.sleep(0)
+    running.cancel()
+    await asyncio.sleep(0)
+    assert not running.done()
+    release.set()
+    with pytest.raises(ValueError, match="producer failure") as retained:
+        await asyncio.wait_for(running, 1)
+    assert retained.value is primary
+    assert closed == ["session"]

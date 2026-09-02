@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+from perf_benchmark.pipeline.resources import finish_task
+
 from perf_benchmark.core.lifecycle import (
     SCHEDULER_QUEUE_CHANGED,
     SCHEDULER_WORKER_STARTED,
@@ -73,10 +75,18 @@ async def run_closed_loop(execution, concurrency: int, ctx) -> None:
         await initial_ready.wait()
         tasks.extend(asyncio.create_task(worker(index + 1)) for index in range(concurrency))
         await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    except BaseException as error:
+        async def drain():
+            for task in tasks:
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        try:
+            await finish_task(asyncio.create_task(drain()))
+        except BaseException as exc:
+            if exc is not error:
+                error.add_note(f"scheduler drain: {type(exc).__name__}: {exc}")
         raise
 
 

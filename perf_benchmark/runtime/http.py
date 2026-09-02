@@ -17,6 +17,11 @@ class PreparedBody:
     segments: tuple[bytes | memoryview, ...]
     content_length: int
 
+    def release(self) -> None:
+        for segment in self.segments:
+            if isinstance(segment, memoryview):
+                segment.release()
+
 
 @dataclass(frozen=True, slots=True)
 class ReceivedChunk:
@@ -89,9 +94,7 @@ class _PreparedJsonPayload(aiohttp.payload.Payload):
             for segment in self._segments:
                 await writer.write(segment)
         finally:
-            for segment in self._segments:
-                if isinstance(segment, memoryview):
-                    segment.release()
+            self._value.release()
             self._segments = ()
 
     def decode(

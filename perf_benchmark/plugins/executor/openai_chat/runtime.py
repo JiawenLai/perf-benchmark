@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -26,6 +27,7 @@ from perf_benchmark.plugins.executor.openai_chat.sse import (
     consume,
 )
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
+from perf_benchmark.pipeline.resources import finish_task, own
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
@@ -58,6 +60,9 @@ class OpenAIChatRuntime:
         self.transport = HttpTransport(float(settings.get("timeout_seconds", 300.0)))
         self.concurrency = concurrency
         self.decoder: StreamDecoderPool | None = None
+        self._preparations: set[asyncio.Task] = set()
+        self._prepared_bodies: dict[int, PreparedBody] = {}
+        self._close_task: asyncio.Task | None = None
 
     async def prepare(self, run: Run, ctx: TrialContext) -> None:
         del run, ctx
@@ -72,6 +77,8 @@ class OpenAIChatRuntime:
         live_history: Mapping[str, bytes],
         ctx: TrialContext,
     ) -> _PreparedRequest:
+        if self._close_task is not None:
+            raise RuntimeError("OpenAI runtime is closed")
         if turn.input_kind != "chat":
             raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
         max_tokens = turn.reference_output_tokens
@@ -118,23 +125,30 @@ class OpenAIChatRuntime:
             raise TypeError("request.before_send requires url, headers and parameters")
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
-        if turn.context_mode == "snapshot":
-            body = await asyncio.to_thread(
-                _snapshot_body,
-                parameters_value,
-                turn.request_payload_ref,
-                ctx.payloads,
+        if self._close_task is not None:
+            raise RuntimeError("OpenAI runtime is closed")
+        headers = {str(key): str(value) for key, value in headers_value.items()}
+        task = asyncio.create_task(
+            self._prepare_body(
+                session, turn, dict(live_history), ctx.payloads,
+                dict(parameters_value), url, headers,
             )
-        else:
-            messages = await asyncio.to_thread(_messages, session, turn, live_history, ctx.payloads)
-            body = await asyncio.to_thread(
-                _request_body,
-                parameters_value,
-                messages,
-            )
+        )
+        self._preparations.add(task)
+        task.add_done_callback(self._preparation_finished)
+        return await asyncio.shield(task)
+
+    def _preparation_finished(self, task) -> None:
+        self._preparations.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def _prepare_body(self, session, turn, history, payloads, parameters, url, headers):
+        body = await asyncio.to_thread(_build_body, parameters, session, turn, history, payloads)
+        self._prepared_bodies[id(body)] = body
         return _PreparedRequest(
             url=url,
-            headers={str(key): str(value) for key, value in headers_value.items()},
+            headers=headers,
             body=body,
         )
 
@@ -148,12 +162,13 @@ class OpenAIChatRuntime:
         if not isinstance(prepared, _PreparedRequest):
             raise TypeError("openai-chat requires a prepared request")
         turn.measurements.request.response_mode = "stream" if self.stream else "non_stream"
-        request = self.transport.post(
-            prepared.url,
-            body=prepared.body,
-            headers=prepared.headers,
-        )
+        request = None
         try:
+            request = self.transport.post(
+                prepared.url,
+                body=prepared.body,
+                headers=prepared.headers,
+            )
             async with request as response:
                 self._started(turn, response.request_started_ns)
                 turn.measurements.request.http_status = response.status
@@ -193,6 +208,8 @@ class OpenAIChatRuntime:
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
+        finally:
+            self._release_prepared(prepared)
         self._completed(turn, at_ns=response_completed_ns)
         await self._emit_observations(turn, ctx, session.id)
         await ctx.events.emit(
@@ -219,6 +236,8 @@ class OpenAIChatRuntime:
         turn: Turn,
         request,
     ) -> None:
+        if request is None:
+            return
         started_ns = request.request_started_ns
         if started_ns is not None:
             OpenAIChatRuntime._started(turn, started_ns)
@@ -264,11 +283,32 @@ class OpenAIChatRuntime:
                 data=dict(turn.usage),
             )
 
+    def _release_prepared(self, prepared) -> None:
+        prepared.body.release()
+        self._prepared_bodies.pop(id(prepared.body), None)
+
     async def close(self) -> None:
-        await self.transport.close()
-        if self.decoder is not None:
-            await self.decoder.close()
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close())
+        await finish_task(self._close_task)
+
+    async def _close(self) -> None:
+        # Preparation threads must finish before their mmap views can be released.
+        pending = tuple(self._preparations)
+        outcomes = await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            async with AsyncExitStack() as resources:
+                if self.decoder is not None:
+                    own(resources, self.decoder.close)
+                own(resources, self.transport.close)
+                for outcome in outcomes:
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+        finally:
             self.decoder = None
+            for body in self._prepared_bodies.values():
+                body.release()
+            self._prepared_bodies.clear()
 
     def _decoder(self) -> StreamDecoderPool:
         if self.decoder is None:
@@ -284,26 +324,32 @@ def _messages(
 ) -> tuple[bytes | memoryview, ...]:
     messages: list[bytes | memoryview] = []
     found = False
-    for turn in session.turns:
-        messages.append(payloads.view(turn.request_payload_ref))
-        if turn is current:
-            found = True
-            break
-        if current.context_mode == "recorded":
-            response_ref = turn.recorded_response_payload_ref
-            if response_ref is None:
-                raise RuntimeError(f"recorded Turn payload is unavailable: {turn.id}")
-        elif current.context_mode == "live":
-            response = live_history.get(turn.id)
-            if turn.status != "succeeded" or response is None:
-                raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
-            messages.append(response)
-            continue
-        else:
-            raise ValueError(f"unsupported context mode: {current.context_mode}")
-        messages.append(payloads.view(response_ref))
-    if not found:
-        raise ValueError(f"Turn is not part of Session: {current.id}")
+    try:
+        for turn in session.turns:
+            messages.append(payloads.view(turn.request_payload_ref))
+            if turn is current:
+                found = True
+                break
+            if current.context_mode == "recorded":
+                response_ref = turn.recorded_response_payload_ref
+                if response_ref is None:
+                    raise RuntimeError(f"recorded Turn payload is unavailable: {turn.id}")
+            elif current.context_mode == "live":
+                response = live_history.get(turn.id)
+                if turn.status != "succeeded" or response is None:
+                    raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
+                messages.append(response)
+                continue
+            else:
+                raise ValueError(f"unsupported context mode: {current.context_mode}")
+            messages.append(payloads.view(response_ref))
+        if not found:
+            raise ValueError(f"Turn is not part of Session: {current.id}")
+    except BaseException:
+        for value in messages:
+            if isinstance(value, memoryview):
+                value.release()
+        raise
     return tuple(messages)
 
 
@@ -319,13 +365,29 @@ def _snapshot_body(
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
     value = payloads.view(snapshot)
-    if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
-        raise ValueError("snapshot payload must be a JSON object")
-    inner = value[1:-1]
-    return PreparedBody(
-        (prefix, inner, b"}"),
-        len(prefix) + len(inner) + 1,
-    )
+    try:
+        if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
+            raise ValueError("snapshot payload must be a JSON object")
+        inner = value[1:-1]
+        return PreparedBody(
+            (prefix, inner, b"}"),
+            len(prefix) + len(inner) + 1,
+        )
+    finally:
+        value.release()
+
+
+def _build_body(parameters, session, turn, history, payloads) -> PreparedBody:
+    if turn.context_mode == "snapshot":
+        return _snapshot_body(parameters, turn.request_payload_ref, payloads)
+    messages = _messages(session, turn, history, payloads)
+    try:
+        return _request_body(parameters, messages)
+    except BaseException:
+        for value in messages:
+            if isinstance(value, memoryview):
+                value.release()
+        raise
 
 
 def _request_body(
