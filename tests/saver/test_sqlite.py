@@ -1,5 +1,7 @@
 import sqlite3
 
+import pytest
+
 from perf_benchmark.core.models import (
     MetricWindowMeasurement,
     Run,
@@ -10,7 +12,11 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite.schema import (
+    ARTIFACT_SCHEMA_VERSION,
+    MEASUREMENT_CONTRACT,
+)
 
 
 async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
@@ -99,6 +105,12 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     assert reader.sweep_points(run.id)[0]["concurrency"] == 2
     with sqlite3.connect(database) as connection:
         assert connection.execute(
+            "SELECT schema_version,measurement_contract FROM artifact_meta"
+        ).fetchall() == [(
+            ARTIFACT_SCHEMA_VERSION,
+            MEASUREMENT_CONTRACT,
+        )]
+        assert connection.execute(
             "SELECT count(*) FROM sqlite_master "
             "WHERE type='table' AND name='schema_info'"
         ).fetchone() == (0,)
@@ -109,3 +121,14 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
             "request_json", "response_json", "reference_output"
         }.intersection(columns)
     assert b'"content"' not in database.read_bytes()
+
+
+def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
+    database = tmp_path / "old.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE runs(run_id TEXT PRIMARY KEY, name TEXT NOT NULL)"
+        )
+
+    with pytest.raises(RuntimeError, match="incompatible result database"):
+        SQLiteResultReader(database)

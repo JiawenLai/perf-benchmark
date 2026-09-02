@@ -52,7 +52,7 @@ class Recorder:
         self.end_ns = end_ns
         self.delegate = delegate
 
-    def attach_stream(self, trace) -> None:
+    def attach_response(self, trace) -> None:
         samples = trace.samples
         if (
             samples
@@ -66,7 +66,7 @@ class Recorder:
                 for sample in samples
             )
         if self.delegate is not None:
-            self.delegate.attach_stream(trace)
+            self.delegate.attach_response(trace)
 
     def record_turn(self, turn) -> None:
         if self.delegate is not None:
@@ -366,6 +366,7 @@ async def _runtime_case(
                 session = _session(ref, turns, output_tokens, trial.id)
                 live_history: dict[str, bytes] = {}
                 for turn in session.turns:
+                    prepared = None
                     active_requests += 1
                     try:
                         prepared = await runtime.prepare_turn(
@@ -381,6 +382,7 @@ async def _runtime_case(
                             ctx.for_trial(run, trial),
                         )
                     finally:
+                        prepared = None
                         active_requests -= 1
                     if value.continuation_payload is not None:
                         live_history[turn.id] = value.continuation_payload
@@ -391,7 +393,7 @@ async def _runtime_case(
                         turn.measurements.request.started_ns or 0
                     )
                     and int(
-                        turn.measurements.request.stream_finished_ns or 0
+                        turn.measurements.request.response_completed_ns or 0
                     ) < end_ns
                     for turn in session.turns
                 )
@@ -490,7 +492,7 @@ async def _full_case(
                         turn.measurements.request.started_ns or 0
                     )
                     and int(
-                        turn.measurements.request.stream_finished_ns or 0
+                        turn.measurements.request.response_completed_ns or 0
                     ) < end_ns
                     for turn in session.turns
                 )

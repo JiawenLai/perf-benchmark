@@ -32,26 +32,6 @@ from perf_benchmark.pipeline.context import TrialContext
 _MISSING = object()
 
 
-async def _interruptible(operation, ctx: TrialContext):
-    if ctx.cancellation.is_cancelled():
-        return False, None
-    task = asyncio.create_task(operation())
-    cancelled = asyncio.create_task(ctx.cancellation.wait())
-    done, _ = await asyncio.wait(
-        {task, cancelled},
-        return_when=asyncio.FIRST_COMPLETED,
-    )
-    if cancelled in done:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-        return False, None
-    cancelled.cancel()
-    with suppress(asyncio.CancelledError):
-        await cancelled
-    return True, await task
-
-
 class ExecutionEngine:
     def __init__(
         self,
@@ -67,11 +47,11 @@ class ExecutionEngine:
         self.sink = sink
         self.ctx = ctx
         self.trial: Trial = ctx.trial
-        self.aggregate_lock = asyncio.Lock()
-        self.occupancy_lock = asyncio.Lock()
         self.active_sessions = 0
         self.in_flight = 0
         self.prepared = False
+        self.cancellation_watcher: asyncio.Task[None] | None = None
+        self.interruptible_tasks: set[asyncio.Task] = set()
         self.ready_slots: asyncio.Semaphore | None = None
         self.ready_turns: dict[str, object] = {}
         self.closed = False
@@ -111,6 +91,9 @@ class ExecutionEngine:
         return prepared
 
     async def open(self) -> bool:
+        self.cancellation_watcher = asyncio.create_task(
+            self._cancel_active_tasks()
+        )
         await self.ctx.events.emit(
             RUNTIME_CREATED,
             stage="executor",
@@ -125,9 +108,8 @@ class ExecutionEngine:
             trial_id=self.trial.id,
         )
         try:
-            completed, _ = await _interruptible(
+            completed, _ = await self._interruptible(
                 lambda: self.runtime.prepare(self.domain_run, self.ctx),
-                self.ctx,
             )
         except BaseException as exc:
             await self.ctx.events.emit(
@@ -254,6 +236,11 @@ class ExecutionEngine:
             )
         self.ready_turns.clear()
         self.ready_slots = None
+        if self.cancellation_watcher is not None:
+            self.cancellation_watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.cancellation_watcher
+            self.cancellation_watcher = None
         if outcome == "cancelled":
             self.trial.finish(
                 cancellation_reason=self.ctx.cancellation.reason
@@ -312,11 +299,10 @@ class ExecutionEngine:
         occupied = False
         try:
             if prepared is None:
-                completed, prepared = await _interruptible(
+                completed, prepared = await self._interruptible(
                     lambda: self.runtime.prepare_turn(
                         session, turn, live_history, self.ctx
                     ),
-                    self.ctx,
                 )
             else:
                 completed = True
@@ -335,11 +321,10 @@ class ExecutionEngine:
                 )
                 await self._occupancy("in_flight", 1)
                 occupied = True
-                completed, result = await _interruptible(
+                completed, result = await self._interruptible(
                     lambda: self.runtime.execute_turn(
                         session, turn, prepared, self.ctx
                     ),
-                    self.ctx,
                 )
                 if not completed:
                     turn.cancel(self.ctx.cancellation.reason)
@@ -378,6 +363,7 @@ class ExecutionEngine:
 
     async def _finish_turn(self, turn: Turn) -> None:
         self.metrics.record_turn(turn)
+        await asyncio.sleep(0)
         event_name = (
             TURN_COMPLETED
             if turn.status == "succeeded"
@@ -416,18 +402,16 @@ class ExecutionEngine:
             session_id=session.id,
             data={"status": session.status},
         )
-        async with self.aggregate_lock:
-            self.trial.observe(session)
+        self.trial.observe(session)
 
     async def _occupancy(self, kind: str, delta: int) -> None:
-        async with self.occupancy_lock:
-            if kind == "active_sessions":
-                self.active_sessions += delta
-                value = self.active_sessions
-            else:
-                self.in_flight += delta
-                value = self.in_flight
-            at_ns = perf_counter_ns()
+        if kind == "active_sessions":
+            self.active_sessions += delta
+            value = self.active_sessions
+        else:
+            self.in_flight += delta
+            value = self.in_flight
+        at_ns = perf_counter_ns()
         self.metrics.record_occupancy(kind, at_ns, value)
         await self.ctx.events.emit(
             SCHEDULER_CONCURRENCY_CHANGED,
@@ -436,6 +420,34 @@ class ExecutionEngine:
             at_ns=at_ns,
             data={"kind": kind, "value": value},
         )
+
+    async def _interruptible(self, operation):
+        if self.ctx.cancellation.is_cancelled():
+            return False, None
+        if self.cancellation_watcher is None:
+            raise RuntimeError("execution engine is not open")
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("interruptible operation has no asyncio Task")
+        self.interruptible_tasks.add(task)
+        try:
+            result = await operation()
+            if self.ctx.cancellation.is_cancelled():
+                return False, None
+            return True, result
+        except asyncio.CancelledError:
+            if not self.ctx.cancellation.is_cancelled():
+                raise
+            if task.uncancel():
+                raise
+            return False, None
+        finally:
+            self.interruptible_tasks.discard(task)
+
+    async def _cancel_active_tasks(self) -> None:
+        await self.ctx.cancellation.wait()
+        for task in tuple(self.interruptible_tasks):
+            task.cancel()
 
 
 def _scalar(value, unit, source):

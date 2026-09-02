@@ -3,7 +3,15 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+ARTIFACT_SCHEMA_VERSION = 2
+MEASUREMENT_CONTRACT = "standard-window-v2"
+
 SCHEMA = """
+CREATE TABLE artifact_meta(
+  schema_version INTEGER NOT NULL,
+  measurement_contract TEXT NOT NULL
+);
+INSERT INTO artifact_meta VALUES (2, 'standard-window-v2');
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
@@ -84,11 +92,31 @@ def _initialize(connection: sqlite3.Connection) -> None:
         connection.executescript(SCHEMA)
         connection.commit()
         return
+    _validate(connection, actual)
+
+
+def validate_result_database(path: str | Path) -> None:
+    database = Path(path)
+    if not database.is_file():
+        raise FileNotFoundError(f"result database not found: {database}")
+    with sqlite3.connect(database) as connection:
+        _validate(connection, _signature(connection))
+
+
+def _validate(
+    connection: sqlite3.Connection,
+    actual: tuple[tuple[object, ...], ...],
+) -> None:
     with sqlite3.connect(":memory:") as canonical:
         canonical.executescript(SCHEMA)
         expected = _signature(canonical)
     if actual != expected:
         raise RuntimeError("incompatible result database structure")
+    marker = connection.execute(
+        "SELECT schema_version,measurement_contract FROM artifact_meta"
+    ).fetchall()
+    if marker != [(ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT)]:
+        raise RuntimeError("incompatible result database contract")
 
 
 def _signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
@@ -101,4 +129,9 @@ def _signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]
     )
 
 
-__all__ = ["ResultDatabase"]
+__all__ = [
+    "ARTIFACT_SCHEMA_VERSION",
+    "MEASUREMENT_CONTRACT",
+    "ResultDatabase",
+    "validate_result_database",
+]

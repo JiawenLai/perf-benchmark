@@ -165,6 +165,9 @@ class OpenAIChatRuntime:
     ) -> TurnExecutionResult:
         if not isinstance(prepared, _PreparedRequest):
             raise TypeError("openai-chat requires a prepared request")
+        turn.measurements.request.response_mode = (
+            "stream" if self.stream else "non_stream"
+        )
         request = self.transport.post(
             prepared.url,
             body=prepared.body,
@@ -183,7 +186,7 @@ class OpenAIChatRuntime:
                     and session.turns[-1] is not turn
                 )
                 if self.stream:
-                    continuation, output_chars, stream_finished_ns = await consume(
+                    continuation, output_chars, response_completed_ns = await consume(
                         response,
                         turn,
                         ctx,
@@ -191,7 +194,7 @@ class OpenAIChatRuntime:
                         retain_output=retain_output,
                     )
                 else:
-                    continuation, output_chars, stream_finished_ns = await consume(
+                    continuation, output_chars, response_completed_ns = await consume(
                         response,
                         turn,
                         ctx,
@@ -201,37 +204,37 @@ class OpenAIChatRuntime:
                     )
         except asyncio.CancelledError:
             self._started_if_available(turn, request)
-            self._finished(turn)
+            self._completed(turn)
             await self._emit_observations(turn, ctx, session.id)
             await ctx.events.emit(
                 REQUEST_CANCELLED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=turn.measurements.request.stream_finished_ns,
+                at_ns=turn.measurements.request.response_completed_ns,
             )
             raise
         except Exception as exc:
             self._started_if_available(turn, request)
-            self._finished(turn)
+            self._completed(turn)
             await self._emit_observations(turn, ctx, session.id)
             await ctx.events.emit(
                 REQUEST_FAILED,
                 stage="executor",
                 session_id=session.id,
                 turn_id=turn.id,
-                at_ns=turn.measurements.request.stream_finished_ns,
+                at_ns=turn.measurements.request.response_completed_ns,
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
-        self._finished(turn, at_ns=stream_finished_ns)
+        self._completed(turn, at_ns=response_completed_ns)
         await self._emit_observations(turn, ctx, session.id)
         await ctx.events.emit(
             REQUEST_COMPLETED,
             stage="executor",
             session_id=session.id,
             turn_id=turn.id,
-            at_ns=turn.measurements.request.stream_finished_ns,
+            at_ns=turn.measurements.request.response_completed_ns,
             data={"http_status": turn.measurements.request.http_status},
         )
         return TurnExecutionResult(continuation, output_chars)
@@ -255,12 +258,12 @@ class OpenAIChatRuntime:
             OpenAIChatRuntime._started(turn, started_ns)
 
     @staticmethod
-    def _finished(
+    def _completed(
         turn: Turn,
         at_ns: int | None = None,
     ) -> None:
-        finished_ns = at_ns if at_ns is not None else perf_counter_ns()
-        turn.measurements.request.stream_finished_ns = finished_ns
+        completed_ns = at_ns if at_ns is not None else perf_counter_ns()
+        turn.measurements.request.response_completed_ns = completed_ns
 
     @staticmethod
     async def _emit_observations(
@@ -291,7 +294,7 @@ class OpenAIChatRuntime:
                 stage="executor",
                 session_id=session_id,
                 turn_id=turn.id,
-                at_ns=request.stream_finished_ns,
+                at_ns=request.response_completed_ns,
                 data=dict(turn.usage),
             )
 

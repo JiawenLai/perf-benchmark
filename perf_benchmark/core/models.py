@@ -30,6 +30,7 @@ JsonValue: TypeAlias = (
 Metadata: TypeAlias = dict[str, JsonValue]
 InputKind: TypeAlias = Literal["chat", "embedding", "rerank"]
 ContextMode: TypeAlias = Literal["snapshot", "recorded", "live"]
+ResponseMode: TypeAlias = Literal["stream", "non_stream"]
 
 
 @dataclass(slots=True)
@@ -41,12 +42,13 @@ class LifecycleMeasurements:
 @dataclass(slots=True)
 class RequestMeasurements:
     attempts: int = 0
+    response_mode: ResponseMode | None = None
     started_ns: int | None = None
     first_output_ns: int | None = None
     last_output_ns: int | None = None
-    stream_finished_ns: int | None = None
+    response_completed_ns: int | None = None
     http_status: int | None = None
-    chunk_count: int = 0
+    output_event_count: int = 0
     output_chars: int = 0
 
 

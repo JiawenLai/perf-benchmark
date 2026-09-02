@@ -88,12 +88,13 @@ async def test_decoder_preserves_timestamps_across_fragmented_events(
 
     assert decoded.error is None
     assert decoded.continuation_payload == (
-        b'{"role":"assistant","content":"hello"}'
+        b'{"role":"assistant","content":"hello",'
+        b'"reasoning_content":"x"}'
     )
     assert decoded.output_chars == 6
     assert decoded.usage == {"prompt_tokens": 2, "completion_tokens": 2}
     assert tuple(decoded.trace.samples) == ((1, 20, 5), (2, 20, 1))
-    assert decoded.finished_ns == 40
+    assert decoded.completed_ns == 40
     assert closed == [True]
     assert parser_threads
     assert all(name.startswith("perf-stream-decoder") for name in parser_threads)
@@ -120,6 +121,75 @@ async def test_decoder_returns_partial_trace_with_parse_error() -> None:
     assert tuple(decoded.trace.samples) == ((1, 10, 2),)
     assert isinstance(decoded.error, RuntimeError)
     assert "invalid OpenAI stream event" in str(decoded.error)
+
+
+async def test_decoder_counts_only_semantic_output_events() -> None:
+    pool = StreamDecoderPool(1)
+    handle = pool.open(
+        "turn",
+        mode="sse",
+        retain_output=True,
+        on_terminal=lambda: None,
+    )
+    try:
+        handle.offer(ReceivedChunk(
+            b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+            b'data: {"choices":[{"delta":{"content":""}}]}\n\n'
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            b'"id":"call-1","type":"function","function":'
+            b'{"name":"search","arguments":"{\\"q\\":"}}]}}]}\n\n',
+            10,
+        ))
+        handle.offer(ReceivedChunk(
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            b'"function":{"arguments":"\\"x\\"}"}}]}}]}\n\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+            b'data: {"choices":[],"usage":{"completion_tokens":2}}\n\n'
+            b'data: [DONE]\n\n',
+            20,
+        ))
+        decoded = await handle.finish()
+    finally:
+        await pool.close()
+
+    assert decoded.error is None
+    assert tuple(decoded.trace.samples) == ((1, 10, 11), (2, 20, 4))
+    assert decoded.output_chars == 15
+    assert decoded.usage == {"completion_tokens": 2}
+    assert json.loads(decoded.continuation_payload) == {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "search", "arguments": '{"q":"x"}'},
+        }],
+    }
+
+
+async def test_non_streaming_decoder_uses_last_raw_chunk_as_completion() -> None:
+    pool = StreamDecoderPool(1)
+    handle = pool.open(
+        "turn",
+        mode="json",
+        retain_output=False,
+        on_terminal=lambda: None,
+    )
+    try:
+        body = (
+            b'{"choices":[{"message":{"role":"assistant",'
+            b'"content":"answer"}}],"usage":{"completion_tokens":1}}'
+        )
+        handle.offer(ReceivedChunk(body[:31], 10))
+        handle.offer(ReceivedChunk(body[31:], 20))
+        decoded = await handle.finish()
+    finally:
+        await pool.close()
+
+    assert decoded.error is None
+    assert decoded.completed_ns == 20
+    assert decoded.trace.samples == ()
+    assert decoded.output_chars == len("answer")
 
 
 async def test_decoder_offer_fails_instead_of_waiting_when_saturated() -> None:
@@ -179,7 +249,7 @@ async def test_transport_failure_keeps_partial_stream_trace(stage_context) -> No
         def __init__(self):
             self.traces = []
 
-        def attach_stream(self, trace):
+        def attach_response(self, trace):
             self.traces.append(trace)
 
     run = Run(name="partial")
@@ -293,7 +363,8 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
         "prompt_tokens": 7, "completion_tokens": 3,
         "total_tokens": 10, "cached_tokens": 2,
     }
-    assert turn.measurements.request.chunk_count == 3
+    assert turn.measurements.request.response_mode == "stream"
+    assert turn.measurements.request.output_event_count == 3
     started_ns = turn.measurements.request.started_ns
     first_output_ns = turn.measurements.request.first_output_ns
     assert started_ns is not None and first_output_ns is not None
@@ -319,7 +390,7 @@ async def test_openai_stream_submits_one_terminal_trace(
         def __init__(self):
             self.traces = []
 
-        def attach_stream(self, trace):
+        def attach_response(self, trace):
             self.traces.append(trace)
 
     app = web.Application()
@@ -346,7 +417,10 @@ async def test_openai_stream_submits_one_terminal_trace(
         await server.close()
 
     assert len(recorder.traces) == 1
-    assert len(recorder.traces[0].samples) == turn.measurements.request.chunk_count
+    assert (
+        len(recorder.traces[0].samples)
+        == turn.measurements.request.output_event_count
+    )
     assert recorder.traces[0].samples[0].index == 1
     assert recorder.traces[0].samples[-1].index == 65
 
@@ -530,4 +604,9 @@ async def test_openai_non_streaming_parses_response_in_request_memory(
         "completion_tokens": 3,
         "total_tokens": 7,
     }
-    assert turn.measurements.request.chunk_count == 1
+    request = turn.measurements.request
+    assert request.response_mode == "non_stream"
+    assert request.output_event_count == 0
+    assert request.first_output_ns is None
+    assert request.last_output_ns is None
+    assert request.response_completed_ns is not None

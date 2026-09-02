@@ -89,8 +89,14 @@ class _PreparedJsonPayload(aiohttp.payload.Payload):
         self._size = body.content_length
 
     async def write(self, writer) -> None:
-        for segment in self._segments:
-            await writer.write(segment)
+        try:
+            for segment in self._segments:
+                await writer.write(segment)
+        finally:
+            for segment in self._segments:
+                if isinstance(segment, memoryview):
+                    segment.release()
+            self._segments = ()
 
     def decode(
         self,
