@@ -88,8 +88,8 @@ def test_client_does_not_pollute_server_measurements() -> None:
             + SERVER_WRITE_GROWTH_TOLERANCE_MS
         ), name
 
-    assert "payload" in results["single"]["queue_peaks"]
-    assert "payload" in results["hook"]["queue_peaks"]
+    assert "payload" not in results["single"]["queue_peaks"]
+    assert "payload" not in results["hook"]["queue_peaks"]
     assert {"metrics", "saver"} <= results["full"]["queue_peaks"].keys()
 
     assert (

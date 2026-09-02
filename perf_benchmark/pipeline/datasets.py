@@ -3,45 +3,39 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from queue import Full
-import threading
 
-import janus
 import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import LOADER_BATCH_LOADED
-from perf_benchmark.pipeline.context import StageContext
 
-SOURCE_ORDER_COLUMN = "__pb_source_order"
-_END = object()
+SOURCE_ORDER_COLUMN = "__perf_source_order"
 
 
 @dataclass(frozen=True, slots=True)
-class BatchPolicy:
-    reader_batch_rows: int
-    target_batch_bytes: int
-    max_batch_bytes: int
-    prefetch_batches: int
+class _End:
+    pass
 
 
-@dataclass(frozen=True, slots=True)
-class _Failure:
-    error: BaseException
+_END = _End()
+
+
+def _next(iterator):
+    try:
+        return next(iterator)
+    except StopIteration:
+        return _END
 
 
 class PreparedDatasetSource:
-    """Iterate one prepared HF Dataset on a worker thread with bounded prefetch."""
-
-    def __init__(self, dataset, policy: BatchPolicy, ctx: StageContext) -> None:
+    def __init__(self, dataset, batch_rows: int, ctx) -> None:
+        if batch_rows <= 0:
+            raise ValueError("hf-datasets batch_rows must be positive")
         self._dataset = dataset.with_format("arrow")
-        self._policy = policy
+        self._batch_rows = batch_rows
         self._ctx = ctx
         self._raw_schema = dataset.features.arrow_schema
         if SOURCE_ORDER_COLUMN in self._raw_schema.names:
             raise ValueError(f"loader data contains reserved column {SOURCE_ORDER_COLUMN}")
-        self._queue: janus.Queue | None = None
-        self._producer: asyncio.Task[None] | None = None
-        self._stop = threading.Event()
         self._consumed = False
         self._closed = False
 
@@ -53,99 +47,36 @@ class PreparedDatasetSource:
         if self._consumed:
             raise RuntimeError("dataset source can only be consumed once")
         self._consumed = True
-        self._queue = janus.Queue(maxsize=self._policy.prefetch_batches)
-        self._producer = asyncio.create_task(asyncio.to_thread(self._produce))
+        iterator = iter(self._dataset.iter(batch_size=self._batch_rows))
+        order = 0
         batch_index = 0
-        try:
-            while True:
-                item = await self._queue.async_q.get()
-                if item is _END:
-                    break
-                if isinstance(item, _Failure):
-                    raise item.error
-                if not isinstance(item, pa.RecordBatch):
-                    raise TypeError("dataset producer returned an invalid item")
-                if item.num_rows == 1 and item.nbytes > self._policy.max_batch_bytes:
-                    await self._ctx.run.events.emit(
-                        "loader.record.oversized",
-                        stage="loader",
-                        data={
-                            "source_order": item.column(SOURCE_ORDER_COLUMN)[0].as_py(),
-                            "bytes": item.nbytes,
-                            "max_batch_bytes": self._policy.max_batch_bytes,
-                        },
-                    )
+        while not self._closed:
+            value = await asyncio.to_thread(_next, iterator)
+            if value is _END:
+                break
+            if not isinstance(value, pa.Table):
+                raise TypeError("Hugging Face dataset did not produce an Arrow table")
+            for batch in value.to_batches(max_chunksize=self._batch_rows):
+                if not batch.schema.equals(self._raw_schema, check_metadata=False):
+                    raise TypeError("dataset batches do not have one Arrow schema")
+                orders = pa.array(range(order, order + batch.num_rows), type=pa.int64())
+                order += batch.num_rows
+                output = batch.append_column(SOURCE_ORDER_COLUMN, orders)
                 await self._ctx.run.events.emit(
                     LOADER_BATCH_LOADED,
                     stage="loader",
                     data={
                         "batch_index": batch_index,
-                        "rows": item.num_rows,
-                        "source_bytes": item.nbytes,
+                        "rows": output.num_rows,
+                        "source_bytes": output.nbytes,
                         "source_kind": "hf-datasets",
                     },
                 )
                 batch_index += 1
-                yield item
-            await self._producer
-        finally:
-            self._stop.set()
+                yield output
 
     async def close(self) -> None:
-        if self._closed:
-            return
-        self._stop.set()
-        if self._producer is not None:
-            await self._producer
-        if self._queue is not None:
-            self._queue.close()
-            await self._queue.wait_closed()
         self._closed = True
-
-    def _produce(self) -> None:
-        assert self._queue is not None
-        order = 0
-        try:
-            for value in self._dataset.iter(batch_size=self._policy.reader_batch_rows):
-                if self._stop.is_set():
-                    return
-                if not isinstance(value, pa.Table):
-                    raise TypeError("Hugging Face dataset did not produce an Arrow table")
-                for batch in value.to_batches(max_chunksize=self._policy.reader_batch_rows):
-                    if not batch.schema.equals(self._raw_schema, check_metadata=False):
-                        raise TypeError("dataset batches do not have one Arrow schema")
-                    orders = pa.array(range(order, order + batch.num_rows), type=pa.int64())
-                    order += batch.num_rows
-                    ordered = batch.append_column(SOURCE_ORDER_COLUMN, orders)
-                    for part in split_record_batch(ordered, self._policy):
-                        if not self._put(part):
-                            return
-        except BaseException as exc:
-            if not self._put(_Failure(exc)):
-                return
-        self._put(_END)
-
-    def _put(self, item: object) -> bool:
-        assert self._queue is not None
-        while not self._stop.is_set():
-            try:
-                self._queue.sync_q.put(item, timeout=0.1)
-                return True
-            except Full:
-                pass
-        return False
-
-
-def split_record_batch(batch: pa.RecordBatch, policy: BatchPolicy):
-    pending = [batch]
-    while pending:
-        value = pending.pop()
-        if value.num_rows <= 1 or value.nbytes <= policy.target_batch_bytes:
-            yield value
-            continue
-        midpoint = value.num_rows // 2
-        pending.append(value.slice(midpoint))
-        pending.append(value.slice(0, midpoint))
 
 
 def resolve_local_files(
@@ -177,10 +108,4 @@ def resolve_local_files(
     return tuple(files)
 
 
-__all__ = [
-    "BatchPolicy",
-    "PreparedDatasetSource",
-    "SOURCE_ORDER_COLUMN",
-    "resolve_local_files",
-    "split_record_batch",
-]
+__all__ = ["PreparedDatasetSource", "SOURCE_ORDER_COLUMN", "resolve_local_files"]

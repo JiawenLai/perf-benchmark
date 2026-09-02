@@ -1,10 +1,4 @@
 name: sharegpt-recorded-openai
-streaming:
-  reader_batch_rows: 128
-  target_batch_bytes: 16MiB
-  max_batch_bytes: 64MiB
-  prefetch_batches: 1
-  memory_limit: 512MB
 pipeline:
   loader:
     plugin: hf-datasets
@@ -12,6 +6,7 @@ pipeline:
       dataset: json
       data_files: data/sharegpt.jsonl
       split: train
+      batch_rows: 128
   normalization:
     plugin: sharegpt
     settings:
@@ -29,7 +24,7 @@ pipeline:
     settings: {concurrency: 1}
   metrics:
     plugin: standard
-    settings: {}
+    settings: {memory_limit: 512MB}
   saver:
     plugin: sqlite
     settings: {path: debug/results/sharegpt-recorded.db}

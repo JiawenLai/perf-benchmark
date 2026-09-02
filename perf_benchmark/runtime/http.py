@@ -7,12 +7,6 @@ from typing import AsyncIterator, Mapping
 import aiohttp
 
 
-@dataclass(frozen=True, slots=True)
-class ReceivedChunk:
-    data: bytes
-    received_ns: int
-
-
 @dataclass(slots=True)
 class RequestTiming:
     started_ns: int | None = None
@@ -47,9 +41,8 @@ class HttpResponse:
         data = await self._response.content.read(500)
         return data.decode(errors="replace")
 
-    async def chunks(self) -> AsyncIterator[ReceivedChunk]:
-        async for data in self._response.content.iter_any():
-            yield ReceivedChunk(data, perf_counter_ns())
+    def chunks(self) -> AsyncIterator[bytes]:
+        return self._response.content.iter_any()
 
 
 class _ResponseContext:
@@ -136,4 +129,4 @@ class HttpTransport:
             self._session = None
 
 
-__all__ = ["HttpResponse", "HttpTransport", "PreparedBody", "ReceivedChunk"]
+__all__ = ["HttpResponse", "HttpTransport", "PreparedBody"]

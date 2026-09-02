@@ -19,7 +19,6 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.context import StageContext, TrialContext
 from perf_benchmark.pipeline.measurement import MeasurementFact
-from perf_benchmark.pipeline.payloads import PayloadRef
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 SessionStream = AsyncIterator[Session]
@@ -91,7 +90,11 @@ class DatasetSource(Protocol):
 class ExecutorRuntime(Protocol):
     async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
     async def prepare_turn(
-        self, session: Session, turn: Turn, ctx: TrialContext
+        self,
+        session: Session,
+        turn: Turn,
+        live_history: Mapping[str, bytes],
+        ctx: TrialContext,
     ) -> Any: ...
     async def execute_turn(
         self,
@@ -139,7 +142,7 @@ class MetricPoint:
 
 @dataclass(frozen=True, slots=True)
 class TurnExecutionResult:
-    response_payload_ref: PayloadRef | None
+    continuation_payload: bytes | None
     output_chars: int
 
 

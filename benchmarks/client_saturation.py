@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from dataclasses import dataclass, field
+import gc
 import json
 import multiprocessing
 from pathlib import Path
@@ -12,6 +13,7 @@ from time import perf_counter
 
 import aiohttp
 from aiohttp import web
+import uvloop
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.hooks.contracts import HookContext
@@ -19,7 +21,7 @@ from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
 from perf_benchmark.pipeline.context import RunContext, StageContext
 from perf_benchmark.pipeline.execution import ExecutionEngine
-from perf_benchmark.pipeline.payloads import PayloadStore, bytes_chunks
+from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
@@ -52,10 +54,18 @@ class Recorder:
 
     async def record(self, fact) -> None:
         if fact.kind == "stream.chunks":
-            self.result.chunks += sum(
-                self.start_ns <= int(sample[1]) < self.end_ns
-                for sample in fact.data["samples"]
-            )
+            samples = fact.data["samples"]
+            if (
+                samples
+                and self.start_ns <= int(samples[0][1])
+                and int(samples[-1][1]) < self.end_ns
+            ):
+                self.result.chunks += len(samples)
+            else:
+                self.result.chunks += sum(
+                    self.start_ns <= int(sample[1]) < self.end_ns
+                    for sample in samples
+                )
         if self.delegate is not None:
             await self.delegate.record(fact)
 
@@ -229,13 +239,6 @@ def _context(
         HookContext(run.id, run.name, root),
     )
     config = {
-        "streaming": {
-            "reader_batch_rows": 64,
-            "target_batch_bytes": "1MiB",
-            "max_batch_bytes": "16MiB",
-            "prefetch_batches": 1,
-            "memory_limit": "512MB",
-        },
         "pipeline": {
             "scheduler": {
                 "plugin": "closed_loop",
@@ -252,7 +255,7 @@ def _context(
         root,
         dispatcher,
         CancellationToken(),
-        PayloadStore(root),
+        BlobStore(),
         trial,
     )
 
@@ -319,9 +322,8 @@ async def _runtime_case(
         trial = Trial(id="trial", parameters={"concurrency": concurrency})
         run.register_trial(trial)
         ctx = _context(root, run, trial, concurrency, hook=hook)
-        ref = await ctx.payloads.append(
-            bytes_chunks(_request_payload()),
-        )
+        ref = ctx.payloads.append(_request_payload())
+        ctx.payloads.seal()
         runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
         await runtime.prepare(run, ctx.for_trial(run, trial))
         sample_start = perf_counter() + warmup
@@ -332,15 +334,12 @@ async def _runtime_case(
         ctx.measurements = Recorder(result, start_ns, end_ns)
         stop = asyncio.Event()
         active_requests = 0
-        queues = {}
-        if ctx.payloads._write_queue is not None:
-            queues["payload"] = ctx.payloads._write_queue
         monitor = asyncio.create_task(_monitor(
             stop,
             sample_start,
             deadline,
             result,
-            queues,
+            {},
             lambda: active_requests,
         ))
 
@@ -348,19 +347,28 @@ async def _runtime_case(
             nonlocal active_requests
             while perf_counter() < deadline:
                 session = _session(ref, turns, output_tokens, trial.id)
+                live_history: dict[str, bytes] = {}
                 for turn in session.turns:
                     active_requests += 1
                     try:
+                        prepared = await runtime.prepare_turn(
+                            session,
+                            turn,
+                            live_history,
+                            ctx.for_trial(run, trial),
+                        )
                         value = await runtime.execute_turn(
                             session,
                             turn,
+                            prepared,
                             ctx.for_trial(run, trial),
                         )
                     finally:
                         active_requests -= 1
-                    turn.succeed(value.response_payload_ref)
-                if turns > 1:
-                    await ctx.payloads.release_session(session.id)
+                    if value.continuation_payload is not None:
+                        live_history[turn.id] = value.continuation_payload
+                    turn.succeed()
+                live_history.clear()
                 result.requests += sum(
                     start_ns <= int(
                         turn.measurements.request.started_ns or 0
@@ -378,7 +386,7 @@ async def _runtime_case(
             await monitor
             await runtime.close()
             await ctx.events.close()
-            await ctx.payloads.close()
+            ctx.payloads.close()
         return result
 
 
@@ -392,6 +400,7 @@ async def _full_case(
     with tempfile.TemporaryDirectory(prefix="client-saturation-full-") as value:
         root = Path(value)
         run = Run(name="client-saturation-full")
+        run.prepare()
         run.start()
         trial = Trial(id="trial", parameters={"concurrency": concurrency})
         run.register_trial(trial)
@@ -410,9 +419,8 @@ async def _full_case(
             StageContext(ctx, "saver", "sqlite", {"path": str(database)}),
         )
         await sink.write_trial(trial)
-        ref = await ctx.payloads.append(
-            bytes_chunks(_request_payload()),
-        )
+        ref = ctx.payloads.append(_request_payload())
+        ctx.payloads.seal()
         runtime = OpenAIChatRuntime({"base_url": base_url, "model": "benchmark"})
         engine = ExecutionEngine(
             run,
@@ -422,6 +430,7 @@ async def _full_case(
             ctx.for_trial(run, trial),
         )
         await engine.open()
+        engine.open_ready_window(concurrency)
         sample_start = perf_counter() + warmup
         deadline = sample_start + duration
         result = Result()
@@ -448,6 +457,7 @@ async def _full_case(
                 session = _session(ref, 2, output_tokens, trial.id)
                 active_requests += 1
                 try:
+                    await engine.prepare_session(session)
                     await engine.run(session)
                 finally:
                     active_requests -= 1
@@ -480,7 +490,7 @@ async def _full_case(
             await metrics_runtime.close()
             await sink.close()
             await ctx.events.close()
-            await ctx.payloads.close()
+            ctx.payloads.close()
         return result
 
 
@@ -517,6 +527,7 @@ async def _run(args) -> None:
     try:
         for concurrency in args.concurrency:
             for scenario in scenarios:
+                gc.collect()
                 with maximum_write_ms.get_lock():
                     maximum_write_ms.value = 0.0
                 with write_phase_stats.get_lock():
@@ -621,7 +632,7 @@ def main() -> None:
         args.warmup, args.duration, args.chunks, args.rate
     ) <= 0:
         parser.error("all benchmark values must be positive")
-    asyncio.run(_run(args))
+    uvloop.run(_run(args))
 
 
 if __name__ == "__main__":

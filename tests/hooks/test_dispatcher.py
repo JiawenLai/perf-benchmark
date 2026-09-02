@@ -95,6 +95,53 @@ async def test_unobserved_hot_events_skip_diagnostic_work(tmp_path) -> None:
     assert "scheduler.concurrency.changed" not in run.event_counts
 
 
+async def test_unobserved_performance_event_only_updates_count(tmp_path) -> None:
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run,
+        _registry(),
+        {"events": {}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+
+    await dispatcher.emit(
+        "request.completed",
+        session_id="session-1",
+        turn_id="turn-1",
+    )
+    await dispatcher.close()
+
+    assert run.event_counts["request.completed"] == 1
+    assert run.diagnostics == []
+
+
+async def test_hot_event_drops_when_observer_already_has_backlog(tmp_path) -> None:
+    gate = asyncio.Event()
+
+    class SlowObserver:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, payload, ctx
+            await gate.wait()
+
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run,
+        _registry(observer=SlowObserver),
+        {"events": {"stream.chunk.received": [{"hook": "observer"}]}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+
+    await dispatcher.emit("stream.chunk.received", data={"samples": ()})
+    await dispatcher.emit("stream.chunk.received", data={"samples": ()})
+
+    assert run.dropped_hook_event_count == 1
+    gate.set()
+    await dispatcher.close()
+
+
 def test_fact_hook_cannot_be_inline(tmp_path) -> None:
     class Hook:
         def __init__(self, settings):

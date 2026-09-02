@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.pipeline.measurement import MeasurementFact
-from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -37,7 +37,7 @@ class RunContext:
     base_dir: Path
     events: EventDispatcher
     cancellation: CancellationToken
-    payloads: PayloadStore
+    payloads: BlobStore
     trial: Trial | None = None
     measurements: MeasurementRecorder | None = None
 
@@ -80,7 +80,7 @@ class TrialContext:
         return self.run.cancellation
 
     @property
-    def payloads(self) -> PayloadStore:
+    def payloads(self) -> BlobStore:
         return self.run.payloads
 
     async def record(

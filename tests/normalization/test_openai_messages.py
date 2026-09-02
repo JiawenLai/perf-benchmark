@@ -47,9 +47,9 @@ async def _normalize(records, stage_context, settings=None, *, batches=False):
 
 
 async def _payload(ctx, row):
-    await ctx.run.payloads.seal_requests()
-    ref = PayloadRef(row["request_payload_ref"], row["request_payload_bytes"])
-    return json.loads(b"".join([chunk async for chunk in ctx.run.payloads.read(ref)]))
+    ctx.run.payloads.seal()
+    ref = PayloadRef(row["request_payload_offset"], row["request_payload_bytes"])
+    return json.loads(bytes(ctx.run.payloads.view(ref)))
 
 
 async def test_single_turn_keeps_same_token_name_in_separate_sessions(
@@ -139,7 +139,7 @@ async def test_message_token_counts_are_used_when_usage_is_missing(
     assert rows[0]["reference_output_tokens"] is None
 
 
-async def test_multi_turn_groups_and_sorts_with_duckdb(stage_context) -> None:
+async def test_multi_turn_emits_created_order_keys_without_sorting(stage_context) -> None:
     records = [
         _record("a-later", "session-a", 30),
         _record("b-only", "session-b", 20),
@@ -147,19 +147,19 @@ async def test_multi_turn_groups_and_sorts_with_duckdb(stage_context) -> None:
     ]
     rows, _ = await _normalize(records, stage_context, {"multi_turn": True})
     source_ids = [json.loads(row["metadata_json"])["source_turn_id"] for row in rows]
-    assert source_ids == ["a-earlier", "a-later", "b-only"]
-    assert [row["turn_ordinal"] for row in rows] == [0, 1, 0]
-    assert rows[0]["session_id"] == rows[1]["session_id"]
-    assert rows[2]["session_id"] != rows[1]["session_id"]
+    assert source_ids == ["a-later", "b-only", "a-earlier"]
+    assert [row["turn_order_key"] for row in rows] == [30_000_000, 20_000_000, 10_000_000]
+    assert rows[0]["session_id"] == rows[2]["session_id"]
+    assert rows[1]["session_id"] != rows[0]["session_id"]
 
 
-async def test_multi_turn_rejects_ambiguous_created_order(stage_context) -> None:
+async def test_multi_turn_leaves_ambiguous_created_order_for_selector(stage_context) -> None:
     records = [
         _record("one", "session", 10),
         _record("two", "session", 10),
     ]
-    with pytest.raises(ValueError, match="ambiguous created"):
-        await _normalize(records, stage_context, {"multi_turn": True})
+    rows, _ = await _normalize(records, stage_context, {"multi_turn": True})
+    assert rows[0]["turn_order_key"] == rows[1]["turn_order_key"]
 
 
 async def test_live_continuation_is_explicitly_unsupported(stage_context) -> None:

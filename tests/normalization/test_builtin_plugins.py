@@ -188,12 +188,12 @@ async def test_dataset_token_fields_reject_invalid_values(
 
 
 async def _payload(ctx, row, name="request"):
-    await ctx.run.payloads.seal_requests()
+    ctx.run.payloads.seal()
     ref = PayloadRef(
-        row[f"{name}_payload_ref"],
+        row[f"{name}_payload_offset"],
         row[f"{name}_payload_bytes"],
     )
-    return json.loads(b"".join([chunk async for chunk in ctx.run.payloads.read(ref)]))
+    return json.loads(bytes(ctx.run.payloads.view(ref)))
 
 
 @pytest.mark.parametrize(
@@ -327,9 +327,9 @@ async def test_sharegpt_context_modes(
         tokenizer_path,
         settings,
     )
-    assert [row["turn_ordinal"] for row in rows] == list(range(turns))
+    assert [row["turn_order_key"] for row in rows] == list(range(turns))
     assert {row["context_mode"] for row in rows} == {mode}
-    assert all((row["recorded_response_payload_ref"] is not None) == has_recorded
+    assert all((row["recorded_response_payload_offset"] is not None) == has_recorded
                for row in rows)
     if mode == "snapshot":
         assert await _payload(ctx, rows[0]) == {

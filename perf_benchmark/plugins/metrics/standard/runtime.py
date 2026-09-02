@@ -7,6 +7,7 @@ import json
 import logging
 import math
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
@@ -25,7 +26,6 @@ from perf_benchmark.core.models import (
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
-from perf_benchmark.pipeline.streaming import duckdb_connection
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
@@ -41,6 +41,26 @@ FORMULA_VERSION = "standard-window-v1"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
 TURN_RESULT_BATCH = 256
+
+
+def _duckdb_connection(
+    settings: dict,
+    database: str,
+) -> duckdb.DuckDBPyConnection:
+    memory = str(settings.get("memory_limit", "512MB")).upper()
+    if not re.fullmatch(r"[1-9][0-9]*(KB|MB|GB)", memory):
+        raise ValueError("metrics memory_limit must use KB, MB or GB")
+    connection = duckdb.connect(database)
+    connection.execute(f"SET memory_limit = '{memory}'")
+    connection.execute("SET threads = 1")
+    connection.execute("SET preserve_insertion_order = true")
+    temporary = settings.get("temp_directory")
+    if temporary is not None:
+        path = Path(str(temporary)).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        escaped = str(path).replace("'", "''")
+        connection.execute(f"SET temp_directory = '{escaped}'")
+    return connection
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,15 +81,15 @@ class _TurnFactSnapshot:
 
 
 class _MetricsBackend:
-    def __init__(self, config: dict) -> None:
-        self.config = config
+    def __init__(self, settings: dict) -> None:
+        self.settings = settings
         self.db: duckdb.DuckDBPyConnection
         self.temporary: TemporaryDirectory[str] | None = None
 
     def open(self) -> None:
         self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-")
         database = str(Path(self.temporary.name) / "metrics.duckdb")
-        self.db = duckdb_connection(self.config, database)
+        self.db = _duckdb_connection(self.settings, database)
         self.db.execute("""
             CREATE TABLE raw_turns(
               trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
@@ -1213,7 +1233,7 @@ class StandardMetricsRuntime:
             else int(scheduler.get("concurrency", 1))
         )
         self.repetitions = int(scheduler.get("repetitions", 1))
-        self.backend = _MetricsBackend(ctx.run.config)
+        self.backend = _MetricsBackend(ctx.settings)
         self.writer = AsyncBatchWriter(
             self.backend,
             capacity=max(100, 4 * concurrency),

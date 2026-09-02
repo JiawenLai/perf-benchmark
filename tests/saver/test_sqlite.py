@@ -47,7 +47,7 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
         id="turn",
         session_id=session.id,
         request_payload_ref=PayloadRef(
-            "request:0:18", 18
+            0, 18
         ),
         status="succeeded",
         usage={"prompt_tokens": 1},

@@ -1,33 +1,28 @@
 from __future__ import annotations
 
 from collections import deque
-import json
-import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from pathlib import Path
-from typing import Any, cast
+import json
+from typing import cast
 
-import duckdb
 import pyarrow as pa
 
 from perf_benchmark.core.models import ContextMode, InputKind, Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.datasets import BatchPolicy
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.replay import ReplayStore
+from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 
-CANONICAL_SCHEMA = pa.schema([
+NORMALIZED_SCHEMA = pa.schema([
     pa.field("source_order", pa.int64(), nullable=False),
     pa.field("session_id", pa.string(), nullable=False),
     pa.field("turn_id", pa.string(), nullable=False),
-    pa.field("turn_ordinal", pa.int32(), nullable=False),
+    pa.field("turn_order_key", pa.int64(), nullable=False),
     pa.field("input_kind", pa.string(), nullable=False),
     pa.field("context_mode", pa.string(), nullable=False),
-    pa.field("request_payload_ref", pa.string(), nullable=False),
+    pa.field("request_payload_offset", pa.int64(), nullable=False),
     pa.field("request_payload_bytes", pa.int64(), nullable=False),
-    pa.field("recorded_response_payload_ref", pa.string()),
+    pa.field("recorded_response_payload_offset", pa.int64()),
     pa.field("recorded_response_payload_bytes", pa.int64()),
     pa.field("estimated_input_tokens", pa.int32(), nullable=False),
     pa.field("reference_output_tokens", pa.int32()),
@@ -35,81 +30,40 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("metadata_json", pa.string(), nullable=False),
 ])
 
-
-def streaming_settings(config: dict[str, Any]) -> tuple[int, str, Path | None]:
-    value = config.get("streaming", {})
-    if not isinstance(value, dict):
-        raise TypeError("streaming must be an object")
-    rows = int(value.get("reader_batch_rows", 128))
-    memory = str(value.get("memory_limit", "512MB")).upper()
-    if rows <= 0:
-        raise ValueError("streaming.reader_batch_rows must be positive")
-    if not re.fullmatch(r"[1-9][0-9]*(KB|MB|GB)", memory):
-        raise ValueError("streaming.memory_limit must use KB, MB or GB")
-    temporary = value.get("temp_directory")
-    return rows, memory, Path(str(temporary)).expanduser() if temporary else None
-
-
-def _byte_size(value: object, name: str) -> int:
-    if isinstance(value, int):
-        size = value
-    else:
-        match = re.fullmatch(r"([1-9][0-9]*)(KIB|MIB|GIB)", str(value).upper())
-        if match is None:
-            raise ValueError(f"streaming.{name} must use KiB, MiB or GiB")
-        scale = {"KIB": 1024, "MIB": 1024**2, "GIB": 1024**3}[match.group(2)]
-        size = int(match.group(1)) * scale
-    if size <= 0:
-        raise ValueError(f"streaming.{name} must be positive")
-    return size
-
-
-def batch_policy(config: dict[str, Any]) -> BatchPolicy:
-    value = config.get("streaming", {})
-    rows, _, _ = streaming_settings(config)
-    target = _byte_size(value.get("target_batch_bytes", "16MiB"), "target_batch_bytes")
-    maximum = _byte_size(value.get("max_batch_bytes", "64MiB"), "max_batch_bytes")
-    prefetch = int(value.get("prefetch_batches", 1))
-    if maximum < target:
-        raise ValueError("streaming.max_batch_bytes must not be smaller than target_batch_bytes")
-    if prefetch <= 0:
-        raise ValueError("streaming.prefetch_batches must be positive")
-    return BatchPolicy(rows, target, maximum, prefetch)
-
-
-def duckdb_connection(
-    config: dict[str, Any],
-    database: str = ":memory:",
-) -> duckdb.DuckDBPyConnection:
-    _, memory, temporary = streaming_settings(config)
-    connection = duckdb.connect(database)
-    connection.execute(f"SET memory_limit = '{memory}'")
-    connection.execute("SET threads = 1")
-    connection.execute("SET preserve_insertion_order = true")
-    if temporary is not None:
-        temporary.mkdir(parents=True, exist_ok=True)
-        escaped = str(temporary).replace("'", "''")
-        connection.execute(f"SET temp_directory = '{escaped}'")
-    return connection
-
+SELECTED_SCHEMA = pa.schema([
+    pa.field("source_order", pa.int64(), nullable=False),
+    pa.field("session_ordinal", pa.int32(), nullable=False),
+    pa.field("session_id", pa.string(), nullable=False),
+    pa.field("turn_id", pa.string(), nullable=False),
+    pa.field("turn_order_key", pa.int64(), nullable=False),
+    pa.field("turn_ordinal", pa.int32(), nullable=False),
+    pa.field("input_kind", pa.string(), nullable=False),
+    pa.field("context_mode", pa.string(), nullable=False),
+    pa.field("request_payload_offset", pa.int64(), nullable=False),
+    pa.field("request_payload_bytes", pa.int64(), nullable=False),
+    pa.field("recorded_response_payload_offset", pa.int64()),
+    pa.field("recorded_response_payload_bytes", pa.int64()),
+    pa.field("estimated_input_tokens", pa.int32(), nullable=False),
+    pa.field("reference_output_tokens", pa.int32()),
+    pa.field("created_at", pa.timestamp("us", tz="UTC")),
+    pa.field("metadata_json", pa.string(), nullable=False),
+])
 
 async def decode_sessions(
     batches: ArrowBatchStream,
     trial: Trial,
 ) -> AsyncIterator[Session]:
     current_source_id: str | None = None
-    current_order = 0
+    current_session_ordinal: int | None = None
     turns: list[Turn] = []
     seen: set[str] = set()
 
-    def build_session(source_id: str, values: list[Turn]) -> Session:
-        metadata_source_id = values[0].metadata.get(
-            "source_session_id", source_id
-        )
+    def build_session(source_id: str, ordinal: int, values: list[Turn]) -> Session:
+        metadata_source_id = values[0].metadata.get("source_session_id", source_id)
         session = Session(
-            id=f"{trial.id}:session-{current_order}",
+            id=f"{trial.id}:session-{ordinal}",
             trial_id=trial.id,
-            ordinal=current_order,
+            ordinal=ordinal,
             turns=values,
             metadata={"source_session_id": metadata_source_id},
         )
@@ -117,28 +71,30 @@ async def decode_sessions(
         return session
 
     async for batch in batches:
-        if not batch.schema.equals(CANONICAL_SCHEMA):
-            raise TypeError("replay data does not match canonical Arrow schema")
+        if not batch.schema.equals(SELECTED_SCHEMA):
+            raise TypeError("selection does not match selected Arrow schema")
         for row in batch.to_pylist():
             source_session_id = str(row["session_id"])
-            if (
-                current_source_id is not None
-                and source_session_id != current_source_id
-            ):
+            session_ordinal = int(row["session_ordinal"])
+            if current_source_id is not None and source_session_id != current_source_id:
                 seen.add(current_source_id)
                 if source_session_id in seen:
-                    raise ValueError(
-                        f"session_id is not contiguous: {source_session_id}"
-                    )
-                yield build_session(current_source_id, turns)
+                    raise ValueError(f"session_id is not contiguous: {source_session_id}")
+                assert current_session_ordinal is not None
+                yield build_session(current_source_id, current_session_ordinal, turns)
                 turns = []
-                current_order += 1
-            current_source_id = source_session_id
+            if source_session_id != current_source_id:
+                if session_ordinal != len(seen):
+                    raise ValueError("session ordinal is not contiguous")
+                current_source_id = source_session_id
+                current_session_ordinal = session_ordinal
+            elif session_ordinal != current_session_ordinal:
+                raise ValueError("session ordinal changed within Session")
+
             ordinal = int(row["turn_ordinal"])
-            if turns and ordinal <= turns[-1].ordinal:
+            if ordinal != len(turns):
                 raise ValueError(
-                    "turn ordinal is not strictly increasing in session "
-                    f"{source_session_id}"
+                    f"turn ordinal is not contiguous in session {source_session_id}"
                 )
             metadata = json.loads(row["metadata_json"])
             if not isinstance(metadata, dict):
@@ -148,38 +104,31 @@ async def decode_sessions(
                 raise ValueError(f"unsupported canonical input_kind: {input_kind}")
             context_mode = str(row["context_mode"])
             if context_mode not in {"snapshot", "recorded", "live"}:
-                raise ValueError(
-                    f"unsupported canonical context_mode: {context_mode}"
-                )
-            response_ref_value = row["recorded_response_payload_ref"]
-            response_ref_bytes = row["recorded_response_payload_bytes"]
-            if (response_ref_value is None) != (response_ref_bytes is None):
+                raise ValueError(f"unsupported canonical context_mode: {context_mode}")
+            response_offset = row["recorded_response_payload_offset"]
+            response_bytes = row["recorded_response_payload_bytes"]
+            if (response_offset is None) != (response_bytes is None):
                 raise ValueError("recorded response payload ref is incomplete")
-            if context_mode == "recorded" and response_ref_value is None:
+            if context_mode == "recorded" and response_offset is None:
                 raise ValueError("recorded Turn requires an assistant response payload")
             source_turn_id = str(row["turn_id"])
             turns.append(Turn(
-                id=f"{trial.id}:turn-{current_order}-{ordinal}",
+                id=f"{trial.id}:turn-{session_ordinal}-{ordinal}",
                 ordinal=ordinal,
                 input_kind=cast(InputKind, input_kind),
                 context_mode=cast(ContextMode, context_mode),
                 request_payload_ref=PayloadRef(
-                    str(row["request_payload_ref"]),
+                    int(row["request_payload_offset"]),
                     int(row["request_payload_bytes"]),
                 ),
                 recorded_response_payload_ref=(
-                    PayloadRef(
-                        str(row["recorded_response_payload_ref"]),
-                        int(row["recorded_response_payload_bytes"]),
-                    )
-                    if response_ref_value is not None
-                    else None
+                    PayloadRef(int(response_offset), int(response_bytes))
+                    if response_offset is not None else None
                 ),
                 estimated_input_tokens=int(row["estimated_input_tokens"]),
                 reference_output_tokens=(
                     int(row["reference_output_tokens"])
-                    if row["reference_output_tokens"] is not None
-                    else None
+                    if row["reference_output_tokens"] is not None else None
                 ),
                 metadata={
                     "source_session_id": source_session_id,
@@ -188,7 +137,8 @@ async def decode_sessions(
                 },
             ))
     if current_source_id is not None:
-        yield build_session(current_source_id, turns)
+        assert current_session_ordinal is not None
+        yield build_session(current_source_id, current_session_ordinal, turns)
 
 
 class _PreparedSessionStream:
@@ -227,11 +177,8 @@ class _PreparedSessionStream:
             except StopAsyncIteration:
                 self._done = True
                 break
-            await self._prepare(session)
+            await self._prepare_session(session)
             self._primed.append(session)
-
-    async def _prepare(self, session: Session) -> None:
-        await self._prepare_session(session)
 
     def __aiter__(self) -> _PreparedSessionStream:
         return self
@@ -246,7 +193,7 @@ class _PreparedSessionStream:
         except StopAsyncIteration:
             self._done = True
             raise
-        await self._prepare(session)
+        await self._prepare_session(session)
         return session
 
     async def aclose(self) -> None:
@@ -259,9 +206,10 @@ class _PreparedSessionStream:
             await close()
 
 
-class StreamingInput:
-    def __init__(self, replay: ReplayStore) -> None:
-        self.replay = replay
+class PreparedCorpus:
+    def __init__(self, payloads: BlobStore, selected: tuple[pa.RecordBatch, ...]) -> None:
+        self.payloads = payloads
+        self.selected = selected
         self.closed = False
 
     @classmethod
@@ -273,43 +221,56 @@ class StreamingInput:
         loader,
         normalizer,
         selector,
-    ) -> StreamingInput:
+    ) -> PreparedCorpus:
         source = None
         streams: list[ArrowBatchStream] = []
-        replay = ReplayStore(CANONICAL_SCHEMA, streaming_settings(ctx.config)[2])
-        await replay.start()
+        normalized_batches: list[pa.RecordBatch] = []
+        selected_batches: list[pa.RecordBatch] = []
         try:
             await lifecycle.start("loader")
             source = await loader.open(run, ctx.stage("loader"))
             await lifecycle.start("normalization")
-            normalized = normalizer.transform(
-                source, run, ctx.stage("normalization")
-            )
+            normalized = normalizer.transform(source, run, ctx.stage("normalization"))
             streams.append(normalized)
-            await lifecycle.start("selector")
-            selected = selector.select(
-                normalized, run, ctx.stage("selector")
-            )
-            streams.append(selected)
-            cancelled = False
-            async for batch in selected:
+            async for batch in normalized:
+                if not batch.schema.equals(NORMALIZED_SCHEMA):
+                    raise TypeError("normalization output does not match normalized schema")
+                normalized_batches.append(batch)
                 if ctx.cancellation.is_cancelled():
-                    cancelled = True
                     break
-                await replay.append(batch)
-            if cancelled:
+
+            await lifecycle.start("selector")
+
+            async def normalized_source():
+                for batch in normalized_batches:
+                    yield batch
+
+            selected = selector.select(normalized_source(), run, ctx.stage("selector"))
+            streams.append(selected)
+            if not ctx.cancellation.is_cancelled():
+                async for batch in selected:
+                    if not batch.schema.equals(SELECTED_SCHEMA):
+                        raise TypeError("selector output does not match selected schema")
+                    selected_batches.append(batch)
+                    if ctx.cancellation.is_cancelled():
+                        break
+            ctx.payloads.seal()
+            normalized_batches.clear()
+            if ctx.cancellation.is_cancelled():
                 await lifecycle.cancel_open()
             else:
-                await ctx.payloads.seal_requests()
-                await replay.seal()
+                if not selected_batches:
+                    raise ValueError("selector produced no records")
                 await lifecycle.complete_open()
-            return cls(replay)
+            return cls(ctx.payloads, tuple(selected_batches))
         except BaseException as exc:
-            await lifecycle.fail_open(
-                exc,
-                stages=("loader", "normalization", "selector"),
-            )
-            await replay.close()
+            try:
+                await lifecycle.fail_open(
+                    exc,
+                    stages=("loader", "normalization", "selector"),
+                )
+            finally:
+                ctx.payloads.close()
             raise
         finally:
             for stream in reversed(streams):
@@ -322,21 +283,28 @@ class StreamingInput:
             if source is not None:
                 await source.close()
 
+    def payload(self, ref: PayloadRef) -> memoryview:
+        return self.payloads.view(ref)
+
     def sessions(self, trial: Trial) -> AsyncIterator[Session]:
-        return decode_sessions(self.replay.batches(), trial)
+        async def batches():
+            for batch in self.selected:
+                yield batch
+        return decode_sessions(batches(), trial)
 
     async def close(self) -> None:
-        if not self.closed:
-            await self.replay.close()
-            self.closed = True
+        if self.closed:
+            return
+        self.selected = ()
+        self.payloads.close()
+        self.closed = True
 
 
 __all__ = [
     "ArrowBatchStream",
-    "CANONICAL_SCHEMA",
-    "StreamingInput",
-    "batch_policy",
+    "NORMALIZED_SCHEMA",
+    "PreparedCorpus",
+    "SELECTED_SCHEMA",
+    "_PreparedSessionStream",
     "decode_sessions",
-    "duckdb_connection",
-    "streaming_settings",
 ]

@@ -5,7 +5,7 @@ import pyarrow as pa
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
+from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.normalization.openqa import OpenQANormalization
 
 
@@ -61,17 +61,13 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
         batch async for batch in OpenQANormalization().transform(source, run, ctx)
     ]
     rows = batches[0].to_pylist()
-    await ctx.run.payloads.seal_requests()
-    first = b"".join([
-        chunk async for chunk in ctx.run.payloads.read(
-            PayloadRef(
-                rows[0]["request_payload_ref"],
-                rows[0]["request_payload_bytes"],
-            )
-        )
-    ])
+    ctx.run.payloads.seal()
+    first = bytes(ctx.run.payloads.view(PayloadRef(
+        rows[0]["request_payload_offset"],
+        rows[0]["request_payload_bytes"],
+    )))
 
-    assert batches[0].schema.equals(CANONICAL_SCHEMA)
+    assert batches[0].schema.equals(NORMALIZED_SCHEMA)
     assert rows[0]["session_id"] == f"{run.id}:sample"
     assert rows[0]["estimated_input_tokens"] == 3
     assert rows[0]["reference_output_tokens"] == 2

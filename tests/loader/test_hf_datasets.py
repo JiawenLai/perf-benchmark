@@ -1,4 +1,7 @@
 import json
+import os
+from threading import Event, Thread
+import warnings
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -99,3 +102,49 @@ async def test_hf_datasets_orders_local_directory(tmp_path, stage_context) -> No
         "cache_dir": str(tmp_path / "cache"),
     }, stage_context)
     assert [row["question"] for row in rows] == ["a", "b"]
+
+
+async def test_hf_datasets_does_not_fork_from_loader_thread(
+    tmp_path,
+    stage_context,
+    monkeypatch,
+) -> None:
+    paths = []
+    for index in range(9):
+        path = tmp_path / f"record-{index}.json"
+        path.write_text(json.dumps({"question": f"question-{index}"}))
+        paths.append(str(path))
+
+    started = Event()
+    stop = Event()
+    thread = Thread(target=lambda: (started.set(), stop.wait()))
+    thread.start()
+    started.wait()
+    forks = []
+    real_fork = os.fork
+
+    def tracked_fork():
+        forks.append(True)
+        return real_fork()
+
+    monkeypatch.setattr(os, "fork", tracked_fork)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            rows, _ = await _rows(
+                {
+                    "dataset": "json",
+                    "data_files": paths,
+                    "split": "train",
+                    "cache_dir": str(tmp_path / "cache"),
+                },
+                stage_context,
+            )
+    finally:
+        stop.set()
+        thread.join()
+
+    assert [row["question"] for row in rows] == [
+        f"question-{index}" for index in range(9)
+    ]
+    assert forks == []

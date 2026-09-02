@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 from urllib.parse import urlparse
 
+import multiprocess
+import orjson
 from platformdirs import user_cache_path
 
 from perf_benchmark.core.models import Run
@@ -15,7 +16,6 @@ from perf_benchmark.pipeline.datasets import (
     resolve_local_files,
 )
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.pipeline.streaming import batch_policy
 
 _BUILDERS = {"text", "csv", "json", "parquet", "arrow"}
 _SUFFIXES = {
@@ -59,7 +59,8 @@ class HFDatasetsLoader:
             cache_dir,
             load_kwargs,
         )
-        return PreparedDatasetSource(prepared, batch_policy(ctx.run.config), ctx)
+        batch_rows = int(ctx.settings.get("batch_rows", 128))
+        return PreparedDatasetSource(prepared, batch_rows, ctx)
 
 
 def _load_dataset(
@@ -77,6 +78,7 @@ def _load_dataset(
     if object_files is not None:
         from datasets.data_files import DataFilesList
 
+        _use_forkserver()
         files = DataFilesList.from_local_or_remote(
             [str(path) for path in object_files]
         )
@@ -151,6 +153,11 @@ def _generate_json_objects(files, columns):
         yield record
 
 
+def _use_forkserver() -> None:
+    if multiprocess.get_start_method(allow_none=True) != "forkserver":
+        multiprocess.set_start_method("forkserver", force=True)
+
+
 def _json_object_features(datasets, path: Path):
     record = _read_json_object(path)
     return datasets.Features({
@@ -174,8 +181,7 @@ def _json_feature(datasets, value: object):
 
 
 def _read_json_object(path: Path) -> dict[str, object]:
-    with path.open(encoding="utf-8") as stream:
-        record = json.load(stream)
+    record = orjson.loads(path.read_bytes())
     if not isinstance(record, dict):
         raise TypeError(f"JSON object file must contain one object: {path}")
     return record

@@ -18,13 +18,6 @@ def _config(
     return {
         "name": f"e2e-{normalization}",
         "logging": {"level": "WARNING", "stream": "stderr"},
-        "streaming": {
-            "reader_batch_rows": 2,
-            "target_batch_bytes": "16KiB",
-            "max_batch_bytes": "64KiB",
-            "prefetch_batches": 1,
-            "memory_limit": "64MB",
-        },
         "pipeline": {
             "loader": {
                 "plugin": "hf-datasets",
@@ -32,6 +25,7 @@ def _config(
                     "dataset": "json",
                     "data_files": [str(source)],
                     "split": "train",
+                    "batch_rows": 2,
                 },
             },
             "normalization": {
@@ -54,7 +48,10 @@ def _config(
                 "plugin": "closed-loop",
                 "settings": {"concurrency": 1},
             },
-            "metrics": {"plugin": "standard", "settings": {}},
+            "metrics": {
+                "plugin": "standard",
+                "settings": {"memory_limit": "64MB"},
+            },
             "saver": {"plugin": "sqlite", "settings": {"path": str(database)}},
             "exporter": {"plugin": "console", "settings": {}},
         },

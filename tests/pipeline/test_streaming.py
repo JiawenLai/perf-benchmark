@@ -1,120 +1,109 @@
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.core.models import Trial
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import (
-    CANONICAL_SCHEMA,
-    decode_sessions,
-)
-from perf_benchmark.pipeline.replay import ReplayStore
+from perf_benchmark.core.models import Run, Trial
+from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.streaming import PreparedCorpus, SELECTED_SCHEMA
 
 
-def _row(session_id, turn_id, ordinal, metadata="{}"):
+def _row(session_id, turn_id, session_ordinal, turn_ordinal, ref):
     return {
-        "source_order": ordinal,
+        "source_order": turn_ordinal,
+        "session_ordinal": session_ordinal,
         "session_id": session_id,
         "turn_id": turn_id,
-        "turn_ordinal": ordinal,
+        "turn_order_key": turn_ordinal,
+        "turn_ordinal": turn_ordinal,
         "input_kind": "chat",
         "context_mode": "snapshot",
-        "request_payload_ref": f"request:{ordinal}:1",
-        "request_payload_bytes": 1,
-        "recorded_response_payload_ref": None,
+        "request_payload_offset": ref.offset,
+        "request_payload_bytes": ref.byte_length,
+        "recorded_response_payload_offset": None,
         "recorded_response_payload_bytes": None,
         "estimated_input_tokens": 1,
         "reference_output_tokens": 1,
         "created_at": None,
-        "metadata_json": metadata,
+        "metadata_json": "{}",
     }
 
 
-async def _batches(rows):
-    yield pa.RecordBatch.from_pylist(
-        rows,
-        schema=CANONICAL_SCHEMA,
-    )
+async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> None:
+    payloads = BlobStore()
+    first = payloads.append(b'{}')
+    second = payloads.append(b'[]')
+    payloads.seal()
+    selected = pa.RecordBatch.from_pylist([
+        _row("source-session", "turn-0", 0, 0, first),
+        _row("source-session", "turn-1", 0, 1, second),
+    ], schema=SELECTED_SCHEMA)
+    corpus = PreparedCorpus(payloads, (selected,))
+
+    first_pass = [session async for session in corpus.sessions(Trial(id="trial-a"))]
+    second_pass = [session async for session in corpus.sessions(Trial(id="trial-b"))]
+
+    assert [turn.ordinal for turn in first_pass[0].turns] == [0, 1]
+    assert first_pass[0].turns[0].request_payload_ref == PayloadRef(0, 2)
+    assert second_pass[0].id == "trial-b:session-0"
+    assert bytes(corpus.payload(first)) == b"{}"
+
+    await corpus.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        corpus.payload(first)
 
 
-async def test_session_decoder_preserves_ordinals_and_namespaces_ids() -> None:
-    trial = Trial(id="trial")
-    sessions = [
-        item async for item in decode_sessions(
-            _batches([
-                _row("source-session", "turn-2", 2),
-                _row("source-session", "turn-4", 4),
-            ]),
-            trial,
-        )
-    ]
-    assert [turn.ordinal for turn in sessions[0].turns] == [2, 4]
-    assert sessions[0].id == "trial:session-0"
-    assert sessions[0].turns[0].id == "trial:turn-0-2"
-    assert (
-        sessions[0].turns[0].metadata["source_turn_id"]
-        == "turn-2"
-    )
-    assert sessions[0].turns[0].request_payload_ref == PayloadRef(
-        "request:2:1",
-        1,
-    )
-    assert not hasattr(sessions[0].turns[0], "request_messages")
-
-
-async def test_session_decoder_preserves_source_session_metadata() -> None:
-    sessions = [
-        item async for item in decode_sessions(
-            _batches([_row(
-                "run:request-id",
-                "run:turn-id",
-                0,
-                '{"source_session_id":"source-token"}',
-            )]),
-            Trial(id="trial"),
-        )
-    ]
-    assert sessions[0].metadata["source_session_id"] == "source-token"
-    assert sessions[0].turns[0].metadata["source_session_id"] == "source-token"
-
-
-async def test_session_decoder_rejects_non_increasing_turns() -> None:
-    with pytest.raises(ValueError, match="strictly increasing"):
-        _ = [
-            item async for item in decode_sessions(
-                _batches([
-                    _row("session", "turn-2", 2),
-                    _row("session", "turn-1", 1),
-                ]),
-                Trial(id="trial"),
-            )
-        ]
-
-
-async def test_arrow_replay_store_replays_and_removes_temporary_files(tmp_path) -> None:
-    store = ReplayStore(CANONICAL_SCHEMA, tmp_path)
-    await store.start()
-    await store.append(pa.RecordBatch.from_pylist(
-        [_row("session", "turn", 0)],
-        schema=CANONICAL_SCHEMA,
-    ))
-    await store.seal()
-    first = [row async for batch in store.batches() for row in batch.to_pylist()]
-    second = [row async for batch in store.batches() for row in batch.to_pylist()]
-    assert first == second
-    await store.close()
-    assert not list(tmp_path.iterdir())
-
-
-async def test_arrow_replay_store_rejects_non_contiguous_sessions(tmp_path) -> None:
-    store = ReplayStore(CANONICAL_SCHEMA, tmp_path)
-    await store.start()
-    await store.append(pa.RecordBatch.from_pylist(
-        [_row("a", "a-0", 0), _row("b", "b-0", 0)],
-        schema=CANONICAL_SCHEMA,
-    ))
+async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
+    payloads = BlobStore()
+    ref = payloads.append(b'x')
+    payloads.seal()
+    selected = pa.RecordBatch.from_pylist([
+        _row("a", "a-0", 0, 0, ref),
+        _row("b", "b-0", 1, 0, ref),
+        _row("a", "a-1", 2, 0, ref),
+    ], schema=SELECTED_SCHEMA)
+    corpus = PreparedCorpus(payloads, (selected,))
     with pytest.raises(ValueError, match="not contiguous"):
-        await store.append(pa.RecordBatch.from_pylist(
-            [_row("a", "a-1", 1)],
-            schema=CANONICAL_SCHEMA,
-        ))
-    await store.close()
+        _ = [session async for session in corpus.sessions(Trial(id="trial"))]
+    await corpus.close()
+
+
+async def test_preparation_failure_closes_blob_store(stage_context) -> None:
+    run = Run(name="failed-preparation")
+    stage = stage_context("loader", run=run)
+    stage.run.config["pipeline"].update({
+        "normalization": {"plugin": "fixture", "settings": {}},
+        "selector": {"plugin": "fixture", "settings": {}},
+    })
+
+    class Lifecycle:
+        async def start(self, stage):
+            pass
+
+        async def fail_open(self, error, *, stages):
+            pass
+
+    class Source:
+        async def close(self):
+            pass
+
+    class Loader:
+        async def open(self, run, ctx):
+            return Source()
+
+    class Normalizer:
+        def transform(self, source, run, ctx):
+            async def failed():
+                raise ValueError("bad record")
+                yield
+            return failed()
+
+    with pytest.raises(ValueError, match="bad record"):
+        await PreparedCorpus.open(
+            run,
+            stage.run,
+            Lifecycle(),
+            Loader(),
+            Normalizer(),
+            object(),
+        )
+    with pytest.raises(RuntimeError, match="closed"):
+        stage.run.payloads.append(b"late")

@@ -2,93 +2,46 @@ import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
+from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, SELECTED_SCHEMA
 from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
 
 
-def _batch():
-    values = []
-    for index, counts in enumerate(((21, 2), (22, 3), (20, 2), (25, 50))):
-        values.append({
-            "source_order": index, "session_id": f"s{index}", "turn_id": f"t{index}",
-            "turn_ordinal": 0, "input_kind": "chat", "context_mode": "snapshot",
-            "request_payload_ref": f"request:{index}:1",
-            "request_payload_bytes": 1, "estimated_input_tokens": counts[0],
-            "recorded_response_payload_ref": None,
-            "recorded_response_payload_bytes": None,
-            "reference_output_tokens": counts[1], "created_at": None,
-            "metadata_json": "{}",
-        })
-    return pa.RecordBatch.from_pylist(values, schema=CANONICAL_SCHEMA)
+def _row(order, session, key, counts):
+    return {
+        "source_order": order,
+        "session_id": session,
+        "turn_id": f"{session}-{key}",
+        "turn_order_key": key,
+        "input_kind": "chat",
+        "context_mode": "recorded",
+        "request_payload_offset": order,
+        "request_payload_bytes": 1,
+        "recorded_response_payload_offset": order + 10,
+        "recorded_response_payload_bytes": 1,
+        "estimated_input_tokens": counts[0],
+        "reference_output_tokens": counts[1],
+        "created_at": None,
+        "metadata_json": "{}",
+    }
 
 
-def _multi_batch():
-    values = []
-    for order, (session, ordinal, counts) in enumerate((
-        ("keep", 0, (21, 2)),
-        ("keep", 1, (22, 4)),
-        ("drop", 0, (25, 3)),
-        ("drop", 1, (19, 4)),
-    )):
-        values.append({
-            "source_order": order,
-            "session_id": session,
-            "turn_id": f"{session}-{ordinal}",
-            "turn_ordinal": ordinal,
-            "input_kind": "chat",
-            "context_mode": "recorded",
-            "request_payload_ref": f"request:{order}:1",
-            "request_payload_bytes": 1,
-            "recorded_response_payload_ref": f"request:{order + 10}:1",
-            "recorded_response_payload_bytes": 1,
-            "estimated_input_tokens": counts[0],
-            "reference_output_tokens": counts[1],
-            "created_at": None,
-            "metadata_json": "{}",
-        })
-    return pa.RecordBatch.from_pylist(values, schema=CANONICAL_SCHEMA)
+async def _source(rows):
+    yield pa.RecordBatch.from_pylist(rows, schema=NORMALIZED_SCHEMA)
 
 
-async def _source():
-    yield _batch()
-
-
-async def test_selector_uses_strict_boundaries_and_limit(stage_context) -> None:
-    run = Run(name="selector")
-    ctx = stage_context("selector", {
-        "input_tokens_gt": 20, "output_tokens_lt": 50, "limit": 2,
-    }, run)
-
-    rows = []
-    async for batch in TokenLengthSelector().select(_source(), run, ctx):
-        rows.extend(batch.to_pylist())
-
-    assert [row["session_id"] for row in rows] == ["s0", "s1"]
-    assert run.counts["selected"] == 2
-
-
-async def test_selector_fails_when_supply_is_short(stage_context) -> None:
-    run = Run(name="selector")
-    stream = TokenLengthSelector().select(
-        _source(), run,
-        stage_context("selector", {
-            "input_tokens_gt": 20, "output_tokens_lt": 50, "limit": 3,
-        }, run),
-    )
-    with pytest.raises(ValueError, match="required 3"):
-        _ = [batch async for batch in stream]
-
-
-async def test_selector_requires_every_turn_and_keeps_complete_session(
+async def test_selector_groups_interleaved_turns_and_keeps_complete_session(
     stage_context,
 ) -> None:
-    async def source():
-        yield _multi_batch()
-
+    rows = [
+        _row(0, "keep", 20, (22, 4)),
+        _row(1, "drop", 10, (25, 3)),
+        _row(2, "keep", 10, (21, 2)),
+        _row(3, "drop", 20, (19, 4)),
+    ]
     run = Run(name="selector")
-    rows = []
+    selected = []
     async for batch in TokenLengthSelector().select(
-        source(),
+        _source(rows),
         run,
         stage_context("selector", {
             "input_tokens_gt": 20,
@@ -96,29 +49,47 @@ async def test_selector_requires_every_turn_and_keeps_complete_session(
             "limit": 1,
         }, run),
     ):
-        rows.extend(batch.to_pylist())
+        assert batch.schema.equals(SELECTED_SCHEMA)
+        selected.extend(batch.to_pylist())
 
-    assert [(row["session_id"], row["turn_ordinal"]) for row in rows] == [
-        ("keep", 0), ("keep", 1),
-    ]
+    assert [
+        (row["session_id"], row["turn_order_key"], row["turn_ordinal"])
+        for row in selected
+    ] == [("keep", 10, 0), ("keep", 20, 1)]
     assert run.counts["selected"] == 1
     assert run.counts["selected_turns"] == 2
 
 
-async def test_selector_stops_upstream_after_limit(stage_context) -> None:
-    closed = False
-
-    async def source():
-        nonlocal closed
-        try:
-            yield _batch()
-            raise AssertionError("selector consumed beyond its limit")
-        finally:
-            closed = True
-
+async def test_selector_uses_strict_boundaries_and_session_limit(stage_context) -> None:
+    rows = [
+        _row(0, "s0", 0, (21, 2)),
+        _row(1, "s1", 0, (22, 3)),
+        _row(2, "s2", 0, (20, 2)),
+        _row(3, "s3", 0, (25, 50)),
+    ]
     run = Run(name="selector")
-    stream = TokenLengthSelector().select(
-        source(),
+    selected = [
+        row
+        async for batch in TokenLengthSelector().select(
+            _source(rows),
+            run,
+            stage_context("selector", {
+                "input_tokens_gt": 20,
+                "output_tokens_lt": 50,
+                "limit": 2,
+            }, run),
+        )
+        for row in batch.to_pylist()
+    ]
+    assert [row["session_id"] for row in selected] == ["s0", "s1"]
+
+
+async def test_selector_rejects_duplicate_turn_order_and_short_supply(
+    stage_context,
+) -> None:
+    run = Run(name="selector")
+    duplicate = TokenLengthSelector().select(
+        _source([_row(0, "s", 1, (21, 2)), _row(1, "s", 1, (22, 3))]),
         run,
         stage_context("selector", {
             "input_tokens_gt": 20,
@@ -126,6 +97,17 @@ async def test_selector_stops_upstream_after_limit(stage_context) -> None:
             "limit": 1,
         }, run),
     )
-    _ = [batch async for batch in stream]
-    assert closed
-    assert run.counts["candidates"] == 1
+    with pytest.raises(ValueError, match="ambiguous"):
+        _ = [batch async for batch in duplicate]
+
+    short = TokenLengthSelector().select(
+        _source([_row(0, "s", 0, (20, 2))]),
+        run,
+        stage_context("selector", {
+            "input_tokens_gt": 20,
+            "output_tokens_lt": 50,
+            "limit": 1,
+        }, run),
+    )
+    with pytest.raises(ValueError, match="required 1"):
+        _ = [batch async for batch in short]

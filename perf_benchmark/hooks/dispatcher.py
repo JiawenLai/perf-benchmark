@@ -110,6 +110,20 @@ class EventDispatcher:
         background = self._background.get(name, ())
         if name in _HOT_EVENTS and not inline and not background:
             return payload
+        if name in _HOT_EVENTS and not inline:
+            ready = tuple(worker for worker in background if worker.queue.empty())
+            self._run.dropped_hook_event_count += len(background) - len(ready)
+            background = ready
+            if not background:
+                return payload
+        if (
+            not inline
+            and not background
+            and name.startswith(_PERFORMANCE_PREFIXES)
+            and not name.endswith((".failed", ".cancelled"))
+        ):
+            self._run.record_event({"name": name})
+            return payload
         event = LifecycleEvent(
             name=name, at=utc_now(), at_ns=at_ns if at_ns is not None else perf_counter_ns(),
             run_id=self._run.id, stage=stage, trial_id=trial_id, session_id=session_id,

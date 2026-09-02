@@ -17,6 +17,7 @@ from perf_benchmark.plugins.scheduler.sweep_concurrency import (
     register as register_sweep_scheduler,
 )
 from perf_benchmark.plugins.selector.token_length import register as register_selector
+from perf_benchmark.plugins.selector.created_turns import register as register_created_turns
 
 
 def register_plugins(registry: StageRegistry) -> None:
@@ -30,6 +31,7 @@ def register_plugins(registry: StageRegistry) -> None:
     register_embedding(registry)
     register_rerank(registry)
     register_selector(registry)
+    register_created_turns(registry)
     register_executor(registry)
     register_scheduler(registry)
     register_sweep_scheduler(registry)

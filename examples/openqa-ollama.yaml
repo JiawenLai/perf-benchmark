@@ -2,12 +2,6 @@ name: openqa-ollama-debug
 logging:
   level: DEBUG
   stream: stderr
-streaming:
-  reader_batch_rows: 128
-  target_batch_bytes: 16MiB
-  max_batch_bytes: 64MiB
-  prefetch_batches: 1
-  memory_limit: 512MB
 hooks:
   modules: []
   manifests: []
@@ -21,6 +15,7 @@ pipeline:
         - /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
       split: train
       cache_dir: ~/.cache/perf-benchmark/datasets
+      batch_rows: 128
   normalization:
     plugin: openqa
     settings:

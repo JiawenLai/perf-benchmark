@@ -20,7 +20,7 @@ from perf_benchmark.core.lifecycle import (
 from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.contracts import TurnExecutionResult
-from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.plugins.executor.openai_chat.sse import consume
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
 
@@ -69,6 +69,7 @@ class OpenAIChatRuntime:
         self,
         session: Session,
         turn: Turn,
+        live_history: Mapping[str, bytes],
         ctx: TrialContext,
     ) -> _PreparedRequest:
         if turn.input_kind != "chat":
@@ -126,15 +127,17 @@ class OpenAIChatRuntime:
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
         if turn.context_mode == "snapshot":
-            body = await _snapshot_body(
+            body = _snapshot_body(
                 parameters_value,
                 turn.request_payload_ref,
                 ctx.payloads,
             )
         else:
-            refs = _message_refs(session, turn)
-            body = await _request_body(
-                parameters_value, refs, ctx.payloads,
+            messages = _messages(
+                session, turn, live_history, ctx.payloads
+            )
+            body = _request_body(
+                parameters_value, messages,
             )
         return _PreparedRequest(
             url=url,
@@ -174,7 +177,7 @@ class OpenAIChatRuntime:
                     and session.turns[-1] is not turn
                 )
                 if self.stream:
-                    response_ref, output_chars, stream_finished_ns = await consume(
+                    continuation, output_chars, stream_finished_ns = await consume(
                         response,
                         turn,
                         ctx,
@@ -182,7 +185,7 @@ class OpenAIChatRuntime:
                         retain_output=retain_output,
                     )
                 else:
-                    response_ref, output_chars, stream_finished_ns = (
+                    continuation, output_chars, stream_finished_ns = (
                         await self._consume_json(
                             response,
                             turn,
@@ -229,7 +232,7 @@ class OpenAIChatRuntime:
             at_ns=turn.measurements.request.stream_finished_ns,
             data={"http_status": turn.measurements.request.http_status},
         )
-        return TurnExecutionResult(response_ref, output_chars)
+        return TurnExecutionResult(continuation, output_chars)
 
     @staticmethod
     async def _started(
@@ -296,22 +299,17 @@ class OpenAIChatRuntime:
         *,
         session_id: str,
         retain_output: bool,
-    ) -> tuple[PayloadRef | None, int, int]:
-        writer = await ctx.payloads.temporary_writer()
+    ) -> tuple[bytes | None, int, int]:
+        body = bytearray()
         first_ns: int | None = None
         finished_ns = perf_counter_ns()
-        try:
-            async for received in response.chunks():
-                if received.data:
-                    first_ns = first_ns or received.received_ns
-                    finished_ns = received.received_ns
-                    await writer.write(received.data)
-            temporary_ref = await writer.finish()
-        except BaseException:
-            await writer.abort()
-            raise
+        async for chunk in response.chunks():
+            received_ns = perf_counter_ns()
+            if chunk:
+                first_ns = first_ns or received_ns
+                finished_ns = received_ns
+                body.extend(chunk)
         if first_ns is None:
-            await ctx.payloads.release(temporary_ref)
             raise RuntimeError("OpenAI JSON response is empty")
         turn.measurements.request.first_output_ns = first_ns
         turn.measurements.request.last_output_ns = first_ns
@@ -330,64 +328,67 @@ class OpenAIChatRuntime:
             turn_id=turn.id,
             at_ns=first_ns,
         )
-        try:
-            async with self._json_parse_lock:
-                body = b"".join([
-                    chunk async for chunk in ctx.payloads.read(temporary_ref)
-                ])
-                value = json.loads(body)
-                del body
-            if not isinstance(value, dict):
-                raise TypeError("OpenAI JSON response must be an object")
-            choices = value.get("choices")
-            if not isinstance(choices, list) or not choices:
-                raise RuntimeError("OpenAI JSON response has no choices")
-            choice = choices[0]
-            if not isinstance(choice, dict):
-                raise RuntimeError("OpenAI JSON response choice must be an object")
-            message = choice.get("message")
-            if not isinstance(message, dict):
-                raise RuntimeError("OpenAI JSON response has no message")
-            content = message.get("content")
-            if not isinstance(content, str):
-                content = ""
-            reasoning = message.get(
-                "reasoning_content",
-                message.get("reasoning", ""),
+        async with self._json_parse_lock:
+            value = json.loads(body)
+        del body
+        if not isinstance(value, dict):
+            raise TypeError("OpenAI JSON response must be an object")
+        choices = value.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise RuntimeError("OpenAI JSON response has no choices")
+        choice = choices[0]
+        if not isinstance(choice, dict):
+            raise RuntimeError("OpenAI JSON response choice must be an object")
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            raise RuntimeError("OpenAI JSON response has no message")
+        content = message.get("content")
+        if not isinstance(content, str):
+            content = ""
+        reasoning = message.get(
+            "reasoning_content",
+            message.get("reasoning", ""),
+        )
+        if not isinstance(reasoning, str):
+            reasoning = ""
+        continuation = (
+            json.dumps(
+                {"role": "assistant", "content": content},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            if retain_output
+            else None
+        )
+        usage = value.get("usage")
+        if isinstance(usage, dict):
+            _record_usage(turn, usage)
+            await ctx.record(
+                "usage.received",
+                session_id=session_id,
+                turn_id=turn.id,
+                data=turn.usage,
             )
-            if not isinstance(reasoning, str):
-                reasoning = ""
-            response_ref = None
-            if retain_output:
-                output = await ctx.payloads.response_writer(session_id)
-                await output.write_content(content)
-                response_ref = await output.finish()
-            usage = value.get("usage")
-            if isinstance(usage, dict):
-                _record_usage(turn, usage)
-                await ctx.record(
-                    "usage.received",
-                    session_id=session_id,
-                    turn_id=turn.id,
-                    data=turn.usage,
-                )
-                await ctx.events.emit(
-                    USAGE_RECEIVED,
-                    stage="executor",
-                    session_id=session_id,
-                    turn_id=turn.id,
-                    data=turn.usage,
-                )
-            return response_ref, len(content) + len(reasoning), finished_ns
-        finally:
-            await ctx.payloads.release(temporary_ref)
+            await ctx.events.emit(
+                USAGE_RECEIVED,
+                stage="executor",
+                session_id=session_id,
+                turn_id=turn.id,
+                data=turn.usage,
+            )
+        return continuation, len(content) + len(reasoning), finished_ns
 
 
-def _message_refs(session: Session, current: Turn) -> tuple[PayloadRef, ...]:
-    refs: list[PayloadRef] = []
+def _messages(
+    session: Session,
+    current: Turn,
+    live_history: Mapping[str, bytes],
+    payloads: BlobStore,
+) -> tuple[bytes | memoryview, ...]:
+    messages: list[bytes | memoryview] = []
     found = False
     for turn in session.turns:
-        refs.append(turn.request_payload_ref)
+        messages.append(payloads.view(turn.request_payload_ref))
         if turn is current:
             found = True
             break
@@ -398,23 +399,25 @@ def _message_refs(session: Session, current: Turn) -> tuple[PayloadRef, ...]:
                     f"recorded Turn payload is unavailable: {turn.id}"
                 )
         elif current.context_mode == "live":
-            if turn.status != "succeeded" or turn.response_payload_ref is None:
+            response = live_history.get(turn.id)
+            if turn.status != "succeeded" or response is None:
                 raise RuntimeError(
                     f"previous Turn payload is unavailable: {turn.id}"
                 )
-            response_ref = turn.response_payload_ref
+            messages.append(response)
+            continue
         else:
             raise ValueError(f"unsupported context mode: {current.context_mode}")
-        refs.append(response_ref)
+        messages.append(payloads.view(response_ref))
     if not found:
         raise ValueError(f"Turn is not part of Session: {current.id}")
-    return tuple(refs)
+    return tuple(messages)
 
 
-async def _snapshot_body(
+def _snapshot_body(
     parameters: Mapping[str, object],
     snapshot: PayloadRef,
-    payloads,
+    payloads: BlobStore,
 ) -> PreparedBody:
     encoded = json.dumps(
         dict(parameters), ensure_ascii=False, separators=(",", ":")
@@ -422,20 +425,19 @@ async def _snapshot_body(
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
-    value, = await payloads.materialize_many((snapshot,))
-    if len(value) < 2 or value[:1] != b"{" or value[-1:] != b"}":
+    value = payloads.view(snapshot)
+    if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
         raise ValueError("snapshot payload must be a JSON object")
-    inner = memoryview(value)[1:-1]
+    inner = value[1:-1]
     return PreparedBody(
         (prefix, inner, b"}"),
         len(prefix) + len(inner) + 1,
     )
 
 
-async def _request_body(
+def _request_body(
     parameters: Mapping[str, object],
-    refs: tuple[PayloadRef, ...],
-    payloads,
+    messages: tuple[bytes | memoryview, ...],
 ) -> PreparedBody:
     encoded = json.dumps(
         dict(parameters),
@@ -450,9 +452,8 @@ async def _request_body(
         else encoded[:-1] + b',"messages":['
     )
     suffix = b"]}"
-    values = await payloads.materialize_many(refs)
     segments: list[bytes | memoryview] = [prefix]
-    for index, value in enumerate(values):
+    for index, value in enumerate(messages):
         if index:
             segments.append(b",")
         segments.append(value)

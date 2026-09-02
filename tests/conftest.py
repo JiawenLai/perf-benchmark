@@ -10,7 +10,7 @@ from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
 from perf_benchmark.pipeline.context import RunContext, StageContext
-from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -34,18 +34,11 @@ def stage_context(tmp_path: Path):
             HookContext(domain_run.id, domain_run.name, tmp_path),
         )
         config = {
-            "streaming": {
-                "reader_batch_rows": 2,
-                "target_batch_bytes": "16KiB",
-                "max_batch_bytes": "64KiB",
-                "prefetch_batches": 1,
-                "memory_limit": "64MB",
-            },
             "pipeline": {stage: {"plugin": "fixture", "settings": settings or {}}},
         }
         context = RunContext(
             domain_run.id, domain_run.name, config, tmp_path, dispatcher,
-            CancellationToken(), PayloadStore(tmp_path), trial,
+            CancellationToken(), BlobStore(), trial,
         )
         return StageContext(context, stage, "fixture", settings or {})
     return create

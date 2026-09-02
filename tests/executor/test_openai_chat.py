@@ -5,7 +5,6 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import ContextMode, Run, Session, Turn
-from perf_benchmark.pipeline.payloads import bytes_chunks
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.executor.openai_chat.sse import CHUNK_FACT_BATCH
@@ -24,9 +23,7 @@ async def _turn(
         else {"role": "user", "content": content}
     )
     payload = json.dumps(value, separators=(",", ":")).encode()
-    ref = await ctx.payloads.append(
-        bytes_chunks(payload),
-    )
+    ref = ctx.payloads.append(payload)
     return Turn(
         id=identifier,
         request_payload_ref=ref,
@@ -35,8 +32,10 @@ async def _turn(
     )
 
 
-async def _execute(runtime, session, turn, ctx):
-    prepared = await runtime.prepare_turn(session, turn, ctx)
+async def _execute(runtime, session, turn, ctx, live_history=None):
+    prepared = await runtime.prepare_turn(
+        session, turn, live_history if live_history is not None else {}, ctx
+    )
     return await runtime.execute_turn(session, turn, prepared, ctx)
 
 
@@ -53,6 +52,26 @@ async def test_executor_binds_unprepared_runtime(stage_context) -> None:
         stage_context("executor", run=run).run.for_trial(run, trial),
     )
     assert runtime.model == "qwen"
+
+
+async def test_prepared_body_uses_read_only_mmap_segment(stage_context) -> None:
+    run = Run(name="mmap-body")
+    ctx = stage_context("executor", run=run).run
+    turn = await _turn(ctx, "turn", "question")
+    ctx.payloads.seal()
+    session = Session(turns=[turn])
+    session.link()
+    runtime = OpenAIChatRuntime({
+        "base_url": "http://127.0.0.1:1", "model": "debug",
+    })
+
+    prepared = await runtime.prepare_turn(session, turn, {}, ctx)
+
+    mmap_segment = prepared.body.segments[1]
+    assert isinstance(mmap_segment, memoryview)
+    assert mmap_segment.readonly
+    assert b"question" in bytes(mmap_segment)
+    mmap_segment.release()
 
 
 async def test_openai_stream_records_usage_without_retaining_final_body(
@@ -90,7 +109,7 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")
-    await ctx.payloads.seal_requests()
+    ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
     try:
@@ -102,7 +121,7 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
 
     assert received["messages"] == [{"role": "user", "content": "question"}]
     assert received["stream_options"] == {"include_usage": True}
-    assert result.response_payload_ref is None
+    assert result.continuation_payload is None
     assert result.output_chars == len("hello worldthinking")
     assert turn.usage == {
         "prompt_tokens": 7, "completion_tokens": 3,
@@ -149,7 +168,7 @@ async def test_openai_stream_batches_chunk_measurement_facts(
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
-    await ctx.payloads.seal_requests()
+    ctx.payloads.seal()
     turn.reference_output_tokens = CHUNK_FACT_BATCH + 1
     session = Session(turns=[turn])
     session.link()
@@ -169,7 +188,7 @@ async def test_openai_stream_batches_chunk_measurement_facts(
     assert batches[1].data["samples"][0][0] == 65
 
 
-async def test_openai_stream_spools_only_required_multiturn_history(
+async def test_openai_stream_retains_only_required_multiturn_history(
     stage_context,
 ) -> None:
     requests = []
@@ -195,26 +214,33 @@ async def test_openai_stream_spools_only_required_multiturn_history(
     ctx = stage_context("executor", run=run).run
     first = await _turn(ctx, "turn-1", "first", context_mode="live")
     second = await _turn(ctx, "turn-2", "second", context_mode="live")
-    await ctx.payloads.seal_requests()
+    ctx.payloads.seal()
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
         await runtime.prepare(run, ctx)
-        first_result = await _execute(runtime, session, first, ctx)
-        first.succeed(first_result.response_payload_ref)
-        second_result = await _execute(runtime, session, second, ctx)
+        live_history = {}
+        first_result = await _execute(
+            runtime, session, first, ctx, live_history
+        )
+        first.succeed()
+        live_history[first.id] = first_result.continuation_payload
+        second_result = await _execute(
+            runtime, session, second, ctx, live_history
+        )
     finally:
         await runtime.close()
         await server.close()
 
-    assert first_result.response_payload_ref is not None
-    assert second_result.response_payload_ref is None
+    assert first_result.continuation_payload == (
+        b'{"role":"assistant","content":"answer"}'
+    )
+    assert second_result.continuation_payload is None
     assert requests[1]["messages"] == [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "answer"},
         {"role": "user", "content": "second"},
     ]
-    await ctx.payloads.release_session(session.id)
 
 
 async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
@@ -247,25 +273,21 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
         {"role": "assistant", "content": "recorded answer"},
         separators=(",", ":"),
     ).encode()
-    first.recorded_response_payload_ref = await ctx.payloads.append(
-        bytes_chunks(recorded)
-    )
-    second.recorded_response_payload_ref = await ctx.payloads.append(
-        bytes_chunks(recorded)
-    )
-    await ctx.payloads.seal_requests()
+    first.recorded_response_payload_ref = ctx.payloads.append(recorded)
+    second.recorded_response_payload_ref = ctx.payloads.append(recorded)
+    ctx.payloads.seal()
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
         await runtime.prepare(run, ctx)
         result = await _execute(runtime, session, first, ctx)
-        first.succeed(result.response_payload_ref)
+        first.succeed()
         await _execute(runtime, session, second, ctx)
     finally:
         await runtime.close()
         await server.close()
 
-    assert result.response_payload_ref is None
+    assert result.continuation_payload is None
     assert requests[1]["messages"] == [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "recorded answer"},
@@ -277,7 +299,7 @@ async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "input")
-    await ctx.payloads.seal_requests()
+    ctx.payloads.seal()
     turn.input_kind = "embedding"
     session = Session(turns=[turn])
     session.link()
@@ -289,7 +311,7 @@ async def test_openai_chat_rejects_non_chat_input(stage_context) -> None:
         await runtime.close()
 
 
-async def test_openai_non_streaming_spools_then_parses_response(
+async def test_openai_non_streaming_parses_response_in_request_memory(
     stage_context,
 ) -> None:
     received = {}
@@ -323,7 +345,7 @@ async def test_openai_non_streaming_spools_then_parses_response(
     run = Run(name="runtime")
     ctx = stage_context("executor", run=run).run
     turn = await _turn(ctx, "turn", "question")
-    await ctx.payloads.seal_requests()
+    ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
     try:
@@ -335,7 +357,7 @@ async def test_openai_non_streaming_spools_then_parses_response(
 
     assert received["stream"] is False
     assert "stream_options" not in received
-    assert result.response_payload_ref is None
+    assert result.continuation_payload is None
     assert result.output_chars == len("non-stream answer")
     assert turn.usage == {
         "prompt_tokens": 4,

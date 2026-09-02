@@ -37,7 +37,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     turn = Turn(
         id="turn",
         request_payload_ref=PayloadRef(
-            "request:0:1", 1
+            0, 1
         ),
         status="succeeded",
         estimated_input_tokens=20,

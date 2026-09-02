@@ -13,7 +13,7 @@ from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
@@ -55,14 +55,6 @@ def _context(
         HookContext(run.id, run.name, tmp_path),
     )
     config = {
-        "streaming": {
-            "reader_batch_rows": 32,
-            "target_batch_bytes": "16MiB",
-            "max_batch_bytes": "64MiB",
-            "prefetch_batches": 1,
-            "memory_limit": "512MB",
-            "temp_directory": str(tmp_path / "duckdb"),
-        },
         "pipeline": {
             "loader": {
                 "plugin": "hf-datasets",
@@ -71,6 +63,7 @@ def _context(
                     "data_files": str(SWE_BENCH),
                     "split": "train",
                     "cache_dir": str(tmp_path.parent / "dataset-cache"),
+                    "batch_rows": 32,
                 },
             },
             "normalization": {
@@ -94,7 +87,7 @@ def _context(
         tmp_path,
         events,
         CancellationToken(),
-        PayloadStore(tmp_path),
+        BlobStore(),
     ), events
 
 
@@ -127,14 +120,14 @@ async def _consume(
         rows = 0
         async for batch in stream:
             rows += batch.num_rows
-        await context.payloads.seal_requests()
+        context.payloads.seal()
         return perf_counter() - started, rows
     finally:
         if stream is not None:
             await stream.aclose()
         if source is not None:
             await source.close()
-        await context.payloads.close()
+        context.payloads.close()
         await events.close()
 
 

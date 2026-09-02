@@ -12,8 +12,8 @@ from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import PayloadRef, PayloadStore
-from perf_benchmark.pipeline.streaming import CANONICAL_SCHEMA
+from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
 from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
 from perf_benchmark.plugins.normalization.openai_messages import (
@@ -26,7 +26,6 @@ GSM8K = DATA_ROOT / "gsm8k"
 OPEN_QA = DATA_ROOT / "open_qa.jsonl"
 SWE_BENCH = DATA_ROOT / "swe_bench_openai_new_matched_v6"
 TOKENIZER = Path(__file__).resolve().parents[2] / "repository/tokenizer/qwen3-5/tokenizer.json"
-MAX_BATCH_BYTES = 64 * 1024 * 1024
 
 pytestmark = [
     pytest.mark.real_dataset,
@@ -42,7 +41,6 @@ class ScanResult:
     rows: int
     batches: int
     arrow_bytes: int
-    max_batch_bytes: int
     first_order: int | None
     last_order: int | None
     columns: tuple[str, ...]
@@ -58,14 +56,6 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
         HookContext(run.id, run.name, tmp_path),
     )
     config = {
-        "streaming": {
-            "reader_batch_rows": 128,
-            "target_batch_bytes": "16MiB",
-            "max_batch_bytes": "64MiB",
-            "prefetch_batches": 1,
-            "memory_limit": "512MB",
-            "temp_directory": str(tmp_path / "duckdb"),
-        },
         "pipeline": {
             "loader": {
                 "plugin": type(loader).__name__,
@@ -73,7 +63,7 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
             }
         },
     }
-    payloads = PayloadStore(tmp_path)
+    payloads = BlobStore()
     context = RunContext(
         run.id,
         run.name,
@@ -89,14 +79,12 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
         rows = 0
         batches = 0
         arrow_bytes = 0
-        max_batch_bytes = 0
         first_order = None
         last_order = None
         async for batch in source.batches():
             rows += batch.num_rows
             batches += 1
             arrow_bytes += batch.nbytes
-            max_batch_bytes = max(max_batch_bytes, batch.nbytes)
             order = batch.column(batch.schema.get_field_index(SOURCE_ORDER_COLUMN))
             if first_order is None:
                 first_order = int(order[0].as_py())
@@ -105,7 +93,6 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
             rows,
             batches,
             arrow_bytes,
-            max_batch_bytes,
             first_order,
             last_order,
             tuple(source.schema.names),
@@ -114,7 +101,7 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
     finally:
         if source is not None:
             await source.close()
-        await payloads.close()
+        payloads.close()
         await events.close()
 
 
@@ -130,14 +117,6 @@ async def _normalize_first(
         run, HookRegistry(), {}, HookContext(run.id, run.name, tmp_path)
     )
     config = {
-        "streaming": {
-            "reader_batch_rows": 32,
-            "target_batch_bytes": "16MiB",
-            "max_batch_bytes": "64MiB",
-            "prefetch_batches": 1,
-            "memory_limit": "512MB",
-            "temp_directory": str(tmp_path / "duckdb"),
-        },
         "pipeline": {
             "loader": {"plugin": "fixture", "settings": loader_settings},
             "normalization": {
@@ -146,7 +125,7 @@ async def _normalize_first(
             },
         },
     }
-    payloads = PayloadStore(tmp_path)
+    payloads = BlobStore()
     context = RunContext(
         run.id,
         run.name,
@@ -161,15 +140,17 @@ async def _normalize_first(
     try:
         batch = await anext(stream)
         row = batch.to_pylist()[0]
-        ref = PayloadRef(row["request_payload_ref"], row["request_payload_bytes"])
+        ref = PayloadRef(
+            row["request_payload_offset"], row["request_payload_bytes"]
+        )
         await stream.aclose()
-        await payloads.seal_requests()
-        payload = b"".join([chunk async for chunk in payloads.read(ref)])
+        payloads.seal()
+        payload = bytes(payloads.view(ref))
         return batch, row, payload
     finally:
         await stream.aclose()
         await source.close()
-        await payloads.close()
+        payloads.close()
         await events.close()
 
 
@@ -249,7 +230,7 @@ async def test_gsm8k_real_first_batch_normalizes(tmp_path) -> None:
         {"tokenizer_path": str(TOKENIZER)},
         tmp_path,
     )
-    assert batch.schema.equals(CANONICAL_SCHEMA)
+    assert batch.schema.equals(NORMALIZED_SCHEMA)
     assert row["input_kind"] == "chat"
     assert row["reference_output_tokens"] > 0
     assert b"\\\\boxed{}" in payload
@@ -269,7 +250,7 @@ async def test_swe_real_first_batch_normalizes_openai_snapshot(tmp_path) -> None
         {"multi_turn": False},
         tmp_path,
     )
-    assert batch.schema.equals(CANONICAL_SCHEMA)
+    assert batch.schema.equals(NORMALIZED_SCHEMA)
     assert row["context_mode"] == "snapshot"
     assert row["estimated_input_tokens"] > 0
     assert row["reference_output_tokens"] > 0
@@ -280,7 +261,6 @@ def _assert_bounded_and_ordered(result: ScanResult) -> None:
     assert result.rows > 0
     assert result.batches > 0
     assert result.arrow_bytes > 0
-    assert result.max_batch_bytes <= MAX_BATCH_BYTES
     assert result.first_order == 0
     assert result.last_order == result.rows - 1
     assert result.loaded_events == result.batches

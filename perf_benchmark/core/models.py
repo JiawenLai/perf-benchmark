@@ -103,7 +103,6 @@ class Turn:
     id: str = field(default_factory=lambda: new_id("turn"))
     session_id: str | None = None
     ordinal: int = 0
-    response_payload_ref: PayloadRef | None = None
     estimated_input_tokens: int | None = None
     reference_output_tokens: int | None = None
     usage: dict[str, int] = field(default_factory=dict)
@@ -120,8 +119,7 @@ class Turn:
         self.started_at = now()
         self.measurements.lifecycle.started_ns = perf_counter_ns()
 
-    def succeed(self, response_payload_ref: PayloadRef | None) -> None:
-        self.response_payload_ref = response_payload_ref
+    def succeed(self) -> None:
         self.status = "succeeded"
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
@@ -325,7 +323,7 @@ class Run:
     def record_event(self, event: dict[str, Any]) -> None:
         name = str(event["name"])
         self.event_counts[name] = self.event_counts.get(name, 0) + 1
-        if name.endswith((".failed", ".cancelled", ".completed")) or name == "handler.failed":
+        if name.endswith((".failed", ".cancelled")) or name == "handler.failed":
             self.diagnostics.append(event)
             del self.diagnostics[:-100]
 

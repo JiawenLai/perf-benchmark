@@ -92,7 +92,9 @@ class ExecutionEngine:
         turn = session.turns[0]
         await slots.acquire()
         try:
-            prepared = await self.runtime.prepare_turn(session, turn, self.ctx)
+            prepared = await self.runtime.prepare_turn(
+                session, turn, {}, self.ctx
+            )
             if prepared is None:
                 raise RuntimeError("executor returned no prepared request")
             self.ready_turns[turn.id] = prepared
@@ -180,6 +182,7 @@ class ExecutionEngine:
             session_id=session.id,
         )
         await self._occupancy("active_sessions", 1)
+        live_history: dict[str, bytes] = {}
         try:
             for index, turn in enumerate(session.turns):
                 if self.ctx.cancellation.is_cancelled():
@@ -190,6 +193,7 @@ class ExecutionEngine:
                     session,
                     turn,
                     prepared if index == 0 else None,
+                    live_history,
                 )
                 if turn.status != "succeeded":
                     break
@@ -199,6 +203,7 @@ class ExecutionEngine:
                     await self._finish_turn(turn)
             await self._finish_session(session)
         finally:
+            live_history.clear()
             await self._occupancy("active_sessions", -1)
 
     async def cancel(self, session: Session, reason: str) -> None:
@@ -271,6 +276,7 @@ class ExecutionEngine:
         session: Session,
         turn: Turn,
         prepared: object | None,
+        live_history: dict[str, bytes],
     ) -> None:
         payload = await self.ctx.events.intercept(
             TURN_BEFORE_EXECUTE,
@@ -308,7 +314,7 @@ class ExecutionEngine:
             if prepared is None:
                 completed, prepared = await _interruptible(
                     lambda: self.runtime.prepare_turn(
-                        session, turn, self.ctx
+                        session, turn, live_history, self.ctx
                     ),
                     self.ctx,
                 )
@@ -341,7 +347,9 @@ class ExecutionEngine:
                     if result is None:
                         raise RuntimeError("executor returned no Turn result")
                     turn.measurements.request.output_chars = result.output_chars
-                    turn.succeed(result.response_payload_ref)
+                    if result.continuation_payload is not None:
+                        live_history[turn.id] = result.continuation_payload
+                    turn.succeed()
         except Exception as exc:
             turn.fail(f"{type(exc).__name__}: {exc}")
             await self.ctx.events.emit(
@@ -421,9 +429,6 @@ class ExecutionEngine:
         )
         async with self.aggregate_lock:
             self.trial.observe(session)
-        await self.ctx.payloads.release_session(session.id)
-        for turn in session.turns:
-            turn.response_payload_ref = None
 
     async def _occupancy(self, kind: str, delta: int) -> None:
         async with self.occupancy_lock:

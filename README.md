@@ -21,8 +21,9 @@ Normalization 当前显式注册：
       -> closed-loop -> standard -> sqlite -> console
 
 一个 Stage 只配置一个 Plugin。文本、CSV、JSON/JSONL、Parquet 和 Arrow 统一由
-`hf-datasets` prepare 为持久化 Arrow cache，再以有界 PyArrow RecordBatch 读取。
-Normalization 随即将正文写入临时 PayloadStore。Excel 不属于支持格式。
+`hf-datasets` prepare 为持久化 Arrow cache，再按 loader `batch_rows` 逐批读取。
+Normalization 将正文顺序追加到临时 BlobStore，只把 offset/length 和轻量 metadata 交给
+Selector；Selector 完成排序、过滤、limit 和最终 ordinal。Excel 不属于支持格式。
 
 Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
 `context_mode=snapshot|recorded|live` 描述执行语义。`snapshot` 的 ref 是完整请求输入；
@@ -31,6 +32,10 @@ Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
 `multi_turn=true`。`openai-messages` 只做完整 snapshot 回放，不支持 live continuation。
 在 normalization 时优先复用 dataset 中的 `usage`、顶层 token 字段和 message
 `token_count`；只有缺失部分才批量调用 tokenizer。
+
+Selector 还提供 `created-turns`：按 `(created_at, source_order)` 精确选择 N 个 Turn，要求每个
+入选 Session 都是从首轮开始的前缀。Sweep Trial 重放同一个 PreparedCorpus，不会重新加载、
+normalization 或复制正文。
 
 `embedding`、`rerank` 本次只有 normalization；与 `openai-chat` 配对会按 `input_kind`
 立即失败。

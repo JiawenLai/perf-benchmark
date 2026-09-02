@@ -25,7 +25,7 @@ from perf_benchmark.hooks.discovery import (
 )
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.payloads import PayloadStore
+from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin,
     ExporterPlugin,
@@ -34,10 +34,7 @@ from perf_benchmark.pipeline.contracts import (
     SchedulerPlugin,
 )
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.streaming import (
-    StreamingInput,
-    streaming_settings,
-)
+from perf_benchmark.pipeline.streaming import PreparedCorpus
 from perf_benchmark.pipeline.trials import TrialController
 from perf_benchmark.plugins import (
     create_registry as create_stage_registry,
@@ -186,7 +183,7 @@ class Coordinator:
             root,
             dispatcher,
             cancellation or CancellationToken(),
-            PayloadStore(streaming_settings(config)[2]),
+            BlobStore(),
         )
         stages = _StageLifecycle(ctx)
         streaming_input = None
@@ -200,7 +197,7 @@ class Coordinator:
                 stage="coordinator",
                 data={"name": run.name},
             )
-            streaming_input = await StreamingInput.open(
+            streaming_input = await PreparedCorpus.open(
                 run,
                 ctx,
                 stages,
@@ -360,7 +357,7 @@ class Coordinator:
                 except BaseException:
                     logger.exception("streaming input close failed")
             try:
-                await ctx.payloads.close()
+                ctx.payloads.close()
             except BaseException:
                 logger.exception("payload store close failed")
             if sink is not None:
@@ -406,16 +403,8 @@ class Coordinator:
                 raise ValueError(
                     f"pipeline.{stage}.settings must be an object"
                 )
-        streaming_settings(config)
-        removed = {
-            "dataset_cache",
-            "dataset_cache_directory",
-            "dataset_cache_max_bytes",
-        }.intersection(config.get("streaming", {}))
-        if removed:
-            raise ValueError(
-                "unsupported streaming settings: " + ", ".join(sorted(removed))
-            )
+        if "streaming" in config:
+            raise ValueError("streaming configuration is not supported")
 
 
 __all__ = ["Coordinator"]

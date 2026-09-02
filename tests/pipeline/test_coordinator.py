@@ -19,7 +19,8 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "rerank",
             "sharegpt",
         ),
-        "selector": ("token-length",), "executor": ("openai-chat",),
+        "selector": ("created-turns", "token-length"),
+        "executor": ("openai-chat",),
         "scheduler": ("closed-loop", "sweep-concurrency"),
         "metrics": ("standard",),
         "saver": ("sqlite",), "exporter": ("console",),
@@ -43,17 +44,13 @@ async def test_loader_binding_is_required() -> None:
         await Coordinator().execute({"pipeline": {}})
 
 
-@pytest.mark.parametrize(
-    "setting",
-    ("dataset_cache", "dataset_cache_directory", "dataset_cache_max_bytes"),
-)
-async def test_removed_cache_settings_are_rejected(setting) -> None:
+async def test_removed_streaming_configuration_is_rejected() -> None:
     config = {
-        "streaming": {setting: True},
+        "streaming": {"reader_batch_rows": 128},
         "pipeline": {
             stage: {"plugin": "fixture"}
             for stage in StageRegistry.STAGES
         },
     }
-    with pytest.raises(ValueError, match="unsupported streaming settings"):
+    with pytest.raises(ValueError, match="streaming configuration is not supported"):
         await Coordinator().execute(config)

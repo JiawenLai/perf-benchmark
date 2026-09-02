@@ -55,12 +55,12 @@ loader
 - 完成 metrics、saver、exporter、hooks 和 Run 状态的收尾。
 - 使用结构化清理机制，确保每个资源只关闭一次。
 
-### StreamingInput
+### PreparedCorpus
 
-- 统一管理 `DatasetSource`、loader/normalization/selector Arrow stream 和 `SessionDecoder`。
-- 区分自然耗尽、取消和失败。
-- 强制校验 canonical Arrow schema 以及 Session/Turn 顺序约束。
-- Scheduler 在输入未耗尽且未发生取消时提前返回，属于实现错误。
+- 组装 `DatasetSource`、normalization、selector、selected metadata 和 sealed BlobStore。
+- 区分 normalized 与 selected Arrow schema，并在 preparation 结束后释放未选择 metadata。
+- 为 Trial 提供可重放的 `SessionStream` 和 mmap-backed payload view。
+- 统一清理 preparation 的临时正文资源。
 
 ### ExecutionEngine / SessionRunner
 
@@ -106,23 +106,23 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 
 ## 流式处理与性能规则
 
-- Stage 边界使用 `pyarrow.RecordBatch`，禁止将整个数据集物化为 Python 对象。
-- Loader 通过 `DatasetSource` 输出有界 raw Arrow batch；常见格式复用 HF Datasets，顶层 JSON array 使用 DuckDB，XLSX 使用 OpenPyXL read-only。
-- Loader 的同步 Reader 必须通过单线程、有界队列桥接到 asyncio，并同时受行数提示和 16/64 MiB 字节预算约束。
-- Normalization 每次最多完整物化一条源记录，并将 canonical 正文写入一次性 Run PayloadStore。
-- Selector、DuckDB、ReplayStore 和 Scheduler 只处理类型化 `PayloadRef` 与 metadata，不得复制正文。
-- Executor 必须消费统一的 canonical `PayloadRef`，并从 PayloadStore 分块组合协议请求体。
-- Loader 按配置的有限 RecordBatch 流式读取；Normalization 必须逐条转换正文，不得对正文 Batch 调用 `to_pylist()`。
-- 请求正文写入 Run 临时 PayloadStore，领域对象和 canonical Arrow 只持有引用；发送时由异步生成器按需读取，不得预构造完整 request body。
-- PayloadStore 写入使用共享的全局有界生产消费队列；请求发送读取直接服从 HTTP socket 反压，不得为每个请求增加预取队列。
-- canonical Arrow schema 由流式 Pipeline 契约统一管理。
-- 内存必须受 batch 大小、单个 Session、Scheduler 并发/预取以及 writer 队列容量约束。
+- Stage 边界使用 `pyarrow.RecordBatch`；允许 Selector 全量物化不含正文的轻量 metadata。
+- Loader 只负责加载 raw Arrow batch 和追加稳定 `source_order`，不理解 Session、Turn、created 或排序。
+- Loader 只配置 `batch_rows`；同步 Reader 每次通过一次 `asyncio.to_thread` 拉取一个 batch，不增加预取队列或字节预算拆批。
+- Normalization 每次在线程中处理一个 batch，逐条序列化正文并直接追加到一次性 Run BlobStore。
+- Normalization 定义 `session_id`、`turn_order_key` 和 `created_at`；Selector 执行排序、过滤、limit 和最终 ordinal。
+- Normalized/Selected Arrow schema 只保存类型化 `PayloadRef` 与 metadata，不复制正文。
+- PreparedCorpus 持有 sealed BlobStore 和 selected metadata，并为每个 Trial 重放 Session；不使用 ReplayStore。
+- Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 HTTP socket 反压。
+- Scheduler 只保留容量等于并发数的 ready window；不得增加更前置的正文预取层或每请求读取队列。
+- 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
+- Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存 response PayloadRef。
 - 尚未从 `SessionStream` 解码的行不是领域对象。
 - 取消时持久化已 admitted 和 active 的部分结果，不为尚未读取的输入虚构实体。
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
 - 数据库 writer 必须有界、由单线程独占，并在 `finalize()` 中完整 flush。
 - HTTP 接收时间戳必须在字节到达时记录，早于 JSON/SSE 解析和 Hook 分发。
-- 正文只允许在临时 PayloadStore 中流式读写；领域对象、Hook、日志和 SQLite 禁止保存正文。
+- 正文只允许在临时 BlobStore 或当前 live Session 私有内存中存在；领域对象、Hook、日志和 SQLite 禁止保存正文。
 - TTFT、ITL、TPOT 和 E2E 不得包含协议解析、Hook 或数据库延迟。
 - 全局日志必须通过后台线程异步输出，不得在 event loop 中格式化、写流或 flush。
 - SSE chunk、occupancy 等高频性能事件不得逐条写全局日志；没有订阅 Hook 时必须走无 Event 分配的快速路径。

@@ -15,9 +15,7 @@ async def _sessions(count, prefix="s"):
             id=f"{prefix}{index}",
             turns=[Turn(
                 id=f"{prefix}-t{index}",
-                request_payload_ref=PayloadRef(
-                    f"request:{index}:1", 1
-                ),
+                request_payload_ref=PayloadRef(index, 1),
             )],
         )
 
@@ -77,11 +75,11 @@ async def test_closed_loop_waits_when_ready_input_is_delayed(stage_context) -> N
 
     async def starving_sessions():
         yield Session(id="s0", turns=[Turn(
-            id="t0", request_payload_ref=PayloadRef("request:0:1", 1)
+            id="t0", request_payload_ref=PayloadRef(0, 1)
         )])
         await release.wait()
         yield Session(id="s1", turns=[Turn(
-            id="t1", request_payload_ref=PayloadRef("request:1:1", 1)
+            id="t1", request_payload_ref=PayloadRef(1, 1)
         )])
 
     class Runner:

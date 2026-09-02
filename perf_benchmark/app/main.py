@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from pathlib import Path
 
 import yaml
+import uvloop
 
 from perf_benchmark import __version__
 from perf_benchmark.app.config import load_config
@@ -39,7 +39,7 @@ def console_main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "run":
-            return asyncio.run(run_config(args.config))
+            return uvloop.run(run_config(args.config))
     except (OSError, TypeError, ValueError, PipelineError, yaml.YAMLError) as exc:
         print(f"perf-benchmark: {exc}", file=sys.stderr)
         return 2
