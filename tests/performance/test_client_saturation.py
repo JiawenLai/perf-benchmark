@@ -474,6 +474,10 @@ def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transpor
         "--chunks", "4", "--rate", "40", "--repetitions", "1", "--fault", fault,
     )
     assert completed.returncode == 1, completed.stderr
+    assert len(records) == 1, (
+        f"benchmark returned {len(records)} records; "
+        f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+    )
     record = records[0]
     assert "BatchWriterOverloaded" in record["fatal"]
     assert record["committed_turns_after_run"] > 0

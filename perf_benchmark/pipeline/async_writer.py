@@ -40,7 +40,6 @@ class AsyncBatchWriter:
         self.closed = False
         self.publish = publish
         self.on_error = on_error
-        self.available = asyncio.Event()
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -70,8 +69,6 @@ class AsyncBatchWriter:
             raise self.rejection
         for item in items:
             self.queue.put_nowait(item)
-        if items:
-            self.available.set()
         self._raise_error()
 
     async def flush(self) -> None:
@@ -112,20 +109,13 @@ class AsyncBatchWriter:
         while True:
             first = await self.queue.get()
             batch = [first]
-            deadline = loop.time() + 0.1
-            timer = loop.call_at(deadline, self.available.set)
-            while len(batch) < self.batch_size:
-                try:
-                    item = self.queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    if loop.time() >= deadline:
-                        break
-                    self.available.clear()
-                    await self.available.wait()
-                    continue
-                batch.append(item)
-            timer.cancel()
-            first = item = None
+            try:
+                async with asyncio.timeout(0.1):
+                    while len(batch) < self.batch_size:
+                        batch.append(await self.queue.get())
+            except TimeoutError:
+                pass
+            first = None
             try:
                 if self.error is None:
                     result = await loop.run_in_executor(
