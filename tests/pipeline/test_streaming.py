@@ -1,12 +1,26 @@
+import json
+
 import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.pipeline.streaming import PreparedCorpus, SELECTED_SCHEMA
+from perf_benchmark.pipeline.streaming import (
+    PreparedCorpus,
+    SELECTED_SCHEMA,
+    _decode_session_plans,
+)
 
 
-def _row(session_id, turn_id, session_ordinal, turn_ordinal, ref):
+def _row(
+    session_id,
+    turn_id,
+    session_ordinal,
+    turn_ordinal,
+    ref,
+    *,
+    metadata=None,
+):
     return {
         "source_order": turn_ordinal,
         "session_ordinal": session_ordinal,
@@ -23,7 +37,7 @@ def _row(session_id, turn_id, session_ordinal, turn_ordinal, ref):
         "estimated_input_tokens": 1,
         "reference_output_tokens": 1,
         "created_at": None,
-        "metadata_json": "{}",
+        "metadata_json": json.dumps(metadata or {}),
     }
 
 
@@ -36,10 +50,10 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
         _row("source-session", "turn-0", 0, 0, first),
         _row("source-session", "turn-1", 0, 1, second),
     ], schema=SELECTED_SCHEMA)
-    corpus = PreparedCorpus(payloads, (selected,))
+    corpus = PreparedCorpus(payloads, _decode_session_plans((selected,)))
 
-    first_pass = [session async for session in corpus.sessions(Trial(id="trial-a"))]
-    second_pass = [session async for session in corpus.sessions(Trial(id="trial-b"))]
+    first_pass = corpus.materialize_sessions(Trial(id="trial-a"))
+    second_pass = corpus.materialize_sessions(Trial(id="trial-b"))
 
     assert [turn.ordinal for turn in first_pass[0].turns] == [0, 1]
     assert first_pass[0].turns[0].request_payload_ref == PayloadRef(0, 2)
@@ -60,10 +74,46 @@ async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
         _row("b", "b-0", 1, 0, ref),
         _row("a", "a-1", 2, 0, ref),
     ], schema=SELECTED_SCHEMA)
-    corpus = PreparedCorpus(payloads, (selected,))
     with pytest.raises(ValueError, match="not contiguous"):
-        _ = [session async for session in corpus.sessions(Trial(id="trial"))]
-    await corpus.close()
+        _decode_session_plans((selected,))
+    payloads.close()
+
+
+def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
+    payloads = BlobStore()
+    ref = payloads.append(b'{}')
+    payloads.seal()
+    selected = pa.RecordBatch.from_pylist([
+        _row(
+            "source-session",
+            "turn-0",
+            0,
+            0,
+            ref,
+            metadata={"nested": {"labels": ["original"]}},
+        ),
+    ], schema=SELECTED_SCHEMA)
+    plans = _decode_session_plans((selected,))
+    corpus = PreparedCorpus(payloads, plans)
+
+    def unexpected_parse(value):
+        raise AssertionError(f"metadata reparsed during Trial execution: {value!r}")
+
+    monkeypatch.setattr(
+        "perf_benchmark.pipeline.streaming.json.loads",
+        unexpected_parse,
+    )
+    first = corpus.materialize_sessions(Trial(id="trial-a"))
+    second = corpus.materialize_sessions(Trial(id="trial-b"))
+
+    first_metadata = first[0].turns[0].metadata
+    second_metadata = second[0].turns[0].metadata
+    first_metadata["nested"]["labels"].append("mutated")
+    assert second_metadata["nested"] == {"labels": ["original"]}
+    assert first[0].id == "trial-a:session-0"
+    assert second[0].id == "trial-b:session-0"
+    assert first[0].turns[0] is not second[0].turns[0]
+    payloads.close()
 
 
 async def test_preparation_failure_closes_blob_store(stage_context) -> None:

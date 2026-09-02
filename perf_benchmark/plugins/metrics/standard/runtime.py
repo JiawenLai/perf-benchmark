@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import json
 import logging
 import math
@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import duckdb
+import orjson
 from perf_benchmark.core.lifecycle import METRICS_CALCULATED
 from perf_benchmark.core.models import (
     LifecycleMeasurements,
@@ -29,7 +30,7 @@ from perf_benchmark.pipeline.async_writer import (
 )
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ComputedTurnResult, MetricPoint
-from perf_benchmark.pipeline.measurement import StreamSample, StreamTrace
+from perf_benchmark.pipeline.measurement import OutputEventSample, ResponseTrace
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
@@ -41,7 +42,7 @@ from perf_benchmark.plugins.metrics.standard.windows import (
     measurement_windows,
 )
 
-FORMULA_VERSION = "standard-window-v1"
+FORMULA_VERSION = "standard-window-v2"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
 TURN_RESULT_BATCH = 256
@@ -80,9 +81,19 @@ class _TurnFactSnapshot:
     estimated_input_tokens: int | None
     reference_output_tokens: int | None
     usage: dict[str, int]
-    measurements: TurnMeasurements
     metadata: Metadata
-    stream_samples: tuple[StreamSample, ...]
+    response_samples: tuple[OutputEventSample, ...]
+    offered_ns: int | None
+    turn_completed_ns: int | None
+    attempts: int
+    response_mode: str | None
+    request_ns: int | None
+    first_ns: int | None
+    last_ns: int | None
+    response_completed_ns: int | None
+    http_status: int | None
+    output_event_count: int
+    output_chars: int
 
 
 class _MetricsBackend:
@@ -103,21 +114,25 @@ class _MetricsBackend:
               estimated_input_tokens BIGINT, reference_output_tokens BIGINT,
               usage_json VARCHAR, measurements_json VARCHAR,
               metadata_json VARCHAR, offered_ns BIGINT, request_ns BIGINT,
-              first_ns BIGINT, last_ns BIGINT, finished_ns BIGINT,
+              response_mode VARCHAR, first_ns BIGINT, last_ns BIGINT,
+              response_completed_ns BIGINT, output_event_count BIGINT,
               prompt BIGINT, completion BIGINT, cached BIGINT,
               attempts BIGINT, input_estimate BIGINT
             );
-            CREATE TABLE stream_samples(
-              trial_id VARCHAR, turn_id VARCHAR, chunk_indexes BIGINT[],
+            CREATE TABLE response_samples(
+              trial_id VARCHAR, turn_id VARCHAR, event_indexes BIGINT[],
               received_values BIGINT[], output_chars BIGINT[]
             );
             CREATE TABLE turns(
               trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
               ordinal BIGINT, status VARCHAR, offered_ns BIGINT,
-              request_ns BIGINT, finished_ns BIGINT, first_ns BIGINT,
-              prompt BIGINT, completion BIGINT, cached BIGINT,
-              attempts BIGINT, input_estimate BIGINT, ttft DOUBLE,
-              tpot DOUBLE, e2e DOUBLE, prefill DOUBLE, decode DOUBLE,
+              request_ns BIGINT, response_mode VARCHAR,
+              response_completed_ns BIGINT, first_ns BIGINT, last_ns BIGINT,
+              output_event_count BIGINT, prompt BIGINT, completion BIGINT,
+              cached BIGINT, attempts BIGINT, input_estimate BIGINT,
+              ttft DOUBLE, tpot DOUBLE, e2e DOUBLE,
+              time_to_last_output DOUBLE, response_drain DOUBLE,
+              prefill DOUBLE, decode DOUBLE,
               decode_tokens BIGINT, decode_ns BIGINT
             );
             CREATE TABLE itl(
@@ -146,20 +161,20 @@ class _MetricsBackend:
     def write_batch(self, items: list[object]) -> None:
         self.db.begin()
         raw_turns: list[tuple] = []
-        stream_samples: list[tuple] = []
+        response_samples: list[tuple] = []
         sessions: list[tuple] = []
         occupancy: list[tuple] = []
         for item in items:
             kind, payload = cast(tuple[str, Any], item)
             if kind == "turn":
                 raw_turns.append(_raw_turn_row(payload))
-                if payload.stream_samples:
-                    stream_samples.append((
+                if payload.response_samples:
+                    response_samples.append((
                         payload.trial_id,
                         payload.id,
-                        [int(sample[0]) for sample in payload.stream_samples],
-                        [int(sample[1]) for sample in payload.stream_samples],
-                        [int(sample[2]) for sample in payload.stream_samples],
+                        [int(sample[0]) for sample in payload.response_samples],
+                        [int(sample[1]) for sample in payload.response_samples],
+                        [int(sample[2]) for sample in payload.response_samples],
                     ))
             elif kind == "session":
                 sessions.append(payload)
@@ -168,13 +183,13 @@ class _MetricsBackend:
         if raw_turns:
             self.db.executemany(
                 "INSERT INTO raw_turns VALUES "
-                "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 raw_turns,
             )
-        if stream_samples:
+        if response_samples:
             self.db.executemany(
-                "INSERT INTO stream_samples VALUES (?, ?, ?, ?, ?)",
-                stream_samples,
+                "INSERT INTO response_samples VALUES (?, ?, ?, ?, ?)",
+                response_samples,
             )
         if sessions:
             self.db.executemany(
@@ -203,14 +218,14 @@ class _MetricsBackend:
         self._derive_trial(trial_id)
         target = int(parameters["concurrency"])
         raw_bounds = self._one(
-            "SELECT min(request_ns), max(finished_ns) FROM turns "
-            "WHERE trial_id=? AND request_ns IS NOT NULL "
-            "AND finished_ns IS NOT NULL",
+            "SELECT min(coalesce(offered_ns,request_ns,response_completed_ns)), "
+            "max(coalesce(response_completed_ns,request_ns,offered_ns)) "
+            "FROM turns WHERE trial_id=?",
             [trial_id],
         )
         bounds = (
             int(raw_bounds[0]) if raw_bounds[0] is not None else None,
-            int(raw_bounds[1]) if raw_bounds[1] is not None else None,
+            int(raw_bounds[1]) + 1 if raw_bounds[1] is not None else None,
         )
         occupancy = [
             (int(row[0]), int(row[1]))
@@ -229,6 +244,7 @@ class _MetricsBackend:
         )
         points: list[MetricPoint] = []
         window_rows: list[dict[str, object]] = []
+        self._window_diagnostics: dict[str, dict[str, int]] = {}
         for window in windows:
             window_rows.append({
                 "window": window.name,
@@ -276,6 +292,8 @@ class _MetricsBackend:
         )
         diagnostics: dict[str, object] = dict(window_diagnostics)
         diagnostics.update({
+            "itl_contract": "output_event_interval",
+            "window_cohorts": self._window_diagnostics,
             "metric_windows": window_rows,
             "metric_counts": {
                 "offered": int(offered),
@@ -295,36 +313,55 @@ class _MetricsBackend:
             WITH base AS (
               SELECT
                 trial_id, turn_id, session_id, ordinal, status, offered_ns,
-                request_ns, finished_ns, first_ns, prompt, completion, cached,
-                attempts, input_estimate,
+                request_ns, response_mode, response_completed_ns,
+                first_ns, last_ns, output_event_count,
+                prompt, completion, cached, attempts, input_estimate,
                 CASE
-                  WHEN request_ns IS NOT NULL AND first_ns IS NOT NULL
+                  WHEN response_mode='stream'
+                    AND request_ns IS NOT NULL AND first_ns IS NOT NULL
                   THEN (first_ns - request_ns) / 1000000.0
                 END AS ttft,
                 CASE
-                  WHEN request_ns IS NOT NULL AND finished_ns IS NOT NULL
-                  THEN (finished_ns - request_ns) / 1000000.0
+                  WHEN request_ns IS NOT NULL
+                    AND response_completed_ns IS NOT NULL
+                  THEN (response_completed_ns - request_ns) / 1000000.0
                 END AS e2e,
                 CASE
-                  WHEN first_ns IS NOT NULL AND last_ns IS NOT NULL
+                  WHEN response_mode='stream' AND output_event_count>=2
+                    AND first_ns IS NOT NULL AND last_ns>first_ns
                   THEN last_ns - first_ns
                 END AS decode_ns,
                 CASE
-                  WHEN completion > 1 THEN completion - 1
+                  WHEN response_mode='stream' AND completion>1
+                  THEN completion - 1
                 END AS decode_tokens
               FROM raw_turns WHERE trial_id=?
             )
             SELECT
               trial_id, turn_id, session_id, ordinal, status, offered_ns,
-              request_ns, finished_ns, first_ns, prompt, completion, cached,
-              attempts, input_estimate, ttft,
+              request_ns, response_mode, response_completed_ns,
+              first_ns, last_ns, output_event_count,
+              prompt, completion, cached, attempts, input_estimate, ttft,
               CASE
                 WHEN decode_ns IS NOT NULL AND decode_tokens IS NOT NULL
                 THEN decode_ns / 1000000.0 / decode_tokens
               END AS tpot,
               e2e,
               CASE
-                WHEN prompt IS NOT NULL AND ttft > 0
+                WHEN response_mode='stream' AND request_ns IS NOT NULL
+                  AND last_ns IS NOT NULL
+                THEN (last_ns-request_ns)/1000000.0
+                WHEN response_mode='non_stream' AND request_ns IS NOT NULL
+                  AND response_completed_ns IS NOT NULL
+                THEN (response_completed_ns-request_ns)/1000000.0
+              END AS time_to_last_output,
+              CASE
+                WHEN response_mode='stream' AND last_ns IS NOT NULL
+                  AND response_completed_ns>=last_ns
+                THEN (response_completed_ns-last_ns)/1000000.0
+              END AS response_drain,
+              CASE
+                WHEN response_mode='stream' AND prompt IS NOT NULL AND ttft>0
                 THEN prompt / (ttft / 1000.0)
               END AS prefill,
               CASE
@@ -339,15 +376,15 @@ class _MetricsBackend:
             SELECT trial_id, turn_id,
                    (received_ns - previous_ns) / 1000000.0
             FROM (
-              SELECT trial_id, turn_id, chunk_index, received_ns,
+              SELECT trial_id, turn_id, event_index, received_ns,
                      lag(received_ns) OVER (
-                       PARTITION BY trial_id, turn_id ORDER BY chunk_index
+                       PARTITION BY trial_id, turn_id ORDER BY event_index
                      ) AS previous_ns
               FROM (
                 SELECT trial_id, turn_id,
-                       unnest(chunk_indexes) AS chunk_index,
+                       unnest(event_indexes) AS event_index,
                        unnest(received_values) AS received_ns
-                FROM stream_samples WHERE trial_id=?
+                FROM response_samples WHERE trial_id=?
               )
             )
             WHERE previous_ns IS NOT NULL
@@ -368,7 +405,9 @@ class _MetricsBackend:
             "SELECT r.turn_id,r.session_id,r.ordinal,r.status,r.started_at,"
             "r.finished_at,r.error,r.estimated_input_tokens,"
             "r.reference_output_tokens,r.usage_json,r.measurements_json,"
-            "t.prompt,t.completion,t.ttft,t.tpot,t.e2e,t.prefill,t.decode,"
+            "t.prompt,t.completion,t.response_mode,t.output_event_count,"
+            "t.ttft,t.tpot,t.e2e,t.time_to_last_output,t.response_drain,"
+            "t.prefill,t.decode,t.first_ns,t.last_ns,"
             "r.metadata_json FROM raw_turns r JOIN turns t "
             "ON t.trial_id=r.trial_id AND t.turn_id=r.turn_id "
             f"WHERE r.trial_id=? {condition} ORDER BY r.turn_id LIMIT ?",
@@ -377,14 +416,38 @@ class _MetricsBackend:
         rows = cursor.fetchmany(limit)
         results: list[ComputedTurnResult] = []
         for row in rows:
+            mode = str(row[13]) if row[13] is not None else None
+            events = int(row[14] or 0)
+            completion = int(row[12]) if row[12] is not None else None
             values = (
-                ("input_tokens", row[11], "server_usage"),
-                ("output_tokens", row[12], "server_usage"),
-                ("ttft", row[13], "client_clock"),
-                ("tpot", row[14], "client_clock"),
-                ("e2e", row[15], "client_clock"),
-                ("prefill_throughput", row[16], "server_usage"),
-                ("decode_throughput", row[17], "server_usage"),
+                ("input_tokens", row[11], "server_usage", "usage_not_reported"),
+                ("output_tokens", row[12], "server_usage", "usage_not_reported"),
+                ("ttft", row[15], "sse_output_event", _turn_unavailable_reason(
+                    "ttft", mode, events, completion, row[22], row[23]
+                )),
+                ("tpot", row[16], "sse_output_event+server_usage",
+                 _turn_unavailable_reason(
+                     "tpot", mode, events, completion, row[22], row[23]
+                 )),
+                ("e2e", row[17], "client_clock", "not_observed"),
+                ("time_to_last_output", row[18], (
+                    "sse_output_event"
+                    if mode == "stream" else "response_body_complete"
+                ), "not_observed"),
+                ("response_drain", row[19], "client_clock",
+                 _turn_unavailable_reason(
+                     "response_drain", mode, events, completion, row[22], row[23]
+                 )),
+                ("prefill_throughput", row[20], "server_usage",
+                 _turn_unavailable_reason(
+                     "prefill_throughput", mode, events, completion,
+                     row[22], row[23]
+                 )),
+                ("decode_throughput", row[21],
+                 "sse_output_event+server_usage", _turn_unavailable_reason(
+                     "decode_throughput", mode, events, completion,
+                     row[22], row[23]
+                 )),
             )
             results.append(ComputedTurnResult(
                 id=str(row[0]),
@@ -406,16 +469,21 @@ class _MetricsBackend:
                 },
                 measurements=_turn_measurements(json.loads(row[10])),
                 metrics={
-                    name: scalar(METRIC_CATALOG[name], value, source=source)
-                    for name, value, source in values
+                    name: scalar(
+                        METRIC_CATALOG[name],
+                        value,
+                        source=source,
+                        reason=reason,
+                    )
+                    for name, value, source, reason in values
                 },
-                metadata=cast(Metadata, json.loads(row[18])),
+                metadata=cast(Metadata, json.loads(row[24])),
             ))
         return tuple(results)
 
     def release_trial(self, trial_id: str) -> None:
         for table in (
-            "stream_samples",
+            "response_samples",
             "raw_turns",
             "itl",
             "turns",
@@ -545,32 +613,51 @@ class _MetricsBackend:
         if start is None or end is None:
             raise RuntimeError("available metric window has no bounds")
         duration = (end - start) / 1e9
-        request_where = (
-            "trial_id=? AND request_ns>=? AND finished_ns<=?"
+        params = [trial_id, start, end]
+        offered_where = "trial_id=? AND offered_ns>=? AND offered_ns<?"
+        started_where = "trial_id=? AND request_ns>=? AND request_ns<?"
+        completed_where = (
+            "trial_id=? AND response_completed_ns>=? AND response_completed_ns<?"
         )
-        request_params = [trial_id, start, end]
-        offered, admitted, succeeded, failed, cancelled, attempts = self._one(
-            "SELECT count(*), count(*) FILTER (request_ns IS NOT NULL), "
-            "count(*) FILTER (status='succeeded'), "
-            "count(*) FILTER (status='failed'), "
-            "count(*) FILTER (status='cancelled'), coalesce(sum(attempts),0) "
-            f"FROM turns WHERE {request_where}",
-            request_params,
-        )
-        session_where = (
-            "trial_id=? AND started_ns>=? AND finished_ns<=?"
-        )
-        session_params = [trial_id, start, end]
-        session_row = self._one(
+        offered = self._one(
+            f"SELECT count(*) FROM turns WHERE {offered_where}", params
+        )[0]
+        admitted, succeeded, failed, cancelled, attempts, crossed = self._one(
             "SELECT count(*), count(*) FILTER (status='succeeded'), "
-            "count(*) FILTER (status='failed'), coalesce(sum(turns),0), "
-            "coalesce(sum(completed_turns),0), "
-            "count(*) FILTER (completed_turns < turns) "
-            f"FROM sessions WHERE {session_where}",
-            session_params,
+            "count(*) FILTER (status='failed'), "
+            "count(*) FILTER (status='cancelled'), coalesce(sum(attempts),0), "
+            "count(*) FILTER (response_completed_ns IS NOT NULL AND "
+            "(response_completed_ns<? OR response_completed_ns>=?)) "
+            f"FROM turns WHERE {started_where}",
+            [start, end, *params],
         )
-        sessions_started, sessions_completed, sessions_failed = session_row[:3]
-        expected_turns, completed_turns, incomplete_sessions = session_row[3:]
+        completed, completed_succeeded = self._one(
+            "SELECT count(*), count(*) FILTER (status='succeeded') "
+            "FROM turns WHERE "
+            f"{completed_where}",
+            params,
+        )
+        session_started_where = (
+            "trial_id=? AND started_ns>=? AND started_ns<?"
+        )
+        session_completed_where = (
+            "trial_id=? AND finished_ns>=? AND finished_ns<?"
+        )
+        session_started = self._one(
+            "SELECT count(*), count(*) FILTER (status='succeeded'), "
+            "coalesce(sum(turns),0), coalesce(sum(completed_turns),0), "
+            "count(*) FILTER (completed_turns < turns) FROM sessions WHERE "
+            f"{session_started_where}",
+            params,
+        )
+        sessions_started, started_sessions_succeeded = session_started[:2]
+        expected_turns, completed_turns, incomplete_sessions = session_started[2:]
+        sessions_completed, sessions_failed = self._one(
+            "SELECT count(*) FILTER (status='succeeded'), "
+            "count(*) FILTER (status='failed') FROM sessions WHERE "
+            f"{session_completed_where}",
+            params,
+        )
         points: list[MetricPoint] = []
 
         def add_scalar(
@@ -597,13 +684,13 @@ class _MetricsBackend:
             "succeeded": succeeded,
             "failed": failed,
             "cancelled": cancelled,
-            "cancellation_rate": cancelled / offered if offered else 0.0,
+            "cancellation_rate": cancelled / admitted if admitted else 0.0,
             "policy_cancelled": 0,
             "policy_cancellation_rate": 0.0,
             "rejected": 0,
             "expired": 0,
-            "success_rate": succeeded / offered if offered else 0.0,
-            "workload_rps": succeeded / duration,
+            "success_rate": succeeded / admitted if admitted else 0.0,
+            "workload_rps": completed_succeeded / duration,
             "target_concurrency": target,
             "attempts": attempts,
             "retries": 0,
@@ -624,30 +711,45 @@ class _MetricsBackend:
             "session_incomplete_count": incomplete_sessions,
             "session_arrival_rate": sessions_started / duration,
             "session_success_rate": (
-                sessions_completed / sessions_started if sessions_started else 0.0
+                started_sessions_succeeded / sessions_started
+                if sessions_started else 0.0
             ),
         }
         for name, value in scalar_values.items():
             add_scalar(name, value)
         add_scalar("target_active_sessions", None, reason="signal_not_applicable")
 
-        prompt = self._usage_totals(
-            trial_id, start, end, "prompt", int(succeeded)
+        prompt_completed = self._usage_totals(
+            completed_where, params, "prompt", int(completed_succeeded)
         )
-        completion = self._usage_totals(
-            trial_id, start, end, "completion", int(succeeded)
+        completion_completed = self._usage_totals(
+            completed_where, params, "completion", int(completed_succeeded)
+        )
+        prompt_started = self._usage_totals(
+            started_where, params, "prompt", int(succeeded)
+        )
+        completion_started = self._usage_totals(
+            started_where, params, "completion", int(succeeded)
         )
         self._add_token_scalars(
             points,
             trial_id,
             window.name,
             duration,
-            prompt,
-            completion,
+            prompt_completed,
+            completion_completed,
+            int(completed_succeeded),
+            prompt_started,
+            completion_started,
             int(succeeded),
         )
         points.extend(self._cache_points(
-            trial_id, window.name, start, end, duration, int(succeeded)
+            trial_id,
+            window.name,
+            completed_where,
+            params,
+            duration,
+            int(completed_succeeded),
         ))
         for name in ("goodput_qualified", "goodput_rate", "goodput_percentage"):
             points.append(self._point(
@@ -662,53 +764,77 @@ class _MetricsBackend:
             ))
 
         distributions = (
-            ("input_tokens", "t.prompt", "turns t", request_where.replace(
+            ("input_tokens", "t.prompt", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "server_usage"),
-            ("output_tokens", "t.completion", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded, "server_usage"),
+            ("output_tokens", "t.completion", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "server_usage"),
-            ("ttft", "t.ttft", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded, "server_usage"),
+            ("ttft", "t.ttft", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "client_clock"),
-            ("tpot", "t.tpot", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded, "sse_output_event"),
+            ("tpot", "t.tpot", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "client_clock"),
-            ("e2e", "t.e2e", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded,
+             "sse_output_event+server_usage"),
+            ("e2e", "t.e2e", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "client_clock"),
-            ("prefill_throughput", "t.prefill", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded, "client_clock"),
+            ("time_to_last_output", "t.time_to_last_output", "turns t",
+             started_where.replace("trial_id", "t.trial_id")
+             + " AND t.status='succeeded'", params, succeeded,
+             "response_output_clock"),
+            ("response_drain", "t.response_drain", "turns t",
+             started_where.replace("trial_id", "t.trial_id")
+             + " AND t.status='succeeded'", params, succeeded, "client_clock"),
+            ("prefill_throughput", "t.prefill", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "server_usage"),
-            ("decode_throughput", "t.decode", "turns t", request_where.replace(
+            ) + " AND t.status='succeeded'", params, succeeded, "server_usage"),
+            ("decode_throughput", "t.decode", "turns t", started_where.replace(
                 "trial_id", "t.trial_id"
-            ) + " AND t.status='succeeded'", request_params, offered, "server_usage"),
+            ) + " AND t.status='succeeded'", params, succeeded, "server_usage"),
             ("itl", "i.value", "itl i JOIN turns t USING(trial_id,turn_id)",
-             request_where.replace("trial_id", "t.trial_id")
-             + " AND t.status='succeeded'", request_params, offered, "transport_chunk"),
+             started_where.replace("trial_id", "t.trial_id")
+             + " AND t.status='succeeded'", params, succeeded, "sse_output_event"),
             ("session_duration", "s.duration", "sessions s",
-             session_where.replace("trial_id", "s.trial_id"),
-             session_params, sessions_started, "scheduler"),
+             session_started_where.replace("trial_id", "s.trial_id"),
+             params, sessions_started, "scheduler"),
             ("session_turns", "s.turns", "sessions s",
-             session_where.replace("trial_id", "s.trial_id"),
-             session_params, sessions_started, "scheduler"),
+             session_started_where.replace("trial_id", "s.trial_id"),
+             params, sessions_started, "scheduler"),
             ("session_first_turn_ttft", "t.ttft", "turns t",
-             request_where.replace("trial_id", "t.trial_id")
+             started_where.replace("trial_id", "t.trial_id")
              + " AND t.status='succeeded' AND t.ordinal=("
              "SELECT min(t2.ordinal) FROM turns t2 WHERE "
              "t2.trial_id=t.trial_id AND t2.session_id=t.session_id)",
-             request_params, sessions_started, "client_clock"),
+             params, sessions_started, "sse_output_event"),
             ("session_subsequent_turn_ttft", "t.ttft", "turns t",
-             request_where.replace("trial_id", "t.trial_id")
+             started_where.replace("trial_id", "t.trial_id")
              + " AND t.status='succeeded' AND t.ordinal>("
              "SELECT min(t2.ordinal) FROM turns t2 WHERE "
              "t2.trial_id=t.trial_id AND t2.session_id=t.session_id)",
-             request_params, max(0, offered - sessions_started), "client_clock"),
+             params, max(0, succeeded - sessions_started), "sse_output_event"),
         )
         for spec in distributions:
             points.extend(self._distribution_points(
-                trial_id, window.name, *spec
+                trial_id,
+                window.name,
+                *spec,
+                empty_reason=self._metric_empty_reason(
+                    spec[0], trial_id, start, end
+                ),
             ))
+        self._window_diagnostics[window.name] = {
+            "offered": int(offered),
+            "started": int(admitted),
+            "completed": int(completed),
+            "latency_eligible": int(succeeded),
+            "latency_missing": max(0, int(succeeded) - int(self._one(
+                "SELECT count(e2e) FROM turns WHERE "
+                f"{started_where} AND status='succeeded'", params
+            )[0])),
+            "cross_window_completions": int(crossed),
+        }
         return points
 
     def _distribution_points(
@@ -722,6 +848,8 @@ class _MetricsBackend:
         params: list,
         eligible: int,
         source: str,
+        *,
+        empty_reason: str = "no_samples",
     ) -> list[MetricPoint]:
         definition = METRIC_CATALOG[name]
         row = self._one(
@@ -783,7 +911,7 @@ class _MetricsBackend:
                 )
         else:
             for statistic in definition.statistics:
-                stats.setdefault(statistic, (None, "no_samples"))
+                stats.setdefault(statistic, (None, empty_reason))
         output = []
         for statistic in definition.statistics:
             value, reason = stats.get(statistic, (None, "not_observed"))
@@ -822,17 +950,15 @@ class _MetricsBackend:
 
     def _usage_totals(
         self,
-        trial_id: str,
-        start: int,
-        end: int,
+        where: str,
+        params: list[object],
         column: str,
         succeeded: int,
     ) -> tuple[int | None, int]:
         total, observed = self._one(
             f"SELECT sum({column}), count({column}) FROM turns "
-            "WHERE trial_id=? AND request_ns>=? AND finished_ns<=? "
-            "AND status='succeeded'",
-            [trial_id, start, end],
+            f"WHERE {where} AND status='succeeded'",
+            params,
         )
         if succeeded == 0:
             return 0, 0
@@ -846,37 +972,46 @@ class _MetricsBackend:
         duration: float,
         prompt: tuple[int | None, int],
         completion: tuple[int | None, int],
-        succeeded: int,
+        completed_succeeded: int,
+        started_prompt: tuple[int | None, int],
+        started_completion: tuple[int | None, int],
+        started_succeeded: int,
     ) -> None:
         prompt_total, prompt_n = prompt
         completion_total, completion_n = completion
+        started_prompt_total, started_prompt_n = started_prompt
+        started_completion_total, started_completion_n = started_completion
         values = {
             "total_prompt_tokens": prompt_total,
             "total_completion_tokens": completion_total,
             "mean_input_tokens": (
-                prompt_total / succeeded
-                if succeeded and prompt_n == succeeded and prompt_total is not None else
-                0.0 if not succeeded else None
+                started_prompt_total / started_succeeded
+                if started_succeeded
+                and started_prompt_n == started_succeeded
+                and started_prompt_total is not None else
+                0.0 if not started_succeeded else None
             ),
             "mean_output_tokens": (
-                completion_total / succeeded
-                if succeeded
-                and completion_n == succeeded
-                and completion_total is not None else
-                0.0 if not succeeded else None
+                started_completion_total / started_succeeded
+                if started_succeeded
+                and started_completion_n == started_succeeded
+                and started_completion_total is not None else
+                0.0 if not started_succeeded else None
             ),
             "workload_prompt": (
                 prompt_total / duration
-                if prompt_n == succeeded and prompt_total is not None else None
+                if prompt_n == completed_succeeded
+                and prompt_total is not None else None
             ),
             "workload_completion": (
                 completion_total / duration
-                if completion_n == succeeded and completion_total is not None else None
+                if completion_n == completed_succeeded
+                and completion_total is not None else None
             ),
             "workload_total": (
                 (prompt_total + completion_total) / duration
-                if prompt_n == succeeded
-                and completion_n == succeeded
+                if prompt_n == completed_succeeded
+                and completion_n == completed_succeeded
                 and prompt_total is not None
                 and completion_total is not None
                 else None
@@ -899,17 +1034,16 @@ class _MetricsBackend:
         self,
         trial_id: str,
         window: str,
-        start: int,
-        end: int,
+        where: str,
+        params: list[object],
         duration: float,
         succeeded: int,
     ) -> list[MetricPoint]:
         observable, hits, cached, prompt = self._one(
             "SELECT count(cached), count(*) FILTER (cached>0), "
             "sum(cached), sum(prompt) FILTER (cached IS NOT NULL) "
-            "FROM turns WHERE trial_id=? AND request_ns>=? AND finished_ns<=? "
-            "AND status='succeeded'",
-            [trial_id, start, end],
+            f"FROM turns WHERE {where} AND status='succeeded'",
+            params,
         )
         observation_rate = observable / succeeded if succeeded else 0.0
         values = {
@@ -966,12 +1100,70 @@ class _MetricsBackend:
         end: int,
     ) -> float:
         total = self._one(
-            "SELECT coalesce(sum(finished_ns-request_ns),0) FROM turns "
+            "SELECT coalesce(sum(greatest(0, "
+            "least(response_completed_ns,?)-greatest(request_ns,?))),0) "
+            "FROM turns "
             "WHERE trial_id=? AND status='succeeded' "
-            "AND request_ns>=? AND finished_ns<=?",
-            [trial_id, start, end],
+            "AND request_ns<? AND response_completed_ns>?",
+            [end, start, trial_id, end, start],
         )[0]
         return float(total) / max(1, end - start)
+
+    def _metric_empty_reason(
+        self,
+        name: str,
+        trial_id: str,
+        start: int,
+        end: int,
+    ) -> str:
+        if name not in {
+            "ttft",
+            "tpot",
+            "itl",
+            "response_drain",
+            "prefill_throughput",
+            "decode_throughput",
+            "session_first_turn_ttft",
+            "session_subsequent_turn_ttft",
+        }:
+            return "no_samples"
+        row = self._one(
+            "SELECT count(*), "
+            "count(*) FILTER (response_mode='stream'), "
+            "count(*) FILTER (first_ns IS NOT NULL), "
+            "count(*) FILTER (output_event_count>=2), "
+            "count(completion), count(*) FILTER (completion>1), "
+            "count(*) FILTER (last_ns>first_ns), count(prompt) "
+            "FROM turns WHERE trial_id=? AND request_ns>=? AND request_ns<? "
+            "AND status='succeeded'",
+            [trial_id, start, end],
+        )
+        eligible, streaming, first, event_pairs = map(int, row[:4])
+        usage, multi_token, progressing, prompt = map(int, row[4:])
+        if not eligible:
+            return "no_samples"
+        if not streaming:
+            return "non_streaming_response"
+        if name in {"ttft", "prefill_throughput", "session_first_turn_ttft",
+                    "session_subsequent_turn_ttft"}:
+            if not first:
+                return "no_output_events"
+            if name == "prefill_throughput" and not prompt:
+                return "usage_not_reported"
+            return "no_samples"
+        if name == "response_drain":
+            return "no_output_events" if not first else "no_samples"
+        if not event_pairs:
+            return "insufficient_output_events"
+        if name == "itl":
+            return "no_samples"
+        if not usage:
+            return "usage_not_reported"
+        if not multi_token:
+            return "insufficient_output_tokens"
+        if not progressing:
+            return "decode_interval_not_observable"
+        return "no_samples"
 
     def _time_weighted(
         self,
@@ -1058,15 +1250,15 @@ class StandardMetricsCollector:
         self.trial = trial
         self.finalized = False
         self.closed = False
-        self.streams: dict[str, StreamTrace] = {}
+        self.responses: dict[str, ResponseTrace] = {}
 
-    def attach_stream(self, trace: StreamTrace) -> None:
-        if trace.turn_id in self.streams:
-            raise RuntimeError(f"duplicate stream trace: {trace.turn_id}")
-        self.streams[trace.turn_id] = trace
+    def attach_response(self, trace: ResponseTrace) -> None:
+        if trace.turn_id in self.responses:
+            raise RuntimeError(f"duplicate response trace: {trace.turn_id}")
+        self.responses[trace.turn_id] = trace
 
     def record_turn(self, turn: Turn) -> None:
-        trace = self.streams.pop(turn.id, None)
+        trace = self.responses.pop(turn.id, None)
         self._submit((
             "turn",
             _snapshot_turn(
@@ -1110,9 +1302,9 @@ class StandardMetricsCollector:
     async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]:
         if trial.id != self.trial.id:
             raise ValueError("metrics collector finalized for another Trial")
-        if self.streams:
-            identifiers = ", ".join(sorted(self.streams)[:3])
-            raise RuntimeError(f"orphan stream traces: {identifiers}")
+        if self.responses:
+            identifiers = ", ".join(sorted(self.responses)[:3])
+            raise RuntimeError(f"orphan response traces: {identifiers}")
         points, windows, diagnostics = await self.runtime.writer.call(
             self.runtime.backend.aggregate_trial,
             trial.id,
@@ -1287,45 +1479,56 @@ def _integer(value):
 def _snapshot_turn(
     trial_id: str,
     turn: Turn,
-    stream_samples: tuple[StreamSample, ...],
+    response_samples: tuple[OutputEventSample, ...],
 ) -> _TurnFactSnapshot:
     lifecycle = turn.measurements.lifecycle
     request = turn.measurements.request
     return _TurnFactSnapshot(
-        trial_id=trial_id,
-        id=turn.id,
-        session_id=turn.session_id,
-        ordinal=turn.ordinal,
-        status=turn.status,
-        started_at=turn.started_at,
-        finished_at=turn.finished_at,
-        error=turn.error,
-        estimated_input_tokens=turn.estimated_input_tokens,
-        reference_output_tokens=turn.reference_output_tokens,
-        usage=dict(turn.usage),
-        measurements=TurnMeasurements(
-            lifecycle=LifecycleMeasurements(
-                started_ns=lifecycle.started_ns,
-                completed_ns=lifecycle.completed_ns,
-            ),
-            request=RequestMeasurements(
-                attempts=request.attempts,
-                started_ns=request.started_ns,
-                first_output_ns=request.first_output_ns,
-                last_output_ns=request.last_output_ns,
-                stream_finished_ns=request.stream_finished_ns,
-                http_status=request.http_status,
-                chunk_count=request.chunk_count,
-                output_chars=request.output_chars,
-            ),
-        ),
-        metadata=dict(turn.metadata),
-        stream_samples=stream_samples,
+        trial_id,
+        turn.id,
+        turn.session_id,
+        turn.ordinal,
+        turn.status,
+        turn.started_at,
+        turn.finished_at,
+        turn.error,
+        turn.estimated_input_tokens,
+        turn.reference_output_tokens,
+        dict(turn.usage),
+        dict(turn.metadata),
+        response_samples,
+        lifecycle.started_ns,
+        lifecycle.completed_ns,
+        request.attempts,
+        request.response_mode,
+        request.started_ns,
+        request.first_output_ns,
+        request.last_output_ns,
+        request.response_completed_ns,
+        request.http_status,
+        request.output_event_count,
+        request.output_chars,
     )
 
 
 def _raw_turn_row(turn: _TurnFactSnapshot) -> tuple[object, ...]:
-    request = turn.measurements.request
+    measurements = {
+        "lifecycle": {
+            "started_ns": turn.offered_ns,
+            "completed_ns": turn.turn_completed_ns,
+        },
+        "request": {
+            "attempts": turn.attempts,
+            "response_mode": turn.response_mode,
+            "started_ns": turn.request_ns,
+            "first_output_ns": turn.first_ns,
+            "last_output_ns": turn.last_ns,
+            "response_completed_ns": turn.response_completed_ns,
+            "http_status": turn.http_status,
+            "output_event_count": turn.output_event_count,
+            "output_chars": turn.output_chars,
+        },
+    }
     return (
         turn.trial_id,
         turn.id,
@@ -1337,20 +1540,20 @@ def _raw_turn_row(turn: _TurnFactSnapshot) -> tuple[object, ...]:
         turn.error,
         turn.estimated_input_tokens,
         turn.reference_output_tokens,
-        json.dumps(turn.usage, separators=(",", ":"), sort_keys=True),
-        json.dumps(
-            asdict(turn.measurements), separators=(",", ":"), sort_keys=True
-        ),
-        json.dumps(turn.metadata, separators=(",", ":"), sort_keys=True),
-        _integer(turn.measurements.lifecycle.started_ns),
-        _integer(request.started_ns),
-        _integer(request.first_output_ns),
-        _integer(request.last_output_ns),
-        _integer(request.stream_finished_ns),
+        orjson.dumps(turn.usage).decode(),
+        orjson.dumps(measurements).decode(),
+        orjson.dumps(turn.metadata).decode(),
+        _integer(turn.offered_ns),
+        _integer(turn.request_ns),
+        turn.response_mode,
+        _integer(turn.first_ns),
+        _integer(turn.last_ns),
+        _integer(turn.response_completed_ns),
+        turn.output_event_count,
         _integer(turn.usage.get("prompt_tokens")),
         _integer(turn.usage.get("completion_tokens")),
         _integer(turn.usage.get("cached_tokens")),
-        request.attempts,
+        turn.attempts,
         turn.estimated_input_tokens,
     )
 
@@ -1360,6 +1563,38 @@ def _turn_measurements(value: dict[str, Any]) -> TurnMeasurements:
         lifecycle=LifecycleMeasurements(**value["lifecycle"]),
         request=RequestMeasurements(**value["request"]),
     )
+
+
+def _turn_unavailable_reason(
+    name: str,
+    mode: str | None,
+    events: int,
+    completion: int | None,
+    first_ns: object,
+    last_ns: object,
+) -> str:
+    if name in {
+        "ttft",
+        "tpot",
+        "response_drain",
+        "prefill_throughput",
+        "decode_throughput",
+    } and mode == "non_stream":
+        return "non_streaming_response"
+    if name in {"ttft", "response_drain", "prefill_throughput"}:
+        return "no_output_events" if not events else "usage_not_reported"
+    if name in {"tpot", "decode_throughput"}:
+        if events < 2:
+            return "insufficient_output_events"
+        if completion is None:
+            return "usage_not_reported"
+        if completion <= 1:
+            return "insufficient_output_tokens"
+        if not isinstance(first_ns, int) or not isinstance(last_ns, int):
+            return "decode_interval_not_observable"
+        if last_ns <= first_ns:
+            return "decode_interval_not_observable"
+    return "not_observed"
 
 
 def _finite(value) -> bool:

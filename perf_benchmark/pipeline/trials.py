@@ -52,6 +52,7 @@ class _TrialScope:
         self.trial = None
         self.metrics = None
         self.engine = None
+        self.sessions: tuple[Session, ...] = ()
         self.entered = False
         self.observed = False
 
@@ -102,6 +103,7 @@ class _TrialScope:
             trial.metadata = dict(payload["metadata"])
             owner.run.register_trial(trial)
             owner.ctx.trial = trial
+            self.sessions = owner.streaming_input.materialize_sessions(trial)
             trial_ctx = owner.ctx.for_trial(owner.run, trial)
             self.metrics = await owner.metrics_runtime.open_trial(trial)
             owner.ctx.measurements = self.metrics
@@ -121,7 +123,7 @@ class _TrialScope:
                 self.engine.open_ready_window(concurrency)
             sessions: SessionStream = (
                 await _PreparedSessionStream.open(
-                    owner.streaming_input.sessions(trial),
+                    iter(self.sessions),
                     self.engine.prepare_session,
                     concurrency,
                 )
@@ -228,6 +230,7 @@ class _TrialScope:
                 )
                 self.observed = True
         finally:
+            self.sessions = ()
             owner.ctx.measurements = None
             owner.ctx.trial = None
             owner.active = False

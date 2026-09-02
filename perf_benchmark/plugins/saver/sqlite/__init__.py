@@ -30,12 +30,16 @@ from perf_benchmark.pipeline.contracts import (
     TrialRecord,
 )
 from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
-from perf_benchmark.plugins.saver.sqlite.schema import ResultDatabase
+from perf_benchmark.plugins.saver.sqlite.schema import (
+    ResultDatabase,
+    validate_result_database,
+)
 
 
 class SQLiteResultReader:
     def __init__(self, path: Path) -> None:
         self.path = path
+        validate_result_database(path)
 
     @property
     def location(self) -> str:

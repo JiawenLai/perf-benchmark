@@ -10,7 +10,7 @@ class Metrics:
     def __init__(self):
         self.completed = []
 
-    def attach_stream(self, trace):
+    def attach_response(self, trace):
         pass
 
     def record_turn(self, turn):

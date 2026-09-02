@@ -43,8 +43,9 @@ STATISTIC_LABELS = {
 
 _DISTRIBUTION_METRICS = (
     "input_tokens", "output_tokens", "ttft", "tpot", "itl", "e2e",
-    "prefill_throughput", "decode_throughput", "session_duration",
-    "session_turns", "session_first_turn_ttft", "session_subsequent_turn_ttft",
+    "time_to_last_output", "response_drain", "prefill_throughput",
+    "decode_throughput", "session_duration", "session_turns",
+    "session_first_turn_ttft", "session_subsequent_turn_ttft",
 )
 _OPERATIONAL_METRICS = (
     "target_concurrency", "target_active_sessions", "attempts", "retries",

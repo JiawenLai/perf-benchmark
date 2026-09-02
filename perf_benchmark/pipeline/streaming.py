@@ -1,13 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from copy import deepcopy
+from dataclasses import dataclass
 import json
 from typing import cast
 
 import pyarrow as pa
 
-from perf_benchmark.core.models import ContextMode, InputKind, Run, Session, Trial, Turn
+from perf_benchmark.core.models import (
+    ContextMode,
+    InputKind,
+    Metadata,
+    Run,
+    Session,
+    Trial,
+    Turn,
+)
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 
@@ -49,28 +60,45 @@ SELECTED_SCHEMA = pa.schema([
     pa.field("metadata_json", pa.string(), nullable=False),
 ])
 
-async def decode_sessions(
-    batches: ArrowBatchStream,
-    trial: Trial,
-) -> AsyncIterator[Session]:
+@dataclass(frozen=True, slots=True)
+class _TurnPlan:
+    ordinal: int
+    input_kind: InputKind
+    context_mode: ContextMode
+    request_payload_ref: PayloadRef
+    recorded_response_payload_ref: PayloadRef | None
+    estimated_input_tokens: int
+    reference_output_tokens: int | None
+    metadata: Metadata
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionPlan:
+    ordinal: int
+    source_session_id: str
+    turns: tuple[_TurnPlan, ...]
+
+
+def _decode_session_plans(
+    batches: tuple[pa.RecordBatch, ...],
+) -> tuple[_SessionPlan, ...]:
     current_source_id: str | None = None
     current_session_ordinal: int | None = None
-    turns: list[Turn] = []
+    turns: list[_TurnPlan] = []
+    sessions: list[_SessionPlan] = []
     seen: set[str] = set()
 
-    def build_session(source_id: str, ordinal: int, values: list[Turn]) -> Session:
-        metadata_source_id = values[0].metadata.get("source_session_id", source_id)
-        session = Session(
-            id=f"{trial.id}:session-{ordinal}",
-            trial_id=trial.id,
+    def append_session(source_id: str, ordinal: int) -> None:
+        if not turns:
+            raise ValueError(f"session has no Turns: {source_id}")
+        metadata_source_id = turns[0].metadata.get("source_session_id", source_id)
+        sessions.append(_SessionPlan(
             ordinal=ordinal,
-            turns=values,
-            metadata={"source_session_id": metadata_source_id},
-        )
-        session.link()
-        return session
+            source_session_id=str(metadata_source_id),
+            turns=tuple(turns),
+        ))
 
-    async for batch in batches:
+    for batch in batches:
         if not batch.schema.equals(SELECTED_SCHEMA):
             raise TypeError("selection does not match selected Arrow schema")
         for row in batch.to_pylist():
@@ -81,7 +109,7 @@ async def decode_sessions(
                 if source_session_id in seen:
                     raise ValueError(f"session_id is not contiguous: {source_session_id}")
                 assert current_session_ordinal is not None
-                yield build_session(current_source_id, current_session_ordinal, turns)
+                append_session(current_source_id, current_session_ordinal)
                 turns = []
             if source_session_id != current_source_id:
                 if session_ordinal != len(seen):
@@ -112,8 +140,7 @@ async def decode_sessions(
             if context_mode == "recorded" and response_offset is None:
                 raise ValueError("recorded Turn requires an assistant response payload")
             source_turn_id = str(row["turn_id"])
-            turns.append(Turn(
-                id=f"{trial.id}:turn-{session_ordinal}-{ordinal}",
+            turns.append(_TurnPlan(
                 ordinal=ordinal,
                 input_kind=cast(InputKind, input_kind),
                 context_mode=cast(ContextMode, context_mode),
@@ -138,13 +165,46 @@ async def decode_sessions(
             ))
     if current_source_id is not None:
         assert current_session_ordinal is not None
-        yield build_session(current_source_id, current_session_ordinal, turns)
+        append_session(current_source_id, current_session_ordinal)
+    return tuple(sessions)
+
+
+def _materialize_sessions(
+    plans: tuple[_SessionPlan, ...],
+    trial: Trial,
+) -> tuple[Session, ...]:
+    sessions: list[Session] = []
+    for plan in plans:
+        turns = [
+            Turn(
+                id=f"{trial.id}:turn-{plan.ordinal}-{turn.ordinal}",
+                ordinal=turn.ordinal,
+                input_kind=turn.input_kind,
+                context_mode=turn.context_mode,
+                request_payload_ref=turn.request_payload_ref,
+                recorded_response_payload_ref=turn.recorded_response_payload_ref,
+                estimated_input_tokens=turn.estimated_input_tokens,
+                reference_output_tokens=turn.reference_output_tokens,
+                metadata=deepcopy(turn.metadata),
+            )
+            for turn in plan.turns
+        ]
+        session = Session(
+            id=f"{trial.id}:session-{plan.ordinal}",
+            trial_id=trial.id,
+            ordinal=plan.ordinal,
+            turns=turns,
+            metadata={"source_session_id": plan.source_session_id},
+        )
+        session.link()
+        sessions.append(session)
+    return tuple(sessions)
 
 
 class _PreparedSessionStream:
     def __init__(
         self,
-        source: AsyncIterator[Session],
+        source: Iterator[Session],
         prepare_session: Callable[[Session], Awaitable[None]],
         capacity: int,
     ) -> None:
@@ -158,7 +218,7 @@ class _PreparedSessionStream:
     @classmethod
     async def open(
         cls,
-        source: AsyncIterator[Session],
+        source: Iterator[Session],
         prepare_session: Callable[[Session], Awaitable[None]],
         capacity: int,
     ) -> _PreparedSessionStream:
@@ -173,8 +233,8 @@ class _PreparedSessionStream:
     async def _prime(self) -> None:
         while len(self._primed) < self._capacity:
             try:
-                session = await anext(self._source)
-            except StopAsyncIteration:
+                session = next(self._source)
+            except StopIteration:
                 self._done = True
                 break
             await self._prepare_session(session)
@@ -189,10 +249,10 @@ class _PreparedSessionStream:
         if self._done:
             raise StopAsyncIteration
         try:
-            session = await anext(self._source)
-        except StopAsyncIteration:
+            session = next(self._source)
+        except StopIteration:
             self._done = True
-            raise
+            raise StopAsyncIteration from None
         await self._prepare_session(session)
         return session
 
@@ -201,15 +261,17 @@ class _PreparedSessionStream:
             return
         self._closed = True
         self._primed.clear()
-        close = getattr(self._source, "aclose", None)
-        if close is not None:
-            await close()
+        self._source = iter(())
 
 
 class PreparedCorpus:
-    def __init__(self, payloads: BlobStore, selected: tuple[pa.RecordBatch, ...]) -> None:
+    def __init__(
+        self,
+        payloads: BlobStore,
+        plans: tuple[_SessionPlan, ...],
+    ) -> None:
         self.payloads = payloads
-        self.selected = selected
+        self.plans = plans
         self.closed = False
 
     @classmethod
@@ -256,13 +318,21 @@ class PreparedCorpus:
                         break
             ctx.payloads.seal()
             normalized_batches.clear()
+            plans: tuple[_SessionPlan, ...] = ()
             if ctx.cancellation.is_cancelled():
                 await lifecycle.cancel_open()
             else:
                 if not selected_batches:
                     raise ValueError("selector produced no records")
+                plans = await asyncio.to_thread(
+                    _decode_session_plans,
+                    tuple(selected_batches),
+                )
+                if not plans:
+                    raise ValueError("selector produced no records")
+                selected_batches.clear()
                 await lifecycle.complete_open()
-            return cls(ctx.payloads, tuple(selected_batches))
+            return cls(ctx.payloads, plans)
         except BaseException as exc:
             try:
                 await lifecycle.fail_open(
@@ -286,16 +356,13 @@ class PreparedCorpus:
     def payload(self, ref: PayloadRef) -> memoryview:
         return self.payloads.view(ref)
 
-    def sessions(self, trial: Trial) -> AsyncIterator[Session]:
-        async def batches():
-            for batch in self.selected:
-                yield batch
-        return decode_sessions(batches(), trial)
+    def materialize_sessions(self, trial: Trial) -> tuple[Session, ...]:
+        return _materialize_sessions(self.plans, trial)
 
     async def close(self) -> None:
         if self.closed:
             return
-        self.selected = ()
+        self.plans = ()
         self.payloads.close()
         self.closed = True
 
@@ -306,5 +373,4 @@ __all__ = [
     "PreparedCorpus",
     "SELECTED_SCHEMA",
     "_PreparedSessionStream",
-    "decode_sessions",
 ]

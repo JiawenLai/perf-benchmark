@@ -13,7 +13,7 @@ import orjson
 
 from perf_benchmark.core.models import Turn
 from perf_benchmark.pipeline.context import TrialContext
-from perf_benchmark.pipeline.measurement import StreamSample, StreamTrace
+from perf_benchmark.pipeline.measurement import OutputEventSample, ResponseTrace
 from perf_benchmark.runtime.http import ReceivedChunk
 
 MAX_EVENT_BYTES = 1024 * 1024
@@ -25,11 +25,11 @@ class StreamDecoderOverloaded(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class DecodedResponse:
-    trace: StreamTrace
+    trace: ResponseTrace
     continuation_payload: bytes | None
     output_chars: int
     usage: dict[str, int]
-    finished_ns: int | None
+    completed_ns: int | None
     error: BaseException | None
 
 
@@ -49,9 +49,16 @@ class _DecodeState:
         self.on_terminal = on_terminal
         self.buffer = b""
         self.body = bytearray()
-        self.samples: list[StreamSample] = []
+        self.samples: list[OutputEventSample] = []
         self.usage: dict[str, int] = {}
         self.content_parts: list[str] | None = [] if retain_output else None
+        self.reasoning_parts: list[str] | None = [] if retain_output else None
+        self.tool_calls: dict[int, dict[str, Any]] | None = (
+            {} if retain_output else None
+        )
+        self.function_call: dict[str, str] | None = (
+            {"name": "", "arguments": ""} if retain_output else None
+        )
         self.output_chars = 0
         self.first_received_ns: int | None = None
         self.last_received_ns: int | None = None
@@ -81,26 +88,37 @@ class _DecodeState:
                     self._finish_sse()
             except BaseException as exc:
                 self.error = exc
-        continuation = (
-            json.dumps(
-                {
-                    "role": "assistant",
-                    "content": "".join(self.content_parts or ()),
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
-            if self.content_parts is not None and self.error is None
-            else None
-        )
+        continuation = self._continuation() if self.error is None else None
         return DecodedResponse(
-            trace=StreamTrace(self.turn_id, tuple(self.samples)),
+            trace=ResponseTrace(self.turn_id, tuple(self.samples)),
             continuation_payload=continuation,
             output_chars=self.output_chars,
             usage=dict(self.usage),
-            finished_ns=self.last_received_ns,
+            completed_ns=self.last_received_ns,
             error=self.error,
         )
+
+    def _continuation(self) -> bytes | None:
+        if self.content_parts is None:
+            return None
+        message: dict[str, Any] = {
+            "role": "assistant",
+            "content": "".join(self.content_parts),
+        }
+        reasoning = "".join(self.reasoning_parts or ())
+        if reasoning:
+            message["reasoning_content"] = reasoning
+        if self.tool_calls:
+            message["tool_calls"] = [
+                self.tool_calls[index] for index in sorted(self.tool_calls)
+            ]
+        if self.function_call and any(self.function_call.values()):
+            message["function_call"] = self.function_call
+        return json.dumps(
+            message,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
 
     def _feed_sse(self, chunk: bytes, received_ns: int) -> None:
         data = self.buffer + chunk if self.buffer else chunk
@@ -165,7 +183,11 @@ class _DecodeState:
         self.output_chars = len(content) + len(reasoning)
         if self.content_parts is not None:
             self.content_parts.append(content)
-        self.samples.append(StreamSample(1, self.first_received_ns, 0))
+            if reasoning:
+                assert self.reasoning_parts is not None
+                self.reasoning_parts.append(reasoning)
+            self._retain_complete_tool_calls(message)
+        self.output_chars += _tool_output_chars(message)
         self._record_usage(value.get("usage"))
 
     def _apply_value(self, event: dict[str, Any], received_ns: int) -> None:
@@ -189,10 +211,57 @@ class _DecodeState:
                     self.content_parts.append(text)
                 chars += len(text)
             if isinstance(thought, str) and thought:
+                if self.reasoning_parts is not None:
+                    self.reasoning_parts.append(thought)
                 chars += len(thought)
+            chars += self._tool_delta_chars(delta)
         if chars:
             self.output_chars += chars
-            self.samples.append(StreamSample(len(self.samples) + 1, received_ns, chars))
+            self.samples.append(OutputEventSample(
+                len(self.samples) + 1,
+                received_ns,
+                chars,
+            ))
+
+    def _tool_delta_chars(self, delta: dict[str, Any]) -> int:
+        chars = 0
+        tool_calls = delta.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for raw in tool_calls:
+                if not isinstance(raw, dict):
+                    continue
+                function = raw.get("function")
+                if not isinstance(function, dict):
+                    function = {}
+                name = function.get("name")
+                arguments = function.get("arguments")
+                if isinstance(name, str):
+                    chars += len(name)
+                if isinstance(arguments, str):
+                    chars += len(arguments)
+                if self.tool_calls is not None:
+                    _merge_tool_call(self.tool_calls, raw, name, arguments)
+        function = delta.get("function_call")
+        if isinstance(function, dict):
+            for key in ("name", "arguments"):
+                value = function.get(key)
+                if isinstance(value, str):
+                    chars += len(value)
+                    if self.function_call is not None:
+                        self.function_call[key] += value
+        return chars
+
+    def _retain_complete_tool_calls(self, message: dict[str, Any]) -> None:
+        if self.tool_calls is not None:
+            for index, raw in enumerate(message.get("tool_calls") or ()):
+                if isinstance(raw, dict):
+                    self.tool_calls[index] = raw
+        function = message.get("function_call")
+        if self.function_call is not None and isinstance(function, dict):
+            for key in ("name", "arguments"):
+                value = function.get(key)
+                if isinstance(value, str):
+                    self.function_call[key] = value
 
     def _record_usage(self, usage: object) -> None:
         if not isinstance(usage, dict):
@@ -368,12 +437,12 @@ async def consume(
         if isinstance(exc, asyncio.CancelledError) or not handle.terminal.is_set():
             transport_error = exc
     decoded = await handle.finish()
-    ctx.attach_stream(decoded.trace)
+    ctx.attach_response(decoded.trace)
     request = turn.measurements.request
     if decoded.trace.samples:
         request.first_output_ns = decoded.trace.samples[0].received_ns
         request.last_output_ns = decoded.trace.samples[-1].received_ns
-        request.chunk_count = len(decoded.trace.samples)
+        request.output_event_count = len(decoded.trace.samples)
     turn.usage.update(decoded.usage)
     if isinstance(transport_error, StreamDecoderOverloaded):
         ctx.cancellation.cancel(str(transport_error))
@@ -381,13 +450,60 @@ async def consume(
         raise transport_error
     if decoded.error is not None:
         raise decoded.error
-    if decoded.finished_ns is None:
+    if decoded.completed_ns is None:
         raise RuntimeError("OpenAI response completed without bytes")
     return (
         decoded.continuation_payload,
         decoded.output_chars,
-        decoded.finished_ns,
+        decoded.completed_ns,
     )
+
+
+def _tool_output_chars(message: dict[str, Any]) -> int:
+    chars = 0
+    for raw in message.get("tool_calls") or ():
+        if not isinstance(raw, dict):
+            continue
+        function = raw.get("function")
+        if isinstance(function, dict):
+            chars += sum(
+                len(value)
+                for key in ("name", "arguments")
+                if isinstance((value := function.get(key)), str)
+            )
+    function = message.get("function_call")
+    if isinstance(function, dict):
+        chars += sum(
+            len(value)
+            for key in ("name", "arguments")
+            if isinstance((value := function.get(key)), str)
+        )
+    return chars
+
+
+def _merge_tool_call(
+    target: dict[int, dict[str, Any]],
+    raw: dict[str, Any],
+    name: object,
+    arguments: object,
+) -> None:
+    index = raw.get("index")
+    if not isinstance(index, int):
+        index = 0
+    current = target.setdefault(index, {
+        "id": "",
+        "type": "function",
+        "function": {"name": "", "arguments": ""},
+    })
+    for key in ("id", "type"):
+        value = raw.get(key)
+        if isinstance(value, str) and value:
+            current[key] = value
+    function = current["function"]
+    if isinstance(name, str):
+        function["name"] += name
+    if isinstance(arguments, str):
+        function["arguments"] += arguments
 
 
 def _event(line: bytes) -> tuple[bool, dict[str, Any] | None]:

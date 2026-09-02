@@ -56,6 +56,8 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("tpot", "ms/token", TPOT_STATISTICS),
         MetricDefinition("itl", "ms", base),
         MetricDefinition("e2e", "ms", base),
+        MetricDefinition("time_to_last_output", "ms", base),
+        MetricDefinition("response_drain", "ms", base),
         MetricDefinition("prefill_throughput", "tokens/s", throughput),
         MetricDefinition("decode_throughput", "tokens/s", throughput),
         MetricDefinition("session_duration", "ms", base),

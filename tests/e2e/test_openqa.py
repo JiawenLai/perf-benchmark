@@ -85,7 +85,9 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 58
+    assert len(overall) == 60
+    assert overall["offered"]["statistics"]["value"] == 10
+    assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.sweep_points(run.id)) == 2
     repeated = reader.metric_points(
         run.id,
