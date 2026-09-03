@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+import re
 
 import pyarrow as pa
 
@@ -24,6 +25,13 @@ def _next(iterator):
         return next(iterator)
     except StopIteration:
         return _END
+
+
+def _natural_path_key(path: Path) -> tuple[tuple[int, int | str], ...]:
+    return tuple(
+        (1, int(part)) if part.isdigit() else (0, part.casefold())
+        for part in re.split(r"(\d+)", path.name)
+    )
 
 
 class PreparedDatasetSource:
@@ -97,7 +105,7 @@ def resolve_local_files(
         if path.is_dir():
             files.extend(
                 candidate
-                for candidate in sorted(path.iterdir())
+                for candidate in sorted(path.iterdir(), key=_natural_path_key)
                 if candidate.is_file() and candidate.suffix.lower() in suffixes
             )
         elif path.is_file() and path.suffix.lower() in suffixes:

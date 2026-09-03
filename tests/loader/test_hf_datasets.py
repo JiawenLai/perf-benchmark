@@ -97,11 +97,13 @@ async def test_hf_datasets_orders_local_directory(tmp_path, stage_context) -> No
     directory.mkdir()
     (directory / "b.jsonl").write_text('{"question":"b"}\n')
     (directory / "a.jsonl").write_text('{"question":"a"}\n')
+    (directory / "part-10.jsonl").write_text('{"question":"part-10"}\n')
+    (directory / "part-2.jsonl").write_text('{"question":"part-2"}\n')
     rows, _ = await _rows({
         "dataset": "json", "data_files": str(directory), "split": "train",
         "cache_dir": str(tmp_path / "cache"),
     }, stage_context)
-    assert [row["question"] for row in rows] == ["a", "b"]
+    assert [row["question"] for row in rows] == ["a", "b", "part-2", "part-10"]
 
 
 async def test_hf_datasets_does_not_fork_from_loader_thread(
