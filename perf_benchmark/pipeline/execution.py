@@ -15,11 +15,9 @@ from perf_benchmark.core.lifecycle import (
     RUNTIME_PREPARE_FAILED,
     RUNTIME_PREPARE_STARTED,
     SCHEDULER_CONCURRENCY_CHANGED,
-    SESSION_BEFORE_START,
     SESSION_COMPLETED,
     SESSION_STARTED,
     TURN_ATTEMPT_STARTED,
-    TURN_BEFORE_EXECUTE,
     TURN_CANCELLED,
     TURN_COMPLETED,
     TURN_FAILED,
@@ -27,7 +25,7 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.runtime.attempt import AttemptResult, AttemptSignal
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn, require_metadata
+from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.resources import finish_task
 
@@ -156,14 +154,6 @@ class ExecutionEngine:
         if not completed:
             await self.cancel(session, self.ctx.cancellation.reason)
             return
-        payload = await self.ctx.events.intercept(
-            SESSION_BEFORE_START,
-            {"metadata": dict(session.metadata)},
-            stage="scheduler",
-            trial_id=self.trial.id,
-            session_id=session.id,
-        )
-        session.metadata = require_metadata(payload["metadata"], event=SESSION_BEFORE_START)
         prepared = self._take_ready(session.turns[0])
         if prepared is None:
             raise RuntimeError("Session entered execution without a ready request")
@@ -234,15 +224,6 @@ class ExecutionEngine:
         )
 
     async def _run_turn(self, session, turn, prepared, history):
-        payload = await self.ctx.events.intercept(
-            TURN_BEFORE_EXECUTE,
-            {"metadata": dict(turn.metadata)},
-            stage="executor",
-            trial_id=self.trial.id,
-            session_id=session.id,
-            turn_id=turn.id,
-        )
-        turn.metadata = require_metadata(payload["metadata"], event=TURN_BEFORE_EXECUTE)
         if turn.measurements.total_started_ns is None:
             turn.measurements.total_started_ns = perf_counter_ns()
         turn.start()

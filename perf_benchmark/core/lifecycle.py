@@ -33,10 +33,8 @@ TRIAL_STARTED = "trial.started"
 TRIAL_BEFORE_START = "trial.before_start"
 TRIAL_COMPLETED = "trial.completed"
 SESSION_STARTED = "session.started"
-SESSION_BEFORE_START = "session.before_start"
 SESSION_COMPLETED = "session.completed"
 TURN_STARTED = "turn.started"
-TURN_BEFORE_EXECUTE = "turn.before_execute"
 TURN_COMPLETED = "turn.completed"
 TURN_FAILED = "turn.failed"
 TURN_CANCELLED = "turn.cancelled"
@@ -44,7 +42,6 @@ TURN_ATTEMPT_STARTED = "turn.attempt.started"
 TURN_ATTEMPT_COMPLETED = "turn.attempt.completed"
 TURN_ATTEMPT_CANCELLED = "turn.attempt.cancelled"
 TURN_ATTEMPT_FAILED = "turn.attempt.failed"
-REQUEST_BEFORE_SEND = "request.before_send"
 REQUEST_QUEUED = "request.queued"
 REQUEST_STARTED = "request.started"
 REQUEST_FIRST_OUTPUT = "request.first_output"
@@ -69,9 +66,6 @@ INTERCEPTOR_EVENTS = frozenset(
     {
         RUN_BEFORE_START,
         TRIAL_BEFORE_START,
-        SESSION_BEFORE_START,
-        TURN_BEFORE_EXECUTE,
-        REQUEST_BEFORE_SEND,
     }
 )
 
@@ -79,9 +73,6 @@ INTERCEPTOR_FIELDS = MappingProxyType(
     {
         RUN_BEFORE_START: frozenset({"name", "metadata"}),
         TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
-        SESSION_BEFORE_START: frozenset({"metadata"}),
-        TURN_BEFORE_EXECUTE: frozenset({"metadata"}),
-        REQUEST_BEFORE_SEND: frozenset({"url", "headers", "parameters"}),
     }
 )
 
@@ -131,7 +122,6 @@ __all__ = [
     "METRICS_UNAVAILABLE",
     "NORMALIZATION_BATCH_COMPLETED",
     "NORMALIZATION_RECORD_FAILED",
-    "REQUEST_BEFORE_SEND",
     "REQUEST_CANCELLED",
     "REQUEST_COMPLETED",
     "REQUEST_FAILED",
@@ -161,7 +151,6 @@ __all__ = [
     "SCHEDULER_WORKER_STOPPED",
     "SELECTOR_BATCH_COMPLETED",
     "SELECTOR_COMPLETED",
-    "SESSION_BEFORE_START",
     "SESSION_COMPLETED",
     "SESSION_STARTED",
     "TRIAL_BEFORE_START",
@@ -171,7 +160,6 @@ __all__ = [
     "TURN_ATTEMPT_COMPLETED",
     "TURN_ATTEMPT_FAILED",
     "TURN_ATTEMPT_STARTED",
-    "TURN_BEFORE_EXECUTE",
     "TURN_CANCELLED",
     "TURN_COMPLETED",
     "TURN_FAILED",

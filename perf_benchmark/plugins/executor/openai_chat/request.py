@@ -65,9 +65,9 @@ def build_chat_request(turn, history, options, ctx):
             or parameters.get("ignore_eos") is not True
             or any(parameters.get(key) for key in ("stop", "stop_token_ids"))
         ):
-            raise ValueError("request hook changed the fixed output contract")
+            raise ValueError("request parameters violate the fixed output contract")
         if natural and parameters.get("ignore_eos") is True:
-            raise ValueError("request hook changed the natural output contract")
+            raise ValueError("request parameters violate the natural output contract")
         effective_stream = parameters.get("stream")
         if not isinstance(effective_stream, bool):
             raise TypeError("request stream must be a boolean")

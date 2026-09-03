@@ -55,14 +55,15 @@ class TrialController:
         try:
             async with AsyncExitStack() as resources:
                 try:
-                    payload = await self.ctx.events.intercept(
+                    payload = await self.ctx.events.emit(
                         TRIAL_BEFORE_START,
                         {"name": trial.name, "metadata": dict(trial.metadata)},
                         stage="scheduler",
                         trial_id=trial.id,
                     )
                     if (
-                        not isinstance(payload["name"], str)
+                        not isinstance(payload, dict)
+                        or not isinstance(payload["name"], str)
                         or not payload["name"]
                     ):
                         raise TypeError("trial.before_start requires a non-empty name")

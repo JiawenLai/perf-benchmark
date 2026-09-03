@@ -74,10 +74,7 @@ class HookRegistry:
 
 
 def create_registry() -> HookRegistry:
-    from perf_benchmark.hooks.request_parameters import register
-
     registry = HookRegistry()
-    register(registry)
     load_entrypoints(registry)
     return registry
 

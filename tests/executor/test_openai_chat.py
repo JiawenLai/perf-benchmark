@@ -681,21 +681,16 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     assert not hasattr(turn, "response_messages")
 
 
-@pytest.mark.parametrize("initial_stream", [True, False])
+@pytest.mark.parametrize("stream", [True, False])
 @pytest.mark.parametrize("include_usage", [None, False, True])
-async def test_request_hook_changes_body_and_selects_matching_decoder(
-    initial_stream, include_usage, trial_context, tmp_path
+async def test_executor_settings_build_body_and_select_matching_decoder(
+    stream, include_usage, trial_context
 ):
-    from perf_benchmark.pipeline.hooks import HookContext, create_registry
-    from perf_benchmark.runtime.events import EventDispatcher
-
     requests = []
     parameters = {
-        "stream": not initial_stream,
         "ignore_eos": True,
         "thinking": True,
         "temperature": 0.1,
-        "model": "hook-model",
         "max_tokens": 5,
     }
     if include_usage is not None:
@@ -720,23 +715,17 @@ async def test_request_hook_changes_body_and_selects_matching_decoder(
     app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         ctx = trial_context("executor")
-        ctx.events = EventDispatcher(
-            ctx.domain_run,
-            create_registry(),
-            {
-                "events": {
-                    "request.before_send": [
-                        {"hook": "request-parameters", "settings": {"parameters": parameters}}
-                    ]
-                }
-            },
-            HookContext(ctx.domain_run.id, ctx.domain_run.name, tmp_path),
-        )
         turn = await _turn(ctx, "turn", "question")
+        turn.requested_output_tokens = None
         ctx.payloads.seal()
         runtime = HttpExecutorRuntime(
             OpenAIChatExecutor(),
-            {"base_url": str(server.make_url("")), "model": "default", "stream": initial_stream},
+            {
+                "base_url": str(server.make_url("")),
+                "model": "configured-model",
+                "stream": stream,
+                "request_defaults": parameters,
+            },
             1,
         )
         try:
@@ -746,15 +735,17 @@ async def test_request_hook_changes_body_and_selects_matching_decoder(
             await runtime.close()
             await ctx.events.close()
 
-    assert ctx.domain_run.event_counts["request.before_send"] == 1
     (body,) = requests
     assert body["messages"] == [{"role": "user", "content": "question"}]
-    assert body["model"] == "hook-model" and body["max_tokens"] == 5
+    assert body["model"] == "configured-model" and body["max_tokens"] == 5
     assert body["ignore_eos"] is True and body["thinking"] is True
-    assert body["temperature"] == 0.1 and body["stream"] is not initial_stream
+    assert body["temperature"] == 0.1 and body["stream"] is stream
     assert result.status == "succeeded"
-    assert result.request.response_mode == ("non_stream" if initial_stream else "stream")
-    if initial_stream:
+    assert result.request.response_mode == ("stream" if stream else "non_stream")
+    assert parameters.get("stream_options") == (
+        None if include_usage is None else {"include_usage": include_usage}
+    )
+    if not stream:
         assert "stream_options" not in body
         assert result.request.first_output_ns is None and result.trace.samples == ()
     else:

@@ -13,15 +13,20 @@ from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE_CONFIG = PROJECT_ROOT / "examples" / "openqa-ollama.yaml"
 
 
-async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None:
+@pytest.mark.parametrize("config_name", ["openqa-ollama.yaml", "openqa-non-stream.yaml"])
+async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_name) -> None:
     requests = []
     sensitive = "SENSITIVE_PROMPT_BODY"
 
     async def complete(request):
         requests.append(await request.json())
+        if not requests[-1]["stream"]:
+            return web.json_response({
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 21, "completion_tokens": 2, "total_tokens": 23},
+            })
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         await response.write(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n')
@@ -51,15 +56,15 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
             for index in range(10)
         )
     )
-    config, base_dir = load_config(EXAMPLE_CONFIG)
+    config, base_dir = load_config(PROJECT_ROOT / "examples" / config_name)
     config["logging"] = {"level": "WARNING", "stream": "stderr"}
     config["pipeline"]["loader"]["settings"]["data_files"] = [str(source)]
     config["pipeline"]["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
     config["pipeline"]["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
     config["pipeline"]["executor"]["settings"]["model"] = "mock"
-    config["pipeline"]["scheduler"]["settings"] = {
-        "concurrencies": [1, 2],
-        "repetitions": 2,
+    config["pipeline"]["scheduler"] = {
+        "plugin": "sweep-concurrency",
+        "settings": {"concurrencies": [1, 2], "repetitions": 2},
     }
     config["pipeline"]["metrics"]["settings"] = {
         "steady": {"min_ratio": 0.9, "min_duration_s": 0.000001}
@@ -107,9 +112,16 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
         window="overall",
         names={"ttft"},
     )
-    assert "p50_median" in repeated["ttft"]["statistics"]
+    if config_name == "openqa-ollama.yaml":
+        assert "p50_median" in repeated["ttft"]["statistics"]
+        assert run.event_counts["request.first_output"] == 40
+    else:
+        assert all(body["stream"] is False and body["temperature"] == 0.1 for body in requests)
+        assert "request.first_output" not in run.event_counts
+        assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
+            "non_stream"
+        }
     assert run.event_counts["run.completed"] == 1
-    assert run.event_counts["request.first_output"] == 40
     assert not hasattr(run, "events")
     database_bytes = Path(run.artifacts["database"]).read_bytes()
     assert sensitive.encode() not in database_bytes
@@ -119,7 +131,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
 @pytest.mark.real_e2e
 @pytest.mark.parametrize(
     "config_name,expected_turns",
-    [("openqa-ollama.yaml", 30), ("openqa-request-hook.yaml", 10)],
+    [("openqa-ollama.yaml", 30), ("openqa-non-stream.yaml", 10)],
 )
 @pytest.mark.skipif(
     os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
@@ -132,7 +144,7 @@ async def test_openqa_example_with_real_ollama(tmp_path, config_name, expected_t
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
     assert reader.summary(run.id)["turn_count"] == expected_turns
-    if config_name == "openqa-request-hook.yaml":
+    if config_name == "openqa-non-stream.yaml":
         assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
             "non_stream"
         }

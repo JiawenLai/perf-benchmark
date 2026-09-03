@@ -159,7 +159,7 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                 if not connection.healthy or connection.handle is not None:
                     raise RuntimeError("previous duplex Attempt has not safely ended")
                 if (spec.url, spec.headers) != (connection.request.url, connection.request.headers):
-                    raise ValueError("cannot change an open Session connection via request Hook")
+                    raise ValueError("cannot change the URL or headers of an open Session connection")
                 connection.done = asyncio.Event()
                 loop = asyncio.get_running_loop()
                 handle = self.decoder.open(

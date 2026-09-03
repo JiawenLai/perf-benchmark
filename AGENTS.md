@@ -110,14 +110,13 @@ loader
 
 ## Hook 规则
 
-Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor Event 可以修改数据流。
+Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.before_start` 可以 inline 拦截；其余事件只能后台观察。
 
 - 具体 Hook 放在 `perf_benchmark/hooks/`；契约、注册和加载集中在 `pipeline/hooks.py`，事件分发与后台 worker 放在 `runtime/events.py`。
 - `run.before_start` 只允许修改 name 和 metadata。
 - `trial.before_start` 只允许修改 name 和 metadata，不允许修改 parameters。
-- `session.before_start` 只允许修改 metadata。
-- `turn.before_execute` 只允许修改 metadata。
-- `request.before_send` 只允许修改 URL、headers 和不含 messages 的小型 parameters。
+- Session/Turn metadata 在准备阶段由 Normalization / Selector Plugin 生成；请求 URL、headers 和参数由 Executor Plugin 构造，可读取当前 Turn 和 Attempt。执行期间 Hook 不修改这些数据。
+- inline 权限按固定事件白名单校验，非法模式和未知事件配置启动时立即失败。
 - ID、parent ID、ordinal、status、measurements、并发和取消决策始终由底座或 Stage Plugin 管理。
 - Fact Hook 通过后台 worker 观察不可变 snapshot。
 - Background Hook 失败只记录日志和计数，不改变 Run 状态。

@@ -1,17 +1,7 @@
-name: openqa-request-hook
+name: openqa-non-stream
 logging:
   level: INFO
   stream: stderr
-hooks:
-  events:
-    request.before_send:
-    - hook: request-parameters
-      mode: inline
-      settings:
-        parameters:
-          stream: false
-          temperature: 0.1
-          think: false
 pipeline:
   loader:
     plugin: hf-datasets
@@ -37,10 +27,12 @@ pipeline:
     settings:
       base_url: http://127.0.0.1:11434
       model: qwen3.5:0.8b
-      stream: true
+      stream: false
       timeout_seconds: 60
       request_defaults:
         max_tokens: 50
+        temperature: 0.1
+        think: false
   scheduler:
     plugin: closed-loop
     settings:
@@ -54,6 +46,6 @@ pipeline:
   saver:
     plugin: sqlite
     settings:
-      path: debug/results/openqa-request-hook.db
+      path: debug/results/openqa-non-stream.db
   exporter:
     plugin: console

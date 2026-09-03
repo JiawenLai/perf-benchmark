@@ -8,8 +8,6 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
-from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
@@ -20,7 +18,7 @@ from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
 
 
 @asynccontextmanager
-async def execution(run_context, url, settings, policy=None, hook=None, count=2, mode="live"):
+async def execution(run_context, url, settings, policy=None, executor=None, count=2, mode="live"):
     run = Run(name="attempts")
     run.prepare()
     run.start()
@@ -31,15 +29,6 @@ async def execution(run_context, url, settings, policy=None, hook=None, count=2,
             "metrics": {"plugin": "standard", "settings": {"memory_limit": "64MB"}},
         }
     )
-    if hook:
-        registry = HookRegistry()
-        registry.register(HookSpec("request", lambda settings: hook, "request interceptor"))
-        ctx.events = EventDispatcher(
-            run,
-            registry,
-            {"events": {"request.before_send": [{"hook": "request"}]}},
-            HookContext(run.id, run.name, ctx.base_dir),
-        )
     trial = Trial(parameters={"concurrency": 1})
     run.register_trial(trial)
     trial.start()
@@ -72,7 +61,9 @@ async def execution(run_context, url, settings, policy=None, hook=None, count=2,
         collector = await metrics.open_trial(trial)
         scope.push_async_callback(collector.close)
         await sink.write_trial(trial)
-        runtime = HttpExecutorRuntime(OpenAIChatExecutor(), {"base_url": url, "model": "normal"}, 1)
+        runtime = HttpExecutorRuntime(
+            executor or OpenAIChatExecutor(), {"base_url": url, "model": "normal"}, 1
+        )
         trial_ctx = ctx.for_trial(run, trial, collector)
         engine = ExecutionEngine(
             run,
@@ -152,12 +143,13 @@ async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
 async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_context):
     calls, requests = [], []
 
-    class Hook:
-        async def handle(self, event, payload, ctx):
-            calls.append((event.turn_id, event.attempt, payload["parameters"]["model"]))
-            if fault == "model" and event.turn_id == "turn-0" and event.attempt == 1:
-                payload["parameters"]["model"] = "invalid"
-            return payload
+    class Executor(OpenAIChatExecutor):
+        def build_request(self, turn, history, options, ctx):
+            spec = super().build_request(turn, history, options, ctx)
+            calls.append((turn.id, options["attempt"], spec.parameters["model"]))
+            if fault == "model" and turn.id == "turn-0" and options["attempt"] == 1:
+                spec.parameters["model"] = "invalid"
+            return spec
 
     class Policy(SessionScheduler):
         def retry_delay(self, result, ctx):
@@ -180,7 +172,7 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
     async with TestServer(app) as server:
-        async with execution(run_context, str(server.make_url("")), {}, Policy(), Hook()) as (
+        async with execution(run_context, str(server.make_url("")), {}, Policy(), Executor()) as (
             engine,
             session,
             ctx,

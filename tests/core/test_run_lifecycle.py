@@ -43,4 +43,4 @@ def test_require_metadata_copies_nested_json_values() -> None:
 )
 def test_require_metadata_rejects_non_json_values(value, message) -> None:
     with pytest.raises(TypeError, match=message):
-        require_metadata(value, event="turn.before_execute")
+        require_metadata(value, event="trial.before_start")

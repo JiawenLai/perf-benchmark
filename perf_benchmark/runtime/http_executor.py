@@ -4,16 +4,13 @@ from __future__ import annotations
 
 from abc import abstractmethod
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from contextlib import AsyncExitStack
-from copy import deepcopy
-import json
 from time import perf_counter_ns
 
 import aiohttp
 
-from perf_benchmark.core.lifecycle import REQUEST_BEFORE_SEND
 from perf_benchmark.pipeline.contracts import ExecutorPlugin
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.attempt import AttemptResult
@@ -80,7 +77,6 @@ class HttpExecutorRuntime:
         options = {"settings": self.settings, "session": session, "attempt": attempt}
         spec = self.plugin.build_request(turn, dict(history), options, ctx)
         spec.retain_output = turn.context_mode == "live" and session.turns[-1] is not turn
-        await intercept_request(spec, session, turn, ctx, attempt)
         task = asyncio.create_task(self._prepare(spec))
         self._preparations.add(task)
         task.add_done_callback(self._prepared_done)
@@ -205,26 +201,3 @@ class HttpExecutorRuntime:
                 await self.release(prepared)
             if self._preparation_error is not None:
                 raise self._preparation_error
-
-
-async def intercept_request(spec, session, turn, ctx, attempt):
-    request = await ctx.events.intercept(
-        REQUEST_BEFORE_SEND,
-        {"url": spec.url, "headers": dict(spec.headers), "parameters": deepcopy(spec.parameters)},
-        stage="executor",
-        trial_id=ctx.trial.id,
-        session_id=session.id,
-        turn_id=turn.id,
-        attempt=attempt,
-    )
-    if not isinstance(request["url"], str) or not all(
-        isinstance(request[key], Mapping) for key in ("headers", "parameters")
-    ):
-        raise TypeError("request.before_send requires url, headers and parameters")
-    parameters = dict(request["parameters"])
-    if "messages" in parameters:
-        raise ValueError("request parameters must not contain messages")
-    if len(json.dumps(parameters, ensure_ascii=False).encode()) > 64 * 1024:
-        raise ValueError("inline request parameters exceed 64 KiB")
-    spec.url, spec.parameters = request["url"], parameters
-    spec.headers = {str(k): str(v) for k, v in request["headers"].items()}

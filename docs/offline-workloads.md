@@ -154,7 +154,7 @@ uv run perf-benchmark dataset compare examples/corpus/compare.yaml
 离线工具不保存任何服务凭据；benchmark 鉴权继续用现有 Executor 环境变量设置。
 
 `output_policy: fixed` 在发送时启用 `ignore_eos: true`，`max_tokens` 来自逐轮目标；
-显式 stop/stop_token_ids、冲突的 ignore_eos、替代 max_completion_tokens 或 Hook 改写定长
+显式 stop/stop_token_ids、冲突的 ignore_eos、替代 max_completion_tokens 或请求参数违反定长
 契约都会失败。`natural` 不强制 EOS 忽略，不能与 fixed 混合出结论。
 服务返回的 `prompt_tokens`、`completion_tokens`、`finish_reason=length` 都匹配才通过定长
 检查；HTTP 错误、缺 usage、长度不符都不能冒充通过。

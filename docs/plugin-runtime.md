@@ -1,6 +1,7 @@
 # Plugin、Hook 与公共执行模板
 
-Plugin 提供阶段能力与策略，Hook 修改白名单输入或观察不可变事实，底座执行操作并维护状态和资源。
+Plugin 提供阶段能力与策略；Hook 仅在 Run / Trial 开始前修改 name、metadata，其余事件后台观察不可变事实。
+底座执行操作并维护状态和资源。
 所有阶段接口位于 `pipeline/contracts.py`；显式注册、`settings_schema` 和 `create_registry()` 导入规则不变。
 
 ## 八个阶段
@@ -30,16 +31,17 @@ def create_decoder(self, request) -> ResponseDecoder: ...
 
 `options` 包含本 Executor 的 settings、当前 Session 和 attempt 编号。`history` 只包含本 Session
 允许保留的 continuation。`HttpRequestSpec` 保存 URL、headers、小型 parameters、method、响应
-mode（json/sse/binary）和 streaming 标记。`build_body(spec)` 在线程中、请求 Hook 之后调用，
+mode（json/sse/binary）和 streaming 标记。`build_body(spec)` 在 build_request 完成后在线程中调用，
 可以返回 PreparedBody、aiohttp JsonPayload、FormData 或 bytes。FormData 必须每次打开新的文件。
 parameters 是请求 body 中的小型字段；messages、音频等正文内容不能放入其中。
 Chat 继续将 mmap view 放入 PreparedBody.segments，避免重新复制完整请求。
 
-request.before_send 可以修改 model、temperature、max_tokens、stream、ignore_eos、thinking、stream_options 等字段。
-Chat 在 Hook 完成后根据最终 stream 选择 JSON/SSE decoder 与计时模式；stream=False 会移除 stream_options。
-流式请求的 include_usage 默认 True，但尊重 Hook 或 request_defaults 显式设置的 False。
+Chat 的 settings 配置 model、stream、headers，request_defaults 配置 temperature、max_tokens、
+ignore_eos、thinking、stream_options 等小型参数。Turn 提供的 requested_output_tokens 优先于默认 max_tokens。
+Chat 根据最终 stream 选择 JSON/SSE decoder 与计时模式；stream=False 会移除 stream_options。
+流式请求的 include_usage 默认 True，但尊重 request_defaults 显式设置的 False。
 ignore_eos、thinking 等扩展字段按原结构透传，服务端支持哪些名称与取值由具体协议决定。
-已声明 fixed/natural 的数据集仍校验输出长度与 EOS 约定，Hook 不能悄悄改变该测试语义。
+已声明 fixed/natural 的数据集仍校验输出长度与 EOS 约定，最终请求参数必须满足该测试语义。
 
 Decoder 在有界解码 worker 中运行：
 
@@ -53,9 +55,9 @@ Decoder 在有界解码 worker 中运行：
 - `audio_ms` 描述本次输出的可播放时长。request.playback 计算连续模拟播放位置，并扣除音频缓冲耗尽后的空档；
   截断时仅可保留已消费且协议有效的内容，不能将全部收到的音频视为已播放。
 
-HttpExecutorRuntime 拥有请求 Hook、异步准备任务、aiohttp 传输、超时、最早可观测接收时间戳、
+HttpExecutorRuntime 拥有异步准备任务、aiohttp 传输、超时、最早可观测接收时间戳、
 有界解码池、取消与资源释放。每次 Attempt 都有新的 decoder 和发送资源。Runtime 返回 AttemptResult，
-不修改 Turn.measurements。request Hooks 每次 Attempt 恰好一次；首次准备在进入 ready window 前完成。
+不修改 Turn.measurements。每次 Attempt 通过 Executor Plugin 重新构造请求；首次准备在进入 ready window 前完成。
 
 ## Duplex 适配器
 
@@ -68,8 +70,8 @@ build_request 返回 DuplexRequestSpec。runtime 设置 `(turn_id, attempt)` key
 
 收发并行，连接按 Session 持有。取消先停止输入，再发送取消/截断消息，等待同 Attempt 的终止确认。
 `cancel_timeout_seconds` 默认 2 秒；未收到确认、主动断开或传输失败时标记不可恢复，拒绝后续发送。
-取消当前生成与 close_session 分离。持久连接的 URL/headers 不能在后续 Attempt 修改；请求参数仍逐次
-经过 Hook。测试适配器验证了发送尚未结束时接收、取消、迟到事件过滤及播放位置截断。
+取消当前生成与 close_session 分离。持久连接的 URL/headers 不能在后续 Attempt 修改；请求参数由
+Adapter 的 build_request 逐次构造。测试适配器验证了发送尚未结束时接收、取消、迟到事件过滤及播放位置截断。
 
 ## Scheduler 和 TurnControl
 
@@ -85,7 +87,8 @@ trial_specs 的多个 Trial 严格串行。默认 worker 与 ready window 的容
 默认 retry.max_attempts=1（含首次），启用重试后 retry.delay_s 默认 0.2 秒。默认重试连接错误、超时、
 临时断流和 HTTP 429/502/503/504，包括已有部分输出的失败。重试期间保留 Session 名额，in_flight 为 0。
 失败输出不进入重试上下文。自定义 retry_delay 可以显式允许其他服务错误，例如首次故意错误 model 的 400。
-请求修改通过 request.before_send Hook 完成，事件带 attempt 编号；Hook 异常直接使工具执行失败。
+Executor Plugin 的 build_request 可读取 options["attempt"]，按 Turn / Attempt 构造不同请求；
+Scheduler 只决定是否以及何时重试。请求构造异常使工具执行失败，不伪造尚未准入的 Attempt。
 
 plan_attempt 返回 AttemptPlan。首版触发条件为 after_outputs 或 after_first_output_ms（二选一），
 动作 action 为 cancel 或 fail（客户端主动断开）。解码 worker 判断输出计数，单个计时器判断首输出后的
@@ -98,38 +101,46 @@ retain_partial 控制 live continuation。无效的未完成工具调用不能�
 
 ## Hook 权限
 
-| Event | 可修改字段 |
-| --- | --- |
-| run.before_start / trial.before_start | name、metadata |
-| session.before_start / turn.before_execute | metadata |
-| request.before_send | URL、headers、不含 messages 的小型 parameters（≤64 KiB） |
-| Fact events | 后台观察不可变 snapshot |
+| Event | 模式 | 可修改字段 |
+| --- | --- | --- |
+| run.before_start | inline | name、metadata |
+| trial.before_start | inline | name、metadata，不含 parameters |
+| 其余事件 | background | 无；观察不可变 snapshot |
+
+权限由固定事件白名单决定。省略 mode 时按事件选择上述模式；显式配置错误模式或未知事件在启动时立即失败。
+调用统一使用 `await events.emit(name, payload, ...)`。两个 inline 事件要求 mapping 输入与处理结果，
+返回结果经过字段白名单校验后合并回原始输入，未返回的字段保留原值；没有订阅者时也执行该校验。
+Hook 返回 None 时继续使用当前输入。name 的非空字符串校验与 metadata 的 JSON 值校验由 Run / Trial 调用方负责。
+两个 inline interceptor 按订阅顺序执行，完成后才继续；异常中止执行。Session、Turn、Request 路径
+只发出 session.started、turn.started、request.queued、request.started 等事实，后台返回值不改变执行输入。
+Session/Turn metadata 在准备阶段由 Normalization / Selector Plugin 生成，请求 URL、headers、参数由 Executor Plugin 构造。
 
 Hook 不持有 TurnControl、runtime、metrics writer 或 result sink。metadata 不作为调度命令。
 Fact Hook 可延迟、丢观察事件、独立失败；正式测量、取消、重试、场景判定与持久化均不依赖它。
+后台 worker 是同一事件循环中的协程；Hook 必须自行将阻塞 I/O 或重计算移出事件循环。
 
 `hooks/` 只放具体实现，每个 Hook 一个模块；`__init__.py` 仅声明包用途。
 `pipeline/hooks.py` 定义 HookContext、LifecycleHook、HookSpec、HookRegistry，并负责默认注册与外部 Hook 加载。
 `runtime/events.py` 负责事件分发、拦截字段校验、后台 worker 与清理。
 新增 Hook 从 `perf_benchmark.pipeline.hooks` 导入契约和注册类型。
-内置 `request-parameters` Hook 的生产实现位于 `perf_benchmark/hooks/request_parameters.py`，
-已在默认 HookRegistry 注册。通过下面的 events 配置启用，无需配置 modules 或 manifests：
+请求参数通过 Executor settings 配置：
 
 ```yaml
-hooks:
-  events:
-    request.before_send:
-      - hook: request-parameters
-        mode: inline
-        settings:
-          parameters:
-            stream: false
-            temperature: 0.1
+pipeline:
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:11434
+      model: qwen3.5:0.8b
+      stream: false
+      request_defaults:
+        max_tokens: 50
+        temperature: 0.1
+        think: false
 ```
 
-只覆盖列出的参数，嵌套对象整体替换；配置和每次调用均复制嵌套值，修改不会泄漏到后续请求。
-messages 不允许通过该 Hook 替换。所有 Hook 完成后，Executor Plugin 仍校验最终参数并可拒绝。
-完整八阶段示例见 [openqa-request-hook.yaml](../examples/openqa-request-hook.yaml)，其中使用本地 Ollama。
+request_defaults 每次构造请求时复制，嵌套参数修改不会泄漏到后续请求；messages 正文由数据集与会话上下文提供。
+完整八阶段示例见 [openqa-non-stream.yaml](../examples/openqa-non-stream.yaml)，其中使用本地 Ollama。
 
 ## 结果和配置
 
@@ -144,8 +155,8 @@ ResultReader.attempt_records 独立读取每次尝试。Turn 主指标使用最�
 cancelled_attempts、policy_cancelled 按每次 Attempt 的实际 request-start cohort 计数。
 
 expected_status / expected_http_status 只判断场景预期，不改写实际请求状态或成功率。
-任一已配置预期未满足使上层执行失败；预期故障不使 Run 失败，也不算成功请求。底座、Hook 或事实处理故障
-始终使 Run 失败。没有场景配置时按普通请求终态收口。
+任一已配置预期未满足使上层执行失败；预期故障不使 Run 失败，也不算成功请求。底座、inline Hook 或核心事实
+处理故障使 Run 失败；后台 Hook 失败只记录日志和计数。没有场景配置时按普通请求终态收口。
 
 在原有完整八阶段配置中替换 Scheduler settings：
 

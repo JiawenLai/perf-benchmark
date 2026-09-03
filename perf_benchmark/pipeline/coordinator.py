@@ -159,7 +159,7 @@ class Coordinator:
                 HookContext(run.id, run.name, root),
             )
             own(resources, dispatcher.close)
-            before = await dispatcher.intercept(
+            before = await dispatcher.emit(
                 RUN_BEFORE_START,
                 {
                     "name": run.name,
@@ -168,7 +168,8 @@ class Coordinator:
                 stage="coordinator",
             )
             if (
-                not isinstance(before["name"], str)
+                not isinstance(before, dict)
+                or not isinstance(before["name"], str)
                 or not before["name"]
             ):
                 raise TypeError("run.before_start requires a non-empty name")

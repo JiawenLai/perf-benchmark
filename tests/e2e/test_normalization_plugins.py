@@ -569,17 +569,17 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
         await server.close()
 
 
-async def test_request_hook_error_is_a_tool_failure_without_fake_attempt(tmp_path):
-    from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
+async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(tmp_path):
+    from perf_benchmark.plugins import create_registry
+    from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 
-    registry = HookRegistry()
+    class Broken(OpenAIChatExecutor):
+        def build_request(self, turn, history, options, ctx):
+            raise RuntimeError("request preparation bug")
 
-    class Broken:
-        async def handle(self, event, payload, ctx):
-            raise RuntimeError("interceptor bug")
-
-    registry.register(HookSpec("broken", lambda settings: Broken(), "fail in request interception"))
-    source, database = tmp_path / "hook.jsonl", tmp_path / "hook.db"
+    registry = create_registry()
+    registry.register(stage="executor", name="broken", description="fail in preparation")(Broken)
+    source, database = tmp_path / "preparation.jsonl", tmp_path / "preparation.db"
     _write(
         source,
         {
@@ -591,9 +591,9 @@ async def test_request_hook_error_is_a_tool_failure_without_fake_attempt(tmp_pat
         },
     )
     config = _config(source, "openai-messages", {}, "http://127.0.0.1:1", database)
-    config["hooks"] = {"events": {"request.before_send": [{"hook": "broken"}]}}
-    with pytest.raises(RuntimeError, match="interceptor bug"):
-        await Coordinator(hook_registry=registry).execute(config, base_dir=tmp_path)
+    config["pipeline"]["executor"]["plugin"] = "broken"
+    with pytest.raises(RuntimeError, match="request preparation bug"):
+        await Coordinator(registry).execute(config, base_dir=tmp_path)
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
         assert connection.execute("SELECT count(*) FROM attempts").fetchone() == (0,)

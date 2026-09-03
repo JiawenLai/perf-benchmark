@@ -72,7 +72,7 @@ close()        -> close mmap and temporary file
 
 `PreparedCorpus` 是 preparation 的公开边界，持有 sealed BlobStore 和不可变 plans。每个 sweep
 Trial 在 `trial.start()` 前从相同 plans 一次性构造全部轻量 Session/Turn；嵌套 metadata 深复制，
-因此 Trial 与 Hook 修改互不影响。执行期间不再调用 Arrow `to_pylist()`、`json.loads()` 或构造领域
+因此不同 Trial 的 metadata 修改互不影响。执行期间不再调用 Arrow `to_pylist()`、`json.loads()` 或构造领域
 对象。正文仍只有 `PayloadRef`，不会因全量领域对象物化而复制。正常、取消和失败路径都由
 PreparedCorpus 独占 BlobStore 的关闭；Trial 结束后立即释放该 Trial 的 Session/Turn。
 
@@ -237,5 +237,6 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 
 八个阶段分别使用 ABC，不共享空父类。HTTP 适配器只实现 build_request/create_decoder；
 Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。Scheduler 的默认模板
-提供准入、plan_attempt、retry_delay、next_turn、run_turn。Hook 只修改白名单或观察事实。
+提供准入、plan_attempt、retry_delay、next_turn、run_turn。仅 run.before_start、trial.before_start
+允许 inline Hook 修改 name、metadata；其余事件只能后台观察不可变事实。请求由 Executor Plugin 构造。
 完整签名、场景配置、结果语义和验收依据见 [公共执行模板](plugin-runtime.md)。

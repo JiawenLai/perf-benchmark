@@ -145,7 +145,13 @@ class EventDispatcher:
                 stage,
                 dict(event.data),
             )
+        original = None
         current = payload
+        if name in INTERCEPTOR_EVENTS:
+            if not isinstance(payload, Mapping):
+                raise TypeError(f"{name} requires a mapping payload")
+            original = dict(payload)
+            current = dict(original)
         for hook_name, hook in inline:
             try:
                 result = await hook.handle(event, current, self._context.for_stage(stage))
@@ -154,6 +160,13 @@ class EventDispatcher:
                 raise
             if result is not None:
                 current = result
+        if original is not None:
+            if not isinstance(current, Mapping):
+                raise TypeError(f"{name} must return a mapping")
+            unknown = set(current) - set(INTERCEPTOR_FIELDS[name])
+            if unknown:
+                raise ValueError(f"{name} returned unsupported fields: {', '.join(sorted(unknown))}")
+            return {**original, **dict(current)}
         if background:
             snapshot = _freeze(
                 event.to_dict() if payload is None else payload
@@ -166,25 +179,6 @@ class EventDispatcher:
                 except asyncio.QueueFull:
                     self._run.dropped_hook_event_count += 1
         return current
-
-    async def intercept(
-        self,
-        name: str,
-        payload: Mapping[str, Any],
-        **event_fields: Any,
-    ) -> dict[str, Any]:
-        if name not in INTERCEPTOR_EVENTS:
-            raise ValueError(f"not an interceptor event: {name}")
-        original = dict(payload)
-        result = await self.emit(name, dict(original), **event_fields)
-        if not isinstance(result, Mapping):
-            raise TypeError(f"{name} must return a mapping")
-        unknown = set(result) - set(INTERCEPTOR_FIELDS[name])
-        if unknown:
-            raise ValueError(
-                f"{name} returned unsupported fields: {', '.join(sorted(unknown))}"
-            )
-        return {**original, **dict(result)}
 
     async def _work(self, worker: _Worker) -> None:
         while True:
