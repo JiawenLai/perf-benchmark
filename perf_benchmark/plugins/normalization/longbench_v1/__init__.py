@@ -1,10 +1,15 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, fixed_tokens, required_text, token_texts
 
 
+@register_plugin(
+    stage="normalization",
+    name="longbench_v1",
+    description="Normalize LongBench v1 question rows",
+)
 class LongbenchV1Normalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
                          settings: Mapping[str, Any]):
@@ -18,9 +23,4 @@ class LongbenchV1Normalization(AdapterNormalization):
                     token_texts(question), fixed_tokens(output_tokens))
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec("longbench_v1", "normalization", LongbenchV1Normalization,
-                                 "Normalize LongBench v1 question rows"))
-
-
-__all__ = ["LongbenchV1Normalization", "register"]
+__all__ = ["LongbenchV1Normalization"]

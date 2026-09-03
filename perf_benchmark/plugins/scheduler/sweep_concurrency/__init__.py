@@ -2,12 +2,17 @@ from __future__ import annotations
 
 from perf_benchmark.pipeline.contracts import TrialSpec
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler._closed_loop import (
     run_closed_loop,
 )
 
 
+@register_plugin(
+    stage="scheduler",
+    name="sweep-concurrency",
+    description="Sequential closed-loop concurrency sweep",
+)
 class SweepConcurrencyScheduler:
     async def schedule(self, trials, ctx: StageContext) -> None:
         values = ctx.settings.get("concurrencies")
@@ -40,15 +45,4 @@ class SweepConcurrencyScheduler:
                     await run_closed_loop(execution, concurrency, ctx)
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "sweep-concurrency",
-            "scheduler",
-            SweepConcurrencyScheduler,
-            "Sequential closed-loop concurrency sweep",
-        )
-    )
-
-
-__all__ = ["SweepConcurrencyScheduler", "register"]
+__all__ = ["SweepConcurrencyScheduler"]

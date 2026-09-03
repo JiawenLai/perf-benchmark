@@ -43,7 +43,7 @@ from perf_benchmark.pipeline.contracts import (
     SweepPointRecord,
     TrialRecord,
 )
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.saver.sqlite.schema import (
     ResultDatabase,
     validate_result_database,
@@ -373,6 +373,11 @@ class SQLiteResultSink:
         )
 
 
+@register_plugin(
+    stage="saver",
+    name="sqlite",
+    description="Persist windowed Trial and sweep-point metrics",
+)
 class SQLiteSaver:
     async def open(self, run: Run, ctx: StageContext) -> SQLiteResultSink:
         value = ctx.settings.get("path")
@@ -481,20 +486,8 @@ def _json_object(value: str) -> dict[str, Any]:
     return decoded
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "sqlite",
-            "saver",
-            SQLiteSaver,
-            "Persist windowed Trial and sweep-point metrics",
-        )
-    )
-
-
 __all__ = [
     "SQLiteResultReader",
     "SQLiteResultSink",
     "SQLiteSaver",
-    "register",
 ]

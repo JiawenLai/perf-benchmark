@@ -1,10 +1,15 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, fixed_tokens, required_text, token_texts
 
 
+@register_plugin(
+    stage="normalization",
+    name="rerank",
+    description="Normalize rerank query and document rows",
+)
 class RerankNormalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
                          settings: Mapping[str, Any]):
@@ -21,9 +26,4 @@ class RerankNormalization(AdapterNormalization):
                     token_texts(query, *documents), fixed_tokens(0), input_kind="rerank")
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec("rerank", "normalization", RerankNormalization,
-                                 "Normalize rerank query and document rows"))
-
-
-__all__ = ["RerankNormalization", "register"]
+__all__ = ["RerankNormalization"]

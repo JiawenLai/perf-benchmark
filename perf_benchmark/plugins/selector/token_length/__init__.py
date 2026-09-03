@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.selector._arrow import metadata_query, select_batches, selected_batches
 
 
+@register_plugin(
+    stage="selector",
+    name="token-length",
+    description="Select complete Sessions whose every Turn meets token limits",
+)
 class TokenLengthSelector:
     def select(self, source, run: Run, ctx):
         required = ("input_tokens_gt", "output_tokens_lt", "limit")
@@ -68,15 +73,4 @@ class TokenLengthSelector:
         return select_batches(source, run, ctx, select)
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "token-length",
-            "selector",
-            TokenLengthSelector,
-            "Select complete Sessions whose every Turn meets token limits",
-        )
-    )
-
-
-__all__ = ["TokenLengthSelector", "register"]
+__all__ = ["TokenLengthSelector"]

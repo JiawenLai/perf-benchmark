@@ -15,7 +15,7 @@ from perf_benchmark.pipeline.datasets import (
     PreparedDatasetSource,
     resolve_local_files,
 )
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 
 _BUILDERS = {"text", "csv", "json", "parquet", "arrow"}
 _SUFFIXES = {
@@ -27,6 +27,11 @@ _SUFFIXES = {
 }
 
 
+@register_plugin(
+    stage="loader",
+    name="hf-datasets",
+    description="Prepare cached local or Hugging Face datasets and iterate Arrow batches",
+)
 class HFDatasetsLoader:
     async def open(self, run: Run, ctx: StageContext) -> DatasetSource:
         del run
@@ -223,13 +228,4 @@ def _data_files(dataset: str, value: object, base_dir: Path) -> object:
     return resolved
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "hf-datasets",
-        "loader",
-        HFDatasetsLoader,
-        "Prepare cached local or Hugging Face datasets and iterate Arrow batches",
-    ))
-
-
-__all__ = ["HFDatasetsLoader", "register"]
+__all__ = ["HFDatasetsLoader"]

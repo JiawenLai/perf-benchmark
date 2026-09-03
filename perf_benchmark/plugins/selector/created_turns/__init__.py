@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.selector._arrow import metadata_query, select_batches, selected_batches
 
 
+@register_plugin(
+    stage="selector",
+    name="created-turns",
+    description="Select the earliest complete Session prefixes by Turn creation time",
+)
 class CreatedTurnsSelector:
     def select(self, source, run: Run, ctx):
         limit = int(ctx.settings.get("limit", 0))
@@ -60,15 +65,4 @@ class CreatedTurnsSelector:
         return select_batches(source, run, ctx, select)
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "created-turns",
-            "selector",
-            CreatedTurnsSelector,
-            "Select the earliest complete Session prefixes by Turn creation time",
-        )
-    )
-
-
-__all__ = ["CreatedTurnsSelector", "register"]
+__all__ = ["CreatedTurnsSelector"]

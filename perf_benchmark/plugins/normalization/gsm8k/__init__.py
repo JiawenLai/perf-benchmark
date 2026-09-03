@@ -1,10 +1,15 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, required_text, token_texts
 
 
+@register_plugin(
+    stage="normalization",
+    name="gsm8k",
+    description="Normalize GSM8K question and answer rows",
+)
 class GSM8KNormalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
                          settings: Mapping[str, Any]):
@@ -18,9 +23,4 @@ class GSM8KNormalization(AdapterNormalization):
                     token_texts(prompt), token_texts(answer))
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec("gsm8k", "normalization", GSM8KNormalization,
-                                 "Normalize GSM8K question and answer rows"))
-
-
-__all__ = ["GSM8KNormalization", "register"]
+__all__ = ["GSM8KNormalization"]

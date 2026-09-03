@@ -21,6 +21,21 @@ loader -> normalization -> selector -> PreparedCorpus
 | saver | 后台序列化和逐批提交唯一持久化 SQLite artifact |
 | exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
 
+## Plugin 注册与配置选择
+
+Plugin 使用 `@register_plugin(stage=..., name=..., description=...)` 在实现旁直接登记。
+装饰器创建不可变 `PluginSpec`，返回原类或无参工厂；不包装执行方法、不创建运行实例，
+也不将名称等元数据重复附加到 Plugin 类或实例。
+
+`plugins.create_registry()` 内的显式导入触发登记，再浅拷贝默认目录供 Coordinator 使用。
+每个副本独立持有 `(stage, name)` 字典并共享不可变定义；修改或替换一个副本不影响其他
+副本或默认目录。导入列表定义可用实现，`pipeline.<stage>.plugin/settings` 决定本次运行
+选择哪个实现及其配置。未选中的实现仍被导入，但不会创建 Stage 运行实例。
+
+`StageRegistry.register()` 是同一个装饰器接口，重复键默认报错；测试在独立 Registry 上
+显式使用 `replace=True` 替换实现。默认目录在启动导入阶段登记，运行期间不修改；不提供
+自动发现、类路径配置、别名、热重载或导入失败 fallback。Hook 注册机制独立于此接口。
+
 ## Preparation
 
 Loader 不理解 Session、Turn 或 `created_at`，也不排序。同步 Dataset reader 每次通过一次

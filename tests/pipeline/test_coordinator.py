@@ -1,7 +1,7 @@
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.plugins import create_registry
 
 
@@ -30,13 +30,13 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
 
 def test_plugin_replacement_is_explicit() -> None:
     registry = StageRegistry()
-    first = PluginSpec("sample", "selector", object, "first")
-    second = PluginSpec("sample", "selector", object, "second")
-    registry.register(first)
+    registry.register(stage="selector", name="sample", description="first")(object)
+    first = registry.resolve("selector", "sample")
     with pytest.raises(ValueError, match="already registered"):
-        registry.register(second)
-    registry.register(second, replace=True)
-    assert registry.resolve("selector", "sample") is second
+        registry.register(stage="selector", name="sample", description="second")(object)
+    assert registry.resolve("selector", "sample") is first
+    registry.register(stage="selector", name="sample", description="second", replace=True)(object)
+    assert registry.resolve("selector", "sample").description == "second"
 
 
 async def test_loader_binding_is_required() -> None:

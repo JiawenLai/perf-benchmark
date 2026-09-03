@@ -56,6 +56,36 @@ pipeline:
 `perf-benchmark/datasets`。缓存始终启用，不提供容量、LRU 或运行中清理接口。停止 benchmark
 后可以直接删除该目录。Hub 数据遵守 `HF_HUB_OFFLINE=1`，离线未命中时立即失败。
 
+## 新增 Stage Plugin
+
+在 `perf_benchmark/plugins/<stage>/<plugin>/` 实现该 Stage 的接口，并使用装饰器登记。
+例如，一个只导出 Run 名称的 Exporter：
+
+```python
+import asyncio
+
+from perf_benchmark.plugins import register_plugin
+
+
+@register_plugin(
+    stage="exporter",
+    name="run-name",
+    description="Print the completed Run name",
+)
+class RunNameExporter:
+    async def export(self, run_id, results, ctx):
+        summary = await asyncio.to_thread(results.summary, run_id)
+        await asyncio.to_thread(print, summary["name"])
+```
+
+在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入新模块，然后在
+配置中选择 `pipeline.exporter.plugin: run-name`，其余七个 Stage 仍须配置。不再为每个
+Plugin 编写注册函数，也不在入口逐个调用注册方法；已有配置名称和 settings 格式不变。
+
+装饰器只登记定义，不创建实例。`create_registry()` 返回独立的目录副本，Coordinator
+按配置创建和管理 Plugin；未选中的实现仍会导入，但不会启动其运行资源。完整规则见
+[Plugin 注册与配置选择](docs/architecture.md#plugin-注册与配置选择)。
+
 ## 安装与测试
 
     uv sync

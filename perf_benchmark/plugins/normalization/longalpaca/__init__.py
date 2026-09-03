@@ -1,10 +1,15 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, optional_text, required_text, token_texts
 
 
+@register_plugin(
+    stage="normalization",
+    name="longalpaca",
+    description="Normalize LongAlpaca instruction rows",
+)
 class LongAlpacaNormalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
                          settings: Mapping[str, Any]):
@@ -19,9 +24,4 @@ class LongAlpacaNormalization(AdapterNormalization):
                     token_texts(prompt), token_texts(answer))
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec("longalpaca", "normalization", LongAlpacaNormalization,
-                                 "Normalize LongAlpaca instruction rows"))
-
-
-__all__ = ["LongAlpacaNormalization", "register"]
+__all__ = ["LongAlpacaNormalization"]

@@ -1,10 +1,15 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, fixed_tokens, token_texts
 
 
+@register_plugin(
+    stage="normalization",
+    name="embedding",
+    description="Normalize embedding input rows",
+)
 class EmbeddingNormalization(AdapterNormalization):
     def normalize_record(self, record: Mapping[str, Any], source_order: int,
                          settings: Mapping[str, Any]):
@@ -21,9 +26,4 @@ class EmbeddingNormalization(AdapterNormalization):
                     token_texts(*texts), fixed_tokens(0), input_kind="embedding")
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec("embedding", "normalization", EmbeddingNormalization,
-                                 "Normalize embedding input rows"))
-
-
-__all__ = ["EmbeddingNormalization", "register"]
+__all__ = ["EmbeddingNormalization"]

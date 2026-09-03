@@ -5,7 +5,7 @@ import pytest
 
 from perf_benchmark.pipeline.contracts import TurnExecutionResult
 from perf_benchmark.pipeline.coordinator import Coordinator
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
 from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
@@ -153,7 +153,7 @@ def pipeline_resources(*, fail=None, cancel=None):
             Exporter,
         ),
     ):
-        registry.register(PluginSpec("test", stage, factory, "test resource boundary"))
+        registry.register(stage=stage, name="test", description="test resource boundary")(factory)
     config = {
         "logging": {"level": "WARNING"},
         "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES},
@@ -177,6 +177,34 @@ async def test_run_and_trial_resources_close_once(tmp_path):
         assert run.event_counts[f"{stage}.completed"] == 1
         assert not run.event_counts.get(f"{stage}.failed", 0)
         assert not run.event_counts.get(f"{stage}.cancelled", 0)
+
+
+async def test_configuration_constructs_only_selected_plugin_and_passes_settings(tmp_path):
+    coordinator, config, _, _ = pipeline_resources()
+    executor = coordinator.registry.resolve("executor", "test").entrypoint
+    constructed = []
+    bound_settings = []
+
+    @coordinator.registry.register(stage="executor", name="selected", description="selected executor")
+    class SelectedExecutor:
+        def __init__(self):
+            constructed.append("selected")
+
+        async def bind(self, run, ctx):
+            bound_settings.append(dict(ctx.settings))
+            return await executor().bind(run, ctx)
+
+    @coordinator.registry.register(stage="executor", name="unused", description="unused executor")
+    class UnusedExecutor:
+        def __init__(self):
+            pytest.fail("configuration did not select this executor")
+
+    config["pipeline"]["executor"] = {"plugin": "selected", "settings": {"marker": "configured"}}
+    assert constructed == []
+    run = await coordinator.execute(config, base_dir=tmp_path)
+    assert run.status == "succeeded"
+    assert constructed == ["selected"]
+    assert bound_settings == [{"marker": "configured"}]
 
 
 @pytest.mark.parametrize("failure", ["runtime.prepare", "collector.finalize"])

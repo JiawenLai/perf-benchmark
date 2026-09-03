@@ -3,13 +3,18 @@ from __future__ import annotations
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ResultPublisher
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.metrics.standard.runtime import (
     StandardMetricsCollector,
     StandardMetricsRuntime,
 )
 
 
+@register_plugin(
+    stage="metrics",
+    name="standard",
+    description="Run-level five-window metrics and repetition aggregates",
+)
 class StandardMetrics:
     async def bind(
         self,
@@ -24,20 +29,8 @@ class StandardMetrics:
         return runtime
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "standard",
-            "metrics",
-            StandardMetrics,
-            "Run-level five-window metrics and repetition aggregates",
-        )
-    )
-
-
 __all__ = [
     "StandardMetrics",
     "StandardMetricsCollector",
     "StandardMetricsRuntime",
-    "register",
 ]

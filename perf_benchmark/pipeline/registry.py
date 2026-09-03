@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-from typing import Callable
+from typing import Callable, TypeVar
 
 from perf_benchmark.core.errors import PluginNotFound
 
 logger = logging.getLogger("perf_benchmark.pipeline.registry")
+FactoryT = TypeVar("FactoryT", bound=Callable[[], object])
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,17 +28,35 @@ class StageRegistry:
     def __init__(self) -> None:
         self._specs: dict[tuple[str, str], PluginSpec] = {}
 
-    def register(self, spec: PluginSpec, *, replace: bool = False) -> None:
-        if spec.stage not in self.STAGES:
-            raise ValueError(f"unknown stage: {spec.stage}")
-        key = (spec.stage, spec.name)
-        if key in self._specs and not replace:
-            raise ValueError(f"plugin already registered: {spec.stage}:{spec.name}")
-        self._specs[key] = spec
-        logger.debug(
-            "registered stage plugin stage=%s plugin=%s replace=%s",
-            spec.stage, spec.name, replace,
-        )
+    def register(
+        self,
+        *,
+        stage: str,
+        name: str,
+        description: str,
+        settings_schema: Callable[[dict], dict] | None = None,
+        replace: bool = False,
+    ) -> Callable[[FactoryT], FactoryT]:
+        """Register a class or factory without constructing or wrapping it."""
+        def decorate(factory: FactoryT) -> FactoryT:
+            if stage not in self.STAGES:
+                raise ValueError(f"unknown stage: {stage}")
+            key = (stage, name)
+            if key in self._specs and not replace:
+                raise ValueError(f"plugin already registered: {stage}:{name}")
+            self._specs[key] = PluginSpec(name, stage, factory, description, settings_schema)
+            logger.debug(
+                "registered stage plugin stage=%s plugin=%s replace=%s", stage, name, replace,
+            )
+            return factory
+
+        return decorate
+
+    def copy(self) -> StageRegistry:
+        """Copy the directory while sharing immutable plugin definitions."""
+        registry = StageRegistry()
+        registry._specs = self._specs.copy()
+        return registry
 
     def resolve(self, stage: str, name: str) -> PluginSpec:
         try:

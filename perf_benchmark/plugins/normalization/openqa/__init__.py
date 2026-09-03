@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import (
     AdapterNormalization,
     Draft,
@@ -10,6 +10,11 @@ from perf_benchmark.plugins.normalization._support import (
 )
 
 
+@register_plugin(
+    stage="normalization",
+    name="openqa",
+    description="Normalize OpenQA rows to canonical chat snapshots",
+)
 class OpenQANormalization(AdapterNormalization):
     def normalize_record(
         self,
@@ -33,11 +38,4 @@ class OpenQANormalization(AdapterNormalization):
         )
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "openqa", "normalization", OpenQANormalization,
-        "Normalize OpenQA rows to canonical chat snapshots",
-    ))
-
-
-__all__ = ["OpenQANormalization", "register"]
+__all__ = ["OpenQANormalization"]

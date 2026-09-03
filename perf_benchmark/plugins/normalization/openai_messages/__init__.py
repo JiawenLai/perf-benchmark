@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.normalization._support import (
     AdapterNormalization,
     Draft,
@@ -18,6 +18,11 @@ from perf_benchmark.plugins.normalization._support import (
 )
 
 
+@register_plugin(
+    stage="normalization",
+    name="openai-messages",
+    description="Normalize OpenAI message request snapshots",
+)
 class OpenAIMessagesNormalization(AdapterNormalization):
     def normalize_record(
         self,
@@ -92,13 +97,4 @@ def _message_text(message: Mapping[str, Any]) -> str:
     return content if isinstance(content, str) else compact_json_text(message)
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(PluginSpec(
-        "openai-messages",
-        "normalization",
-        OpenAIMessagesNormalization,
-        "Normalize OpenAI message request snapshots",
-    ))
-
-
-__all__ = ["OpenAIMessagesNormalization", "register"]
+__all__ = ["OpenAIMessagesNormalization"]

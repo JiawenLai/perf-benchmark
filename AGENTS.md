@@ -82,7 +82,8 @@ loader
 - Plugin 接口定义在 `perf_benchmark/pipeline/contracts.py`。
 - Plugin 实现在 `perf_benchmark/plugins/<stage>/<plugin>/` 下。
 - Plugin 表示 Stage 的具体能力实现，不区分内置、外部或第三方来源。
-- 新增 Plugin 后必须在 `perf_benchmark/plugins/__init__.py` 中显式注册，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
+- Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=...)` 登记类或无参工厂；新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
+- 默认目录只保存定义；`create_registry()` 返回独立字典副本，Coordinator 按配置创建 Plugin。测试替换使用注入的独立 `StageRegistry`，不修改默认目录。
 - Stage 元数据属于 `PluginSpec`，不要在 Plugin 实例中重复定义名称、版本等属性。
 - 协议相关的请求构造和响应解析必须保留在 Executor Plugin 内。
 - retry、并发、速率和 admission 策略必须放在 Scheduler Plugin 或其私有策略内。

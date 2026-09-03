@@ -7,10 +7,15 @@ from rich.console import Console
 from perf_benchmark.core.lifecycle import EXPORTER_OUTPUT_COMPLETED
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ResultReader
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.exporter.console.render import render_report
 
 
+@register_plugin(
+    stage="exporter",
+    name="console",
+    description="Render benchmark and sweep metric tables in the terminal",
+)
 class ConsoleExporter:
     def __init__(self, console: Console | None = None) -> None:
         self._console = console
@@ -33,15 +38,4 @@ class ConsoleExporter:
         )
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "console",
-            "exporter",
-            ConsoleExporter,
-            "Render benchmark and sweep metric tables in the terminal",
-        )
-    )
-
-
-__all__ = ["ConsoleExporter", "register"]
+__all__ = ["ConsoleExporter"]

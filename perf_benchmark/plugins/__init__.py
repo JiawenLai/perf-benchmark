@@ -1,49 +1,32 @@
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.plugins.executor.openai_chat import register as register_executor
-from perf_benchmark.plugins.exporter.console import register as register_exporter
-from perf_benchmark.plugins.loader.hf_datasets import register as register_hf_datasets
-from perf_benchmark.plugins.metrics.standard import register as register_metrics
-from perf_benchmark.plugins.normalization.embedding import register as register_embedding
-from perf_benchmark.plugins.normalization.gsm8k import register as register_gsm8k
-from perf_benchmark.plugins.normalization.longalpaca import register as register_longalpaca
-from perf_benchmark.plugins.normalization.longbench_v1 import register as register_longbench
-from perf_benchmark.plugins.normalization.openai_messages import register as register_openai_messages
-from perf_benchmark.plugins.normalization.openqa import register as register_normalization
-from perf_benchmark.plugins.normalization.rerank import register as register_rerank
-from perf_benchmark.plugins.normalization.sharegpt import register as register_sharegpt
-from perf_benchmark.plugins.saver.sqlite import register as register_saver
-from perf_benchmark.plugins.scheduler.closed_loop import register as register_scheduler
-from perf_benchmark.plugins.scheduler.sweep_concurrency import (
-    register as register_sweep_scheduler,
-)
-from perf_benchmark.plugins.selector.token_length import register as register_selector
-from perf_benchmark.plugins.selector.created_turns import register as register_created_turns
 
-
-def register_plugins(registry: StageRegistry) -> None:
-    register_hf_datasets(registry)
-    register_normalization(registry)
-    register_gsm8k(registry)
-    register_openai_messages(registry)
-    register_longbench(registry)
-    register_sharegpt(registry)
-    register_longalpaca(registry)
-    register_embedding(registry)
-    register_rerank(registry)
-    register_selector(registry)
-    register_created_turns(registry)
-    register_executor(registry)
-    register_scheduler(registry)
-    register_sweep_scheduler(registry)
-    register_metrics(registry)
-    register_saver(registry)
-    register_exporter(registry)
+_catalog = StageRegistry()
+register_plugin = _catalog.register
 
 
 def create_registry() -> StageRegistry:
-    registry = StageRegistry()
-    register_plugins(registry)
-    return registry
+    """Load the explicit plugin catalog and return an isolated directory."""
+    # These imports execute decorators, not plugin constructors. Keep them local
+    # so register_plugin is available before an implementation imports it back.
+    from perf_benchmark.plugins.executor import openai_chat  # noqa: F401
+    from perf_benchmark.plugins.exporter import console  # noqa: F401
+    from perf_benchmark.plugins.loader import hf_datasets  # noqa: F401
+    from perf_benchmark.plugins.metrics import standard  # noqa: F401
+    from perf_benchmark.plugins.normalization import (  # noqa: F401
+        embedding,
+        gsm8k,
+        longalpaca,
+        longbench_v1,
+        openai_messages,
+        openqa,
+        rerank,
+        sharegpt,
+    )
+    from perf_benchmark.plugins.saver import sqlite  # noqa: F401
+    from perf_benchmark.plugins.scheduler import closed_loop, sweep_concurrency  # noqa: F401
+    from perf_benchmark.plugins.selector import created_turns, token_length  # noqa: F401
+
+    return _catalog.copy()
 
 
-__all__ = ["create_registry", "register_plugins"]
+__all__ = ["create_registry", "register_plugin"]

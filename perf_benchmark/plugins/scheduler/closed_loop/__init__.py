@@ -2,12 +2,17 @@ from __future__ import annotations
 
 from perf_benchmark.pipeline.contracts import TrialSpec
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler._closed_loop import (
     run_closed_loop,
 )
 
 
+@register_plugin(
+    stage="scheduler",
+    name="closed-loop",
+    description="One bounded fixed-concurrency Trial",
+)
 class ClosedLoopScheduler:
     async def schedule(self, trials, ctx: StageContext) -> None:
         if "concurrency" not in ctx.settings:
@@ -25,15 +30,4 @@ class ClosedLoopScheduler:
             await run_closed_loop(execution, concurrency, ctx)
 
 
-def register(registry: StageRegistry) -> None:
-    registry.register(
-        PluginSpec(
-            "closed-loop",
-            "scheduler",
-            ClosedLoopScheduler,
-            "One bounded fixed-concurrency Trial",
-        )
-    )
-
-
-__all__ = ["ClosedLoopScheduler", "register"]
+__all__ = ["ClosedLoopScheduler"]
