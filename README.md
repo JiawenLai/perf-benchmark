@@ -33,7 +33,7 @@ Normalization 当前显式注册：
 Normalization 将正文顺序追加到临时 BlobStore，只把 offset/length 和轻量 metadata 交给
 Selector；Selector 完成排序、过滤、limit 和最终 ordinal。Excel 不属于支持格式。
 
-Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
+Canonical Turn 使用由 Plugin 约定的非空 `input_kind`（现有 normalization 输出 chat、embedding、rerank）和
 `context_mode=snapshot|recorded|live` 描述执行语义。`snapshot` 的 ref 是完整请求输入；
 `recorded` 使用数据集 assistant 回复续接；`live` 使用上一轮实测回复续接。ShareGPT 默认只跑
 第一组问答，显式启用 `multi_turn` 后才运行完整对话；`live_continuation` 还要求
@@ -48,8 +48,13 @@ Selector 还提供 `created-turns`：按 `(created_at, source_order)` 精确选�
 入选 Session 都是从首轮开始的前缀。Sweep Trial 重放同一个 PreparedCorpus，不会重新加载、
 normalization 或复制正文。
 
-`embedding`、`rerank` 本次只有 normalization；与 `openai-chat` 配对会按 `input_kind`
-立即失败。
+`embedding`、`rerank` 当前提供正式 normalization；执行端的 HTTP JSON、multipart、binary 和
+Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件目前仍为 `openai-chat`。
+Plugin 基类、Hook 边界与重试/取消用法见 [公共执行模板](docs/plugin-runtime.md)。
+
+内置 `request-parameters` Hook 可通过 YAML 修改请求 body 的小型参数，生产实现在
+`perf_benchmark/hooks/implementations/request_parameters.py`；[完整示例](examples/openqa-request-hook.yaml)演示通过 Hook
+切换非流式请求并修改 temperature。Hook 的最终参数仍由 Executor Plugin 校验。
 
 本地结构化文件默认由 Hugging Face Datasets 在 benchmark 开始前完成解析和 Arrow cache
 构建。第二次读取相同文件和 loader settings 时复用 HF cache；本地文件 prepare 不联网。
@@ -76,6 +81,7 @@ pipeline:
 import asyncio
 
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.pipeline.contracts import ExporterPlugin
 
 
 @register_plugin(
@@ -83,7 +89,7 @@ from perf_benchmark.plugins import register_plugin
     name="run-name",
     description="Print the completed Run name",
 )
-class RunNameExporter:
+class RunNameExporter(ExporterPlugin):
     async def export(self, run_id, results, ctx):
         summary = await asyncio.to_thread(results.summary, run_id)
         await asyncio.to_thread(print, summary["name"])
@@ -131,7 +137,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 `examples/gsm8k-openai.yaml`、`examples/sharegpt-recorded-openai.yaml` 和
 `examples/swe-openai-messages.yaml`。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite 只保存四层状态、时间和 metric points，
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 4 保存四层状态、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
 

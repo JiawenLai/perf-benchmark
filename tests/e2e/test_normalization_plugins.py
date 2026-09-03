@@ -12,7 +12,7 @@ import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
-from perf_benchmark.plugins.executor.openai_chat.response import StreamDecoderOverloaded
+from perf_benchmark.runtime.response import StreamDecoderOverloaded
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -51,7 +51,11 @@ def _config(
             },
             "executor": {
                 "plugin": "openai-chat",
-                "settings": {"base_url": base_url, "model": "mock", "request_defaults": {"max_tokens": 3}},
+                "settings": {
+                    "base_url": base_url,
+                    "model": "mock",
+                    "request_defaults": {"max_tokens": 3},
+                },
             },
             "scheduler": {
                 "plugin": "closed-loop",
@@ -94,15 +98,22 @@ def _write(path, record):
     path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("tail, expected", [
-    (b"data: [DONE]\r\n\r\n", "succeeded"),
-    (b"", "failed"),
-    (b"data: [DONE]\r\n", "failed"),
-    (b'data: {"private-response-body": bad}\r\n\r\n', "failed"),
-    (b'data: {"error":{"message":"private-response-body"}}\r\n\r\n', "failed"),
-])
+@pytest.mark.parametrize(
+    "tail, expected",
+    [
+        (b"data: [DONE]\r\n\r\n", "succeeded"),
+        (b"", "failed"),
+        (b"data: [DONE]\r\n", "failed"),
+        (b'data: {"private-response-body": bad}\r\n\r\n', "failed"),
+        (b'data: {"error":{"message":"private-response-body"}}\r\n\r\n', "failed"),
+    ],
+)
 async def test_stream_completion_and_safe_partial_results_are_persisted(
-    tmp_path, caplog, capsys, tail, expected,
+    tmp_path,
+    caplog,
+    capsys,
+    tail,
+    expected,
 ):
     release = asyncio.Event()
 
@@ -122,13 +133,16 @@ async def test_stream_completion_and_safe_partial_results_are_persisted(
         return response
 
     source, database = tmp_path / "stream.jsonl", tmp_path / "stream.db"
-    _write(source, {
-        "id": "request",
-        "token_name": "session",
-        "created": "2026-09-03T00:00:00Z",
-        "messages": [{"role": "user", "content": "private-request-body"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
-    })
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "session",
+            "created": "2026-09-03T00:00:00Z",
+            "messages": [{"role": "user", "content": "private-request-body"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+        },
+    )
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
@@ -141,9 +155,12 @@ async def test_stream_completion_and_safe_partial_results_are_persisted(
     def read_results():
         reader = SQLiteResultReader(database)
         summary = reader.summary(run.id)
-        trial, = reader.trials(run.id)
+        (trial,) = reader.trials(run.id)
         points = reader.metric_points(
-            run.id, scope="trial", scope_id=trial["trial_id"], window="overall",
+            run.id,
+            scope="trial",
+            scope_id=trial["trial_id"],
+            window="overall",
             names={"succeeded", "failed"},
         )
         return summary, trial, points
@@ -161,9 +178,13 @@ async def test_stream_completion_and_safe_partial_results_are_persisted(
 
 @pytest.mark.parametrize("stop", ["disconnect", "cancel", "overload"])
 async def test_interrupted_http_stream_keeps_partial_results_and_closes_resources(
-    tmp_path, monkeypatch, caplog, capsys, stop,
+    tmp_path,
+    monkeypatch,
+    caplog,
+    capsys,
+    stop,
 ):
-    from perf_benchmark.plugins.executor.openai_chat.response import CHUNK_QUEUE_CAPACITY
+    from perf_benchmark.runtime.response import CHUNK_QUEUE_CAPACITY
 
     loop = asyncio.get_running_loop()
     entered, pending, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -217,18 +238,25 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
         return response
 
     source, database = tmp_path / "interrupted.jsonl", tmp_path / "interrupted.db"
-    _write(source, {
-        "id": "request", "token_name": "session", "created": "2026-09-03T00:00:00Z",
-        "messages": [{"role": "user", "content": "question"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
-    })
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "session",
+            "created": "2026-09-03T00:00:00Z",
+            "messages": [{"role": "user", "content": "question"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+        },
+    )
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         config = _config(source, "openai-messages", {}, str(server.make_url("")), database)
         try:
             execution = Coordinator().execute(
-                config, base_dir=tmp_path, cancellation=cancellation,
+                config,
+                base_dir=tmp_path,
+                cancellation=cancellation,
             )
             if stop == "overload":
                 with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
@@ -242,12 +270,10 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
 
     def read_results():
         with sqlite3.connect(database) as connection:
-            (run_id,), = connection.execute("SELECT run_id FROM runs")
-            row, = connection.execute(
-                "SELECT status,usage_json,measurements_json FROM turns"
-            )
+            ((run_id,),) = connection.execute("SELECT run_id FROM runs")
+            (row,) = connection.execute("SELECT status,usage_json,measurements_json FROM turns")
         reader = SQLiteResultReader(database)
-        trial, = reader.trials(run_id)
+        (trial,) = reader.trials(run_id)
         return reader.summary(run_id), trial, row
 
     summary, trial, (status, usage, measurements) = await asyncio.to_thread(read_results)
@@ -541,3 +567,34 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await server.close()
+
+
+async def test_request_hook_error_is_a_tool_failure_without_fake_attempt(tmp_path):
+    from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+
+    registry = HookRegistry()
+
+    class Broken:
+        async def handle(self, event, payload, ctx):
+            raise RuntimeError("interceptor bug")
+
+    registry.register(HookSpec("broken", lambda settings: Broken(), "fail in request interception"))
+    source, database = tmp_path / "hook.jsonl", tmp_path / "hook.db"
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "session",
+            "created": "2026-09-03T00:00:00Z",
+            "messages": [{"role": "user", "content": "question"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+        },
+    )
+    config = _config(source, "openai-messages", {}, "http://127.0.0.1:1", database)
+    config["hooks"] = {"events": {"request.before_send": [{"hook": "broken"}]}}
+    with pytest.raises(RuntimeError, match="interceptor bug"):
+        await Coordinator(hook_registry=registry).execute(config, base_dir=tmp_path)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
+        assert connection.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+        assert connection.execute("SELECT count(*) FROM turns").fetchone() == (0,)

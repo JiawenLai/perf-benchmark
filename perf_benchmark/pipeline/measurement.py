@@ -13,6 +13,7 @@ OutputEventSample: TypeAlias = tuple[int, int, int]
 class ResponseTrace:
     turn_id: str
     samples: tuple[OutputEventSample, ...]
+    attempt: int = 1
 
 
 __all__ = ["OutputEventSample", "ResponseTrace"]

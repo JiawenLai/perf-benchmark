@@ -225,12 +225,11 @@ class Coordinator:
                 ExecutorPlugin,
                 self._create("executor", ctx),
             )
-            executor_factory = await executor_plugin.bind(run, ctx.stage("executor"))
             await dispatcher.emit(
                 EXECUTOR_BOUND,
                 stage="executor",
                 data={
-                    "factory": type(executor_factory).__name__,
+                    "plugin": type(executor_plugin).__name__,
                 },
             )
 
@@ -259,7 +258,7 @@ class Coordinator:
             trials = TrialController(
                 run,
                 streaming_input,
-                executor_factory,
+                executor_plugin,
                 metrics_runtime,
                 sink,
                 ctx,

@@ -18,17 +18,9 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-JsonValue: TypeAlias = (
-    bool
-    | int
-    | float
-    | str
-    | None
-    | list["JsonValue"]
-    | dict[str, "JsonValue"]
-)
+JsonValue: TypeAlias = bool | int | float | str | None | list["JsonValue"] | dict[str, "JsonValue"]
 Metadata: TypeAlias = dict[str, JsonValue]
-InputKind: TypeAlias = Literal["chat", "embedding", "rerank"]
+InputKind: TypeAlias = str
 ContextMode: TypeAlias = Literal["snapshot", "recorded", "live"]
 ResponseMode: TypeAlias = Literal["stream", "non_stream"]
 
@@ -51,12 +43,14 @@ class RequestMeasurements:
     output_event_count: int = 0
     output_chars: int = 0
     finish_reason: str | None = None
+    output_kind: str = "text"
 
 
 @dataclass(slots=True)
 class TurnMeasurements:
     lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
     request: RequestMeasurements = field(default_factory=RequestMeasurements)
+    total_started_ns: int | None = None
 
 
 @dataclass(slots=True)
@@ -110,6 +104,7 @@ class Turn:
     reference_output_tokens: int | None = None
     requested_output_tokens: int | None = None
     usage: dict[str, int] = field(default_factory=dict)
+    scenario_passed: bool | None = None
     status: str = "pending"
     error: str | None = None
     started_at: str | None = None
@@ -165,11 +160,26 @@ class Session:
         self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def finish(self) -> None:
-        cancelled = next((turn for turn in self.turns if turn.status == "cancelled"), None)
-        failed = next((turn for turn in self.turns if turn.status == "failed"), None)
-        self.status = "cancelled" if cancelled else "failed" if failed else "succeeded"
-        terminal = cancelled or failed
-        self.error = terminal.error if terminal else None
+        cancelled = next(
+            (
+                turn
+                for turn in self.turns
+                if turn.status == "cancelled" and turn.scenario_passed is not True
+            ),
+            None,
+        )
+        failed = next(
+            (
+                turn
+                for turn in self.turns
+                if (turn.status == "failed" and turn.scenario_passed is not True)
+                or turn.scenario_passed is False
+            ),
+            None,
+        )
+        self.status = "failed" if failed else "cancelled" if cancelled else "succeeded"
+        terminal = failed or cancelled
+        self.error = (terminal.error or "scenario expectation not met") if terminal else None
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
@@ -189,6 +199,8 @@ class Trial:
     succeeded_turns: int = 0
     failed_turns: int = 0
     cancelled_turns: int = 0
+    failed_sessions: int = 0
+    cancelled_sessions: int = 0
     measurements: TrialMeasurements = field(default_factory=TrialMeasurements)
     metrics: dict[str, MetricValue] = field(default_factory=dict)
     parameters: dict[str, Any] = field(default_factory=dict)
@@ -201,13 +213,15 @@ class Trial:
 
     def observe(self, session: Session) -> None:
         self.session_count += 1
-        self.turn_count += len(session.turns)
+        self.turn_count += sum(turn.status != "pending" for turn in session.turns)
         self.succeeded_turns += sum(turn.status == "succeeded" for turn in session.turns)
         self.failed_turns += sum(turn.status == "failed" for turn in session.turns)
         self.cancelled_turns += sum(turn.status == "cancelled" for turn in session.turns)
-        if session.status == "cancelled":
+        self.failed_sessions += session.status == "failed"
+        self.cancelled_sessions += session.status == "cancelled"
+        if session.status == "cancelled" and not self.failed_sessions:
             self.error = session.error or "session cancelled"
-        elif session.status == "failed" and self.error is None:
+        elif session.status == "failed" and self.failed_sessions == 1:
             self.error = session.error or "session failed"
 
     def finish(
@@ -224,8 +238,10 @@ class Trial:
             self.error = failure_reason
         else:
             self.status = (
-                "cancelled" if self.cancelled_turns
-                else "failed" if self.failed_turns
+                "failed"
+                if self.failed_sessions
+                else "cancelled"
+                if self.cancelled_sessions
                 else "succeeded"
             )
             if self.status != "succeeded" and self.error is None:
@@ -283,9 +299,7 @@ class Run:
         self.counts["succeeded_turns"] = (
             self.counts.get("succeeded_turns", 0) + trial.succeeded_turns
         )
-        self.counts["failed_turns"] = (
-            self.counts.get("failed_turns", 0) + trial.failed_turns
-        )
+        self.counts["failed_turns"] = self.counts.get("failed_turns", 0) + trial.failed_turns
         self.counts["cancelled_turns"] = (
             self.counts.get("cancelled_turns", 0) + trial.cancelled_turns
         )
@@ -308,8 +322,8 @@ class Run:
                 (error for status, error in self.trial_outcomes if status == "failed"),
                 None,
             )
-            self.status = "cancelled" if cancelled else "failed" if failed else "succeeded"
-            self.error = cancelled or failed
+            self.status = "failed" if failed else "cancelled" if cancelled else "succeeded"
+            self.error = failed or cancelled
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
 

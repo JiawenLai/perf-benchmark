@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.contracts import SaverPlugin
+
 import asyncio
 from collections import defaultdict
 from collections.abc import Collection, Mapping
@@ -35,6 +37,7 @@ from perf_benchmark.pipeline.contracts import (
     ComputedTurnResult,
     ComputedSessionResult,
     ComputedResultBatch,
+    ComputedAttemptResult,
     MetricPoint,
     MetricRecord,
     MetricWindowRecord,
@@ -109,10 +112,30 @@ class SQLiteResultReader:
             "JOIN trials r USING(trial_id) WHERE r.run_id=? ORDER BY r.ordinal,s.ordinal,t.ordinal",
             [run_id],
         )
-        return tuple({
-            **{k: row[k] for k in row.keys() if not k.endswith("_json")},
-            **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
-        } for row in rows)
+        return tuple(
+            {
+                **{k: row[k] for k in row.keys() if not k.endswith("_json")},
+                **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
+            }
+            for row in rows
+        )
+
+    def attempt_records(self, run_id):
+        rows = self._rows(
+            """
+            SELECT a.* FROM attempts a JOIN sessions s USING(session_id)
+            JOIN trials t USING(trial_id) WHERE t.run_id=?
+            ORDER BY t.ordinal, s.ordinal, a.turn_id, a.attempt
+        """,
+            (run_id,),
+        )
+        return tuple(
+            {
+                **{k: row[k] for k in row.keys() if not k.endswith("_json")},
+                **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
+            }
+            for row in rows
+        )
 
     def metric_windows(
         self, run_id: str, *, scope: str, scope_id: str
@@ -225,6 +248,7 @@ class _SQLiteBackend:
             ("trial", "trials"),
             ("session", "sessions"),
             ("turn", "turns"),
+            ("attempt", "attempts"),
             ("measurement", "measurements"),
             ("window", "metric_windows"),
             ("point", "metric_points"),
@@ -249,7 +273,9 @@ class _SQLiteBackend:
                     self.run_row[0],
                     *(getattr(payload, name) for name in _field_names(type(payload))),
                 )
-            if isinstance(payload, (ComputedTurnResult, ComputedSessionResult)):
+            if isinstance(
+                payload, (ComputedTurnResult, ComputedSessionResult, ComputedAttemptResult)
+            ):
                 payload = tuple(getattr(payload, name) for name in _field_names(type(payload)))
             rows[kind].append(_encode_row(payload))
         assert self.connection is not None
@@ -285,6 +311,7 @@ class SQLiteResultSink:
         self.writer.submit_many(
             [("turn", turn) for turn in batch.turns]
             + [("session", session) for session in batch.sessions]
+            + [("attempt", attempt) for attempt in batch.attempts]
         )
 
     async def write_session(self, session: Session) -> None:
@@ -392,7 +419,7 @@ class SQLiteResultSink:
     name="sqlite",
     description="Persist windowed Trial and sweep-point metrics",
 )
-class SQLiteSaver:
+class SQLiteSaver(SaverPlugin):
     async def open(self, run: Run, ctx: StageContext) -> SQLiteResultSink:
         value = ctx.settings.get("path")
         if not value:

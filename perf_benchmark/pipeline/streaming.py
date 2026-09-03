@@ -138,9 +138,9 @@ def _decode_session_plans(
             metadata = json.loads(row["metadata_json"])
             if not isinstance(metadata, dict):
                 raise TypeError("canonical metadata must decode to an object")
-            input_kind = str(row["input_kind"])
-            if input_kind not in {"chat", "embedding", "rerank"}:
-                raise ValueError(f"unsupported canonical input_kind: {input_kind}")
+            input_kind = row["input_kind"]
+            if not isinstance(input_kind, str) or not input_kind:
+                raise ValueError(f"empty canonical input_kind: {input_kind}")
             context_mode = str(row["context_mode"])
             if context_mode not in {"snapshot", "recorded", "live"}:
                 raise ValueError(f"unsupported canonical context_mode: {context_mode}")
@@ -222,7 +222,7 @@ class _PreparedSessionStream:
     def __init__(
         self,
         source: Iterator[Session],
-        prepare_session: Callable[[Session], Awaitable[None]],
+        prepare_session: Callable[[Session], Awaitable[bool]],
         capacity: int,
     ) -> None:
         self._source = source
@@ -236,7 +236,7 @@ class _PreparedSessionStream:
     async def open(
         cls,
         source: Iterator[Session],
-        prepare_session: Callable[[Session], Awaitable[None]],
+        prepare_session: Callable[[Session], Awaitable[bool]],
         capacity: int,
     ) -> _PreparedSessionStream:
         stream = cls(source, prepare_session, capacity)
@@ -254,7 +254,9 @@ class _PreparedSessionStream:
             except StopIteration:
                 self._done = True
                 break
-            await self._prepare_session(session)
+            if not await self._prepare_session(session):
+                self._done = True
+                break
             self._primed.append(session)
 
     def __aiter__(self) -> _PreparedSessionStream:
@@ -270,7 +272,9 @@ class _PreparedSessionStream:
         except StopIteration:
             self._done = True
             raise StopAsyncIteration from None
-        await self._prepare_session(session)
+        if not await self._prepare_session(session):
+            self._done = True
+            raise StopAsyncIteration
         return session
 
     async def aclose(self) -> None:

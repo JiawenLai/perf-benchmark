@@ -1,0 +1,58 @@
+name: openqa-output-cancel
+logging:
+  level: INFO
+  stream: stderr
+hooks:
+  modules: []
+  manifests: []
+  events: {}
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+      - /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
+      split: train
+      cache_dir: ~/.cache/perf-benchmark/datasets
+      batch_rows: 128
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5
+  selector:
+    plugin: token-length
+    settings:
+      input_tokens_gt: 20
+      output_tokens_lt: 50
+      limit: 10
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:11434
+      model: qwen3.5:0.8b
+      stream: true
+      timeout_seconds: 60
+      request_defaults:
+        max_tokens: 50
+        think: false
+  scheduler:
+    plugin: closed-loop
+    settings:
+      concurrency: 2
+      control:
+        after_outputs: 3
+        action: cancel
+        expected_status: cancelled
+  metrics:
+    plugin: standard
+    settings:
+      steady:
+        min_ratio: 0.9
+        min_duration_s: 1.0
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/openqa-output-cancel.db
+  exporter:
+    plugin: console

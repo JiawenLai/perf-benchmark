@@ -18,9 +18,10 @@ def message_segments(session, current, live_history, payloads):
                 messages.append(payloads.view(ref))
             elif current.context_mode == "live":
                 response = live_history.get(turn.id)
-                if turn.status != "succeeded" or response is None:
+                if response is not None:
+                    messages.append(response)
+                elif turn.status not in {"failed", "cancelled"}:
                     raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
-                messages.append(response)
             else:
                 raise ValueError(f"unsupported context mode: {current.context_mode}")
         raise ValueError(f"Turn is not part of Session: {current.id}")

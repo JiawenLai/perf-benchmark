@@ -37,12 +37,20 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     server = TestServer(app)
     await server.start_server()
     source = tmp_path / "openqa.jsonl"
-    source.write_text("".join(
-        json.dumps({
-            "id": f"sample-{index}", "question": " ".join([sensitive] * 21),
-            "chatgpt_answers": ["short answer"], "human_answers": [],
-        }) + "\n" for index in range(10)
-    ))
+    source.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": f"sample-{index}",
+                    "question": " ".join([sensitive] * 21),
+                    "chatgpt_answers": ["short answer"],
+                    "human_answers": [],
+                }
+            )
+            + "\n"
+            for index in range(10)
+        )
+    )
     config, base_dir = load_config(EXAMPLE_CONFIG)
     config["logging"] = {"level": "WARNING", "stream": "stderr"}
     config["pipeline"]["loader"]["settings"]["data_files"] = [str(source)]
@@ -72,11 +80,14 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
     assert len(requests) == 40
     trials = reader.trials(run.id)
     assert all(
-        len(reader.metric_windows(
-            run.id,
-            scope="trial",
-            scope_id=trial["trial_id"],
-        )) == 5
+        len(
+            reader.metric_windows(
+                run.id,
+                scope="trial",
+                scope_id=trial["trial_id"],
+            )
+        )
+        == 5
         for trial in trials
     )
     overall = reader.metric_points(
@@ -85,7 +96,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 60
+    assert len(overall) == 63
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.sweep_points(run.id)) == 2
@@ -106,16 +117,22 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path) -> None
 
 
 @pytest.mark.real_e2e
+@pytest.mark.parametrize(
+    "config_name,expected_turns",
+    [("openqa-ollama.yaml", 30), ("openqa-request-hook.yaml", 10)],
+)
 @pytest.mark.skipif(
     os.getenv("PERF_BENCHMARK_REAL_E2E") != "1",
     reason="set PERF_BENCHMARK_REAL_E2E=1 to use local Ollama",
 )
-async def test_openqa_example_with_real_ollama(tmp_path) -> None:
-    config, base_dir = load_config(EXAMPLE_CONFIG)
-    config["pipeline"]["saver"]["settings"]["path"] = str(
-        tmp_path / "openqa-real.db"
-    )
+async def test_openqa_example_with_real_ollama(tmp_path, config_name, expected_turns) -> None:
+    config, base_dir = load_config(PROJECT_ROOT / "examples" / config_name)
+    config["pipeline"]["saver"]["settings"]["path"] = str(tmp_path / "openqa-real.db")
     run = await Coordinator().execute(config, base_dir=base_dir)
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
-    assert reader.summary(run.id)["turn_count"] == 30
+    assert reader.summary(run.id)["turn_count"] == expected_turns
+    if config_name == "openqa-request-hook.yaml":
+        assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
+            "non_stream"
+        }

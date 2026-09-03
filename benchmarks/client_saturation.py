@@ -32,22 +32,22 @@ import uvloop
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.core.lifecycle import (
-    REQUEST_CANCELLED,
-    REQUEST_COMPLETED,
-    REQUEST_FAILED,
     SCHEDULER_WORKER_STARTED,
 )
 from perf_benchmark.hooks.contracts import HookContext
 from perf_benchmark.hooks.dispatcher import EventDispatcher
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.contracts import TrialExecution, TurnExecutionResult
+from perf_benchmark.pipeline.contracts import TrialExecution
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import _PreparedSessionStream
-from perf_benchmark.plugins.executor.openai_chat import response as response_decoder
-from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
+from perf_benchmark.runtime import response as response_decoder
+from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
+from perf_benchmark.runtime.attempt import AttemptResult, AttemptPlan, AttemptSignal
+from perf_benchmark.pipeline.execution import emit_attempt_observations
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
@@ -191,6 +191,10 @@ class Recorder:
         if self.delegate:
             self.delegate.attach_response(trace)
 
+    def record_attempt(self, turn, result):
+        if self.delegate:
+            self.delegate.record_attempt(turn, result)
+
     def record_turn(self, turn):
         self.result.turn(turn, self.args.chunks, not self.args.non_stream)
         request = turn.measurements.request
@@ -327,9 +331,13 @@ class GoDriver:
         before = self.requests.pop(token, None)
         if before is not None:
             outcome = (
-                "failed" if error is not None else
-                "cancelled" if value["cancelled"] else
-                "failed" if value["error"] else "succeeded"
+                "failed"
+                if error is not None
+                else "cancelled"
+                if value["cancelled"]
+                else "failed"
+                if value["error"]
+                else "succeeded"
             )
             self.result.transport_outcomes[outcome] += 1
             if value is not None:
@@ -380,9 +388,13 @@ class GoDriver:
             if self.result.first_body_sha256 is None:
                 self.result.first_body_sha256 = sha256(body).hexdigest()
             token, future = self.send(
-                "request", before=before,
-                url=prepared.url, headers=prepared.headers,
-                body=orjson.Fragment(body), stream=streaming, retain=retain,
+                "request",
+                before=before,
+                url=prepared.spec.url,
+                headers=prepared.spec.headers,
+                body=orjson.Fragment(body),
+                stream=streaming,
+                retain=retain,
             )
         finally:
             prepared.body.release()
@@ -391,9 +403,7 @@ class GoDriver:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
             if not future.done():
-                self.process.stdin.write(
-                    orjson.dumps({"kind": "cancel", "target": token}) + b"\n"
-                )
+                self.process.stdin.write(orjson.dumps({"kind": "cancel", "target": token}) + b"\n")
             settlement = asyncio.create_task(asyncio.wait_for(asyncio.shield(future), 5))
             try:
                 value = await finish_task(settlement)
@@ -426,58 +436,45 @@ class GoDriver:
             raise RuntimeError(f"Go worker exited with {self.process.returncode}")
 
 
-class GoRuntime(OpenAIChatRuntime):
+class GoRuntime(HttpExecutorRuntime):
     def __init__(self, settings, concurrency, driver):
-        super().__init__(settings, concurrency)
+        super().__init__(OpenAIChatExecutor(), settings, concurrency)
         self.driver = driver
 
     async def prepare(self, run, ctx):
         await self.driver.open()
 
-    async def execute_turn(self, session, turn, prepared, ctx):
+    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
         retain = turn.context_mode == "live" and session.turns[-1] is not turn
+        signal.bind(asyncio.current_task().cancel)
         try:
-            value = await self.driver.execute(prepared, self.stream, retain)
+            value = await self.driver.execute(prepared, prepared.spec.streaming, retain)
         finally:
-            self._release_prepared(prepared)
-        request = turn.measurements.request
-        request.response_mode = "stream" if self.stream else "non_stream"
+            await self.release(prepared)
+        outcome = AttemptResult(turn.id, attempt)
+        request = outcome.request
+        request.attempts = attempt
+        request.response_mode = "stream" if prepared.spec.streaming else "non_stream"
         request.started_ns = self.driver.anchor_ns + value["start_ns"]
         request.response_completed_ns = request.started_ns + value["duration_ns"]
         request.http_status = value["status"]
         samples = tuple(
             (index, request.started_ns + delta, chars) for index, delta, chars in value["samples"]
         )
-        request.output_event_count = len(samples)
-        request.output_chars = value["chars"]
+        request.output_event_count, request.output_chars = len(samples), value["chars"]
         if samples:
             request.first_output_ns, request.last_output_ns = samples[0][1], samples[-1][1]
-        turn.usage.update(value["usage"] or {})
-        ctx.attach_response(ResponseTrace(turn.id, samples))
-        await self._emit_observations(turn, ctx, session.id)
-        event = (
-            REQUEST_CANCELLED
-            if value.get("cancelled")
-            else REQUEST_FAILED
-            if value["error"]
-            else REQUEST_COMPLETED
-        )
-        await ctx.events.emit(
-            event,
-            stage="executor",
-            session_id=session.id,
-            turn_id=turn.id,
-            at_ns=request.response_completed_ns,
-            data={"http_status": request.http_status},
-        )
+        outcome.usage = value["usage"] or {}
+        outcome.trace = ResponseTrace(turn.id, samples, attempt)
         if value.get("cancelled") or value.get("cancel_requested"):
-            raise asyncio.CancelledError
-        if value["error"]:
-            raise RuntimeError(value["error"])
-        continuation = (
-            orjson.dumps({"role": "assistant", "content": value["content"]}) if retain else None
-        )
-        return TurnExecutionResult(continuation, value["chars"])
+            outcome.status, outcome.error = "cancelled", "benchmark cancelled"
+        elif value["error"]:
+            outcome.status, outcome.error = "failed", value["error"]
+        elif retain:
+            outcome.continuation_payload = orjson.dumps(
+                {"role": "assistant", "content": value["content"]}
+            )
+        return outcome
 
     async def _close(self):
         async with AsyncExitStack() as resources:
@@ -649,7 +646,7 @@ def context(root, run, args):
 
 
 def observe(runtime, result, args, stack):
-    original_post = runtime.transport.post
+    original_post = runtime.transport.request
 
     def observed_post(*a, **k):
         result.body_sizes.add(k["body"].content_length)
@@ -660,7 +657,7 @@ def observe(runtime, result, args, stack):
             result.first_body_sha256 = digest.hexdigest()
         return ObservedRequest(original_post(*a, **k), result)
 
-    runtime.transport.post = observed_post
+    runtime.transport.request = observed_post
     if runtime.decoder is None:
         return
     offer = runtime.decoder._offer
@@ -773,13 +770,22 @@ async def client(args, url):
             runtime = (
                 GoRuntime(settings, args.concurrency, driver)
                 if driver
-                else OpenAIChatRuntime(settings, args.concurrency)
+                else HttpExecutorRuntime(OpenAIChatExecutor(), settings, args.concurrency)
             )
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
-                with patch.object(response_decoder.os, "cpu_count", return_value=1):
-                    runtime.decoder = response_decoder.StreamDecoderPool(args.concurrency)
+                resources.enter_context(
+                    patch.object(response_decoder.os, "cpu_count", return_value=1)
+                )
             if sink:
-                engine = ExecutionEngine(run, runtime, recorder, sink, trial_ctx)
+                engine = ExecutionEngine(
+                    run,
+                    runtime,
+                    recorder,
+                    sink,
+                    trial_ctx,
+                    ClosedLoopScheduler(),
+                    ctx.stage("scheduler"),
+                )
                 await engine.open()
                 engine.open_ready_window(args.concurrency)
                 resources.push_async_callback(close_resource, engine)
@@ -885,7 +891,8 @@ async def client(args, url):
                         await metrics_runtime.writer.flush()
                         await sink.flush()
                         writer = (
-                            metrics_runtime.writer if args.fault == "metrics-overload"
+                            metrics_runtime.writer
+                            if args.fault == "metrics-overload"
                             else sink.writer
                         )
                         # Reject a whole batch without admitting synthetic records.
@@ -904,8 +911,8 @@ async def client(args, url):
                     framer = RawFramer()
                     first_output = None
                     body = bytearray()
-                    request = runtime.transport.post(
-                        prepared.url, body=prepared.body, headers=prepared.headers
+                    request = runtime.transport.request(
+                        prepared.spec.url, body=prepared.body, headers=prepared.spec.headers
                     )
                     async with request as response:
                         if response.status != 200:
@@ -951,16 +958,29 @@ async def client(args, url):
                         for turn in session.turns:
                             turn.start()
                             try:
-                                prepared = await runtime.prepare_turn(
-                                    session, turn, history, trial_ctx
+                                prepared = await runtime.prepare_attempt(
+                                    session, turn, history, trial_ctx, 1
                                 )
                                 if args.scenario == "raw":
                                     await raw_turn(session, turn, prepared)
                                 else:
-                                    value = await runtime.execute_turn(
-                                        session, turn, prepared, trial_ctx
+                                    value = await runtime.execute_attempt(
+                                        session,
+                                        turn,
+                                        prepared,
+                                        trial_ctx,
+                                        1,
+                                        AttemptSignal(AttemptPlan()),
                                     )
-                                    turn.measurements.request.output_chars = value.output_chars
+                                    turn.measurements.request, turn.usage = (
+                                        value.request,
+                                        value.usage,
+                                    )
+                                    if value.trace is not None:
+                                        recorder.attach_response(value.trace)
+                                    await emit_attempt_observations(trial_ctx, session, value)
+                                    if value.status != "succeeded":
+                                        raise RuntimeError(value.error)
                                     if value.continuation_payload is not None:
                                         history[turn.id] = value.continuation_payload
                                     turn.succeed()
@@ -986,7 +1006,7 @@ async def client(args, url):
 
                 class Trials:
                     @asynccontextmanager
-                    async def open(self, spec):
+                    async def open(self, spec, policy=None):
                         assert dict(spec.parameters) == trial.parameters
                         yield TrialExecution(trial, stream, Runner())
 
@@ -1097,7 +1117,7 @@ async def client(args, url):
         "cleanup": {
             "ready_requests": len(engine.ready_turns) if engine else 0,
             "http_open": runtime.transport._session is not None,
-            "decoder_open": runtime.decoder is not None,
+            "decoder_open": runtime.decoder is not None and not runtime.decoder.closed,
             "response_traces": len(collector.responses) if collector else 0,
             "errors": result.cleanup_errors,
         },
@@ -1191,7 +1211,15 @@ def main():
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument(
         "--fault",
-        choices=("none", "http", "disconnect", "stream", "cancel", "metrics-overload", "saver-overload"),
+        choices=(
+            "none",
+            "http",
+            "disconnect",
+            "stream",
+            "cancel",
+            "metrics-overload",
+            "saver-overload",
+        ),
         default="none",
     )
     parser.add_argument("--profile", action="store_true")

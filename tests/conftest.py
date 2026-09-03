@@ -27,6 +27,8 @@ def tokenizer_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def run_context(tmp_path: Path):
+    stores = []
+
     def create(stage: str, settings: dict | None = None, run: Run | None = None) -> RunContext:
         domain_run = run or Run(name="contract")
         dispatcher = EventDispatcher(
@@ -47,9 +49,12 @@ def run_context(tmp_path: Path):
             CancellationToken(),
             BlobStore(),
         )
+        stores.append(context.payloads)
         return context
 
-    return create
+    yield create
+    for store in stores:
+        store.close()
 
 
 @pytest.fixture

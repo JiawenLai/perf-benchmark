@@ -10,7 +10,7 @@
 
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
-- 生产代码努力接近 6,000 行，第一轮以 6,500–7,000 行为软目标；保留必要协议、指标和隔离职责，不压缩排版或搬成 SQL 制造降幅。按同一口径计入手写 SQL，Python 上限仍为 10,000 行。
+- 核心生产源码物理行数必须 ≤6,000，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共辅助；排除具体 Plugin 实现目录、dataset_tools、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
 - 领域实体只有 `Run -> Trial -> Session -> Turn`。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 不生成 JSON snapshot、Turn JSONL 或用户可见的 DuckDB artifact。
@@ -36,7 +36,8 @@ loader
 ```text
 组装：
   loader -> normalization -> selector -> SessionStream
-  executor.bind + saver.open + metrics.bind(publish_results=saver.write_results)
+  saver.open + metrics.bind(publish_results=saver.write_results)
+  每个 Trial：executor.create_runtime
 
 执行：
   scheduler -> SessionRunner -> runtime -> metrics -> saver
@@ -66,13 +67,14 @@ loader
 
 - 统一管理 runtime prepare、Turn 执行、取消、metrics 记录、增量持久化和 runtime close。
 - 同一个 Session 中的 Turn 必须串行执行。
-- Session 失败后取消剩余 Turn。
+- Scheduler 通过 TurnControl.send/retry/cancel 和 next_turn 决定后续操作。未执行 Turn 保持 pending，不持久化为失败请求。
+- Attempt 是 (turn_id, attempt_no) 标识的执行事实；最终 Attempt 决定 Turn 主指标，所有 Attempt 独立记录。预期场景结果不改写请求事实。
 - 在并发执行时安全聚合 Session 和 Trial 的终态。
 
 ### Scheduler Plugin
 
 - 管理 admission、排序、并发、worker 和有界预取。
-- 只与 `TrialController` 交互；每个打开的 Trial 提供可重放的 `SessionStream` 和 `SessionRunner`。
+- 调度入口与 `TrialController` 交互；每个打开的 Trial 提供可重放的 `SessionStream` 和 `SessionRunner`。默认 SessionScheduler 模板通过 TurnControl 操作当前 Turn，可重载准入、重试、场景计划和后续 Turn 决策。
 - 可以创建一个 Trial，或创建严格串行执行的多个 sweep Trial。
 - 不得访问 runtime、metrics collector 或 result sink 的内部实现。
 
@@ -85,7 +87,8 @@ loader
 - Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=...)` 登记类或无参工厂；新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
 - 默认目录只保存定义；`create_registry()` 返回独立字典副本，Coordinator 按配置创建 Plugin。测试替换使用注入的独立 `StageRegistry`，不修改默认目录。
 - Stage 元数据属于 `PluginSpec`，不要在 Plugin 实例中重复定义名称、版本等属性。
-- 协议相关的请求构造和响应解析必须保留在 Executor Plugin 内。
+- 协议请求构造和响应解析保留在 Executor Plugin 内；HTTP/Duplex 公共模板拥有准备任务、传输、计时、解码 worker 和资源释放。
+- 新增或修改协议、调度或 Hook 时阅读 docs/plugin-runtime.md，其中定义必需入口、取消恢复和扩展契约。
 - retry、并发、速率和 admission 策略必须放在 Scheduler Plugin 或其私有策略内。
 - 不要将内部辅助函数暴露为公共生命周期事件。
 
@@ -132,7 +135,8 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 
 ## 指标与结果
 
-- Runtime 和 transport 记录事实；Metrics 负责公式和聚合语义。
+- Runtime 和 transport 返回 AttemptResult 事实，不修改 Turn.measurements；Engine 收口状态，Metrics 负责公式和聚合语义。
+- SQLite schema 4 / standard-window-v3 独立保存 Attempt、Turn 和场景判定；旧文件立即拒绝。
 - Turn/Session 终态事实由 Metrics 在运行中批量计算，通过 `publish_results(ComputedResultBatch)` 直接发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
 - 原始 response samples 在批内派生后释放；Trial 收尾仅聚合窗口与汇总，不重建 Turn 结果。结果转交复用 writer 的异步消费循环，不增加第三条队列。
 - StageContext 只提供本 Stage settings、事件、取消、正文访问和基础标识，不暴露 RunContext/config；Sweep 的 `expected_repetitions` 属于 Trial 参数。

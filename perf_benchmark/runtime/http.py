@@ -16,6 +16,7 @@ class RequestTiming:
 class PreparedBody:
     segments: tuple[bytes | memoryview, ...]
     content_length: int
+    content_type: str = "application/json"
 
     def release(self) -> None:
         for segment in self.segments:
@@ -57,12 +58,13 @@ class HttpResponse:
 
 
 class _ResponseContext:
-    def __init__(self, session, url, body, headers, timing: RequestTiming) -> None:
+    def __init__(self, session, url, body, headers, timing: RequestTiming, method) -> None:
         self._session = session
         self._url = url
         self._body = body
         self._headers = headers
         self.timing = timing
+        self.method = method
         self.request = None
 
     @property
@@ -71,9 +73,12 @@ class _ResponseContext:
 
     async def __aenter__(self) -> HttpResponse:
         self.timing.started_ns = perf_counter_ns()
-        self.request = self._session.post(
+        self.request = self._session.request(
+            self.method,
             self._url,
-            data=_PreparedJsonPayload(self._body),
+            data=_PreparedJsonPayload(self._body)
+            if isinstance(self._body, PreparedBody)
+            else self._body,
             headers=self._headers,
         )
         return HttpResponse(await self.request.__aenter__(), self.timing)
@@ -85,7 +90,7 @@ class _ResponseContext:
 
 class _PreparedJsonPayload(aiohttp.payload.Payload):
     def __init__(self, body: PreparedBody) -> None:
-        super().__init__(body, content_type="application/json")
+        super().__init__(body, content_type=body.content_type)
         self._segments = body.segments
         self._size = body.content_length
 
@@ -120,12 +125,13 @@ class HttpTransport:
                 connector=aiohttp.TCPConnector(limit=0),
             )
 
-    def post(
+    def request(
         self,
         url: str,
         *,
         body: PreparedBody,
         headers: Mapping[str, str],
+        method: str = "POST",
     ):
         if self._session is None:
             raise RuntimeError("HTTP transport is not prepared")
@@ -136,12 +142,18 @@ class HttpTransport:
             body,
             dict(headers),
             timing,
+            method,
         )
 
     async def close(self) -> None:
         if self._session is not None:
             await self._session.close()
             self._session = None
+
+    def websocket(self, url, headers):
+        if self._session is None:
+            raise RuntimeError("HTTP transport is not prepared")
+        return self._session.ws_connect(url, headers=headers)
 
 
 __all__ = ["HttpResponse", "HttpTransport", "PreparedBody", "ReceivedChunk"]

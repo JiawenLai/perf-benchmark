@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from abc import abstractmethod
+from perf_benchmark.pipeline.contracts import NormalizationPlugin
+
 import asyncio
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -66,12 +69,13 @@ class _TokenizerState:
         tokenizer = self.tokenizer
         if tokenizer is None:
             tokenizer = self.tokenizer = ModelTokenizer(
-                self.ctx.settings.get("tokenizer_path"), base_dir=self.ctx.base_dir,
+                self.ctx.settings.get("tokenizer_path"),
+                base_dir=self.ctx.base_dir,
             )
         return tokenizer.count_batch(values)
 
 
-class AdapterNormalization:
+class AdapterNormalization(NormalizationPlugin):
     def transform(self, source, run: Run, ctx: StageContext):
         async def generate():
             tokenizer = _TokenizerState(ctx)
@@ -101,6 +105,7 @@ class AdapterNormalization:
 
         return generate()
 
+    @abstractmethod
     def normalize_record(
         self,
         record: Mapping[str, Any],
@@ -142,7 +147,10 @@ def _prepare_loader_batch(
                     continue
                 field_type = one.schema.field(name).type
                 value = one.column(name)[0].as_py()
-                if value is not None and getattr(field_type, "extension_name", None) == "arrow.json":
+                if (
+                    value is not None
+                    and getattr(field_type, "extension_name", None) == "arrow.json"
+                ):
                     value = json.loads(value)
                 record[name] = value
             for draft in adapter.normalize_record(record, source_order, settings):
@@ -174,11 +182,16 @@ def _dataset_tokens(record: Mapping[str, Any], draft: Draft) -> Draft:
     return replace(
         draft,
         requested_output_tokens=requested,
-        metadata={**draft.metadata, "reference_output_source": (
-            "dataset_count" if output_count is not None
-            else "tokenized_reference" if draft.reference_output_tokens is not None
-            else "unavailable"
-        )},
+        metadata={
+            **draft.metadata,
+            "reference_output_source": (
+                "dataset_count"
+                if output_count is not None
+                else "tokenized_reference"
+                if draft.reference_output_tokens is not None
+                else "unavailable"
+            ),
+        },
         estimated_input_tokens=_choose_token(draft.estimated_input_tokens, input_count),
         reference_output_tokens=(
             _choose_token(draft.reference_output_tokens, output_count)

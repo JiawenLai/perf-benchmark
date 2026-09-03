@@ -29,7 +29,7 @@ async def test_sweep_opens_repetitions_strictly_in_order(stage_context) -> None:
 
     class Trials:
         @asynccontextmanager
-        async def open(self, spec):
+        async def open(self, spec, policy=None):
             nonlocal active
             assert active == 0
             active += 1

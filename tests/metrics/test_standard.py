@@ -116,8 +116,8 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "p50")].value == 50.0
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
-    assert overall[("itl", "p50")].source == "sse_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v2"
+    assert overall[("itl", "p50")].source == "protocol_output_event"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v3"
     assert overall[("e2e", "p50")].value == 350.0
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -547,3 +547,55 @@ def test_repetition_statistics_cover_all_nine_summaries() -> None:
     }
     assert summary["median"] == 2.0
     assert summary["trimmed_mean_10pct"] == 2.0
+
+
+async def test_audio_progress_never_manufactures_text_token_latencies(stage_context):
+    run = Run(name="audio")
+    trial = Trial(id="audio-trial", parameters={"concurrency": 1}, status="succeeded")
+    batches = []
+
+    async def publish(batch):
+        batches.append(batch)
+
+    runtime = await StandardMetrics().bind(run, stage_context("metrics"), publish_results=publish)
+    collector = await runtime.open_trial(trial)
+    turn = Turn(
+        id="audio-turn",
+        request_payload_ref=PayloadRef(0, 1),
+        status="succeeded",
+        measurements=TurnMeasurements(
+            lifecycle=LifecycleMeasurements(started_ns=1_000_000_000, completed_ns=1_400_000_000),
+            request=RequestMeasurements(
+                attempts=1,
+                response_mode="stream",
+                output_kind="audio",
+                started_ns=1_000_000_000,
+                first_output_ns=1_100_000_000,
+                last_output_ns=1_300_000_000,
+                response_completed_ns=1_400_000_000,
+                output_event_count=2,
+            ),
+        ),
+    )
+    try:
+        collector.attach_response(
+            ResponseTrace(turn.id, ((1, 1_100_000_000, 0), (2, 1_300_000_000, 0)))
+        )
+        collector.record_turn(turn)
+        points = await collector.finalize(trial)
+        measured = batches[0].turns[0]
+        for name in ("ttft", "tpot", "prefill_throughput", "decode_throughput"):
+            assert measured.metrics[name].availability == "unavailable"
+            assert all(value is None for value in measured.metrics[name].statistics.values())
+            assert measured.metrics[name].unavailable_reason == "non_text_output"
+        itl = next(
+            point
+            for point in points
+            if point.window == "overall" and point.metric == "itl" and point.statistic == "p50"
+        )
+        assert itl.value is None and itl.unavailable_reason == "non_text_output"
+        assert measured.metrics["time_to_last_output"].statistics["value"] == 300
+        assert measured.metrics["output_tokens"].availability == "unavailable"
+    finally:
+        await collector.close()
+        await runtime.close()

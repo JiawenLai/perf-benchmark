@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.contracts import ExporterPlugin
+
 import asyncio
 
 from rich.console import Console
@@ -16,7 +18,7 @@ from perf_benchmark.plugins.exporter.console.render import render_report
     name="console",
     description="Render benchmark and sweep metric tables in the terminal",
 )
-class ConsoleExporter:
+class ConsoleExporter(ExporterPlugin):
     def __init__(self, console: Console | None = None) -> None:
         self._console = console
 

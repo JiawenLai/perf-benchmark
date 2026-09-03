@@ -4,8 +4,20 @@ from dataclasses import dataclass
 
 
 BASE_STATISTICS = (
-    "n", "eligible_n", "am", "std", "tm", "p1", "p5", "p10",
-    "p50", "p90", "p95", "p99", "min", "max",
+    "n",
+    "eligible_n",
+    "am",
+    "std",
+    "tm",
+    "p1",
+    "p5",
+    "p10",
+    "p50",
+    "p90",
+    "p95",
+    "p99",
+    "min",
+    "max",
 )
 TPOT_STATISTICS = BASE_STATISTICS + ("twm",)
 THROUGHPUT_STATISTICS = BASE_STATISTICS + ("hm", "twm")
@@ -56,6 +68,7 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("tpot", "ms/token", TPOT_STATISTICS),
         MetricDefinition("itl", "ms", base),
         MetricDefinition("e2e", "ms", base),
+        MetricDefinition("turn_total_duration", "ms", base),
         MetricDefinition("time_to_last_output", "ms", base),
         MetricDefinition("response_drain", "ms", base),
         MetricDefinition("prefill_throughput", "tokens/s", throughput),
@@ -68,6 +81,8 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("target_active_sessions", "sessions", scalar),
         MetricDefinition("attempts", "attempts", scalar),
         MetricDefinition("retries", "attempts", scalar),
+        MetricDefinition("failed_attempts", "attempts", scalar),
+        MetricDefinition("cancelled_attempts", "attempts", scalar),
         MetricDefinition("token_cache_observable_requests", "requests", scalar),
         MetricDefinition("token_cache_hit_requests", "requests", scalar),
         MetricDefinition("token_cache_observation_rate", "ratio", scalar),

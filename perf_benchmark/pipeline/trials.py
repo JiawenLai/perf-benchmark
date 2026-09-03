@@ -12,6 +12,7 @@ from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts import TrialExecution, TrialSpec
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.resources import own
+from perf_benchmark.plugins.scheduler._closed_loop import SessionScheduler
 from perf_benchmark.pipeline.streaming import _PreparedSessionStream
 
 logger = logging.getLogger(__name__)
@@ -19,18 +20,18 @@ logger = logging.getLogger(__name__)
 
 class TrialController:
     def __init__(
-        self, run, streaming_input, executor_factory, metrics_runtime, sink, ctx: RunContext
+        self, run, streaming_input, executor_plugin, metrics_runtime, sink, ctx: RunContext
     ):
         self.run = run
         self.streaming_input = streaming_input
-        self.executor_factory = executor_factory
+        self.executor_plugin = executor_plugin
         self.metrics_runtime = metrics_runtime
         self.sink = sink
         self.ctx = ctx
         self.active = False
 
     @asynccontextmanager
-    async def open(self, spec: TrialSpec):
+    async def open(self, spec: TrialSpec, policy=None):
         if self.active:
             raise RuntimeError("only one Trial may execute at a time")
         if self.ctx.cancellation.is_cancelled():
@@ -79,8 +80,18 @@ class TrialController:
                     metrics = await self.metrics_runtime.open_trial(trial)
                     close_metrics = own(resources, metrics.close)
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
-                    runtime = await self.executor_factory.create(trial, trial_ctx)
-                    engine = ExecutionEngine(self.run, runtime, metrics, self.sink, trial_ctx)
+                    runtime = await self.executor_plugin.create_runtime(
+                        trial, self.ctx.stage("executor")
+                    )
+                    engine = ExecutionEngine(
+                        self.run,
+                        runtime,
+                        metrics,
+                        self.sink,
+                        trial_ctx,
+                        policy or SessionScheduler(),
+                        self.ctx.stage("scheduler"),
+                    )
                     close_engine = own(resources, engine.close)
                     ready = await engine.open()
                     if ready:

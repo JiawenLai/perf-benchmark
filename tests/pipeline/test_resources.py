@@ -3,7 +3,7 @@ from collections import Counter
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.pipeline.contracts import TurnExecutionResult
+from perf_benchmark.runtime.attempt import AttemptResult
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
@@ -61,23 +61,29 @@ def pipeline_resources(*, fail=None, cancel=None):
             if cancel:
                 cancel.cancel("requested stop")
 
-        async def prepare_turn(self, *args):
+        async def prepare_attempt(self, *args):
             return object()
 
-        async def execute_turn(self, *args):
-            return TurnExecutionResult(None, 0)
+        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
+            return AttemptResult(turn.id, attempt)
+
+        async def release(self, prepared):
+            pass
+
+        async def close_session(self, session):
+            pass
 
         async def close(self):
             close("runtime")
 
     class Executor:
-        async def bind(self, run, ctx):
-            return self
-
-        async def create(self, trial, ctx):
+        async def create_runtime(self, trial, ctx):
             return Runtime()
 
     class Collector:
+        def record_attempt(self, turn, result):
+            pass
+
         def record_turn(self, turn):
             pass
 
@@ -185,14 +191,16 @@ async def test_configuration_constructs_only_selected_plugin_and_passes_settings
     constructed = []
     bound_settings = []
 
-    @coordinator.registry.register(stage="executor", name="selected", description="selected executor")
+    @coordinator.registry.register(
+        stage="executor", name="selected", description="selected executor"
+    )
     class SelectedExecutor:
         def __init__(self):
             constructed.append("selected")
 
-        async def bind(self, run, ctx):
+        async def create_runtime(self, trial, ctx):
             bound_settings.append(dict(ctx.settings))
-            return await executor().bind(run, ctx)
+            return await executor().create_runtime(trial, ctx)
 
     @coordinator.registry.register(stage="executor", name="unused", description="unused executor")
     class UnusedExecutor:
@@ -338,7 +346,9 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
         async def emit(self, *args, **kwargs):
             pass
 
-    execution = SimpleNamespace(trial=SimpleNamespace(id="trial"), sessions=sessions(), runner=Runner())
+    execution = SimpleNamespace(
+        trial=SimpleNamespace(id="trial"), sessions=sessions(), runner=Runner()
+    )
     ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
     running = asyncio.create_task(run_closed_loop(execution, 1, ctx))
     await asyncio.wait_for(cleaning.wait(), 1)

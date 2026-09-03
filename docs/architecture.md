@@ -92,8 +92,8 @@ Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由
 不会先拼成一个完整 Python `bytes`。recorded continuation 从 BlobStore 读取；live continuation
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
-`Turn` 不保存 response body 或 response PayloadRef。`TurnExecutionResult` 只返回可选的 live
-continuation bytes 和 `output_chars`。snapshot/live 请求组装都在后台 worker thread 中完成，
+`Turn` 不保存 response body 或 response PayloadRef。`AttemptResult` 返回独立请求事实以及可选的 live
+continuation bytes；Metrics 处理事实，Engine 管理 continuation。snapshot/live 正文组装在后台 worker thread 中完成，
 不会与正在收流的 event loop 竞争同步 JSON 工作。
 
 ## 请求接收与后台解析
@@ -116,9 +116,9 @@ URL、鉴权、请求字段、响应语义和协议完成判定属于 Executor P
 实现以 [WHATWG SSE 解帧规则](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)
 为准，复用标准库，不新增 HTTP 栈或依赖库的私有 decoder。
 
-每个 Trial 的 openai-chat runtime 创建私有 `StreamDecoderPool`：线程数为
+每个 Trial 的公共 HTTP/Duplex runtime 创建私有 `StreamDecoderPool`：线程数为
 `min(concurrency, cpu_count)`，请求按 round-robin 固定到一个 shard，同一请求严格有序。event loop
-只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限为 `2 × C`。后台线程增量完成
+只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限固定为 8,192。后台线程增量完成
 SSE/JSON 解析、usage、continuation 和 output-event sample 构造。队列满时立即取消 Run 并将测量判为
 invalid，不等待也不丢核心 Measurement。
 过载错误在解码池中保留，停止 admission、排空已接收事实并释放资源后由 close 再次上报；
@@ -128,8 +128,8 @@ SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，�
 插件 `openai_chat.response` 保留 usage、工具调用、continuation 和输出判定，不将其上移至底座。
 协议错误只暴露错误类型和安全的行列位置，不输出原始 data、JSON 摘录或上游 error 对象。
 
-每个 Turn 的 `ResponseTrace` 先暂存在 Metrics collector，Turn 终态时与不可变标量快照合并，只向
-Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标量与 ITL 聚合输入，随后释放
+每次 Attempt 的 `ResponseTrace` 与不可变标量快照一起提交 Metrics。Turn 终态复用最终 Attempt
+的事实；同批次只派生一次相同的响应指标，之前失败的 Attempt 不混入最终 Turn 的延迟分布。DuckDB owner thread 在当前批次派生 Turn 标量与 ITL 聚合输入，随后释放
 原始 samples；只保留窗口、分布和 sweep 真正需要的列。event loop 不执行 JSON serialization、
 指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
@@ -151,8 +151,8 @@ Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标
 事件时间取最早足以确定终止空行的 `ReceivedChunk.received_ns`：跨块事件使用完成块时间，
 同块完成的多个事件共享时间，CR 到达即构成合法行结束，随后 LF 不重复结束。解析线程不得
 重新打点。成功的流式 `response_completed_ns` 使用完整 DONE 事件时间，而不是 EOF 或解析完成时钟。
-异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；本次不改变失败请求的指标语义。
-这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，不改指标公式、单位或存储 schema。
+异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；失败请求仍使用真实终态参与统计。
+这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，保留原有延迟公式与单位。
 
 `output_event_count` 只统计非空 content、reasoning、tool/function name
 或 arguments；role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件。
@@ -164,10 +164,10 @@ Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标
   `non_streaming_response`；
 - TPOT 仅在流式、completion tokens 大于 1、至少两个输出事件且首尾时间严格递增时可用；
 - ITL 遵循 vLLM benchmark 的公开习惯，表示相邻 output-event interval，不声称是真实 token 边界。
-  source 固定为 `sse_output_event`，diagnostics 固定写入
+  source 固定为 `protocol_output_event`，diagnostics 固定写入
   `itl_contract=output_event_interval`；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
 
-公式版本为 `standard-window-v2`。
+公式版本为 `standard-window-v3`。
 
 ## Window cohort
 
@@ -190,7 +190,7 @@ artifact schema version 与 measurement contract。Saver 或 ResultReader 打开
 不执行 migration，也不混读旧字段。
 
 ```text
-Turn / Session 终态事实
+Attempt / Turn / Session 终态事实
   -> Metrics queue (8,192 records)
   -> DuckDB owner thread：批内派生、保留聚合输入
   -> AsyncBatchWriter 异步消费循环：publish_results(ComputedResultBatch)
@@ -227,5 +227,12 @@ Exporter 根据 ResultReader 返回的指标集合、统计量、单位和窗口
 
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
-峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。性能门槛与行数软目标
+峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。性能门槛与核心 6,000 物理行硬门槛
 互不替代，不通过删除功能、校验、必要注释或将 Python 搬成 SQL 达标。
+
+## Plugin 与 Hook 扩展契约
+
+八个阶段分别使用 ABC，不共享空父类。HTTP 适配器只实现 build_request/create_decoder；
+Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。Scheduler 的默认模板
+提供准入、plan_attempt、retry_delay、next_turn、run_turn。Hook 只修改白名单或观察事实。
+完整签名、场景配置、结果语义和验收依据见 [公共执行模板](plugin-runtime.md)。

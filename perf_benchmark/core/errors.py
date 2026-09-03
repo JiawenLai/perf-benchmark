@@ -21,3 +21,7 @@ class HookExecutionError(PipelineError):
         super().__init__(f"hook {hook} failed on {event}: {message}")
         self.hook = hook
         self.event = event
+
+
+class ProtocolError(RuntimeError):
+    """An observed protocol failure, distinct from a plugin implementation error."""

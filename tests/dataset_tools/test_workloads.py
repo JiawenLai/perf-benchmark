@@ -39,7 +39,8 @@ def model(tmp_path):
 
 @pytest.fixture
 def offline(monkeypatch):
-    def blocked(*args, **kwargs):
+    def blocked(sock, *args, **kwargs):
+        sock.close()
         raise AssertionError("offline preparation attempted network access")
     monkeypatch.setattr(socket.socket, "connect", blocked)
 

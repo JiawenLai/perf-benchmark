@@ -25,7 +25,7 @@ async def test_http_transport_starts_timing_immediately_before_post() -> None:
             pass
 
     class Session:
-        def post(self, url, *, data, headers):
+        def request(self, method, url, *, data, headers):
             observed["post_ns"] = perf_counter_ns()
             observed["url"] = url
             observed["size"] = data.size
@@ -34,7 +34,7 @@ async def test_http_transport_starts_timing_immediately_before_post() -> None:
 
     transport = HttpTransport(1)
     transport._session = Session()
-    request = transport.post(
+    request = transport.request(
         "http://example.test",
         body=PreparedBody((b"{", b"}"), 2),
         headers={"x-test": "yes"},
@@ -77,14 +77,14 @@ async def test_http_payload_releases_mmap_view_after_socket_write() -> None:
             pass
 
     class Session:
-        def post(self, url, *, data, headers):
+        def request(self, method, url, *, data, headers):
             del url, headers
             return Request(data)
 
     view = memoryview(bytearray(b"body"))
     transport = HttpTransport(1)
     transport._session = Session()
-    request = transport.post(
+    request = transport.request(
         "http://example.test",
         body=PreparedBody((view,), 4),
         headers={},

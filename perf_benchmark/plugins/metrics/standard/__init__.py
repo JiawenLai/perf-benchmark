@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.contracts import MetricsPlugin
+
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.contracts import ResultPublisher
@@ -15,7 +17,7 @@ from perf_benchmark.plugins.metrics.standard.runtime import (
     name="standard",
     description="Run-level five-window metrics and repetition aggregates",
 )
-class StandardMetrics:
+class StandardMetrics(MetricsPlugin):
     async def bind(
         self,
         run: Run,

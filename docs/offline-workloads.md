@@ -138,7 +138,7 @@ Pipeline 读取。JSON 嵌套消息使用 Arrow JSON extension，不输出 Turn 
 | `usage.completion_tokens` | 服务实际报告的生成长度；未报告就保持 unavailable |
 
 Executor 不再把 reference 隐式变成 `max_tokens`；LongBench 的 `output_tokens` 配置属于
-请求目标。SQLite schema 版本为 3，旧文件拒绝读取/追加，不提供迁移或兼容层。`all` Selector
+请求目标。SQLite schema 版本为 4，旧文件拒绝读取/追加，不提供迁移或兼容层。`all` Selector
 按完整 Session、稳定源顺序及 turn_order_key 保留全部记录，不要求参考答案。
 
 ## 真实服务与相似性验收

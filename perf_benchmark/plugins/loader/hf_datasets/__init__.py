@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.contracts import LoaderPlugin
+
 import asyncio
 from pathlib import Path
 from urllib.parse import urlparse
@@ -32,7 +34,7 @@ _SUFFIXES = {
     name="hf-datasets",
     description="Prepare cached local or Hugging Face datasets and iterate Arrow batches",
 )
-class HFDatasetsLoader:
+class HFDatasetsLoader(LoaderPlugin):
     async def open(self, run: Run, ctx: StageContext) -> DatasetSource:
         del run
         dataset = ctx.settings.get("dataset")
@@ -45,16 +47,17 @@ class HFDatasetsLoader:
         if not isinstance(load_kwargs, dict):
             raise TypeError("hf-datasets load_kwargs must be an object")
         forbidden = {
-            "cache_dir", "data_files", "keep_in_memory", "split", "streaming"
+            "cache_dir",
+            "data_files",
+            "keep_in_memory",
+            "split",
+            "streaming",
         }.intersection(load_kwargs)
         if forbidden:
             raise ValueError(
-                "hf-datasets load_kwargs cannot override: "
-                + ", ".join(sorted(forbidden))
+                "hf-datasets load_kwargs cannot override: " + ", ".join(sorted(forbidden))
             )
-        data_files = _data_files(
-            dataset, ctx.settings.get("data_files"), ctx.base_dir
-        )
+        data_files = _data_files(dataset, ctx.settings.get("data_files"), ctx.base_dir)
         cache_dir = _cache_dir(ctx.settings.get("cache_dir"), ctx.base_dir)
         prepared = await asyncio.to_thread(
             _load_dataset,
@@ -84,9 +87,7 @@ def _load_dataset(
         from datasets.data_files import DataFilesList
 
         _use_forkserver()
-        files = DataFilesList.from_local_or_remote(
-            [str(path) for path in object_files]
-        )
+        files = DataFilesList.from_local_or_remote([str(path) for path in object_files])
         features = _json_object_features(datasets, object_files[0])
         loaded = datasets.Dataset.from_generator(
             _generate_json_objects,
@@ -152,9 +153,7 @@ def _generate_json_objects(files, columns):
     for path in files:
         record = _read_json_object(Path(path))
         if set(record) != set(columns):
-            raise ValueError(
-                f"JSON object files must have identical top-level fields: {path}"
-            )
+            raise ValueError(f"JSON object files must have identical top-level fields: {path}")
         yield record
 
 
@@ -165,10 +164,9 @@ def _use_forkserver() -> None:
 
 def _json_object_features(datasets, path: Path):
     record = _read_json_object(path)
-    return datasets.Features({
-        name: _json_feature(datasets, value)
-        for name, value in record.items()
-    })
+    return datasets.Features(
+        {name: _json_feature(datasets, value) for name, value in record.items()}
+    )
 
 
 def _json_feature(datasets, value: object):
@@ -221,9 +219,7 @@ def _data_files(dataset: str, value: object, base_dir: Path) -> object:
     if local:
         resolved.extend(
             str(path)
-            for path in resolve_local_files(
-                local, base_dir=base_dir, suffixes=_SUFFIXES[dataset]
-            )
+            for path in resolve_local_files(local, base_dir=base_dir, suffixes=_SUFFIXES[dataset])
         )
     return resolved
 

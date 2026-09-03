@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -14,8 +15,8 @@ from perf_benchmark.core.models import (
     Run,
     Session,
     Trial,
-    Turn,
     TurnMeasurements,
+    RequestMeasurements,
 )
 from perf_benchmark.pipeline.context import MeasurementRecorder, StageContext, TrialContext
 
@@ -88,25 +89,11 @@ class DatasetSource(Protocol):
 
 class ExecutorRuntime(Protocol):
     async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
-    async def prepare_turn(
-        self,
-        session: Session,
-        turn: Turn,
-        live_history: Mapping[str, bytes],
-        ctx: TrialContext,
-    ) -> Any: ...
-    async def execute_turn(
-        self,
-        session: Session,
-        turn: Turn,
-        prepared: Any,
-        ctx: TrialContext,
-    ) -> TurnExecutionResult: ...
+    async def prepare_attempt(self, session, turn, history, ctx, attempt) -> Any: ...
+    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal): ...
+    async def release(self, prepared) -> None: ...
+    async def close_session(self, session) -> None: ...
     async def close(self) -> None: ...
-
-
-class ExecutorFactory(Protocol):
-    async def create(self, trial: Trial, ctx: TrialContext) -> ExecutorRuntime: ...
 
 
 class MetricsCollector(MeasurementRecorder, Protocol):
@@ -133,12 +120,6 @@ class MetricPoint:
 
 
 @dataclass(frozen=True, slots=True)
-class TurnExecutionResult:
-    continuation_payload: bytes | None
-    output_chars: int
-
-
-@dataclass(frozen=True, slots=True)
 class ComputedTurnResult:
     id: str
     session_id: str | None
@@ -154,6 +135,7 @@ class ComputedTurnResult:
     measurements: TurnMeasurements
     metrics: dict[str, MetricValue]
     metadata: Metadata
+    scenario_passed: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +171,25 @@ class ComputedSessionResult:
 class ComputedResultBatch:
     turns: tuple[ComputedTurnResult, ...] = ()
     sessions: tuple[ComputedSessionResult, ...] = ()
+    attempts: tuple[ComputedAttemptResult, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedAttemptResult:
+    turn_id: str
+    session_id: str
+    attempt: int
+    status: str
+    error: str | None
+    error_origin: str | None
+    measurements: RequestMeasurements
+    usage: dict[str, int]
+    metrics: dict[str, MetricValue]
+    scenario_passed: bool | None
+    trigger_ns: int | None
+    decision_ns: int | None
+    applied_ns: int | None
+    plan: dict
 
 
 ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
@@ -211,6 +212,8 @@ class ResultReader(Protocol):
     def run_ids(self) -> tuple[str, ...]: ...
 
     def turn_records(self, run_id: str) -> tuple[dict[str, Any], ...]: ...
+
+    def attempt_records(self, run_id: str) -> tuple[dict[str, Any], ...]: ...
 
     def metric_windows(
         self,
@@ -247,20 +250,24 @@ class ResultSink(Protocol):
     async def close(self) -> None: ...
 
 
-class LoaderPlugin(Protocol):
+class LoaderPlugin(ABC):
+    @abstractmethod
     async def open(self, run: Run, ctx: StageContext) -> DatasetSource: ...
 
 
-class NormalizationPlugin(Protocol):
+class NormalizationPlugin(ABC):
+    @abstractmethod
     def transform(self, source: DatasetSource, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
 
 
-class SelectorPlugin(Protocol):
+class SelectorPlugin(ABC):
+    @abstractmethod
     def select(self, source: ArrowBatchStream, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
 
 
-class ExecutorPlugin(Protocol):
-    async def bind(self, run: Run, ctx: StageContext) -> ExecutorFactory: ...
+class ExecutorPlugin(ABC):
+    @abstractmethod
+    async def create_runtime(self, trial: Trial, ctx: StageContext) -> ExecutorRuntime: ...
 
 
 class SessionRunner(Protocol):
@@ -286,10 +293,12 @@ class TrialController(Protocol):
     def open(
         self,
         spec: TrialSpec,
+        policy=None,
     ) -> AbstractAsyncContextManager[TrialExecution]: ...
 
 
-class SchedulerPlugin(Protocol):
+class SchedulerPlugin(ABC):
+    @abstractmethod
     async def schedule(
         self,
         trials: TrialController,
@@ -297,7 +306,8 @@ class SchedulerPlugin(Protocol):
     ) -> None: ...
 
 
-class MetricsPlugin(Protocol):
+class MetricsPlugin(ABC):
+    @abstractmethod
     async def bind(
         self,
         run: Run,
@@ -307,22 +317,24 @@ class MetricsPlugin(Protocol):
     ) -> MetricsRuntime: ...
 
 
-class SaverPlugin(Protocol):
+class SaverPlugin(ABC):
+    @abstractmethod
     async def open(self, run: Run, ctx: StageContext) -> ResultSink: ...
 
 
-class ExporterPlugin(Protocol):
+class ExporterPlugin(ABC):
+    @abstractmethod
     async def export(self, run_id: str, results: ResultReader, ctx: StageContext) -> None: ...
 
 
 __all__ = [
+    "ComputedAttemptResult",
     "ComputedTurnResult",
     "ComputedSessionResult",
     "ComputedResultBatch",
     "ResultPublisher",
     "ArrowBatchStream",
     "DatasetSource",
-    "ExecutorFactory",
     "ExecutorRuntime",
     "MetricPoint",
     "MetricRecord",
@@ -340,5 +352,4 @@ __all__ = [
     "TrialController",
     "TrialExecution",
     "TrialSpec",
-    "TurnExecutionResult",
 ]

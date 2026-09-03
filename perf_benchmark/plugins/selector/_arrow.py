@@ -2,33 +2,40 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from abc import abstractmethod
 
 import duckdb
 import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
+from perf_benchmark.pipeline.contracts import SelectorPlugin
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, SELECTED_SCHEMA
 
 
-async def select_batches(source, run, ctx, select):
-    batches = []
-    async for batch in source:
-        if not batch.schema.equals(NORMALIZED_SCHEMA):
-            raise TypeError("normalization output does not match normalized schema")
-        batches.append(batch)
-    output, counts = await asyncio.to_thread(
-        select,
-        pa.Table.from_batches(batches, schema=NORMALIZED_SCHEMA),
-    )
-    batches.clear()
-    run.counts.update(counts)
-    for index, batch in enumerate(output):
-        await ctx.events.emit(
-            SELECTOR_BATCH_COMPLETED,
-            stage="selector",
-            data={"batch_index": index, "rows": batch.num_rows},
+class MetadataSelector(SelectorPlugin):
+    @abstractmethod
+    def select_metadata(self, table, ctx): ...
+
+    async def select(self, source, run, ctx):
+        batches = []
+        async for batch in source:
+            if not batch.schema.equals(NORMALIZED_SCHEMA):
+                raise TypeError("normalization output does not match normalized schema")
+            batches.append(batch)
+        output, counts = await asyncio.to_thread(
+            self.select_metadata,
+            pa.Table.from_batches(batches, schema=NORMALIZED_SCHEMA),
+            ctx,
         )
-        yield batch
+        batches.clear()
+        run.counts.update(counts)
+        for index, batch in enumerate(output):
+            await ctx.events.emit(
+                SELECTOR_BATCH_COMPLETED,
+                stage="selector",
+                data={"batch_index": index, "rows": batch.num_rows},
+            )
+            yield batch
 
 
 @contextmanager
@@ -48,6 +55,21 @@ def metadata_query(table):
         yield db
 
 
-def selected_batches(db):
+def selected_batches(db, query, parameters=()):
+    db.execute(
+        f"""
+        WITH ordered AS (
+          SELECT *, row_number() OVER () AS selected_order FROM ({query})
+        ), sessions AS (
+          SELECT session_id, row_number() OVER (ORDER BY min(selected_order))-1
+            AS session_ordinal FROM ordered GROUP BY session_id
+        )
+        SELECT ordered.*, sessions.session_ordinal,
+          row_number() OVER (PARTITION BY session_id ORDER BY selected_order)-1 AS turn_ordinal
+        FROM ordered JOIN sessions USING(session_id)
+        ORDER BY session_ordinal, turn_ordinal
+    """,
+        parameters,
+    )
     table = db.to_arrow_table().select(SELECTED_SCHEMA.names).cast(SELECTED_SCHEMA)
     return table.to_batches(max_chunksize=65_536), table.num_rows

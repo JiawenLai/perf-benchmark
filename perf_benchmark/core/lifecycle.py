@@ -42,6 +42,7 @@ TURN_FAILED = "turn.failed"
 TURN_CANCELLED = "turn.cancelled"
 TURN_ATTEMPT_STARTED = "turn.attempt.started"
 TURN_ATTEMPT_COMPLETED = "turn.attempt.completed"
+TURN_ATTEMPT_CANCELLED = "turn.attempt.cancelled"
 TURN_ATTEMPT_FAILED = "turn.attempt.failed"
 REQUEST_BEFORE_SEND = "request.before_send"
 REQUEST_QUEUED = "request.queued"
@@ -61,26 +62,28 @@ EXPORTER_OUTPUT_COMPLETED = "exporter.output.completed"
 HANDLER_FAILED = "handler.failed"
 
 EVENT_NAMES = frozenset(
-    value
-    for name, value in tuple(globals().items())
-    if name.isupper() and isinstance(value, str)
+    value for name, value in tuple(globals().items()) if name.isupper() and isinstance(value, str)
 )
 
-INTERCEPTOR_EVENTS = frozenset({
-    RUN_BEFORE_START,
-    TRIAL_BEFORE_START,
-    SESSION_BEFORE_START,
-    TURN_BEFORE_EXECUTE,
-    REQUEST_BEFORE_SEND,
-})
+INTERCEPTOR_EVENTS = frozenset(
+    {
+        RUN_BEFORE_START,
+        TRIAL_BEFORE_START,
+        SESSION_BEFORE_START,
+        TURN_BEFORE_EXECUTE,
+        REQUEST_BEFORE_SEND,
+    }
+)
 
-INTERCEPTOR_FIELDS = MappingProxyType({
-    RUN_BEFORE_START: frozenset({"name", "metadata"}),
-    TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
-    SESSION_BEFORE_START: frozenset({"metadata"}),
-    TURN_BEFORE_EXECUTE: frozenset({"metadata"}),
-    REQUEST_BEFORE_SEND: frozenset({"url", "headers", "parameters"}),
-})
+INTERCEPTOR_FIELDS = MappingProxyType(
+    {
+        RUN_BEFORE_START: frozenset({"name", "metadata"}),
+        TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
+        SESSION_BEFORE_START: frozenset({"metadata"}),
+        TURN_BEFORE_EXECUTE: frozenset({"metadata"}),
+        REQUEST_BEFORE_SEND: frozenset({"url", "headers", "parameters"}),
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,10 +101,16 @@ class LifecycleEvent:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name, "at": self.at, "at_ns": self.at_ns,
-            "run_id": self.run_id, "stage": self.stage, "trial_id": self.trial_id,
-            "session_id": self.session_id, "turn_id": self.turn_id,
-            "attempt": self.attempt, "data": dict(self.data),
+            "name": self.name,
+            "at": self.at,
+            "at_ns": self.at_ns,
+            "run_id": self.run_id,
+            "stage": self.stage,
+            "trial_id": self.trial_id,
+            "session_id": self.session_id,
+            "turn_id": self.turn_id,
+            "attempt": self.attempt,
+            "data": dict(self.data),
         }
 
 
@@ -158,6 +167,7 @@ __all__ = [
     "TRIAL_BEFORE_START",
     "TRIAL_COMPLETED",
     "TRIAL_STARTED",
+    "TURN_ATTEMPT_CANCELLED",
     "TURN_ATTEMPT_COMPLETED",
     "TURN_ATTEMPT_FAILED",
     "TURN_ATTEMPT_STARTED",

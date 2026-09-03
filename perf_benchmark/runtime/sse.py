@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 from typing import Iterator
 
+from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.runtime.http import ReceivedChunk
 
 MAX_EVENT_BYTES = 1024 * 1024
@@ -41,7 +42,7 @@ class SSEDecoder:
         start = int(self._after_cr and chunk.data.startswith(b"\n"))
         self._after_cr = False
         for ending in _LINE_END.finditer(chunk.data, start):
-            self._append(chunk.data[start:ending.start()])
+            self._append(chunk.data[start : ending.start()])
             encoding = "utf-8-sig" if self._first_line else "utf-8"
             line = self._line.decode(encoding, errors="replace")
             self._first_line = False
@@ -77,7 +78,7 @@ class SSEDecoder:
         self._event_bytes += len(fragment)
         if self._event_bytes > MAX_EVENT_BYTES:
             self.finish()
-            raise RuntimeError("SSE event exceeds 1 MiB")
+            raise ProtocolError("SSE event exceeds 1 MiB")
         self._line.extend(fragment)
 
     def finish(self) -> None:

@@ -376,17 +376,25 @@ async def test_go_receiver_counts_terminal_once_despite_repeated_cancellation(ca
     output = asyncio.StreamReader()
     driver.process = SimpleNamespace(stdin=Input(), stdout=output)
     driver.reader = asyncio.create_task(driver._read())
-    prepared = SimpleNamespace(url="http://unused", headers={}, body=PreparedBody((b"{}",), 2))
+    prepared = SimpleNamespace(
+        spec=SimpleNamespace(url="http://unused", headers={}), body=PreparedBody((b"{}",), 2)
+    )
     request = asyncio.create_task(driver.execute(prepared, True, False))
-    await sent.wait()
+    await asyncio.wait_for(sent.wait(), 1)
     request.cancel()
-    await cancelling.wait()
+    await asyncio.wait_for(cancelling.wait(), 1)
     request.cancel()
     await asyncio.sleep(0)
     reply = {
-        "id": commands[0]["id"], "cancelled": cancelled,
-        "error": "context canceled" if cancelled else "", "duration_ns": 1,
-        "http_ns": 1, "reads": 1, "bytes": 10, "window_events": 1, "window_chars": 2,
+        "id": commands[0]["id"],
+        "cancelled": cancelled,
+        "error": "context canceled" if cancelled else "",
+        "duration_ns": 1,
+        "http_ns": 1,
+        "reads": 1,
+        "bytes": 10,
+        "window_events": 1,
+        "window_chars": 2,
     }
     output.feed_data(json.dumps(reply).encode() + b"\n")
     value = await asyncio.wait_for(request, 1)
@@ -411,7 +419,8 @@ def cleanup_go_binary(tmp_path_factory):
     binary = tmp_path_factory.mktemp("cleanup-go") / "worker"
     subprocess.run(
         ["go", "build", "-o", str(binary), str(ROOT / "benchmarks/client_saturation_go.go")],
-        check=True, capture_output=True,
+        check=True,
+        capture_output=True,
     )
     return str(binary)
 
@@ -438,7 +447,9 @@ async def test_go_child_exit_resolves_all_pending_requests(cleanup_go_binary, ki
     driver = BENCH.GoDriver(cleanup_go_binary, result)
     try:
         await driver.open()
-        _, pending = driver.send("request", url=str(server.make_url("/")), body={}, headers={}, stream=True)
+        _, pending = driver.send(
+            "request", url=str(server.make_url("/")), body={}, headers={}, stream=True
+        )
         await asyncio.wait_for(entered.wait(), 2)
         if kill:
             driver.process.kill()
@@ -469,9 +480,24 @@ def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transpor
     if transport == "go" and shutil.which("go") is None:
         pytest.skip("Go comparison requires the Go toolchain")
     completed, records = invoke(
-        "--scenario", "full", "--transport", transport,
-        "--concurrency", "4", "--warmup", ".1", "--duration", ".6",
-        "--chunks", "4", "--rate", "40", "--repetitions", "1", "--fault", fault,
+        "--scenario",
+        "full",
+        "--transport",
+        transport,
+        "--concurrency",
+        "4",
+        "--warmup",
+        ".1",
+        "--duration",
+        ".6",
+        "--chunks",
+        "4",
+        "--rate",
+        "40",
+        "--repetitions",
+        "1",
+        "--fault",
+        fault,
     )
     assert completed.returncode == 1, completed.stderr
     assert len(records) == 1, (

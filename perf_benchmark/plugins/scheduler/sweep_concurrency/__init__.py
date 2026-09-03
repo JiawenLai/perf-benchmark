@@ -4,7 +4,8 @@ from perf_benchmark.pipeline.contracts import TrialSpec
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler._closed_loop import (
-    run_closed_loop,
+    SessionScheduler,
+    validate_scheduler_settings,
 )
 
 
@@ -12,9 +13,10 @@ from perf_benchmark.plugins.scheduler._closed_loop import (
     stage="scheduler",
     name="sweep-concurrency",
     description="Sequential closed-loop concurrency sweep",
+    settings_schema=validate_scheduler_settings,
 )
-class SweepConcurrencyScheduler:
-    async def schedule(self, trials, ctx: StageContext) -> None:
+class SweepConcurrencyScheduler(SessionScheduler):
+    def trial_specs(self, ctx: StageContext):
         values = ctx.settings.get("concurrencies")
         if not isinstance(values, list) or not values:
             raise ValueError("concurrencies must be a non-empty list")
@@ -41,8 +43,7 @@ class SweepConcurrencyScheduler:
                         "sweep_point_id": point_id,
                     },
                 )
-                async with trials.open(spec) as execution:
-                    await run_closed_loop(execution, concurrency, ctx)
+                yield spec
 
 
 __all__ = ["SweepConcurrencyScheduler"]

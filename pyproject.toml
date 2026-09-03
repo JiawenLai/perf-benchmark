@@ -7,9 +7,9 @@ name = "perf-benchmark"
 version = "0.8.0"
 description = "Streaming eight-stage LLM performance benchmark kernel"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "aiohttp>=3.9",
+    "aiohttp>=3.14.1",
     "datasets>=4.0",
     "duckdb>=1.1",
     "multiprocess>=0.70.16",
@@ -51,7 +51,7 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
