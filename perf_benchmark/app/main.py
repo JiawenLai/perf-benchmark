@@ -48,7 +48,7 @@ def console_main(argv: list[str] | None = None) -> int:
         if args.command == "run":
             return uvloop.run(run_config(args.config))
         if args.command == "dataset":
-            from perf_benchmark.dataset_tools.service import execute
+            from perf_benchmark.corpus.service import execute
 
             result = uvloop.run(execute(args.dataset_command, args.config, getattr(args, "output", None)))
             print(yaml.safe_dump(result, allow_unicode=True, sort_keys=True))

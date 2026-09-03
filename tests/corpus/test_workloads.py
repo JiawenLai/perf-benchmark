@@ -15,12 +15,12 @@ from transformers import PreTrainedTokenizerFast
 import yaml
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.dataset_tools.common import publish_directory, read_yaml
-from perf_benchmark.dataset_tools.compare import compare_profiles, validate_service_lengths
-from perf_benchmark.dataset_tools.service import execute, prepared_source
-from perf_benchmark.dataset_tools.source import analyze_source
+from perf_benchmark.corpus.common import publish_directory, read_yaml
+from perf_benchmark.corpus.compare import compare_profiles, validate_service_lengths
+from perf_benchmark.corpus.service import execute, prepared_source
+from perf_benchmark.corpus.source import analyze_source
 from perf_benchmark.core.tokenization import ModelTokenizer
-from perf_benchmark.dataset_tools.requests import fit_input, request_token_ids, validate_request
+from perf_benchmark.corpus.requests import fit_input, request_token_ids, validate_request
 from perf_benchmark.plugins.selector.all import AllSelector
 
 
@@ -265,7 +265,7 @@ async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, mode
 
 
 async def test_cancellation_joins_thread_before_removing_artifact(tmp_path, model, monkeypatch):
-    from perf_benchmark.dataset_tools import service
+    from perf_benchmark.corpus import service
 
     started, release, completed = threading.Event(), threading.Event(), threading.Event()
     original = service.generate
@@ -291,7 +291,7 @@ async def test_cancellation_joins_thread_before_removing_artifact(tmp_path, mode
 
 
 async def test_stats_rejects_remote_live_and_missing_output_targets(tmp_path, model, offline):
-    from perf_benchmark.dataset_tools.source import validate_source
+    from perf_benchmark.corpus.source import validate_source
 
     source = prepared_source(tmp_path)
     source["loader"]["settings"]["data_files"] = "https://invalid.invalid/private.parquet"
@@ -315,7 +315,7 @@ async def test_stats_rejects_remote_live_and_missing_output_targets(tmp_path, mo
 
 
 def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_path, monkeypatch):
-    from perf_benchmark.dataset_tools import compare as comparison
+    from perf_benchmark.corpus import compare as comparison
 
     observations = {}
     class Reader:

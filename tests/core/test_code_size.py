@@ -21,8 +21,8 @@ def test_core_stays_within_6000_physical_lines():
             continue
         relative = path.relative_to(root)
         lines = len(path.read_text().splitlines())
-        if relative.parts[0] == "dataset_tools":
-            excluded["dataset_tools"] += lines
+        if relative.parts[0] == "corpus":
+            excluded["corpus"] += lines
         elif any(parent in concrete for parent in path.parents):
             excluded["concrete_plugins"] += lines
         else:

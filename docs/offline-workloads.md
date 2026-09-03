@@ -8,12 +8,12 @@ Coordinator，不创建 Scheduler/HTTP runtime，也不增加第九个 Stage。�
 
 | 模块 | 所有权与复用 |
 | --- | --- |
-| `dataset_tools/source.py` | 完整复用 Loader 和 Normalization；独立持有无订阅事件上下文与临时 BlobStore；拒绝 live history 和非聊天输入 |
+| `corpus/source.py` | 完整复用 Loader 和 Normalization；独立持有无订阅事件上下文与临时 BlobStore；拒绝 live history 和非聊天输入 |
 | `core/tokenization.py` | Normalization 与离线工具共用的本地 Transformers tokenizer：文本批量计数、编解码、chat template/options、普通词表与模型指纹；不依赖 StageContext 或 Plugin |
-| `dataset_tools/requests.py` | 固定 snapshot/工具链验证、调用共享模板编码、最多 32 次精确长度修正；不自行加载 tokenizer |
-| `dataset_tools/profile.py` | 完整 Session 结构、逐轮联合长度、角色/场景 unigram/bigram、消息与 token 前缀关系；DuckDB 聚合 Parquet |
-| `dataset_tools/generation.py` | random/seed/profile 三个内容实现，共用场景组合、历史构造、最终计数和 Parquet writer |
-| `dataset_tools/compare.py` | 画像差异及 ResultReader 结果比较；只读，不访问服务、不操作缓存 |
+| `corpus/requests.py` | 固定 snapshot/工具链验证、调用共享模板编码、最多 32 次精确长度修正；不自行加载 tokenizer |
+| `corpus/profile.py` | 完整 Session 结构、逐轮联合长度、角色/场景 unigram/bigram、消息与 token 前缀关系；DuckDB 聚合 Parquet |
+| `corpus/generation.py` | random/seed/profile 三个内容实现，共用场景组合、历史构造、最终计数和 Parquet writer |
+| `corpus/compare.py` | 画像差异及 ResultReader 结果比较；只读，不访问服务、不操作缓存 |
 | Executor `openai_chat/content.py` | runtime 与离线分析共享的 snapshot/recorded-history 装配语义；不让离线模块自己解释历史 |
 
 OpenAI wire 中的 `tool_calls.function.arguments` 保持 JSON 字符串；模板计数前转换为
@@ -44,10 +44,10 @@ cache。取消时等待持有资源的线程退出，再清理目录和 mmap，�
 上下文上限和模板选项。以下在项目根目录执行，生成目录不得已存在：
 
 ```bash
-uv run perf-benchmark dataset stats examples/dataset-tools/stats.yaml --output examples/dataset-tools/source-profile
-uv run perf-benchmark dataset generate examples/dataset-tools/random.yaml --output examples/dataset-tools/generated-random
-uv run perf-benchmark dataset generate examples/dataset-tools/seed.yaml --output examples/dataset-tools/generated-seed
-uv run perf-benchmark dataset generate examples/dataset-tools/profile.yaml --output examples/dataset-tools/generated-profile
+uv run perf-benchmark dataset stats examples/corpus/stats.yaml --output examples/corpus/source-profile
+uv run perf-benchmark dataset generate examples/corpus/random.yaml --output examples/corpus/generated-random
+uv run perf-benchmark dataset generate examples/corpus/seed.yaml --output examples/corpus/generated-seed
+uv run perf-benchmark dataset generate examples/corpus/profile.yaml --output examples/corpus/generated-profile
 ```
 
 `stats.yaml` 的 `source` 直接使用现有 loader/normalization binding。指定 `multi_turn: true`
@@ -143,11 +143,11 @@ Executor 不再把 reference 隐式变成 `max_tokens`；LongBench 的 `output_t
 
 ## 真实服务与相似性验收
 
-修改 `examples/dataset-tools/run.yaml` 的服务地址与模型名后显式运行：
+修改 `examples/corpus/run.yaml` 的服务地址与模型名后显式运行：
 
 ```bash
-uv run perf-benchmark run examples/dataset-tools/run.yaml
-uv run perf-benchmark dataset compare examples/dataset-tools/compare.yaml
+uv run perf-benchmark run examples/corpus/run.yaml
+uv run perf-benchmark dataset compare examples/corpus/compare.yaml
 ```
 
 仅比较画像时移除 compare 配置的 `runs`。生成/分析/比较命令均不会启动请求。
@@ -206,7 +206,7 @@ PERF_BENCHMARK_REAL_E2E=1 \
 PERF_BENCHMARK_OPENAI_URL=http://127.0.0.1:11434 \
 PERF_BENCHMARK_OPENAI_MODEL=qwen3.5:0.8b \
 PERF_BENCHMARK_OPENAI_TOKENIZER="$PWD/repository/tokenizer/qwen3-5" \
-uv run pytest tests/dataset_tools/test_openai_compatible.py -rP
+uv run pytest tests/corpus/test_openai_compatible.py -rP
 ```
 
 该测试真实发送固定工具历史，并交替执行六个 fixture 对照 Run。默认使用 `natural` 策略，

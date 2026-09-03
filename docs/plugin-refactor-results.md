@@ -28,7 +28,7 @@ SQLite 更新为 schema 4 / standard-window-v3，ResultReader 增加 attempt_rec
 
 包含空行、注释、docstring 和手写 SQL；内嵌 SQL 只计算一次。
 纳入 perf_benchmark 入口、app/core/pipeline/runtime/hooks，以及 plugins 注册与所有公共辅助。
-具体 Plugin 目录由现有注册表解析；只有这些目录和 dataset_tools 排除。测试、示例、文档、基准脚本不属于生产源码。
+具体 Plugin 目录由现有注册表解析；只有这些目录和 corpus 排除。测试、示例、文档、基准脚本不属于生产源码。
 公共 HTTP、Duplex、解码与控制实现全部位于生产核心目录。
 
 | 部分 | 基线 | 当前 | 变化 |
@@ -40,7 +40,7 @@ SQLite 更新为 schema 4 / standard-window-v3，ResultReader 增加 attempt_rec
 | runtime | 270 | 1521 | +1251 |
 | **核心合计** | **4331** | **5683** | **+1352** |
 | 具体 Plugin（排除项） | 4911 | 4555 | -356 |
-| dataset_tools（排除项） | 1026 | 1025 | -1 |
+| corpus（排除项） | 1026 | 1025 | -1 |
 
 核心距 6000 行上限还有 **317 行**。`tests/core/test_code_size.py` 已进入默认测试，自动检查门槛并输出分项。
 未压缩排版，也未把公共执行设施放入具体 Plugin 或测试目录。

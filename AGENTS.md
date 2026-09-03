@@ -17,7 +17,7 @@
 - 数据集兼容由 Loader / Normalization / Selector Plugin 承担；协议适配由 Executor Plugin 承担；压测模型、速率、准入、并发与重试由 Scheduler Plugin 承担。
 - 指标公式、统计窗口与聚合由 Metrics Plugin 承担；结果持久化与读取由 Saver / ResultReader 承担；结果展示与报告由 Exporter 承担。
 - 可观测性、诊断和外部集成通过 Hook 扩展，遵守下文的观察与拦截边界。
-- 已有 `dataset stats/generate/compare` 是独立离线入口，实现在 `perf_benchmark/dataset_tools/`，复用 Loader、Normalization、公共 tokenizer 和 ResultReader，不增加压测 Stage。修改离线负载能力时阅读 `docs/offline-workloads.md`。
+- 已有 `dataset stats/generate/compare` 是独立离线入口，实现在 `perf_benchmark/corpus/`，复用 Loader、Normalization、公共 tokenizer 和 ResultReader，不增加压测 Stage。修改离线负载能力时阅读 `docs/offline-workloads.md`。
 - Web/TUI 属于应用层演进方向，复用运行入口、受控事件和 ResultReader 结果视图；展示与交互处理不得阻塞请求收发和计时路径，也不得依赖 runtime 或可变领域对象的内部状态。
 
 ## 设计与实现约束
@@ -25,7 +25,7 @@
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
 - 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
-- 核心生产源码物理行数必须 ≤6,000，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共辅助；排除具体 Plugin 实现目录、dataset_tools、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
+- 核心生产源码物理行数必须 ≤6,000，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共辅助；排除具体 Plugin 实现目录、corpus、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
@@ -171,7 +171,7 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 perf_benchmark/
   app/          CLI 和应用入口
   core/         领域模型、生命周期、日志和错误
-  dataset_tools/ 离线负载分析、生成和比较
+  corpus/       离线负载分析、生成和比较
   hooks/        具体 Hook 实现
   pipeline/     契约、Coordinator、Context 和流式输入
   plugins/      按 Stage 组织的 Plugin 实现和显式能力注册表
@@ -179,7 +179,7 @@ perf_benchmark/
 tests/
   <stage>/      各 Stage Plugin 的独立测试
   core/         领域模型和生命周期行为测试
-  dataset_tools/ 离线负载工具行为测试
+  corpus/       离线负载工具行为测试
   pipeline/     Coordinator 和流式边界测试
   runtime/      执行、transport、取消和 writer 测试
   e2e/          基于 examples 的端到端测试

@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from perf_benchmark.dataset_tools.compare import compare_performance, validate_service_lengths
-from perf_benchmark.dataset_tools.service import execute
+from perf_benchmark.corpus.compare import compare_performance, validate_service_lengths
+from perf_benchmark.corpus.service import execute
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
@@ -51,7 +51,7 @@ async def test_openai_tools_and_paired_fixture_comparison(tmp_path):
             assert lengths["status"] == "passed", lengths
     await run_dataset(tools, tmp_path / "tools.db")
     # Handwritten representative fixture, not a claim about any customer's corpus.
-    fixture = Path(__file__).resolve().parents[2] / "examples" / "dataset-tools" / "coding.json"
+    fixture = Path(__file__).resolve().parents[2] / "examples" / "corpus" / "coding.json"
     config = {"model": model, "baseline": {"output_policy": policy}, "source": {
         "loader": {"plugin": "hf-datasets", "settings": {"dataset": "json", "split": "train", "data_files": str(fixture)}},
         "normalization": {"plugin": "openai-messages", "settings": {"multi_turn": True}},
