@@ -27,7 +27,7 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.runtime.attempt import AttemptResult, AttemptSignal
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import Run, Session, Trial, Turn, require_metadata
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.resources import finish_task
 
@@ -163,9 +163,7 @@ class ExecutionEngine:
             trial_id=self.trial.id,
             session_id=session.id,
         )
-        if not isinstance(payload["metadata"], dict):
-            raise TypeError("session.before_start metadata must be an object")
-        session.metadata = dict(payload["metadata"])
+        session.metadata = require_metadata(payload["metadata"], event=SESSION_BEFORE_START)
         prepared = self._take_ready(session.turns[0])
         if prepared is None:
             raise RuntimeError("Session entered execution without a ready request")
@@ -244,9 +242,7 @@ class ExecutionEngine:
             session_id=session.id,
             turn_id=turn.id,
         )
-        if not isinstance(payload["metadata"], dict):
-            raise TypeError("turn.before_execute requires a metadata object")
-        turn.metadata = dict(payload["metadata"])
+        turn.metadata = require_metadata(payload["metadata"], event=TURN_BEFORE_EXECUTE)
         if turn.measurements.total_started_ns is None:
             turn.measurements.total_started_ns = perf_counter_ns()
         turn.start()

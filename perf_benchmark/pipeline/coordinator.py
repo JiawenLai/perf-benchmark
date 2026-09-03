@@ -16,7 +16,7 @@ from perf_benchmark.core.lifecycle import (
     RUN_STARTED,
 )
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
-from perf_benchmark.core.models import Run
+from perf_benchmark.core.models import Run, require_metadata
 from perf_benchmark.pipeline.hooks import (
     HookContext,
     HookRegistry,
@@ -170,11 +170,10 @@ class Coordinator:
             if (
                 not isinstance(before["name"], str)
                 or not before["name"]
-                or not isinstance(before["metadata"], dict)
             ):
-                raise TypeError("run.before_start requires non-empty name and metadata object")
+                raise TypeError("run.before_start requires a non-empty name")
             run.name = before["name"]
-            run.metadata = dict(before["metadata"])
+            run.metadata = require_metadata(before["metadata"], event=RUN_BEFORE_START)
             ctx = RunContext(
                 run.id,
                 run.name,

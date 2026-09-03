@@ -25,6 +25,35 @@ ContextMode: TypeAlias = Literal["snapshot", "recorded", "live"]
 ResponseMode: TypeAlias = Literal["stream", "non_stream"]
 
 
+def require_metadata(value: object, *, event: str) -> Metadata:
+    if not isinstance(value, dict):
+        raise TypeError(f"{event} metadata must be an object")
+    metadata: Metadata = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            raise TypeError(f"{event} metadata keys must be strings")
+        metadata[key] = _require_json_value(item, event=event)
+    return metadata
+
+
+def _require_json_value(value: object, *, event: str) -> JsonValue:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return [_require_json_value(item, event=event) for item in value]
+    if isinstance(value, dict):
+        return require_metadata(value, event=event)
+    raise TypeError(f"{event} metadata values must be JSON-compatible")
+
+
 @dataclass(slots=True)
 class LifecycleMeasurements:
     started_ns: int | None = None
@@ -365,4 +394,5 @@ __all__ = [
     "TurnMeasurements",
     "new_id",
     "now",
+    "require_metadata",
 ]

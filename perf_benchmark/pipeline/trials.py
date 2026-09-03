@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from types import MappingProxyType
 
 from perf_benchmark.core.lifecycle import TRIAL_BEFORE_START, TRIAL_COMPLETED, TRIAL_STARTED
-from perf_benchmark.core.models import Trial
+from perf_benchmark.core.models import Trial, require_metadata
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts import TrialExecution, TrialSpec
 from perf_benchmark.pipeline.execution import ExecutionEngine
@@ -64,12 +64,12 @@ class TrialController:
                     if (
                         not isinstance(payload["name"], str)
                         or not payload["name"]
-                        or not isinstance(payload["metadata"], dict)
                     ):
-                        raise TypeError(
-                            "trial.before_start requires non-empty name and metadata object"
-                        )
-                    trial.name, trial.metadata = payload["name"], dict(payload["metadata"])
+                        raise TypeError("trial.before_start requires a non-empty name")
+                    trial.name = payload["name"]
+                    trial.metadata = require_metadata(
+                        payload["metadata"], event=TRIAL_BEFORE_START
+                    )
                     scheduler = self.ctx.config["pipeline"]["scheduler"]
                     trial.metadata["scheduler_plugin"] = scheduler["plugin"]
                     trial.metadata["scheduler_fingerprint"] = hashlib.sha256(
