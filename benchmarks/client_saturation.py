@@ -46,7 +46,7 @@ from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import _PreparedSessionStream
-from perf_benchmark.plugins.executor.openai_chat import sse
+from perf_benchmark.plugins.executor.openai_chat import response as response_decoder
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
@@ -670,7 +670,7 @@ def observe(runtime, result, args, stack):
         before = perf_counter_ns() if sampled else 0
         try:
             return offer(*values)
-        except sse.StreamDecoderOverloaded:
+        except response_decoder.StreamDecoderOverloaded:
             result.overloads += 1
             raise
         finally:
@@ -679,7 +679,7 @@ def observe(runtime, result, args, stack):
 
     runtime.decoder._offer = observed_offer
     if args.profile:
-        feed = sse._DecodeState.feed
+        feed = response_decoder._DecodeState.feed
 
         def measured_feed(state, chunk):
             sampled = len(state.samples) % 128 == 0
@@ -694,7 +694,7 @@ def observe(runtime, result, args, stack):
                 if sampled:
                     result.profile_samples["decode_cpu_us"].append((thread_time_ns() - cpu) / 1000)
 
-        stack.enter_context(patch.object(sse._DecodeState, "feed", measured_feed))
+        stack.enter_context(patch.object(response_decoder._DecodeState, "feed", measured_feed))
 
 
 async def monitor(result, queues):
@@ -776,8 +776,8 @@ async def client(args, url):
                 else OpenAIChatRuntime(settings, args.concurrency)
             )
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
-                with patch.object(sse.os, "cpu_count", return_value=1):
-                    runtime.decoder = sse.StreamDecoderPool(args.concurrency)
+                with patch.object(response_decoder.os, "cpu_count", return_value=1):
+                    runtime.decoder = response_decoder.StreamDecoderPool(args.concurrency)
             if sink:
                 engine = ExecutionEngine(run, runtime, recorder, sink, trial_ctx)
                 await engine.open()

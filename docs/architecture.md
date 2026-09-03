@@ -15,7 +15,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | loader | 按 `batch_rows` 读取 raw Arrow batch，并追加稳定的 `source_order` |
 | normalization | 定义 Session 与 Turn 顺序语义，将正文追加到 BlobStore，输出 normalized metadata |
 | selector | 在线程中直接查询 Arrow metadata，完成排序、过滤、limit 和最终 ordinal |
-| executor | 构造并发送协议请求，记录 transport 事实 |
+| executor | 构造目标协议请求，解释响应语义与完成标记，调用 transport 并记录事实 |
 | scheduler | admission、并发、worker 和容量为并发数的 ready window |
 | metrics | 批内派生 Turn/Session 结果、窗口和 sweep 聚合、DuckDB memory/temp 设置 |
 | saver | 后台序列化和逐批提交唯一持久化 SQLite artifact |
@@ -87,11 +87,31 @@ continuation bytes 和 `output_chars`。snapshot/live 请求组装都在后台 w
 `ReceivedChunk(data, received_ns)`。时间戳使用 `perf_counter_ns()`，早于 SSE framing、JSON、Hook、
 Metrics 和数据库操作。
 
+这里记录的是应用读取到 bytes 的时间，不是网卡或内核收包时间；底层缓冲、event-loop 调度及
+此前的 GIL 竞争仍可能推迟读取。HTTP POST、连接池、分段发送及 socket 反压属于底座 transport；
+URL、鉴权、请求字段、响应语义和协议完成判定属于 Executor Plugin。
+
+底座 `runtime.sse.SSEDecoder` 是同步、无 I/O 的标准 SSE 解帧 module；它只接受
+`ReceivedChunk`，逐个产出不可变 `SSEEvent(event, data, id, retry, received_ns)`。调用者按顺序
+消费 `feed()` 返回的迭代器；若提前停止消费，必须调用 `finish()` 并丢弃迭代器，不可再 feed。
+它支持 UTF-8/BOM、LF/CRLF/CR、注释、多行 data、标准字段及跨块分片；不识别 JSON、OpenAI
+字段或 `[DONE]`。id 与最后有效的 retry 只维护和透传，不触发自动重连或重试。
+每个未完成事件的字段／注释行累计最多 1 MiB 原始字节（不计行分隔符，包含未完成行），
+超过即失败；空行结束事件后重置额度。`finish()` 释放缓存并丢弃未完成尾部，不补造事件。
+实现以 [WHATWG SSE 解帧规则](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)
+为准，复用标准库，不新增 HTTP 栈或依赖库的私有 decoder。
+
 每个 Trial 的 openai-chat runtime 创建私有 `StreamDecoderPool`：线程数为
 `min(concurrency, cpu_count)`，请求按 round-robin 固定到一个 shard，同一请求严格有序。event loop
 只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限为 `2 × C`。后台线程增量完成
 SSE/JSON 解析、usage、continuation 和 output-event sample 构造。队列满时立即取消 Run 并将测量判为
 invalid，不等待也不丢核心 Measurement。
+过载错误在解码池中保留，停止 admission、排空已接收事实并释放资源后由 close 再次上报；
+因此 Trial／Run 保持 failed，不会被用于停止执行的取消信号覆盖成 cancelled。用户主动取消不受影响。
+
+SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，不新增队列或线程池。
+插件 `openai_chat.response` 保留 usage、工具调用、continuation 和输出判定，不将其上移至底座。
+协议错误只暴露错误类型和安全的行列位置，不输出原始 data、JSON 摘录或上游 error 对象。
 
 每个 Turn 的 `ResponseTrace` 先暂存在 Metrics collector，Turn 终态时与不可变标量快照合并，只向
 Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标量与 ITL 聚合输入，随后释放
@@ -99,7 +119,7 @@ Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标
 指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
 输出样本为不可变的 `(event_index, received_ns, output_chars)` 整数 tuple；不使用每条都要被 GC
-跟踪的 tuple 子类。生产代码不关闭 GC、不修改 GC 阈值，接收时间戳仍在字节到达时记录。
+跟踪的 tuple 子类。生产代码不关闭 GC、不修改 GC 阈值，接收打点位置保持不变。
 
 聚合使用 DuckDB 内存连接与临时表，受 `memory_limit` 约束，超出后写入 `temp_directory`；
 不为可丢弃的中间数据支付持久化 WAL 提交成本。SQLite 的事务提交和耐久性设置不变。
@@ -108,8 +128,18 @@ Metrics writer 提交一次。DuckDB owner thread 在当前批次派生 Turn 标
 
 ## 响应测量合同
 
-`RequestMeasurements.response_mode` 明确区分 `stream` 与 `non_stream`；完整响应的最后一个 raw chunk
-记为 `response_completed_ns`。`output_event_count` 只统计非空 content、reasoning、tool/function name
+`RequestMeasurements.response_mode` 明确区分 `stream` 与 `non_stream`。流式响应必须收到完整的
+`data: [DONE]` SSE 事件，才能成功；在此之前 EOF，即使已有输出或 finish_reason，也判为失败并
+保留完整事件产生的部分 trace 和 usage。收到 DONE 即关闭响应，不等 HTTP EOF，也不处理后续数据；
+无有效输出仍判为失败。非流式继续以最后一个正文 raw chunk 作为完成时间。
+
+事件时间取最早足以确定终止空行的 `ReceivedChunk.received_ns`：跨块事件使用完成块时间，
+同块完成的多个事件共享时间，CR 到达即构成合法行结束，随后 LF 不重复结束。解析线程不得
+重新打点。成功的流式 `response_completed_ns` 使用完整 DONE 事件时间，而不是 EOF 或解析完成时钟。
+异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；本次不改变失败请求的指标语义。
+这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，不改指标公式、单位或存储 schema。
+
+`output_event_count` 只统计非空 content、reasoning、tool/function name
 或 arguments；role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件。
 
 - `e2e = response_completed - request_start`，表示完整协议请求结束；

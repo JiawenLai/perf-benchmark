@@ -22,7 +22,7 @@ from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.contracts import TurnExecutionResult
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.plugins.executor.openai_chat.sse import (
+from perf_benchmark.plugins.executor.openai_chat.response import (
     StreamDecoderPool,
     consume,
 )

@@ -1,5 +1,7 @@
+import asyncio
 import json
-from threading import current_thread
+from threading import Event, current_thread
+import traceback
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -8,13 +10,13 @@ import pytest
 from perf_benchmark.core.models import ContextMode, Run, Session, Turn
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
-from perf_benchmark.plugins.executor.openai_chat.sse import (
-    MAX_EVENT_BYTES,
+from perf_benchmark.plugins.executor.openai_chat.response import (
     StreamDecoderOverloaded,
     StreamDecoderPool,
     consume,
 )
 from perf_benchmark.runtime.http import ReceivedChunk
+from perf_benchmark.runtime.sse import MAX_EVENT_BYTES
 
 
 async def _turn(
@@ -46,19 +48,160 @@ async def _execute(runtime, session, turn, ctx, live_history=None):
     return await runtime.execute_turn(session, turn, prepared, ctx)
 
 
+async def _decode_chunks(chunks):
+    pool = StreamDecoderPool(len(chunks))
+    handle = pool.open("turn", mode="sse", retain_output=True, on_terminal=lambda: None)
+    try:
+        for chunk in chunks:
+            handle.offer(chunk)
+        return await handle.finish()
+    finally:
+        await pool.close()
+
+
+@pytest.mark.parametrize("tail", [
+    b"",
+    b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+    b"data: [DONE]",
+    b"data: [DONE]\n",
+])
+async def test_decoder_requires_complete_done_and_keeps_partial_results(tail):
+    decoded = await _decode_chunks([ReceivedChunk(
+        b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
+        b'data: {"usage":{"completion_tokens":1}}\n\n' + tail,
+        10,
+    )])
+    assert isinstance(decoded.error, RuntimeError)
+    assert "before [DONE]" in str(decoded.error)
+    assert decoded.trace.samples == ((1, 10, 2),)
+    assert decoded.usage == {"completion_tokens": 1}
+    assert decoded.continuation_payload is None
+
+
+@pytest.mark.parametrize("bad_event", [
+    b'{"secret-response-body": bad}',
+    b'{"error":{"message":"secret-response-body"}}',
+])
+async def test_protocol_errors_are_body_free_and_preserve_same_chunk_prefix(bad_event):
+    decoded = await _decode_chunks([ReceivedChunk(
+        b'data: {"choices":[{"delta":{"content":"ok"}}],'
+        b'"usage":{"completion_tokens":1}}\n\ndata: ' + bad_event + b"\n\n",
+        10,
+    )])
+    assert isinstance(decoded.error, RuntimeError)
+    assert "secret-response-body" not in "".join(traceback.format_exception(decoded.error))
+    assert decoded.trace.samples == ((1, 10, 2),)
+    assert decoded.usage == {"completion_tokens": 1}
+    assert decoded.continuation_payload is None
+
+
+async def test_delayed_decoder_keeps_framing_times_and_stops_at_done(monkeypatch):
+    from perf_benchmark.plugins.executor.openai_chat import response
+
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), Event()
+    loads = response.orjson.loads
+
+    def delayed_loads(value):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5), "test did not release decoder"
+        return loads(value)
+
+    monkeypatch.setattr(response.orjson, "loads", delayed_loads)
+    task = asyncio.create_task(_decode_chunks([
+        ReceivedChunk(b'data: {"choices":\ndata: [{"delta":{"content":"ok"}}]}\n', 10),
+        ReceivedChunk(b'\ndata: {"choices":[{"delta":{"content":"z"}}]}\n\n', 20),
+        ReceivedChunk(b"data: [DONE]\r", 30),
+        ReceivedChunk(b"\n\rdata: {bad}\n\n", 40),
+        ReceivedChunk(b"data: " + b"x" * (MAX_EVENT_BYTES + 1), 99),
+    ]))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+    finally:
+        release.set()
+        decoded = await task
+    assert decoded.error is None
+    assert decoded.trace.samples == ((1, 20, 2), (2, 20, 1))
+    assert decoded.completed_ns == 40
+    assert json.loads(decoded.continuation_payload)["content"] == "okz"
+
+
+async def test_done_without_semantic_output_is_not_success():
+    decoded = await _decode_chunks([ReceivedChunk(
+        b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        b"data: [DONE]\n\n",
+        10,
+    )])
+    assert isinstance(decoded.error, RuntimeError)
+    assert "without output chunks" in str(decoded.error)
+    assert decoded.trace.samples == ()
+
+
+async def test_decoder_overload_cancels_run_after_publishing_partial_trace(
+    monkeypatch, trial_context,
+):
+    from perf_benchmark.plugins.executor.openai_chat import response
+
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), Event()
+    loads = response.orjson.loads
+
+    def blocked_loads(value):
+        if value == '{"blocked":true}':
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5), "test did not release decoder"
+        return loads(value)
+
+    monkeypatch.setattr(response.orjson, "loads", blocked_loads)
+
+    class Response:
+        async def chunks(self):
+            yield ReceivedChunk(
+                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
+                b'data: {"blocked":true}\n\n', 10,
+            )
+            await asyncio.wait_for(entered.wait(), 5)
+            yield ReceivedChunk(b": pending\n", 20)
+            # The next offer runs synchronously before releasing the worker.
+            loop.call_soon(release.set)
+            yield ReceivedChunk(b": rejected\n", 30)
+
+        def close(self):
+            pass
+
+    class Recorder:
+        def attach_response(self, trace):
+            self.trace = trace
+
+    ctx = trial_context("executor")
+    ctx.measurements = recorder = Recorder()
+    turn = await _turn(ctx, "turn", "question")
+    pool = StreamDecoderPool(1)
+    try:
+        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
+            await consume(Response(), turn, ctx, pool, retain_output=False)
+    finally:
+        release.set()
+        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
+            await pool.close()
+    assert ctx.cancellation.is_cancelled()
+    assert recorder.trace.samples == ((1, 10, 2),)
+    assert turn.measurements.request.first_output_ns == 10
+
+
 async def test_decoder_preserves_timestamps_across_fragmented_events(
     monkeypatch,
 ) -> None:
-    from perf_benchmark.plugins.executor.openai_chat import sse
+    from perf_benchmark.plugins.executor.openai_chat import response
 
     parser_threads = []
-    loads = sse.orjson.loads
+    loads = response.orjson.loads
 
     def tracked_loads(value):
         parser_threads.append(current_thread().name)
         return loads(value)
 
-    monkeypatch.setattr(sse.orjson, "loads", tracked_loads)
+    monkeypatch.setattr(response.orjson, "loads", tracked_loads)
     closed = []
     pool = StreamDecoderPool(2)
     handle = pool.open(
@@ -222,6 +365,8 @@ async def test_decoder_offer_fails_instead_of_waiting_when_saturated() -> None:
         pool.chunk_slots.release()
         pool.chunk_slots.release()
         await handle.finish()
+        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
+            await pool.close()
         await pool.close()
 
 
@@ -421,9 +566,11 @@ async def test_openai_stream_submits_one_terminal_trace(
         await request.json()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        for _ in range(65):
-            await response.write(b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n')
-        await response.write(b"data: [DONE]\n\n")
+        # Exercise many semantic events, not an unpaced transport burst at C=1.
+        await response.write(
+            b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n' * 65
+            + b"data: [DONE]\n\n"
+        )
         return response
 
     class Recorder:

@@ -92,15 +92,14 @@ decoder 全局容量为 `2 * concurrency`。slot 或 shard queue 耗尽会抛出
 `StreamDecoderOverloaded`、取消 Run 并保留已经提交的结果。这是正确的压测语义：
 如果客户端无法实时消费流，结果无效，不能静默积压后继续报告低时延。
 
-每个 decoder 独立扫描 byte newline、处理半行、只解析 `data:` record，并用
-`orjson.loads` 生成 output sample。sample 使用接收瞬间的时间戳，`first_output_ns`
-和 `last_output_ns` 在解码后回填，Hook 在测量区间结束后才发送。
+2026-09-03 职责拆分后，decoder 在同一后台线程中调用底座 `SSEDecoder` 完成标准 SSE 解帧，
+再由 OpenAI 插件使用 `orjson.loads` 解释完整事件。sample 关联终止空行到达的接收时间，
+`first_output_ns` 和 `last_output_ns` 在解码后回填，Hook 在测量区间结束后才发送。
+完整 `[DONE]` 是流式成功的必要条件；EOF 不再作为缺失 DONE 的成功替代。
+这次协议正确性调整不代表下文历史性能门槛已经通过。
 
-源码：`perf_benchmark/runtime/http.py:21-48`、
-`perf_benchmark/plugins/executor/openai_chat/sse.py:68-159`、
-`perf_benchmark/plugins/executor/openai_chat/sse.py:312-413`、
-`perf_benchmark/plugins/executor/openai_chat/sse.py:416-459`、
-`perf_benchmark/plugins/executor/openai_chat/sse.py:509-526`。
+源码：`perf_benchmark/runtime/http.py`、`perf_benchmark/runtime/sse.py`、
+`perf_benchmark/plugins/executor/openai_chat/response.py`。
 
 ### Scheduler 与 ready window
 

@@ -38,7 +38,9 @@ benchmark 仅适配列式计数，维持 `[start_ns, end_ns)` 时间窗口；门
 - 基线：`/tmp/perf-columnar-prototype.DzTIWD/baseline`
 - 原型：`/tmp/perf-columnar-prototype.DzTIWD/candidate`
 - 对照及原始输出：`/tmp/perf-columnar-prototype.DzTIWD`
-- 可重现的代码变更：[未应用的原型补丁](prototypes/columnar-trace.patch)，已通过 `git apply --check`。
+- 历史代码变更：[未应用的原型补丁](prototypes/columnar-trace.patch)，在当时的基线上通过了
+  `git apply --check`。补丁是实验归档，其中旧文件名不代表当前执行路径；2026-09-03 SSE
+  职责拆分后不能直接应用于当前源码，需要重新建立对照实验，不能据此恢复旧解析实现。
 
 没有 commit、push、兼容层或 migration。临时目录可被系统清理，补丁保存在仓库文档目录中。
 

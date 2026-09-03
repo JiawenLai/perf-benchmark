@@ -15,8 +15,7 @@ from perf_benchmark.core.models import Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.measurement import OutputEventSample, ResponseTrace
 from perf_benchmark.runtime.http import ReceivedChunk
-
-MAX_EVENT_BYTES = 1024 * 1024
+from perf_benchmark.runtime.sse import SSEDecoder
 
 
 class StreamDecoderOverloaded(RuntimeError):
@@ -47,7 +46,7 @@ class _DecodeState:
         self.retain_output = retain_output
         self.terminal = terminal
         self.on_terminal = on_terminal
-        self.buffer = b""
+        self.framing = SSEDecoder() if mode == "sse" else None
         self.body = bytearray()
         self.samples: list[OutputEventSample] = []
         self.usage: dict[str, int] = {}
@@ -68,18 +67,21 @@ class _DecodeState:
     def feed(self, chunk: ReceivedChunk) -> None:
         if self.done or self.error is not None or not chunk.data:
             return
-        self.first_received_ns = self.first_received_ns or chunk.received_ns
+        if self.first_received_ns is None:
+            self.first_received_ns = chunk.received_ns
         self.last_received_ns = chunk.received_ns
         try:
             if self.mode == "json":
                 self.body.extend(chunk.data)
             else:
-                self._feed_sse(chunk.data, chunk.received_ns)
+                self._feed_sse(chunk)
         except BaseException as exc:
             self.error = exc
             self._signal_terminal()
 
     def finish(self) -> DecodedResponse:
+        if self.framing is not None:
+            self.framing.finish()
         if self.error is None:
             try:
                 if self.mode == "json":
@@ -120,51 +122,28 @@ class _DecodeState:
             separators=(",", ":"),
         ).encode("utf-8")
 
-    def _feed_sse(self, chunk: bytes, received_ns: int) -> None:
-        data = self.buffer + chunk if self.buffer else chunk
-        start = 0
-        while not self.done:
-            newline = data.find(b"\n", start)
-            if newline < 0:
-                self.buffer = data[start:]
-                if len(self.buffer) > MAX_EVENT_BYTES:
-                    raise RuntimeError("OpenAI SSE event exceeds 1 MiB")
+    def _feed_sse(self, chunk: ReceivedChunk) -> None:
+        assert self.framing is not None
+        for event in self.framing.feed(chunk):
+            if event.data == "[DONE]":
+                self.done = True
+                self.last_received_ns = event.received_ns
+                self.framing.finish()
+                self._signal_terminal()
                 return
-            line = data[start:newline]
-            start = newline + 1
-            if not line:
-                continue
-            if line.endswith(b"\r"):
-                line = line[:-1]
-            self._apply_line(line, received_ns)
-        self.buffer = b""
+            self._apply_value(_json_object(event.data, "stream event"), event.received_ns)
 
     def _finish_sse(self) -> None:
-        if not self.done and self.buffer.strip():
-            assert self.last_received_ns is not None
-            self._apply_line(self.buffer.rstrip(b"\r"), self.last_received_ns)
-            self.buffer = b""
+        if not self.done:
+            raise RuntimeError("OpenAI stream ended before [DONE]")
         if not self.samples:
             raise RuntimeError("OpenAI stream completed without output chunks")
-
-    def _apply_line(self, line: bytes, received_ns: int) -> None:
-        if len(line) > MAX_EVENT_BYTES:
-            raise RuntimeError("OpenAI SSE event exceeds 1 MiB")
-        done, event = _event(line)
-        if done:
-            self.done = True
-            self._signal_terminal()
-            return
-        if event is not None:
-            self._apply_value(event, received_ns)
 
     def _finish_json(self) -> None:
         if self.first_received_ns is None:
             raise RuntimeError("OpenAI JSON response is empty")
-        value = orjson.loads(self.body)
+        value = _json_object(self.body, "JSON response")
         self.body.clear()
-        if not isinstance(value, dict):
-            raise TypeError("OpenAI JSON response must be an object")
         choices = value.get("choices")
         if not isinstance(choices, list) or not choices:
             raise RuntimeError("OpenAI JSON response has no choices")
@@ -331,6 +310,7 @@ class StreamDecoderPool:
         self.next_shard = 0
         self.next_token = 0
         self.closed = False
+        self.rejection: StreamDecoderOverloaded | None = None
 
     def open(
         self,
@@ -356,16 +336,18 @@ class StreamDecoderPool:
         if self.closed:
             raise RuntimeError("stream decoder pool is closed")
         if not self.chunk_slots.acquire(blocking=False):
-            raise StreamDecoderOverloaded(
+            self.rejection = self.rejection or StreamDecoderOverloaded(
                 "stream decoder queue is full; measurement is invalid"
             )
+            raise self.rejection
         try:
             self.queues[shard].put_nowait(("chunk", token, chunk))
         except Full as exc:
             self.chunk_slots.release()
-            raise StreamDecoderOverloaded(
+            self.rejection = self.rejection or StreamDecoderOverloaded(
                 "stream decoder shard is full; measurement is invalid"
-            ) from exc
+            )
+            raise self.rejection from exc
 
     def _control(self, shard: int, item: object) -> None:
         try:
@@ -382,6 +364,10 @@ class StreamDecoderPool:
         await asyncio.to_thread(self.executor.shutdown, True)
         for worker in self.workers:
             worker.result()
+        # Cancellation stops admission; the owner's close must still report the
+        # overload as a fatal failure, as background writers do.
+        if self.rejection is not None:
+            raise self.rejection
 
     def _work(self, queue: Queue) -> None:
         states: dict[int, tuple[_DecodeState, Future[DecodedResponse]]] = {}
@@ -506,29 +492,22 @@ def _merge_tool_call(
         function["arguments"] += arguments
 
 
-def _event(line: bytes) -> tuple[bool, dict[str, Any] | None]:
-    if not line or line.startswith(b":") or not line.startswith(b"data:"):
-        return False, None
-    data = line[5:]
-    if data.startswith(b" "):
-        data = data[1:]
-    if data == b"[DONE]":
-        return True, None
+def _json_object(data: str | bytearray, source: str) -> dict[str, Any]:
     try:
         value = orjson.loads(data)
     except orjson.JSONDecodeError as exc:
-        excerpt = data[:200].decode(errors="replace")
-        raise RuntimeError(f"invalid OpenAI stream event: {excerpt}") from exc
+        raise RuntimeError(
+            f"invalid OpenAI {source}: line {exc.lineno}, column {exc.colno}"
+        ) from None
     if not isinstance(value, dict):
-        raise TypeError("OpenAI stream event must be an object")
+        raise TypeError(f"OpenAI {source} must be an object")
     if "error" in value:
-        raise RuntimeError(f"OpenAI stream error: {value['error']}")
-    return False, value
+        raise RuntimeError(f"OpenAI {source} reported an upstream error")
+    return value
 
 
 __all__ = [
     "DecodedResponse",
-    "MAX_EVENT_BYTES",
     "StreamDecoderHandle",
     "StreamDecoderOverloaded",
     "StreamDecoderPool",

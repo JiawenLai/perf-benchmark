@@ -3,13 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from threading import Event, enumerate as active_threads
 
-from aiohttp import web
+from aiohttp import StreamReader, web
 from aiohttp.test_utils import TestServer
+import orjson
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.plugins.executor.openai_chat.response import StreamDecoderOverloaded
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -88,6 +92,172 @@ async def _mock_server(requests):
 
 def _write(path, record):
     path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("tail, expected", [
+    (b"data: [DONE]\r\n\r\n", "succeeded"),
+    (b"", "failed"),
+    (b"data: [DONE]\r\n", "failed"),
+    (b'data: {"private-response-body": bad}\r\n\r\n', "failed"),
+    (b'data: {"error":{"message":"private-response-body"}}\r\n\r\n', "failed"),
+])
+async def test_stream_completion_and_safe_partial_results_are_persisted(
+    tmp_path, caplog, capsys, tail, expected,
+):
+    release = asyncio.Event()
+
+    async def complete(request):
+        await request.read()
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(
+            b'\xef\xbb\xbf: ping\r\nevent: message\r\ndata: {"choices":\r\n'
+            b'data: [{"delta":{"content":"private-response-body"}}]}\r\n\r\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
+            b'"usage":{"prompt_tokens":1,"completion_tokens":2}}\r\n\r\n' + tail
+        )
+        if expected == "succeeded":
+            # Completion must not wait for HTTP EOF after a full DONE event.
+            await release.wait()
+        return response
+
+    source, database = tmp_path / "stream.jsonl", tmp_path / "stream.db"
+    _write(source, {
+        "id": "request",
+        "token_name": "session",
+        "created": "2026-09-03T00:00:00Z",
+        "messages": [{"role": "user", "content": "private-request-body"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+    })
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")), database)
+        try:
+            run = await asyncio.wait_for(Coordinator().execute(config, base_dir=tmp_path), 30)
+        finally:
+            release.set()
+
+    def read_results():
+        reader = SQLiteResultReader(database)
+        summary = reader.summary(run.id)
+        trial, = reader.trials(run.id)
+        points = reader.metric_points(
+            run.id, scope="trial", scope_id=trial["trial_id"], window="overall",
+            names={"succeeded", "failed"},
+        )
+        return summary, trial, points
+
+    summary, trial, points = await asyncio.to_thread(read_results)
+    assert run.status == summary["status"] == trial["status"] == expected
+    assert summary["turn_count"] == summary["session_count"] == 1
+    assert points[expected]["statistics"]["value"] == 1
+    assert run.event_counts["request.first_output"] == 1
+    output = capsys.readouterr()
+    for secret in ("private-request-body", "private-response-body"):
+        assert secret.encode() not in database.read_bytes()
+        assert secret not in str(run.diagnostics) + caplog.text + output.out + output.err
+
+
+@pytest.mark.parametrize("stop", ["disconnect", "cancel", "overload"])
+async def test_interrupted_http_stream_keeps_partial_results_and_closes_resources(
+    tmp_path, monkeypatch, caplog, capsys, stop,
+):
+    loop = asyncio.get_running_loop()
+    entered, pending, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    release = Event()
+    cancellation = CancellationToken()
+    loads, iter_any = orjson.loads, StreamReader.iter_any
+
+    def blocked_loads(value):
+        if value == '{"test_barrier":true}':
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10), "test did not release decoder"
+        return loads(value)
+
+    async def observed_reads(reader):
+        async for chunk in iter_any(reader):
+            if chunk.startswith(b": rejected"):
+                # The real third offer fails before this callback releases the
+                # worker. Neither queue capacity nor offer behavior is mocked.
+                loop.call_soon(release.set)
+            yield chunk
+            if chunk.startswith(b": pending"):
+                pending.set()
+
+    monkeypatch.setattr(orjson, "loads", blocked_loads)
+    monkeypatch.setattr(StreamReader, "iter_any", observed_reads)
+
+    async def complete(request):
+        await request.read()
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(
+            b'data: {"choices":[{"delta":{"content":"private-partial-body"}}],'
+            b'"usage":{"completion_tokens":2}}\n\n'
+            b'data: {"test_barrier":true}\n\n'
+        )
+        await asyncio.wait_for(entered.wait(), 10)
+        if stop == "overload":
+            await response.write(b": pending\n\n")
+            await asyncio.wait_for(pending.wait(), 10)
+            await response.write(b": rejected\n\n")
+        else:
+            if stop == "cancel":
+                cancellation.cancel("user cancellation")
+            else:
+                request.transport.close()
+            release.set()
+        await finished.wait()
+        return response
+
+    source, database = tmp_path / "interrupted.jsonl", tmp_path / "interrupted.db"
+    _write(source, {
+        "id": "request", "token_name": "session", "created": "2026-09-03T00:00:00Z",
+        "messages": [{"role": "user", "content": "question"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+    })
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")), database)
+        try:
+            execution = Coordinator().execute(
+                config, base_dir=tmp_path, cancellation=cancellation,
+            )
+            if stop == "overload":
+                with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
+                    await asyncio.wait_for(execution, 30)
+            else:
+                run = await asyncio.wait_for(execution, 30)
+                assert run.status == ("cancelled" if stop == "cancel" else "failed")
+        finally:
+            release.set()
+            finished.set()
+
+    def read_results():
+        with sqlite3.connect(database) as connection:
+            (run_id,), = connection.execute("SELECT run_id FROM runs")
+            row, = connection.execute(
+                "SELECT status,usage_json,measurements_json FROM turns"
+            )
+        reader = SQLiteResultReader(database)
+        trial, = reader.trials(run_id)
+        return reader.summary(run_id), trial, row
+
+    summary, trial, (status, usage, measurements) = await asyncio.to_thread(read_results)
+    expected = "cancelled" if stop == "cancel" else "failed"
+    assert summary["status"] == trial["status"] == status == expected
+    assert summary["turn_count"] == summary["session_count"] == 1
+    assert json.loads(usage)["completion_tokens"] == 2
+    measured = json.loads(measurements)["request"]
+    assert measured["output_event_count"] == 1
+    assert measured["first_output_ns"] == measured["last_output_ns"]
+    assert measured["first_output_ns"] is not None
+    assert b"private-partial-body" not in database.read_bytes()
+    output = capsys.readouterr()
+    assert "private-partial-body" not in caplog.text + output.out + output.err
+    assert not any(thread.name.startswith("perf-stream-decoder") for thread in active_threads())
 
 
 async def test_gsm8k_mock_openai_e2e(tmp_path, tokenizer_path) -> None:
