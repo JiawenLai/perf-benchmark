@@ -34,15 +34,15 @@ SQLite 更新为 schema 4 / standard-window-v3，ResultReader 增加 attempt_rec
 | 部分 | 基线 | 当前 | 变化 |
 | --- | ---: | ---: | ---: |
 | 入口、app、core | 838 | 866 | +28 |
-| hooks | 378 | 36 | -342 |
+| hooks | 378 | 41 | -337 |
 | pipeline | 2257 | 2559 | +302 |
 | plugins 公共部分 | 588 | 696 | +108 |
 | runtime | 270 | 1521 | +1251 |
-| **核心合计** | **4331** | **5678** | **+1347** |
+| **核心合计** | **4331** | **5683** | **+1352** |
 | 具体 Plugin（排除项） | 4911 | 4555 | -356 |
 | dataset_tools（排除项） | 1026 | 1025 | -1 |
 
-核心距 6000 行上限还有 **322 行**。`tests/core/test_code_size.py` 已进入默认测试，自动检查门槛并输出分项。
+核心距 6000 行上限还有 **317 行**。`tests/core/test_code_size.py` 已进入默认测试，自动检查门槛并输出分项。
 未压缩排版，也未把公共执行设施放入具体 Plugin 或测试目录。
 
 Chat 具体插件由 **1038 行降至 507 行**：入口 18、请求组装 165、响应解释 268、上下文辅助 56。
@@ -55,8 +55,9 @@ Chat 具体插件由 **1038 行降至 507 行**：入口 18、请求组装 165�
 | `uv lock --check` | 通过，58 packages |
 | `uv run ruff check perf_benchmark tests benchmarks` | 通过 |
 | `git diff --check` | 通过 |
-| `uv run pytest -q --tb=short --show-capture=no -x` | **322 passed, 11 skipped**，124.82 s，输出无 warning |
-| 核心行数测试 | **5678 ≤6000** |
+| `uv run pytest -q --tb=short --show-capture=no -x` | **322 passed, 11 skipped**，144.71 s，输出无 warning |
+| 核心行数测试 | **5683 ≤6000** |
+| `uv run pyrefly check perf_benchmark/hooks/request_parameters.py perf_benchmark/pipeline/hooks.py` | 0 errors |
 | 请求执行、协议扩展、Engine、Metrics 的 `-W error` 分组 | 75 passed |
 | 最后补充的场景终态与 core 的 `-W error` 分组 | 21 passed |
 | `PERF_BENCHMARK_REAL_E2E=1 uv run pytest -q tests/e2e/test_openqa.py -m real_e2e --tb=short --show-capture=no -x`（新增 Hook 配置用例前执行） | **1 passed, 1 deselected**，125.31 s；协议参数修改后复核真实 Ollama 30 次请求 |
@@ -108,4 +109,5 @@ HookRegistry 注册 `request-parameters`。`examples/openqa-request-hook.yaml` �
 原有 6 组 HTTP 联动测试现已直接使用生产 Hook；另验证参数复制隔离、非法配置和错误事件绑定。
 `uv run pytest -W error -q tests/hooks tests/executor/test_openai_chat.py tests/core/test_code_size.py --tb=short --show-capture=no -x`
 为 **64 passed**。`hooks/` 只保留具体实现；契约、注册和加载集中在 `pipeline/hooks.py`，
-事件分发位于 `runtime/events.py`。Hook 及全部公共设施仍计入核心，核心最终为 **5678 行**。
+事件分发位于 `runtime/events.py`。Hook 及全部公共设施仍计入核心，核心最终为 **5683 行**。
+`RequestParametersHook.handle` 显式遵循 LifecycleHook 签名，接收 object 后通过 Mapping 检查缩窄输入类型。
