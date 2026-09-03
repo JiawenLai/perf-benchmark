@@ -8,7 +8,6 @@ import json
 from typing import Any
 
 import pyarrow as pa
-from tokenizers import Tokenizer
 
 from perf_benchmark.core.lifecycle import (
     NORMALIZATION_BATCH_COMPLETED,
@@ -19,7 +18,7 @@ from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
-from perf_benchmark.plugins.normalization.tokenizer import load_tokenizer
+from perf_benchmark.core.tokenization import ModelTokenizer
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +48,7 @@ class Draft:
     recorded_response: object | None = None
     created_at: datetime | None = None
     metadata: Metadata = field(default_factory=dict)
+    requested_output_tokens: int | None = None
 
 
 class _RecordError(Exception):
@@ -60,14 +60,15 @@ class _RecordError(Exception):
 class _TokenizerState:
     def __init__(self, ctx: StageContext) -> None:
         self.ctx = ctx
-        self.tokenizer: Tokenizer | None = None
+        self.tokenizer: ModelTokenizer | None = None
 
     def encode(self, values: list[str]) -> list[int]:
         tokenizer = self.tokenizer
         if tokenizer is None:
-            tokenizer = self.tokenizer = load_tokenizer(self.ctx)
-        encoded = tokenizer.encode_batch(values, add_special_tokens=False)
-        return [len(value.ids) for value in encoded]
+            tokenizer = self.tokenizer = ModelTokenizer(
+                self.ctx.settings.get("tokenizer_path"), base_dir=self.ctx.base_dir,
+            )
+        return tokenizer.count_batch(values)
 
 
 class AdapterNormalization:
@@ -141,7 +142,7 @@ def _prepare_loader_batch(
                     continue
                 field_type = one.schema.field(name).type
                 value = one.column(name)[0].as_py()
-                if getattr(field_type, "extension_name", None) == "arrow.json":
+                if value is not None and getattr(field_type, "extension_name", None) == "arrow.json":
                     value = json.loads(value)
                 record[name] = value
             for draft in adapter.normalize_record(record, source_order, settings):
@@ -165,8 +166,19 @@ def _validate_draft(draft: Draft) -> None:
 def _dataset_tokens(record: Mapping[str, Any], draft: Draft) -> Draft:
     input_count = _declared_token(record, "prompt_tokens", "input_tokens")
     output_count = _declared_token(record, "completion_tokens", "output_tokens")
+    requested = record.get("requested_output_tokens")
+    if requested is None:
+        requested = draft.requested_output_tokens
+    if requested is not None and _token_integer(requested, "requested_output_tokens") <= 0:
+        raise ValueError("requested_output_tokens must be positive")
     return replace(
         draft,
+        requested_output_tokens=requested,
+        metadata={**draft.metadata, "reference_output_source": (
+            "dataset_count" if output_count is not None
+            else "tokenized_reference" if draft.reference_output_tokens is not None
+            else "unavailable"
+        )},
         estimated_input_tokens=_choose_token(draft.estimated_input_tokens, input_count),
         reference_output_tokens=(
             _choose_token(draft.reference_output_tokens, output_count)
@@ -279,6 +291,7 @@ def _normalized_row(
         "recorded_response_payload_bytes": response_ref.byte_length if response_ref else None,
         "estimated_input_tokens": draft.estimated_input_tokens,
         "reference_output_tokens": draft.reference_output_tokens,
+        "requested_output_tokens": draft.requested_output_tokens,
         "created_at": draft.created_at,
         "metadata_json": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
     }

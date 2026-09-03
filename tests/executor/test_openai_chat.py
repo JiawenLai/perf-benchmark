@@ -11,6 +11,7 @@ from perf_benchmark.core.models import ContextMode, Run, Session, Turn
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.executor.openai_chat.runtime import OpenAIChatRuntime
 from perf_benchmark.plugins.executor.openai_chat.response import (
+    CHUNK_QUEUE_CAPACITY,
     StreamDecoderOverloaded,
     StreamDecoderPool,
     consume,
@@ -37,6 +38,7 @@ async def _turn(
         id=identifier,
         request_payload_ref=ref,
         reference_output_tokens=3,
+        requested_output_tokens=3,
         context_mode=context_mode,
     )
 
@@ -49,7 +51,7 @@ async def _execute(runtime, session, turn, ctx, live_history=None):
 
 
 async def _decode_chunks(chunks):
-    pool = StreamDecoderPool(len(chunks))
+    pool = StreamDecoderPool(1)
     handle = pool.open("turn", mode="sse", retain_output=True, on_terminal=lambda: None)
     try:
         for chunk in chunks:
@@ -57,6 +59,45 @@ async def _decode_chunks(chunks):
         return await handle.finish()
     finally:
         await pool.close()
+
+
+@pytest.mark.parametrize("requested, default, expected", [(7, 11, 7), (None, 11, 11), (None, None, None)])
+async def test_request_target_is_independent_of_reference(trial_context, requested, default, expected):
+    ctx = trial_context("executor")
+    turn = await _turn(ctx, "turn", "input")
+    turn.reference_output_tokens = 999
+    turn.requested_output_tokens = requested
+    ctx.payloads.seal()
+    session = Session(turns=[turn])
+    defaults = {"max_tokens": default} if default is not None else {}
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults}, 1)
+    try:
+        if expected is None:
+            with pytest.raises(ValueError, match="requested_output_tokens"):
+                await runtime.prepare_turn(session, turn, {}, ctx)
+        else:
+            prepared = await runtime.prepare_turn(session, turn, {}, ctx)
+            assert json.loads(b"".join(prepared.body.segments))["max_tokens"] == expected
+            assert turn.requested_output_tokens == expected
+            assert turn.reference_output_tokens == 999
+    finally:
+        await runtime.close()
+        ctx.payloads.close()
+
+
+@pytest.mark.parametrize("defaults", [{"stop": ["done"]}, {"stop_token_ids": [2]}, {"ignore_eos": False}])
+async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
+    ctx = trial_context("executor")
+    turn = await _turn(ctx, "turn", "input")
+    turn.metadata["dataset_output_policy"] = "fixed"
+    ctx.payloads.seal()
+    runtime = OpenAIChatRuntime({"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults}, 1)
+    try:
+        with pytest.raises(ValueError, match="fixed output conflicts"):
+            await runtime.prepare_turn(Session(turns=[turn]), turn, {}, ctx)
+    finally:
+        await runtime.close()
+        ctx.payloads.close()
 
 
 @pytest.mark.parametrize("tail", [
@@ -161,7 +202,8 @@ async def test_decoder_overload_cancels_run_after_publishing_partial_trace(
                 b'data: {"blocked":true}\n\n', 10,
             )
             await asyncio.wait_for(entered.wait(), 5)
-            yield ReceivedChunk(b": pending\n", 20)
+            for _ in range(CHUNK_QUEUE_CAPACITY - 1):
+                yield ReceivedChunk(b": pending\n", 20)
             # The next offer runs synchronously before releasing the worker.
             loop.call_soon(release.set)
             yield ReceivedChunk(b": rejected\n", 30)
@@ -196,14 +238,24 @@ async def test_decoder_preserves_timestamps_across_fragmented_events(
 
     parser_threads = []
     loads = response.orjson.loads
+    feed = response._DecodeState.feed
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), Event()
+
+    def paused_feed(state, chunk):
+        if not release.is_set():
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5), "test did not release decoder"
+        return feed(state, chunk)
 
     def tracked_loads(value):
         parser_threads.append(current_thread().name)
         return loads(value)
 
     monkeypatch.setattr(response.orjson, "loads", tracked_loads)
+    monkeypatch.setattr(response._DecodeState, "feed", paused_feed)
     closed = []
-    pool = StreamDecoderPool(2)
+    pool = StreamDecoderPool(1)
     handle = pool.open(
         "turn",
         mode="sse",
@@ -217,6 +269,9 @@ async def test_decoder_preserves_timestamps_across_fragmented_events(
                 10,
             )
         )
+        # A single response can deliver several fragments before its worker runs.
+        # Block before parsing: no JSON failure or previous request can cause this.
+        await asyncio.wait_for(entered.wait(), 5)
         handle.offer(
             ReceivedChunk(
                 b'lo"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":"x"}}]}\n\n',
@@ -231,8 +286,10 @@ async def test_decoder_preserves_timestamps_across_fragmented_events(
             )
         )
         handle.offer(ReceivedChunk(b"NE]\n\n", 40))
+        release.set()
         decoded = await handle.finish()
     finally:
+        release.set()
         await pool.close()
 
     assert decoded.error is None
@@ -356,14 +413,14 @@ async def test_decoder_offer_fails_instead_of_waiting_when_saturated() -> None:
         retain_output=False,
         on_terminal=lambda: None,
     )
-    assert pool.chunk_slots.acquire(blocking=False)
-    assert pool.chunk_slots.acquire(blocking=False)
+    for _ in range(CHUNK_QUEUE_CAPACITY):
+        assert pool.chunk_slots.acquire(blocking=False)
     try:
         with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
             handle.offer(ReceivedChunk(b"data: x\n", 10))
     finally:
-        pool.chunk_slots.release()
-        pool.chunk_slots.release()
+        for _ in range(CHUNK_QUEUE_CAPACITY):
+            pool.chunk_slots.release()
         await handle.finish()
         with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
             await pool.close()
@@ -597,7 +654,7 @@ async def test_openai_stream_submits_one_terminal_trace(
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    turn.reference_output_tokens = 65
+    turn.requested_output_tokens = 65
     session = Session(turns=[turn])
     session.link()
     try:

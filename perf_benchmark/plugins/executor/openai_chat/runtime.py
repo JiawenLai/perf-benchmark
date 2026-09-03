@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 import json
+import hashlib
 import os
 from time import perf_counter_ns
 from typing import Any
@@ -28,6 +29,7 @@ from perf_benchmark.plugins.executor.openai_chat.response import (
 )
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
 from perf_benchmark.pipeline.resources import finish_task, own
+from perf_benchmark.plugins.executor.openai_chat.content import message_segments
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
@@ -54,6 +56,8 @@ class OpenAIChatRuntime:
             raise TypeError("request_defaults and headers must be objects")
         if "messages" in defaults:
             raise ValueError("request_defaults must not contain messages")
+        if "max_completion_tokens" in defaults:
+            raise ValueError("use requested_output_tokens or request_defaults.max_tokens")
         self.defaults = dict(defaults)
         self.headers = {str(key): str(value) for key, value in headers.items()}
         self.api_key = os.getenv(str(settings.get("api_key_env", "PERF_TARGET_API_KEY")))
@@ -81,9 +85,12 @@ class OpenAIChatRuntime:
             raise RuntimeError("OpenAI runtime is closed")
         if turn.input_kind != "chat":
             raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
-        max_tokens = turn.reference_output_tokens
-        if not isinstance(max_tokens, int) or max_tokens <= 0:
-            raise ValueError(f"{turn.id}: reference_output_tokens must be positive")
+        max_tokens = turn.requested_output_tokens
+        if max_tokens is None:
+            max_tokens = self.defaults.get("max_tokens")
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+            raise ValueError(f"{turn.id}: requested_output_tokens or request_defaults.max_tokens required")
+        turn.requested_output_tokens = max_tokens
         stream_options = self.defaults.get("stream_options", {})
         if not isinstance(stream_options, dict):
             raise TypeError("request_defaults.stream_options must be an object")
@@ -93,6 +100,14 @@ class OpenAIChatRuntime:
             "max_tokens": max_tokens,
             "stream": self.stream,
         }
+        fixed_output = turn.metadata.get("dataset_output_policy") == "fixed"
+        natural_output = turn.metadata.get("dataset_output_policy") == "natural"
+        if natural_output and parameters.get("ignore_eos") is True:
+            raise ValueError("natural output conflicts with ignore_eos")
+        if fixed_output:
+            if any(parameters.get(key) for key in ("stop", "stop_token_ids")) or parameters.get("ignore_eos") is False:
+                raise ValueError("fixed output conflicts with explicit stop conditions")
+            parameters["ignore_eos"] = True
         if self.stream:
             parameters["stream_options"] = {
                 **stream_options,
@@ -125,6 +140,24 @@ class OpenAIChatRuntime:
             raise TypeError("request.before_send requires url, headers and parameters")
         if "messages" in parameters_value:
             raise ValueError("request parameters must not contain messages")
+        if "max_completion_tokens" in parameters_value:
+            raise ValueError("request parameters must use max_tokens for the output target")
+        effective_output = parameters_value.get("max_tokens")
+        if isinstance(effective_output, bool) or not isinstance(effective_output, int) or effective_output <= 0:
+            raise ValueError("request max_tokens must be a positive integer")
+        if fixed_output and (
+            parameters_value.get("max_tokens") != max_tokens
+            or parameters_value.get("ignore_eos") is not True
+            or any(parameters_value.get(key) for key in ("stop", "stop_token_ids"))
+        ):
+            raise ValueError("request hook changed the fixed output contract")
+        if natural_output and parameters_value.get("ignore_eos") is True:
+            raise ValueError("request hook changed the natural output contract")
+        turn.requested_output_tokens = effective_output
+        turn.metadata["execution_fingerprint"] = hashlib.sha256(json.dumps(
+            [url, {key: value for key, value in parameters_value.items() if key != "max_tokens"}],
+            sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
         if self._close_task is not None:
             raise RuntimeError("OpenAI runtime is closed")
         headers = {str(key): str(value) for key, value in headers_value.items()}
@@ -316,43 +349,6 @@ class OpenAIChatRuntime:
         return self.decoder
 
 
-def _messages(
-    session: Session,
-    current: Turn,
-    live_history: Mapping[str, bytes],
-    payloads: BlobStore,
-) -> tuple[bytes | memoryview, ...]:
-    messages: list[bytes | memoryview] = []
-    found = False
-    try:
-        for turn in session.turns:
-            messages.append(payloads.view(turn.request_payload_ref))
-            if turn is current:
-                found = True
-                break
-            if current.context_mode == "recorded":
-                response_ref = turn.recorded_response_payload_ref
-                if response_ref is None:
-                    raise RuntimeError(f"recorded Turn payload is unavailable: {turn.id}")
-            elif current.context_mode == "live":
-                response = live_history.get(turn.id)
-                if turn.status != "succeeded" or response is None:
-                    raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
-                messages.append(response)
-                continue
-            else:
-                raise ValueError(f"unsupported context mode: {current.context_mode}")
-            messages.append(payloads.view(response_ref))
-        if not found:
-            raise ValueError(f"Turn is not part of Session: {current.id}")
-    except BaseException:
-        for value in messages:
-            if isinstance(value, memoryview):
-                value.release()
-        raise
-    return tuple(messages)
-
-
 def _snapshot_body(
     parameters: Mapping[str, object],
     snapshot: PayloadRef,
@@ -380,7 +376,7 @@ def _snapshot_body(
 def _build_body(parameters, session, turn, history, payloads) -> PreparedBody:
     if turn.context_mode == "snapshot":
         return _snapshot_body(parameters, turn.request_payload_ref, payloads)
-    messages = _messages(session, turn, history, payloads)
+    messages = message_segments(session, turn, history, payloads)
     try:
         return _request_body(parameters, messages)
     except BaseException:

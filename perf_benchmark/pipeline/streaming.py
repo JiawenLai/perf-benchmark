@@ -41,6 +41,7 @@ NORMALIZED_SCHEMA = pa.schema(
         pa.field("recorded_response_payload_bytes", pa.int64()),
         pa.field("estimated_input_tokens", pa.int32(), nullable=False),
         pa.field("reference_output_tokens", pa.int32()),
+        pa.field("requested_output_tokens", pa.int32()),
         pa.field("created_at", pa.timestamp("us", tz="UTC")),
         pa.field("metadata_json", pa.string(), nullable=False),
     ]
@@ -62,6 +63,7 @@ SELECTED_SCHEMA = pa.schema(
         pa.field("recorded_response_payload_bytes", pa.int64()),
         pa.field("estimated_input_tokens", pa.int32(), nullable=False),
         pa.field("reference_output_tokens", pa.int32()),
+        pa.field("requested_output_tokens", pa.int32()),
         pa.field("created_at", pa.timestamp("us", tz="UTC")),
         pa.field("metadata_json", pa.string(), nullable=False),
     ]
@@ -77,6 +79,7 @@ class _TurnPlan:
     recorded_response_payload_ref: PayloadRef | None
     estimated_input_tokens: int
     reference_output_tokens: int | None
+    requested_output_tokens: int | None
     metadata: Metadata
 
 
@@ -173,6 +176,7 @@ def _decode_session_plans(
                         "source_turn_id": source_turn_id,
                         **metadata,
                     },
+                    requested_output_tokens=row["requested_output_tokens"],
                 )
             )
     if current_source_id is not None:
@@ -197,6 +201,7 @@ def _materialize_sessions(
                 recorded_response_payload_ref=turn.recorded_response_payload_ref,
                 estimated_input_tokens=turn.estimated_input_tokens,
                 reference_output_tokens=turn.reference_output_tokens,
+                requested_output_tokens=turn.requested_output_tokens,
                 metadata=deepcopy(turn.metadata),
             )
             for turn in plan.turns

@@ -18,6 +18,9 @@ from perf_benchmark.runtime.http import ReceivedChunk
 from perf_benchmark.runtime.sse import SSEDecoder
 
 
+CHUNK_QUEUE_CAPACITY = 8192
+
+
 class StreamDecoderOverloaded(RuntimeError):
     """The decoder cannot accept another chunk without waiting."""
 
@@ -30,6 +33,7 @@ class DecodedResponse:
     usage: dict[str, int]
     completed_ns: int | None
     error: BaseException | None
+    finish_reason: str | None
 
 
 class _DecodeState:
@@ -63,6 +67,7 @@ class _DecodeState:
         self.last_received_ns: int | None = None
         self.done = False
         self.error: BaseException | None = None
+        self.finish_reason: str | None = None
 
     def feed(self, chunk: ReceivedChunk) -> None:
         if self.done or self.error is not None or not chunk.data:
@@ -98,6 +103,7 @@ class _DecodeState:
             usage=dict(self.usage),
             completed_ns=self.last_received_ns,
             error=self.error,
+            finish_reason=self.finish_reason,
         )
 
     def _continuation(self) -> bytes | None:
@@ -151,6 +157,8 @@ class _DecodeState:
         if not isinstance(choice, dict):
             raise RuntimeError("OpenAI JSON response choice must be an object")
         message = choice.get("message")
+        reason = choice.get("finish_reason")
+        self.finish_reason = reason if isinstance(reason, str) and reason in {"stop", "length", "tool_calls", "function_call", "content_filter"} else None
         if not isinstance(message, dict):
             raise RuntimeError("OpenAI JSON response has no message")
         content = message.get("content")
@@ -178,6 +186,9 @@ class _DecodeState:
         for choice in choices:
             if not isinstance(choice, dict):
                 continue
+            if isinstance(choice.get("finish_reason"), str):
+                reason = choice["finish_reason"]
+                self.finish_reason = reason if reason in {"stop", "length", "tool_calls", "function_call", "content_filter"} else None
             delta = choice.get("delta")
             if not isinstance(delta, dict):
                 continue
@@ -247,7 +258,7 @@ class _DecodeState:
             return
         for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
             value = usage.get(name)
-            if isinstance(value, int):
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 self.usage[name] = value
         details = usage.get("prompt_tokens_details")
         if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
@@ -293,10 +304,12 @@ class StreamDecoderPool:
         if concurrency <= 0:
             raise ValueError("decoder concurrency must be positive")
         self.worker_count = min(concurrency, max(1, os.cpu_count() or 1))
-        self.chunk_slots = BoundedSemaphore(2 * concurrency)
+        # A network read is not a request or an SSE event. Even one response can
+        # burst many fragments before its decoder thread gets scheduled.
+        self.chunk_slots = BoundedSemaphore(CHUNK_QUEUE_CAPACITY)
         control_headroom = 2 * concurrency + 8
         self.queues = [
-            Queue(maxsize=2 * concurrency + control_headroom)
+            Queue(maxsize=CHUNK_QUEUE_CAPACITY + control_headroom)
             for _ in range(self.worker_count)
         ]
         self.executor = ThreadPoolExecutor(
@@ -425,6 +438,7 @@ async def consume(
     decoded = await handle.finish()
     ctx.attach_response(decoded.trace)
     request = turn.measurements.request
+    request.finish_reason = decoded.finish_reason
     if decoded.trace.samples:
         request.first_output_ns = decoded.trace.samples[0][1]
         request.last_output_ns = decoded.trace.samples[-1][1]

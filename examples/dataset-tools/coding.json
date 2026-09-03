@@ -1,0 +1,29 @@
+[
+  {
+    "id": "cache-1", "token_name": "cache", "created": "2026-01-01T00:00:00Z",
+    "dataset_category": "coding", "requested_output_tokens": 64,
+    "messages": [
+      {"role": "system", "content": "You are a coding assistant. Explain changes before presenting a patch."},
+      {"role": "user", "content": "Review this Python cache implementation for missing-key behavior:\ndef lookup(cache, key):\n    return cache[key]\nThe caller expects None when a key is missing. Preserve existing values including zero and empty strings."}
+    ],
+    "response_body_content": "Use cache.get(key). This returns None for a missing key without changing zero or empty-string values."
+  },
+  {
+    "id": "cache-2", "token_name": "cache", "created": "2026-01-01T00:00:01Z",
+    "dataset_category": "coding", "requested_output_tokens": 96,
+    "messages": [
+      {"role": "system", "content": "You are a coding assistant. Explain changes before presenting a patch."},
+      {"role": "user", "content": "Review this Python cache implementation for missing-key behavior:\ndef lookup(cache, key):\n    return cache[key]\nThe caller expects None when a key is missing. Preserve existing values including zero and empty strings."},
+      {"role": "assistant", "content": "Use cache.get(key). This returns None for a missing key without changing zero or empty-string values."},
+      {"role": "user", "content": "Add pytest cases for missing keys, existing zero values, and empty strings. Keep the function signature unchanged. Explain which assertion would detect a mistaken truthiness check in the implementation."}
+    ]
+  },
+  {
+    "id": "queue-1", "token_name": "queue", "created": "2026-01-01T00:00:00Z",
+    "dataset_category": "coding", "requested_output_tokens": 128,
+    "messages": [
+      {"role": "system", "content": "You are a coding assistant. Explain changes before presenting a patch."},
+      {"role": "user", "content": "Review this asynchronous worker for cancellation safety:\nasync def worker(queue):\n    while True:\n        item = await queue.get()\n        await process(item)\n        queue.task_done()\nDescribe how exceptions affect queue.join(), and show where a finally block belongs. Do not swallow cancellation."}
+    ]
+  }
+]

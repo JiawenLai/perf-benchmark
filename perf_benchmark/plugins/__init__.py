@@ -24,7 +24,7 @@ def create_registry() -> StageRegistry:
     )
     from perf_benchmark.plugins.saver import sqlite  # noqa: F401
     from perf_benchmark.plugins.scheduler import closed_loop, sweep_concurrency  # noqa: F401
-    from perf_benchmark.plugins.selector import created_turns, token_length  # noqa: F401
+    from perf_benchmark.plugins.selector import all, created_turns, token_length  # noqa: F401
 
     return _catalog.copy()
 

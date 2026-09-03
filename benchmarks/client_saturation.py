@@ -620,7 +620,7 @@ def make_session(ref, trial_id, chunks, live=False):
         turns=[
             Turn(
                 request_payload_ref=ref,
-                reference_output_tokens=chunks,
+                requested_output_tokens=chunks,
                 ordinal=i,
                 context_mode="live" if live else "snapshot",
             )

@@ -19,7 +19,7 @@ pipeline:
   normalization:
     plugin: openqa
     settings:
-      tokenizer_path: ../repository/tokenizer/qwen3-5/tokenizer.json
+      tokenizer_path: ../repository/tokenizer/qwen3-5
   selector:
     plugin: token-length
     settings:
@@ -34,6 +34,7 @@ pipeline:
       stream: true
       timeout_seconds: 60
       request_defaults:
+        max_tokens: 50
         think: false
   scheduler:
     plugin: sweep-concurrency

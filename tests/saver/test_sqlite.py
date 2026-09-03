@@ -258,6 +258,7 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
                     error=turn.error,
                     estimated_input_tokens=turn.estimated_input_tokens,
                     reference_output_tokens=turn.reference_output_tokens,
+                    requested_output_tokens=turn.requested_output_tokens,
                     usage=turn.usage,
                     measurements=turn.measurements,
                     metrics=turn.metrics,

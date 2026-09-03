@@ -149,6 +149,7 @@ class ComputedTurnResult:
     error: str | None
     estimated_input_tokens: int | None
     reference_output_tokens: int | None
+    requested_output_tokens: int | None
     usage: dict[str, int]
     measurements: TurnMeasurements
     metrics: dict[str, MetricValue]
@@ -206,6 +207,10 @@ class ResultReader(Protocol):
     def summary(self, run_id: str) -> RunSummary: ...
 
     def trials(self, run_id: str) -> tuple[TrialRecord, ...]: ...
+
+    def run_ids(self) -> tuple[str, ...]: ...
+
+    def turn_records(self, run_id: str) -> tuple[dict[str, Any], ...]: ...
 
     def metric_windows(
         self,

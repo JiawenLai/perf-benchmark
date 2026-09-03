@@ -20,6 +20,13 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("config", type=Path)
+    dataset = commands.add_parser("dataset")
+    operations = dataset.add_subparsers(dest="dataset_command", required=True)
+    for name in ("stats", "generate", "compare"):
+        operation = operations.add_parser(name)
+        operation.add_argument("config", type=Path)
+        if name != "compare":
+            operation.add_argument("--output", type=Path, required=True)
     return root
 
 
@@ -40,6 +47,12 @@ def console_main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             return uvloop.run(run_config(args.config))
+        if args.command == "dataset":
+            from perf_benchmark.dataset_tools.service import execute
+
+            result = uvloop.run(execute(args.dataset_command, args.config, getattr(args, "output", None)))
+            print(yaml.safe_dump(result, allow_unicode=True, sort_keys=True))
+            return 0
     except (OSError, TypeError, ValueError, PipelineError, yaml.YAMLError) as exc:
         print(f"perf-benchmark: {exc}", file=sys.stderr)
         return 2

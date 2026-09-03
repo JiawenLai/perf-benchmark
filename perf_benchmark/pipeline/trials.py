@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import json
 from contextlib import AsyncExitStack, asynccontextmanager
 from types import MappingProxyType
 
@@ -67,6 +69,11 @@ class TrialController:
                             "trial.before_start requires non-empty name and metadata object"
                         )
                     trial.name, trial.metadata = payload["name"], dict(payload["metadata"])
+                    scheduler = self.ctx.config["pipeline"]["scheduler"]
+                    trial.metadata["scheduler_plugin"] = scheduler["plugin"]
+                    trial.metadata["scheduler_fingerprint"] = hashlib.sha256(
+                        json.dumps(scheduler, sort_keys=True, separators=(",", ":")).encode()
+                    ).hexdigest()
                     self.run.register_trial(trial)
                     sessions = self.streaming_input.materialize_sessions(trial)
                     metrics = await self.metrics_runtime.open_trial(trial)

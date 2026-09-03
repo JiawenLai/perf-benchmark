@@ -10,13 +10,13 @@ pipeline:
   normalization:
     plugin: gsm8k
     settings:
-      tokenizer_path: ../repository/tokenizer/qwen3-5/tokenizer.json
+      tokenizer_path: ../repository/tokenizer/qwen3-5
   selector:
     plugin: token-length
     settings: {input_tokens_gt: 0, output_tokens_lt: 4096, limit: 10}
   executor:
     plugin: openai-chat
-    settings: {base_url: http://127.0.0.1:8000, model: benchmark-model}
+    settings: {base_url: http://127.0.0.1:8000, model: benchmark-model, request_defaults: {max_tokens: 512}}
   scheduler:
     plugin: closed-loop
     settings: {concurrency: 1}

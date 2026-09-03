@@ -39,15 +39,15 @@ async def _normalize(plugin, records, stage_context, tokenizer_path=None, settin
     return rows, ctx
 
 
-async def test_dataset_usage_tokens_override_top_level_and_skip_tokenizer(
+async def test_declared_tokens_take_precedence_and_skip_tokenizer(
     stage_context,
     monkeypatch,
 ) -> None:
-    def unexpected_load(_ctx):
+    def unexpected_load(*args, **kwargs):
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
+        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(
@@ -59,41 +59,20 @@ async def test_dataset_usage_tokens_override_top_level_and_skip_tokenizer(
                 "usage": {"prompt_tokens": 101, "completion_tokens": 102},
                 "input_tokens": 201,
                 "output_tokens": 202,
-            }
-        ],
-        stage_context,
-    )
-
-    assert rows[0]["estimated_input_tokens"] == 101
-    assert rows[0]["reference_output_tokens"] == 102
-
-
-async def test_dataset_top_level_tokens_skip_tokenizer(
-    stage_context,
-    monkeypatch,
-) -> None:
-    def unexpected_load(_ctx):
-        raise AssertionError("tokenizer must not be loaded")
-
-    monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
-        unexpected_load,
-    )
-    rows, _ = await _normalize(
-        LongAlpacaNormalization(),
-        [
+            },
             {
-                "instruction": "one two",
-                "output": "three four",
+                "question": "one two",
+                "answer": "three four",
+                "usage": None,
                 "input_tokens": 17,
                 "output_tokens": 9,
-            }
+            },
         ],
         stage_context,
     )
 
-    assert rows[0]["estimated_input_tokens"] == 17
-    assert rows[0]["reference_output_tokens"] == 9
+    assert [row["estimated_input_tokens"] for row in rows] == [101, 17]
+    assert [row["reference_output_tokens"] for row in rows] == [102, 9]
 
 
 async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
@@ -111,7 +90,8 @@ async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
         settings={"output_tokens": 17},
     )
     assert rows[0]["estimated_input_tokens"] == 8
-    assert rows[0]["reference_output_tokens"] == 17
+    assert rows[0]["reference_output_tokens"] == 99
+    assert rows[0]["requested_output_tokens"] == 17
 
     with pytest.raises(ValueError, match="completion_tokens"):
         await _normalize(
@@ -133,18 +113,14 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
 ) -> None:
     calls = []
 
-    class Encoding:
-        def __init__(self, length):
-            self.ids = [0] * length
-
     class BatchTokenizer:
-        def encode_batch(self, values, *, add_special_tokens):
-            calls.append((list(values), add_special_tokens))
-            return [Encoding(len(value.split())) for value in values]
+        def count_batch(self, values):
+            calls.append(list(values))
+            return [len(value.split()) for value in values]
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
-        lambda _ctx: BatchTokenizer(),
+        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
+        lambda _path, **kwargs: BatchTokenizer(),
     )
     rows, _ = await _normalize(
         OpenQANormalization(),
@@ -165,7 +141,7 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
 
     assert [row["estimated_input_tokens"] for row in rows] == [30, 2]
     assert [row["reference_output_tokens"] for row in rows] == [12, 1]
-    assert calls == [(["one two", "three"], False)]
+    assert calls == [["one two", "three"]]
 
 
 @pytest.mark.parametrize(
@@ -235,7 +211,7 @@ async def _payload(ctx, row, name="request"):
             "chat",
             {"messages": [{"role": "user", "content": "one two"}]},
             2,
-            17,
+            None,
         ),
         (
             LongAlpacaNormalization(),
@@ -409,11 +385,11 @@ async def test_sharegpt_uses_message_token_counts_without_tokenizer(
         ],
     }
 
-    def unexpected_load(_ctx):
+    def unexpected_load(*args, **kwargs):
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
+        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(

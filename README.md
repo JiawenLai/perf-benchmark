@@ -10,6 +10,14 @@ scheduler 内部策略负责控制流；Lifecycle Hook 只在稳定生命周期�
 
 ## Builtin Plugin
 
+离线负载构造使用独立的 `dataset stats`、`dataset generate` 和 `dataset compare` 命令，
+支持 random/seed/profile 三种模式、完整 chat template 定长校验、固定工具历史和 SQLite
+性能对照。它不增加压测 Stage。配置与可执行示例见 [离线负载构造](docs/offline-workloads.md)。
+
+本次请求目标用 `requested_output_tokens`，缺省时要求显式的
+`executor.settings.request_defaults.max_tokens`；不再将历史参考输出长度自动作为请求目标。
+预构造数据可选择 `all` Selector，保留完整 Session 和轮次顺序。
+
 Normalization 当前显式注册：
 
     openqa, gsm8k, openai-messages, longbench_v1,
@@ -31,7 +39,10 @@ Canonical Turn 使用 `input_kind=chat|embedding|rerank` 和
 第一组问答，显式启用 `multi_turn` 后才运行完整对话；`live_continuation` 还要求
 `multi_turn=true`。`openai-messages` 只做完整 snapshot 回放，不支持 live continuation。
 在 normalization 时优先复用 dataset 中的 `usage`、顶层 token 字段和 message
-`token_count`；只有缺失部分才批量调用 tokenizer。
+`token_count`；只有缺失部分才批量调用 tokenizer。Normalization 和离线工具共用
+`core/tokenization.py` 的 Transformers 实现；`normalization.settings.tokenizer_path` 指向
+本地 tokenizer **目录**（例如 `repository/tokenizer/qwen3-5`），不接受单个 JSON 文件。
+文本计数不要求 chat template；离线完整聊天计数必须应用目标模型模板。
 
 Selector 还提供 `created-turns`：按 `(created_at, source_order)` 精确选择 N 个 Turn，要求每个
 入选 Session 都是从首轮开始的前缀。Sweep Trial 重放同一个 PreparedCorpus，不会重新加载、

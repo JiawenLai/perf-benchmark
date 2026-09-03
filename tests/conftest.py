@@ -16,10 +16,12 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 @pytest.fixture
 def tokenizer_path(tmp_path: Path) -> Path:
+    from transformers import PreTrainedTokenizerFast
+
     tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
     tokenizer.pre_tokenizer = Whitespace()
-    path = tmp_path / "tokenizer.json"
-    tokenizer.save(str(path))
+    path = tmp_path / "tokenizer"
+    PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(path)
     return path
 
 

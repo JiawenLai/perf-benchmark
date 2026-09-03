@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, fixed_tokens, required_text, token_texts
+from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft, required_text, token_texts
 
 
 @register_plugin(
@@ -20,7 +20,7 @@ class LongbenchV1Normalization(AdapterNormalization):
         identifier = str(record.get("id") or f"longbench_v1-{source_order + 1}")
         yield Draft(identifier, f"{identifier}:turn-1", 0,
                     {"messages": [{"role": "user", "content": question}]},
-                    token_texts(question), fixed_tokens(output_tokens))
+                    token_texts(question), None, requested_output_tokens=output_tokens)
 
 
 __all__ = ["LongbenchV1Normalization"]

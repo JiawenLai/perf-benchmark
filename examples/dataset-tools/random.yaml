@@ -1,0 +1,26 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: random
+sessions: 6
+seed: 42
+output_policy: fixed
+lengths:
+  - weight: 2
+    turns: [{input_tokens: 2048, output_tokens: 256}]
+  - weight: 1
+    turns: [{input_tokens: 4096, output_tokens: 512}, {input_tokens: 8192, output_tokens: 1024}]
+scenarios:
+  - name: coding
+    weight: 3
+    system: [You are a coding assistant., Return a concise explanation.]
+    user:
+      - {prefix: "Review this code context:\n", suffix: "\nExplain the issue."}
+      - {prefix: "Complete the following code:\n"}
+    shared_prefix_tokens: 128
+    prefix_groups: 2
+  - name: general
+    weight: 1
+    system: [You are a helpful assistant.]
+    user: [{prefix: "Analyze this context:\n"}]

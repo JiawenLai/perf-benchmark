@@ -1,0 +1,19 @@
+name: constructed-workload
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-random/data.parquet}
+  normalization:
+    plugin: openai-messages
+    settings: {multi_turn: true}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      request_defaults: {temperature: 0}
+  scheduler: {plugin: closed-loop, settings: {concurrency: 2}}
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/random-1.db}}
+  exporter: {plugin: console}

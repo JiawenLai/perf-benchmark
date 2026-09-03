@@ -100,6 +100,20 @@ class SQLiteResultReader:
             for row in rows
         )
 
+    def run_ids(self) -> tuple[str, ...]:
+        return tuple(row[0] for row in self._rows("SELECT run_id FROM runs ORDER BY rowid"))
+
+    def turn_records(self, run_id: str) -> tuple[dict[str, object], ...]:
+        rows = self._rows(
+            "SELECT t.*,s.trial_id FROM turns t JOIN sessions s USING(session_id) "
+            "JOIN trials r USING(trial_id) WHERE r.run_id=? ORDER BY r.ordinal,s.ordinal,t.ordinal",
+            [run_id],
+        )
+        return tuple({
+            **{k: row[k] for k in row.keys() if not k.endswith("_json")},
+            **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
+        } for row in rows)
+
     def metric_windows(
         self, run_id: str, *, scope: str, scope_id: str
     ) -> tuple[MetricWindowRecord, ...]:

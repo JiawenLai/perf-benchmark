@@ -88,7 +88,11 @@ transport 的单个 session 加 `TCPConnector(limit=0)` 保证调度权仍属于
 `perf_counter_ns()` 创建 `ReceivedChunk`。`consume` 把不可变 bytes 交给 decoder，
 不在 event-loop 线程解析。
 
-decoder 全局容量为 `2 * concurrency`。slot 或 shard queue 耗尽会抛出
+2026-09-03 修复低并发 split-framing 误过载：decoder 全局容量固定为 8,192 个尚未处理完的
+`ReceivedChunk`（包含排队和正在解析的片段），不再使用 `2 * concurrency`。一次响应可以瞬间
+产生多个网络片段，片段数不能由请求并发数推导。所有分片共享同一容量；open/finish/stop
+另有控制消息余量。容量按记录而非字节计数，正文内存仍取决于网络块大小。
+接收路径不等待、不合并片段、不修改原始接收时间戳。slot 或 shard queue 耗尽仍会抛出
 `StreamDecoderOverloaded`、取消 Run 并保留已经提交的结果。这是正确的压测语义：
 如果客户端无法实时消费流，结果无效，不能静默积压后继续报告低时延。
 

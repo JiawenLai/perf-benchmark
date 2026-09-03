@@ -1,0 +1,13 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+# Explicitly export unchanged, fully counted snapshots for real-vs-generated runs.
+baseline: {output_policy: fixed}
+source:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: coding.json}
+  normalization:
+    plugin: openai-messages
+    settings: {multi_turn: true}

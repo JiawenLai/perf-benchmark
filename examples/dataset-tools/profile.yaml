@@ -1,0 +1,11 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: profile
+profile: source-profile
+sessions: 6
+seed: 42
+output_policy: fixed
+unigram_mix: 0.05
+# When source request targets are missing, explicitly set output_tokens here.

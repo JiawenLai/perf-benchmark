@@ -51,7 +51,7 @@ def _config(
             },
             "executor": {
                 "plugin": "openai-chat",
-                "settings": {"base_url": base_url, "model": "mock"},
+                "settings": {"base_url": base_url, "model": "mock", "request_defaults": {"max_tokens": 3}},
             },
             "scheduler": {
                 "plugin": "closed-loop",
@@ -163,6 +163,8 @@ async def test_stream_completion_and_safe_partial_results_are_persisted(
 async def test_interrupted_http_stream_keeps_partial_results_and_closes_resources(
     tmp_path, monkeypatch, caplog, capsys, stop,
 ):
+    from perf_benchmark.plugins.executor.openai_chat.response import CHUNK_QUEUE_CAPACITY
+
     loop = asyncio.get_running_loop()
     entered, pending, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     release = Event()
@@ -178,7 +180,7 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
     async def observed_reads(reader):
         async for chunk in iter_any(reader):
             if chunk.startswith(b": rejected"):
-                # The real third offer fails before this callback releases the
+                # The first offer beyond capacity fails before this callback releases the
                 # worker. Neither queue capacity nor offer behavior is mocked.
                 loop.call_soon(release.set)
             yield chunk
@@ -199,8 +201,11 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
         )
         await asyncio.wait_for(entered.wait(), 10)
         if stop == "overload":
-            await response.write(b": pending\n\n")
-            await asyncio.wait_for(pending.wait(), 10)
+            for _ in range(CHUNK_QUEUE_CAPACITY - 1):
+                pending.clear()
+                await response.write(b": pending\n\n")
+                # Count real socket reads, not writes that HTTP could coalesce.
+                await asyncio.wait_for(pending.wait(), 10)
             await response.write(b": rejected\n\n")
         else:
             if stop == "cancel":

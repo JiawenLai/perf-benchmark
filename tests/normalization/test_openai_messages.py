@@ -101,7 +101,7 @@ async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context
     assert payload["tool_choice"] == record["tool_choice"]
 
 
-async def test_top_level_tokens_are_used_without_loading_tokenizer(
+async def test_declared_top_level_and_message_counts_skip_tokenizer(
     stage_context,
     monkeypatch,
 ) -> None:
@@ -109,39 +109,21 @@ async def test_top_level_tokens_are_used_without_loading_tokenizer(
     record.pop("usage")
     record["input_tokens"] = 23
     record["output_tokens"] = 5
+    message_counted = _record("message-counted", "session", 1_700_000_001)
+    message_counted.pop("usage")
+    message_counted["messages"][0]["token_count"] = 13
 
-    def unexpected_load(_ctx):
+    def unexpected_load(*args, **kwargs):
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
+        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
         unexpected_load,
     )
-    rows, _ = await _normalize([record], stage_context)
+    rows, _ = await _normalize([record, message_counted], stage_context)
 
-    assert rows[0]["estimated_input_tokens"] == 23
-    assert rows[0]["reference_output_tokens"] == 5
-
-
-async def test_message_token_counts_are_used_when_usage_is_missing(
-    stage_context,
-    monkeypatch,
-) -> None:
-    record = _record("request", "session", 1_700_000_000)
-    record.pop("usage")
-    record["messages"][0]["token_count"] = 13
-
-    def unexpected_load(_ctx):
-        raise AssertionError("tokenizer must not be loaded")
-
-    monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.load_tokenizer",
-        unexpected_load,
-    )
-    rows, _ = await _normalize([record], stage_context)
-
-    assert rows[0]["estimated_input_tokens"] == 13
-    assert rows[0]["reference_output_tokens"] is None
+    assert [row["estimated_input_tokens"] for row in rows] == [23, 13]
+    assert [row["reference_output_tokens"] for row in rows] == [5, None]
 
 
 async def test_multi_turn_emits_created_order_keys_without_sorting(stage_context) -> None:
@@ -149,22 +131,14 @@ async def test_multi_turn_emits_created_order_keys_without_sorting(stage_context
         _record("a-later", "session-a", 30),
         _record("b-only", "session-b", 20),
         _record("a-earlier", "session-a", 10),
+        _record("a-tied", "session-a", 10),
     ]
     rows, _ = await _normalize(records, stage_context, {"multi_turn": True})
     source_ids = [json.loads(row["metadata_json"])["source_turn_id"] for row in rows]
-    assert source_ids == ["a-later", "b-only", "a-earlier"]
-    assert [row["turn_order_key"] for row in rows] == [30_000_000, 20_000_000, 10_000_000]
-    assert rows[0]["session_id"] == rows[2]["session_id"]
+    assert source_ids == ["a-later", "b-only", "a-earlier", "a-tied"]
+    assert [row["turn_order_key"] for row in rows] == [30_000_000, 20_000_000, 10_000_000, 10_000_000]
+    assert rows[0]["session_id"] == rows[2]["session_id"] == rows[3]["session_id"]
     assert rows[1]["session_id"] != rows[0]["session_id"]
-
-
-async def test_multi_turn_leaves_ambiguous_created_order_for_selector(stage_context) -> None:
-    records = [
-        _record("one", "session", 10),
-        _record("two", "session", 10),
-    ]
-    rows, _ = await _normalize(records, stage_context, {"multi_turn": True})
-    assert rows[0]["turn_order_key"] == rows[1]["turn_order_key"]
 
 
 async def test_live_continuation_is_explicitly_unsupported(stage_context) -> None:

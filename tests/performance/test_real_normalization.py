@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
-from tokenizers import Tokenizer
+from perf_benchmark.core.tokenization import ModelTokenizer
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.hooks.contracts import HookContext
@@ -28,7 +28,7 @@ SWE_BENCH = Path(
 OPEN_QA = Path("/Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl")
 TOKENIZER = (
     Path(__file__).resolve().parents[2]
-    / "repository/tokenizer/qwen3-5/tokenizer.json"
+    / "repository/tokenizer/qwen3-5"
 )
 BASELINE_SECONDS = 153.7
 
@@ -152,7 +152,7 @@ async def test_swe_normalization_and_cache_hit_preparation(tmp_path) -> None:
 
 
 def test_openqa_batch_tokenizer_is_faster_than_record_encoding() -> None:
-    if not OPEN_QA.is_file() or not TOKENIZER.is_file():
+    if not OPEN_QA.is_file() or not TOKENIZER.is_dir():
         pytest.skip("local OpenQA fixture or tokenizer does not exist")
     texts = []
     with OPEN_QA.open(encoding="utf-8") as stream:
@@ -160,19 +160,16 @@ def test_openqa_batch_tokenizer_is_faster_than_record_encoding() -> None:
             record = json.loads(line)
             texts.extend((record["question"], record["chatgpt_answers"][0]))
     texts *= 5
-    tokenizer = Tokenizer.from_file(str(TOKENIZER))
+    tokenizer = ModelTokenizer(TOKENIZER)
 
     started = perf_counter()
     for text in texts:
-        tokenizer.encode(text, add_special_tokens=False)
+        tokenizer.encode(text)
     sequential_seconds = perf_counter() - started
 
     started = perf_counter()
     for offset in range(0, len(texts), 128):
-        tokenizer.encode_batch(
-            texts[offset:offset + 128],
-            add_special_tokens=False,
-        )
+        tokenizer.count_batch(texts[offset:offset + 128])
     batch_seconds = perf_counter() - started
 
     assert sequential_seconds / batch_seconds >= 2

@@ -25,7 +25,7 @@ DATA_ROOT = Path("/Users/zcw/Downloads/sangfor/性能测试工具")
 GSM8K = DATA_ROOT / "gsm8k"
 OPEN_QA = DATA_ROOT / "open_qa.jsonl"
 SWE_BENCH = DATA_ROOT / "swe_bench_openai_new_matched_v6"
-TOKENIZER = Path(__file__).resolve().parents[2] / "repository/tokenizer/qwen3-5/tokenizer.json"
+TOKENIZER = Path(__file__).resolve().parents[2] / "repository/tokenizer/qwen3-5"
 
 pytestmark = [
     pytest.mark.real_dataset,

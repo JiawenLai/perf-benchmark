@@ -1,0 +1,369 @@
+import asyncio
+from copy import deepcopy
+import json
+import socket
+import threading
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from tokenizers import Tokenizer
+from tokenizers.decoders import WordPiece as WordPieceDecoder
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
+from transformers import PreTrainedTokenizerFast
+import yaml
+
+from perf_benchmark.core.models import Run
+from perf_benchmark.dataset_tools.common import publish_directory, read_yaml
+from perf_benchmark.dataset_tools.compare import compare_profiles, validate_service_lengths
+from perf_benchmark.dataset_tools.service import execute, prepared_source
+from perf_benchmark.dataset_tools.source import analyze_source
+from perf_benchmark.core.tokenization import ModelTokenizer
+from perf_benchmark.dataset_tools.requests import fit_input, request_token_ids, validate_request
+from perf_benchmark.plugins.selector.all import AllSelector
+
+
+@pytest.fixture
+def model(tmp_path):
+    path = tmp_path / "model"
+    words = ["[UNK]", "<s>", "</s>", "system", "user", "assistant", "tool", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+    backend = Tokenizer(WordLevel({word: i for i, word in enumerate(words)}, unk_token="[UNK]"))
+    backend.pre_tokenizer = Whitespace()
+    backend.decoder = WordPieceDecoder(prefix="##", cleanup=False)
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="[UNK]", bos_token="<s>", eos_token="</s>", model_max_length=4096)
+    tokenizer.chat_template = "{% if tools %}{{ tools | tojson }} {% endif %}{% for message in messages %}{{ message['role'] }} {{ message['content'] or '' }} {% if message.get('tool_calls') %}{{ message['tool_calls'] | tojson }} {% endif %}{% endfor %}{% if add_generation_prompt %}assistant{% endif %}"
+    tokenizer.save_pretrained(path)
+    return {"path": str(path), "context_tokens": 4096}
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    def blocked(*args, **kwargs):
+        raise AssertionError("offline preparation attempted network access")
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+
+
+def recipe(model, **changes):
+    return {
+        "model": model, "mode": "random", "sessions": 4, "seed": 12,
+        "lengths": [{"weight": 1, "turns": [{"input_tokens": 48, "output_tokens": 8}, {"input_tokens": 80, "output_tokens": 12}]}],
+        "scenarios": [{"name": "coding", "system": ["a b", "c d"], "user": [{"prefix": "a ", "suffix": " b"}, {"prefix": "c "}]}],
+        **changes,
+    }
+
+
+async def produce(tmp_path, value, name):
+    config = tmp_path / (name + ".yaml")
+    config.write_text(yaml.safe_dump(value))
+    destination = tmp_path / name
+    await execute("generate", config, destination)
+    return destination
+
+
+def decoded_rows(path):
+    rows = pq.read_table(path / "data.parquet").to_pylist()
+    for row in rows:
+        for key in ("messages", "tools", "tool_choice", "chat_template_kwargs"):
+            if isinstance(row[key], str):
+                row[key] = json.loads(row[key])
+    return rows
+
+
+async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, model, offline, stage_context):
+    value = recipe(model)
+    first = await produce(tmp_path, value, "first")
+    second = await produce(tmp_path, value, "second")
+    assert (first / "data.parquet").read_bytes() == (second / "data.parquet").read_bytes()
+    tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
+    rows = decoded_rows(first)
+    assert len(rows) == 8
+    assert {row["input_tokens"] for row in rows} == {48, 80}
+    assert all(len(request_token_ids(tokenizer, row)) == row["input_tokens"] for row in rows)
+    assert all("usage" not in row and "output_tokens" not in row for row in rows)
+    seen = []
+    await analyze_source(prepared_source(first), tmp_path, lambda sessions: seen.extend(
+        [(identifier, [(turn.requested_output_tokens, turn.reference_output_tokens, request) for turn, request in turns]) for identifier, turns in sessions]
+    ))
+    assert len(seen) == 4
+    assert all([item[:2] for item in turns] == [(8, None), (12, None)] for _, turns in seen)
+    assert read_yaml(first / "profile" / "profile.yaml")["turns"] == 8
+    assert read_yaml(first / "manifest.yaml")["validation"]["service_output_lengths"] == "not_run"
+    # Independently exercise the new selector on normalized mock batches.
+    from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
+    records = []
+    for source_order, (session, turn) in enumerate((("b", 2), ("a", 1), ("b", 1))):
+        records.append({"source_order": source_order, "session_id": session, "turn_id": str(source_order),
+                        "turn_order_key": turn, "input_kind": "chat", "context_mode": "snapshot",
+                        "request_payload_offset": 0, "request_payload_bytes": 2, "estimated_input_tokens": 1,
+                        "metadata_json": "{}"})
+    async def batches():
+        yield pa.RecordBatch.from_pylist(records, schema=NORMALIZED_SCHEMA)
+    result = [batch async for batch in AllSelector().select(batches(), Run("test"), stage_context("selector", {}))]
+    selected = pa.Table.from_batches(result).to_pylist()
+    assert [(row["session_id"], row["turn_order_key"]) for row in selected] == [("b", 1), ("b", 2), ("a", 1)]
+
+
+async def test_baseline_seed_and_profile_preserve_joint_structure(tmp_path, model, offline):
+    source = await produce(tmp_path, recipe(model), "source")
+    config = tmp_path / "baseline.yaml"
+    config.write_text(yaml.safe_dump({"model": model, "source": prepared_source(source), "baseline": {"output_policy": "fixed"}}))
+    await execute("stats", config, tmp_path / "with-baseline")
+    original, baseline = decoded_rows(source), decoded_rows(tmp_path / "with-baseline" / "baseline")
+    assert [row["messages"] for row in baseline] == [row["messages"] for row in original]
+    assert [row["input_tokens"] for row in baseline] == [row["input_tokens"] for row in original]
+    assert all(row["output_tokens"] is None for row in baseline)
+    seed_recipe = recipe(model, mode="seed", source=prepared_source(source))
+    seed = await produce(tmp_path, seed_recipe, "seed")
+    seed_again = await produce(tmp_path, seed_recipe, "seed-again")
+    assert (seed / "data.parquet").read_bytes() == (seed_again / "data.parquet").read_bytes()
+    profile_recipe = {"model": model, "mode": "profile", "sessions": 5, "seed": 71, "profile": str(source / "profile")}
+    profile = await produce(tmp_path, profile_recipe, "profile")
+    again = await produce(tmp_path, profile_recipe, "profile-again")
+    assert (profile / "data.parquet").read_bytes() == (again / "data.parquet").read_bytes()
+    rows = decoded_rows(profile)
+    assert [(row["input_tokens"], row["requested_output_tokens"]) for row in rows] == [(48, 8), (80, 12)] * 5
+    assert rows[0]["messages"] != decoded_rows(source)[0]["messages"]
+    result = compare_profiles(source / "profile", profile / "profile")
+    assert result["total_variation"]["session_joint_lengths"] == 0
+    assert result["total_variation"]["unigram"] > 0
+    assert compare_profiles(profile / "profile", profile / "profile")["total_variation"]["bigram"] == 0
+    # The earlier fitted user message must be identical when replayed in history.
+    for first, second in zip(rows[::2], rows[1::2], strict=True):
+        assert first["messages"] == second["messages"][:len(first["messages"])]
+
+
+def tools_history():
+    return {
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object", "properties": {"key": {"type": "string"}}}}}],
+        "history": [
+            {"role": "user", "content": "a b"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": '{"key":"a"}'}}]},
+            {"role": "tool", "tool_call_id": "call-1", "content": "b c"},
+        ],
+    }
+
+
+async def test_tools_and_fixed_prompts_counted_and_not_truncated(tmp_path, model, offline):
+    scene = {"name": "tools", "system": ["a", "b"], "user": [{"prefix": "c "}], **tools_history()}
+    value = recipe(model, scenarios=[scene], lengths=[{"turns": [{"input_tokens": 240, "output_tokens": 8}]}])
+    destination = await produce(tmp_path, value, "tools")
+    row = decoded_rows(destination)[0]
+    tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
+    assert len(request_token_ids(tokenizer, row)) == 240
+    assert row["messages"][1:4] == scene["history"]
+    assert row["tools"] == scene["tools"]
+    with pytest.raises(ValueError, match="fixed"):
+        await produce(tmp_path, recipe(model, scenarios=[scene], lengths=[{"turns": [{"input_tokens": 8, "output_tokens": 8}]}]), "too-small")
+    assert not (tmp_path / "too-small").exists()
+
+
+@pytest.mark.parametrize("mutation", ["duplicate", "missing", "arguments", "multimodal", "order"])
+def test_invalid_tool_chains(mutation):
+    scene = tools_history()
+    request = {"tools": scene["tools"], "messages": scene["history"] + [{"role": "user", "content": "a"}]}
+    if mutation == "duplicate":
+        request["messages"].insert(3, deepcopy(request["messages"][2]))
+    elif mutation == "missing":
+        request["messages"].pop(2)
+    elif mutation == "arguments":
+        request["messages"][1]["tool_calls"][0]["function"]["arguments"] = "broken"
+    elif mutation == "multimodal":
+        request["messages"][0]["content"] = [{"type": "image_url", "image_url": "private"}]
+    else:
+        request["messages"].insert(0, {"role": "assistant", "content": "a"})
+    with pytest.raises(ValueError):
+        validate_request(request)
+
+
+def test_exact_repair_reencodes_and_is_bounded(tmp_path, model, monkeypatch):
+    tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
+    request = {"messages": [{"role": "user", "content": ""}]}
+    calls = []
+    monkeypatch.setattr(tokenizer, "decode", lambda tokens: " ".join("a b" for _ in tokens))
+    fit_input(tokenizer, request, 0, "", "", 10, 2, lambda n: [7] * n, context_tokens=4096)
+    assert len(request_token_ids(tokenizer, request)) == 10
+    monkeypatch.setattr(tokenizer, "decode", lambda tokens: calls.append(len(tokens)) or "")
+    with pytest.raises(ValueError, match="32 correction"):
+        fit_input(tokenizer, request, 0, "", "", 10, 2, lambda n: [7] * n, context_tokens=4096)
+    assert len(calls) == 32
+    with pytest.raises(ValueError, match="context"):
+        fit_input(tokenizer, request, 0, "", "", 4090, 10, lambda n: [], context_tokens=4096)
+
+
+def test_atomic_publish_existing_and_failed_cleanup(tmp_path):
+    destination = tmp_path / "artifact"
+    with pytest.raises(RuntimeError):
+        with publish_directory(destination) as root:
+            (root / "partial").write_text("private")
+            raise RuntimeError()
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".dataset-*"))
+    destination.mkdir()
+    with pytest.raises(FileExistsError):
+        with publish_directory(destination):
+            pass
+
+
+def test_usage_validation_never_infers_missing_values():
+    record = {"status": "succeeded", "estimated_input_tokens": 12, "requested_output_tokens": 8,
+              "metadata": {"dataset_output_policy": "fixed"}, "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+              "measurements": {"request": {"finish_reason": "length"}}}
+    assert validate_service_lengths([record])["status"] == "passed"
+    for missing in ({}, {"prompt_tokens": 12}, {"prompt_tokens": 12, "completion_tokens": 7}):
+        assert validate_service_lengths([{**record, "usage": missing}])["status"] == "not_passed"
+    assert validate_service_lengths([{**record, "measurements": {}}])["status"] == "not_passed"
+    assert validate_service_lengths([])["status"] == "not_passed"
+
+
+def benchmark_config(dataset, database, endpoint, model_name="mock"):
+    return {"name": "offline-workload-e2e", "logging": {"level": "WARNING"}, "pipeline": {
+        **prepared_source(dataset), "selector": {"plugin": "all"},
+        "executor": {"plugin": "openai-chat", "settings": {"base_url": endpoint, "model": model_name}},
+        "scheduler": {"plugin": "closed-loop", "settings": {"concurrency": 2}},
+        "metrics": {"plugin": "standard"}, "saver": {"plugin": "sqlite", "settings": {"path": str(database)}},
+        "exporter": {"plugin": "console"},
+    }}
+
+
+async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, model, capsys):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from perf_benchmark.pipeline.coordinator import Coordinator
+    from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+
+    dataset = await produce(tmp_path, recipe(model), "http-input")
+    tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
+    requests = []
+
+    async def complete(incoming):
+        request = await incoming.json()
+        requests.append(request)
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(incoming)
+        await response.write(b'data: {"choices":[{"delta":{"content":"private-generated-output"}}]}\n\n')
+        await response.write(("data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {
+            "prompt_tokens": len(request_token_ids(tokenizer, request)), "completion_tokens": request["max_tokens"],
+        }}) + "\n\ndata: [DONE]\n\n").encode())
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    database = tmp_path / "result.db"
+    async with TestServer(app) as server:
+        run = await Coordinator().execute(benchmark_config(dataset, database, str(server.make_url(""))), base_dir=tmp_path)
+    assert run.status == "succeeded"
+    reader = SQLiteResultReader(database)
+    records = reader.turn_records(run.id)
+    assert len(records) == 8
+    assert validate_service_lengths(records)["status"] == "passed"
+    assert all(row["reference_output_tokens"] is None for row in records)
+    assert all(request["ignore_eos"] is True for request in requests)
+    assert "private-generated-output" not in database.read_bytes().decode(errors="ignore")
+    assert "private-generated-output" not in capsys.readouterr().out
+
+
+async def test_cancellation_joins_thread_before_removing_artifact(tmp_path, model, monkeypatch):
+    from perf_benchmark.dataset_tools import service
+
+    started, release, completed = threading.Event(), threading.Event(), threading.Event()
+    original = service.generate
+    def paused(*args):
+        started.set()
+        assert release.wait(5)
+        try:
+            return original(*args)
+        finally:
+            completed.set()
+    monkeypatch.setattr(service, "generate", paused)
+    task = asyncio.create_task(produce(tmp_path, recipe(model), "cancelled"))
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert completed.is_set()
+    assert not (tmp_path / "cancelled").exists()
+    assert not list(tmp_path.glob(".dataset-*"))
+
+
+async def test_stats_rejects_remote_live_and_missing_output_targets(tmp_path, model, offline):
+    from perf_benchmark.dataset_tools.source import validate_source
+
+    source = prepared_source(tmp_path)
+    source["loader"]["settings"]["data_files"] = "https://invalid.invalid/private.parquet"
+    with pytest.raises(ValueError, match="local"):
+        validate_source(source, tmp_path)
+    source = prepared_source(tmp_path)
+    source["normalization"]["settings"]["live_continuation"] = True
+    with pytest.raises(ValueError, match="live history"):
+        validate_source(source, tmp_path)
+    raw = tmp_path / "raw.parquet"
+    pq.write_table(pa.Table.from_pylist([{"id": "one", "token_name": "one", "created": "2000-01-01T00:00:00Z", "messages": [{"role": "user", "content": "a b c d e f"}]}]), raw)
+    source = prepared_source(tmp_path)
+    source["loader"]["settings"]["data_files"] = str(raw)
+    config = tmp_path / "stats.yaml"
+    config.write_text(yaml.safe_dump({"model": model, "source": source}))
+    await execute("stats", config, tmp_path / "stats")
+    value = {"model": model, "mode": "profile", "profile": str(tmp_path / "stats"), "sessions": 1, "seed": 3}
+    with pytest.raises(ValueError, match="output_tokens"):
+        await produce(tmp_path, value, "missing-output")
+    await produce(tmp_path, {**value, "output_tokens": 2}, "explicit-output")
+
+
+def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_path, monkeypatch):
+    from perf_benchmark.dataset_tools import compare as comparison
+
+    observations = {}
+    class Reader:
+        def __init__(self, path):
+            self.index = int(path.stem)
+        def run_ids(self):
+            return ("run",)
+        def summary(self, run_id):
+            return {"status": "succeeded"}
+        def turn_records(self, run_id):
+            return [{"status": "succeeded", "estimated_input_tokens": 12, "requested_output_tokens": 8,
+                     "metadata": {"dataset_output_policy": "fixed", "dataset_tokenizer_fingerprint": "model", "execution_fingerprint": observations.get("execution", "same")},
+                     "usage": {"prompt_tokens": 12, "completion_tokens": 8}, "measurements": {"request": {"finish_reason": "length"}}}]
+        def trials(self, run_id):
+            return [{"trial_id": f"trial-{self.index}-{ordinal}", "parameters": {"concurrency": observations.get("concurrency", 2)}, "metadata": {"scheduler_plugin": "closed-loop", "scheduler_fingerprint": "same"}}
+                    for ordinal in range(observations.get("trial_count", 1))]
+        def metric_points(self, run_id, *, scope, scope_id, window):
+            assert observations.get("trial_count", 1) == 1, "must not choose an arbitrary trial"
+            if (run_id, scope, scope_id, window) != ("run", "trial", f"trial-{self.index}-0", "overall") or observations.get("missing_metrics"):
+                return {}
+            return {name: {"unit": "unit", "formula_version": "v1", "statistics": {statistic: value}, "statistic_metadata": {statistic: {"availability": observations.get("availability", "available")}}}
+                    for name, statistic, value in (("ttft", "am", 10), ("tpot", "am", 3), ("e2e", "am", 40), ("workload_rps", "value", 20), ("success_rate", "value", 1))}
+    monkeypatch.setattr(comparison, "SQLiteResultReader", Reader)
+    conditions = {"deployment": "fixed", "scheduler": "closed-loop", "concurrency": 2, "output_policy": "fixed", "cache_state": "verified-disabled"}
+    runs = [{"side": side, "sqlite": f"{index}.db", "conditions": conditions, "conditions_verified": True}
+            for index, side in enumerate(("real", "generated", "generated", "real", "real", "generated"))]
+    result = comparison.compare_performance(runs, tmp_path)
+    assert result["status"] == "reported_without_pass_threshold"
+    assert all(metric["availability"] == "available" for metric in result["metrics"].values())
+    assert result["runs"][0]["metrics"] == {"ttft": 10, "tpot": 3, "e2e": 40, "workload_rps": 20, "failure_rate": 0}
+    assert result["metrics"]["ttft"]["relative_delta"] == 0
+    assert comparison.compare_performance(runs, tmp_path, {"ttft": 0.05})["status"] == "passed_user_thresholds"
+    for missing in ({"missing_metrics": True}, {"availability": "unavailable"}):
+        observations.update(missing)
+        result = comparison.compare_performance(runs, tmp_path, {"ttft": 0.05})
+        assert result["status"] == "not_passed_user_thresholds"
+        assert all(metric["availability"] == "unavailable" for metric in result["metrics"].values())
+        assert result["runs"][0]["metrics"] == dict.fromkeys(("ttft", "tpot", "e2e", "workload_rps", "failure_rate"))
+        observations.clear()
+    for trial_count in (0, 2):
+        observations["trial_count"] = trial_count
+        result = comparison.compare_performance(runs, tmp_path)
+        assert result["status"] == "not_comparable"
+        assert "compare requires one trial per run, not a mixed concurrency sweep" in result["reasons"]
+        assert all(metric["availability"] == "unavailable" for metric in result["metrics"].values())
+    observations.clear()
+    observations["concurrency"] = 3
+    assert comparison.compare_performance(runs, tmp_path)["status"] == "not_comparable"
+    observations.clear()
+    runs[0]["conditions_verified"] = False
+    assert comparison.compare_performance(runs, tmp_path)["status"] == "not_comparable"
+    assert comparison.compare_performance(runs[:2], tmp_path)["status"] == "not_comparable"

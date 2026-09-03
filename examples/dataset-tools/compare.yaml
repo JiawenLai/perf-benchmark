@@ -1,0 +1,22 @@
+profiles:
+  real: source-profile
+  generated: generated-profile/profile
+# Remove runs for a statistics-only comparison. Create six independent results
+# using matching run configurations. Verify conditions before setting this true.
+runs:
+  - side: real
+    sqlite: results/real-1.db
+    conditions_verified: false
+    conditions: &conditions
+      deployment: verified-model-and-server-revision
+      scheduler: closed-loop
+      concurrency: 2
+      output_policy: fixed
+      cache_state: prefix-caching-disabled-verified-by-operator
+  - {side: generated, sqlite: results/generated-1.db, conditions_verified: false, conditions: *conditions}
+  - {side: generated, sqlite: results/generated-2.db, conditions_verified: false, conditions: *conditions}
+  - {side: real, sqlite: results/real-2.db, conditions_verified: false, conditions: *conditions}
+  - {side: real, sqlite: results/real-3.db, conditions_verified: false, conditions: *conditions}
+  - {side: generated, sqlite: results/generated-3.db, conditions_verified: false, conditions: *conditions}
+# Optional, user-owned acceptance policy (relative deviation, not percent):
+# max_relative_deviation: {ttft: 0.1, tpot: 0.1, e2e: 0.1, workload_rps: 0.1}

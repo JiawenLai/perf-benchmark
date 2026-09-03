@@ -50,6 +50,7 @@ class RequestMeasurements:
     http_status: int | None = None
     output_event_count: int = 0
     output_chars: int = 0
+    finish_reason: str | None = None
 
 
 @dataclass(slots=True)
@@ -107,6 +108,7 @@ class Turn:
     ordinal: int = 0
     estimated_input_tokens: int | None = None
     reference_output_tokens: int | None = None
+    requested_output_tokens: int | None = None
     usage: dict[str, int] = field(default_factory=dict)
     status: str = "pending"
     error: str | None = None

@@ -19,7 +19,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "rerank",
             "sharegpt",
         ),
-        "selector": ("created-turns", "token-length"),
+        "selector": ("all", "created-turns", "token-length"),
         "executor": ("openai-chat",),
         "scheduler": ("closed-loop", "sweep-concurrency"),
         "metrics": ("standard",),

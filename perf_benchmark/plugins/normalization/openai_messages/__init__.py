@@ -51,6 +51,14 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             request["tools"] = tools
         if record.get("tool_choice") is not None:
             request["tool_choice"] = record["tool_choice"]
+        if record.get("chat_template_kwargs") is not None:
+            if not isinstance(record["chat_template_kwargs"], dict):
+                raise TypeError("chat_template_kwargs must be an object")
+            request["chat_template_kwargs"] = record["chat_template_kwargs"]
+        if record.get("add_generation_prompt") is not None:
+            if not isinstance(record["add_generation_prompt"], bool):
+                raise TypeError("add_generation_prompt must be a boolean")
+            request["add_generation_prompt"] = record["add_generation_prompt"]
         if any(message.get("token_count") is not None for message in messages):
             input_tokens = combine_tokens(*(
                 message_tokens(message, _message_text(message))
@@ -76,6 +84,15 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             if response is not None else None
         )
         multi_turn = setting_bool(settings, "multi_turn")
+        dataset_metadata = {}
+        for key in ("dataset_category", "dataset_output_policy", "dataset_tokenizer_fingerprint"):
+            if record.get(key) is not None:
+                value = record[key]
+                if not isinstance(value, str) or len(value) > 256:
+                    raise ValueError(f"{key} must be a short string")
+                dataset_metadata[key] = value
+        if dataset_metadata.get("dataset_output_policy") not in {None, "fixed", "natural"}:
+            raise ValueError("dataset_output_policy must be fixed or natural")
         yield Draft(
             source_session if multi_turn else identifier,
             identifier,
@@ -84,7 +101,7 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             input_tokens,
             output_tokens,
             created_at=created,
-            metadata={"source_session_id": source_session},
+            metadata={"source_session_id": source_session, **dataset_metadata},
         )
 
 

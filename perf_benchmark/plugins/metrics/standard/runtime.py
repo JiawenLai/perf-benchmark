@@ -116,6 +116,7 @@ class _TurnFactSnapshot:
     error: str | None
     estimated_input_tokens: int | None
     reference_output_tokens: int | None
+    requested_output_tokens: int | None
     usage: dict[str, int]
     metadata: Metadata
     response_samples: tuple[OutputEventSample, ...]
@@ -130,6 +131,7 @@ class _TurnFactSnapshot:
     http_status: int | None
     output_event_count: int
     output_chars: int
+    finish_reason: str | None
 
 
 class _MetricsBackend:
@@ -1334,6 +1336,7 @@ def _snapshot_turn(
         turn.error,
         turn.estimated_input_tokens,
         turn.reference_output_tokens,
+        turn.requested_output_tokens,
         dict(turn.usage),
         dict(turn.metadata),
         response_samples,
@@ -1348,6 +1351,7 @@ def _snapshot_turn(
         request.http_status,
         request.output_event_count,
         request.output_chars,
+        request.finish_reason,
     )
 
 
@@ -1440,6 +1444,7 @@ def _computed_turn(turn: _TurnFactSnapshot, derived: tuple) -> ComputedTurnResul
             http_status=turn.http_status,
             output_event_count=turn.output_event_count,
             output_chars=turn.output_chars,
+            finish_reason=turn.finish_reason,
         ),
     )
     metrics = {
@@ -1472,6 +1477,7 @@ def _computed_turn(turn: _TurnFactSnapshot, derived: tuple) -> ComputedTurnResul
         turn.error,
         turn.estimated_input_tokens,
         turn.reference_output_tokens,
+        turn.requested_output_tokens,
         turn.usage,
         measurements,
         metrics,
