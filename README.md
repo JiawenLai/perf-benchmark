@@ -1,6 +1,10 @@
 # perf-benchmark
 
-精简内核固定执行一条八阶段流水线：
+perf-benchmark 是以工具本身高性能、测试结果准确、Stage Plugin + Hook 扩展能力为目标的
+LLM 性能测试工具。当前提供压测执行、离线负载构造和结果比较，并通过阶段插件、Hook 与
+应用层逐步扩展数据集、压测模型、协议、统计指标、可观测性、报告及 Web/TUI。
+
+压测内核固定执行一条八阶段流水线：
 
     loader -> normalization -> selector -> executor -> scheduler -> metrics -> saver -> exporter
 

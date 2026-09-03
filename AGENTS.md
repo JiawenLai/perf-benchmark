@@ -2,19 +2,35 @@
 
 ## 项目使命
 
-构建并维护一个小型、流式的 LLM 性能测试内核，保证请求计时准确、内存有界、各阶段可替换，并且只产生一个持久化的 SQLite 结果文件。
+构建高性能、测试结果准确、扩展性好的 LLM 性能测试工具。三个一级目标是：
 
-优先设计接口窄、能力深的模块。主执行路径必须明确且易于追踪。
+- **工具本身高性能**：降低压测客户端的 CPU、内存和调度开销，减少工具对被测结果的干扰；高并发与大数据集下的能力必须通过实际测量验证。
+- **测试结果准确**：请求事实、计时边界、指标公式、聚合窗口和统计分母可追溯；区分实测、估算和不可观测数据，保留失败、取消与重试事实。
+- **扩展性好**：通过 Stage Plugin 完整替换阶段能力，通过 Hook 进行受控拦截和观察；扩展复用公共执行与资源管理能力，保持职责独立。
 
-## 不可违背的决策
+精简内核、流式处理、有界队列和 SQLite 结果存储是实现这些目标的工程手段。产品能力覆盖负载准备、压测执行、统计分析与结果比较，并通过 Plugin、Hook 和应用层逐步补齐数据集兼容、压测模型、协议、统计指标、可观测性、报告及 Web/TUI。描述能力时明确区分已有实现与演进方向。
+
+设计变更同时评估性能、测量准确性和扩展边界；出现冲突时先保证测试结果准确。优先设计接口窄、能力深的模块，保持主执行路径明确且易于追踪。
+
+## 能力扩展边界
+
+- 数据集兼容由 Loader / Normalization / Selector Plugin 承担；协议适配由 Executor Plugin 承担；压测模型、速率、准入、并发与重试由 Scheduler Plugin 承担。
+- 指标公式、统计窗口与聚合由 Metrics Plugin 承担；结果持久化与读取由 Saver / ResultReader 承担；结果展示与报告由 Exporter 承担。
+- 可观测性、诊断和外部集成通过 Hook 扩展，遵守下文的观察与拦截边界。
+- 已有 `dataset stats/generate/compare` 是独立离线入口，实现在 `perf_benchmark/dataset_tools/`，复用 Loader、Normalization、公共 tokenizer 和 ResultReader，不增加压测 Stage。修改离线负载能力时阅读 `docs/offline-workloads.md`。
+- Web/TUI 属于应用层演进方向，复用运行入口、受控事件和 ResultReader 结果视图；展示与交互处理不得阻塞请求收发和计时路径，也不得依赖 runtime 或可变领域对象的内部状态。
+
+## 设计与实现约束
 
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
+- 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
 - 核心生产源码物理行数必须 ≤6,000，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共辅助；排除具体 Plugin 实现目录、dataset_tools、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
-- 领域实体只有 `Run -> Trial -> Session -> Turn`。
+- 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
-- 不生成 JSON snapshot、Turn JSONL 或用户可见的 DuckDB artifact。
-- SQLite 是持久化结果存储；DuckDB 和 PyArrow 仅作为内部流处理与聚合基础设施。
+- 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
+- 每次 Run 以一个 SQLite 数据库作为唯一权威持久化结果，不生成并行的 Run JSON snapshot、Turn JSONL 或用户可见的 DuckDB 结果文件。报告从 ResultReader 派生，不建立另一套结果事实或指标公式。
+- 离线命令生成的数据集、画像、manifest，以及内部 HF cache / 临时 BlobStore 不属于 Run 结果文件；其格式与生命周期由所属模块管理。DuckDB 和 PyArrow 用于内部处理与聚合，离线数据格式遵循 `docs/offline-workloads.md`。
 
 ## 稳定 Pipeline
 
@@ -58,8 +74,8 @@ loader
 
 ### PreparedCorpus
 
-- 组装 `DatasetSource`、normalization、selector、selected metadata 和 sealed BlobStore。
-- 区分 normalized 与 selected Arrow schema，并在 preparation 结束后释放未选择 metadata。
+- 组装 `DatasetSource`、normalization、selector 和 sealed BlobStore，将 selected metadata 解码为不可变 Session/Turn plans。
+- 区分 normalized 与 selected Arrow schema；选择后释放 normalized batches，plans 构造完成后释放 selected batches。
 - 每个 Trial 开始前全量创建轻量 Session/Turn，再提供 `SessionStream` 和 mmap-backed payload view；接受 O(N) 对象内存。
 - 统一清理 preparation 的临时正文资源。
 
@@ -111,24 +127,24 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 
 ## 流式处理与性能规则
 
-- Stage 边界使用 `pyarrow.RecordBatch`；允许 Selector 全量物化不含正文的轻量 metadata。
+- Loader / Normalization / Selector 的批数据边界使用 `pyarrow.RecordBatch`；执行侧使用 SessionStream、AttemptResult 和 MeasurementFact，结果发布使用 ComputedResultBatch / ResultReader，具体契约见 `pipeline/contracts.py`。允许 Selector 全量物化不含正文的轻量 metadata。
 - Loader 只负责加载 raw Arrow batch 和追加稳定 `source_order`，不理解 Session、Turn、created 或排序。
-- Loader 只配置 `batch_rows`；同步 Reader 每次通过一次 `asyncio.to_thread` 拉取一个 batch，不增加预取队列或字节预算拆批。
+- Loader 的批读取粒度只由 `batch_rows` 控制；数据源、split 和 cache 等配置仍由 Loader Plugin 管理。同步 Reader 每次通过一次 `asyncio.to_thread` 拉取一个 batch，不增加预取队列或字节预算拆批。
 - Normalization 每次在线程中处理一个 batch，逐条序列化正文并直接追加到一次性 Run BlobStore。
 - Normalization 定义 `session_id`、`turn_order_key` 和 `created_at`；Selector 执行排序、过滤、limit 和最终 ordinal。
 - Normalized/Selected Arrow schema 只保存类型化 `PayloadRef` 与 metadata，不复制正文。
-- PreparedCorpus 持有 sealed BlobStore 和 selected metadata，并为每个 Trial 重放 Session；不使用 ReplayStore。
+- PreparedCorpus 持有 sealed BlobStore 和不可变 plans，并为每个 Trial 重放 Session；不使用 ReplayStore。
 - Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 HTTP socket 反压。
 - Scheduler 只保留容量等于并发数的 ready window；不得增加更前置的正文预取层或每请求读取队列。
 - 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
-- Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存 response PayloadRef。
+- Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存实测 response PayloadRef，数据集提供的 recorded response 可通过 `recorded_response_payload_ref` 引用。
 - 取消时只持久化已 admitted/active 的部分结果，不把预建但未执行的对象写成失败记录。
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
 - Metrics 与 Saver 的输入队列各固定为 8,192 条记录，按实际记录计数，不读取 Scheduler 配置；每批最多 100 条，首条到达后最多等待 100 ms 组批。
 - 数据库 writer 必须由单线程独占；SQLite 每批提交事务。`flush()` 等待排队、处理和结果转交；Saver 的 flush 还确认提交完成。
 - 队列过载或 writer 故障必须使 Run 失败，保留已提交结果，不丢弃核心事实后继续声称成功。
-- HTTP 接收时间戳必须在字节到达时记录，早于 JSON/SSE 解析和 Hook 分发。
-- 正文只允许在临时 BlobStore 或当前 live Session 私有内存中存在；领域对象、Hook、日志和 SQLite 禁止保存正文。
+- HTTP 接收时间戳在 transport 从客户端库取得原始 bytes 时立即记录，早于 JSON/SSE 解析和 Hook 分发；它表示应用读取时间，不声称是网卡或内核收包时间。
+- 压测正文由临时 BlobStore、当前请求的准备/传输/解码资源及当前 live Session 私有内存按生命周期持有并释放；领域对象、Hook、日志和 SQLite 禁止保存正文。离线命令的正文处理与输出遵循其独立契约。
 - TTFT、ITL、TPOT 和 E2E 不得包含协议解析、Hook 或数据库延迟。
 - 全局日志必须通过后台线程异步输出，不得在 event loop 中格式化、写流或 flush。
 - SSE chunk、occupancy 等高频性能事件不得逐条写全局日志；没有订阅 Hook 时必须走无 Event 分配的快速路径。
@@ -143,9 +159,10 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 - StageContext 只提供本 Stage settings、事件、取消、正文访问和基础标识，不暴露 RunContext/config；Sweep 的 `expected_repetitions` 属于 Trial 参数。
 - Run 级别的分布指标和时间加权指标通过 DuckDB 完成最终计算。
 - 无法观测的指标必须保留在指标目录中，并明确记录 availability 和 reason。
+- SSE chunk / 输出事件不等同于 token；非流式响应的 TTFT、TPOT、ITL、prefill/decode throughput 标记为 `non_streaming_response`，非文本输出遵循 `non_text_output` 契约，不用事件数或零值伪造 token 指标。详细计时与窗口语义见 `docs/architecture.md` 和 `docs/plugin-runtime.md`。
 - 不得静默修改指标定义、单位、权重或 measured duration 边界。
 - `ResultReader` 是 Exporter 的读取边界。Exporter 不得读取内存中可变的 Run metrics。
-- SQLite 数据库是唯一用户 artifact，不得保存凭据、鉴权 Header 或原始 SSE chunk。
+- SQLite 及派生结果不得保存凭据、鉴权 Header 或原始 SSE chunk。
 - SQLite schema 不兼容时立即失败，不执行 migration。
 
 ## 仓库结构
@@ -154,6 +171,7 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 perf_benchmark/
   app/          CLI 和应用入口
   core/         领域模型、生命周期、日志和错误
+  dataset_tools/ 离线负载分析、生成和比较
   hooks/        具体 Hook 实现
   pipeline/     契约、Coordinator、Context 和流式输入
   plugins/      按 Stage 组织的 Plugin 实现和显式能力注册表
@@ -161,6 +179,7 @@ perf_benchmark/
 tests/
   <stage>/      各 Stage Plugin 的独立测试
   core/         领域模型和生命周期行为测试
+  dataset_tools/ 离线负载工具行为测试
   pipeline/     Coordinator 和流式边界测试
   runtime/      执行、transport、取消和 writer 测试
   e2e/          基于 examples 的端到端测试
@@ -174,6 +193,7 @@ examples/       可执行配置和 fixture
 - Scheduler Plugin 使用 mock `SessionRunner` 测试，不得将 Scheduler 测试耦合到 HTTP 或数据库。
 - Exporter 必须通过 `ResultReader` 测试，不得通过 `Run.metrics` 测试。
 - 保持准确的 Stage 终态语义：每个 Stage 只能是 completed、failed 或 cancelled 之一。
+- 性能变更以相同负载、相同测量口径的对照结果验收；涉及收流热路径或并发能力时检查客户端开销和尾延迟，不以放宽门槛、删减事实或单次最好结果证明优化。
 - 取消时保留部分结果。
 - 移动或替换接口时，不添加兼容 wrapper。
 - 除非用户明确要求，否则不要 commit、push、重写历史或删除分支。

@@ -134,7 +134,8 @@ messages 不允许通过该 Hook 替换。所有 Hook 完成后，Executor Plugi
 ## 结果和配置
 
 领域层级仍为 Run → Trial → Session → Turn。Attempt 通过 `(turn_id, attempt)` 标识事实。
-SQLite schema 4 / standard-window-v3 拒绝旧文件；只有一个 SQLite artifact。
+SQLite schema 4 / standard-window-v3 拒绝旧文件；每次 Run 以一个 SQLite 数据库作为唯一权威持久化结果，
+派生报告通过 ResultReader 读取。独立离线命令的数据集与画像输出遵循其自身契约。
 输出事件来源统一标记 protocol_output_event。DecodedContent.output_kind 声明 text/audio/其他类型；
 非文本输出的 TTFT、TPOT、ITL 和 prefill/decode throughput 保持 unavailable（non_text_output），
 不会把音频输出事件当 token。非流式 Chat 仍使用 non_streaming_response。

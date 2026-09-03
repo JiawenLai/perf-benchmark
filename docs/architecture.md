@@ -18,7 +18,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | executor | 构造目标协议请求，解释响应语义与完成标记，调用 transport 并记录事实 |
 | scheduler | admission、并发、worker 和容量为并发数的 ready window |
 | metrics | 批内派生 Turn/Session 结果、窗口和 sweep 聚合、DuckDB memory/temp 设置 |
-| saver | 后台序列化和逐批提交唯一持久化 SQLite artifact |
+| saver | 后台序列化和逐批提交每次 Run 的唯一权威 SQLite 结果 |
 | exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
 
 ## Plugin 注册与配置选择
@@ -185,9 +185,12 @@ cross-window completion 数量，使分母可追溯。
 ## 结果与可观测性
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
-Metrics 定义公式和聚合语义。SQLite 是唯一用户可见持久化 artifact；`artifact_meta` 同时保存
+Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
 artifact schema version 与 measurement contract。Saver 或 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
+
+这一结果约束不限制独立离线命令的数据集、画像和 manifest 输出，也不将 HF cache 或临时
+BlobStore 计为 Run 结果。报告与 Web/TUI 的结果展示从 ResultReader 派生，复用已有指标语义。
 
 ```text
 Attempt / Turn / Session 终态事实
