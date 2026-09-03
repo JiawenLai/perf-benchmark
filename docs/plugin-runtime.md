@@ -108,8 +108,11 @@ retain_partial 控制 live continuation。无效的未完成工具调用不能�
 Hook 不持有 TurnControl、runtime、metrics writer 或 result sink。metadata 不作为调度命令。
 Fact Hook 可延迟、丢观察事件、独立失败；正式测量、取消、重试、场景判定与持久化均不依赖它。
 
-`hooks/` 根目录保存契约、注册、发现与分发设施；具体 Hook 统一放在 `hooks/implementations/`，每个 Hook 一个模块。
-内置 `request-parameters` Hook 的生产实现位于 `perf_benchmark/hooks/implementations/request_parameters.py`，
+`hooks/` 只放具体实现，每个 Hook 一个模块；`__init__.py` 仅声明包用途。
+`pipeline/hooks.py` 定义 HookContext、LifecycleHook、HookSpec、HookRegistry，并负责默认注册与外部 Hook 加载。
+`runtime/events.py` 负责事件分发、拦截字段校验、后台 worker 与清理。
+新增 Hook 从 `perf_benchmark.pipeline.hooks` 导入契约和注册类型。
+内置 `request-parameters` Hook 的生产实现位于 `perf_benchmark/hooks/request_parameters.py`，
 已在默认 HookRegistry 注册。通过下面的 events 配置启用，无需配置 modules 或 manifests：
 
 ```yaml

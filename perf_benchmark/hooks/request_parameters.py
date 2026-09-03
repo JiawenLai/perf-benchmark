@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from perf_benchmark.core.lifecycle import REQUEST_BEFORE_SEND
-from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
 
 
 def _settings_schema(settings: dict) -> dict:

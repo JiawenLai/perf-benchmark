@@ -11,7 +11,7 @@ import orjson
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
-from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
 from perf_benchmark.runtime.response import StreamDecoderOverloaded
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -570,7 +570,7 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
 
 
 async def test_request_hook_error_is_a_tool_failure_without_fake_attempt(tmp_path):
-    from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+    from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
 
     registry = HookRegistry()
 

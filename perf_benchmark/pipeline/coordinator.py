@@ -17,15 +17,13 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run
-from perf_benchmark.hooks import (
+from perf_benchmark.pipeline.hooks import (
+    HookContext,
     HookRegistry,
     create_registry as create_hook_registry,
-)
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.discovery import (
     load_configured as load_configured_hooks,
 )
-from perf_benchmark.hooks.dispatcher import EventDispatcher
+from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.contracts import (

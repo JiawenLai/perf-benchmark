@@ -34,9 +34,8 @@ from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.core.lifecycle import (
     SCHEDULER_WORKER_STARTED,
 )
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.dispatcher import EventDispatcher
-from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
+from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts import TrialExecution
 from perf_benchmark.pipeline.measurement import ResponseTrace

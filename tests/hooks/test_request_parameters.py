@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.hooks import create_registry
+from perf_benchmark.pipeline.hooks import create_registry
 
 
 async def test_configured_parameters_do_not_leak_between_requests():

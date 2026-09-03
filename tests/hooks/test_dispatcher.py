@@ -10,9 +10,8 @@ from perf_benchmark.core.lifecycle import (
     TURN_BEFORE_EXECUTE,
 )
 from perf_benchmark.core.models import Run
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.dispatcher import EventDispatcher
-from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
+from perf_benchmark.runtime.events import EventDispatcher
 
 
 def _registry(**factories):

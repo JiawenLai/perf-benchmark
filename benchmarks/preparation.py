@@ -11,9 +11,8 @@ import sys
 from time import perf_counter
 
 from perf_benchmark.core.models import Run, Trial
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.dispatcher import EventDispatcher
-from perf_benchmark.hooks.registry import HookRegistry
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
+from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import _decode_session_plans, _materialize_sessions

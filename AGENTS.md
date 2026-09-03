@@ -96,6 +96,7 @@ loader
 
 Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor Event 可以修改数据流。
 
+- 具体 Hook 放在 `perf_benchmark/hooks/`；契约、注册和加载集中在 `pipeline/hooks.py`，事件分发与后台 worker 放在 `runtime/events.py`。
 - `run.before_start` 只允许修改 name 和 metadata。
 - `trial.before_start` 只允许修改 name 和 metadata，不允许修改 parameters。
 - `session.before_start` 只允许修改 metadata。
@@ -153,7 +154,7 @@ Hook 是可选扩展，不是 Stage 实现。只有显式的 inline Interceptor 
 perf_benchmark/
   app/          CLI 和应用入口
   core/         领域模型、生命周期、日志和错误
-  hooks/        Hook 契约、注册、分发和发现
+  hooks/        具体 Hook 实现
   pipeline/     契约、Coordinator、Context 和流式输入
   plugins/      按 Stage 组织的 Plugin 实现和显式能力注册表
   runtime/      取消、执行引擎、transport/runtime 支持

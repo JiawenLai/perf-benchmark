@@ -686,9 +686,8 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
 async def test_request_hook_changes_body_and_selects_matching_decoder(
     initial_stream, include_usage, trial_context, tmp_path
 ):
-    from perf_benchmark.hooks.contracts import HookContext
-    from perf_benchmark.hooks.dispatcher import EventDispatcher
-    from perf_benchmark.hooks import create_registry
+    from perf_benchmark.pipeline.hooks import HookContext, create_registry
+    from perf_benchmark.runtime.events import EventDispatcher
 
     requests = []
     parameters = {

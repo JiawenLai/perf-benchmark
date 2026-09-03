@@ -8,9 +8,8 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.dispatcher import EventDispatcher
-from perf_benchmark.hooks.registry import HookRegistry, HookSpec
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
+from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.metrics.standard import StandardMetrics

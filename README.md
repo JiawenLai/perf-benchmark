@@ -53,7 +53,7 @@ Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件�
 Plugin 基类、Hook 边界与重试/取消用法见 [公共执行模板](docs/plugin-runtime.md)。
 
 内置 `request-parameters` Hook 可通过 YAML 修改请求 body 的小型参数，生产实现在
-`perf_benchmark/hooks/implementations/request_parameters.py`；[完整示例](examples/openqa-request-hook.yaml)演示通过 Hook
+`perf_benchmark/hooks/request_parameters.py`；[完整示例](examples/openqa-request-hook.yaml)演示通过 Hook
 切换非流式请求并修改 temperature。Hook 的最终参数仍由 Executor Plugin 校验。
 
 本地结构化文件默认由 Hugging Face Datasets 在 benchmark 开始前完成解析和 Arrow cache

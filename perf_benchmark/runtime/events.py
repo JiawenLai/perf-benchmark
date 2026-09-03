@@ -16,10 +16,9 @@ from perf_benchmark.core.lifecycle import (
     utc_now,
 )
 from perf_benchmark.core.models import Run
-from perf_benchmark.hooks.contracts import HookContext, LifecycleHook
-from perf_benchmark.hooks.registry import HookRegistry
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, LifecycleHook
 
-logger = logging.getLogger("perf_benchmark.hooks.dispatcher")
+logger = logging.getLogger(__name__)
 _STOP = object()
 _HOT_EVENTS = frozenset({"scheduler.concurrency.changed"})
 _PERFORMANCE_PREFIXES = (

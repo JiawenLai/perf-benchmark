@@ -9,9 +9,8 @@ import pytest
 from perf_benchmark.core.tokenization import ModelTokenizer
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.hooks.contracts import HookContext
-from perf_benchmark.hooks.dispatcher import EventDispatcher
-from perf_benchmark.hooks.registry import HookRegistry
+from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
+from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
