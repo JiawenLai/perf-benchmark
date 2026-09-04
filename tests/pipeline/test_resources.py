@@ -9,7 +9,7 @@ from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricReport
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
-from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
+from perf_benchmark.plugins.scheduler.single_turn_closed_loop import SingleTurnClosedLoopScheduler
 from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -148,7 +148,7 @@ def pipeline_resources(*, fail=None, cancel=None):
             Normalizer,
             TokenLengthSelector,
             Executor,
-            ClosedLoopScheduler,
+            SingleTurnClosedLoopScheduler,
             Metrics,
             Saver,
             Exporter,
@@ -164,7 +164,11 @@ def pipeline_resources(*, fail=None, cancel=None):
         "output_tokens_lt": 2,
         "limit": 1,
     }
-    config["pipeline"]["scheduler"]["settings"] = {"concurrency": 1}
+    config["pipeline"]["scheduler"]["settings"] = {
+        "max_concurrency": 1,
+        "stop": {"session_count": 1},
+        "on_exhausted": "error",
+    }
     return Coordinator(registry), config, closed, saved
 
 
@@ -203,9 +207,8 @@ async def test_trial_request_parameters_are_validated_before_runtime(tmp_path, i
         async def create_runtime(self, trial, ctx):
             calls.append("runtime")
             retained["thinking"]["enabled"] = True
-            assert trial.parameters == {
-                "concurrency": 1, "request_parameters": {"thinking": {"enabled": False}},
-            }
+            assert trial.parameters["max_concurrency"] == 1
+            assert trial.parameters["request_parameters"] == {"thinking": {"enabled": False}}
             return await executor().create_runtime(trial, ctx)
 
     config["pipeline"]["executor"] = {"plugin": "inspect"}
@@ -356,44 +359,108 @@ async def test_primary_error_survives_multiple_close_errors_and_cancellation():
 async def test_scheduler_drains_workers_before_rethrowing_original_failure():
     import asyncio
     from types import SimpleNamespace
-    from perf_benchmark.plugins.scheduler._closed_loop import run_closed_loop
+    from time import perf_counter_ns
+    from perf_benchmark.core.models import Session, Trial, Turn
+    from perf_benchmark.pipeline.payloads import PayloadRef
+    from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
+        make_policy, run_workload, trial_parameters,
+    )
 
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     closed = []
     primary = ValueError("producer failure")
 
     async def sessions():
-        yield SimpleNamespace(id="session")
+        yield Session(
+            id="session", turns=[Turn(request_payload_ref=PayloadRef(0, 1))]
+        )
         await entered.wait()
         raise primary
 
     class Runner:
         async def run(self, session):
             entered.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                cleaning.set()
-                await release.wait()
-                closed.append(session.id)
+            cleaning.set()
+            await release.wait()
+            closed.append(session.id)
+
+        def scheduler_diagnostics(self, values):
+            pass
 
     class Events:
         async def emit(self, *args, **kwargs):
             pass
 
-    execution = SimpleNamespace(
-        trial=SimpleNamespace(id="trial"), sessions=sessions(), runner=Runner()
+    settings = {
+        "max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"
+    }
+    parameters = trial_parameters(
+        settings, "single-turn-closed-loop", max_concurrency=1, max_active_sessions=1
     )
+    trial = Trial(id="trial", parameters=parameters)
+    execution = SimpleNamespace(trial=trial, sessions=sessions(), runner=Runner())
     ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
-    running = asyncio.create_task(run_closed_loop(execution, 1, ctx))
+    policy = make_policy(settings, parameters, perf_counter_ns())
+    running = asyncio.create_task(run_workload(execution, policy, ctx))
     await asyncio.wait_for(cleaning.wait(), 1)
-    running.cancel()
-    await asyncio.sleep(0)
-    running.cancel()
-    await asyncio.sleep(0)
     assert not running.done()
     release.set()
     with pytest.raises(ValueError, match="producer failure") as retained:
         await asyncio.wait_for(running, 1)
     assert retained.value is primary
     assert closed == ["session"]
+
+
+async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop_slots():
+    import asyncio
+    from types import SimpleNamespace
+    from time import perf_counter_ns
+    from perf_benchmark.core.models import Session, Trial, Turn
+    from perf_benchmark.pipeline.payloads import PayloadRef
+    from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
+        make_policy, run_workload, trial_parameters,
+    )
+
+    third_offered = asyncio.Event()
+    primary = ValueError("worker failure with full pending queue")
+
+    async def sessions():
+        for ordinal in range(3):
+            if ordinal == 2:
+                third_offered.set()
+            yield Session(
+                id=f"session-{ordinal}",
+                turns=[Turn(request_payload_ref=PayloadRef(0, 1))],
+            )
+
+    class Runner:
+        async def run(self, session):
+            await third_offered.wait()
+            raise primary
+
+        def scheduler_diagnostics(self, values):
+            pass
+
+    class Events:
+        async def emit(self, *args, **kwargs):
+            pass
+
+    settings = {
+        "max_concurrency": 1,
+        "stop": {"session_count": 3},
+        "on_exhausted": "error",
+    }
+    parameters = trial_parameters(
+        settings,
+        "single-turn-closed-loop",
+        max_concurrency=1,
+        max_active_sessions=1,
+    )
+    trial = Trial(id="trial", parameters=parameters)
+    execution = SimpleNamespace(trial=trial, sessions=sessions(), runner=Runner())
+    ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
+    policy = make_policy(settings, parameters, perf_counter_ns())
+
+    with pytest.raises(ValueError, match="worker failure with full pending queue") as retained:
+        await asyncio.wait_for(run_workload(execution, policy, ctx), 1)
+    assert retained.value is primary

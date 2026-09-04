@@ -13,7 +13,7 @@ Plugin 提供阶段能力与策略；Hook 在 Run / Trial 开始前修改 name�
 | NormalizationPlugin | transform(source, run, ctx) | AdapterNormalization：只实现 normalize_record |
 | SelectorPlugin | select(source, run, ctx) | MetadataSelector：只实现 select_metadata |
 | ExecutorPlugin | create_runtime(trial, ctx) | HttpExecutorPlugin、DuplexExecutorPlugin |
-| SchedulerPlugin | schedule(trials, ctx) | SessionScheduler |
+| SchedulerPlugin | schedule(trials, ctx) | 四类 Scheduler 共用的私有 rate/queue/lease 机制 |
 | MetricsPlugin | create_backend(settings) | MetricsRuntime 接收事实、组批和发布；Backend 计算指标与聚合 |
 | SaverPlugin | open(run, ctx) | AsyncBatchWriter；持久化和 ResultReader 由插件实现 |
 | ExporterPlugin | export(run_id, reader, ctx) | 仅依赖 ResultReader |
@@ -83,7 +83,8 @@ Decoder 在有界解码 worker 中运行：
 
 HttpExecutorRuntime 拥有异步准备任务、aiohttp 传输、超时、最早可观测接收时间戳、
 有界解码池、取消与资源释放。每次 Attempt 都有新的 decoder 和发送资源。Runtime 返回 AttemptResult，
-不修改 Turn.measurements。每次 Attempt 通过 Executor Plugin 重新构造请求；首次准备在进入 ready window 前完成。
+不修改 Turn.measurements。每次 Attempt 通过 Executor Plugin 重新构造请求；准备在 ready 容量反压之内完成，
+准备好的 POST body 继续占用 ready 名额，直到获得 concurrency lease。
 
 ## Duplex 适配器
 
@@ -101,8 +102,40 @@ Adapter 的 build_request 逐次构造。测试适配器验证了发送尚未结
 
 ## Scheduler 和 TurnControl
 
-SessionScheduler 可覆盖 trial_specs、admit_session、admit_attempt、plan_attempt、retry_delay、next_turn、run_turn。
-trial_specs 的多个 Trial 严格串行。默认 worker 与 ready window 的容量都是并发数 C。
+公开 Scheduler 只有 `single-turn-closed-loop`、`single-turn-open-loop`、
+`multi-turn-closed-loop` 和 `multi-turn-open-loop`。它们各自校验数据形态与配置，共用的
+rate clock、Session/Attempt pending queue、admission lease、retry 和 next-turn 实现保持为插件私有代码。
+
+| Plugin | 必需配置 | 可选上限 |
+| --- | --- | --- |
+| `single-turn-closed-loop` | `max_concurrency`、`stop`、`on_exhausted` | `max_concurrency` 可为整数列表，`repetitions` 产生串行 Trial |
+| `single-turn-open-loop` | `request_rate`、`max_pending_requests`、`stop`、`on_exhausted` | `max_concurrency` |
+| `multi-turn-closed-loop` | `max_active_sessions >= max_concurrency > 0`、`stop`、`on_exhausted` | 无 |
+| `multi-turn-open-loop` | `session_rate`、`request_rate`、`max_pending_sessions`、`max_pending_requests`、`stop`、`on_exhausted` | `max_active_sessions`、`max_concurrency` |
+
+`stop` 必须且只能包含 `session_count` 或 `duration_s`。`on_exhausted=cycle` 重用不可变
+plan/PayloadRef 并生成新领域 ID；`error` 在可预判时于 Trial 开始前失败，运行中耗尽则
+停止新到达、drain 后失败。Open-loop 还可配置 `arrival_distribution: constant|poisson`
+和 `seed`；多轮从 seed 派生两条独立随机流。
+
+有 `max_concurrency=C` 时，ready 容量为 C，工作集上限约为 C active body + C ready body。
+无该上限时不创建 semaphore、不限制 aiohttp connector，ready 容量为 `max_pending_requests`。
+Decoder worker 数由 Executor `decoder_workers` 独立配置，默认为 CPU 数。
+
+Constant/Poisson rate clock 使用单调时钟的绝对累计 target，第一个到达在 t0。无 eligible
+Turn 或客户端落后时重定基到 now，不突发追赶；已 offered 但被并发限制的 ticket 不丢弃。
+时间事实为 `target_ns -> offered_ns -> admitted_ns -> request_started_ns -> first_output_ns ->
+response_completed_ns`。request rate 以真实 Attempt 计算，包含 retry。
+实际 Session/Request 到达率按首末到达点的 `(n - 1) / (last - first)` 计算，响应 drain 不进入
+到达率；少于两个到达点时 unavailable，完成吞吐由 `workload_rps` 表示。
+
+五张图均提供可维护 JSON、交互 HTML 和静态 SVG。总图为 Queue Topology
+（[HTML](diagrams/scheduler-queue-topology.html) · [SVG](diagrams/scheduler-queue-topology.svg) ·
+[JSON](diagrams/scheduler-queue-topology.json)）；分图为
+[lifecycle](diagrams/scheduler-lifecycle.html)、[closed-loop](diagrams/scheduler-closed-loop.html)、
+[open-loop](diagrams/scheduler-open-loop.html) 与 [stop/exhaustion](diagrams/scheduler-stop-exhaustion.html)，
+各分图同目录下有同名 SVG 和 JSON 源文件（lifecycle 的源文件为
+`scheduler-session-turn-attempt.json`）。
 
 `run_turn(turn, control, ctx)` 必须等待并返回实际 control 结果。control 的基本操作：
 
@@ -112,7 +145,8 @@ trial_specs 的多个 Trial 严格串行。默认 worker 与 ready window 的容
 
 默认 retry.max_attempts=1（含首次），启用重试后 retry.delay_s 默认 0.2 秒。默认重试连接错误、超时、
 临时断流和 HTTP 429/502/503/504，包括已有部分输出的失败。重试期间保留 Session 名额，in_flight 为 0。
-失败输出不进入重试上下文。自定义 retry_delay 可以显式允许其他服务错误，例如首次故意错误 model 的 400。
+失败输出不进入重试上下文。retry 创建新 Attempt，重新经过 request rate、prepare 和
+concurrency admission；duration 到期时不创建新 retry，旧 Attempt 保持其失败事实。
 Executor Plugin 的 build_request 可读取 options["attempt"]，按 Turn / Attempt 构造不同请求；
 Scheduler 只决定是否以及何时重试。请求构造异常使工具执行失败，不伪造尚未准入的 Attempt。
 
@@ -121,7 +155,7 @@ plan_attempt 返回 AttemptPlan。首版触发条件为 after_outputs 或 after_
 时间条件，不依赖后台 Hook。网络分片、usage-only、role 和空 delta 不算有效业务输出，更不视作 token。
 触发后仍保留实际执行取消前已经到达的输出事实。Attempt 保存 plan、trigger_ns、decision_ns、applied_ns。
 
-next_turn 返回 NextTurn(proceed, retain_partial)。默认只在成功后继续；continue_on_cancel 可启用取消后继续，
+next_turn 返回 NextTurn(proceed, retain_partial, cancel_reason)。默认只在成功后继续；continue_on_cancel 可启用取消后继续，
 retain_partial 控制 live continuation。无效的未完成工具调用不能保留；snapshot/recorded 仍使用录制输入。
 未执行 Turn 保持 pending，不写成失败请求。
 
@@ -186,7 +220,7 @@ Trial 覆盖值在创建 runtime 时复制，request_defaults 每次构造请求
 ## 结果和配置
 
 领域层级仍为 Run → Trial → Session → Turn。Attempt 通过 `(turn_id, attempt)` 标识事实。
-SQLite schema 4 / standard-window-v3 拒绝旧文件；每次 Run 以一个 SQLite 数据库作为唯一权威持久化结果，
+SQLite schema 5 / standard-window-v4 拒绝旧文件；每次 Run 以一个 SQLite 数据库作为唯一权威持久化结果，
 派生报告通过 ResultReader 读取。独立离线命令的数据集与画像输出遵循其自身契约。
 输出事件来源统一标记 protocol_output_event。DecodedContent.output_kind 声明 text/audio/其他类型；
 非文本输出的 TTFT、TPOT、ITL 和 prefill/decode throughput 保持 unavailable（non_text_output），
@@ -203,9 +237,12 @@ expected_status / expected_http_status 只判断场景预期，不改写实际�
 
 ```yaml
 scheduler:
-  plugin: closed-loop
+  plugin: single-turn-closed-loop
   settings:
-    concurrency: 2
+    max_concurrency: [1, 2, 4]
+    repetitions: 2
+    stop: {session_count: 1000}
+    on_exhausted: cycle
     retry:
       max_attempts: 3
       delay_s: 0.2

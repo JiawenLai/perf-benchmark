@@ -28,6 +28,7 @@ from perf_benchmark.core.models import (
     RequestMeasurements,
     Run,
     Session,
+    SessionMeasurements,
     Trial,
     TurnMeasurements,
 )
@@ -214,12 +215,12 @@ class SQLiteResultReader:
             parameters = trial["parameters"]
             point_id = parameters.get("sweep_point_id")
             if point_id and point_id not in ordered:
-                concurrency = parameters.get("concurrency")
+                concurrency = parameters.get("max_concurrency")
                 if not isinstance(concurrency, int) or isinstance(concurrency, bool):
-                    raise TypeError("sweep concurrency must be an integer")
+                    raise TypeError("sweep max_concurrency must be an integer")
                 ordered[str(point_id)] = SweepPointRecord(
                     sweep_point_id=str(point_id),
-                    concurrency=concurrency,
+                    max_concurrency=concurrency,
                 )
         stored = {
             row[0]
@@ -467,7 +468,9 @@ def _encode_row(row: tuple) -> tuple:
     return tuple(values)
 
 
-_RESULT_VALUES = (LifecycleMeasurements, RequestMeasurements, TurnMeasurements, MetricValue)
+_RESULT_VALUES = (
+    LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements, MetricValue,
+)
 _FORBIDDEN_FIELDS = frozenset(
     {
         "messages",

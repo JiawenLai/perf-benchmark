@@ -13,9 +13,22 @@ from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
-from perf_benchmark.plugins.scheduler._closed_loop import SessionScheduler
+from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import TrialPolicy
 from perf_benchmark.runtime.attempt import AttemptPlan
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+
+
+class SessionScheduler(TrialPolicy):
+    def __init__(self, settings=None):
+        super().__init__(
+            settings or {},
+            {
+                "scheduler_mode": "multi-turn-closed-loop",
+                "max_pending_requests": 8,
+                "max_concurrency": 1,
+            },
+            None,
+        )
 
 
 @asynccontextmanager
@@ -23,14 +36,14 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
     run = Run(name="attempts")
     run.prepare()
     run.start()
-    ctx = run_context("scheduler", {"concurrency": 1, **settings}, run)
+    ctx = run_context("scheduler", settings, run)
     ctx.config["pipeline"].update(
         {
             "saver": {"plugin": "sqlite", "settings": {"path": "results.db"}},
             "metrics": {"plugin": "standard", "settings": {"memory_limit": "64MB"}},
         }
     )
-    trial = Trial(parameters={"concurrency": 1})
+    trial = Trial(parameters={"max_concurrency": 1})
     run.register_trial(trial)
     trial.start()
     turns = []
@@ -61,16 +74,18 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
         scope.push_async_callback(collector.close)
         await sink.write_trial(trial)
         runtime = HttpExecutorRuntime(
-            executor or OpenAIChatExecutor(), {"base_url": url, "model": "normal"}, 1
+            executor or OpenAIChatExecutor(), {"base_url": url, "model": "normal"}
         )
         trial_ctx = ctx.for_trial(run, trial, collector)
+        selected_policy = policy or SessionScheduler(settings)
+        selected_policy.settings.update(settings)
         engine = ExecutionEngine(
             run,
             runtime,
             collector,
             sink,
             trial_ctx,
-            policy or SessionScheduler(),
+            selected_policy,
             ctx.stage("scheduler"),
         )
         scope.push_async_callback(engine.close)
@@ -131,7 +146,6 @@ async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
             Policy(),
             count=1,
         ) as (engine, session, ctx, sink, collector):
-            await engine.prepare_session(session)
             await engine.run(session)
             assert calls == 2
             assert session.status == ("succeeded" if final_succeeds else "failed")
@@ -151,7 +165,7 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
             return spec
 
     class Policy(SessionScheduler):
-        def retry_delay(self, result, ctx):
+        def retry_delay(self, result):
             if result.status == "failed" and result.attempt == 1:
                 assert result.recoverable
                 return 0.02
@@ -178,8 +192,6 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
             sink,
             collector,
         ):
-            await engine.prepare_session(session)
-            assert calls == [("turn-0", 1, "normal")]
             await engine.run(session)
             assert session.status == "succeeded"
             assert calls == [
@@ -248,7 +260,6 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
                 {"continue_on_cancel": True, "retain_partial": retain},
                 Policy(),
             ) as (engine, session, ctx, sink, collector):
-                await engine.prepare_session(session)
                 await asyncio.wait_for(engine.run(session), 3)
                 assert session.status == "succeeded"
                 assert session.turns[0].scenario_passed is True
@@ -347,7 +358,6 @@ async def test_unmet_scene_fails_run_without_rewriting_request(control, actual_s
             {"control": control},
             count=1,
         ) as (engine, session, ctx, sink, collector):
-            await engine.prepare_session(session)
             await engine.run(session)
             assert session.status == "failed"
             assert session.turns[0].status == actual_status

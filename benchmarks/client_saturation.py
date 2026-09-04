@@ -41,7 +41,6 @@ from perf_benchmark.pipeline.contracts.stages import TrialExecution
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.pipeline.streaming import _PreparedSessionStream
 from perf_benchmark.runtime import response as response_decoder
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
@@ -50,7 +49,11 @@ from perf_benchmark.pipeline.execution import emit_attempt_observations
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
-from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
+from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
+    make_policy,
+    run_workload,
+    trial_parameters,
+)
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 TEXT = "\u4f60abcdefg"
@@ -434,7 +437,7 @@ class GoDriver:
 
 class GoRuntime(HttpExecutorRuntime):
     def __init__(self, settings, concurrency, driver):
-        super().__init__(OpenAIChatExecutor(), settings, concurrency)
+        super().__init__(OpenAIChatExecutor(), settings)
         self.driver = driver
 
     async def prepare(self, run, ctx):
@@ -633,7 +636,14 @@ def context(root, run, args):
     events = EventDispatcher(run, registry, hooks, HookContext(run.id, run.name, root))
     config = {
         "pipeline": {
-            "scheduler": {"plugin": "closed-loop", "settings": {"concurrency": args.concurrency}},
+            "scheduler": {
+                "plugin": "single-turn-closed-loop",
+                "settings": {
+                    "max_concurrency": args.concurrency,
+                    "stop": {"duration_s": args.warmup + args.duration + 5},
+                    "on_exhausted": "cycle",
+                },
+            },
             "metrics": {"plugin": "standard", "settings": {}},
             "saver": {"plugin": "sqlite", "settings": {"path": str(root / "results.db")}},
         }
@@ -732,10 +742,20 @@ async def client(args, url):
             run = Run(name="client-saturation")
             run.prepare()
             run.start()
-            trial = Trial(id="trial", parameters={"concurrency": args.concurrency})
+            ctx = context(root, run, args)
+            scheduler_settings = ctx.stage("scheduler").settings
+            scheduler_mode = (
+                "multi-turn-closed-loop" if args.scenario == "multi" else "single-turn-closed-loop"
+            )
+            parameters = trial_parameters(
+                scheduler_settings,
+                scheduler_mode,
+                max_concurrency=args.concurrency,
+                max_active_sessions=args.concurrency,
+            )
+            trial = Trial(id="trial", parameters=parameters)
             run.register_trial(trial)
             trial.start()
-            ctx = context(root, run, args)
 
             def close_payloads():
                 try:
@@ -764,7 +784,7 @@ async def client(args, url):
             runtime = (
                 GoRuntime(settings, args.concurrency, driver)
                 if driver
-                else HttpExecutorRuntime(OpenAIChatExecutor(), settings, args.concurrency)
+                else HttpExecutorRuntime(OpenAIChatExecutor(), settings)
             )
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
                 resources.enter_context(
@@ -777,7 +797,7 @@ async def client(args, url):
                     recorder,
                     sink,
                     trial_ctx,
-                    ClosedLoopScheduler(),
+                    make_policy(scheduler_settings, parameters, perf_counter_ns()),
                     ctx.stage("scheduler"),
                 )
                 await engine.open()
@@ -829,18 +849,13 @@ async def client(args, url):
 
                     writer.backend.write_batch = measured_batch
 
-            def sessions():
+            async def sessions():
                 while (
                     not result.end or perf_counter_ns() < result.end
                 ) and not ctx.cancellation.is_cancelled():
                     yield make_session(ref, trial.id, args.chunks)
 
-            stream = None
-            if engine:
-                stream = await _PreparedSessionStream.open(
-                    iter(sessions()), engine.prepare_session, args.concurrency
-                )
-                resources.push_async_callback(stream.aclose)
+            stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
                 result.rss_initial = resident_mib()
                 async with control.post(
@@ -990,8 +1005,6 @@ async def client(args, url):
                     async def run(self, session):
                         if perf_counter_ns() < result.end:
                             await engine.run(session)
-                        else:
-                            engine._take_ready(session.turns[0])
 
                     async def cancel(self, session, reason):
                         await engine.cancel(session, reason)
@@ -1004,7 +1017,10 @@ async def client(args, url):
 
                 try:
                     if engine:
-                        await ClosedLoopScheduler().schedule(Trials(), ctx.stage("scheduler"))
+                        await run_workload(
+                            TrialExecution(trial, stream, Runner()), engine.policy,
+                            ctx.stage("scheduler"),
+                        )
                     else:
                         await asyncio.gather(*(worker() for _ in range(args.concurrency)))
                     if sink:
@@ -1107,7 +1123,7 @@ async def client(args, url):
         if driver
         else None,
         "cleanup": {
-            "ready_requests": len(engine.ready_turns) if engine else 0,
+            "ready_requests": 0,
             "http_open": runtime.transport._session is not None,
             "decoder_open": runtime.decoder is not None and not runtime.decoder.closed,
             "errors": result.cleanup_errors,

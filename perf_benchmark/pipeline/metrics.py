@@ -6,7 +6,10 @@ from dataclasses import asdict, fields
 import logging
 
 from perf_benchmark.core.lifecycle import METRICS_CALCULATED
-from perf_benchmark.core.models import LifecycleMeasurements, RequestMeasurements, TurnMeasurements, freeze_snapshot
+from perf_benchmark.core.models import (
+    LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements,
+    freeze_snapshot,
+)
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.contracts.results import (
     ComputedAttemptResult, ComputedResultBatch, ComputedSessionResult, ComputedTurnResult,
@@ -42,10 +45,16 @@ def _computed(fact, metrics):
     if isinstance(fact, SessionFact):
         return ComputedSessionResult(
             **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedSessionResult]},
+            measurements=SessionMeasurements(
+                LifecycleMeasurements(fact.started_ns, fact.completed_ns),
+                fact.target_ns, fact.offered_ns, fact.admitted_ns,
+            ),
             metadata=_mutable(fact.metadata), metrics=metrics,
         )
     request = RequestMeasurements(
-        attempts=fact.attempts, response_mode=fact.response_mode, started_ns=fact.request_ns,
+        attempts=fact.attempts, response_mode=fact.response_mode,
+        target_ns=fact.target_ns, offered_ns=fact.offered_ns, admitted_ns=fact.admitted_ns,
+        started_ns=fact.request_ns,
         first_output_ns=fact.first_ns, last_output_ns=fact.last_ns,
         response_completed_ns=fact.response_completed_ns, http_status=fact.http_status,
         output_event_count=fact.output_event_count, output_chars=fact.output_chars,
@@ -61,7 +70,8 @@ def _computed(fact, metrics):
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedTurnResult]},
         metadata=_mutable(fact.metadata), usage=dict(fact.usage),
         measurements=TurnMeasurements(
-            LifecycleMeasurements(fact.offered_ns, fact.turn_completed_ns), request, fact.total_started_ns,
+            LifecycleMeasurements(fact.turn_started_ns, fact.turn_completed_ns),
+            request, fact.total_started_ns,
         ),
         metrics=metrics,
     )
@@ -161,7 +171,9 @@ class MetricsCollector:
             usage=freeze_snapshot(result.usage if result is not None else turn.usage),
             metadata=freeze_snapshot(turn.metadata),
             response_samples=trace.samples if trace is not None else (),
-            offered_ns=turn.measurements.lifecycle.started_ns,
+            target_ns=request.target_ns, offered_ns=request.offered_ns,
+            admitted_ns=request.admitted_ns,
+            turn_started_ns=turn.measurements.lifecycle.started_ns,
             turn_completed_ns=(request.response_completed_ns if result is not None
                                else turn.measurements.lifecycle.completed_ns),
             attempts=request.attempts, response_mode=request.response_mode, request_ns=request.started_ns,
@@ -186,6 +198,8 @@ class MetricsCollector:
         self._submit(SessionFact(
             session.id, session.trial_id, session.ordinal, session.status, session.started_at,
             session.finished_at, session.error, freeze_snapshot(session.metadata), len(session.turns),
+            session.measurements.target_ns, session.measurements.offered_ns,
+            session.measurements.admitted_ns,
             lifecycle.started_ns, lifecycle.completed_ns,
             sum(turn.status == "succeeded" for turn in session.turns),
         ))
@@ -202,7 +216,7 @@ class MetricsCollector:
         )
         trial.measurements.metric_windows = report.windows
         trial.measurements.metric_counts = report.counts
-        trial.measurements.diagnostics = report.diagnostics
+        trial.measurements.diagnostics.update(report.diagnostics)
         await self.runtime.ctx.events.emit(
             METRICS_CALCULATED, stage="metrics", trial_id=trial.id,
             data={"metrics": len({p.metric for p in report.points}),

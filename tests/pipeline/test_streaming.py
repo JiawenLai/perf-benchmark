@@ -6,6 +6,7 @@ import pytest
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.streaming import (
+    DatasetExhausted,
     PreparedCorpus,
     SELECTED_SCHEMA,
     _decode_session_plans,
@@ -66,6 +67,34 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
     await corpus.close()
     with pytest.raises(RuntimeError, match="closed"):
         corpus.payload(first)
+
+
+async def test_session_stream_cycles_plans_without_copying_payloads_and_error_preflights() -> None:
+    payloads = BlobStore()
+    ref = payloads.append(b"payload")
+    payloads.seal()
+    selected = pa.RecordBatch.from_pylist(
+        [_row("source", "turn", 0, 0, ref)], schema=SELECTED_SCHEMA
+    )
+    corpus = PreparedCorpus(payloads, _decode_session_plans((selected,)))
+    trial = Trial(id="trial")
+
+    sessions = [
+        session
+        async for session in corpus.session_stream(
+            trial, session_count=3, on_exhausted="cycle"
+        )
+    ]
+    assert [session.id for session in sessions] == [
+        "trial:session-0", "trial:session-1", "trial:session-2"
+    ]
+    assert [session.metadata["cycle"] for session in sessions] == [0, 1, 2]
+    assert len({turn.id for session in sessions for turn in session.turns}) == 3
+    assert all(session.turns[0].request_payload_ref == ref for session in sessions)
+
+    with pytest.raises(DatasetExhausted, match="dataset has 1 Sessions"):
+        corpus.session_stream(trial, session_count=2, on_exhausted="error")
+    await corpus.close()
 
 
 async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:

@@ -38,11 +38,11 @@ class Reader:
         return (
             {
                 "trial_id": "trial-1",
-                "name": "concurrency-2-repetition-1",
+                "name": "max-concurrency-2-repetition-1",
                 "ordinal": 0,
                 "status": "succeeded",
                 "error": None,
-                "parameters": {"concurrency": 2},
+                "parameters": {"max_concurrency": 2},
                 "metadata": {},
                 "session_count": 10,
                 "turn_count": 10,
@@ -104,7 +104,7 @@ class Reader:
         return points if names is None else {name: points[name] for name in names if name in points}
 
     def sweep_points(self, run_id):
-        return ({"sweep_point_id": "concurrency-2", "concurrency": 2},)
+        return ({"sweep_point_id": "max-concurrency-2", "max_concurrency": 2},)
 
 
 async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> None:

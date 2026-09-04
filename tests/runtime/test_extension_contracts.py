@@ -97,7 +97,7 @@ async def test_http_protocols_share_exchange_and_retry_resources(kind, tmp_path,
         ctx = run_context("executor", {"url": str(server.make_url("/endpoint"))})
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="extension"), Trial(parameters={"concurrency": 1})
+        run, trial = Run(name="extension"), Trial(parameters={"max_concurrency": 1})
         trial_ctx = ctx.for_trial(run, trial)
         turn = Turn(
             id="turn",
@@ -242,7 +242,7 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
         ctx = run_context("executor", settings)
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="extension"), Trial(parameters={"concurrency": 1})
+        run, trial = Run(name="extension"), Trial(parameters={"max_concurrency": 1})
         trial_ctx = ctx.for_trial(run, trial)
         ref = ctx.payloads.append(b"{}")
         ctx.payloads.seal()
@@ -347,7 +347,7 @@ async def test_decoder_implementation_errors_cannot_pass_an_expected_failure(run
         ctx = run_context("executor", {"url": str(server.make_url("/endpoint"))})
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="decoder bug"), Trial(parameters={"concurrency": 1})
+        run, trial = Run(name="decoder bug"), Trial(parameters={"max_concurrency": 1})
         context = ctx.for_trial(run, trial)
         turn = Turn(request_payload_ref=ctx.payloads.append(b"{}"))
         session = Session(turns=[turn])

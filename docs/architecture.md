@@ -16,7 +16,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | normalization | 定义 Session 与 Turn 顺序语义，将正文追加到 BlobStore，输出 normalized metadata |
 | selector | 在线程中直接查询 Arrow metadata，完成排序、过滤、limit 和最终 ordinal |
 | executor | 构造目标协议请求，解释响应语义与完成标记，调用 transport 并记录事实 |
-| scheduler | admission、并发、worker 和容量为并发数的 ready window |
+| scheduler | Session/Attempt 到达、准入、速率、并发、retry、停止与有界 ready window |
 | metrics | Backend 的批内公式、窗口和 sweep 聚合、DuckDB memory/temp 设置；公共层接收事实并发布完整结果 |
 | saver | 后台序列化和逐批提交每次 Run 的唯一权威 SQLite 结果 |
 | exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
@@ -70,11 +70,12 @@ close()        -> close mmap and temporary file
 它没有异步 writer、response writer、temporary writer、per-session release、分块协议或 `fsync`。
 文件数量不是外部契约；当前实现使用系统临时文件。请求和 recorded response 可以位于同一 blob。
 
-`PreparedCorpus` 是 preparation 的公开边界，持有 sealed BlobStore 和不可变 plans。每个 sweep
-Trial 在 `trial.start()` 前从相同 plans 一次性构造全部轻量 Session/Turn；嵌套 metadata 深复制，
-因此不同 Trial 的 metadata 修改互不影响。执行期间不再调用 Arrow `to_pylist()`、`json.loads()` 或构造领域
-对象。正文仍只有 `PayloadRef`，不会因全量领域对象物化而复制。正常、取消和失败路径都由
-PreparedCorpus 独占 BlobStore 的关闭；Trial 结束后立即释放该 Trial 的 Session/Turn。
+`PreparedCorpus` 是 preparation 的公开边界，持有 sealed BlobStore 和不可变 plans。每个 Trial
+从同一组 plans 获取可重放的 `SessionStream`，在 Scheduler 取值时才构造当前轻量
+Session/Turn。`on_exhausted=cycle` 只复用 plan 与 `PayloadRef`，生成新 ID、连续 ordinal 和 cycle
+metadata，不复制正文；`error` 能预判不足时在 Trial 启动前失败，运行中耗尽则先
+drain 已接纳工作再失败。嵌套 metadata 深复制，正文始终只由 `PayloadRef` 引用。
+正常、取消和失败路径都由 PreparedCorpus 独占 BlobStore 的关闭。
 
 Run 和 Trial 通过标准库 `AsyncExitStack` 管理已获取资源。业务 finalize 和资源 close 分离；
 每个资源只登记一次关闭动作，提前关闭会消费该动作。清理异常不能覆盖原始业务失败。
@@ -84,9 +85,10 @@ Trial 持有 runtime、collector 和 SessionStream；Run 持有 MetricsRuntime�
 
 ## 执行内存与多轮历史
 
-Scheduler 保留容量为并发数 C 的 ready window；最多同时存在 C 个 active request 和 C 个
-ready request，因此发送工作集约为 `2 × C × request body`。没有更前置的正文预取层，也没有
-每请求 payload 读取队列。
+Scheduler 配置 `max_concurrency=C` 时，ready window 容量为 C；最多同时存在 C 个
+in-flight body 和 C 个 ready body，因此发送工作集约为 `2 × C × request body`。
+无 Scheduler 并发上限时不创建隐式 semaphore，ready 容量为 `max_pending_requests`，实际
+in-flight body 由 rate 和服务时间自然决定。没有更前置的正文预取层。
 
 Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由 HTTP socket 反压发送，
 不会先拼成一个完整 Python `bytes`。recorded continuation 从 BlobStore 读取；live continuation
@@ -95,6 +97,38 @@ Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由
 `Turn` 不保存 response body 或 response PayloadRef。`AttemptResult` 返回独立请求事实以及可选的 live
 continuation bytes；Metrics 处理事实，Engine 管理 continuation。snapshot/live 正文组装在后台 worker thread 中完成，
 不会与正在收流的 event loop 竞争同步 JSON 工作。
+
+## 四类 Scheduler 与停止语义
+
+Scheduler Plugin 只有四个显式实现：
+
+| Plugin | 核心配置 | 语义 |
+| --- | --- | --- |
+| `single-turn-closed-loop` | `max_concurrency` 整数或列表 | Session 并发等于 Attempt 并发；列表与 `repetitions` 产生严格串行 Trial |
+| `single-turn-open-loop` | `request_rate`、`max_pending_requests`、可选 `max_concurrency` | Session rate 等于 request rate，到达不等待请求完成 |
+| `multi-turn-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
+| `multi-turn-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
+
+每个 Scheduler 必须且只能选择 `stop.session_count` 或 `stop.duration_s`，并显式配置
+`on_exhausted: cycle|error`。duration 到期后不再产生新 Session、Turn 或 retry；已 offered
+Attempt 继续准备、准入和完成，未完整对话的 Session 以 `cancelled/duration_elapsed` 结束。
+已执行 Attempt 事实不回退，未执行 Turn 保持 pending 且不持久化。
+
+Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，第一个到达位于
+`t0`。没有 eligible Turn 或客户端已落后时从当前时间重新整形，不积攒信用、不突发追赶。
+已 offered 但被并发上限挡住的 Attempt 保留 ticket 和排队时间；retry 是新 Attempt，
+重新经过 request rate、prepare 和 concurrency admission。
+`actual_session_rate` 与 `actual_request_rate` 使用观测到的首末到达间隔
+`(n - 1) / (last - first)`，不把响应 drain 混入到达率；少于两个到达点时标记 unavailable。
+完成吞吐仍由 `workload_rps` 表达。
+
+可交互状态调度图以 JSON specification 为源，HTML 为总览，SVG 可用于静态文档：
+
+- Queue Topology / Dataflow：[HTML](diagrams/scheduler-queue-topology.html) · [SVG](diagrams/scheduler-queue-topology.svg) · [JSON](diagrams/scheduler-queue-topology.json)
+- Session–Turn–Attempt Lifecycle：[HTML](diagrams/scheduler-lifecycle.html) · [SVG](diagrams/scheduler-lifecycle.svg) · [JSON](diagrams/scheduler-session-turn-attempt.json)
+- Closed-loop Workflow：[HTML](diagrams/scheduler-closed-loop.html) · [SVG](diagrams/scheduler-closed-loop.svg) · [JSON](diagrams/scheduler-closed-loop.json)
+- Open-loop Dual-rate Workflow：[HTML](diagrams/scheduler-open-loop.html) · [SVG](diagrams/scheduler-open-loop.svg) · [JSON](diagrams/scheduler-open-loop.json)
+- Stop / Exhaustion / Overload Workflow：[HTML](diagrams/scheduler-stop-exhaustion.html) · [SVG](diagrams/scheduler-stop-exhaustion.svg) · [JSON](diagrams/scheduler-stop-exhaustion.json)
 
 ## 请求接收与后台解析
 
@@ -117,7 +151,8 @@ URL、鉴权、请求字段、响应语义和协议完成判定属于 Executor P
 为准，复用标准库，不新增 HTTP 栈或依赖库的私有 decoder。
 
 每个 Trial 的公共 HTTP/Duplex runtime 创建私有 `StreamDecoderPool`：线程数为
-`min(concurrency, cpu_count)`，请求按 round-robin 固定到一个 shard，同一请求严格有序。event loop
+`decoder_workers` 显式配置值，未配置时为可用 CPU 数；它与 Scheduler 并发上限解耦。请求按
+round-robin 固定到一个 shard，同一请求严格有序。event loop
 只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限固定为 8,192。后台线程增量完成
 SSE/JSON 解析、usage、continuation 和 output-event sample 构造。队列满时立即取消 Run 并将测量判为
 invalid，不等待也不丢核心 Measurement。
@@ -168,7 +203,7 @@ SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，�
   source 固定为 `protocol_output_event`，diagnostics 固定写入
   `itl_contract=output_event_interval`；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
 
-公式版本为 `standard-window-v3`。
+公式版本为 `standard-window-v4`。
 
 ## Window cohort
 
@@ -187,7 +222,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 与 measurement contract。Saver 或 ResultReader 打开旧 artifact 时立即失败，
+artifact schema version 5 与 `standard-window-v4` measurement contract。Saver 或 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
 
 这一结果约束不限制独立离线命令的数据集、画像和 manifest 输出，也不将 HF cache 或临时
@@ -215,13 +250,14 @@ SQLite 使用原位 UPSERT 更新结果，不用 `INSERT OR REPLACE` 删除并�
 Turn 结果在请求结束后的运行过程中可被独立连接读取；收尾不分页读取、反序列化或重建 Turn。
 Engine 只写 Session 启动状态，Session 终态与指标由 Metrics 发布。
 
-普通取消停止 admission，收敛 active/ready 工作后排空已接受事实，不写未 admitted 的预建对象。
+普通取消停止新到达，收敛 active/ready 工作后排空已接受事实，不写未 offered 的
+Turn。Session/Attempt pending overflow 停止新到达、drain 已接纳工作后使 Trial 失败。
 过载和 writer 故障使 Run 失败；已提交结果保留，不保证硬终止前尚未提交的数据可恢复。
 HTTP 错误只保留状态码和安全诊断，不读取错误响应正文。
 
 分布家族共用一次排名聚合查询，继续使用 `quantile_disc`、`stddev_samp` 和原有权重；
 sweep 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重复实验语义不变。
-Sweep Scheduler 通过 Trial 参数传递 `expected_repetitions`，Metrics/Saver 不读取 Scheduler 配置。
+`single-turn-closed-loop` 通过 Trial 参数传递 `expected_repetitions`，Metrics/Saver 不读取 Scheduler 配置。
 Exporter 根据 ResultReader 返回的指标集合、统计量、单位和窗口展示，不导入标准 Metrics 实现。
 
 ## 收敛验证
@@ -238,8 +274,8 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 ## Plugin 与 Hook 扩展契约
 
 八个阶段分别使用 ABC，不共享空父类。HTTP 适配器只实现 build_request/create_decoder；
-Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。Scheduler 的默认模板
-提供准入、plan_attempt、retry_delay、next_turn、run_turn。仅 run.before_start、trial.before_start
+Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。四个 Scheduler Plugin 共用私有
+rate clock、pending queue、admission lease、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
 在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
 请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。

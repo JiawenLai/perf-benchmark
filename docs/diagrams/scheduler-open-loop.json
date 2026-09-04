@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Open-loop Scheduler：单轮与多轮双速率",
+    "subtitle": "Session 到达与 Request 发送独立于完成时间；无 demand 不积累信用，已 offered ticket 必须保留",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/scheduler-open-loop.html",
+    "animation": "none",
+    "visual_preset": "signal-flow",
+    "quality_profile": "showcase",
+    "viewBox": [1080, 500],
+    "views": [
+      {"id": "single_open_view", "label": "单轮开环", "focus": ["single_request_clock", "single_attempt_pending", "single_offer_policy", "single_optional_gate", "single_inflight"], "note": "single-turn-open-loop: request_rate + max_pending_requests；max_concurrency 可省略。"},
+      {"id": "multi_session_rate_view", "label": "多轮 Session rate", "focus": ["multi_session_clock", "multi_session_pending", "multi_active_sessions", "multi_turn_eligible", "multi_session_terminal"], "note": "multi-turn-open-loop: session_rate + max_pending_sessions；max_active_sessions 可省略。"},
+      {"id": "multi_request_rate_view", "label": "多轮 Request rate", "focus": ["multi_turn_eligible", "multi_request_clock", "multi_attempt_pending", "multi_optional_gate", "multi_inflight"], "note": "request_rate + max_pending_requests；arrival_distribution=constant|poisson，seed 派生独立流。"}
+    ]
+  },
+  "stages": [
+    {"label": "Demand / RateClock"},
+    {"label": "Pending FIFO"},
+    {"label": "Offer / 整形"},
+    {"label": "可选并发 Gate"},
+    {"label": "In-flight / 终态"}
+  ],
+  "nodes": [
+    {"id": "single_request_clock", "type": "backend", "label": "RequestRateClock", "sublabel": "request_rate；Session = Turn", "stage": 0, "row": 0, "width": 150, "height": 72, "tag": "single-turn"},
+    {"id": "single_attempt_pending", "type": "messagebus", "label": "[AttemptPendingQueue]", "sublabel": "E:AT C:Pr B:∅ P/C:C→P F:SDF", "stage": 1, "row": 0, "width": 170, "height": 72, "tag": "real FIFO"},
+    {"id": "single_offer_policy", "type": "messagebus", "label": "[ReadyRequestQueue]", "sublabel": "E:PB+L C:C/Pr B:POST P/C:P→G F:BP", "stage": 2, "row": 0, "width": 170, "height": 72, "tag": "offered kept"},
+    {"id": "single_optional_gate", "type": "security", "label": "Optional ConcurrencyGate", "sublabel": "max_concurrency 可省；仅存 lease", "stage": 3, "row": 0, "width": 170, "height": 72, "tag": "optional"},
+    {"id": "single_inflight", "type": "cloud", "label": "{InFlightAttempts}", "sublabel": "C 或 unbounded_by_scheduler", "stage": 4, "row": 0, "width": 170, "height": 72, "tag": "HTTP"},
+
+    {"id": "multi_session_clock", "type": "backend", "label": "SessionRateClock", "sublabel": "session_rate；constant / poisson", "stage": 0, "row": 1, "width": 150, "height": 72, "tag": "seed stream A"},
+    {"id": "multi_session_pending", "type": "messagebus", "label": "[SessionPendingQueue]", "sublabel": "E:ST C:Ps B:∅ P/C:C→G F:SDF", "stage": 1, "row": 1, "width": 170, "height": 72, "tag": "real FIFO"},
+    {"id": "multi_active_sessions", "type": "backend", "label": "{ActiveSessions}", "sublabel": "S 或 unbounded_by_scheduler", "stage": 2, "row": 1, "width": 170, "height": 72, "tag": "optional S"},
+    {"id": "multi_session_terminal", "type": "database", "label": "Session terminal", "sublabel": "释放 Session lease / live history", "stage": 4, "row": 1, "width": 170, "height": 72, "tag": "release"},
+
+    {"id": "multi_turn_eligible", "type": "backend", "label": "Turn becomes eligible", "sublabel": "首 Turn / prev / retry", "stage": 0, "row": 2, "yOffset": -8, "width": 150, "height": 72, "tag": "causal demand"},
+    {"id": "multi_request_clock", "type": "backend", "label": "RequestRateClock", "sublabel": "request_rate；constant / poisson", "stage": 1, "row": 2, "yOffset": -8, "width": 170, "height": 72, "tag": "seed stream B"},
+    {"id": "multi_attempt_pending", "type": "messagebus", "label": "[AttemptPendingQueue]", "sublabel": "E:AT C:Pr B:∅ P/C:C→P F:SDF", "stage": 2, "row": 2, "yOffset": -8, "width": 170, "height": 72, "tag": "offered kept"},
+    {"id": "multi_optional_gate", "type": "security", "label": "Prepare + Optional C Gate", "sublabel": "ready C/Pr；无 C 时不创建 semaphore", "stage": 3, "row": 2, "yOffset": -8, "width": 170, "height": 72, "tag": "optional"},
+    {"id": "multi_inflight", "type": "cloud", "label": "{InFlightAttempts}", "sublabel": "rate × service time 自然决定", "stage": 4, "row": 2, "yOffset": -8, "width": 170, "height": 72, "tag": "HTTP"}
+  ],
+  "flows": [
+    {"id": "single_clock_offer", "from": "single_request_clock", "to": "single_attempt_pending", "label": "absolute target 到点；offered", "variant": "emphasis", "route": "straight", "labelAt": [207, 124]},
+    {"id": "single_pending_prepare", "from": "single_attempt_pending", "to": "single_offer_policy", "label": "队首 + prepare slot", "variant": "emphasis", "route": "straight", "labelAt": [423, 124]},
+    {"id": "single_ready_admission", "from": "single_offer_policy", "to": "single_optional_gate", "label": "body ready；保留 offered", "variant": "emphasis", "route": "straight", "labelAt": [638, 124]},
+    {"id": "single_gate_or_bypass", "from": "single_optional_gate", "to": "single_inflight", "label": "获得 lease / 无 C 直通", "variant": "emphasis", "route": "straight", "labelAt": [852, 124]},
+
+    {"id": "multi_session_clock_offer", "from": "multi_session_clock", "to": "multi_session_pending", "label": "session target → offered", "variant": "emphasis", "route": "straight", "labelAt": [207, 238]},
+    {"id": "multi_session_admit", "from": "multi_session_pending", "to": "multi_active_sessions", "label": "Session lease / 无 S 直通", "variant": "emphasis", "route": "straight", "labelAt": [423, 238]},
+    {"id": "multi_active_to_eligible", "from": "multi_active_sessions", "to": "multi_turn_eligible", "label": "首 Turn 或上轮终态", "variant": "dashed", "fromSide": "bottom", "toSide": "left", "via": [[530, 330], [10, 330], [10, 384]], "labelAt": [250, 330]},
+    {"id": "multi_eligible_to_clock", "from": "multi_turn_eligible", "to": "multi_request_clock", "label": "有 demand；无 demand / 落后则 rebase", "variant": "emphasis", "route": "straight", "labelAt": [207, 436]},
+    {"id": "multi_clock_offer", "from": "multi_request_clock", "to": "multi_attempt_pending", "label": "request target → offered", "variant": "emphasis", "route": "straight", "labelAt": [423, 436]},
+    {"id": "multi_pending_to_gate", "from": "multi_attempt_pending", "to": "multi_optional_gate", "label": "队首 + prepare；offered 保留", "variant": "emphasis", "route": "straight", "labelAt": [638, 436]},
+    {"id": "multi_gate_or_bypass", "from": "multi_optional_gate", "to": "multi_inflight", "label": "C lease / 无 C 直通", "variant": "emphasis", "route": "straight", "labelAt": [852, 436]},
+    {"id": "multi_attempt_to_session_terminal", "from": "multi_inflight", "to": "multi_session_terminal", "label": "最后 Turn / fail / cancel", "variant": "dashed", "route": "straight", "labelAt": [1020, 335]},
+    {"id": "single_no_credit", "from": "single_request_clock", "to": "single_request_clock", "label": "client 落后：从 now 重新整形，不突发追赶", "variant": "security", "route": "top-channel", "labelAt": [100, 75]},
+    {"id": "multi_no_credit", "from": "multi_request_clock", "to": "multi_request_clock", "label": "eligible 为空：丢弃速率信用，不积压", "variant": "security", "route": "bottom-channel", "labelAt": [315, 475]}
+  ]
+}

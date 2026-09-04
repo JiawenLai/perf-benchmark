@@ -106,7 +106,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
     runtime = await MetricsRuntime.create(
         backend, stage_context("metrics"), publish_results=publish
     )
-    trial = Trial(id="trial", parameters={"concurrency": 1})
+    trial = Trial(id="trial", parameters={"max_concurrency": 1})
     collector = await runtime.open_trial(trial)
     original = turn()
     trace = ResponseTrace(original.id, ((1, 3, 1), (2, 4, 1)), 2)

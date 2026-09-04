@@ -21,7 +21,10 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
         ),
         "selector": ("all", "created-turns", "token-length"),
         "executor": ("openai-chat",),
-        "scheduler": ("closed-loop", "sweep-concurrency"),
+        "scheduler": (
+            "multi-turn-closed-loop", "multi-turn-open-loop",
+            "single-turn-closed-loop", "single-turn-open-loop",
+        ),
         "metrics": ("standard",),
         "saver": ("sqlite",), "exporter": ("console",),
     }

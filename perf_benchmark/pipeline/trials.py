@@ -14,8 +14,6 @@ from perf_benchmark.pipeline.contracts.stages import TrialExecution, TrialSpec
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own
-from perf_benchmark.plugins.scheduler._closed_loop import SessionScheduler
-from perf_benchmark.pipeline.streaming import _PreparedSessionStream
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +38,9 @@ class TrialController:
             raise RuntimeError("cannot open Trial after cancellation")
         if not spec.name:
             raise ValueError("TrialSpec.name must not be empty")
-        concurrency = spec.parameters.get("concurrency")
-        if not isinstance(concurrency, int) or isinstance(concurrency, bool) or concurrency <= 0:
-            raise ValueError("TrialSpec.parameters.concurrency must be positive")
+        ready_capacity = spec.parameters.get("ready_capacity")
+        if not isinstance(ready_capacity, int) or isinstance(ready_capacity, bool) or ready_capacity <= 0:
+            raise ValueError("TrialSpec.parameters.ready_capacity must be positive")
         self.active = True
         ordinal = len(self.run.trial_ids)
         trial = Trial(
@@ -88,7 +86,13 @@ class TrialController:
                         json.dumps(scheduler, sort_keys=True, separators=(",", ":")).encode()
                     ).hexdigest()
                     self.run.register_trial(trial)
-                    sessions = self.streaming_input.materialize_sessions(trial)
+                    stop = trial.parameters["stop"]
+                    sessions = self.streaming_input.session_stream(
+                        trial,
+                        session_count=stop.get("session_count"),
+                        on_exhausted=trial.parameters["on_exhausted"],
+                    )
+                    close_stream = own(resources, sessions.aclose)
                     metrics = await self.metrics_runtime.open_trial(trial)
                     close_metrics = own(resources, metrics.close)
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
@@ -101,19 +105,13 @@ class TrialController:
                         metrics,
                         self.sink,
                         trial_ctx,
-                        policy or SessionScheduler(),
+                        policy,
                         self.ctx.stage("scheduler"),
                     )
                     close_engine = own(resources, engine.close)
                     ready = await engine.open()
                     if ready:
-                        engine.open_ready_window(concurrency)
-                    stream = await _PreparedSessionStream.open(
-                        iter(sessions) if ready else iter(()),
-                        engine.prepare_session,
-                        concurrency,
-                    )
-                    close_stream = own(resources, stream.aclose)
+                        engine.open_ready_window(ready_capacity)
                     if ready:
                         trial.start()
                         await self.sink.write_trial(trial)
@@ -126,7 +124,7 @@ class TrialController:
                                 "parameters": MappingProxyType(dict(trial.parameters)),
                             },
                         )
-                    yield TrialExecution(trial, stream, engine)
+                    yield TrialExecution(trial, sessions, engine)
                 except BaseException as exc:
                     error = exc
                     raise

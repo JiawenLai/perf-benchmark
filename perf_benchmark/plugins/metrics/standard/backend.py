@@ -27,7 +27,7 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
 )
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
 
-FORMULA_VERSION = "standard-window-v3"
+FORMULA_VERSION = "standard-window-v4"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
 
@@ -38,6 +38,8 @@ _TURN_COLUMNS = (
     "ordinal",
     "status",
     "offered_ns",
+    "target_ns",
+    "admitted_ns",
     "request_ns",
     "response_mode",
     "response_completed_ns",
@@ -95,6 +97,9 @@ ATTEMPT_SCHEMA = pa.schema(
         ("attempt", pa.int64()),
         ("status", pa.string()),
         ("origin", pa.string()),
+        ("target_ns", pa.int64()),
+        ("offered_ns", pa.int64()),
+        ("admitted_ns", pa.int64()),
         ("started_ns", pa.int64()),
     ]
 )
@@ -108,6 +113,8 @@ def turn_row(fact, values):
         fact.ordinal,
         fact.status,
         fact.offered_ns,
+        fact.target_ns,
+        fact.admitted_ns,
         fact.request_ns,
         fact.response_mode,
         fact.response_completed_ns,
@@ -155,6 +162,9 @@ _SESSION_SCHEMA = pa.schema(
     [
         ("trial_id", pa.string()),
         ("status", pa.string()),
+        ("target_ns", pa.int64()),
+        ("offered_ns", pa.int64()),
+        ("admitted_ns", pa.int64()),
         ("started_ns", pa.int64()),
         ("finished_ns", pa.int64()),
         ("duration", pa.float64()),
@@ -212,6 +222,7 @@ class StandardMetricsBackend:
             CREATE TEMP TABLE turns(
               trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
               ordinal BIGINT, status VARCHAR, offered_ns BIGINT,
+              target_ns BIGINT, admitted_ns BIGINT,
               request_ns BIGINT, response_mode VARCHAR,
               response_completed_ns BIGINT, first_ns BIGINT, last_ns BIGINT,
               output_event_count BIGINT, prompt BIGINT, completion BIGINT,
@@ -223,13 +234,15 @@ class StandardMetricsBackend:
             );
             CREATE TEMP TABLE attempts(
               trial_id VARCHAR, turn_id VARCHAR, attempt BIGINT, status VARCHAR,
-              origin VARCHAR, started_ns BIGINT
+              origin VARCHAR, target_ns BIGINT, offered_ns BIGINT,
+              admitted_ns BIGINT, started_ns BIGINT
             );
             CREATE TEMP TABLE itl(
               trial_id VARCHAR, turn_id VARCHAR, value DOUBLE
             );
             CREATE TEMP TABLE sessions(
-              trial_id VARCHAR, status VARCHAR, started_ns BIGINT,
+              trial_id VARCHAR, status VARCHAR, target_ns BIGINT, offered_ns BIGINT,
+              admitted_ns BIGINT, started_ns BIGINT,
               finished_ns BIGINT, duration DOUBLE, turns BIGINT,
               completed_turns BIGINT
             );
@@ -261,6 +274,9 @@ class StandardMetricsBackend:
                         (
                             fact.trial_id,
                             fact.status,
+                            fact.target_ns,
+                            fact.offered_ns,
+                            fact.admitted_ns,
                             fact.started_ns,
                             fact.completed_ns,
                             duration,
@@ -296,6 +312,9 @@ class StandardMetricsBackend:
                                 fact.attempts,
                                 fact.status,
                                 fact.error_origin,
+                                fact.target_ns,
+                                fact.offered_ns,
+                                fact.admitted_ns,
                                 fact.request_ns,
                             )
                         )
@@ -334,12 +353,21 @@ class StandardMetricsBackend:
         status: str,
         parameters,
     ) -> TrialMetricReport:
-        target = int(parameters["concurrency"])
+        target = parameters.get("max_concurrency")
+        if target is not None:
+            target = int(target)
         raw_bounds = self._one(
-            "SELECT min(coalesce(offered_ns,request_ns,response_completed_ns)), "
-            "max(coalesce(response_completed_ns,request_ns,offered_ns)) "
-            "FROM turns WHERE trial_id=?",
-            [trial_id],
+            "SELECT min(start_ns), max(end_ns) FROM ("
+            "SELECT coalesce(offered_ns,request_ns,response_completed_ns) start_ns, "
+            "coalesce(response_completed_ns,request_ns,offered_ns) end_ns "
+            "FROM turns WHERE trial_id=? UNION ALL "
+            "SELECT coalesce(target_ns,offered_ns,admitted_ns,started_ns), "
+            "coalesce(finished_ns,started_ns,admitted_ns,offered_ns) "
+            "FROM sessions WHERE trial_id=? UNION ALL "
+            "SELECT coalesce(target_ns,offered_ns,admitted_ns,started_ns), "
+            "coalesce(started_ns,admitted_ns,offered_ns,target_ns) "
+            "FROM attempts WHERE trial_id=?)",
+            [trial_id, trial_id, trial_id],
         )
         bounds = (
             int(raw_bounds[0]) if raw_bounds[0] is not None else None,
@@ -374,7 +402,7 @@ class StandardMetricsBackend:
                     "unavailable_reason": window.unavailable_reason,
                 }
             )
-            points.extend(self._window_points(trial_id, window, target))
+            points.extend(self._window_points(trial_id, window, target, parameters))
         self.db.execute(
             "INSERT OR REPLACE INTO trial_meta VALUES (?, ?, ?, ?, ?)",
             [
@@ -546,7 +574,8 @@ class StandardMetricsBackend:
         self,
         trial_id: str,
         window: MeasurementWindow,
-        target: int,
+        target: int | None,
+        parameters,
     ) -> list[MetricPoint]:
         if not window.available:
             return [
@@ -633,6 +662,26 @@ class StandardMetricsBackend:
             "FROM attempts WHERE trial_id=? AND started_ns>=? AND started_ns<?",
             params,
         )
+        request_rate, scheduler_lag, request_queue_delay = self._one(
+            "SELECT CASE WHEN count(*)>1 AND max(admitted_ns)>min(admitted_ns) "
+            "THEN (count(*)-1)*1000000000.0/(max(admitted_ns)-min(admitted_ns)) END, "
+            "avg(offered_ns-target_ns)/1000000.0, "
+            "avg(admitted_ns-offered_ns)/1000000.0 FROM attempts "
+            "WHERE trial_id=? AND admitted_ns>=? AND admitted_ns<?",
+            params,
+        )
+        session_queue_delay = self._one(
+            "SELECT avg(admitted_ns-offered_ns)/1000000.0 FROM sessions "
+            "WHERE trial_id=? AND admitted_ns>=? AND admitted_ns<?",
+            params,
+        )[0]
+        session_rate = self._one(
+            "SELECT CASE WHEN count(*)>1 AND max(offered_ns)>min(offered_ns) "
+            "THEN (count(*)-1)*1000000000.0/(max(offered_ns)-min(offered_ns)) END "
+            "FROM sessions "
+            "WHERE trial_id=? AND offered_ns>=? AND offered_ns<?",
+            params,
+        )[0]
         scalar_values = {
             "offered": offered,
             "admitted": admitted,
@@ -660,14 +709,46 @@ class StandardMetricsBackend:
             "session_completed_turns_total": completed_turns,
             "session_expected_turns_total": expected_turns,
             "session_incomplete_count": incomplete_sessions,
-            "session_arrival_rate": sessions_started / duration,
+            "target_session_rate": parameters.get("session_rate", parameters.get("request_rate")),
+            "actual_session_rate": session_rate,
+            "target_request_rate": parameters.get("request_rate"),
+            "actual_request_rate": request_rate,
+            "scheduler_lag": scheduler_lag,
+            "session_queue_delay": session_queue_delay,
+            "request_queue_delay": request_queue_delay,
+            "session_pending_depth": self._time_weighted(
+                trial_id, "session_pending", start, end
+            ),
+            "request_pending_depth": self._time_weighted(
+                trial_id, "request_pending", start, end
+            ),
+            "drain_duration": parameters.get("drain_duration_ms"),
+            "partial_sessions": incomplete_sessions,
+            "demand_limited": int(bool(parameters.get("demand_limited", False))),
             "session_success_rate": (
                 started_sessions_succeeded / sessions_started if sessions_started else 0.0
             ),
         }
         for name, value in scalar_values.items():
-            add_scalar(name, value)
-        add_scalar("target_active_sessions", None, reason="signal_not_applicable")
+            add_scalar(
+                name,
+                value,
+                reason=(
+                    "unbounded_by_scheduler"
+                    if name == "target_concurrency" and target is None
+                    else "closed_loop"
+                    if name in {"target_session_rate", "target_request_rate"} and value is None
+                    else "insufficient_arrivals"
+                    if name in {"actual_session_rate", "actual_request_rate"} and value is None
+                    else "not_observed"
+                ),
+            )
+        active_target = parameters.get("max_active_sessions")
+        add_scalar(
+            "target_active_sessions",
+            active_target,
+            reason="unbounded_by_scheduler" if active_target is None else "not_observed",
+        )
 
         prompt_completed = self._usage_totals(
             completed_where, params, "prompt", int(completed_succeeded)

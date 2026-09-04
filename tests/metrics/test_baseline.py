@@ -30,7 +30,13 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()
     )
     facts = [
-        TurnFact(**{**row, "response_samples": tuple(map(tuple, row["response_samples"]))})
+        TurnFact(**{
+            **row,
+            "target_ns": row["offered_ns"],
+            "admitted_ns": row["request_ns"],
+            "turn_started_ns": row["offered_ns"],
+            "response_samples": tuple(map(tuple, row["response_samples"])),
+        })
         for row in fixture["facts"]
     ]
     backend = StandardMetrics().create_backend({"steady": {"min_duration_s": 0.01}})
@@ -47,9 +53,19 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
             {u.id: {name: asdict(value) for name, value in u.metrics.items()} for u in updates},
             fixture["metrics"],
         )
-        report = backend.finalize_trial("trial", "failed", {"concurrency": 1})
+        report = backend.finalize_trial("trial", "failed", {"max_concurrency": 1})
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
-        assert_same([list(asdict(p).values()) for p in points], fixture["points"])
+        expected = [
+            ["standard-window-v4" if value == "standard-window-v3" else value for value in row]
+            for row in fixture["points"]
+            if row[3] != "session_arrival_rate"
+        ]
+        for row in expected:
+            if row[3] == "target_active_sessions":
+                row[9] = "unbounded_by_scheduler"
+        legacy = {(row[2], row[3], row[4]) for row in expected}
+        actual = [list(asdict(p).values()) for p in points if (p.window, p.metric, p.statistic) in legacy]
+        assert_same(actual, expected)
         windows = [asdict(w) for w in report.windows]
         assert_same(windows, fixture["windows"])
         assert_same(

@@ -37,7 +37,7 @@ class MeasurementWindow:
 def measurement_windows(
     bounds: tuple[int | None, int | None],
     occupancy_rows: list[tuple[int, int]],
-    target_concurrency: int,
+    target_concurrency: int | None,
     *,
     min_ratio: float,
     min_duration_s: float,
@@ -49,21 +49,28 @@ def measurement_windows(
             for name in WINDOW_ORDER
         )
         return windows, {
-            "steady_occupancy_threshold": math.ceil(target_concurrency * min_ratio),
+            "steady_occupancy_threshold": (
+                math.ceil(target_concurrency * min_ratio) if target_concurrency is not None else None
+            ),
             "max_observed_occupancy": 0,
             "underfill_duration_s": 0.0,
             "steady_reason": "measurement_window_unavailable",
         }
 
     span_ns = end_ns - start_ns
-    steady, diagnostics = _steady_window(
-        start_ns,
-        end_ns,
-        occupancy_rows,
-        target_concurrency,
-        min_ratio=min_ratio,
-        min_duration_s=min_duration_s,
-    )
+    if target_concurrency is None:
+        steady = MeasurementWindow("steady_occupancy", None, None, "unbounded_by_scheduler")
+        diagnostics = {
+            "steady_occupancy_threshold": None,
+            "max_observed_occupancy": max((value for _, value in occupancy_rows), default=0),
+            "underfill_duration_s": 0.0,
+            "steady_reason": "unbounded_by_scheduler",
+        }
+    else:
+        steady, diagnostics = _steady_window(
+            start_ns, end_ns, occupancy_rows, target_concurrency,
+            min_ratio=min_ratio, min_duration_s=min_duration_s,
+        )
     last30_start = max(start_ns, end_ns - 30_000_000_000)
     drop_start = start_ns + int(span_ns * 0.2)
     if steady.start_ns is not None and steady.end_ns is not None:

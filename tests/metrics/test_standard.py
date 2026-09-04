@@ -22,6 +22,7 @@ from perf_benchmark.plugins.metrics.standard.windows import (
     WINDOW_ORDER,
     measurement_windows,
 )
+from perf_benchmark.runtime.attempt import AttemptResult
 
 
 async def test_standard_metrics_builds_complete_five_window_matrix(
@@ -34,7 +35,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         run,
     )
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -109,7 +110,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v3"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v4"
     assert overall[("e2e", "p50")].value == 350.0
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -120,13 +121,89 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
 
 
+async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
+    stage_context,
+) -> None:
+    run = Run(name="arrival-rates")
+    ctx = stage_context("metrics", run=run)
+    trial = Trial(
+        id="trial",
+        status="succeeded",
+        parameters={
+            "max_concurrency": None,
+            "max_active_sessions": None,
+            "session_rate": 1.0,
+            "request_rate": 2.0,
+        },
+    )
+    async def publish(batch):
+        pass
+
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    collector = await runtime.open_trial(trial)
+    for index in range(2):
+        request_at = 1_100_000_000 + index * 500_000_000
+        session_at = 1_000_000_000 + index * 1_000_000_000
+        completed_at = 8_000_000_000 + index * 1_000_000_000
+        request = RequestMeasurements(
+            attempts=1,
+            response_mode="stream",
+            target_ns=request_at - 2_000_000,
+            offered_ns=request_at - 1_000_000,
+            admitted_ns=request_at,
+            started_ns=request_at,
+            first_output_ns=request_at + 1_000_000,
+            last_output_ns=request_at + 2_000_000,
+            response_completed_ns=completed_at,
+            output_event_count=2,
+        )
+        turn = Turn(
+            id=f"turn-{index}",
+            request_payload_ref=PayloadRef(index, 1),
+            status="succeeded",
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(request_at, completed_at),
+                request=request,
+            ),
+        )
+        session = Session(
+            id=f"session-{index}",
+            trial_id=trial.id,
+            turns=[turn],
+            status="succeeded",
+            measurements=SessionMeasurements(
+                lifecycle=LifecycleMeasurements(session_at, completed_at),
+                target_ns=session_at - 2_000_000,
+                offered_ns=session_at,
+                admitted_ns=session_at + 1_000_000,
+            ),
+        )
+        session.link()
+        result = AttemptResult(turn.id, 1, status="succeeded")
+        result.request = request
+        collector.record_attempt(turn, result)
+        collector.record_turn(turn)
+        collector.record_session(session)
+
+    points = await collector.finalize(trial)
+    await collector.close()
+    await runtime.close()
+    overall = {
+        point.metric: point for point in points
+        if point.window == "overall" and point.statistic == "value"
+    }
+    assert overall["actual_session_rate"].value == 1.0
+    assert overall["actual_request_rate"].value == 2.0
+    assert overall["workload_rps"].value < 1.0
+
+
 async def test_non_streaming_metrics_expose_only_observable_latencies(
     stage_context,
 ) -> None:
     run = Run(name="metrics-non-stream")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -178,7 +255,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     run = Run(name="metrics-zero-itl")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -231,7 +308,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
     run = Run(name="metrics-tpot-reasons")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -303,7 +380,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         run,
     )
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -321,9 +398,12 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
             usage={"prompt_tokens": 2, "completion_tokens": 2},
             measurements=TurnMeasurements(
                 lifecycle=LifecycleMeasurements(started_ns=12_000_000_000),
-                request=RequestMeasurements(
-                    response_mode="non_stream",
-                    started_ns=12_000_000_000,
+                    request=RequestMeasurements(
+                        response_mode="non_stream",
+                        target_ns=12_000_000_000,
+                        offered_ns=12_000_000_000,
+                        admitted_ns=12_000_000_000,
+                        started_ns=12_000_000_000,
                     response_completed_ns=30_000_000_000,
                 ),
             ),
@@ -335,9 +415,12 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
             usage={"prompt_tokens": 3, "completion_tokens": 4},
             measurements=TurnMeasurements(
                 lifecycle=LifecycleMeasurements(started_ns=5_000_000_000),
-                request=RequestMeasurements(
-                    response_mode="non_stream",
-                    started_ns=5_000_000_000,
+                    request=RequestMeasurements(
+                        response_mode="non_stream",
+                        target_ns=5_000_000_000,
+                        offered_ns=5_000_000_000,
+                        admitted_ns=5_000_000_000,
+                        started_ns=5_000_000_000,
                     response_completed_ns=15_000_000_000,
                 ),
             ),
@@ -378,7 +461,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
     run = Run(name="metrics-batches")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -449,7 +532,7 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
                 id=f"trial-{index}",
                 status=status,
                 parameters={
-                    "concurrency": 1,
+                    "max_concurrency": 1,
                     "sweep_point_id": "c1",
                     "repetition": index,
                     "expected_repetitions": 2,
@@ -520,7 +603,7 @@ def test_repetition_statistics_cover_all_nine_summaries() -> None:
 
 
 async def test_audio_progress_never_manufactures_text_token_latencies(stage_context):
-    trial = Trial(id="audio-trial", parameters={"concurrency": 1}, status="succeeded")
+    trial = Trial(id="audio-trial", parameters={"max_concurrency": 1}, status="succeeded")
     batches = []
 
     async def publish(batch):

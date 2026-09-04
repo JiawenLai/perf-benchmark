@@ -37,10 +37,12 @@ pipeline:
         max_tokens: 50
         think: false
   scheduler:
-    plugin: sweep-concurrency
+    plugin: single-turn-closed-loop
     settings:
-      concurrencies: [1, 2, 4]
+      max_concurrency: [1, 2, 4]
       repetitions: 1
+      stop: {session_count: 10}
+      on_exhausted: error
   metrics:
     plugin: standard
     settings:

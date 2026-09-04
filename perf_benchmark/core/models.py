@@ -76,6 +76,9 @@ class LifecycleMeasurements:
 class RequestMeasurements:
     attempts: int = 0
     response_mode: ResponseMode | None = None
+    target_ns: int | None = None
+    offered_ns: int | None = None
+    admitted_ns: int | None = None
     started_ns: int | None = None
     first_output_ns: int | None = None
     last_output_ns: int | None = None
@@ -97,6 +100,9 @@ class TurnMeasurements:
 @dataclass(slots=True)
 class SessionMeasurements:
     lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+    target_ns: int | None = None
+    offered_ns: int | None = None
+    admitted_ns: int | None = None
 
 
 @dataclass(slots=True)

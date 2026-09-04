@@ -37,9 +37,11 @@ pipeline:
         max_tokens: 50
         think: false
   scheduler:
-    plugin: closed-loop
+    plugin: single-turn-closed-loop
     settings:
-      concurrency: 2
+      max_concurrency: 2
+      stop: {session_count: 10}
+      on_exhausted: error
       control:
         after_outputs: 3
         action: cancel

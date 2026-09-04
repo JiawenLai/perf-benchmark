@@ -201,13 +201,15 @@ class StreamDecoderHandle:
 
 
 class StreamDecoderPool:
-    def __init__(self, concurrency: int):
-        if concurrency <= 0:
-            raise ValueError("decoder concurrency must be positive")
-        self.worker_count = min(concurrency, max(1, os.cpu_count() or 1))
+    def __init__(self, worker_count: int | None = None):
+        if worker_count is not None and (
+            isinstance(worker_count, bool) or not isinstance(worker_count, int) or worker_count <= 0
+        ):
+            raise ValueError("decoder_workers must be a positive integer")
+        self.worker_count = worker_count or max(1, os.cpu_count() or 1)
         self.chunk_slots = BoundedSemaphore(CHUNK_QUEUE_CAPACITY)
         self.queues = [
-            Queue(maxsize=CHUNK_QUEUE_CAPACITY + 2 * concurrency + 8)
+            Queue()
             for _ in range(self.worker_count)
         ]
         self.executor = ThreadPoolExecutor(

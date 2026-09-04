@@ -50,7 +50,7 @@ class DuplexAdapter(ABC):
 
 class DuplexExecutorPlugin(ExecutorPlugin):
     async def create_runtime(self, trial, ctx):
-        return DuplexExecutorRuntime(self, ctx.settings, trial.parameters["concurrency"])
+        return DuplexExecutorRuntime(self, ctx.settings)
 
     @abstractmethod
     def create_adapter(self, session, settings) -> DuplexAdapter: ...
@@ -89,10 +89,10 @@ class _Connection:
 class DuplexExecutorRuntime(HttpExecutorRuntime):
     """Reuse HTTP handshake/preparation resources; override the exchange lifecycle."""
 
-    def __init__(self, plugin, settings, concurrency):
+    def __init__(self, plugin, settings):
         self.adapter_plugin = plugin
         self.adapters, self.connections = {}, {}
-        super().__init__(self, settings, concurrency)
+        super().__init__(self, settings)
 
     def build_request(self, turn, history, options, ctx):
         session = options["session"]

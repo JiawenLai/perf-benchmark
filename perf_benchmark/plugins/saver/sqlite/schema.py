@@ -5,15 +5,15 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 4
-MEASUREMENT_CONTRACT = "standard-window-v3"
+ARTIFACT_SCHEMA_VERSION = 5
+MEASUREMENT_CONTRACT = "standard-window-v4"
 
 SCHEMA = """
 CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (4, 'standard-window-v3');
+INSERT INTO artifact_meta VALUES (5, 'standard-window-v4');
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
@@ -32,7 +32,7 @@ CREATE TABLE sessions(
   session_id TEXT PRIMARY KEY, trial_id TEXT NOT NULL REFERENCES trials(trial_id),
   ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
   finished_at TEXT, error TEXT, metadata_json TEXT NOT NULL,
-  metrics_json TEXT NOT NULL, turn_count INTEGER NOT NULL
+  measurements_json TEXT NOT NULL, metrics_json TEXT NOT NULL, turn_count INTEGER NOT NULL
 );
 CREATE TABLE turns(
   turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id),

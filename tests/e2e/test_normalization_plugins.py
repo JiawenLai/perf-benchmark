@@ -24,6 +24,16 @@ def _config(
     base_url,
     database,
 ):
+    multi_turn = bool(normalization_settings.get("multi_turn"))
+    scheduler = {
+        "plugin": "multi-turn-closed-loop" if multi_turn else "single-turn-closed-loop",
+        "settings": {
+            **({"max_active_sessions": 1} if multi_turn else {}),
+            "max_concurrency": 1,
+            "stop": {"session_count": 1},
+            "on_exhausted": "error",
+        },
+    }
     return {
         "name": f"e2e-{normalization}",
         "logging": {"level": "WARNING", "stream": "stderr"},
@@ -57,10 +67,7 @@ def _config(
                     "request_defaults": {"max_tokens": 3},
                 },
             },
-            "scheduler": {
-                "plugin": "closed-loop",
-                "settings": {"concurrency": 1},
-            },
+            "scheduler": scheduler,
             "metrics": {
                 "plugin": "standard",
                 "settings": {"memory_limit": "64MB"},
@@ -522,6 +529,7 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
     database = tmp_path / "ongoing.db"
     config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
     config["pipeline"]["selector"]["settings"]["limit"] = 10
+    config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 10}
     config["pipeline"]["executor"]["settings"]["stream"] = False
     config["hooks"] = {"queue_capacity": 1, "events": {"turn.completed": [{"hook": "broken"}]}}
     hooks = HookRegistry()

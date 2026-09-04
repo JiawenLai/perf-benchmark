@@ -87,7 +87,18 @@ _OPERATIONAL_METRICS = (
     "session_completed_turns_total",
     "session_expected_turns_total",
     "session_incomplete_count",
-    "session_arrival_rate",
+    "target_session_rate",
+    "actual_session_rate",
+    "target_request_rate",
+    "actual_request_rate",
+    "scheduler_lag",
+    "session_queue_delay",
+    "request_queue_delay",
+    "session_pending_depth",
+    "request_pending_depth",
+    "drain_duration",
+    "partial_sessions",
+    "demand_limited",
     "session_success_rate",
 )
 _OTHER_GROUPS = frozenset(_DISTRIBUTION_METRICS + _OPERATIONAL_METRICS)
@@ -307,7 +318,7 @@ def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) 
     table = Table(title="Sweep Point Robust Summary", border_style="magenta")
     for label in (
         "Point",
-        "Concurrency",
+        "Max concurrency",
         "RPS median",
         "TTFT P50 median",
         "TPOT P50 median",
@@ -339,7 +350,7 @@ def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) 
         status = metrics.get("workload_rps", {}).get("availability", "unavailable")
         table.add_row(
             sweep["sweep_point_id"],
-            str(sweep["concurrency"]),
+            str(sweep["max_concurrency"]),
             *cells,
             str(status),
             "-" if valid is None else f"{valid}/{expected or 0}",

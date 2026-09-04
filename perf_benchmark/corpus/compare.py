@@ -131,9 +131,9 @@ def compare_performance(runs, base, thresholds=None):
         if reader.summary(run_id)["status"] != "succeeded":
             reasons.append("a benchmark run did not succeed")
         condition = item.get("conditions", {})
-        required = {"deployment", "scheduler", "concurrency", "output_policy", "cache_state"}
+        required = {"deployment", "scheduler", "max_concurrency", "output_policy", "cache_state"}
         if not required <= condition.keys() or item.get("conditions_verified") is not True:
-            reasons.append("deployment/scheduler/concurrency/output/cache conditions are unverified")
+            reasons.append("deployment/scheduler/max_concurrency/output/cache conditions are unverified")
         conditions.append(fingerprint(condition))
         records = reader.turn_records(run_id)
         signatures = {row.get("metadata", {}).get("execution_fingerprint") for row in records}
@@ -156,12 +156,12 @@ def compare_performance(runs, base, thresholds=None):
                 reasons.append("output policy is unknown")
         trial_parameters = reader.trials(run_id)
         if len(trial_parameters) != 1:
-            reasons.append("compare requires one trial per run, not a mixed concurrency sweep")
+            reasons.append("compare requires one trial per run, not a mixed max_concurrency sweep")
         for trial in trial_parameters:
             metadata = trial.get("metadata", {})
             signature = metadata.get("scheduler_fingerprint")
-            if signature is None or metadata.get("scheduler_plugin") != condition.get("scheduler") or trial["parameters"].get("concurrency") != condition.get("concurrency"):
-                reasons.append("actual scheduler/concurrency does not match the declared conditions")
+            if signature is None or metadata.get("scheduler_plugin") != condition.get("scheduler") or trial["parameters"].get("max_concurrency") != condition.get("max_concurrency"):
+                reasons.append("actual scheduler/max_concurrency does not match the declared conditions")
             observed_scheduler.add(signature)
         trial_id = trial_parameters[0]["trial_id"] if len(trial_parameters) == 1 else None
         results.append({"side": item["side"], "metrics": _observations(reader, run_id, trial_id), "length_validation": lengths})

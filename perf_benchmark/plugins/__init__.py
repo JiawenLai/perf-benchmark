@@ -23,7 +23,12 @@ def create_registry() -> StageRegistry:
         sharegpt,
     )
     from perf_benchmark.plugins.saver import sqlite  # noqa: F401
-    from perf_benchmark.plugins.scheduler import closed_loop, sweep_concurrency  # noqa: F401
+    from perf_benchmark.plugins.scheduler import (  # noqa: F401
+        multi_turn_closed_loop,
+        multi_turn_open_loop,
+        single_turn_closed_loop,
+        single_turn_open_loop,
+    )
     from perf_benchmark.plugins.selector import all, created_turns, token_length  # noqa: F401
 
     return _catalog.copy()

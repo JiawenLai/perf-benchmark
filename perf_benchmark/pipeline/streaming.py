@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from dataclasses import dataclass
 import json
@@ -185,15 +184,16 @@ def _decode_session_plans(
     return tuple(sessions)
 
 
-def _materialize_sessions(
-    plans: tuple[_SessionPlan, ...],
+def _materialize_session(
+    plan: _SessionPlan,
     trial: Trial,
-) -> tuple[Session, ...]:
-    sessions: list[Session] = []
-    for plan in plans:
-        turns = [
+    ordinal: int,
+    *,
+    cycle: int | None = None,
+) -> Session:
+    turns = [
             Turn(
-                id=f"{trial.id}:turn-{plan.ordinal}-{turn.ordinal}",
+                id=f"{trial.id}:turn-{ordinal}-{turn.ordinal}",
                 ordinal=turn.ordinal,
                 input_kind=turn.input_kind,
                 context_mode=turn.context_mode,
@@ -205,84 +205,20 @@ def _materialize_sessions(
                 metadata=deepcopy(turn.metadata),
             )
             for turn in plan.turns
-        ]
-        session = Session(
-            id=f"{trial.id}:session-{plan.ordinal}",
-            trial_id=trial.id,
-            ordinal=plan.ordinal,
-            turns=turns,
-            metadata={"source_session_id": plan.source_session_id},
-        )
-        session.link()
-        sessions.append(session)
-    return tuple(sessions)
+    ]
+    metadata = {"source_session_id": plan.source_session_id}
+    if cycle is not None:
+        metadata.update(cycle=cycle, source_session_ordinal=plan.ordinal)
+    session = Session(
+        id=f"{trial.id}:session-{ordinal}", trial_id=trial.id, ordinal=ordinal,
+        turns=turns, metadata=metadata,
+    )
+    session.link()
+    return session
 
 
-class _PreparedSessionStream:
-    def __init__(
-        self,
-        source: Iterator[Session],
-        prepare_session: Callable[[Session], Awaitable[bool]],
-        capacity: int,
-    ) -> None:
-        self._source = source
-        self._prepare_session = prepare_session
-        self._capacity = capacity
-        self._primed: deque[Session] = deque()
-        self._done = False
-        self._closed = False
-
-    @classmethod
-    async def open(
-        cls,
-        source: Iterator[Session],
-        prepare_session: Callable[[Session], Awaitable[bool]],
-        capacity: int,
-    ) -> _PreparedSessionStream:
-        stream = cls(source, prepare_session, capacity)
-        try:
-            await stream._prime()
-        except BaseException:
-            await stream.aclose()
-            raise
-        return stream
-
-    async def _prime(self) -> None:
-        while len(self._primed) < self._capacity:
-            try:
-                session = next(self._source)
-            except StopIteration:
-                self._done = True
-                break
-            if not await self._prepare_session(session):
-                self._done = True
-                break
-            self._primed.append(session)
-
-    def __aiter__(self) -> _PreparedSessionStream:
-        return self
-
-    async def __anext__(self) -> Session:
-        if self._primed:
-            return self._primed.popleft()
-        if self._done:
-            raise StopAsyncIteration
-        try:
-            session = next(self._source)
-        except StopIteration:
-            self._done = True
-            raise StopAsyncIteration from None
-        if not await self._prepare_session(session):
-            self._done = True
-            raise StopAsyncIteration
-        return session
-
-    async def aclose(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self._primed.clear()
-        self._source = iter(())
+class DatasetExhausted(RuntimeError):
+    pass
 
 
 class PreparedCorpus:
@@ -362,7 +298,32 @@ class PreparedCorpus:
         return self.payloads.view(ref)
 
     def materialize_sessions(self, trial: Trial) -> tuple[Session, ...]:
-        return _materialize_sessions(self.plans, trial)
+        return tuple(_materialize_session(plan, trial, index) for index, plan in enumerate(self.plans))
+
+    def session_stream(self, trial: Trial, *, session_count: int | None, on_exhausted: str):
+        if not self.plans and (session_count is None or session_count > 0):
+            raise DatasetExhausted("dataset has 0 Sessions")
+        if session_count is not None and on_exhausted == "error" and session_count > len(self.plans):
+            raise DatasetExhausted(
+                f"dataset has {len(self.plans)} Sessions but stop.session_count={session_count}"
+            )
+        plan_count = len(self.plans)
+
+        async def generate():
+            ordinal = 0
+            while session_count is None or ordinal < session_count:
+                if ordinal >= plan_count and on_exhausted == "error":
+                    raise DatasetExhausted("dataset exhausted while scheduling Sessions")
+                plan = self.plans[ordinal % plan_count]
+                yield _materialize_session(
+                    plan,
+                    trial,
+                    ordinal,
+                    cycle=ordinal // plan_count if on_exhausted == "cycle" else None,
+                )
+                ordinal += 1
+
+        return generate()
 
     async def close(self) -> None:
         self.plans = ()
@@ -374,5 +335,5 @@ __all__ = [
     "NORMALIZED_SCHEMA",
     "PreparedCorpus",
     "SELECTED_SCHEMA",
-    "_PreparedSessionStream",
+    "DatasetExhausted",
 ]

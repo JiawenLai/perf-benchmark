@@ -46,7 +46,7 @@ class PreparedRequest:
 
 class HttpExecutorPlugin(ExecutorPlugin):
     async def create_runtime(self, trial, ctx):
-        return HttpExecutorRuntime(self, ctx.settings, trial.parameters["concurrency"])
+        return HttpExecutorRuntime(self, ctx.settings)
 
     @abstractmethod
     def build_request(self, turn, history, options, ctx) -> HttpRequestSpec: ...
@@ -56,8 +56,8 @@ class HttpExecutorPlugin(ExecutorPlugin):
 
 
 class HttpExecutorRuntime:
-    def __init__(self, plugin, settings, concurrency):
-        self.plugin, self.settings, self.concurrency = plugin, dict(settings), concurrency
+    def __init__(self, plugin, settings):
+        self.plugin, self.settings = plugin, dict(settings)
         self.transport = HttpTransport(float(settings.get("timeout_seconds", 300)))
         self.decoder = None
         self._preparations = set()
@@ -68,7 +68,7 @@ class HttpExecutorRuntime:
     async def prepare(self, run, ctx):
         if self._close_task is not None or self.decoder is not None:
             raise RuntimeError("runtime prepare must run exactly once")
-        self.decoder = StreamDecoderPool(self.concurrency)
+        self.decoder = StreamDecoderPool(self.settings.get("decoder_workers"))
         await self.transport.prepare()
 
     async def prepare_attempt(self, session, turn, history, ctx, attempt):

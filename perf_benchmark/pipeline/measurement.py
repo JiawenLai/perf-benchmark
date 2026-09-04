@@ -34,7 +34,10 @@ class TurnFact:
     usage: Mapping[str, int]
     metadata: Mapping[str, Any]
     response_samples: tuple[OutputEventSample, ...]
+    target_ns: int | None
     offered_ns: int | None
+    admitted_ns: int | None
+    turn_started_ns: int | None
     turn_completed_ns: int | None
     attempts: int
     response_mode: str | None
@@ -72,6 +75,9 @@ class SessionFact:
     error: str | None
     metadata: Mapping[str, Any]
     turn_count: int
+    target_ns: int | None
+    offered_ns: int | None
+    admitted_ns: int | None
     started_ns: int
     completed_ns: int
     succeeded_turns: int

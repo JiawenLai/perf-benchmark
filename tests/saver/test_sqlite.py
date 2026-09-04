@@ -35,7 +35,7 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
     run.start()
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial", run_id=run.id)
-    trial.parameters["concurrency"] = 1
+    trial.parameters["max_concurrency"] = 1
     trial.start()
     session = Session(id="session", trial_id=trial.id, turns=[])
     session.start()
@@ -213,12 +213,12 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     run.start()
     trial = Trial(
         id="trial",
-        name="concurrency-2-repetition-1",
+        name="max-concurrency-2-repetition-1",
         run_id=run.id,
         parameters={
-            "concurrency": 2,
+            "max_concurrency": 2,
             "repetition": 1,
-            "sweep_point_id": "concurrency-2",
+            "sweep_point_id": "max-concurrency-2",
         },
         metadata={"label": "small"},
         measurements=TrialMeasurements(
@@ -285,7 +285,7 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
             ),
             MetricPoint(
                 "sweep-point",
-                "concurrency-2",
+                "max-concurrency-2",
                 "overall",
                 "workload_rps",
                 "value_median",
@@ -313,7 +313,7 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
         window="overall",
     )
     assert metrics["workload_rps"]["statistics"]["value"] == 3.0
-    assert reader.sweep_points(run.id)[0]["concurrency"] == 2
+    assert reader.sweep_points(run.id)[0]["max_concurrency"] == 2
     with sqlite3.connect(database) as connection:
         assert connection.execute(
             "SELECT schema_version,measurement_contract FROM artifact_meta"

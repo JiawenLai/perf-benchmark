@@ -11,6 +11,7 @@ from perf_benchmark.core.models import (
     RequestMeasurements,
     Run,
     Session,
+    SessionMeasurements,
     Trial,
     TurnMeasurements,
 )
@@ -71,7 +72,7 @@ class MetricRecord(TypedDict):
 
 class SweepPointRecord(TypedDict):
     sweep_point_id: str
-    concurrency: int
+    max_concurrency: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,7 @@ class ComputedSessionResult:
     finished_at: str | None
     error: str | None
     metadata: Metadata
+    measurements: SessionMeasurements
     metrics: dict[str, MetricValue]
     turn_count: int
 
@@ -140,6 +142,7 @@ class ComputedSessionResult:
             session.finished_at,
             session.error,
             dict(session.metadata),
+            session.measurements,
             dict(session.metrics),
             len(session.turns),
         )

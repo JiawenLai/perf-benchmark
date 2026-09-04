@@ -63,8 +63,11 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     config["pipeline"]["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
     config["pipeline"]["executor"]["settings"]["model"] = "mock"
     config["pipeline"]["scheduler"] = {
-        "plugin": "sweep-concurrency",
-        "settings": {"concurrencies": [1, 2], "repetitions": 2},
+        "plugin": "single-turn-closed-loop",
+        "settings": {
+            "max_concurrency": [1, 2], "repetitions": 2,
+            "stop": {"session_count": 10}, "on_exhausted": "error",
+        },
     }
     config["pipeline"]["metrics"]["settings"] = {
         "steady": {"min_ratio": 0.9, "min_duration_s": 0.000001}
@@ -101,14 +104,14 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 63
+    assert len(overall) == 74
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.sweep_points(run.id)) == 2
     repeated = reader.metric_points(
         run.id,
         scope="sweep-point",
-        scope_id="concurrency-1",
+        scope_id="max-concurrency-1",
         window="overall",
         names={"ttft"},
     )

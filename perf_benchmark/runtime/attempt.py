@@ -53,6 +53,7 @@ class AttemptPlan:
 class NextTurn:
     proceed: bool
     retain_partial: bool = False
+    cancel_reason: str | None = None
 
 
 @dataclass(slots=True)

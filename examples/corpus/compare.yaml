@@ -9,8 +9,8 @@ runs:
     conditions_verified: false
     conditions: &conditions
       deployment: verified-model-and-server-revision
-      scheduler: closed-loop
-      concurrency: 2
+      scheduler: single-turn-closed-loop
+      max_concurrency: 2
       output_policy: fixed
       cache_state: prefix-caching-disabled-verified-by-operator
   - {side: generated, sqlite: results/generated-1.db, conditions_verified: false, conditions: *conditions}

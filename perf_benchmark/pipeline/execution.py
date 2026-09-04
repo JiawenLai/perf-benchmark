@@ -29,9 +29,6 @@ from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
 from perf_benchmark.pipeline.resources import finish_task
 
-_MISSING = object()
-
-
 class ExecutionEngine:
     def __init__(
         self,
@@ -48,6 +45,8 @@ class ExecutionEngine:
         self.metrics = metrics
         self.sink = sink
         self.ctx = ctx
+        if policy is None:
+            raise TypeError("Scheduler must provide a Trial policy")
         self.policy, self.policy_ctx = policy, policy_ctx
         self.controls = {}
         self.trial: Trial = ctx.trial
@@ -56,7 +55,6 @@ class ExecutionEngine:
         self.cancellation_watcher: asyncio.Task[None] | None = None
         self.interruptible_tasks: set[asyncio.Task] = set()
         self.ready_slots: asyncio.Semaphore | None = None
-        self.ready_turns: dict[str, object] = {}
 
     def open_ready_window(self, capacity: int) -> None:
         if capacity <= 0:
@@ -64,38 +62,6 @@ class ExecutionEngine:
         if self.ready_slots is not None:
             raise RuntimeError("request-ready window is already open")
         self.ready_slots = asyncio.Semaphore(capacity)
-
-    async def prepare_session(self, session: Session) -> bool:
-        completed, _ = await self._interruptible(lambda: self._prepare_session(session))
-        return completed
-
-    async def _prepare_session(self, session: Session) -> None:
-        slots = self.ready_slots
-        if slots is None:
-            raise RuntimeError("request-ready window is not open")
-        if not session.turns:
-            raise ValueError("Session must contain at least one Turn")
-        turn = session.turns[0]
-        await slots.acquire()
-        try:
-            turn.measurements.total_started_ns = perf_counter_ns()
-            target = turn.requested_output_tokens
-            plan = self.policy.plan_attempt(turn, 1, self.policy_ctx)
-            prepared = await self.runtime.prepare_attempt(session, turn, {}, self.ctx, 1)
-            if prepared is None:
-                raise RuntimeError("executor returned no prepared request")
-            self.ready_turns[turn.id] = (prepared, plan, target)
-        except BaseException:
-            slots.release()
-            raise
-
-    def _take_ready(self, turn: Turn) -> object | None:
-        prepared = self.ready_turns.pop(turn.id, _MISSING)
-        if prepared is _MISSING:
-            return None
-        assert self.ready_slots is not None
-        self.ready_slots.release()
-        return prepared
 
     async def open(self) -> bool:
         self.cancellation_watcher = asyncio.create_task(self._cancel_active_tasks())
@@ -154,9 +120,7 @@ class ExecutionEngine:
         if not completed:
             await self.cancel(session, self.ctx.cancellation.reason)
             return
-        prepared = self._take_ready(session.turns[0])
-        if prepared is None:
-            raise RuntimeError("Session entered execution without a ready request")
+        session.measurements.admitted_ns = perf_counter_ns()
         session.start()
         await self.sink.write_session(session)
         await self.ctx.events.emit(
@@ -165,15 +129,17 @@ class ExecutionEngine:
         await self._occupancy("active_sessions", 1)
         history = {}
         try:
+            stop_reason = None
             for index, turn in enumerate(session.turns):
                 if self.ctx.cancellation.is_cancelled():
+                    stop_reason = self.ctx.cancellation.reason
                     break
-                proceed = await self._run_turn(
-                    session, turn, prepared if index == 0 else None, history
-                )
+                proceed, stop_reason = await self._run_turn(session, turn, history)
                 if not proceed:
+                    if index == len(session.turns) - 1 and turn.status == "succeeded":
+                        stop_reason = None
                     break
-            await self._finish_session(session)
+            await self._finish_session(session, cancellation_reason=stop_reason)
         except BaseException as error:
             if session.status == "running":
                 try:
@@ -190,10 +156,6 @@ class ExecutionEngine:
     async def cancel(self, session: Session, reason: str) -> None:
         if session.id in self.controls:
             self.controls[session.id].cancel(reason)
-        elif session.turns:
-            ready = self._take_ready(session.turns[0])
-            if ready is not None:
-                await self.runtime.release(ready[0])
 
     async def close(self) -> None:
         # Release runtime even when emitting a lifecycle observation fails.
@@ -213,7 +175,6 @@ class ExecutionEngine:
                 )
                 raise
             finally:
-                self.ready_turns.clear()
                 self.ready_slots = None
                 if self.cancellation_watcher is not None:
                     self.cancellation_watcher.cancel()
@@ -223,7 +184,10 @@ class ExecutionEngine:
             RUNTIME_CLOSE_COMPLETED, stage="executor", trial_id=self.trial.id
         )
 
-    async def _run_turn(self, session, turn, prepared, history):
+    async def _run_turn(self, session, turn, history):
+        reason = self.policy.begin_turn(turn, self.policy_ctx)
+        if reason is not None:
+            return False, reason
         if turn.measurements.total_started_ns is None:
             turn.measurements.total_started_ns = perf_counter_ns()
         turn.start()
@@ -234,7 +198,7 @@ class ExecutionEngine:
             session_id=session.id,
             turn_id=turn.id,
         )
-        control = TurnControl(self, session, turn, prepared, history)
+        control = TurnControl(self, session, turn, history)
         self.controls[session.id] = control
         try:
             completed, result = await self._interruptible(
@@ -245,6 +209,11 @@ class ExecutionEngine:
                 raise
             completed = False
             result = None
+        if completed and result is None and control.stop_reason is not None:
+            turn.status, turn.started_at = "pending", None
+            turn.measurements.lifecycle = type(turn.measurements.lifecycle)()
+            self.controls.pop(session.id, None)
+            return False, control.stop_reason
         if completed and (result is None or result is not control.result):
             raise RuntimeError("Scheduler must return the actual TurnControl result")
         if not completed:
@@ -281,7 +250,10 @@ class ExecutionEngine:
         self.controls.pop(session.id, None)
         if result.fatal_error is not None:
             raise result.fatal_error
-        return completed and decision.proceed and not self.ctx.cancellation.is_cancelled()
+        return (
+            completed and decision.proceed and not self.ctx.cancellation.is_cancelled(),
+            decision.cancel_reason,
+        )
 
     async def _finish_turn(self, turn: Turn, trace=None) -> None:
         self.metrics.record_turn(turn, trace)
@@ -302,10 +274,12 @@ class ExecutionEngine:
             data={"status": turn.status, "error": turn.error},
         )
 
-    async def _finish_session(self, session: Session, error=None) -> None:
+    async def _finish_session(self, session: Session, error=None, cancellation_reason=None) -> None:
         session.finish()
         if error is not None:
             session.status, session.error = "failed", type(error).__name__
+        elif cancellation_reason is not None:
+            session.status, session.error = "cancelled", cancellation_reason
         self.metrics.record_session(session)
         await self.ctx.events.emit(
             SESSION_COMPLETED,
@@ -332,6 +306,12 @@ class ExecutionEngine:
             at_ns=at_ns,
             data={"kind": kind, "value": value},
         )
+
+    def scheduler_queue(self, kind: str, value: int) -> None:
+        self.metrics.record_occupancy(kind, perf_counter_ns(), value)
+
+    def scheduler_diagnostics(self, values: dict) -> None:
+        self.trial.measurements.diagnostics.update(values)
 
     async def _interruptible(self, operation):
         if self.ctx.cancellation.is_cancelled():
@@ -364,13 +344,14 @@ class ExecutionEngine:
 
 
 class TurnControl:
-    def __init__(self, engine, session, turn, prepared, history):
+    def __init__(self, engine, session, turn, history):
         self.engine, self.session, self.turn = engine, session, turn
-        self.prepared, self.history = prepared, history
-        self.target = prepared[2] if prepared else turn.requested_output_tokens
+        self.history = history
+        self.target = turn.requested_output_tokens
         self.result = self.signal = self.task = None
         self.assessments = []
         self.cancel_reason = None
+        self.stop_reason = None
         self.running = False
 
     async def send(self):
@@ -410,12 +391,12 @@ class TurnControl:
         self.running, self.task = True, asyncio.current_task()
         engine, turn = self.engine, self.turn
         ctx, policy_ctx = engine.ctx, engine.policy_ctx
-        ready, self.prepared = self.prepared, None
-        plan = ready[1] if ready else engine.policy.plan_attempt(turn, attempt, policy_ctx)
+        plan = engine.policy.plan_attempt(turn, attempt, policy_ctx)
         self.signal = AttemptSignal(plan)
         self.signal.bind(self.task.cancel)
-        prepared = ready[0] if ready else None
-        occupied = admitted = False
+        prepared = None
+        ticket = lease = None
+        occupied = admitted = ready_slot = pending = False
         fields = dict(
             stage="scheduler",
             trial_id=ctx.trial.id,
@@ -426,13 +407,24 @@ class TurnControl:
         try:
             if ctx.cancellation.is_cancelled() or self.cancel_reason:
                 raise asyncio.CancelledError
-            await engine.policy.admit_attempt(turn, attempt, policy_ctx)
+            ticket = await engine.policy.offer_attempt(self.session, turn, attempt, policy_ctx)
+            pending = True
+            await engine._occupancy("request_pending", 1)
+            assert engine.ready_slots is not None
+            await engine.ready_slots.acquire()
+            ready_slot = True
+            turn.requested_output_tokens = self.target
+            prepared = await engine.runtime.prepare_attempt(
+                self.session, turn, self.history, ctx, attempt
+            )
+            lease = await engine.policy.admit_attempt(ticket, turn, attempt, policy_ctx)
             admitted = True
-            if prepared is None:
-                turn.requested_output_tokens = self.target
-                prepared = await engine.runtime.prepare_attempt(
-                    self.session, turn, self.history, ctx, attempt
-                )
+            if pending:
+                pending = False
+                await engine._occupancy("request_pending", -1)
+            if ready_slot:
+                engine.ready_slots.release()
+                ready_slot = False
             await ctx.events.emit(REQUEST_QUEUED, **fields)
             await ctx.events.emit(TURN_ATTEMPT_STARTED, **fields)
             await engine._occupancy("in_flight", 1)
@@ -440,6 +432,9 @@ class TurnControl:
             result = await engine.runtime.execute_attempt(
                 self.session, turn, prepared, ctx, attempt, self.signal
             )
+        except engine.policy.stop_exception as exc:
+            self.stop_reason = exc.reason
+            result = None
         except asyncio.CancelledError:
             result = AttemptResult(
                 turn.id,
@@ -451,10 +446,20 @@ class TurnControl:
         finally:
             self.running = False
             self.signal.close()
+            if ticket is not None and not admitted:
+                await engine.policy.cancel_attempt(ticket)
+            if pending:
+                await engine._occupancy("request_pending", -1)
+            if ready_slot:
+                engine.ready_slots.release()
             if prepared is not None:
                 await engine.runtime.release(prepared)
             if occupied:
                 await engine._occupancy("in_flight", -1)
+            if lease is not None:
+                lease.release()
+        if result is None:
+            return None
         if not isinstance(result, AttemptResult) or (result.turn_id, result.attempt) != (
             turn.id,
             attempt,
@@ -462,6 +467,9 @@ class TurnControl:
             raise TypeError("runtime returned a result for another Attempt")
         if admitted:
             result.request.attempts = attempt
+            result.request.target_ns = lease.target_ns
+            result.request.offered_ns = lease.offered_ns
+            result.request.admitted_ns = lease.admitted_ns
             result.assess(plan)
             if result.scenario_passed is not None:
                 self.assessments.append(result.scenario_passed)
