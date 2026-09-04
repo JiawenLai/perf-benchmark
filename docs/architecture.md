@@ -109,9 +109,15 @@ Scheduler Plugin 只有四个显式实现：
 | `multi-turn-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
 | `multi-turn-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
 
-每个 Scheduler 必须且只能选择 `stop.session_count` 或 `stop.duration_s`，并显式配置
-`on_exhausted: cycle|error`。duration 到期后不再产生新 Session、Turn 或 retry；已 offered
-Attempt 继续准备、准入和完成，未完整对话的 Session 以 `cancelled/duration_elapsed` 结束。
+默认不配置 `stop`。Selector 完成后，Trial 把实际选中的 Session 数 M 解析为
+`stop: {session_count: M}` 并持久化 `stop_source: selector`；每个 plan 只调度一次，此时不配置、
+也不持久化 `on_exhausted`。闭环在 Session 完成后立即补位，开环按 Session rate 产生这 M 个到达；
+Sweep 的每个 Trial 都重放这份选择结果一次。
+
+显式配置时，`stop` 必须且只能选择 `session_count` 或 `duration_s`，并同时显式配置
+`on_exhausted: cycle|error`；单独配置 `on_exhausted` 立即拒绝。duration 到期后不再产生新
+Session、Turn 或 retry；已 offered Attempt 继续准备、准入和完成，未完整对话的 Session 以
+`cancelled/duration_elapsed` 结束。
 已执行 Attempt 事实不回退，未执行 Turn 保持 pending 且不持久化。
 
 Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，第一个到达位于
@@ -121,14 +127,6 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 `actual_session_rate` 与 `actual_request_rate` 使用观测到的首末到达间隔
 `(n - 1) / (last - first)`，不把响应 drain 混入到达率；少于两个到达点时标记 unavailable。
 完成吞吐仍由 `workload_rps` 表达。
-
-可交互状态调度图以 JSON specification 为源，HTML 为总览，SVG 可用于静态文档：
-
-- Queue Topology / Dataflow：[HTML](diagrams/scheduler-queue-topology.html) · [SVG](diagrams/scheduler-queue-topology.svg) · [JSON](diagrams/scheduler-queue-topology.json)
-- Session–Turn–Attempt Lifecycle：[HTML](diagrams/scheduler-lifecycle.html) · [SVG](diagrams/scheduler-lifecycle.svg) · [JSON](diagrams/scheduler-session-turn-attempt.json)
-- Closed-loop Workflow：[HTML](diagrams/scheduler-closed-loop.html) · [SVG](diagrams/scheduler-closed-loop.svg) · [JSON](diagrams/scheduler-closed-loop.json)
-- Open-loop Dual-rate Workflow：[HTML](diagrams/scheduler-open-loop.html) · [SVG](diagrams/scheduler-open-loop.svg) · [JSON](diagrams/scheduler-open-loop.json)
-- Stop / Exhaustion / Overload Workflow：[HTML](diagrams/scheduler-stop-exhaustion.html) · [SVG](diagrams/scheduler-stop-exhaustion.svg) · [JSON](diagrams/scheduler-stop-exhaustion.json)
 
 ## 请求接收与后台解析
 
@@ -279,4 +277,11 @@ rate clock、pending queue、admission lease、retry 和 next-turn 机制。仅 
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
 在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
 请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。
-完整签名、场景配置、结果语义和验收依据见 [公共执行模板](plugin-runtime.md)。
+详细签名、场景配置和结果语义以各 Plugin 契约及行为测试为准。
+
+`openai-chat` 默认启用 `executor.settings.cache_salt_on_cycle: true`。当 Scheduler 为
+Session 记录 `metadata.cycle >= 1` 时，Executor 会在请求顶层加入工具生成的
+`cache_salt`；同一 Session 的 Turn 和 retry 共用一个 salt，不同重放 Session 不同。
+salt 不改写 messages、PayloadRef 或 token 计数，也不进入持久化、日志或 Hook；
+Turn metadata 只记录 `cache_salt_applied=true`。不支持该 vLLM 扩展的服务必须显式设为
+`false`。用户通过 `request_defaults` 或 `request_parameters` 手写 `cache_salt` 会立即被拒绝。

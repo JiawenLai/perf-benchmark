@@ -641,6 +641,107 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
     await runtime.close()
 
 
+@pytest.mark.parametrize(
+    "settings,parameters,match",
+    [
+        ({"cache_salt_on_cycle": "yes"}, {}, "must be a boolean"),
+        ({}, {"request_parameters": {"cache_salt_on_cycle": False}}, "Executor setting"),
+        ({"request_defaults": {"cache_salt": "fixed"}}, {}, "managed"),
+        ({}, {"request_parameters": {"cache_salt": "fixed"}}, "managed"),
+    ],
+)
+async def test_cycle_cache_salt_configuration_is_strict(stage_context, settings, parameters, match):
+    with pytest.raises((TypeError, ValueError), match=match):
+        await OpenAIChatExecutor().create_runtime(
+            Trial(parameters=parameters),
+            stage_context(
+                "executor",
+                {"base_url": "http://127.0.0.1:1", "model": "test", **settings},
+            ),
+        )
+
+
+async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
+    ctx = trial_context("executor", run=Run(name="cycle-salt"))
+    original_turn = await _turn(ctx, "original", "same prompt")
+    first_turn = await _turn(ctx, "first-1", "same prompt")
+    second_turn = await _turn(ctx, "first-2", "same prompt")
+    peer_turn = await _turn(ctx, "peer", "same prompt")
+    disabled_turn = await _turn(ctx, "disabled", "same prompt")
+    ctx.payloads.seal()
+
+    original = Session(id="original-session", turns=[original_turn])
+    replay = Session(id="replay-session", turns=[first_turn, second_turn], metadata={"cycle": 1})
+    peer = Session(id="peer-session", turns=[peer_turn], metadata={"cycle": 1})
+    disabled = Session(id="disabled-session", turns=[disabled_turn], metadata={"cycle": 1})
+    for session in (original, replay, peer, disabled):
+        session.link()
+
+    runtime = await OpenAIChatExecutor().create_runtime(
+        Trial(),
+        stage_context(
+            "executor",
+            {"base_url": "http://127.0.0.1:1", "model": "test"},
+        ),
+    )
+    disabled_runtime = await OpenAIChatExecutor().create_runtime(
+        Trial(),
+        stage_context(
+            "executor",
+            {
+                "base_url": "http://127.0.0.1:1",
+                "model": "test",
+                "cache_salt_on_cycle": False,
+            },
+        ),
+    )
+    prepared = []
+    try:
+        for session, turn, attempt in (
+            (original, original_turn, 1),
+            (replay, first_turn, 1),
+            (replay, first_turn, 2),
+            (replay, second_turn, 1),
+            (peer, peer_turn, 1),
+        ):
+            prepared.append(await runtime.prepare_attempt(session, turn, {}, ctx, attempt=attempt))
+        disabled_prepared = await disabled_runtime.prepare_attempt(
+            disabled, disabled_turn, {}, ctx, attempt=1
+        )
+        bodies = [json.loads(b"".join(value.body.segments)) for value in prepared]
+        disabled_body = json.loads(b"".join(disabled_prepared.body.segments))
+
+        assert "cache_salt" not in bodies[0]
+        assert "cache_salt" not in disabled_body
+        replay_salt = bodies[1]["cache_salt"]
+        assert len(replay_salt) == 43
+        assert bodies[2]["cache_salt"] == bodies[3]["cache_salt"] == replay_salt
+        assert bodies[4]["cache_salt"] != replay_salt
+        assert all(
+            body["messages"] == [{"role": "user", "content": "same prompt"}] for body in bodies
+        )
+        assert "cache_salt_applied" not in original_turn.metadata
+        assert "cache_salt_applied" not in disabled_turn.metadata
+        assert all(
+            turn.metadata["cache_salt_applied"] is True
+            for turn in (first_turn, second_turn, peer_turn)
+        )
+        fingerprints = {
+            turn.metadata["execution_fingerprint"]
+            for turn in (original_turn, first_turn, second_turn, peer_turn)
+        }
+        assert len(fingerprints) == 1
+        assert disabled_turn.metadata["execution_fingerprint"] not in fingerprints
+        with ctx.payloads.view(original_turn.request_payload_ref) as payload:
+            assert json.loads(bytes(payload)) == {
+                "messages": [{"role": "user", "content": "same prompt"}]
+            }
+    finally:
+        await disabled_runtime.close()
+        await runtime.close()
+        ctx.payloads.close()
+
+
 async def test_prepared_body_uses_read_only_mmap_segment(trial_context) -> None:
     run = Run(name="mmap-body")
     ctx = trial_context("executor", run=run)

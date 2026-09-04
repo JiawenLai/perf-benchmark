@@ -50,6 +50,11 @@ class TrialController:
             parameters=dict(spec.parameters),
             metadata=dict(spec.metadata),
         )
+        if trial.parameters.get("stop") is None:
+            trial.parameters["stop"] = {
+                "session_count": self.streaming_input.session_count,
+            }
+            trial.parameters["stop_source"] = "selector"
         metrics = close_engine = close_metrics = close_stream = None
         error = None
         try:
@@ -90,7 +95,7 @@ class TrialController:
                     sessions = self.streaming_input.session_stream(
                         trial,
                         session_count=stop.get("session_count"),
-                        on_exhausted=trial.parameters["on_exhausted"],
+                        on_exhausted=trial.parameters.get("on_exhausted", "error"),
                     )
                     close_stream = own(resources, sessions.aclose)
                     metrics = await self.metrics_runtime.open_trial(trial)

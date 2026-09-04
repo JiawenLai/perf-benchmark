@@ -37,6 +37,9 @@ def build_chat_request(turn, history, options, ctx):
         "max_tokens": max_tokens,
         "stream": stream,
     }
+    cache_salt = options.get("cache_salt")
+    if cache_salt is not None:
+        parameters["cache_salt"] = cache_salt
     fixed = turn.metadata.get("dataset_output_policy") == "fixed"
     natural = turn.metadata.get("dataset_output_policy") == "natural"
     if natural and parameters.get("ignore_eos") is True:
@@ -80,11 +83,18 @@ def build_chat_request(turn, history, options, ctx):
         else:
             parameters.pop("stream_options", None)
         turn.requested_output_tokens = effective
+        if cache_salt is not None:
+            turn.metadata["cache_salt_applied"] = True
         turn.metadata["execution_fingerprint"] = hashlib.sha256(
             json.dumps(
                 [
                     spec.url,
-                    {key: value for key, value in parameters.items() if key != "max_tokens"},
+                    {
+                        key: value
+                        for key, value in parameters.items()
+                        if key not in {"cache_salt", "max_tokens"}
+                    },
+                    {"cache_salt_on_cycle": settings.get("cache_salt_on_cycle", True)},
                 ],
                 sort_keys=True,
                 separators=(",", ":"),

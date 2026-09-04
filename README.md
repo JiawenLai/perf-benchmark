@@ -54,7 +54,7 @@ normalization 或复制正文。
 
 `embedding`、`rerank` 当前提供正式 normalization；执行端的 HTTP JSON、multipart、binary 和
 Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件目前仍为 `openai-chat`。
-Plugin 基类、Hook 边界与重试/取消用法见 [公共执行模板](docs/plugin-runtime.md)。
+Plugin 责任、Hook 边界与重试/取消语义见 [架构说明](docs/architecture.md)。
 
 Executor settings 配置 model、stream、headers，`request_defaults` 配置 temperature 等请求参数；
 [完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`

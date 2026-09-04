@@ -105,6 +105,59 @@ def _write(path, record):
     path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+async def test_cycle_replays_receive_distinct_tool_generated_cache_salts(tmp_path):
+    requests = []
+    source, database = tmp_path / "cycle.jsonl", tmp_path / "cycle.db"
+    _write(
+        source,
+        {
+            "id": "request",
+            "token_name": "session",
+            "created": "2026-09-04T00:00:00Z",
+            "messages": [{"role": "user", "content": "same prompt"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 2},
+        },
+    )
+    server = await _mock_server(requests)
+    try:
+        config = _config(
+            source,
+            "openai-messages",
+            {},
+            str(server.make_url("")).rstrip("/"),
+            database,
+        )
+        config["pipeline"]["scheduler"]["settings"].update(
+            stop={"session_count": 3}, on_exhausted="cycle"
+        )
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    finally:
+        await server.close()
+
+    assert run.status == "succeeded"
+    assert len(requests) == 3
+    assert "cache_salt" not in requests[0]
+    replay_salts = [request["cache_salt"] for request in requests[1:]]
+    assert len(set(replay_salts)) == 2
+    assert all(
+        request["messages"] == [{"role": "user", "content": "same prompt"}] for request in requests
+    )
+    assert all(salt.encode() not in database.read_bytes() for salt in replay_salts)
+
+    def turn_metadata():
+        with sqlite3.connect(database) as connection:
+            return [
+                json.loads(row[0])
+                for row in connection.execute(
+                    "SELECT metadata_json FROM turns ORDER BY rowid"
+                ).fetchall()
+            ]
+
+    metadata = await asyncio.to_thread(turn_metadata)
+    assert "cache_salt_applied" not in metadata[0]
+    assert [item["cache_salt_applied"] for item in metadata[1:]] == [True, True]
+
+
 @pytest.mark.parametrize(
     "tail, expected",
     [

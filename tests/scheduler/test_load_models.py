@@ -102,9 +102,28 @@ def test_registry_exposes_only_four_explicit_scheduler_plugins():
 
 
 @pytest.mark.parametrize(
+    "name,settings",
+    [
+        ("single-turn-closed-loop", {"max_concurrency": 1}),
+        ("single-turn-open-loop", {"request_rate": 1, "max_pending_requests": 1}),
+        ("multi-turn-closed-loop", {"max_active_sessions": 2, "max_concurrency": 1}),
+        ("multi-turn-open-loop", {
+            "session_rate": 1,
+            "request_rate": 1,
+            "max_pending_sessions": 1,
+            "max_pending_requests": 1,
+        }),
+    ],
+)
+def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings):
+    create_registry().create("scheduler", name, settings)
+
+
+@pytest.mark.parametrize(
     "name,settings,message",
     [
-        ("single-turn-closed-loop", {"max_concurrency": 1}, "stop"),
+        ("single-turn-closed-loop", {"max_concurrency": 1, "on_exhausted": "cycle"},
+         "explicit stop"),
         ("single-turn-open-loop", {"request_rate": 1, "max_pending_requests": 1,
           "stop": {"session_count": 1}, "on_exhausted": "error", "max_concurrency": 0},
          "max_concurrency"),

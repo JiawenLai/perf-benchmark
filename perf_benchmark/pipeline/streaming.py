@@ -297,6 +297,10 @@ class PreparedCorpus:
     def payload(self, ref: PayloadRef) -> memoryview:
         return self.payloads.view(ref)
 
+    @property
+    def session_count(self) -> int:
+        return len(self.plans)
+
     def materialize_sessions(self, trial: Trial) -> tuple[Session, ...]:
         return tuple(_materialize_session(plan, trial, index) for index, plan in enumerate(self.plans))
 

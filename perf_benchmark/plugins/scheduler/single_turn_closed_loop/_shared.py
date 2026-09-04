@@ -38,15 +38,19 @@ def _positive_number(value, name):
 def validate_common(settings):
     if not isinstance(settings, dict):
         raise ValueError("scheduler settings must be an object")
-    stop = settings.get("stop")
-    if not isinstance(stop, dict) or set(stop) not in ({"session_count"}, {"duration_s"}):
-        raise ValueError("stop must contain exactly one of session_count or duration_s")
-    if "session_count" in stop:
-        _positive_int(stop["session_count"], "stop.session_count")
+    if "stop" not in settings:
+        if "on_exhausted" in settings:
+            raise ValueError("on_exhausted requires an explicit stop")
     else:
-        _positive_number(stop["duration_s"], "stop.duration_s")
-    if settings.get("on_exhausted") not in {"cycle", "error"}:
-        raise ValueError("on_exhausted must be cycle or error")
+        stop = settings["stop"]
+        if not isinstance(stop, dict) or set(stop) not in ({"session_count"}, {"duration_s"}):
+            raise ValueError("stop must contain exactly one of session_count or duration_s")
+        if "session_count" in stop:
+            _positive_int(stop["session_count"], "stop.session_count")
+        else:
+            _positive_number(stop["duration_s"], "stop.duration_s")
+        if settings.get("on_exhausted") not in {"cycle", "error"}:
+            raise ValueError("on_exhausted must be cycle or error")
     retry = settings.get("retry", {})
     if not isinstance(retry, dict):
         raise ValueError("retry must be an object")
@@ -286,8 +290,12 @@ def _clock(rate, settings, seed):
 
 
 def make_policy(settings, parameters, started_ns):
-    stop = parameters["stop"]
-    deadline = started_ns + int(stop["duration_s"] * 1e9) if "duration_s" in stop else None
+    stop = parameters.get("stop")
+    deadline = (
+        started_ns + int(stop["duration_s"] * 1e9)
+        if stop is not None and "duration_s" in stop
+        else None
+    )
     mode, seed = parameters["scheduler_mode"], settings.get("seed", 0)
     if mode == "single-turn-open-loop":
         session_clock = _clock(parameters["request_rate"], settings, seed + 1)
@@ -423,18 +431,19 @@ async def run_workload(execution, policy, ctx):
 
 
 def trial_parameters(settings, mode, **values):
-    stop = dict(settings["stop"])
     maximum = values.get("max_concurrency")
     pending_requests = values.get("max_pending_requests") or values.get("max_active_sessions")
-    return {
+    parameters = {
         "scheduler_mode": mode,
-        "stop": stop,
-        "on_exhausted": settings["on_exhausted"],
+        "stop": dict(settings["stop"]) if "stop" in settings else None,
         **values,
         "max_pending_requests": pending_requests,
         "max_pending_sessions": values.get("max_pending_sessions") or pending_requests,
         "ready_capacity": maximum or pending_requests,
     }
+    if "stop" in settings:
+        parameters["on_exhausted"] = settings["on_exhausted"]
+    return parameters
 
 
 class SchedulerBase:

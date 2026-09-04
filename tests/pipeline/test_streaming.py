@@ -59,6 +59,7 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
     first_pass = corpus.materialize_sessions(Trial(id="trial-a"))
     second_pass = corpus.materialize_sessions(Trial(id="trial-b"))
 
+    assert corpus.session_count == 1
     assert [turn.ordinal for turn in first_pass[0].turns] == [0, 1]
     assert first_pass[0].turns[0].request_payload_ref == PayloadRef(0, 2)
     assert second_pass[0].id == "trial-b:session-0"

@@ -10,6 +10,7 @@ from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricR
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.scheduler.single_turn_closed_loop import SingleTurnClosedLoopScheduler
+from perf_benchmark.plugins.scheduler.single_turn_open_loop import SingleTurnOpenLoopScheduler
 from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -110,11 +111,13 @@ def pipeline_resources(*, fail=None, cancel=None):
             close("metrics")
 
     class Saver:
+        written_trial_parameters = []
+
         async def open(self, run, ctx):
             return self
 
         async def write_trial(self, trial):
-            pass
+            self.written_trial_parameters.append(dict(trial.parameters))
 
         async def write_session(self, session):
             pass
@@ -182,6 +185,33 @@ async def test_run_and_trial_resources_close_once(tmp_path):
         assert run.event_counts[f"{stage}.completed"] == 1
         assert not run.event_counts.get(f"{stage}.failed", 0)
         assert not run.event_counts.get(f"{stage}.cancelled", 0)
+
+
+@pytest.mark.parametrize("mode", ["closed", "open"])
+async def test_omitted_stop_resolves_to_selector_session_count_before_persistence(
+    tmp_path, mode
+):
+    coordinator, config, _, _ = pipeline_resources()
+    if mode == "closed":
+        config["pipeline"]["scheduler"]["settings"] = {"max_concurrency": 1}
+    else:
+        coordinator.registry.register(
+            stage="scheduler", name="open", description="open-loop default stop"
+        )(SingleTurnOpenLoopScheduler)
+        config["pipeline"]["scheduler"] = {
+            "plugin": "open",
+            "settings": {"request_rate": 1000, "max_pending_requests": 1},
+        }
+
+    run = await coordinator.execute(config, base_dir=tmp_path)
+
+    saver = coordinator.registry.resolve("saver", "test").entrypoint
+    assert run.status == "succeeded"
+    assert saver.written_trial_parameters
+    for parameters in saver.written_trial_parameters:
+        assert parameters["stop"] == {"session_count": 1}
+        assert parameters["stop_source"] == "selector"
+        assert "on_exhausted" not in parameters
 
 
 @pytest.mark.parametrize("invalid", [False, True])
