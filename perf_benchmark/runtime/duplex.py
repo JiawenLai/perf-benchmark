@@ -6,14 +6,20 @@ from abc import ABC, abstractmethod
 import asyncio
 from contextlib import AsyncExitStack, suppress
 from collections.abc import AsyncGenerator
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from time import perf_counter_ns
 
 import aiohttp
 
-from perf_benchmark.pipeline.contracts.stages import ExecutorPlugin
+from perf_benchmark.pipeline.context import ExecutorContext
+from perf_benchmark.pipeline.contracts.executor import (
+    AttemptResult,
+    ExecutorPlugin,
+    ExecutorTrial,
+)
 from perf_benchmark.pipeline.resources import finish_task, own
-from perf_benchmark.runtime.attempt import AttemptResult
+from perf_benchmark.runtime.attempt import apply_control, receive_result
 from perf_benchmark.runtime.http import ReceivedChunk
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime, HttpRequestSpec
 from perf_benchmark.runtime.response import StreamDecoderOverloaded
@@ -27,7 +33,7 @@ class DuplexRequestSpec(HttpRequestSpec):
 
 class DuplexAdapter(ABC):
     @abstractmethod
-    def build_request(self, turn, history, options, ctx) -> DuplexRequestSpec: ...
+    def build_request(self, value, settings) -> DuplexRequestSpec: ...
 
     @abstractmethod
     def inputs(self, body, request) -> AsyncGenerator[str | bytes, None]:
@@ -49,8 +55,13 @@ class DuplexAdapter(ABC):
 
 
 class DuplexExecutorPlugin(ExecutorPlugin):
-    async def create_runtime(self, trial, ctx):
-        return DuplexExecutorRuntime(self, ctx.settings)
+    def __init__(self, settings: Mapping[str, object]) -> None:
+        self.settings = settings
+
+    async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext):
+        if trial.request_parameters:
+            raise ValueError("this Duplex Executor does not accept Trial request_parameters")
+        return DuplexExecutorRuntime(self, self.settings, ctx.cancellation)
 
     @abstractmethod
     def create_adapter(self, session, settings) -> DuplexAdapter: ...
@@ -89,20 +100,20 @@ class _Connection:
 class DuplexExecutorRuntime(HttpExecutorRuntime):
     """Reuse HTTP handshake/preparation resources; override the exchange lifecycle."""
 
-    def __init__(self, plugin, settings):
+    def __init__(self, plugin, settings, cancellation):
         self.adapter_plugin = plugin
         self.adapters, self.connections = {}, {}
-        super().__init__(self, settings)
+        super().__init__(self, settings, cancellation)
 
-    def build_request(self, turn, history, options, ctx):
-        session = options["session"]
+    def build_request(self, value, settings):
+        session = value.session
         if session.id not in self.adapters:
             self.adapters[session.id] = self.adapter_plugin.create_adapter(session, self.settings)
         adapter = self.adapters[session.id]
-        spec = adapter.build_request(turn, history, options, ctx)
+        spec = adapter.build_request(value, settings)
         if not isinstance(spec, DuplexRequestSpec):
             raise TypeError("Duplex adapters must return DuplexRequestSpec")
-        spec.key, spec.adapter = (turn.id, options["attempt"]), adapter
+        spec.key, spec.adapter = (value.turn.id, value.attempt), adapter
         return spec
 
     def create_decoder(self, request):
@@ -140,11 +151,17 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
             if connection.done is not None:
                 connection.done.set()
 
-    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
+    async def execute_attempt(self, prepared, signal):
+        value = prepared.input
         spec = prepared.spec
-        result = AttemptResult(turn.id, attempt, recoverable=False)
-        result.request.attempts, result.request.response_mode = attempt, "stream"
-        connection = self.connections.get(session.id)
+        result = AttemptResult(
+            value.turn.id,
+            value.attempt,
+            recoverable=False,
+            request_facts=prepared.request_facts,
+        )
+        result.request.attempts, result.request.response_mode = value.attempt, "stream"
+        connection = self.connections.get(value.session.id)
         sender = waiter = cancel_task = handle = None
         signal.bind(asyncio.current_task().cancel)
         try:
@@ -153,7 +170,7 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                 if connection is None:
                     ws = await self.transport.websocket(spec.url, spec.headers)
                     connection = _Connection(ws, spec)
-                    self.connections[session.id] = connection
+                    self.connections[value.session.id] = connection
                     connection.reader = asyncio.create_task(self._receive(connection))
                     await self._send(ws, spec.adapter.initialize(spec))
                 if not connection.healthy or connection.handle is not None:
@@ -163,8 +180,8 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                 connection.done = asyncio.Event()
                 loop = asyncio.get_running_loop()
                 handle = self.decoder.open(
-                    turn.id,
-                    attempt=attempt,
+                    value.turn.id,
+                    attempt=value.attempt,
                     decoder=prepared.decoder,
                     mode="binary",
                     on_terminal=lambda: loop.call_soon_threadsafe(connection.done.set),
@@ -229,7 +246,7 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
             ):
                 result.fatal_error = exc
             if isinstance(exc, StreamDecoderOverloaded):
-                ctx.cancellation.cancel(str(exc))
+                self.cancellation.cancel(str(exc))
         finally:
             for task in (sender, waiter, cancel_task):
                 if task is not None and not task.done():
@@ -249,8 +266,8 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                                 None,
                             )
                         result.recoverable = connection.healthy
-                    result.receive(decoded)
-                result.apply_control(signal)
+                    receive_result(result, decoded)
+                apply_control(result, signal)
             finally:
                 signal.close()
                 await self.release(prepared)
@@ -261,9 +278,9 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                         await connection.ws.close()
         return result
 
-    async def close_session(self, session):
-        connection = self.connections.pop(session.id, None)
-        self.adapters.pop(session.id, None)
+    async def close_session(self, session_id: str):
+        connection = self.connections.pop(session_id, None)
+        self.adapters.pop(session_id, None)
         if connection is not None:
             connection.reader.cancel()
             with suppress(asyncio.CancelledError):

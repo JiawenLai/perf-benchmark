@@ -1,10 +1,11 @@
 from io import StringIO
 from threading import current_thread, main_thread
 
+import pytest
 from rich.console import Console
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.plugins.exporter.console import ConsoleExporter
+from perf_benchmark.plugins.exporter.console import ConsoleExporter, parse_settings
 
 
 def _point(unit, statistics, *, availability="available", reason=None, metadata=None):
@@ -17,6 +18,11 @@ def _point(unit, statistics, *, availability="available", reason=None, metadata=
         "statistics": statistics,
         "statistic_metadata": metadata or {},
     }
+
+
+def test_console_exporter_rejects_settings():
+    with pytest.raises(ValueError, match="unknown console exporter setting"):
+        parse_settings({"color": True})
 
 
 class Reader:
@@ -38,14 +44,35 @@ class Reader:
         return (
             {
                 "trial_id": "trial-1",
-                "name": "max-concurrency-2-repetition-1",
+                "name": "batch-128-repetition-1",
                 "ordinal": 0,
                 "status": "succeeded",
                 "error": None,
-                "parameters": {"max_concurrency": 2},
+                "parameters": {"plugin_private": True},
                 "metadata": {},
                 "session_count": 10,
                 "turn_count": 10,
+                "load_profile": {
+                    "mode": "closed-loop",
+                    "target_concurrency": 2,
+                    "target_session_rate": None,
+                    "target_request_rate": None,
+                },
+                "resource_limits": {
+                    "ready_capacity": 2,
+                    "max_active_sessions": 2,
+                    "max_concurrency": 2,
+                    "max_pending_sessions": 2,
+                    "max_pending_requests": 2,
+                },
+                "comparison": {
+                    "group_id": "batch-128",
+                    "axis_name": "batch_size",
+                    "axis_value": 128,
+                    "axis_unit": "requests",
+                },
+                "repetition": {"index": 1, "expected": 3},
+                "scheduling": {},
             },
         )
 
@@ -69,7 +96,7 @@ class Reader:
         )
 
     def metric_points(self, run_id, *, scope, scope_id, window, names=None):
-        if scope == "sweep-point":
+        if scope == "comparison":
             return {
                 "workload_rps": _point(
                     "req/s",
@@ -103,8 +130,15 @@ class Reader:
         }
         return points if names is None else {name: points[name] for name in names if name in points}
 
-    def sweep_points(self, run_id):
-        return ({"sweep_point_id": "max-concurrency-2", "max_concurrency": 2},)
+    def comparison_points(self, run_id):
+        return (
+            {
+                "group_id": "batch-128",
+                "axis_name": "batch_size",
+                "axis_value": 128,
+                "axis_unit": "requests",
+            },
+        )
 
 
 async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> None:
@@ -112,7 +146,7 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     console = Console(file=output, width=180, force_terminal=False, color_system=None)
     run = Run(id="run-console", name="console")
 
-    await ConsoleExporter(console).export(
+    result = await ConsoleExporter({}, console=console).export(
         run.id,
         Reader(),
         stage_context("exporter", run=run),
@@ -125,11 +159,14 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "Latency & Throughput Statistics" in text
     assert "Request, Session, Cache & Concurrency" in text
     assert "Window Availability" in text
-    assert "Sweep Point Robust Summary" in text
+    assert "Comparison Robust Summary" in text
+    assert "Batch size" in text
+    assert "128 requests" in text
     assert "TTFT" in text
     assert "100.000" in text
     assert "target_not_reached" in text
     assert "/tmp/results.db" in text
+    assert result.outputs[0].location == "stdout"
 
 
 async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_context) -> None:
@@ -153,11 +190,11 @@ async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_con
         def metric_points(self, run_id, *, scope, scope_id, window, names=None):
             return {"custom_score": _point("points", {"value": 123.0})}
 
-        def sweep_points(self, run_id):
+        def comparison_points(self, run_id):
             return ()
 
     output = StringIO()
-    await ConsoleExporter(Console(file=output, width=180)).export(
+    await ConsoleExporter({}, console=Console(file=output, width=180)).export(
         "run",
         PluginReader(),
         stage_context("exporter"),

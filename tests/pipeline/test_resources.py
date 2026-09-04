@@ -3,15 +3,24 @@ from collections import Counter
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.runtime.attempt import AttemptResult
+from perf_benchmark.pipeline.contracts.executor import AttemptResult, TurnRequestFacts
+from perf_benchmark.pipeline.contracts.exporter import ExportResult
+from perf_benchmark.pipeline.contracts.loader import LoaderPlugin, SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.pipeline.contracts.normalization import NormalizationPlugin, TurnDraft
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.saver import SaverArtifact, TrialResultRecord
+from perf_benchmark.pipeline.contracts.selector import SelectionResult, SelectorPlugin
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop import SingleTurnClosedLoopScheduler
-from perf_benchmark.plugins.scheduler.single_turn_open_loop import SingleTurnOpenLoopScheduler
-from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
+from perf_benchmark.plugins.scheduler.single_turn_closed_loop import (
+    SingleTurnClosedLoopScheduler,
+    validate as parse_closed_loop,
+)
+from perf_benchmark.plugins.scheduler.single_turn_open_loop import (
+    SingleTurnOpenLoopScheduler,
+    validate as parse_open_loop,
+)
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -26,65 +35,86 @@ def pipeline_resources(*, fail=None, cancel=None):
             raise RuntimeError(f"{name}.close")
 
     class Source:
+        schema = pa.schema([pa.field("value", pa.int64(), nullable=False)])
+
+        def batches(self):
+            yield pa.RecordBatch.from_pylist([{"value": 1}], schema=self.schema)
+
         async def close(self):
             close("source")
 
-    class Loader:
-        async def open(self, run, ctx):
+    class Loader(LoaderPlugin):
+        def __init__(self, settings):
+            pass
+
+        async def open(self, ctx):
             return Source()
 
-    class Normalizer:
-        async def transform(self, source, run, ctx):
+    class Normalizer(NormalizationPlugin):
+        def __init__(self, settings):
+            pass
+
+        def normalize_batch(self, batch):
             if "normalization" in faults:
                 raise ValueError("normalization")
-            ref = ctx.payloads.append(b"{}")
-            yield pa.RecordBatch.from_pylist(
-                [
-                    {
-                        "source_order": 0,
-                        "session_id": "session",
-                        "turn_id": "turn",
-                        "turn_order_key": 0,
-                        "input_kind": "chat",
-                        "context_mode": "snapshot",
-                        "request_payload_offset": ref.offset,
-                        "request_payload_bytes": ref.byte_length,
-                        "estimated_input_tokens": 1,
-                        "reference_output_tokens": 1,
-                        "metadata_json": "{}",
-                    }
-                ],
-                schema=NORMALIZED_SCHEMA,
+            yield TurnDraft(
+                "session",
+                "turn",
+                0,
+                {},
+                1,
+                1,
+                source_order=int(batch.column(SOURCE_ORDER_COLUMN)[0].as_py()),
             )
 
+    class Selector(SelectorPlugin):
+        def __init__(self, settings):
+            pass
+
+        def select(self, table):
+            return SelectionResult(pa.array(range(table.num_rows), type=pa.int64()))
+
+    class Prepared:
+        def __init__(self, value):
+            self.input = value
+            self.request_facts = TurnRequestFacts(value.turn.requested_output_tokens)
+
     class Runtime:
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             if "runtime.prepare" in faults:
                 raise ValueError("runtime.prepare")
             if cancel:
                 cancel.cancel("requested stop")
 
-        async def prepare_attempt(self, *args):
-            return object()
+        async def prepare_attempt(self, value):
+            return Prepared(value)
 
-        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
-            return AttemptResult(turn.id, attempt)
+        async def execute_attempt(self, prepared, signal):
+            result = AttemptResult(prepared.input.turn.id, prepared.input.attempt)
+            result.request_facts = prepared.request_facts
+            return result
 
         async def release(self, prepared):
             pass
 
-        async def close_session(self, session):
+        async def close_session(self, session_id):
             pass
 
         async def close(self):
             close("runtime")
 
     class Executor:
+        def __init__(self, settings):
+            pass
+
         async def create_runtime(self, trial, ctx):
             return Runtime()
 
     class Metrics:
-        def create_backend(self, settings):
+        def __init__(self, settings):
+            pass
+
+        def create_backend(self):
             return self
 
         def open(self):
@@ -110,62 +140,73 @@ def pipeline_resources(*, fail=None, cancel=None):
         def close(self):
             close("metrics")
 
-    class Saver:
-        written_trial_parameters = []
+    class SaverBackend:
+        artifact = SaverArtifact("memory", "memory://results")
 
-        async def open(self, run, ctx):
-            return self
-
-        async def write_trial(self, trial):
-            self.written_trial_parameters.append(dict(trial.parameters))
-
-        async def write_session(self, session):
+        def open(self):
             pass
 
-        async def write_results(self, batch):
-            pass
+        def write_batch(self, records):
+            for record in records:
+                if isinstance(record, TrialResultRecord):
+                    Saver.written_trial_parameters.append(dict(record.parameters))
 
-        async def write_metric_points(self, points):
-            pass
-
-        async def flush(self):
-            pass
-
-        async def finalize(self, run):
+        def finalize(self, run):
             saved.append(run.status)
             return object()
 
-        async def close(self):
+        def close(self):
             close("saver")
 
+    class Saver:
+        written_trial_parameters = []
+
+        def __init__(self, settings):
+            pass
+
+        def create_backend(self, run, ctx):
+            return SaverBackend()
+
     class Exporter:
+        def __init__(self, settings):
+            pass
+
         async def export(self, *args):
             if "exporter" in faults:
                 raise ValueError("exporter")
+            return ExportResult()
 
     registry = StageRegistry()
-    for stage, factory in zip(
-        StageRegistry.STAGES,
-        (
-            Loader,
-            Normalizer,
-            TokenLengthSelector,
-            Executor,
-            SingleTurnClosedLoopScheduler,
-            Metrics,
-            Saver,
-            Exporter,
-        ),
-    ):
-        registry.register(stage=stage, name="test", description="test resource boundary")(factory)
+    factories = (
+        Loader,
+        Normalizer,
+        Selector,
+        Executor,
+        SingleTurnClosedLoopScheduler,
+        Metrics,
+        Saver,
+        Exporter,
+    )
+    parsers = (
+        lambda value: value,
+        lambda value: value,
+        lambda value: value,
+        lambda value: value,
+        parse_closed_loop,
+        lambda value: value,
+        lambda value: value,
+        lambda value: value,
+    )
+    for stage, factory, parser in zip(StageRegistry.STAGES, factories, parsers):
+        registry.register(
+            stage=stage,
+            name="test",
+            description="test resource boundary",
+            settings_parser=parser,
+        )(factory)
     config = {
         "logging": {"level": "WARNING"},
         "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES},
-    }
-    config["pipeline"]["selector"]["settings"] = {
-        "input_tokens_gt": 0,
-        "output_tokens_lt": 2,
-        "limit": 1,
     }
     config["pipeline"]["scheduler"]["settings"] = {
         "max_concurrency": 1,
@@ -196,7 +237,10 @@ async def test_omitted_stop_resolves_to_selector_session_count_before_persistenc
         config["pipeline"]["scheduler"]["settings"] = {"max_concurrency": 1}
     else:
         coordinator.registry.register(
-            stage="scheduler", name="open", description="open-loop default stop"
+            stage="scheduler",
+            name="open",
+            description="open-loop default stop",
+            settings_parser=parse_open_loop,
         )(SingleTurnOpenLoopScheduler)
         config["pipeline"]["scheduler"] = {
             "plugin": "open",
@@ -205,13 +249,13 @@ async def test_omitted_stop_resolves_to_selector_session_count_before_persistenc
 
     run = await coordinator.execute(config, base_dir=tmp_path)
 
-    saver = coordinator.registry.resolve("saver", "test").entrypoint
+    saver = coordinator.registry.resolve("saver", "test").factory
     assert run.status == "succeeded"
     assert saver.written_trial_parameters
     for parameters in saver.written_trial_parameters:
         assert parameters["stop"] == {"session_count": 1}
         assert parameters["stop_source"] == "selector"
-        assert "on_exhausted" not in parameters
+        assert parameters["on_exhausted"] == "error"
 
 
 @pytest.mark.parametrize("invalid", [False, True])
@@ -230,16 +274,23 @@ async def test_trial_request_parameters_are_validated_before_runtime(tmp_path, i
             return {"request_parameters": retained}
 
     coordinator.hook_registry.register(HookSpec("override", lambda settings: Override(), "test"))
-    executor = coordinator.registry.resolve("executor", "test").entrypoint
+    executor = coordinator.registry.resolve("executor", "test").factory
 
-    @coordinator.registry.register(stage="executor", name="inspect", description="inspect Trial")
+    @coordinator.registry.register(
+        stage="executor",
+        name="inspect",
+        description="inspect Trial",
+        settings_parser=lambda value: value,
+    )
     class InspectExecutor:
+        def __init__(self, settings):
+            pass
+
         async def create_runtime(self, trial, ctx):
             calls.append("runtime")
             retained["thinking"]["enabled"] = True
-            assert trial.parameters["max_concurrency"] == 1
-            assert trial.parameters["request_parameters"] == {"thinking": {"enabled": False}}
-            return await executor().create_runtime(trial, ctx)
+            assert trial.request_parameters == {"thinking": {"enabled": False}}
+            return await executor({}).create_runtime(trial, ctx)
 
     config["pipeline"]["executor"] = {"plugin": "inspect"}
     config["hooks"] = {"events": {"trial.before_start": [{"hook": "override"}]}}
@@ -255,24 +306,32 @@ async def test_trial_request_parameters_are_validated_before_runtime(tmp_path, i
 
 async def test_configuration_constructs_only_selected_plugin_and_passes_settings(tmp_path):
     coordinator, config, _, _ = pipeline_resources()
-    executor = coordinator.registry.resolve("executor", "test").entrypoint
+    executor = coordinator.registry.resolve("executor", "test").factory
     constructed = []
     bound_settings = []
 
     @coordinator.registry.register(
-        stage="executor", name="selected", description="selected executor"
+        stage="executor",
+        name="selected",
+        description="selected executor",
+        settings_parser=lambda value: value,
     )
     class SelectedExecutor:
-        def __init__(self):
+        def __init__(self, settings):
             constructed.append("selected")
+            bound_settings.append(dict(settings))
 
         async def create_runtime(self, trial, ctx):
-            bound_settings.append(dict(ctx.settings))
-            return await executor().create_runtime(trial, ctx)
+            return await executor({}).create_runtime(trial, ctx)
 
-    @coordinator.registry.register(stage="executor", name="unused", description="unused executor")
+    @coordinator.registry.register(
+        stage="executor",
+        name="unused",
+        description="unused executor",
+        settings_parser=lambda value: value,
+    )
     class UnusedExecutor:
-        def __init__(self):
+        def __init__(self, settings):
             pytest.fail("configuration did not select this executor")
 
     config["pipeline"]["executor"] = {"plugin": "selected", "settings": {"marker": "configured"}}
@@ -388,12 +447,14 @@ async def test_primary_error_survives_multiple_close_errors_and_cancellation():
 
 async def test_scheduler_drains_workers_before_rethrowing_original_failure():
     import asyncio
-    from types import SimpleNamespace
     from time import perf_counter_ns
-    from perf_benchmark.core.models import Session, Trial, Turn
+    from perf_benchmark.core.models import Session, Turn
+    from perf_benchmark.pipeline.context import SchedulerContext
+    from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
     from perf_benchmark.pipeline.payloads import PayloadRef
-    from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-        make_policy, run_workload, trial_parameters,
+    from perf_benchmark.pipeline.scheduling import (
+        StandardTurnStrategy,
+        run_workload,
     )
 
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -408,30 +469,38 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
         raise primary
 
     class Runner:
-        async def run(self, session):
+        async def run(self, session, admission):
             entered.set()
             cleaning.set()
             await release.wait()
             closed.append(session.id)
 
-        def scheduler_diagnostics(self, values):
+        async def cancel(self, session, reason):
             pass
 
-    class Events:
-        async def emit(self, *args, **kwargs):
+        def record_queue(self, kind, value):
+            pass
+
+        def record_scheduling(self, fact):
+            pass
+
+        async def worker_started(self, index):
+            pass
+
+        async def worker_stopped(self, index):
             pass
 
     settings = {
         "max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"
     }
-    parameters = trial_parameters(
-        settings, "single-turn-closed-loop", max_concurrency=1, max_active_sessions=1
+    plugin = SingleTurnClosedLoopScheduler(parse_closed_loop(settings))
+    plan = next(iter(plugin.trial_plans()))
+    execution = TrialExecution(sessions(), Runner())
+    ctx = SchedulerContext(CancellationToken())
+    strategy = StandardTurnStrategy(plugin.settings, plan, perf_counter_ns())
+    running = asyncio.create_task(
+        run_workload(execution, strategy, plan, ctx, expected_turns=1)
     )
-    trial = Trial(id="trial", parameters=parameters)
-    execution = SimpleNamespace(trial=trial, sessions=sessions(), runner=Runner())
-    ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
-    policy = make_policy(settings, parameters, perf_counter_ns())
-    running = asyncio.create_task(run_workload(execution, policy, ctx))
     await asyncio.wait_for(cleaning.wait(), 1)
     assert not running.done()
     release.set()
@@ -443,12 +512,14 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
 
 async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop_slots():
     import asyncio
-    from types import SimpleNamespace
     from time import perf_counter_ns
-    from perf_benchmark.core.models import Session, Trial, Turn
+    from perf_benchmark.core.models import Session, Turn
+    from perf_benchmark.pipeline.context import SchedulerContext
+    from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
     from perf_benchmark.pipeline.payloads import PayloadRef
-    from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-        make_policy, run_workload, trial_parameters,
+    from perf_benchmark.pipeline.scheduling import (
+        StandardTurnStrategy,
+        run_workload,
     )
 
     third_offered = asyncio.Event()
@@ -464,15 +535,23 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
             )
 
     class Runner:
-        async def run(self, session):
+        async def run(self, session, admission):
             await third_offered.wait()
             raise primary
 
-        def scheduler_diagnostics(self, values):
+        async def cancel(self, session, reason):
             pass
 
-    class Events:
-        async def emit(self, *args, **kwargs):
+        def record_queue(self, kind, value):
+            pass
+
+        def record_scheduling(self, fact):
+            pass
+
+        async def worker_started(self, index):
+            pass
+
+        async def worker_stopped(self, index):
             pass
 
     settings = {
@@ -480,17 +559,14 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
         "stop": {"session_count": 3},
         "on_exhausted": "error",
     }
-    parameters = trial_parameters(
-        settings,
-        "single-turn-closed-loop",
-        max_concurrency=1,
-        max_active_sessions=1,
-    )
-    trial = Trial(id="trial", parameters=parameters)
-    execution = SimpleNamespace(trial=trial, sessions=sessions(), runner=Runner())
-    ctx = SimpleNamespace(cancellation=CancellationToken(), events=Events())
-    policy = make_policy(settings, parameters, perf_counter_ns())
+    plugin = SingleTurnClosedLoopScheduler(parse_closed_loop(settings))
+    plan = next(iter(plugin.trial_plans()))
+    execution = TrialExecution(sessions(), Runner())
+    ctx = SchedulerContext(CancellationToken())
+    strategy = StandardTurnStrategy(plugin.settings, plan, perf_counter_ns())
 
     with pytest.raises(ValueError, match="worker failure with full pending queue") as retained:
-        await asyncio.wait_for(run_workload(execution, policy, ctx), 1)
+        await asyncio.wait_for(
+            run_workload(execution, strategy, plan, ctx, expected_turns=1), 1
+        )
     assert retained.value is primary

@@ -4,16 +4,23 @@ from __future__ import annotations
 
 from abc import abstractmethod
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from contextlib import AsyncExitStack
 from time import perf_counter_ns
 
 import aiohttp
 
-from perf_benchmark.pipeline.contracts.stages import ExecutorPlugin
+from perf_benchmark.pipeline.context import ExecutorContext
+from perf_benchmark.pipeline.contracts.executor import (
+    AttemptInput,
+    AttemptResult,
+    ExecutorPlugin,
+    ExecutorTrial,
+    TurnRequestFacts,
+)
 from perf_benchmark.pipeline.resources import finish_task, own
-from perf_benchmark.runtime.attempt import AttemptResult
+from perf_benchmark.runtime.attempt import apply_control, receive_result
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
 from perf_benchmark.runtime.response import Playback, StreamDecoderOverloaded, StreamDecoderPool
 
@@ -29,13 +36,16 @@ class HttpRequestSpec:
     retain_output: bool = False
     streaming: bool = False
     playback: Playback = field(default_factory=Playback)
+    request_facts: TurnRequestFacts | None = None
 
 
 @dataclass(slots=True)
 class PreparedRequest:
+    input: AttemptInput
     spec: HttpRequestSpec
     body: object
     decoder: object
+    request_facts: TurnRequestFacts
 
     async def close(self):
         if isinstance(self.body, PreparedBody):
@@ -45,19 +55,30 @@ class PreparedRequest:
 
 
 class HttpExecutorPlugin(ExecutorPlugin):
-    async def create_runtime(self, trial, ctx):
-        return HttpExecutorRuntime(self, ctx.settings)
+    def __init__(self, settings: Mapping[str, object]) -> None:
+        self.settings = settings
+
+    async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext):
+        return HttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation)
+
+    def settings_for_trial(self, trial: ExecutorTrial) -> Mapping[str, object]:
+        if trial.request_parameters:
+            raise ValueError("this Executor does not accept Trial request_parameters")
+        return self.settings
 
     @abstractmethod
-    def build_request(self, turn, history, options, ctx) -> HttpRequestSpec: ...
+    def build_request(
+        self, value: AttemptInput, settings: Mapping[str, object]
+    ) -> HttpRequestSpec: ...
 
     @abstractmethod
     def create_decoder(self, request: HttpRequestSpec): ...
 
 
 class HttpExecutorRuntime:
-    def __init__(self, plugin, settings):
+    def __init__(self, plugin, settings, cancellation):
         self.plugin, self.settings = plugin, dict(settings)
+        self.cancellation = cancellation
         self.transport = HttpTransport(float(settings.get("timeout_seconds", 300)))
         self.decoder = None
         self._preparations = set()
@@ -65,19 +86,18 @@ class HttpExecutorRuntime:
         self._prepared = {}
         self._close_task = None
 
-    async def prepare(self, run, ctx):
+    async def prepare(self):
         if self._close_task is not None or self.decoder is not None:
             raise RuntimeError("runtime prepare must run exactly once")
         self.decoder = StreamDecoderPool(self.settings.get("decoder_workers"))
         await self.transport.prepare()
 
-    async def prepare_attempt(self, session, turn, history, ctx, attempt):
+    async def prepare_attempt(self, value: AttemptInput):
         if self._close_task is not None:
             raise RuntimeError("HTTP runtime is closed")
-        options = {"settings": self.settings, "session": session, "attempt": attempt}
-        spec = self.plugin.build_request(turn, dict(history), options, ctx)
-        spec.retain_output = turn.context_mode == "live" and session.turns[-1] is not turn
-        task = asyncio.create_task(self._prepare(spec))
+        spec = self.plugin.build_request(value, self.settings)
+        spec.retain_output = value.turn.context_mode == "live" and not value.is_final_turn
+        task = asyncio.create_task(self._prepare(value, spec))
         self._preparations.add(task)
         task.add_done_callback(self._prepared_done)
         try:
@@ -93,11 +113,14 @@ class HttpExecutorRuntime:
             error = task.exception()
             self._preparation_error = self._preparation_error or error
 
-    async def _prepare(self, spec):
+    async def _prepare(self, value, spec):
         body = await asyncio.to_thread(spec.build_body, spec)
         if isinstance(body, aiohttp.FormData):
             body = body()
-        prepared = PreparedRequest(spec, body, None)
+        request_facts = spec.request_facts or TurnRequestFacts(
+            value.turn.requested_output_tokens
+        )
+        prepared = PreparedRequest(value, spec, body, None, request_facts)
         self._prepared[id(prepared)] = prepared
         try:
             prepared.decoder = self.plugin.create_decoder(spec)
@@ -110,9 +133,14 @@ class HttpExecutorRuntime:
         if self._prepared.pop(id(prepared), None) is not None:
             await prepared.close()
 
-    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
-        result = AttemptResult(turn.id, attempt)
-        result.request.attempts = attempt
+    async def execute_attempt(self, prepared, signal):
+        value = prepared.input
+        result = AttemptResult(
+            value.turn.id,
+            value.attempt,
+            request_facts=prepared.request_facts,
+        )
+        result.request.attempts = value.attempt
         result.request.response_mode = "stream" if prepared.spec.streaming else "non_stream"
         request = handle = None
         error = None
@@ -134,8 +162,8 @@ class HttpExecutorRuntime:
                 else:
                     loop = asyncio.get_running_loop()
                     handle = self.decoder.open(
-                        turn.id,
-                        attempt=attempt,
+                        value.turn.id,
+                        attempt=value.attempt,
                         decoder=prepared.decoder,
                         mode=spec.mode,
                         on_terminal=lambda: loop.call_soon_threadsafe(response.close),
@@ -171,19 +199,19 @@ class HttpExecutorRuntime:
             try:
                 if handle is not None:
                     decoded = await finish_task(asyncio.create_task(handle.finish(result.status)))
-                    result.receive(decoded)
-                result.apply_control(signal)
+                    receive_result(result, decoded)
+                apply_control(result, signal)
             finally:
                 signal.close()
                 await self.release(prepared)
             if isinstance(error, StreamDecoderOverloaded):
-                ctx.cancellation.cancel(str(error))
+                self.cancellation.cancel(str(error))
                 result.fatal_error = error
             if error is not None and not isinstance(error, (Exception, asyncio.CancelledError)):
                 raise error
         return result
 
-    async def close_session(self, session):
+    async def close_session(self, session_id: str):
         pass
 
     async def close(self):

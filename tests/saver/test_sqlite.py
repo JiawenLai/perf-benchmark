@@ -18,8 +18,17 @@ from perf_benchmark.pipeline.contracts.results import (
     ComputedTurnResult,
     MetricPoint,
 )
+from perf_benchmark.pipeline.contracts.facts import (
+    ComparisonPoint,
+    LoadProfile,
+    RepetitionPlan,
+    ResourceLimits,
+    TrialFact,
+    TrialSchedulingFact,
+)
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, parse_settings
 from perf_benchmark.plugins.saver.sqlite.schema import (
     ARTIFACT_SCHEMA_VERSION,
     MEASUREMENT_CONTRACT,
@@ -35,7 +44,6 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
     run.start()
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial", run_id=run.id)
-    trial.parameters["max_concurrency"] = 1
     trial.start()
     session = Session(id="session", trial_id=trial.id, turns=[])
     session.start()
@@ -47,12 +55,14 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
     turn.succeed()
     session.turns.append(turn)
     database = tmp_path / "live.db"
-    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    sink = await SaverRuntime.create(
+        SQLiteSaver({"path": str(database)}), run, stage_context("saver", run=run)
+    )
     metrics = None
     try:
         await sink.write_trial(trial)
         await sink.write_session(session)
-        metrics = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=sink.write_results)
+        metrics = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=sink.write_results)
         collector = await metrics.open_trial(trial)
         collector.record_turn(turn)
         session.finish()
@@ -75,7 +85,8 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
         values = json.loads(await asyncio.to_thread(read_result))
         assert values["e2e"]["statistics"]["value"] == 250.0
         trial.finish()
-        await collector.finalize(trial)
+        trial.status = "succeeded"
+        await collector.finalize(trial, _trial_fact(trial))
         await collector.close()
         await sink.flush()
         assert (await asyncio.to_thread(reader_summary, database, run.id))["turn_count"] == 1
@@ -85,13 +96,21 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
         await sink.close()
 
 
+@pytest.mark.parametrize("settings", [{}, {"path": ""}, {"path": "x", "unknown": 1}])
+def test_sqlite_saver_settings_are_strict(settings):
+    with pytest.raises(ValueError):
+        parse_settings(settings)
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
 async def test_non_finite_metric_fails_without_losing_committed_results(
     tmp_path, stage_context, value
 ):
     run = Run(name="invalid-metric")
     database = tmp_path / "invalid.db"
-    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    sink = await SaverRuntime.create(
+        SQLiteSaver({"path": str(database)}), run, stage_context("saver", run=run)
+    )
     trial = Trial(id="trial", run_id=run.id)
     await sink.write_trial(trial)
     await sink.flush()
@@ -131,7 +150,9 @@ async def test_finalization_can_record_a_later_export_failure(tmp_path, stage_co
     run = Run(name="late failure")
     run.prepare()
     run.start()
-    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    sink = await SaverRuntime.create(
+        SQLiteSaver({"path": str(database)}), run, stage_context("saver", run=run)
+    )
     try:
         run.finish()
         await sink.finalize(run)
@@ -166,7 +187,9 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
     monkeypatch.setattr(ResultDatabase, "connect", bounded_connection)
     database = tmp_path / "many-turns.db"
     run = Run(name="session updates")
-    sink = await SQLiteSaver().open(run, stage_context("saver", {"path": str(database)}, run))
+    sink = await SaverRuntime.create(
+        SQLiteSaver({"path": str(database)}), run, stage_context("saver", run=run)
+    )
     trial = Trial(id="trial", run_id=run.id)
     sessions = [Session(id=f"s{i}", trial_id=trial.id, turns=[]) for i in range(100)]
     try:
@@ -203,7 +226,7 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
     assert summary["turn_count"] == 10_000
 
 
-async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
+async def test_sqlite_saves_windowed_trial_and_generic_comparison_metrics(
     tmp_path,
     stage_context,
 ) -> None:
@@ -213,13 +236,9 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
     run.start()
     trial = Trial(
         id="trial",
-        name="max-concurrency-2-repetition-1",
+        name="batch-128-repetition-1",
         run_id=run.id,
-        parameters={
-            "max_concurrency": 2,
-            "repetition": 1,
-            "sweep_point_id": "max-concurrency-2",
-        },
+        parameters={"plugin_private": "preserved-but-not-interpreted"},
         metadata={"label": "small"},
         measurements=TrialMeasurements(
             metric_windows=(
@@ -243,8 +262,16 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
         usage={"prompt_tokens": 1},
     )
     ctx = stage_context("saver", {"path": str(database)}, run)
-    sink = await SQLiteSaver().open(run, ctx)
-    await sink.write_trial(trial)
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(database)}), run, ctx)
+    trial.status = "succeeded"
+    await sink.write_trial(
+        trial,
+        _trial_fact(
+            trial,
+            comparison=ComparisonPoint("batch-128", "batch_size", 128, "requests"),
+            repetition=RepetitionPlan(1, 2),
+        ),
+    )
     await sink.write_session(session)
     await sink.write_results(
         ComputedResultBatch(
@@ -284,8 +311,8 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
                 "client_clock",
             ),
             MetricPoint(
-                "sweep-point",
-                "max-concurrency-2",
+                "comparison",
+                "batch-128",
                 "overall",
                 "workload_rps",
                 "value_median",
@@ -313,7 +340,18 @@ async def test_sqlite_saves_windowed_trial_and_sweep_metrics(
         window="overall",
     )
     assert metrics["workload_rps"]["statistics"]["value"] == 3.0
-    assert reader.sweep_points(run.id)[0]["max_concurrency"] == 2
+    stored_trial = reader.trials(run.id)[0]
+    assert stored_trial["parameters"] == {"plugin_private": "preserved-but-not-interpreted"}
+    assert stored_trial["load_profile"]["target_concurrency"] == 2
+    assert stored_trial["scheduling"]["demand_limited"] is False
+    assert reader.comparison_points(run.id) == (
+        {
+            "group_id": "batch-128",
+            "axis_name": "batch_size",
+            "axis_value": 128,
+            "axis_unit": "requests",
+        },
+    )
     with sqlite3.connect(database) as connection:
         assert connection.execute(
             "SELECT schema_version,measurement_contract FROM artifact_meta"
@@ -338,3 +376,32 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
         SQLiteResultReader(database)
+
+
+def test_sqlite_reader_rejects_schema_5_without_migration(tmp_path) -> None:
+    database = tmp_path / "schema-5.db"
+    ResultDatabase(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE artifact_meta SET schema_version=5")
+
+    with pytest.raises(RuntimeError, match="incompatible result database contract"):
+        SQLiteResultReader(database)
+
+
+def _trial_fact(
+    trial: Trial,
+    *,
+    comparison: ComparisonPoint | None = None,
+    repetition: RepetitionPlan | None = None,
+) -> TrialFact:
+    return TrialFact(
+        trial.id,
+        trial.status,
+        LoadProfile(
+            "test", target_concurrency=2, max_active_sessions=2, max_concurrency=2
+        ),
+        ResourceLimits(2, 2, 2),
+        comparison,
+        repetition or RepetitionPlan(),
+        TrialSchedulingFact(),
+    )

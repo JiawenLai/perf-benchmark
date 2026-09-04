@@ -14,7 +14,6 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 import yaml
 
-from perf_benchmark.core.models import Run
 from perf_benchmark.corpus.common import publish_directory, read_yaml
 from perf_benchmark.corpus.compare import compare_profiles, validate_service_lengths
 from perf_benchmark.corpus.service import execute, prepared_source
@@ -71,7 +70,7 @@ def decoded_rows(path):
     return rows
 
 
-async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, model, offline, stage_context):
+async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, model, offline):
     value = recipe(model)
     first = await produce(tmp_path, value, "first")
     second = await produce(tmp_path, value, "second")
@@ -98,10 +97,9 @@ async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, mo
                         "turn_order_key": turn, "input_kind": "chat", "context_mode": "snapshot",
                         "request_payload_offset": 0, "request_payload_bytes": 2, "estimated_input_tokens": 1,
                         "metadata_json": "{}"})
-    async def batches():
-        yield pa.RecordBatch.from_pylist(records, schema=NORMALIZED_SCHEMA)
-    result = [batch async for batch in AllSelector().select(batches(), Run("test"), stage_context("selector", {}))]
-    selected = pa.Table.from_batches(result).to_pylist()
+    table = pa.Table.from_pylist(records, schema=NORMALIZED_SCHEMA)
+    result = AllSelector({}).select(table)
+    selected = table.take(result.indices).to_pylist()
     assert [(row["session_id"], row["turn_order_key"]) for row in selected] == [("b", 1), ("b", 2), ("a", 1)]
 
 

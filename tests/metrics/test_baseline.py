@@ -6,6 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from perf_benchmark.pipeline.contracts.facts import (
+    LoadProfile,
+    RepetitionPlan,
+    ResourceLimits,
+    TrialFact,
+    TrialSchedulingFact,
+)
 from perf_benchmark.pipeline.measurement import OccupancyFact, TurnFact
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 
@@ -39,7 +46,9 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         })
         for row in fixture["facts"]
     ]
-    backend = StandardMetrics().create_backend({"steady": {"min_duration_s": 0.01}})
+    backend = StandardMetrics(
+        {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}
+    ).create_backend()
     backend.open()
     try:
         updates = backend.consume(
@@ -53,7 +62,17 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
             {u.id: {name: asdict(value) for name, value in u.metrics.items()} for u in updates},
             fixture["metrics"],
         )
-        report = backend.finalize_trial("trial", "failed", {"max_concurrency": 1})
+        report = backend.finalize_trial(
+            TrialFact(
+                "trial",
+                "failed",
+                LoadProfile("test", target_concurrency=1, max_concurrency=1),
+                ResourceLimits(1, 1, 1),
+                None,
+                RepetitionPlan(),
+                TrialSchedulingFact(),
+            )
+        )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
             ["standard-window-v4" if value == "standard-window-v3" else value for value in row]

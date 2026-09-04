@@ -8,7 +8,12 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Session, Turn
-from perf_benchmark.runtime.attempt import AttemptPlan, AttemptSignal
+from perf_benchmark.pipeline.contracts.executor import (
+    AttemptInput,
+    AttemptPlan,
+    ExecutorTrial,
+)
+from perf_benchmark.runtime.attempt import AttemptSignal, assess_result
 from perf_benchmark.runtime.duplex import DuplexAdapter, DuplexExecutorPlugin, DuplexRequestSpec
 from perf_benchmark.runtime.http import PreparedBody
 from perf_benchmark.runtime.http_executor import HttpExecutorPlugin, HttpRequestSpec
@@ -31,10 +36,11 @@ class DataDecoder:
 
 
 class DataHTTP(HttpExecutorPlugin):
-    def __init__(self, kind, file=None):
+    def __init__(self, kind, settings, file=None):
+        super().__init__(settings)
         self.kind, self.file, self.opened, self.decoders = kind, file, [], []
 
-    def build_request(self, turn, history, options, ctx):
+    def build_request(self, value, settings):
         def body(spec):
             if self.file is not None:
                 file = self.file.open("rb")
@@ -54,7 +60,7 @@ class DataHTTP(HttpExecutorPlugin):
             return PreparedBody((payload,), len(payload))
 
         return HttpRequestSpec(
-            options["settings"]["url"],
+            settings["url"],
             {"model": "test"},
             body,
             mode="binary" if self.kind == "binary" else "json",
@@ -97,7 +103,8 @@ async def test_http_protocols_share_exchange_and_retry_resources(kind, tmp_path,
         ctx = run_context("executor", {"url": str(server.make_url("/endpoint"))})
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="extension"), Trial(parameters={"max_concurrency": 1})
+        run, trial = Run(name="extension"), Trial()
+        run.register_trial(trial)
         trial_ctx = ctx.for_trial(run, trial)
         turn = Turn(
             id="turn",
@@ -106,17 +113,21 @@ async def test_http_protocols_share_exchange_and_retry_resources(kind, tmp_path,
         )
         ctx.payloads.seal()
         session = Session(turns=[turn])
-        plugin = DataHTTP(kind, file if kind == "multipart" else None)
-        runtime = await plugin.create_runtime(trial, ctx.stage("executor"))
+        settings = {"url": str(server.make_url("/endpoint"))}
+        plugin = DataHTTP(kind, settings, file if kind == "multipart" else None)
+        runtime = await plugin.create_runtime(
+            ExecutorTrial(trial.id), ctx.executor_context()
+        )
         try:
-            await runtime.prepare(run, trial_ctx)
+            await runtime.prepare()
             results = []
             for attempt in (1, 2):
-                prepared = await runtime.prepare_attempt(session, turn, {}, trial_ctx, attempt)
+                value = AttemptInput.capture(
+                    session, turn, {}, attempt=attempt, payloads=trial_ctx.payloads
+                )
+                prepared = await runtime.prepare_attempt(value)
                 results.append(
-                    await runtime.execute_attempt(
-                        session, turn, prepared, trial_ctx, attempt, AttemptSignal(AttemptPlan())
-                    )
+                    await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
                 )
             assert results[0].status == "failed" and results[0].retryable
             assert results[1].status == "succeeded"
@@ -166,9 +177,13 @@ class AudioAdapter(DuplexAdapter):
     def __init__(self, settings, stopped):
         self.settings, self.stopped = settings, stopped
 
-    def build_request(self, turn, history, options, ctx):
+    def build_request(self, value, settings):
         return DuplexRequestSpec(
-            self.settings["url"], {}, lambda spec: turn.ordinal, mode="binary", streaming=True
+            self.settings["url"],
+            {},
+            lambda spec: value.turn.ordinal,
+            mode="binary",
+            streaming=True,
         )
 
     async def inputs(self, ordinal, request):
@@ -192,7 +207,8 @@ class AudioAdapter(DuplexAdapter):
 
 
 class AudioDuplex(DuplexExecutorPlugin):
-    def __init__(self):
+    def __init__(self, settings):
+        super().__init__(settings)
         self.input_stopped = asyncio.Event()
 
     def create_adapter(self, session, settings):
@@ -242,7 +258,8 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
         ctx = run_context("executor", settings)
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="extension"), Trial(parameters={"max_concurrency": 1})
+        run, trial = Run(name="extension"), Trial()
+        run.register_trial(trial)
         trial_ctx = ctx.for_trial(run, trial)
         ref = ctx.payloads.append(b"{}")
         ctx.payloads.seal()
@@ -257,23 +274,37 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
             for n in range(3)
         ]
         session = Session(turns=turns)
-        plugin = AudioDuplex()
-        runtime = await plugin.create_runtime(trial, ctx.stage("executor"))
+        plugin = AudioDuplex(settings)
+        runtime = await plugin.create_runtime(
+            ExecutorTrial(trial.id), ctx.executor_context()
+        )
         try:
-            await runtime.prepare(run, trial_ctx)
-            prepared = await runtime.prepare_attempt(session, turns[0], {}, trial_ctx, 1)
+            await runtime.prepare()
+            prepared = await runtime.prepare_attempt(
+                AttemptInput.capture(
+                    session, turns[0], {}, attempt=1, payloads=trial_ctx.payloads
+                )
+            )
             attempt = 1
             if handshake_status:
                 result = await runtime.execute_attempt(
-                    session, turns[0], prepared, trial_ctx, 1, AttemptSignal(AttemptPlan())
+                    prepared, AttemptSignal(AttemptPlan())
                 )
                 assert result.status == "failed" and result.request.http_status == 503
                 assert result.retryable and result.recoverable
                 attempt = 2
-                prepared = await runtime.prepare_attempt(session, turns[0], {}, trial_ctx, attempt)
+                prepared = await runtime.prepare_attempt(
+                    AttemptInput.capture(
+                        session,
+                        turns[0],
+                        {},
+                        attempt=attempt,
+                        payloads=trial_ctx.payloads,
+                    )
+                )
             signal = AttemptSignal(AttemptPlan(after_outputs=1))
             result = await asyncio.wait_for(
-                runtime.execute_attempt(session, turns[0], prepared, trial_ctx, attempt, signal), 3
+                runtime.execute_attempt(prepared, signal), 3
             )
             assert result.status == "cancelled"
             assert result.recoverable == acknowledge
@@ -284,11 +315,13 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
             partial = json.loads(result.continuation_payload)
             assert partial["audio"] == ["current"]
             assert 0 <= partial["heard_ms"] < 10000
-            prepared = await runtime.prepare_attempt(session, turns[1], {}, trial_ctx, 1)
+            prepared = await runtime.prepare_attempt(
+                AttemptInput.capture(
+                    session, turns[1], {}, attempt=1, payloads=trial_ctx.payloads
+                )
+            )
             result = await asyncio.wait_for(
-                runtime.execute_attempt(
-                    session, turns[1], prepared, trial_ctx, 1, AttemptSignal(AttemptPlan())
-                ),
+                runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan())),
                 3,
             )
             if acknowledge:
@@ -301,7 +334,7 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
             assert len(sockets) == 1
             assert handshakes == (2 if handshake_status else 1)
         finally:
-            await runtime.close_session(session)
+            await runtime.close_session(session.id)
             await runtime.close()
             ctx.payloads.close()
 
@@ -347,19 +380,25 @@ async def test_decoder_implementation_errors_cannot_pass_an_expected_failure(run
         ctx = run_context("executor", {"url": str(server.make_url("/endpoint"))})
         from perf_benchmark.core.models import Run, Trial
 
-        run, trial = Run(name="decoder bug"), Trial(parameters={"max_concurrency": 1})
+        run, trial = Run(name="decoder bug"), Trial()
+        run.register_trial(trial)
         context = ctx.for_trial(run, trial)
         turn = Turn(request_payload_ref=ctx.payloads.append(b"{}"))
         session = Session(turns=[turn])
-        runtime = await Broken("embedding").create_runtime(trial, ctx.stage("executor"))
+        settings = {"url": str(server.make_url("/endpoint"))}
+        runtime = await Broken("embedding", settings).create_runtime(
+            ExecutorTrial(trial.id), ctx.executor_context()
+        )
         try:
-            await runtime.prepare(run, context)
-            request = await runtime.prepare_attempt(session, turn, {}, context, 1)
-            plan = AttemptPlan(expected_status="failed")
-            result = await runtime.execute_attempt(
-                session, turn, request, context, 1, AttemptSignal(plan)
+            await runtime.prepare()
+            request = await runtime.prepare_attempt(
+                AttemptInput.capture(
+                    session, turn, {}, attempt=1, payloads=context.payloads
+                )
             )
-            result.assess(plan)
+            plan = AttemptPlan(expected_status="failed")
+            result = await runtime.execute_attempt(request, AttemptSignal(plan))
+            assess_result(result, plan)
             assert isinstance(result.fatal_error, ValueError)
             assert result.error_origin == "tool" and result.scenario_passed is False
         finally:

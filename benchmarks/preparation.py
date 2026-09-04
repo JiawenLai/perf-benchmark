@@ -14,11 +14,15 @@ from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.pipeline.streaming import _decode_session_plans, _materialize_sessions
-from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
-from perf_benchmark.plugins.normalization.openai_messages import OpenAIMessagesNormalization
-from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
+from perf_benchmark.pipeline.streaming import (
+    NormalizationHost,
+    PreparedCorpus,
+    SelectorHost,
+    _decode_session_plans,
+)
+from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -67,19 +71,41 @@ async def measure(args):
         }
     }
     events = EventDispatcher(run, HookRegistry(), {}, HookContext(run.id, run.name, Path.cwd()))
-    ctx = RunContext(run.id, run.name, config, Path.cwd(), events, CancellationToken(), BlobStore())
+    registry = create_registry()
+    bindings = {
+        stage: registry.bind(
+            stage,
+            config["pipeline"][stage]["plugin"],
+            config["pipeline"][stage].get("settings", {}),
+        )
+        for stage in ("loader", "normalization", "selector")
+    }
+    ctx = RunContext(
+        bindings,
+        Path.cwd(),
+        events,
+        CancellationToken(),
+        BlobStore(),
+    )
     source = None
     started = perf_counter()
     try:
-        source = await HFDatasetsLoader().open(run, ctx.stage("loader"))
+        loader = LoaderHost(bindings["loader"].plugin, events=events)
+        normalizer = NormalizationHost(
+            bindings["normalization"].plugin,
+            run_id=run.id,
+            payloads=ctx.payloads,
+            events=events,
+        )
+        selector = SelectorHost(bindings["selector"].plugin, events=events)
+        source = await loader.open(ctx.loader_context())
         opened = perf_counter()
         timed = TimedSource(source)
         batches = [
             batch
-            async for batch in OpenAIMessagesNormalization().transform(
+            async for batch in normalizer.transform(
                 timed,
-                run,
-                ctx.stage("normalization"),
+                ctx.normalization_context(),
             )
         ]
         normalized = perf_counter()
@@ -89,20 +115,15 @@ async def measure(args):
             for batch in batches:
                 yield batch
 
-        selected = [
-            batch
-            async for batch in TokenLengthSelector().select(
-                metadata(),
-                run,
-                ctx.stage("selector"),
-            )
-        ]
+        selected = await selector.select(metadata(), ctx.selector_context())
         selected_at = perf_counter()
         batches.clear()
         ctx.payloads.seal()
-        plans = await asyncio.to_thread(_decode_session_plans, tuple(selected))
+        plans = await asyncio.to_thread(_decode_session_plans, selected.batches)
         decoded = perf_counter()
-        sessions = _materialize_sessions(plans, Trial(id="benchmark-trial"))
+        sessions = PreparedCorpus(ctx.payloads, plans).materialize_sessions(
+            Trial(id="benchmark-trial")
+        )
         finished = perf_counter()
         return {
             "cache": args.cache_state,

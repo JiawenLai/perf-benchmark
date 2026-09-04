@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import partial
@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 class BatchBackend(Protocol):
     def open(self) -> None: ...
-    def write_batch(self, items: list[object]) -> Any: ...
+    def write_batch(self, items: Sequence[object]) -> Any: ...
     def close(self) -> None: ...
 
 
@@ -119,7 +119,7 @@ class AsyncBatchWriter:
             try:
                 if self.error is None:
                     result = await loop.run_in_executor(
-                        self.executor, self.backend.write_batch, batch
+                        self.executor, self.backend.write_batch, tuple(batch)
                     )
                     if self.publish is not None and result is not None:
                         await self.publish(result)

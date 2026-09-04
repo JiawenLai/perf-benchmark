@@ -7,15 +7,16 @@ import json
 import os
 
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.plugins.executor.openai_chat.content import message_segments
+from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
+from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.runtime.http import PreparedBody
 from perf_benchmark.runtime.http_executor import HttpRequestSpec
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
 
-def build_chat_request(turn, history, options, ctx):
-    settings, session = options["settings"], options["session"]
+def build_chat_request(value, settings, cache_salt=None):
+    turn = value.turn
     if turn.input_kind != "chat":
         raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
     if not settings.get("base_url") or not settings.get("model"):
@@ -37,7 +38,6 @@ def build_chat_request(turn, history, options, ctx):
         "max_tokens": max_tokens,
         "stream": stream,
     }
-    cache_salt = options.get("cache_salt")
     if cache_salt is not None:
         parameters["cache_salt"] = cache_salt
     fixed = turn.metadata.get("dataset_output_policy") == "fixed"
@@ -82,10 +82,10 @@ def build_chat_request(turn, history, options, ctx):
             parameters["stream_options"] = {"include_usage": True, **stream_options}
         else:
             parameters.pop("stream_options", None)
-        turn.requested_output_tokens = effective
+        metadata = {}
         if cache_salt is not None:
-            turn.metadata["cache_salt_applied"] = True
-        turn.metadata["execution_fingerprint"] = hashlib.sha256(
+            metadata["cache_salt_applied"] = True
+        metadata["execution_fingerprint"] = hashlib.sha256(
             json.dumps(
                 [
                     spec.url,
@@ -100,7 +100,8 @@ def build_chat_request(turn, history, options, ctx):
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        return _build_body(parameters, session, turn, history, ctx.payloads)
+        spec.request_facts = TurnRequestFacts(effective, metadata)
+        return _build_body(parameters, value)
 
     return HttpRequestSpec(
         str(settings["base_url"]).rstrip("/")
@@ -137,10 +138,11 @@ def _snapshot_body(
         value.release()
 
 
-def _build_body(parameters, session, turn, history, payloads) -> PreparedBody:
+def _build_body(parameters, value) -> PreparedBody:
+    turn = value.turn
     if turn.context_mode == "snapshot":
-        return _snapshot_body(parameters, turn.request_payload_ref, payloads)
-    messages = message_segments(session, turn, history, payloads)
+        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads)
+    messages = attempt_message_segments(value)
     try:
         return _request_body(parameters, messages)
     except BaseException:

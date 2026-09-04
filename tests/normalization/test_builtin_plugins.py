@@ -8,13 +8,46 @@ import pytest
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.plugins.normalization.embedding import EmbeddingNormalization
-from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
-from perf_benchmark.plugins.normalization.longalpaca import LongAlpacaNormalization
-from perf_benchmark.plugins.normalization.longbench_v1 import LongbenchV1Normalization
-from perf_benchmark.plugins.normalization.openqa import OpenQANormalization
-from perf_benchmark.plugins.normalization.rerank import RerankNormalization
-from perf_benchmark.plugins.normalization.sharegpt import ShareGPTNormalization
+from perf_benchmark.pipeline.streaming import NormalizationHost
+from perf_benchmark.plugins.normalization.embedding import (
+    EmbeddingNormalization,
+    parse_settings as parse_embedding_settings,
+)
+from perf_benchmark.plugins.normalization.gsm8k import (
+    GSM8KNormalization,
+    parse_settings as parse_gsm8k_settings,
+)
+from perf_benchmark.plugins.normalization.longalpaca import (
+    LongAlpacaNormalization,
+    parse_settings as parse_longalpaca_settings,
+)
+from perf_benchmark.plugins.normalization.longbench_v1 import (
+    LongbenchV1Normalization,
+    parse_settings as parse_longbench_settings,
+)
+from perf_benchmark.plugins.normalization.openqa import (
+    OpenQANormalization,
+    parse_settings as parse_openqa_settings,
+)
+from perf_benchmark.plugins.normalization.rerank import (
+    RerankNormalization,
+    parse_settings as parse_rerank_settings,
+)
+from perf_benchmark.plugins.normalization.sharegpt import (
+    ShareGPTNormalization,
+    parse_settings as parse_sharegpt_settings,
+)
+
+
+_PARSERS = {
+    EmbeddingNormalization: parse_embedding_settings,
+    GSM8KNormalization: parse_gsm8k_settings,
+    LongAlpacaNormalization: parse_longalpaca_settings,
+    LongbenchV1Normalization: parse_longbench_settings,
+    OpenQANormalization: parse_openqa_settings,
+    RerankNormalization: parse_rerank_settings,
+    ShareGPTNormalization: parse_sharegpt_settings,
+}
 
 
 class _Source:
@@ -27,31 +60,39 @@ class _Source:
         yield table.append_column(SOURCE_ORDER_COLUMN, orders).to_batches()[0]
 
 
-async def _normalize(plugin, records, stage_context, tokenizer_path=None, settings=None):
+async def _normalize(plugin_type, records, run_context, tokenizer_path=None, settings=None):
     run = Run(name="normalization")
     values = dict(settings or {})
     if tokenizer_path is not None:
         values["tokenizer_path"] = str(tokenizer_path)
-    ctx = stage_context("normalization", values, run)
+    ctx = run_context("normalization", values, run)
+    plugin_ctx = ctx.normalization_context()
+    plugin = plugin_type(_PARSERS[plugin_type](values))
     rows = []
-    async for batch in plugin.transform(_Source(records), run, ctx):
+    host = NormalizationHost(
+        plugin,
+        run_id=run.id,
+        payloads=ctx.payloads,
+        events=ctx.events,
+    )
+    async for batch in host.transform(_Source(records), plugin_ctx):
         rows.extend(batch.to_pylist())
     return rows, ctx
 
 
 async def test_declared_tokens_take_precedence_and_skip_tokenizer(
-    stage_context,
+    run_context,
     monkeypatch,
 ) -> None:
     def unexpected_load(*args, **kwargs):
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
+        "perf_benchmark.pipeline.streaming.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(
-        GSM8KNormalization(),
+        GSM8KNormalization,
         [
             {
                 "question": "one two",
@@ -68,7 +109,7 @@ async def test_declared_tokens_take_precedence_and_skip_tokenizer(
                 "output_tokens": 9,
             },
         ],
-        stage_context,
+        run_context,
     )
 
     assert [row["estimated_input_tokens"] for row in rows] == [101, 17]
@@ -76,17 +117,17 @@ async def test_declared_tokens_take_precedence_and_skip_tokenizer(
 
 
 async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
-    stage_context,
+    run_context,
 ) -> None:
     rows, _ = await _normalize(
-        LongbenchV1Normalization(),
+        LongbenchV1Normalization,
         [
             {
                 "question": "one two",
                 "usage": {"prompt_tokens": 8, "completion_tokens": 99},
             }
         ],
-        stage_context,
+        run_context,
         settings={"output_tokens": 17},
     )
     assert rows[0]["estimated_input_tokens"] == 8
@@ -95,20 +136,20 @@ async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
 
     with pytest.raises(ValueError, match="completion_tokens"):
         await _normalize(
-            LongbenchV1Normalization(),
+            LongbenchV1Normalization,
             [
                 {
                     "question": "one two",
                     "usage": {"prompt_tokens": 8, "completion_tokens": -1},
                 }
             ],
-            stage_context,
+            run_context,
             settings={"output_tokens": 17},
         )
 
 
 async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
-    stage_context,
+    run_context,
     monkeypatch,
 ) -> None:
     calls = []
@@ -119,11 +160,11 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
             return [len(value.split()) for value in values]
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
+        "perf_benchmark.pipeline.streaming.ModelTokenizer",
         lambda _path, **kwargs: BatchTokenizer(),
     )
     rows, _ = await _normalize(
-        OpenQANormalization(),
+        OpenQANormalization,
         [
             {
                 "question": "already counted",
@@ -136,7 +177,7 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
                 "chatgpt_answers": ["three"],
             },
         ],
-        stage_context,
+        run_context,
     )
 
     assert [row["estimated_input_tokens"] for row in rows] == [30, 2]
@@ -155,12 +196,12 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
 )
 async def test_dataset_token_fields_reject_invalid_values(
     record,
-    stage_context,
+    run_context,
     tokenizer_path,
 ) -> None:
     with pytest.raises((TypeError, ValueError), match="token"):
         await _normalize(
-            OpenQANormalization(),
+            OpenQANormalization,
             [
                 {
                     "question": "question",
@@ -168,7 +209,7 @@ async def test_dataset_token_fields_reject_invalid_values(
                     **record,
                 }
             ],
-            stage_context,
+            run_context,
             tokenizer_path,
         )
 
@@ -186,7 +227,7 @@ async def _payload(ctx, row, name="request"):
     ("plugin", "record", "settings", "kind", "payload", "input_tokens", "output_tokens"),
     [
         (
-            GSM8KNormalization(),
+            GSM8KNormalization,
             {"question": "one two", "answer": "three four"},
             {},
             "chat",
@@ -205,7 +246,7 @@ async def _payload(ctx, row, name="request"):
             2,
         ),
         (
-            LongbenchV1Normalization(),
+            LongbenchV1Normalization,
             {"question": "one two"},
             {"output_tokens": 17},
             "chat",
@@ -214,7 +255,7 @@ async def _payload(ctx, row, name="request"):
             None,
         ),
         (
-            LongAlpacaNormalization(),
+            LongAlpacaNormalization,
             {"instruction": "one two", "input": "three", "output": "four five"},
             {},
             "chat",
@@ -223,7 +264,7 @@ async def _payload(ctx, row, name="request"):
             2,
         ),
         (
-            EmbeddingNormalization(),
+            EmbeddingNormalization,
             {"input": ["one two", "three"]},
             {},
             "embedding",
@@ -232,7 +273,7 @@ async def _payload(ctx, row, name="request"):
             0,
         ),
         (
-            RerankNormalization(),
+            RerankNormalization,
             {"query": "one", "documents": ["two three", "four"]},
             {},
             "rerank",
@@ -250,10 +291,10 @@ async def test_builtin_normalizers_map_valid_rows(
     payload,
     input_tokens,
     output_tokens,
-    stage_context,
+    run_context,
     tokenizer_path,
 ) -> None:
-    rows, ctx = await _normalize(plugin, [record], stage_context, tokenizer_path, settings)
+    rows, ctx = await _normalize(plugin, [record], run_context, tokenizer_path, settings)
     assert len(rows) == 1
     assert rows[0]["input_kind"] == kind
     assert rows[0]["context_mode"] == "snapshot"
@@ -265,11 +306,11 @@ async def test_builtin_normalizers_map_valid_rows(
 @pytest.mark.parametrize(
     ("plugin", "record", "settings", "message"),
     [
-        (GSM8KNormalization(), {"question": "q"}, {}, "answer"),
-        (LongbenchV1Normalization(), {"question": "q"}, {}, "output_tokens"),
-        (LongAlpacaNormalization(), {"instruction": "q", "output": 3}, {}, "output"),
-        (EmbeddingNormalization(), {"input": []}, {}, "input"),
-        (RerankNormalization(), {"query": "q", "documents": [3]}, {}, "documents"),
+        (GSM8KNormalization, {"question": "q"}, {}, "answer"),
+        (LongbenchV1Normalization, {"question": "q"}, {}, "output_tokens"),
+        (LongAlpacaNormalization, {"instruction": "q", "output": 3}, {}, "output"),
+        (EmbeddingNormalization, {"input": []}, {}, "input"),
+        (RerankNormalization, {"query": "q", "documents": [3]}, {}, "documents"),
     ],
 )
 async def test_builtin_normalizers_reject_invalid_rows(
@@ -277,11 +318,11 @@ async def test_builtin_normalizers_reject_invalid_rows(
     record,
     settings,
     message,
-    stage_context,
+    run_context,
     tokenizer_path,
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
-        await _normalize(plugin, [record], stage_context, tokenizer_path, settings)
+        await _normalize(plugin, [record], run_context, tokenizer_path, settings)
 
 
 _CONVERSATION = {
@@ -308,13 +349,13 @@ async def test_sharegpt_context_modes(
     mode,
     turns,
     has_recorded,
-    stage_context,
+    run_context,
     tokenizer_path,
 ) -> None:
     rows, ctx = await _normalize(
-        ShareGPTNormalization(),
+        ShareGPTNormalization,
         [_CONVERSATION],
-        stage_context,
+        run_context,
         tokenizer_path,
         settings,
     )
@@ -351,30 +392,30 @@ async def test_sharegpt_context_modes(
     ],
 )
 async def test_sharegpt_rejects_incomplete_or_misordered_pairs(
-    conversation, stage_context, tokenizer_path
+    conversation, run_context, tokenizer_path
 ) -> None:
     with pytest.raises(ValueError, match="pairs|alternate"):
         await _normalize(
-            ShareGPTNormalization(),
+            ShareGPTNormalization,
             [{"id": "bad", "conversations": conversation}],
-            stage_context,
+            run_context,
             tokenizer_path,
         )
 
 
-async def test_sharegpt_live_requires_multi_turn(stage_context, tokenizer_path) -> None:
+async def test_sharegpt_live_requires_multi_turn(run_context, tokenizer_path) -> None:
     with pytest.raises(ValueError, match="requires multi_turn"):
         await _normalize(
-            ShareGPTNormalization(),
+            ShareGPTNormalization,
             [_CONVERSATION],
-            stage_context,
+            run_context,
             tokenizer_path,
             {"live_continuation": True},
         )
 
 
 async def test_sharegpt_uses_message_token_counts_without_tokenizer(
-    stage_context,
+    run_context,
     monkeypatch,
 ) -> None:
     conversation = {
@@ -389,13 +430,13 @@ async def test_sharegpt_uses_message_token_counts_without_tokenizer(
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
+        "perf_benchmark.pipeline.streaming.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(
-        ShareGPTNormalization(),
+        ShareGPTNormalization,
         [conversation],
-        stage_context,
+        run_context,
     )
 
     assert rows[0]["estimated_input_tokens"] == 7

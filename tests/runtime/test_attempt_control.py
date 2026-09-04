@@ -8,42 +8,67 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.pipeline.context import (
+    ExecutorContext,
+    MetricsContext,
+    SaverContext,
+)
+from perf_benchmark.pipeline.contracts.executor import AttemptPlan, ExecutorTrial
+from perf_benchmark.pipeline.contracts.facts import (
+    LoadProfile,
+    ResourceLimits,
+    TrialFact,
+    TrialSchedulingFact,
+)
+from perf_benchmark.pipeline.contracts.scheduler import SessionAdmission, StopPlan, TrialPlan
 from perf_benchmark.pipeline.execution import ExecutionEngine
-from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
-from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, parse_common_settings
+from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
+from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings as parse_metrics
 from perf_benchmark.pipeline.metrics import MetricsRuntime
-from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import TrialPolicy
-from perf_benchmark.runtime.attempt import AttemptPlan
-from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+from perf_benchmark.plugins.saver.sqlite import SQLiteSaver, parse_settings as parse_saver
 
 
-class SessionScheduler(TrialPolicy):
-    def __init__(self, settings=None):
-        super().__init__(
-            settings or {},
-            {
-                "scheduler_mode": "multi-turn-closed-loop",
-                "max_pending_requests": 8,
-                "max_concurrency": 1,
-            },
-            None,
+def _trial_plan() -> TrialPlan:
+    return TrialPlan(
+        "attempt control",
+        StopPlan(session_count=1),
+        ResourceLimits(
+            ready_capacity=1,
+            max_pending_sessions=1,
+            max_pending_requests=8,
+        ),
+        LoadProfile(
+            mode="multi-turn-closed-loop",
+            target_concurrency=1,
+            max_active_sessions=1,
+            max_concurrency=1,
         )
+    )
+
+
+class SessionScheduler(StandardTurnStrategy):
+    def __init__(self, settings=None):
+        parsed = parse_common_settings(settings or {}, allowed=set())
+        super().__init__(parsed, _trial_plan(), perf_counter_ns())
 
 
 @asynccontextmanager
-async def execution(run_context, url, settings, policy=None, executor=None, count=2, mode="live"):
+async def execution(
+    run_context,
+    url,
+    settings,
+    policy=None,
+    executor=None,
+    count=2,
+    mode="live",
+):
     run = Run(name="attempts")
     run.prepare()
     run.start()
     ctx = run_context("scheduler", settings, run)
-    ctx.config["pipeline"].update(
-        {
-            "saver": {"plugin": "sqlite", "settings": {"path": "results.db"}},
-            "metrics": {"plugin": "standard", "settings": {"memory_limit": "64MB"}},
-        }
-    )
-    trial = Trial(parameters={"max_concurrency": 1})
+    trial = Trial(parameters={"load_profile": {"mode": "multi-turn-closed-loop"}})
     run.register_trial(trial)
     trial.start()
     turns = []
@@ -66,19 +91,29 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
     async with AsyncExitStack() as scope:
         scope.callback(ctx.payloads.close)
         scope.push_async_callback(ctx.events.close)
-        sink = await SQLiteSaver().open(run, ctx.stage("saver"))
+        sink = await SaverRuntime.create(
+            SQLiteSaver(parse_saver({"path": "results.db"})),
+            run,
+            SaverContext(ctx.base_dir, ctx.cancellation),
+        )
         scope.push_async_callback(sink.close)
-        metrics = await MetricsRuntime.create(StandardMetrics(), ctx.stage('metrics'), publish_results=sink.write_results)
+        metrics = await MetricsRuntime.create(
+            StandardMetrics(parse_metrics({"memory_limit": "64MB"})),
+            MetricsContext(ctx.cancellation),
+            publish_results=sink.write_results,
+        )
         scope.push_async_callback(metrics.close)
         collector = await metrics.open_trial(trial)
         scope.push_async_callback(collector.close)
         await sink.write_trial(trial)
-        runtime = HttpExecutorRuntime(
-            executor or OpenAIChatExecutor(), {"base_url": url, "model": "normal"}
+        executor_settings = validate({"base_url": url, "model": "normal"})
+        plugin = (executor or OpenAIChatExecutor)(executor_settings)
+        runtime = await plugin.create_runtime(
+            ExecutorTrial(trial.id),
+            ExecutorContext(ctx.cancellation),
         )
         trial_ctx = ctx.for_trial(run, trial, collector)
-        selected_policy = policy or SessionScheduler(settings)
-        selected_policy.settings.update(settings)
+        selected_policy = (policy or SessionScheduler)(settings)
         engine = ExecutionEngine(
             run,
             runtime,
@@ -86,7 +121,6 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
             sink,
             trial_ctx,
             selected_policy,
-            ctx.stage("scheduler"),
         )
         scope.push_async_callback(engine.close)
         await engine.open()
@@ -95,8 +129,27 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
         trial.finish(
             cancellation_reason=ctx.cancellation.reason if ctx.cancellation.is_cancelled() else None
         )
-        points = await collector.finalize(trial)
-        await sink.write_trial(trial)
+        gate = selected_policy.attempts
+        fact = TrialFact(
+            trial.id,
+            trial.status,
+            _trial_plan().load_profile,
+            _trial_plan().resources,
+            None,
+            _trial_plan().repetition,
+            TrialSchedulingFact(
+                offered_sessions=1,
+                admitted_sessions=1,
+                completed_sessions=1,
+                offered_attempts=gate.offered,
+                admitted_attempts=gate.admitted,
+                completed_attempts=gate.completed,
+                demand_exhausted=True,
+                termination_reason="session_count_reached",
+            ),
+        )
+        points = await collector.finalize(trial, fact)
+        await sink.write_trial(trial, fact)
         await sink.write_metric_points(points)
         run.observe_trial(trial)
         run.finish()
@@ -125,7 +178,7 @@ async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
     calls = 0
 
     class Policy(SessionScheduler):
-        def plan_attempt(self, turn, attempt, ctx):
+        def plan_attempt(self, turn, attempt):
             return AttemptPlan(expected_status="failed") if attempt == 1 else AttemptPlan()
 
     async def handler(request):
@@ -143,10 +196,11 @@ async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
             run_context,
             str(server.make_url("")),
             {"retry": {"max_attempts": 2, "delay_s": 0}},
-            Policy(),
+            Policy,
             count=1,
         ) as (engine, session, ctx, sink, collector):
-            await engine.run(session)
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
             assert calls == 2
             assert session.status == ("succeeded" if final_succeeds else "failed")
         assert engine.domain_run.status == session.status
@@ -157,10 +211,10 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
     calls, requests = [], []
 
     class Executor(OpenAIChatExecutor):
-        def build_request(self, turn, history, options, ctx):
-            spec = super().build_request(turn, history, options, ctx)
-            calls.append((turn.id, options["attempt"], spec.parameters["model"]))
-            if fault == "model" and turn.id == "turn-0" and options["attempt"] == 1:
+        def build_request(self, value, settings):
+            spec = super().build_request(value, settings)
+            calls.append((value.turn.id, value.attempt, spec.parameters["model"]))
+            if fault == "model" and value.turn.id == "turn-0" and value.attempt == 1:
                 spec.parameters["model"] = "invalid"
             return spec
 
@@ -185,14 +239,15 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
     async with TestServer(app) as server:
-        async with execution(run_context, str(server.make_url("")), {}, Policy(), Executor()) as (
+        async with execution(run_context, str(server.make_url("")), {}, Policy, Executor) as (
             engine,
             session,
             ctx,
             sink,
             collector,
         ):
-            await engine.run(session)
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
             assert session.status == "succeeded"
             assert calls == [
                 ("turn-0", 1, "normal"),
@@ -226,7 +281,7 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
     requests, release = [], asyncio.Event()
 
     class Policy(SessionScheduler):
-        def plan_attempt(self, turn, attempt, ctx):
+        def plan_attempt(self, turn, attempt):
             if turn.ordinal == 0:
                 return AttemptPlan(
                     after_outputs=2,
@@ -258,9 +313,12 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
                 run_context,
                 str(server.make_url("")),
                 {"continue_on_cancel": True, "retain_partial": retain},
-                Policy(),
+                Policy,
             ) as (engine, session, ctx, sink, collector):
-                await asyncio.wait_for(engine.run(session), 3)
+                now = perf_counter_ns()
+                await asyncio.wait_for(
+                    engine.run(session, SessionAdmission(now, now)), 3
+                )
                 assert session.status == "succeeded"
                 assert session.turns[0].scenario_passed is True
                 assert session.turns[0].status == ("failed" if action == "fail" else "cancelled")
@@ -358,7 +416,8 @@ async def test_unmet_scene_fails_run_without_rewriting_request(control, actual_s
             {"control": control},
             count=1,
         ) as (engine, session, ctx, sink, collector):
-            await engine.run(session)
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
             assert session.status == "failed"
             assert session.turns[0].status == actual_status
             assert session.turns[0].scenario_passed is False

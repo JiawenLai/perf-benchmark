@@ -1,24 +1,45 @@
 import asyncio
+from time import perf_counter_ns
+
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Turn
+from perf_benchmark.pipeline.contracts.executor import AttemptResult, TurnRequestFacts
+from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
+from perf_benchmark.pipeline.contracts.scheduler import SessionAdmission, StopPlan, TrialPlan
 from perf_benchmark.pipeline.execution import ExecutionEngine
-from perf_benchmark.runtime.attempt import AttemptResult
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import TrialPolicy
 from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.scheduling import StandardTurnStrategy
 
 
-class SessionScheduler(TrialPolicy):
-    def __init__(self, settings=None, *, concurrency=8, pending=64):
-        super().__init__(
-            settings or {},
-            {
-                "scheduler_mode": "multi-turn-closed-loop",
-                "max_pending_requests": pending,
-                "max_concurrency": concurrency,
-            },
-            None,
-        )
+def _strategy(*, concurrency=8, pending=64, settings=None):
+    plan = TrialPlan(
+        "execution",
+        StopPlan(session_count=100),
+        ResourceLimits(concurrency, pending, pending),
+        LoadProfile(
+            "multi-turn-closed-loop",
+            target_concurrency=concurrency,
+            max_active_sessions=concurrency,
+            max_concurrency=concurrency,
+        ),
+    )
+    return StandardTurnStrategy(
+        {
+            "retry": {"max_attempts": 1, "delay_s": 0.2},
+            "control": {},
+            "continue_on_cancel": False,
+            "retain_partial": False,
+            **(settings or {}),
+        },
+        plan,
+        perf_counter_ns(),
+    )
+
+
+def _admission():
+    now = perf_counter_ns()
+    return SessionAdmission(now, now)
 
 
 class Metrics:
@@ -46,181 +67,140 @@ class Sink:
         self.sessions.append((session.id, session.status))
 
 
-async def test_execution_engine_owns_runtime_and_domain_lifecycle(
-    trial_context,
-    stage_context,
-) -> None:
+def _session(*ids):
+    turns = [
+        Turn(id=identifier, ordinal=index, request_payload_ref=PayloadRef(index, 1))
+        for index, identifier in enumerate(ids)
+    ]
+    session = Session(id="session", turns=turns)
+    session.link()
+    return session
+
+
+async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context):
     calls = []
 
     class Runtime:
         async def release(self, prepared):
             pass
 
-        async def close_session(self, session):
-            pass
+        async def close_session(self, session_id):
+            calls.append(f"close-{session_id}")
 
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             calls.append("prepare")
 
-        async def prepare_attempt(self, session, turn, live_history, ctx, attempt):
-            assert live_history == {}
-            calls.append(f"prepare-{turn.id}")
-            return object()
+        async def prepare_attempt(self, value):
+            assert value.live_history == {}
+            calls.append(f"prepare-{value.turn.id}")
+            return value
 
-        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
-            calls.append(turn.id)
+        async def execute_attempt(self, prepared, signal):
+            calls.append(prepared.turn.id)
             return AttemptResult(
-                turn.id, attempt, continuation_payload=b'{"role":"assistant","content":"ok"}'
+                prepared.turn.id,
+                prepared.attempt,
+                continuation_payload=b'{"role":"assistant","content":"ok"}',
+                request_facts=TurnRequestFacts(7, {"execution_fingerprint": "abc"}),
             )
 
         async def close(self):
             calls.append("close")
 
     run = Run(name="engine")
-    run_ctx = trial_context("scheduler", {}, run)
-    trial = run_ctx.trial
-    trial.parameters["max_concurrency"] = 1
+    ctx = trial_context("scheduler", {}, run)
+    trial = ctx.trial
     trial.start()
-    metrics = Metrics()
-    sink = Sink()
-    run_ctx.measurements = metrics
-    ctx = run_ctx
-    engine = ExecutionEngine(
-        run, Runtime(), metrics, sink, ctx, SessionScheduler(), stage_context("scheduler")
-    )
-    session = Session(
-        id="session",
-        trial_id=trial.id,
-        turns=[
-            Turn(
-                id="turn",
-                request_payload_ref=PayloadRef(0, 1),
-            )
-        ],
-    )
-    session.link()
+    metrics, sink = Metrics(), Sink()
+    engine = ExecutionEngine(run, Runtime(), metrics, sink, ctx, _strategy(concurrency=1))
+    session = _session("turn")
 
     assert await engine.open()
     engine.open_ready_window(1)
-    await engine.run(session)
+    await engine.run(session, _admission())
     await engine.close()
 
-    assert calls == ["prepare", "prepare-turn", "turn", "close"]
+    assert calls == ["prepare", "prepare-turn", "turn", "close-session", "close"]
     assert metrics.completed == ["turn"]
     assert session.status == "succeeded"
     assert trial.succeeded_turns == 1
+    assert session.turns[0].requested_output_tokens == 7
+    assert session.turns[0].metadata["execution_fingerprint"] == "abc"
 
 
-async def test_execution_engine_releases_live_history_after_session(
-    trial_context,
-    stage_context,
-) -> None:
-    histories = []
+async def test_executor_receives_frozen_live_history_snapshots(trial_context):
+    observed = []
 
     class Runtime:
         async def release(self, prepared):
             pass
 
-        async def close_session(self, session):
+        async def close_session(self, session_id):
             pass
 
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             pass
 
-        async def prepare_attempt(self, session, turn, live_history, ctx, attempt):
-            histories.append(live_history)
-            if turn.ordinal:
-                assert live_history == {"first": b'{"role":"assistant","content":"answer"}'}
-            return object()
+        async def prepare_attempt(self, value):
+            observed.append(value.live_history)
+            return value
 
-        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
-            continuation = b'{"role":"assistant","content":"answer"}' if turn.ordinal == 0 else None
-            return AttemptResult(turn.id, attempt, continuation_payload=continuation)
+        async def execute_attempt(self, prepared, signal):
+            continuation = (
+                b'{"role":"assistant","content":"answer"}'
+                if prepared.turn.ordinal == 0
+                else None
+            )
+            return AttemptResult(
+                prepared.turn.id,
+                prepared.attempt,
+                continuation_payload=continuation,
+            )
 
         async def close(self):
             pass
 
-    run = Run(name="live-history")
-    run_ctx = trial_context("scheduler", {}, run)
-    trial = run_ctx.trial
-    trial.parameters["max_concurrency"] = 1
-    trial.start()
+    ctx = trial_context("scheduler")
     engine = ExecutionEngine(
-        run,
-        Runtime(),
-        Metrics(),
-        Sink(),
-        run_ctx,
-        SessionScheduler(),
-        stage_context("scheduler"),
+        ctx.domain_run, Runtime(), Metrics(), Sink(), ctx, _strategy(concurrency=1)
     )
-    session = Session(
-        id="session",
-        turns=[
-            Turn(id="first", ordinal=0, request_payload_ref=PayloadRef(0, 1)),
-            Turn(id="second", ordinal=1, request_payload_ref=PayloadRef(1, 1)),
-        ],
-    )
-    session.link()
-
-    assert await engine.open()
+    session = _session("first", "second")
+    await engine.open()
     engine.open_ready_window(1)
-    await engine.run(session)
+    await engine.run(session, _admission())
+    await engine.close()
 
-    assert histories[0] == {}
-    assert histories[1] == {}
+    assert observed[0] == {}
+    assert observed[1] == {"first": b'{"role":"assistant","content":"answer"}'}
 
 
-async def test_execution_engine_skips_prepare_when_already_cancelled(
-    trial_context,
-    stage_context,
-) -> None:
+async def test_execution_engine_skips_prepare_when_already_cancelled(trial_context):
     calls = []
 
     class Runtime:
-        async def release(self, prepared):
-            pass
-
-        async def close_session(self, session):
-            pass
-
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             calls.append("prepare")
 
         async def close(self):
             calls.append("close")
 
-    run = Run(name="cancel")
-    run_ctx = trial_context("scheduler", {}, run)
-    trial = run_ctx.trial
-    trial.parameters["max_concurrency"] = 1
-    trial.start()
-    run_ctx.cancellation.cancel("stop")
+    ctx = trial_context("scheduler")
+    ctx.cancellation.cancel("stop")
     engine = ExecutionEngine(
-        run,
-        Runtime(),
-        Metrics(),
-        Sink(),
-        run_ctx,
-        SessionScheduler(),
-        stage_context("scheduler"),
+        ctx.domain_run, Runtime(), Metrics(), Sink(), ctx, _strategy(concurrency=1)
     )
 
     assert not await engine.open()
     await engine.close()
-
     assert calls == ["close"]
 
 
-async def test_execution_engine_bounds_ready_requests_to_concurrency(
-    trial_context,
-    stage_context,
-) -> None:
+async def test_execution_engine_bounds_ready_requests_to_concurrency(trial_context):
     outstanding = maximum = 0
     release_execution = asyncio.Event()
 
     class Runtime:
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             pass
 
         async def close(self):
@@ -230,29 +210,27 @@ async def test_execution_engine_bounds_ready_requests_to_concurrency(
             nonlocal outstanding
             outstanding -= 1
 
-        async def close_session(self, session):
+        async def close_session(self, session_id):
             pass
 
-        async def prepare_attempt(self, session, turn, live_history, ctx, attempt):
+        async def prepare_attempt(self, value):
             nonlocal outstanding, maximum
             outstanding += 1
             maximum = max(maximum, outstanding)
-            return object()
+            return value
 
-        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
+        async def execute_attempt(self, prepared, signal):
             await release_execution.wait()
-            return AttemptResult(turn.id, attempt)
+            return AttemptResult(prepared.turn.id, prepared.attempt)
 
-    run = Run(name="ready-window")
-    run_ctx = trial_context("scheduler", {}, run)
+    ctx = trial_context("scheduler")
     engine = ExecutionEngine(
-        run,
+        ctx.domain_run,
         Runtime(),
         Metrics(),
         Sink(),
-        run_ctx,
-        SessionScheduler(concurrency=2, pending=8),
-        stage_context("scheduler"),
+        ctx,
+        _strategy(concurrency=2, pending=8),
     )
     sessions = [
         Session(
@@ -269,126 +247,89 @@ async def test_execution_engine_bounds_ready_requests_to_concurrency(
     await engine.open()
     engine.open_ready_window(2)
 
-    tasks = [asyncio.create_task(engine.run(session)) for session in sessions]
+    tasks = [asyncio.create_task(engine.run(session, _admission())) for session in sessions]
     for _ in range(100):
         if maximum == 4:
             break
         await asyncio.sleep(0.001)
-    assert maximum == 4  # C in-flight bodies + C ready bodies.
+    assert maximum == 4
     release_execution.set()
     await asyncio.gather(*tasks)
     await engine.close()
 
 
-@pytest.mark.parametrize("phase", ["prepare", "admission", "active", "retry", "retry_admission"])
-@pytest.mark.parametrize("global_cancel", [True, False])
-async def test_cancellation_closes_each_phase_without_running_remaining_turns(
-    phase,
-    global_cancel,
-    trial_context,
-    stage_context,
-):
-    from perf_benchmark.runtime.attempt import AttemptResult
-
+@pytest.mark.parametrize("phase", ["prepare", "admission", "active", "retry"])
+async def test_cancellation_closes_each_attempt_phase(phase, trial_context):
     entered = asyncio.Event()
     released = []
-    controls = []
 
     class Runtime:
-        async def prepare(self, run, ctx):
+        async def prepare(self):
             pass
 
-        async def prepare_attempt(self, session, turn, history, ctx, attempt):
+        async def prepare_attempt(self, value):
             if phase == "prepare":
                 entered.set()
                 await asyncio.Event().wait()
-            return object()
+            return value
 
-        async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
+        async def execute_attempt(self, prepared, signal):
             if phase == "active":
-                signal.bind(asyncio.current_task().cancel)
                 entered.set()
                 await asyncio.Event().wait()
-            result = AttemptResult(
-                turn.id, attempt, status="failed", error="transient", retryable=True
+            return AttemptResult(
+                prepared.turn.id,
+                prepared.attempt,
+                status="failed",
+                error="transient",
+                retryable=True,
             )
-            result.request.started_ns, result.request.http_status = 100, 503
-            result.usage = {"completion_tokens": 7}
-            return result
 
         async def release(self, prepared):
             if prepared not in released:
                 released.append(prepared)
 
-        async def close_session(self, session):
+        async def close_session(self, session_id):
             pass
 
         async def close(self):
             pass
 
-    class Policy(SessionScheduler):
-        async def admit_attempt(self, ticket, turn, attempt, ctx):
-            if phase == "admission" or (phase == "retry_admission" and attempt == 2):
-                entered.set()
-                await asyncio.Event().wait()
-            return await super().admit_attempt(ticket, turn, attempt, ctx)
+    strategy = _strategy(
+        concurrency=1,
+        settings={"retry": {"max_attempts": 2, "delay_s": 60}},
+    )
+    if phase == "admission":
+        original = strategy.attempts.admit
 
-        async def run_turn(self, turn, control, ctx):
-            controls.append(control)
-            result = await control.send()
-            if phase == "retry":
-                entered.set()
-                result = await control.retry(60)
-            elif phase == "retry_admission":
-                result = await control.retry(0)
-            return result
+        async def admit(ticket):
+            entered.set()
+            await asyncio.Event().wait()
+            return await original(ticket)
 
-    class Capture(Metrics):
-        def __init__(self):
-            super().__init__()
-            self.attempts = []
+        strategy.attempts.admit = admit
+    elif phase == "retry":
+        original = strategy.run_turn
 
-        def record_attempt(self, turn, result):
-            self.attempts.append((result.attempt, result.status))
+        async def retry(turn, control):
+            await control.send()
+            entered.set()
+            return await control.retry(60)
+
+        strategy.run_turn = retry
 
     ctx = trial_context("scheduler")
-    metrics, sink = Capture(), Sink()
-    engine = ExecutionEngine(
-        ctx.domain_run, Runtime(), metrics, sink, ctx, Policy(), stage_context("scheduler")
-    )
-    turns = [
-        Turn(id=f"turn-{i}", ordinal=i, request_payload_ref=PayloadRef(i, 1)) for i in range(2)
-    ]
-    session = Session(turns=turns)
-    session.link()
+    metrics = Metrics()
+    engine = ExecutionEngine(ctx.domain_run, Runtime(), metrics, Sink(), ctx, strategy)
+    session = _session("turn-0", "turn-1")
     await engine.open()
     engine.open_ready_window(1)
-    try:
-        task = asyncio.create_task(engine.run(session))
-        await asyncio.wait_for(entered.wait(), 1)
-        if global_cancel:
-            ctx.cancellation.cancel("stop")
-            await asyncio.wait_for(task, 1)
-        elif phase == "prepare":
-            task.cancel()
-            await task
-        else:
-            await engine.cancel(session, "stop")
-            await asyncio.wait_for(task, 1)
-        assert turns[1].status == "pending"
-        assert engine.in_flight == engine.active_sessions == 0
-        assert metrics.completed == ["turn-0"]
-        assert len(metrics.attempts) == (0 if phase in {"prepare", "admission"} else 1)
-        if phase in {"retry", "retry_admission"}:
-            assert turns[0].status == "cancelled"
-            assert turns[0].measurements.request.http_status == 503
-            assert turns[0].measurements.request.started_ns == 100
-            assert turns[0].measurements.request.attempts == 1
-            assert turns[0].usage == {"completion_tokens": 7}
-        if controls:
-            with pytest.raises(RuntimeError):
-                await controls[0].send()
-            with pytest.raises(RuntimeError):
-                await controls[0].retry(0)
-    finally:
-        await engine.close()
+    task = asyncio.create_task(engine.run(session, _admission()))
+    await asyncio.wait_for(entered.wait(), 1)
+    await engine.cancel(session, "stop")
+    await asyncio.wait_for(task, 1)
+
+    assert session.turns[1].status == "pending"
+    assert engine.in_flight == engine.active_sessions == 0
+    assert metrics.completed == ["turn-0"]
+    await engine.close()

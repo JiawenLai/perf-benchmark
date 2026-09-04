@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from pathlib import Path
-import re
+from typing import Protocol
 
 import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import LOADER_BATCH_LOADED
-
-SOURCE_ORDER_COLUMN = "__perf_source_order"
+from perf_benchmark.pipeline.context import LoaderContext
+from perf_benchmark.pipeline.contracts.loader import (
+    LoaderPlugin,
+    RawBatchSource,
+    SOURCE_ORDER_COLUMN,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,23 +31,21 @@ def _next(iterator):
         return _END
 
 
-def _natural_path_key(path: Path) -> tuple[tuple[int, int | str], ...]:
-    return tuple(
-        (1, int(part)) if part.isdigit() else (0, part.casefold())
-        for part in re.split(r"(\d+)", path.name)
-    )
+class _EventSink(Protocol):
+    async def emit(self, name: str, **values: object) -> None: ...
 
 
-class PreparedDatasetSource:
-    def __init__(self, dataset, batch_rows: int, ctx) -> None:
-        if batch_rows <= 0:
-            raise ValueError("hf-datasets batch_rows must be positive")
-        self._dataset = dataset.with_format("arrow")
-        self._batch_rows = batch_rows
+class _HostedDatasetSource:
+    def __init__(
+        self,
+        raw: RawBatchSource,
+        ctx: LoaderContext,
+        events: _EventSink,
+    ) -> None:
+        self._raw = raw
         self._ctx = ctx
-        self._raw_schema = dataset.features.arrow_schema
-        if SOURCE_ORDER_COLUMN in self._raw_schema.names:
-            raise ValueError(f"loader data contains reserved column {SOURCE_ORDER_COLUMN}")
+        self._events = events
+        self._raw_schema = raw.schema
         self._consumed = False
         self._closed = False
 
@@ -51,70 +53,62 @@ class PreparedDatasetSource:
     def schema(self) -> pa.Schema:
         return self._raw_schema.append(pa.field(SOURCE_ORDER_COLUMN, pa.int64(), False))
 
-    async def batches(self):
+    async def batches(self) -> AsyncIterator[pa.RecordBatch]:
         if self._consumed:
             raise RuntimeError("dataset source can only be consumed once")
         self._consumed = True
-        iterator = iter(self._dataset.iter(batch_size=self._batch_rows))
+        iterator = iter(self._raw.batches())
         order = 0
         batch_index = 0
-        while not self._closed:
+        while not self._closed and not self._ctx.cancellation.is_cancelled():
             value = await asyncio.to_thread(_next, iterator)
             if value is _END:
                 break
-            if not isinstance(value, pa.Table):
-                raise TypeError("Hugging Face dataset did not produce an Arrow table")
-            for batch in value.to_batches(max_chunksize=self._batch_rows):
-                if not batch.schema.equals(self._raw_schema, check_metadata=False):
-                    raise TypeError("dataset batches do not have one Arrow schema")
-                orders = pa.array(range(order, order + batch.num_rows), type=pa.int64())
-                order += batch.num_rows
-                output = batch.append_column(SOURCE_ORDER_COLUMN, orders)
-                await self._ctx.events.emit(
-                    LOADER_BATCH_LOADED,
-                    stage="loader",
-                    data={
-                        "batch_index": batch_index,
-                        "rows": output.num_rows,
-                        "source_bytes": output.nbytes,
-                        "source_kind": "hf-datasets",
-                    },
-                )
-                batch_index += 1
-                yield output
+            if not isinstance(value, pa.RecordBatch):
+                raise TypeError("loader source must produce Arrow RecordBatch values")
+            if not value.schema.equals(self._raw_schema, check_metadata=False):
+                raise TypeError("dataset batches do not have one Arrow schema")
+            orders = pa.array(range(order, order + value.num_rows), type=pa.int64())
+            order += value.num_rows
+            output = value.append_column(SOURCE_ORDER_COLUMN, orders)
+            await self._events.emit(
+                LOADER_BATCH_LOADED,
+                stage="loader",
+                data={
+                    "batch_index": batch_index,
+                    "rows": output.num_rows,
+                    "source_bytes": output.nbytes,
+                },
+            )
+            batch_index += 1
+            yield output
 
     async def close(self) -> None:
+        if self._closed:
+            return
         self._closed = True
+        await self._raw.close()
 
 
-def resolve_local_files(
-    value: str | list[str] | tuple[str, ...],
-    *,
-    base_dir: Path,
-    suffixes: frozenset[str],
-) -> tuple[Path, ...]:
-    requested = (value,) if isinstance(value, str) else tuple(value)
-    files: list[Path] = []
-    for item in requested:
-        if not isinstance(item, str) or not item:
-            raise TypeError("data_files must contain paths")
-        path = Path(item).expanduser()
-        if not path.is_absolute():
-            path = base_dir / path
-        path = path.resolve()
-        if path.is_dir():
-            files.extend(
-                candidate
-                for candidate in sorted(path.iterdir(), key=_natural_path_key)
-                if candidate.is_file() and candidate.suffix.lower() in suffixes
-            )
-        elif path.is_file() and path.suffix.lower() in suffixes:
-            files.append(path)
-        else:
-            raise ValueError(f"unsupported or missing dataset path: {path}")
-    if not files:
-        raise ValueError("dataset contains no supported files")
-    return tuple(files)
+class LoaderHost:
+    def __init__(self, plugin: LoaderPlugin, *, events: _EventSink) -> None:
+        self._plugin = plugin
+        self._events = events
+
+    async def open(self, ctx: LoaderContext) -> _HostedDatasetSource:
+        raw = await self._plugin.open(ctx)
+        try:
+            schema = raw.schema
+            if not isinstance(schema, pa.Schema):
+                raise TypeError("loader source schema must be an Arrow schema")
+            if SOURCE_ORDER_COLUMN in schema.names:
+                raise ValueError(
+                    f"loader data contains reserved column {SOURCE_ORDER_COLUMN}"
+                )
+        except BaseException:
+            await raw.close()
+            raise
+        return _HostedDatasetSource(raw, ctx, self._events)
 
 
-__all__ = ["PreparedDatasetSource", "SOURCE_ORDER_COLUMN", "resolve_local_files"]
+__all__ = ["LoaderHost", "SOURCE_ORDER_COLUMN"]

@@ -8,8 +8,10 @@ import pytest
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.streaming import NormalizationHost
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
+    parse_settings,
 )
 
 
@@ -36,12 +38,20 @@ def _record(identifier, session, created, content="hello"):
     }
 
 
-async def _normalize(records, stage_context, settings=None, *, batches=False):
+async def _normalize(records, run_context, settings=None, *, batches=False):
     run = Run(name="openai-messages")
-    ctx = stage_context("normalization", settings or {}, run)
+    values = settings or {}
+    ctx = run_context("normalization", values, run)
+    plugin_ctx = ctx.normalization_context()
     source = _Source(records if batches else [records])
     rows = []
-    async for batch in OpenAIMessagesNormalization().transform(source, run, ctx):
+    host = NormalizationHost(
+        OpenAIMessagesNormalization(parse_settings(values)),
+        run_id=run.id,
+        payloads=ctx.payloads,
+        events=ctx.events,
+    )
+    async for batch in host.transform(source, plugin_ctx):
         rows.extend(batch.to_pylist())
     return rows, ctx
 
@@ -53,11 +63,11 @@ async def _payload(ctx, row):
 
 
 async def test_single_turn_keeps_same_token_name_in_separate_sessions(
-    stage_context,
+    run_context,
 ) -> None:
     first = _record("request-1", "source-session", 1_700_000_000)
     second = _record("request-2", "source-session", "2023-11-14T22:13:21Z")
-    rows, _ = await _normalize([[first], [second]], stage_context, batches=True)
+    rows, _ = await _normalize([[first], [second]], run_context, batches=True)
     assert len({row["session_id"] for row in rows}) == 2
     assert [json.loads(row["metadata_json"])["source_session_id"] for row in rows] == [
         "source-session",
@@ -68,7 +78,7 @@ async def test_single_turn_keeps_same_token_name_in_separate_sessions(
     assert all(row["created_at"].tzinfo is not None for row in rows)
 
 
-async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context) -> None:
+async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(run_context) -> None:
     record = _record("request", "session", 1_700_000_000)
     record["messages"] = [
         {"role": "system", "content": "system"},
@@ -92,7 +102,7 @@ async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context
         }
     ]
     record["tool_choice"] = {"type": "function", "function": {"name": "lookup"}}
-    rows, ctx = await _normalize([record], stage_context)
+    rows, ctx = await _normalize([record], run_context)
     payload = await _payload(ctx, rows[0])
     assert payload["messages"][0]["role"] == "system"
     assert payload["messages"][1]["tool_calls"] == record["messages"][1]["tool_calls"]
@@ -102,7 +112,7 @@ async def test_snapshot_preserves_tools_tool_choice_and_tool_calls(stage_context
 
 
 async def test_declared_top_level_and_message_counts_skip_tokenizer(
-    stage_context,
+    run_context,
     monkeypatch,
 ) -> None:
     record = _record("request", "session", 1_700_000_000)
@@ -117,23 +127,23 @@ async def test_declared_top_level_and_message_counts_skip_tokenizer(
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.plugins.normalization._support.ModelTokenizer",
+        "perf_benchmark.pipeline.streaming.ModelTokenizer",
         unexpected_load,
     )
-    rows, _ = await _normalize([record, message_counted], stage_context)
+    rows, _ = await _normalize([record, message_counted], run_context)
 
     assert [row["estimated_input_tokens"] for row in rows] == [23, 13]
     assert [row["reference_output_tokens"] for row in rows] == [5, None]
 
 
-async def test_multi_turn_emits_created_order_keys_without_sorting(stage_context) -> None:
+async def test_multi_turn_emits_created_order_keys_without_sorting(run_context) -> None:
     records = [
         _record("a-later", "session-a", 30),
         _record("b-only", "session-b", 20),
         _record("a-earlier", "session-a", 10),
         _record("a-tied", "session-a", 10),
     ]
-    rows, _ = await _normalize(records, stage_context, {"multi_turn": True})
+    rows, _ = await _normalize(records, run_context, {"multi_turn": True})
     source_ids = [json.loads(row["metadata_json"])["source_turn_id"] for row in rows]
     assert source_ids == ["a-later", "b-only", "a-earlier", "a-tied"]
     assert [row["turn_order_key"] for row in rows] == [30_000_000, 20_000_000, 10_000_000, 10_000_000]
@@ -141,11 +151,11 @@ async def test_multi_turn_emits_created_order_keys_without_sorting(stage_context
     assert rows[1]["session_id"] != rows[0]["session_id"]
 
 
-async def test_live_continuation_is_explicitly_unsupported(stage_context) -> None:
+async def test_live_continuation_is_explicitly_unsupported(run_context) -> None:
     with pytest.raises(ValueError, match="does not support live_continuation"):
         await _normalize(
             [_record("one", "session", 10)],
-            stage_context,
+            run_context,
             {"multi_turn": True, "live_continuation": True},
         )
 
@@ -160,8 +170,8 @@ async def test_live_continuation_is_explicitly_unsupported(stage_context) -> Non
         (lambda row: row.update(created="2026-01-01"), "timezone"),
     ],
 )
-async def test_invalid_records_fail(mutation, message, stage_context) -> None:
+async def test_invalid_records_fail(mutation, message, run_context) -> None:
     record = _record("one", "session", 10)
     mutation(record)
     with pytest.raises((TypeError, ValueError), match=message):
-        await _normalize([record], stage_context)
+        await _normalize([record], run_context)

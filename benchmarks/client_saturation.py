@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, suppress
 import cProfile
 import gc
 from hashlib import sha256
@@ -37,23 +37,25 @@ from perf_benchmark.core.lifecycle import (
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.contracts.stages import TrialExecution
+from perf_benchmark.pipeline.contracts.executor import (
+    AttemptInput,
+    AttemptPlan,
+    AttemptResult,
+    ExecutorTrial,
+)
+from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
+from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime import response as response_decoder
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
-from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
-from perf_benchmark.runtime.attempt import AttemptResult, AttemptPlan, AttemptSignal
+from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution import emit_attempt_observations
-from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.pipeline.metrics import MetricsRuntime
-from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-    make_policy,
-    run_workload,
-    trial_parameters,
-)
+from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, run_workload
+from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 TEXT = "\u4f60abcdefg"
@@ -179,6 +181,19 @@ class Result:
             self.cancelled += 1
         else:
             self.failed += 1
+
+
+async def cancel_when_transport_active(result, cancellation):
+    terminal = ("succeeded", "failed", "cancelled")
+    while result.transport_outcomes["started"] <= sum(
+        result.transport_outcomes[name] for name in terminal
+    ):
+        if perf_counter_ns() >= result.end:
+            result.fatal = result.fatal or "cancel fault observed no active transport"
+            cancellation.cancel(result.fatal)
+            return
+        await asyncio.sleep(0)
+    cancellation.cancel("benchmark cancellation")
 
 
 class Recorder:
@@ -436,23 +451,28 @@ class GoDriver:
 
 
 class GoRuntime(HttpExecutorRuntime):
-    def __init__(self, settings, concurrency, driver):
-        super().__init__(OpenAIChatExecutor(), settings)
+    def __init__(self, plugin, settings, cancellation, driver):
+        super().__init__(plugin, settings, cancellation)
         self.driver = driver
 
-    async def prepare(self, run, ctx):
+    async def prepare(self):
         await self.driver.open()
 
-    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal):
-        retain = turn.context_mode == "live" and session.turns[-1] is not turn
+    async def execute_attempt(self, prepared, signal):
+        value = prepared.input
+        retain = value.turn.context_mode == "live" and not value.is_final_turn
         signal.bind(asyncio.current_task().cancel)
         try:
             value = await self.driver.execute(prepared, prepared.spec.streaming, retain)
         finally:
             await self.release(prepared)
-        outcome = AttemptResult(turn.id, attempt)
+        outcome = AttemptResult(
+            prepared.input.turn.id,
+            prepared.input.attempt,
+            request_facts=prepared.request_facts,
+        )
         request = outcome.request
-        request.attempts = attempt
+        request.attempts = prepared.input.attempt
         request.response_mode = "stream" if prepared.spec.streaming else "non_stream"
         request.started_ns = self.driver.anchor_ns + value["start_ns"]
         request.response_completed_ns = request.started_ns + value["duration_ns"]
@@ -464,7 +484,9 @@ class GoRuntime(HttpExecutorRuntime):
         if samples:
             request.first_output_ns, request.last_output_ns = samples[0][1], samples[-1][1]
         outcome.usage = value["usage"] or {}
-        outcome.trace = ResponseTrace(turn.id, samples, attempt)
+        outcome.trace = ResponseTrace(
+            prepared.input.turn.id, samples, prepared.input.attempt
+        )
         if value.get("cancelled") or value.get("cancel_requested"):
             outcome.status, outcome.error = "cancelled", "benchmark cancelled"
         elif value["error"]:
@@ -627,28 +649,45 @@ def make_session(ref, trial_id, chunks, live=False):
     return session
 
 
-def context(root, run, args):
+def context(root, run, args, url):
     registry = HookRegistry()
     hooks = {}
     if args.scenario == "hook":
         registry.register(HookSpec("noop", NoopHook, "benchmark noop"))
         hooks = {"queue_capacity": 1024, "events": {"request.completed": [{"hook": "noop"}]}}
     events = EventDispatcher(run, registry, hooks, HookContext(run.id, run.name, root))
-    config = {
-        "pipeline": {
-            "scheduler": {
-                "plugin": "single-turn-closed-loop",
-                "settings": {
-                    "max_concurrency": args.concurrency,
-                    "stop": {"duration_s": args.warmup + args.duration + 5},
-                    "on_exhausted": "cycle",
-                },
+    registry = create_registry()
+    bindings = {
+        "executor": registry.bind(
+            "executor",
+            "openai-chat",
+            {
+                "base_url": url,
+                "model": "benchmark",
+                "stream": not args.non_stream,
             },
-            "metrics": {"plugin": "standard", "settings": {}},
-            "saver": {"plugin": "sqlite", "settings": {"path": str(root / "results.db")}},
-        }
+        ),
+        "scheduler": registry.bind(
+            "scheduler",
+            "single-turn-closed-loop",
+            {
+                "max_concurrency": args.concurrency,
+                "stop": {"duration_s": args.warmup + args.duration + 5},
+                "on_exhausted": "cycle",
+            },
+        ),
+        "metrics": registry.bind("metrics", "standard", {}),
+        "saver": registry.bind(
+            "saver", "sqlite", {"path": str(root / "results.db")}
+        ),
     }
-    return RunContext(run.id, run.name, config, root, events, CancellationToken(), BlobStore())
+    return RunContext(
+        bindings,
+        root,
+        events,
+        CancellationToken(),
+        BlobStore(),
+    )
 
 
 def observe(runtime, result, args, stack):
@@ -742,18 +781,14 @@ async def client(args, url):
             run = Run(name="client-saturation")
             run.prepare()
             run.start()
-            ctx = context(root, run, args)
-            scheduler_settings = ctx.stage("scheduler").settings
-            scheduler_mode = (
-                "multi-turn-closed-loop" if args.scenario == "multi" else "single-turn-closed-loop"
-            )
-            parameters = trial_parameters(
-                scheduler_settings,
-                scheduler_mode,
-                max_concurrency=args.concurrency,
-                max_active_sessions=args.concurrency,
-            )
-            trial = Trial(id="trial", parameters=parameters)
+            ctx = context(root, run, args, url)
+            scheduler_binding = ctx.binding("scheduler")
+            scheduler = scheduler_binding.plugin
+            plans = tuple(scheduler.trial_plans())
+            if len(plans) != 1:
+                raise RuntimeError("client benchmark requires exactly one Scheduler TrialPlan")
+            plan = plans[0]
+            trial = Trial(id="trial", name=plan.name)
             run.register_trial(trial)
             trial.start()
 
@@ -771,44 +806,62 @@ async def client(args, url):
             ctx.payloads.seal()
             collector = metrics_runtime = sink = engine = None
             if args.scenario == "full":
-                sink = await SQLiteSaver().open(run, ctx.stage("saver"))
+                sink = await SaverRuntime.create(
+                    ctx.binding("saver").plugin,
+                    run,
+                    ctx.saver_context(),
+                )
                 resources.push_async_callback(close_resource, sink)
-                metrics_runtime = await MetricsRuntime.create(StandardMetrics(), ctx.stage('metrics'), publish_results=sink.write_results)
+                metrics_runtime = await MetricsRuntime.create(
+                    ctx.binding("metrics").plugin,
+                    ctx.metrics_context(),
+                    publish_results=sink.write_results,
+                )
                 resources.push_async_callback(close_resource, metrics_runtime)
                 collector = await metrics_runtime.open_trial(trial)
                 resources.push_async_callback(close_resource, collector)
                 await sink.write_trial(trial)
             recorder = Recorder(result, args, collector)
             trial_ctx = ctx.for_trial(run, trial, recorder)
-            settings = {"base_url": url, "model": "benchmark", "stream": not args.non_stream}
+            executor = ctx.binding("executor").plugin
+            executor_trial = ExecutorTrial(trial.id)
             runtime = (
-                GoRuntime(settings, args.concurrency, driver)
+                GoRuntime(
+                    executor,
+                    executor.settings_for_trial(executor_trial),
+                    ctx.cancellation,
+                    driver,
+                )
                 if driver
-                else HttpExecutorRuntime(OpenAIChatExecutor(), settings)
+                else await executor.create_runtime(executor_trial, ctx.executor_context())
             )
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
                 resources.enter_context(
                     patch.object(response_decoder.os, "cpu_count", return_value=1)
                 )
             if sink:
+                strategy = StandardTurnStrategy(
+                    scheduler_binding.settings,
+                    plan,
+                    perf_counter_ns(),
+                )
                 engine = ExecutionEngine(
                     run,
                     runtime,
                     recorder,
                     sink,
                     trial_ctx,
-                    make_policy(scheduler_settings, parameters, perf_counter_ns()),
-                    ctx.stage("scheduler"),
+                    strategy,
                 )
                 await engine.open()
-                engine.open_ready_window(args.concurrency)
+                engine.open_ready_window(plan.resources.ready_capacity)
                 resources.push_async_callback(close_resource, engine)
             else:
                 resources.push_async_callback(close_resource, runtime)
                 if args.scenario == "raw":
                     await runtime.transport.prepare()
                 else:
-                    await runtime.prepare(run, trial_ctx)
+                    await runtime.prepare()
             if not driver:
                 observe(runtime, result, args, resources)
             decoder_worker_count = runtime.decoder.worker_count if runtime.decoder else 0
@@ -894,7 +947,7 @@ async def client(args, url):
                         max(0, ((result.start + result.end) // 2 - perf_counter_ns()) / 1e9)
                     )
                     if args.fault == "cancel":
-                        ctx.cancellation.cancel("benchmark cancellation")
+                        await cancel_when_transport_active(result, ctx.cancellation)
                         return
                     try:
                         await metrics_runtime.writer.flush()
@@ -966,19 +1019,22 @@ async def client(args, url):
                         history = {}
                         for turn in session.turns:
                             turn.start()
+                            prepared = None
                             try:
                                 prepared = await runtime.prepare_attempt(
-                                    session, turn, history, trial_ctx, 1
+                                    AttemptInput.capture(
+                                        session,
+                                        turn,
+                                        history,
+                                        attempt=1,
+                                        payloads=ctx.payloads,
+                                    )
                                 )
                                 if args.scenario == "raw":
                                     await raw_turn(session, turn, prepared)
                                 else:
                                     value = await runtime.execute_attempt(
-                                        session,
-                                        turn,
                                         prepared,
-                                        trial_ctx,
-                                        1,
                                         AttemptSignal(AttemptPlan()),
                                     )
                                     turn.measurements.request, turn.usage = (
@@ -1000,36 +1056,64 @@ async def client(args, url):
                                     recorder.record_turn(turn)
                                 ctx.cancellation.cancel("client benchmark request failed")
                                 break
+                            finally:
+                                if prepared is not None:
+                                    await runtime.release(prepared)
 
                 class Runner:
-                    async def run(self, session):
+                    async def run(self, session, admission):
                         if perf_counter_ns() < result.end:
-                            await engine.run(session)
+                            await engine.run(session, admission)
 
                     async def cancel(self, session, reason):
                         await engine.cancel(session, reason)
 
-                class Trials:
-                    @asynccontextmanager
-                    async def open(self, spec, policy=None):
-                        assert dict(spec.parameters) == trial.parameters
-                        yield TrialExecution(trial, stream, Runner())
+                    def record_queue(self, kind, value):
+                        engine.record_queue(kind, value)
+
+                    def record_scheduling(self, fact):
+                        engine.record_scheduling(fact)
+
+                    async def worker_started(self, index):
+                        await engine.worker_started(index)
+
+                    async def worker_stopped(self, index):
+                        await engine.worker_stopped(index)
 
                 try:
                     if engine:
                         await run_workload(
-                            TrialExecution(trial, stream, Runner()), engine.policy,
-                            ctx.stage("scheduler"),
+                            TrialExecution(stream, Runner()),
+                            strategy,
+                            plan,
+                            ctx.scheduler_context(),
+                            expected_turns=1,
                         )
                     else:
                         await asyncio.gather(*(worker() for _ in range(args.concurrency)))
                     if sink:
                         trial.finish()
-                        points = await collector.finalize(trial)
-                        await sink.write_trial(trial)
+                        fact = TrialFact(
+                            trial.id,
+                            trial.status,
+                            plan.load_profile,
+                            plan.resources,
+                            plan.comparison,
+                            plan.repetition,
+                            engine.scheduling_fact
+                            or TrialSchedulingFact(
+                                termination_reason="scheduler_returned_without_facts"
+                            ),
+                        )
+                        points = await collector.finalize(trial, fact)
                         await sink.write_metric_points(points)
+                        await collector.close()
+                        await sink.write_trial(trial, fact)
                         run.observe_trial(trial)
                         run.finish()
+                        await sink.write_metric_points(
+                            await metrics_runtime.finalize(run)
+                        )
                         await sink.finalize(run)
                         result.committed_after = await asyncio.to_thread(count_committed)
                 except Exception as exc:

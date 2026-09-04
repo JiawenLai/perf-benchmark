@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from textwrap import dedent
 
@@ -11,42 +12,51 @@ from perf_benchmark.plugins import create_registry
 
 
 @pytest.mark.parametrize("factory_kind", ["class", "function"])
-def test_registration_preserves_factory_and_defers_validation_and_construction(factory_kind):
+def test_binding_uses_parsed_frozen_settings_before_construction(factory_kind):
     registry = StageRegistry()
     calls = []
     settings = {"value": 7}
 
     class Plugin:
-        def __init__(self):
-            calls.append("construct")
+        def __init__(self, parsed):
+            calls.append(("construct", parsed))
+            self.settings = parsed
 
-    def make_plugin():
-        return Plugin()
+    def make_plugin(parsed):
+        return Plugin(parsed)
 
-    def validate(value):
-        assert value is settings
-        calls.append("validate")
-        return value
+    def parse(value):
+        assert value == settings and value is not settings
+        calls.append(("parse", value))
+        return {"normalized": [value["value"]]}
 
     factory = Plugin if factory_kind == "class" else make_plugin
     attributes = dict(vars(factory))
     decorated = registry.register(
-        stage="executor", name="sample", description="sample executor", settings_schema=validate,
+        stage="executor", name="sample", description="sample executor", settings_parser=parse,
     )(factory)
 
     assert decorated is factory
     assert dict(vars(factory)) == attributes
     spec = registry.resolve("executor", "sample")
     assert (spec.stage, spec.name, spec.description) == ("executor", "sample", "sample executor")
-    assert spec.entrypoint is factory
-    assert spec.settings_schema is validate
+    assert spec.factory is factory
+    assert spec.settings_parser is parse
     assert calls == []
 
-    first = registry.create("executor", "sample", settings)
-    second = registry.create("executor", "sample", settings)
-    assert isinstance(first, Plugin) and isinstance(second, Plugin)
-    assert first is not second
-    assert calls == ["validate", "construct", "validate", "construct"]
+    first = registry.bind("executor", "sample", settings)
+    second = registry.bind("executor", "sample", settings)
+    assert isinstance(first.plugin, Plugin) and isinstance(second.plugin, Plugin)
+    assert first.plugin is not second.plugin
+    assert first.spec is spec and second.spec is spec
+    assert dict(first.settings) == {"normalized": (7,)}
+    with pytest.raises(TypeError):
+        first.settings["normalized"] = ()
+    assert calls[0] == ("parse", settings)
+    assert calls[2] == ("parse", settings)
+    assert calls[1][0] == calls[3][0] == "construct"
+    assert calls[1][1] is first.settings
+    assert calls[3][1] is second.settings
 
 
 def test_invalid_settings_fail_before_construction():
@@ -56,28 +66,102 @@ def test_invalid_settings_fail_before_construction():
         raise ValueError("invalid settings")
 
     @registry.register(
-        stage="loader", name="sample", description="sample loader", settings_schema=validate,
+        stage="loader", name="sample", description="sample loader", settings_parser=validate,
     )
-    def factory():
+    def factory(settings):
         pytest.fail("invalid settings must not reach the factory")
 
     with pytest.raises(ValueError, match="invalid settings"):
-        registry.create("loader", "sample", {})
+        registry.bind("loader", "sample", {})
+
+
+def test_binding_deep_freezes_fields_of_typed_settings():
+    registry = StageRegistry()
+
+    @dataclass(frozen=True, slots=True)
+    class Settings:
+        headers: dict[str, str]
+        stops: list[str]
+
+    @registry.register(
+        stage="executor",
+        name="typed",
+        description="typed settings",
+        settings_parser=lambda value: Settings(value["headers"], value["stops"]),
+    )
+    def factory(settings):
+        return settings
+
+    binding = registry.bind(
+        "executor",
+        "typed",
+        {"headers": {"authorization": "secret"}, "stops": ["DONE"]},
+    )
+
+    assert isinstance(binding.settings, Settings)
+    assert binding.settings.stops == ("DONE",)
+    with pytest.raises(TypeError):
+        binding.settings.headers["authorization"] = "changed"
+
+
+def test_pipeline_binding_parses_every_stage_before_constructing_any_plugin():
+    registry = StageRegistry()
+    calls = []
+
+    for stage in StageRegistry.STAGES:
+        def parse(settings, stage=stage):
+            calls.append(("parse", stage))
+            if settings.get("invalid"):
+                raise ValueError(f"invalid {stage}")
+            return {"stage": stage}
+
+        def factory(settings, stage=stage):
+            calls.append(("construct", stage))
+            return (stage, settings)
+
+        registry.register(
+            stage=stage, name="fixture", description=stage, settings_parser=parse,
+        )(factory)
+
+    pipeline = {
+        stage: {"plugin": "fixture", "settings": {}}
+        for stage in StageRegistry.STAGES
+    }
+    pipeline["exporter"]["settings"] = {"invalid": True}
+    with pytest.raises(ValueError, match="invalid exporter"):
+        registry.bind_pipeline(pipeline)
+    assert calls == [("parse", stage) for stage in StageRegistry.STAGES]
+
+    calls.clear()
+    pipeline["exporter"]["settings"] = {}
+    bindings = registry.bind_pipeline(pipeline)
+    assert tuple(bindings) == StageRegistry.STAGES
+    assert calls == [
+        *(("parse", stage) for stage in StageRegistry.STAGES),
+        *(("construct", stage) for stage in StageRegistry.STAGES),
+    ]
+    with pytest.raises(TypeError):
+        bindings["loader"] = bindings["loader"]
 
 
 def test_unknown_stage_and_plugin_fail_without_registration():
     registry = StageRegistry()
     with pytest.raises(ValueError, match="unknown stage: unknown"):
-        registry.register(stage="unknown", name="sample", description="invalid stage")(object)
+        registry.register(
+            stage="unknown", name="sample", description="invalid stage",
+            settings_parser=lambda value: value,
+        )(object)
     assert all(registry.names(stage) == () for stage in StageRegistry.STAGES)
     with pytest.raises(PluginNotFound, match="plugin not found: executor:missing"):
-        registry.create("executor", "missing", {})
+        registry.bind("executor", "missing", {})
 
 
 def test_names_are_scoped_by_stage_and_exact():
     registry = StageRegistry()
     for stage in ("loader", "executor"):
-        registry.register(stage=stage, name="sample", description=stage)(object)
+        registry.register(
+            stage=stage, name="sample", description=stage, settings_parser=lambda value: value,
+        )(object)
     assert registry.resolve("loader", "sample").description == "loader"
     assert registry.resolve("executor", "sample").description == "executor"
     with pytest.raises(PluginNotFound):
@@ -87,19 +171,32 @@ def test_names_are_scoped_by_stage_and_exact():
 def test_copy_shares_definitions_but_isolates_registration_and_replacement():
     original = StageRegistry()
 
-    @original.register(stage="loader", name="sample", description="original")
-    def factory():
+    @original.register(
+        stage="loader", name="sample", description="original", settings_parser=lambda value: value,
+    )
+    def factory(settings):
         pytest.fail("copy must not construct a plugin")
 
     copied = original.copy()
     spec = original.resolve("loader", "sample")
     assert copied is not original
     assert copied.resolve("loader", "sample") is spec
-    copied.register(stage="loader", name="sample", description="replacement", replace=True)(object)
-    copied.register(stage="executor", name="extra", description="extra")(object)
-    original.register(stage="saver", name="later", description="later")(object)
+
+    def parser(value):
+        return value
+
+    copied.register(
+        stage="loader", name="sample", description="replacement",
+        settings_parser=parser, replace=True,
+    )(object)
+    copied.register(
+        stage="executor", name="extra", description="extra", settings_parser=parser,
+    )(object)
+    original.register(
+        stage="saver", name="later", description="later", settings_parser=parser,
+    )(object)
     assert original.resolve("loader", "sample") is spec
-    assert copied.resolve("loader", "sample").entrypoint is object
+    assert copied.resolve("loader", "sample").factory is object
     assert original.names("executor") == ()
     assert copied.names("saver") == ()
 
@@ -109,10 +206,11 @@ def test_default_registry_replacement_does_not_change_other_or_future_copies():
     second = create_registry()
     original = second.resolve("executor", "openai-chat")
     first.register(
-        stage="executor", name="openai-chat", description="local replacement", replace=True,
+        stage="executor", name="openai-chat", description="local replacement",
+        settings_parser=lambda value: value, replace=True,
     )(object)
     third = create_registry()
-    assert first.resolve("executor", "openai-chat").entrypoint is object
+    assert first.resolve("executor", "openai-chat").factory is object
     assert second.resolve("executor", "openai-chat") is original
     assert third.resolve("executor", "openai-chat") is original
     assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 20
@@ -134,11 +232,11 @@ def test_import_order_and_repeated_catalog_loading_in_fresh_process(first_import
         specs = [first.resolve(stage, name)
                  for stage in first.STAGES for name in first.names(stage)]
         assert len(specs) == 20
-        assert first.resolve("executor", "openai-chat").entrypoint is OpenAIChatExecutor
+        assert first.resolve("executor", "openai-chat").factory is OpenAIChatExecutor
         with ExitStack() as stack:
             for spec in specs:
                 stack.enter_context(patch.object(
-                    spec.entrypoint, "__init__",
+                    spec.factory, "__init__",
                     side_effect=AssertionError("catalog loading must not construct plugins"),
                 ))
             second = create_registry()

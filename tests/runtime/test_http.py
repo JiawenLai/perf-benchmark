@@ -2,7 +2,27 @@ from time import perf_counter_ns
 
 import pytest
 
-from perf_benchmark.runtime.http import HttpTransport, PreparedBody
+from perf_benchmark.runtime.http import HttpResponse, HttpTransport, PreparedBody, RequestTiming
+
+
+async def test_response_timestamps_each_raw_chunk_before_consumer_work(monkeypatch) -> None:
+    class Content:
+        async def iter_any(self):
+            yield b"first"
+            yield b"second"
+
+    class Response:
+        status = 200
+        content = Content()
+
+    ticks = iter((11, 22))
+    monkeypatch.setattr("perf_benchmark.runtime.http.perf_counter_ns", lambda: next(ticks))
+    chunks = HttpResponse(Response(), RequestTiming(1)).chunks()
+
+    first = await anext(chunks)
+    assert (first.data, first.received_ns) == (b"first", 11)
+    second = await anext(chunks)
+    assert (second.data, second.received_ns) == (b"second", 22)
 
 
 async def test_http_transport_starts_timing_immediately_before_post() -> None:

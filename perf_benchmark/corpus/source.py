@@ -15,9 +15,15 @@ from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
+from perf_benchmark.pipeline.contracts.normalization import (
+    NORMALIZED_SCHEMA,
+    NormalizationPlugin,
+)
+from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.resources import finish_task, own
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
+from perf_benchmark.pipeline.streaming import NormalizationHost
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.plugins.executor.openai_chat.content import read_chat_request
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -69,10 +75,36 @@ async def analyze_source(config, base, consume):
             # offline reader cache, so cancelled/generated data leaves no extra copy.
             cache = scope.enter_context(tempfile.TemporaryDirectory(prefix="dataset-reader-"))
             settings["loader"]["settings"].setdefault("cache_dir", cache)
-            ctx = RunContext(run.id, run.name, {"pipeline": settings}, base, events, CancellationToken(), payloads)
-            loader_ctx, norm_ctx = ctx.stage("loader"), ctx.stage("normalization")
-            loader = registry.create("loader", loader_ctx.plugin, loader_ctx.settings)
-            normalizer = registry.create("normalization", norm_ctx.plugin, norm_ctx.settings)
+            bindings = {
+                stage: registry.bind(
+                    stage,
+                    settings[stage]["plugin"],
+                    settings[stage].get("settings", {}),
+                )
+                for stage in ("loader", "normalization")
+            }
+            ctx = RunContext(
+                bindings,
+                base,
+                events,
+                CancellationToken(),
+                payloads,
+            )
+            loader_plugin = bindings["loader"].plugin
+            normalization_plugin = bindings["normalization"].plugin
+            if not isinstance(loader_plugin, LoaderPlugin):
+                raise TypeError("bound loader does not implement LoaderPlugin")
+            if not isinstance(normalization_plugin, NormalizationPlugin):
+                raise TypeError(
+                    "bound normalization does not implement NormalizationPlugin"
+                )
+            loader = LoaderHost(loader_plugin, events=events)
+            normalizer = NormalizationHost(
+                normalization_plugin,
+                run_id=run.id,
+                payloads=payloads,
+                events=events,
+            )
             # HF conversion errors may interpolate raw records. Surface a safe
             # diagnostic instead of allowing third-party error text into logs.
             reader_log = logging.getLogger("datasets")
@@ -80,12 +112,14 @@ async def analyze_source(config, base, consume):
             reader_log.setLevel(logging.CRITICAL)
             scope.callback(reader_log.setLevel, previous_level)
             try:
-                source = await loader.open(run, loader_ctx)
+                source = await loader.open(ctx.loader_context())
             except Exception as exc:
                 raise ValueError(f"offline loader failed ({type(exc).__name__}); check local input format") from None
             own(scope, source.close)
             try:
-                batches = [batch async for batch in normalizer.transform(source, run, norm_ctx)]
+                normalized = normalizer.transform(source, ctx.normalization_context())
+                own(scope, normalized.aclose)
+                batches = [batch async for batch in normalized]
             except Exception as exc:
                 raise ValueError(f"offline normalization failed ({type(exc).__name__}); check adapter fields and tokenizer") from None
             payloads.seal()

@@ -33,12 +33,20 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
 
 def test_plugin_replacement_is_explicit() -> None:
     registry = StageRegistry()
-    registry.register(stage="selector", name="sample", description="first")(object)
+    def register(description, **values):
+        return registry.register(
+            stage="selector",
+            name="sample",
+            description=description,
+            settings_parser=lambda value: value,
+            **values,
+        )
+    register("first")(object)
     first = registry.resolve("selector", "sample")
     with pytest.raises(ValueError, match="already registered"):
-        registry.register(stage="selector", name="sample", description="second")(object)
+        register("second")(object)
     assert registry.resolve("selector", "sample") is first
-    registry.register(stage="selector", name="sample", description="second", replace=True)(object)
+    register("second", replace=True)(object)
     assert registry.resolve("selector", "sample").description == "second"
 
 

@@ -1,16 +1,25 @@
-from perf_benchmark.pipeline.contracts.stages import TrialSpec
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-    SchedulerBase, _positive_int, _positive_number, trial_parameters, validate_open,
+from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
+from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
+from perf_benchmark.pipeline.scheduling import (
+    SchedulerBase,
+    parse_common_settings,
+    positive_int,
+    positive_number,
+    stop_plan,
 )
+from perf_benchmark.plugins import register_plugin
 
 
 def validate(settings):
-    validate_open(settings)
-    _positive_number(settings.get("request_rate"), "request_rate")
-    _positive_int(settings.get("max_pending_requests"), "max_pending_requests")
+    settings = parse_common_settings(
+        settings,
+        allowed={"request_rate", "max_pending_requests", "max_concurrency"},
+        open_loop=True,
+    )
+    positive_number(settings.get("request_rate"), "request_rate")
+    positive_int(settings.get("max_pending_requests"), "max_pending_requests")
     if settings.get("max_concurrency") is not None:
-        _positive_int(settings["max_concurrency"], "max_concurrency")
+        positive_int(settings["max_concurrency"], "max_concurrency")
     return settings
 
 
@@ -18,20 +27,29 @@ def validate(settings):
     stage="scheduler",
     name="single-turn-open-loop",
     description="Rate-driven single-Turn Sessions with an optional concurrency cap",
-    settings_schema=validate,
+    settings_parser=validate,
 )
 class SingleTurnOpenLoopScheduler(SchedulerBase):
-    def trial_specs(self, ctx):
-        settings = ctx.settings
+    expected_turns = 1
+
+    def trial_plans(self):
+        settings = self.settings
         maximum = settings.get("max_concurrency")
-        yield TrialSpec(
+        pending = settings["max_pending_requests"]
+        yield TrialPlan(
             "request-rate",
-            trial_parameters(
-                settings, "single-turn-open-loop",
-                request_rate=float(settings["request_rate"]),
-                max_concurrency=maximum,
+            stop_plan(settings),
+            ResourceLimits(
+                maximum or pending,
+                pending,
+                pending,
+            ),
+            LoadProfile(
+                "single-turn-open-loop",
+                target_session_rate=float(settings["request_rate"]),
+                target_request_rate=float(settings["request_rate"]),
                 max_active_sessions=maximum,
-                max_pending_requests=settings["max_pending_requests"],
+                max_concurrency=maximum,
             ),
         )
 

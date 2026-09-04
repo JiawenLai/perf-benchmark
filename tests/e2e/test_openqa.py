@@ -107,10 +107,10 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     assert len(overall) == 74
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
-    assert len(reader.sweep_points(run.id)) == 2
+    assert len(reader.comparison_points(run.id)) == 2
     repeated = reader.metric_points(
         run.id,
-        scope="sweep-point",
+        scope="comparison",
         scope_id="max-concurrency-1",
         window="overall",
         names={"ttft"},

@@ -477,9 +477,12 @@ async def test_openai_messages_snapshot_mock_openai_e2e(tmp_path) -> None:
     assert requests[0]["tool_choice"] == "auto"
 
 
-async def test_http_error_body_and_credentials_never_reach_results_or_hooks(tmp_path):
+async def test_http_error_body_and_credentials_never_reach_results_or_hooks(
+    tmp_path, monkeypatch
+):
     secret = "HTTP_ERROR_BODY_MUST_NOT_ESCAPE"
     observed = []
+    authorization = []
 
     class Observer:
         def __init__(self, settings):
@@ -489,6 +492,7 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(tmp_
             observed.append(str(payload))
 
     async def complete(request):
+        authorization.append(request.headers.get("Authorization"))
         return web.Response(status=401, text=secret)
 
     source = tmp_path / "error.jsonl"
@@ -508,7 +512,8 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(tmp_
     await server.start_server()
     database = tmp_path / "error.db"
     config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
-    config["pipeline"]["executor"]["settings"]["api_key"] = "PRIVATE_AUTH_TOKEN"
+    monkeypatch.setenv("PERF_TEST_API_KEY", "PRIVATE_AUTH_TOKEN")
+    config["pipeline"]["executor"]["settings"]["api_key_env"] = "PERF_TEST_API_KEY"
     config["hooks"] = {"events": {"request.failed": [{"hook": "observer"}]}}
     registry = HookRegistry()
     registry.register(HookSpec("observer", Observer, "observe safe failure"))
@@ -517,6 +522,7 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(tmp_
     finally:
         await server.close()
     assert run.status == "failed"
+    assert authorization == ["Bearer PRIVATE_AUTH_TOKEN"]
     assert secret not in str(observed)
     assert "PRIVATE_AUTH_TOKEN" not in str(observed)
 
@@ -635,11 +641,16 @@ async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(
     from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 
     class Broken(OpenAIChatExecutor):
-        def build_request(self, turn, history, options, ctx):
+        def build_request(self, value, settings):
             raise RuntimeError("request preparation bug")
 
     registry = create_registry()
-    registry.register(stage="executor", name="broken", description="fail in preparation")(Broken)
+    registry.register(
+        stage="executor",
+        name="broken",
+        description="fail in preparation",
+        settings_parser=registry.resolve("executor", "openai-chat").settings_parser,
+    )(Broken)
     source, database = tmp_path / "preparation.jsonl", tmp_path / "preparation.db"
     _write(
         source,

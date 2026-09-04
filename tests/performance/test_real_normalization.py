@@ -12,12 +12,10 @@ from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
-from perf_benchmark.plugins.normalization.openai_messages import (
-    OpenAIMessagesNormalization,
-)
-from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
+from perf_benchmark.pipeline.streaming import NormalizationHost, SelectorHost
+from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 SWE_BENCH = Path(
@@ -79,10 +77,17 @@ def _context(
             },
         },
     }
+    registry = create_registry()
+    bindings = {
+        stage: registry.bind(
+            stage,
+            config["pipeline"][stage]["plugin"],
+            config["pipeline"][stage]["settings"],
+        )
+        for stage in ("loader", "normalization", "selector")
+    }
     return RunContext(
-        run.id,
-        run.name,
-        config,
+        bindings,
         tmp_path,
         events,
         CancellationToken(),
@@ -98,32 +103,34 @@ async def _consume(
     run = Run(name="swe-normalization-performance")
     context, events = _context(run, tmp_path)
     source = None
-    stream = None
+    normalized = None
     started = perf_counter()
     try:
-        source = await HFDatasetsLoader().open(run, context.stage("loader"))
-        normalized = OpenAIMessagesNormalization().transform(
-            source,
-            run,
-            context.stage("normalization"),
+        loader = LoaderHost(context.binding("loader").plugin, events=events)
+        normalizer = NormalizationHost(
+            context.binding("normalization").plugin,
+            run_id=run.id,
+            payloads=context.payloads,
+            events=events,
         )
-        stream = (
-            TokenLengthSelector().select(
-                normalized,
-                run,
-                context.stage("selector"),
-            )
-            if select
-            else normalized
-        )
-        rows = 0
-        async for batch in stream:
-            rows += batch.num_rows
+        source = await loader.open(context.loader_context())
+        normalized = normalizer.transform(source, context.normalization_context())
+        batches = [batch async for batch in normalized]
+        if select:
+            async def metadata():
+                for batch in batches:
+                    yield batch
+
+            selector = SelectorHost(context.binding("selector").plugin, events=events)
+            selected = await selector.select(metadata(), context.selector_context())
+            rows = sum(batch.num_rows for batch in selected.batches)
+        else:
+            rows = sum(batch.num_rows for batch in batches)
         context.payloads.seal()
         return perf_counter() - started, rows
     finally:
-        if stream is not None:
-            await stream.aclose()
+        if normalized is not None:
+            await normalized.aclose()
         if source is not None:
             await source.close()
         context.payloads.close()

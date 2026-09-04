@@ -1,22 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, TypedDict
 
 from perf_benchmark.core.models import (
     Metadata,
     MetricValue,
-    MetricWindowMeasurement,
     RequestMeasurements,
-    Run,
     Session,
     SessionMeasurements,
-    Trial,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.context import MeasurementRecorder
-from perf_benchmark.pipeline.measurement import MeasurementFact
 
 
 class RunSummary(TypedDict):
@@ -40,6 +35,11 @@ class TrialRecord(TypedDict):
     metadata: dict[str, Any]
     session_count: int
     turn_count: int
+    load_profile: dict[str, Any] | None
+    resource_limits: dict[str, Any] | None
+    comparison: ComparisonRecord | None
+    repetition: dict[str, int] | None
+    scheduling: dict[str, Any] | None
 
 
 class MetricWindowRecord(TypedDict):
@@ -70,9 +70,11 @@ class MetricRecord(TypedDict):
     statistic_metadata: dict[str, StatisticMetadata]
 
 
-class SweepPointRecord(TypedDict):
-    sweep_point_id: str
-    max_concurrency: int
+class ComparisonRecord(TypedDict):
+    group_id: str
+    axis_name: str
+    axis_value: int | float | str
+    axis_unit: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +93,6 @@ class MetricPoint:
     valid_sample_count: int | None = None
     expected_sample_count: int | None = None
     missing_sample_count: int | None = None
-
-
-class MetricsCollector(MeasurementRecorder, Protocol):
-    async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
-    async def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,45 +170,6 @@ class ComputedResultBatch:
     attempts: tuple[ComputedAttemptResult, ...] = ()
 
 
-ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
-
-
-@dataclass(frozen=True, slots=True)
-class MetricUpdate:
-    scope: str
-    id: str
-    metrics: dict[str, MetricValue]
-    attempt: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class TrialMetricReport:
-    points: tuple[MetricPoint, ...]
-    windows: tuple[MetricWindowMeasurement, ...]
-    counts: dict[str, int]
-    diagnostics: Metadata
-
-
-class MetricsBackend(Protocol):
-    def open(self) -> None: ...
-    def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate]: ...
-    def finalize_trial(
-        self,
-        trial_id: str,
-        status: str,
-        parameters: Mapping,
-    ) -> TrialMetricReport: ...
-    def release_trial(self, trial_id: str) -> None: ...
-    def finalize_run(self, run_id: str) -> tuple[MetricPoint, ...]: ...
-    def close(self) -> None: ...
-
-
-class MetricsRuntime(Protocol):
-    async def open_trial(self, trial: Trial) -> MetricsCollector: ...
-    async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
-    async def close(self) -> None: ...
-
-
 class ResultReader(Protocol):
     @property
     def location(self) -> str: ...
@@ -244,18 +202,4 @@ class ResultReader(Protocol):
         names: Collection[str] | None = None,
     ) -> Mapping[str, MetricRecord]: ...
 
-    def sweep_points(self, run_id: str) -> tuple[SweepPointRecord, ...]: ...
-
-
-class ResultSink(Protocol):
-    async def write_results(self, batch: ComputedResultBatch) -> None: ...
-    async def write_session(self, session: Session) -> None: ...
-    async def write_trial(self, trial: Trial) -> None: ...
-    async def write_metric_points(
-        self,
-        points: Collection[MetricPoint],
-    ) -> None: ...
-    async def write_metrics(self, run: Run) -> None: ...
-    async def flush(self) -> None: ...
-    async def finalize(self, run: Run) -> ResultReader: ...
-    async def close(self) -> None: ...
+    def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]: ...

@@ -11,8 +11,16 @@ from perf_benchmark.core.models import (
     TurnMeasurements,
 )
 from perf_benchmark.pipeline.measurement import ResponseTrace
+from perf_benchmark.pipeline.contracts.facts import (
+    ComparisonPoint,
+    LoadProfile,
+    RepetitionPlan,
+    ResourceLimits,
+    TrialFact,
+    TrialSchedulingFact,
+)
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings
 from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
@@ -22,7 +30,47 @@ from perf_benchmark.plugins.metrics.standard.windows import (
     WINDOW_ORDER,
     measurement_windows,
 )
-from perf_benchmark.runtime.attempt import AttemptResult
+from perf_benchmark.pipeline.contracts.executor import AttemptResult
+
+
+def _fact(
+    trial: Trial,
+    *,
+    target_concurrency: int | None = 1,
+    target_session_rate: float | None = None,
+    target_request_rate: float | None = None,
+    comparison: ComparisonPoint | None = None,
+    repetition: RepetitionPlan | None = None,
+) -> TrialFact:
+    return TrialFact(
+        trial.id,
+        trial.status,
+        LoadProfile(
+            "test",
+            target_concurrency=target_concurrency,
+            target_session_rate=target_session_rate,
+            target_request_rate=target_request_rate,
+            max_active_sessions=target_concurrency,
+            max_concurrency=target_concurrency,
+        ),
+        ResourceLimits(1, 1, 1),
+        comparison,
+        repetition or RepetitionPlan(),
+        TrialSchedulingFact(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"unknown": True}, "unknown standard metrics setting"),
+        ({"steady": {"unknown": 1}}, "unknown metrics steady setting"),
+        ({"memory_limit": "512"}, "memory_limit"),
+    ],
+)
+def test_standard_metrics_settings_are_strict(settings, message):
+    with pytest.raises(ValueError, match=message):
+        parse_settings(settings)
 
 
 async def test_standard_metrics_builds_complete_five_window_matrix(
@@ -35,7 +83,6 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         run,
     )
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -43,7 +90,11 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(
+        StandardMetrics({"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}),
+        ctx,
+        publish_results=publish,
+    )
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="turn",
@@ -86,7 +137,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
             ),
         )
     )
-    points = await collector.finalize(trial)
+    points = await collector.finalize(trial, _fact(trial))
     await collector.close()
     assert await runtime.finalize(run) == ()
     await runtime.close()
@@ -126,20 +177,11 @@ async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
 ) -> None:
     run = Run(name="arrival-rates")
     ctx = stage_context("metrics", run=run)
-    trial = Trial(
-        id="trial",
-        status="succeeded",
-        parameters={
-            "max_concurrency": None,
-            "max_active_sessions": None,
-            "session_rate": 1.0,
-            "request_rate": 2.0,
-        },
-    )
+    trial = Trial(id="trial", status="succeeded")
     async def publish(batch):
         pass
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     for index in range(2):
         request_at = 1_100_000_000 + index * 500_000_000
@@ -185,7 +227,10 @@ async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
         collector.record_turn(turn)
         collector.record_session(session)
 
-    points = await collector.finalize(trial)
+    points = await collector.finalize(
+        trial,
+        _fact(trial, target_concurrency=None, target_session_rate=1.0, target_request_rate=2.0),
+    )
     await collector.close()
     await runtime.close()
     overall = {
@@ -203,7 +248,6 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
     run = Run(name="metrics-non-stream")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -211,7 +255,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     collector.record_turn(
         Turn(
@@ -230,7 +274,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
             ),
         )
     )
-    await collector.finalize(trial)
+    await collector.finalize(trial, _fact(trial))
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -255,7 +299,6 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     run = Run(name="metrics-zero-itl")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -263,7 +306,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="same-timestamp",
@@ -285,7 +328,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     )
     trace = ResponseTrace(turn.id, ((1, 2000000, 1), (2, 2000000, 1)))
     collector.record_turn(turn, trace)
-    points = await collector.finalize(trial)
+    points = await collector.finalize(trial, _fact(trial))
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -308,7 +351,6 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
     run = Run(name="metrics-tpot-reasons")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -316,7 +358,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     cases = (
         (
@@ -358,7 +400,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
         )
         trace = ResponseTrace(turn.id, samples)
         collector.record_turn(turn, trace)
-    await collector.finalize(trial)
+    await collector.finalize(trial, _fact(trial))
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -380,7 +422,6 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         run,
     )
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -388,7 +429,11 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(
+        StandardMetrics({"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}),
+        ctx,
+        publish_results=publish,
+    )
     collector = await runtime.open_trial(trial)
     turns = (
         Turn(
@@ -430,7 +475,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     collector.record_occupancy("in_flight", 20_000_000_000, 0)
     for turn in turns:
         collector.record_turn(turn)
-    points = await collector.finalize(trial)
+    points = await collector.finalize(trial, _fact(trial))
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -461,7 +506,6 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
     run = Run(name="metrics-batches")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial")
-    trial.parameters["max_concurrency"] = 1
     trial.status = "succeeded"
     batches = []
 
@@ -469,7 +513,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     for index in range(257):
         collector.record_turn(
@@ -488,7 +532,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
                 ),
             )
         )
-    await collector.finalize(trial)
+    await collector.finalize(trial, _fact(trial))
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -504,7 +548,7 @@ async def test_standard_metrics_rejects_mismatched_response_trace(stage_context,
         pytest.fail("mismatched trace must not publish a result")
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics(), stage_context("metrics"), publish_results=publish
+        StandardMetrics({}), stage_context("metrics"), publish_results=publish
     )
     collector = await runtime.open_trial(Trial(id="trial"))
     turn = Turn(id="turn", request_payload_ref=PayloadRef(0, 1))
@@ -524,20 +568,11 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
         pass
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics(), stage_context("metrics", run=run), publish_results=publish
+        StandardMetrics({}), stage_context("metrics", run=run), publish_results=publish
     )
     try:
         for index, status in enumerate(("succeeded", "failed"), 1):
-            trial = Trial(
-                id=f"trial-{index}",
-                status=status,
-                parameters={
-                    "max_concurrency": 1,
-                    "sweep_point_id": "c1",
-                    "repetition": index,
-                    "expected_repetitions": 2,
-                },
-            )
+            trial = Trial(id=f"trial-{index}", status=status)
             collector = await runtime.open_trial(trial)
             turn = Turn(
                 id=f"turn-{index}", status="succeeded", request_payload_ref=PayloadRef(0, 1)
@@ -546,7 +581,14 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
                 response_mode="non_stream", started_ns=100, response_completed_ns=200
             )
             collector.record_turn(turn)
-            await collector.finalize(trial)
+            await collector.finalize(
+                trial,
+                _fact(
+                    trial,
+                    comparison=ComparisonPoint("c1", "concurrency", 1, "requests"),
+                    repetition=RepetitionPlan(index, 2),
+                ),
+            )
             await collector.close()
         points = await runtime.finalize(run)
     finally:
@@ -554,6 +596,8 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
     overall = {
         (point.metric, point.statistic): point for point in points if point.window == "overall"
     }
+    assert points and {point.scope for point in points} == {"comparison"}
+    assert {point.scope_id for point in points} == {"c1"}
     assert overall[("repetition_valid", "value")].value == 1
     assert overall[("repetition_expected", "value")].value == 2
     assert overall[("repetition_qualified", "value")].value == 0
@@ -603,14 +647,14 @@ def test_repetition_statistics_cover_all_nine_summaries() -> None:
 
 
 async def test_audio_progress_never_manufactures_text_token_latencies(stage_context):
-    trial = Trial(id="audio-trial", parameters={"max_concurrency": 1}, status="succeeded")
+    trial = Trial(id="audio-trial", status="succeeded")
     batches = []
 
     async def publish(batch):
         batches.append(batch)
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics(), stage_context("metrics"), publish_results=publish
+        StandardMetrics({}), stage_context("metrics"), publish_results=publish
     )
     collector = await runtime.open_trial(trial)
     turn = Turn(
@@ -634,7 +678,7 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
     try:
         trace = ResponseTrace(turn.id, ((1, 1100000000, 0), (2, 1300000000, 0)))
         collector.record_turn(turn, trace)
-        points = await collector.finalize(trial)
+        points = await collector.finalize(trial, _fact(trial))
         measured = batches[0].turns[0]
         for name in ("ttft", "tpot", "prefill_throughput", "decode_throughput"):
             assert measured.metrics[name].availability == "unavailable"

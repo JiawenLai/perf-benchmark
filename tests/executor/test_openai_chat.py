@@ -8,10 +8,15 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
-from perf_benchmark.core.models import ContextMode, Run, Session, Trial, Turn
-from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
+from perf_benchmark.core.models import ContextMode, Run, Session, Turn
+from perf_benchmark.pipeline.contracts.executor import (
+    AttemptInput,
+    AttemptPlan,
+    ExecutorTrial,
+)
+from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
-from perf_benchmark.runtime.attempt import AttemptPlan, AttemptSignal
+from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.plugins.executor.openai_chat.response import ChatDecoder
 from perf_benchmark.runtime import response as response_runtime
 from perf_benchmark.runtime.response import (
@@ -21,6 +26,39 @@ from perf_benchmark.runtime.response import (
 )
 from perf_benchmark.runtime.http import ReceivedChunk
 from perf_benchmark.runtime.sse import MAX_EVENT_BYTES
+
+
+def _plugin(settings):
+    return OpenAIChatExecutor(validate(settings))
+
+
+def _runtime(settings, ctx):
+    plugin = _plugin(settings)
+    return HttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation)
+
+
+def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1):
+    return AttemptInput.capture(
+        session,
+        turn,
+        live_history if live_history is not None else {},
+        attempt=attempt,
+        payloads=ctx.payloads,
+    )
+
+
+async def _prepare(runtime, session, turn, ctx, *, live_history=None, attempt=1):
+    return await runtime.prepare_attempt(
+        _attempt_input(
+            session,
+            turn,
+            ctx,
+            live_history=live_history,
+            attempt=attempt,
+        )
+    )
+
+
 async def _turn(
     ctx,
     identifier: str,
@@ -45,19 +83,17 @@ async def _turn(
 
 
 async def _execute(runtime, session, turn, ctx, live_history=None):
-    prepared = await runtime.prepare_attempt(
-        session, turn, live_history if live_history is not None else {}, ctx, attempt=1
+    prepared = await _prepare(
+        runtime, session, turn, ctx, live_history=live_history, attempt=1
     )
     return await runtime.execute_attempt(
-        session, turn, prepared, ctx, attempt=1, signal=AttemptSignal(AttemptPlan())
+        prepared, AttemptSignal(AttemptPlan())
     )
 
 
 async def _response_runtime(response, ctx, turn):
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(), {"base_url": "http://example.test", "model": "test"}
-    )
-    await runtime.prepare(ctx.domain_run, ctx)
+    runtime = _runtime({"base_url": "http://example.test", "model": "test"}, ctx)
+    await runtime.prepare()
     response.status = 200
     response.request_started_ns = 1
 
@@ -103,11 +139,11 @@ async def test_trial_request_parameters_are_applied_and_isolated(
     overrides = {"model": "trial-model", "stream": False, "temperature": 0.1,
                  "thinking": {"enabled": False}, "max_tokens": 100}
     original = deepcopy(overrides)
-    trial = Trial(parameters={"max_concurrency": 1, "request_parameters": overrides})
+    trial = ExecutorTrial("trial", overrides)
     executor_ctx = stage_context("executor", settings)
-    plugin = OpenAIChatExecutor()
+    plugin = _plugin(settings)
     runtime = await plugin.create_runtime(trial, executor_ctx)
-    following = await plugin.create_runtime(Trial(parameters={"max_concurrency": 1}), executor_ctx)
+    following = await plugin.create_runtime(ExecutorTrial("following"), executor_ctx)
     ctx = trial_context("executor")
     turn = await _turn(ctx, "turn", "input")
     if policy:
@@ -115,7 +151,7 @@ async def test_trial_request_parameters_are_applied_and_isolated(
     ctx.payloads.seal()
     try:
         overrides["thinking"]["enabled"] = True
-        prepared = await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, attempt=1)
+        prepared = await _prepare(runtime, Session(turns=[turn]), turn, ctx)
         body = json.loads(b"".join(prepared.body.segments))
         assert body["model"] == "trial-model"
         assert body["stream"] is False
@@ -126,9 +162,9 @@ async def test_trial_request_parameters_are_applied_and_isolated(
         assert "stream_options" not in body
         if policy == "fixed":
             assert body["ignore_eos"] is True
-        assert following.settings == settings
+        assert following.settings["base_url"] == settings["base_url"]
+        assert following.settings["model"] == settings["model"]
         assert runtime.settings["request_defaults"]["thinking"] == original["thinking"]
-        assert executor_ctx.settings == settings
     finally:
         await runtime.close()
         await following.close()
@@ -148,13 +184,14 @@ async def test_trial_request_parameters_preserve_output_contract(
     turn = await _turn(ctx, "turn", "input")
     turn.metadata["dataset_output_policy"] = policy
     ctx.payloads.seal()
-    runtime = await OpenAIChatExecutor().create_runtime(
-        Trial(parameters={"max_concurrency": 1, "request_parameters": overrides}),
+    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    runtime = await _plugin(settings).create_runtime(
+        ExecutorTrial("trial", overrides),
         stage_context("executor", {"base_url": "http://127.0.0.1:1", "model": "test"}),
     )
     try:
         with pytest.raises(ValueError, match=match):
-            await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, attempt=1)
+            await _prepare(runtime, Session(turns=[turn]), turn, ctx)
     finally:
         await runtime.close()
         ctx.payloads.close()
@@ -173,18 +210,19 @@ async def test_request_target_is_independent_of_reference(
     ctx.payloads.seal()
     session = Session(turns=[turn])
     defaults = {"max_tokens": default} if default is not None else {}
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    runtime = _runtime(
         {"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults},
+        ctx,
     )
     try:
         if expected is None:
             with pytest.raises(ValueError, match="requested_output_tokens"):
-                await runtime.prepare_attempt(session, turn, {}, ctx, attempt=1)
+                await _prepare(runtime, session, turn, ctx)
         else:
-            prepared = await runtime.prepare_attempt(session, turn, {}, ctx, attempt=1)
+            prepared = await _prepare(runtime, session, turn, ctx)
             assert json.loads(b"".join(prepared.body.segments))["max_tokens"] == expected
-            assert turn.requested_output_tokens == expected
+            assert prepared.request_facts.requested_output_tokens == expected
+            assert turn.requested_output_tokens == requested
             assert turn.reference_output_tokens == 999
     finally:
         await runtime.close()
@@ -199,13 +237,13 @@ async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
     turn = await _turn(ctx, "turn", "input")
     turn.metadata["dataset_output_policy"] = "fixed"
     ctx.payloads.seal()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    runtime = _runtime(
         {"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults},
+        ctx,
     )
     try:
         with pytest.raises(ValueError, match="fixed output conflicts"):
-            await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, attempt=1)
+            await _prepare(runtime, Session(turns=[turn]), turn, ctx)
     finally:
         await runtime.close()
         ctx.payloads.close()
@@ -632,10 +670,9 @@ async def test_transport_failure_keeps_partial_stream_trace(trial_context) -> No
 
 
 async def test_executor_creates_unprepared_runtime(trial_context, stage_context):
-    ctx = stage_context("executor", {"base_url": "http://127.0.0.1:11434", "model": "qwen"})
-    trial = trial_context("executor").trial
-    trial.parameters["concurrency"] = 1
-    runtime = await OpenAIChatExecutor().create_runtime(trial, ctx)
+    settings = {"base_url": "http://127.0.0.1:11434", "model": "qwen"}
+    ctx = stage_context("executor", settings)
+    runtime = await _plugin(settings).create_runtime(ExecutorTrial("trial"), ctx)
     assert runtime.settings["model"] == "qwen"
     assert runtime.decoder is None
     await runtime.close()
@@ -652,11 +689,12 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
 )
 async def test_cycle_cache_salt_configuration_is_strict(stage_context, settings, parameters, match):
     with pytest.raises((TypeError, ValueError), match=match):
-        await OpenAIChatExecutor().create_runtime(
-            Trial(parameters=parameters),
+        base_settings = {"base_url": "http://127.0.0.1:1", "model": "test", **settings}
+        await _plugin(base_settings).create_runtime(
+            ExecutorTrial("trial", parameters.get("request_parameters", {})),
             stage_context(
                 "executor",
-                {"base_url": "http://127.0.0.1:1", "model": "test", **settings},
+                base_settings,
             ),
         )
 
@@ -677,23 +715,13 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
     for session in (original, replay, peer, disabled):
         session.link()
 
-    runtime = await OpenAIChatExecutor().create_runtime(
-        Trial(),
-        stage_context(
-            "executor",
-            {"base_url": "http://127.0.0.1:1", "model": "test"},
-        ),
+    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    disabled_settings = {**settings, "cache_salt_on_cycle": False}
+    runtime = await _plugin(settings).create_runtime(
+        ExecutorTrial("trial"), stage_context("executor", settings)
     )
-    disabled_runtime = await OpenAIChatExecutor().create_runtime(
-        Trial(),
-        stage_context(
-            "executor",
-            {
-                "base_url": "http://127.0.0.1:1",
-                "model": "test",
-                "cache_salt_on_cycle": False,
-            },
-        ),
+    disabled_runtime = await _plugin(disabled_settings).create_runtime(
+        ExecutorTrial("disabled"), stage_context("executor", disabled_settings)
     )
     prepared = []
     try:
@@ -704,9 +732,9 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
             (replay, second_turn, 1),
             (peer, peer_turn, 1),
         ):
-            prepared.append(await runtime.prepare_attempt(session, turn, {}, ctx, attempt=attempt))
-        disabled_prepared = await disabled_runtime.prepare_attempt(
-            disabled, disabled_turn, {}, ctx, attempt=1
+            prepared.append(await _prepare(runtime, session, turn, ctx, attempt=attempt))
+        disabled_prepared = await _prepare(
+            disabled_runtime, disabled, disabled_turn, ctx, attempt=1
         )
         bodies = [json.loads(b"".join(value.body.segments)) for value in prepared]
         disabled_body = json.loads(b"".join(disabled_prepared.body.segments))
@@ -720,18 +748,14 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
         assert all(
             body["messages"] == [{"role": "user", "content": "same prompt"}] for body in bodies
         )
-        assert "cache_salt_applied" not in original_turn.metadata
-        assert "cache_salt_applied" not in disabled_turn.metadata
-        assert all(
-            turn.metadata["cache_salt_applied"] is True
-            for turn in (first_turn, second_turn, peer_turn)
-        )
+        assert "cache_salt_applied" not in prepared[0].request_facts.metadata
+        assert "cache_salt_applied" not in disabled_prepared.request_facts.metadata
+        assert all(value.request_facts.metadata["cache_salt_applied"] for value in prepared[1:])
         fingerprints = {
-            turn.metadata["execution_fingerprint"]
-            for turn in (original_turn, first_turn, second_turn, peer_turn)
+            value.request_facts.metadata["execution_fingerprint"] for value in prepared
         }
         assert len(fingerprints) == 1
-        assert disabled_turn.metadata["execution_fingerprint"] not in fingerprints
+        assert disabled_prepared.request_facts.metadata["execution_fingerprint"] not in fingerprints
         with ctx.payloads.view(original_turn.request_payload_ref) as payload:
             assert json.loads(bytes(payload)) == {
                 "messages": [{"role": "user", "content": "same prompt"}]
@@ -749,15 +773,15 @@ async def test_prepared_body_uses_read_only_mmap_segment(trial_context) -> None:
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    runtime = _runtime(
         {
             "base_url": "http://127.0.0.1:1",
             "model": "debug",
         },
+        ctx,
     )
 
-    prepared = await runtime.prepare_attempt(session, turn, {}, ctx, attempt=1)
+    prepared = await _prepare(runtime, session, turn, ctx)
 
     mmap_segment = prepared.body.segments[1]
     assert isinstance(mmap_segment, memoryview)
@@ -806,21 +830,21 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    run = Run(name="runtime")
+    ctx = trial_context("executor", run=run)
+    runtime = _runtime(
         {
             "base_url": str(server.make_url("")).rstrip("/"),
             "model": "debug",
         },
+        ctx,
     )
-    run = Run(name="runtime")
-    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
     try:
-        await runtime.prepare(run, ctx)
+        await runtime.prepare()
         result = await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
@@ -882,17 +906,17 @@ async def test_executor_settings_build_body_and_select_matching_decoder(
         turn = await _turn(ctx, "turn", "question")
         turn.requested_output_tokens = None
         ctx.payloads.seal()
-        runtime = HttpExecutorRuntime(
-            OpenAIChatExecutor(),
+        runtime = _runtime(
             {
                 "base_url": str(server.make_url("")),
                 "model": "configured-model",
                 "stream": stream,
                 "request_defaults": parameters,
             },
+            ctx,
         )
         try:
-            await runtime.prepare(ctx.domain_run, ctx)
+            await runtime.prepare()
             result = await _execute(runtime, Session(turns=[turn]), turn, ctx)
         finally:
             await runtime.close()
@@ -941,15 +965,15 @@ async def test_openai_stream_submits_one_terminal_trace(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    run = Run(name="runtime")
+    ctx = trial_context("executor", run=run)
+    runtime = _runtime(
         {
             "base_url": str(server.make_url("")).rstrip("/"),
             "model": "debug",
         },
+        ctx,
     )
-    run = Run(name="runtime")
-    ctx = trial_context("executor", run=run)
     recorder = Recorder()
     ctx.measurements = recorder
     turn = await _turn(ctx, "turn", "question")
@@ -958,7 +982,7 @@ async def test_openai_stream_submits_one_terminal_trace(
     session = Session(turns=[turn])
     session.link()
     try:
-        await runtime.prepare(run, ctx)
+        await runtime.prepare()
         result = await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
@@ -987,22 +1011,22 @@ async def test_openai_stream_retains_only_required_multiturn_history(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    run = Run(name="runtime")
+    ctx = trial_context("executor", run=run)
+    runtime = _runtime(
         {
             "base_url": str(server.make_url("")).rstrip("/"),
             "model": "debug",
         },
+        ctx,
     )
-    run = Run(name="runtime")
-    ctx = trial_context("executor", run=run)
     first = await _turn(ctx, "turn-1", "first", context_mode="live")
     second = await _turn(ctx, "turn-2", "second", context_mode="live")
     ctx.payloads.seal()
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
-        await runtime.prepare(run, ctx)
+        await runtime.prepare()
         live_history = {}
         first_result = await _execute(runtime, session, first, ctx, live_history)
         first.succeed()
@@ -1038,15 +1062,15 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    run = Run(name="runtime")
+    ctx = trial_context("executor", run=run)
+    runtime = _runtime(
         {
             "base_url": str(server.make_url("")).rstrip("/"),
             "model": "debug",
         },
+        ctx,
     )
-    run = Run(name="runtime")
-    ctx = trial_context("executor", run=run)
     first = await _turn(ctx, "turn-1", "first", context_mode="recorded")
     second = await _turn(ctx, "turn-2", "second", context_mode="recorded")
     recorded = json.dumps(
@@ -1059,7 +1083,7 @@ async def test_recorded_multiturn_uses_dataset_answer_not_measured_answer(
     session = Session(id="session", turns=[first, second])
     session.link()
     try:
-        await runtime.prepare(run, ctx)
+        await runtime.prepare()
         result = await _execute(runtime, session, first, ctx)
         first.succeed()
         await _execute(runtime, session, second, ctx)
@@ -1083,10 +1107,7 @@ async def test_openai_chat_rejects_non_chat_input(trial_context) -> None:
     turn.input_kind = "embedding"
     session = Session(turns=[turn])
     session.link()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
-        {"base_url": "http://127.0.0.1:1", "model": "debug"},
-    )
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "debug"}, ctx)
     try:
         with pytest.raises(TypeError, match="requires chat input"):
             await _execute(runtime, session, turn, ctx)
@@ -1124,22 +1145,22 @@ async def test_openai_non_streaming_parses_response_in_request_memory(
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(),
+    run = Run(name="runtime")
+    ctx = trial_context("executor", run=run)
+    runtime = _runtime(
         {
             "base_url": str(server.make_url("")).rstrip("/"),
             "model": "debug",
             "stream": False,
         },
+        ctx,
     )
-    run = Run(name="runtime")
-    ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
     try:
-        await runtime.prepare(run, ctx)
+        await runtime.prepare()
         result = await _execute(runtime, session, turn, ctx)
     finally:
         await runtime.close()
@@ -1169,16 +1190,14 @@ async def test_runtime_releases_unsent_body_with_retained_preparation(trial_cont
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(), {"base_url": "http://127.0.0.1:1", "model": "test"}
-    )
-    prepared = await runtime.prepare_attempt(session, turn, {}, ctx, attempt=1)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
+    prepared = await _prepare(runtime, session, turn, ctx)
     retained = []
     if send:
         try:
             # Failure before entering the aiohttp request context still owns a body.
             result = await runtime.execute_attempt(
-                session, turn, prepared, ctx, attempt=1, signal=AttemptSignal(AttemptPlan())
+                prepared, AttemptSignal(AttemptPlan())
             )
             if result.fatal_error:
                 retained.append(result.fatal_error)
@@ -1208,9 +1227,9 @@ async def test_body_construction_failure_releases_partial_views(trial_context, f
     settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
     if failure == "parameters":
         settings["request_defaults"] = {"extra": "x" * 65536}
-    runtime = HttpExecutorRuntime(OpenAIChatExecutor(), settings)
+    runtime = _runtime(settings, ctx)
     with pytest.raises((ValueError, RuntimeError)) as retained:
-        await runtime.prepare_attempt(session, turns[-1], {}, ctx, attempt=1)
+        await _prepare(runtime, session, turns[-1], ctx)
     await runtime.close()
     ctx.payloads.close()
     assert retained.value.__traceback__ is not None
@@ -1249,11 +1268,9 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
         return body
 
     monkeypatch.setattr(runtime_module, "_build_body", blocked)
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(), {"base_url": "http://127.0.0.1:1", "model": "test"}
-    )
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
     preparing = asyncio.create_task(
-        runtime.prepare_attempt(session, turns[-1], history, ctx, attempt=1)
+        _prepare(runtime, session, turns[-1], ctx, live_history=history)
     )
     await asyncio.wait_for(entered.wait(), 2)
     preparing.cancel()
@@ -1278,7 +1295,7 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
     if live:
         assert b"retained history" in encoded[0]
     with pytest.raises(RuntimeError, match="closed"):
-        await runtime.prepare_attempt(session, turns[-1], {}, ctx, attempt=1)
+        await _prepare(runtime, session, turns[-1], ctx)
 
 
 async def test_runtime_keeps_first_close_error_and_releases_body(trial_context):
@@ -1287,10 +1304,8 @@ async def test_runtime_keeps_first_close_error_and_releases_body(trial_context):
     ctx.payloads.seal()
     session = Session(turns=[turn])
     session.link()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(), {"base_url": "http://127.0.0.1:1", "model": "test"}
-    )
-    prepared = await runtime.prepare_attempt(session, turn, {}, ctx, attempt=1)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
+    prepared = await _prepare(runtime, session, turn, ctx)
     closed = []
 
     class Broken:
@@ -1333,11 +1348,9 @@ async def test_multimodal_snapshot_preserves_protocol_content_without_copying_bo
         requested_output_tokens=3,
     )
     ctx.payloads.seal()
-    runtime = HttpExecutorRuntime(
-        OpenAIChatExecutor(), {"base_url": "http://unused", "model": "test"}
-    )
+    runtime = _runtime({"base_url": "http://unused", "model": "test"}, ctx)
     try:
-        prepared = await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, 1)
+        prepared = await _prepare(runtime, Session(turns=[turn]), turn, ctx)
         assert isinstance(prepared.body.segments[1], memoryview)
         assert json.loads(b"".join(prepared.body.segments))["messages"] == content["messages"]
     finally:

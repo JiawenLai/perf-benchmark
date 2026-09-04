@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import logging
 import math
 from pathlib import Path
@@ -11,7 +11,9 @@ from typing import Any
 import duckdb
 import pyarrow as pa
 from perf_benchmark.core.models import MetricWindowMeasurement
-from perf_benchmark.pipeline.contracts.results import MetricPoint, MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.pipeline.measurement import AttemptFact, SessionFact, OccupancyFact
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
@@ -182,7 +184,7 @@ _OCCUPANCY_SCHEMA = pa.schema(
 )
 
 
-def _duckdb_connection(settings: dict, temporary: str) -> duckdb.DuckDBPyConnection:
+def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConnection:
     memory = str(settings.get("memory_limit", "512MB")).upper()
     if not re.fullmatch(r"[1-9][0-9]*(KB|MB|GB)", memory):
         raise ValueError("metrics memory_limit must use KB, MB or GB")
@@ -201,10 +203,10 @@ def _duckdb_connection(settings: dict, temporary: str) -> duckdb.DuckDBPyConnect
 
 
 class StandardMetricsBackend:
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: Mapping) -> None:
         self.settings = settings
         steady = settings.get("steady", {})
-        if not isinstance(steady, dict):
+        if not isinstance(steady, Mapping):
             raise ValueError("metrics steady settings must be an object")
         self.min_ratio = float(steady.get("min_ratio", 0.9))
         self.min_duration_s = float(steady.get("min_duration_s", 1.0))
@@ -250,7 +252,7 @@ class StandardMetricsBackend:
               trial_id VARCHAR, kind VARCHAR, at_ns BIGINT, value BIGINT
             );
             CREATE TEMP TABLE trial_meta(
-              trial_id VARCHAR PRIMARY KEY, sweep_point_id VARCHAR,
+              trial_id VARCHAR PRIMARY KEY, comparison_id VARCHAR,
               repetition BIGINT, status VARCHAR, expected BIGINT
             );
             CREATE TEMP TABLE trial_points(
@@ -347,15 +349,9 @@ class StandardMetricsBackend:
         finally:
             self.db.unregister("batch_facts")
 
-    def finalize_trial(
-        self,
-        trial_id: str,
-        status: str,
-        parameters,
-    ) -> TrialMetricReport:
-        target = parameters.get("max_concurrency")
-        if target is not None:
-            target = int(target)
+    def finalize_trial(self, fact: TrialFact) -> TrialMetricReport:
+        trial_id = fact.trial_id
+        target = fact.load_profile.target_concurrency
         raw_bounds = self._one(
             "SELECT min(start_ns), max(end_ns) FROM ("
             "SELECT coalesce(offered_ns,request_ns,response_completed_ns) start_ns, "
@@ -402,15 +398,15 @@ class StandardMetricsBackend:
                     "unavailable_reason": window.unavailable_reason,
                 }
             )
-            points.extend(self._window_points(trial_id, window, target, parameters))
+            points.extend(self._window_points(trial_id, window, target, fact))
         self.db.execute(
             "INSERT OR REPLACE INTO trial_meta VALUES (?, ?, ?, ?, ?)",
             [
                 trial_id,
-                parameters.get("sweep_point_id"),
-                int(parameters.get("repetition", 1)),
-                status,
-                int(parameters.get("expected_repetitions", 1)),
+                fact.comparison.group_id if fact.comparison is not None else None,
+                fact.repetition.index,
+                fact.status,
+                fact.repetition.expected,
             ],
         )
         self.db.execute("DELETE FROM trial_points WHERE trial_id=?", [trial_id])
@@ -490,10 +486,10 @@ class StandardMetricsBackend:
         run_id: str,
     ) -> tuple[MetricPoint, ...]:
         groups = self.db.execute("""
-            SELECT sweep_point_id, max(expected), count(*),
+            SELECT comparison_id, max(expected), count(*),
                    count(*) FILTER (WHERE status='succeeded')
-            FROM trial_meta WHERE sweep_point_id IS NOT NULL
-            GROUP BY sweep_point_id ORDER BY min(trial_id)
+            FROM trial_meta WHERE comparison_id IS NOT NULL
+            GROUP BY comparison_id ORDER BY min(trial_id)
         """).fetchall()
         output: list[MetricPoint] = []
         for point_id, expected, trial_count, valid_count in groups:
@@ -507,7 +503,7 @@ class StandardMetricsBackend:
                              AND p.value IS NOT NULL
                        )
                 FROM trial_points p JOIN trial_meta m USING(trial_id)
-                WHERE m.sweep_point_id=?
+                WHERE m.comparison_id=?
                 GROUP BY p.window_name, p.metric, p.statistic, p.unit
                 ORDER BY p.window_name, p.metric, p.statistic
             """,
@@ -527,7 +523,7 @@ class StandardMetricsBackend:
                 for name in REPETITION_STATISTICS:
                     output.append(
                         MetricPoint(
-                            "sweep-point",
+                            "comparison",
                             str(point_id),
                             str(window),
                             str(metric),
@@ -552,7 +548,7 @@ class StandardMetricsBackend:
             ):
                 output.append(
                     MetricPoint(
-                        "sweep-point",
+                        "comparison",
                         str(point_id),
                         "overall",
                         metric,
@@ -575,7 +571,7 @@ class StandardMetricsBackend:
         trial_id: str,
         window: MeasurementWindow,
         target: int | None,
-        parameters,
+        fact: TrialFact,
     ) -> list[MetricPoint]:
         if not window.available:
             return [
@@ -709,9 +705,9 @@ class StandardMetricsBackend:
             "session_completed_turns_total": completed_turns,
             "session_expected_turns_total": expected_turns,
             "session_incomplete_count": incomplete_sessions,
-            "target_session_rate": parameters.get("session_rate", parameters.get("request_rate")),
+            "target_session_rate": fact.load_profile.target_session_rate,
             "actual_session_rate": session_rate,
-            "target_request_rate": parameters.get("request_rate"),
+            "target_request_rate": fact.load_profile.target_request_rate,
             "actual_request_rate": request_rate,
             "scheduler_lag": scheduler_lag,
             "session_queue_delay": session_queue_delay,
@@ -722,9 +718,9 @@ class StandardMetricsBackend:
             "request_pending_depth": self._time_weighted(
                 trial_id, "request_pending", start, end
             ),
-            "drain_duration": parameters.get("drain_duration_ms"),
+            "drain_duration": fact.scheduling.drain_duration_ms,
             "partial_sessions": incomplete_sessions,
-            "demand_limited": int(bool(parameters.get("demand_limited", False))),
+            "demand_limited": int(fact.scheduling.demand_limited),
             "session_success_rate": (
                 started_sessions_succeeded / sessions_started if sessions_started else 0.0
             ),
@@ -743,7 +739,7 @@ class StandardMetricsBackend:
                     else "not_observed"
                 ),
             )
-        active_target = parameters.get("max_active_sessions")
+        active_target = fact.load_profile.max_active_sessions
         add_scalar(
             "target_active_sessions",
             active_target,

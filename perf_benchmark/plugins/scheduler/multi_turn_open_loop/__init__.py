@@ -1,19 +1,35 @@
-from perf_benchmark.pipeline.contracts.stages import TrialSpec
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-    SchedulerBase, _positive_int, _positive_number, trial_parameters, validate_open,
+from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
+from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
+from perf_benchmark.pipeline.scheduling import (
+    SchedulerBase,
+    parse_common_settings,
+    positive_int,
+    positive_number,
+    stop_plan,
 )
+from perf_benchmark.plugins import register_plugin
 
 
 def validate(settings):
-    validate_open(settings)
+    settings = parse_common_settings(
+        settings,
+        allowed={
+            "session_rate",
+            "request_rate",
+            "max_pending_sessions",
+            "max_pending_requests",
+            "max_active_sessions",
+            "max_concurrency",
+        },
+        open_loop=True,
+    )
     for name in ("session_rate", "request_rate"):
-        _positive_number(settings.get(name), name)
+        positive_number(settings.get(name), name)
     for name in ("max_pending_sessions", "max_pending_requests"):
-        _positive_int(settings.get(name), name)
+        positive_int(settings.get(name), name)
     for name in ("max_active_sessions", "max_concurrency"):
         if settings.get(name) is not None:
-            _positive_int(settings[name], name)
+            positive_int(settings[name], name)
     return settings
 
 
@@ -21,21 +37,28 @@ def validate(settings):
     stage="scheduler",
     name="multi-turn-open-loop",
     description="Independent Session and Request arrival clocks for multi-Turn Sessions",
-    settings_schema=validate,
+    settings_parser=validate,
 )
 class MultiTurnOpenLoopScheduler(SchedulerBase):
-    def trial_specs(self, ctx):
-        settings = ctx.settings
-        yield TrialSpec(
+    expected_turns = 2
+
+    def trial_plans(self):
+        settings = self.settings
+        pending_requests = settings["max_pending_requests"]
+        yield TrialPlan(
             "multi-turn-open-loop",
-            trial_parameters(
-                settings, "multi-turn-open-loop",
-                session_rate=float(settings["session_rate"]),
-                request_rate=float(settings["request_rate"]),
+            stop_plan(settings),
+            ResourceLimits(
+                settings.get("max_concurrency") or pending_requests,
+                settings["max_pending_sessions"],
+                pending_requests,
+            ),
+            LoadProfile(
+                "multi-turn-open-loop",
+                target_session_rate=float(settings["session_rate"]),
+                target_request_rate=float(settings["request_rate"]),
                 max_active_sessions=settings.get("max_active_sessions"),
                 max_concurrency=settings.get("max_concurrency"),
-                max_pending_sessions=settings["max_pending_sessions"],
-                max_pending_requests=settings["max_pending_requests"],
             ),
         )
 

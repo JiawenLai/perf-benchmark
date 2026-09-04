@@ -1,18 +1,32 @@
+from perf_benchmark.pipeline.contracts.facts import (
+    ComparisonPoint,
+    LoadProfile,
+    RepetitionPlan,
+    ResourceLimits,
+)
+from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
+from perf_benchmark.pipeline.scheduling import (
+    SchedulerBase,
+    parse_common_settings,
+    positive_int,
+    stop_plan,
+)
 from perf_benchmark.plugins import register_plugin
-from ._shared import SchedulerBase, _positive_int, sweep_specs, validate_common
 
 
 def validate(settings):
-    validate_common(settings)
+    settings = parse_common_settings(
+        settings, allowed={"max_concurrency", "repetitions"}
+    )
     value = settings.get("max_concurrency")
     values = value if isinstance(value, list) else [value]
     if not values:
         raise ValueError("max_concurrency must be a positive integer or non-empty list")
     for item in values:
-        _positive_int(item, "max_concurrency")
+        positive_int(item, "max_concurrency")
     if len(set(values)) != len(values):
         raise ValueError("max_concurrency list must not contain duplicates")
-    _positive_int(settings.get("repetitions", 1), "repetitions")
+    positive_int(settings.setdefault("repetitions", 1), "repetitions")
     return settings
 
 
@@ -20,14 +34,33 @@ def validate(settings):
     stage="scheduler",
     name="single-turn-closed-loop",
     description="Closed-loop single-Turn Sessions with bounded HTTP concurrency",
-    settings_schema=validate,
+    settings_parser=validate,
 )
 class SingleTurnClosedLoopScheduler(SchedulerBase):
-    def trial_specs(self, ctx):
-        value = ctx.settings["max_concurrency"]
-        yield from sweep_specs(
-            ctx.settings, "single-turn-closed-loop", value if isinstance(value, list) else [value]
-        )
+    expected_turns = 1
+
+    def trial_plans(self):
+        value = self.settings["max_concurrency"]
+        values = value if isinstance(value, tuple) else (value,)
+        repetitions = self.settings["repetitions"]
+        for maximum in values:
+            point = f"max-concurrency-{maximum}"
+            for repetition in range(1, repetitions + 1):
+                yield TrialPlan(
+                    point if repetitions == 1 else f"{point}-repetition-{repetition}",
+                    stop_plan(self.settings),
+                    ResourceLimits(maximum, maximum, maximum),
+                    LoadProfile(
+                        "single-turn-closed-loop",
+                        target_concurrency=maximum,
+                        max_active_sessions=maximum,
+                        max_concurrency=maximum,
+                    ),
+                    comparison=ComparisonPoint(
+                        point, "max_concurrency", maximum, "requests"
+                    ),
+                    repetition=RepetitionPlan(repetition, repetitions),
+                )
 
 
 __all__ = ["SingleTurnClosedLoopScheduler"]

@@ -1,5 +1,8 @@
-from perf_benchmark.pipeline.context import RunContext, StageContext
-from perf_benchmark.pipeline.coordinator import Coordinator
-from perf_benchmark.pipeline.registry import PluginSpec, StageRegistry
+"""Pipeline hosts and contracts.
 
-__all__ = ["Coordinator", "PluginSpec", "RunContext", "StageContext", "StageRegistry"]
+Import concrete hosts and contracts from their defining modules.  Keeping this
+package initializer empty prevents the public contract modules from importing
+the Coordinator and, through it, every Stage implementation.
+"""
+
+__all__: list[str] = []

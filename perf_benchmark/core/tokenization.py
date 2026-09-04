@@ -1,6 +1,6 @@
 """Local model tokenization shared by preparation and offline workload tools.
 
-No StageContext, dataset recipe, request protocol, or inference backend is needed.
+No pipeline context, dataset recipe, request protocol, or inference backend is needed.
 Callers perform loading and encoding on their preparation worker thread.
 """
 

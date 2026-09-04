@@ -4,35 +4,49 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.normalization._support import (
-    AdapterNormalization,
-    Draft,
+from perf_benchmark.pipeline.contracts.normalization import (
+    RecordNormalizationPlugin,
+    TurnDraft,
     combine_tokens,
     compact_json_text,
     message_tokens,
     parse_created,
+    parse_record_settings,
     required_text,
-    setting_bool,
     token_texts,
 )
+from perf_benchmark.plugins import register_plugin
+
+
+def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    parsed = parse_record_settings(
+        settings,
+        plugin="openai-messages",
+        extra=("multi_turn", "live_continuation"),
+    )
+    for name in ("multi_turn", "live_continuation"):
+        value = parsed.get(name, False)
+        if not isinstance(value, bool):
+            raise TypeError(f"{name} must be boolean")
+        parsed[name] = value
+    if parsed["live_continuation"]:
+        raise ValueError("openai-messages does not support live_continuation")
+    return parsed
 
 
 @register_plugin(
     stage="normalization",
     name="openai-messages",
     description="Normalize OpenAI message request snapshots",
+    settings_parser=parse_settings,
 )
-class OpenAIMessagesNormalization(AdapterNormalization):
+class OpenAIMessagesNormalization(RecordNormalizationPlugin):
     def normalize_record(
         self,
         record: Mapping[str, Any],
         source_order: int,
-        settings: Mapping[str, Any],
     ):
         del source_order
-        if setting_bool(settings, "live_continuation"):
-            raise ValueError("openai-messages does not support live_continuation")
         identifier = required_text(record, "id")
         source_session = required_text(record, "token_name")
         created = parse_created(record.get("created"))
@@ -83,7 +97,7 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             )
             if response is not None else None
         )
-        multi_turn = setting_bool(settings, "multi_turn")
+        multi_turn = self.settings["multi_turn"]
         dataset_metadata = {}
         for key in ("dataset_category", "dataset_output_policy", "dataset_tokenizer_fingerprint"):
             if record.get(key) is not None:
@@ -93,7 +107,7 @@ class OpenAIMessagesNormalization(AdapterNormalization):
                 dataset_metadata[key] = value
         if dataset_metadata.get("dataset_output_policy") not in {None, "fixed", "natural"}:
             raise ValueError("dataset_output_policy must be fixed or natural")
-        yield Draft(
+        yield TurnDraft(
             source_session if multi_turn else identifier,
             identifier,
             _epoch_microseconds(created) if multi_turn else 0,
@@ -101,7 +115,8 @@ class OpenAIMessagesNormalization(AdapterNormalization):
             input_tokens,
             output_tokens,
             created_at=created,
-            metadata={"source_session_id": source_session, **dataset_metadata},
+            metadata=dataset_metadata,
+            source_session_id=source_session,
         )
 
 

@@ -126,7 +126,7 @@ def render_report(console: Console, run_id: str, results: ResultReader) -> None:
     _render_trial_comparison(console, run_id, trials, results)
     for trial in trials:
         _render_trial(console, run_id, trial, results)
-    _render_sweep_summary(console, run_id, results)
+    _render_comparison_summary(console, run_id, results)
 
 
 def _render_run_summary(
@@ -162,7 +162,7 @@ def _render_trial_comparison(
     table = Table(title="Trial Comparison", border_style="green")
     for label, justify in (
         ("Trial", "left"),
-        ("Concurrency", "right"),
+        ("Load profile", "left"),
         ("Status", "left"),
         ("Succeeded", "right"),
         ("RPS", "right"),
@@ -182,7 +182,7 @@ def _render_trial_comparison(
         )
         table.add_row(
             trial["name"],
-            str(trial["parameters"].get("concurrency", "-")),
+            _load_label(trial),
             trial["status"],
             _metric_value(metrics, "succeeded", "value"),
             _metric_value(metrics, "workload_rps", "value"),
@@ -204,7 +204,7 @@ def _render_trial(
     heading.append("Trial ", style="bold")
     heading.append(trial["name"], style="bold cyan")
     heading.append(f"  status={trial['status']}")
-    heading.append(f"  concurrency={trial['parameters'].get('concurrency', '-')}")
+    heading.append(f"  load={_load_label(trial)}")
     console.print(heading)
     matrix = {
         window: results.metric_points(
@@ -311,14 +311,15 @@ def _render_window_diagnostics(
     console.print(diagnostics)
 
 
-def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) -> None:
-    sweeps = results.sweep_points(run_id)
-    if not sweeps:
+def _render_comparison_summary(console: Console, run_id: str, results: ResultReader) -> None:
+    comparisons = results.comparison_points(run_id)
+    if not comparisons:
         return
-    table = Table(title="Sweep Point Robust Summary", border_style="magenta")
+    table = Table(title="Comparison Robust Summary", border_style="magenta")
     for label in (
         "Point",
-        "Max concurrency",
+        "Axis",
+        "Value",
         "RPS median",
         "TTFT P50 median",
         "TPOT P50 median",
@@ -327,11 +328,11 @@ def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) 
         "Samples",
     ):
         table.add_column(label, justify="right" if label not in {"Point", "Status"} else "left")
-    for sweep in sweeps:
+    for comparison in comparisons:
         metrics = results.metric_points(
             run_id,
-            scope="sweep-point",
-            scope_id=sweep["sweep_point_id"],
+            scope="comparison",
+            scope_id=comparison["group_id"],
             window="overall",
             names=("workload_rps", "ttft", "tpot", "workload_completion"),
         )
@@ -349,13 +350,30 @@ def _render_sweep_summary(console: Console, run_id: str, results: ResultReader) 
         expected = metadata.get("expected_sample_count")
         status = metrics.get("workload_rps", {}).get("availability", "unavailable")
         table.add_row(
-            sweep["sweep_point_id"],
-            str(sweep["max_concurrency"]),
+            comparison["group_id"],
+            _label(comparison["axis_name"]),
+            _axis_value(comparison["axis_value"], comparison["axis_unit"]),
             *cells,
             str(status),
             "-" if valid is None else f"{valid}/{expected or 0}",
         )
     console.print(table)
+
+
+def _load_label(trial: TrialRecord) -> str:
+    profile = trial.get("load_profile")
+    if not profile:
+        return "-"
+    values = [str(profile.get("mode", "-"))]
+    for name in ("target_concurrency", "target_session_rate", "target_request_rate"):
+        value = profile.get(name)
+        if value is not None:
+            values.append(f"{name.removeprefix('target_')}={value}")
+    return "; ".join(values)
+
+
+def _axis_value(value: object, unit: str | None) -> str:
+    return f"{value} {unit}" if unit else str(value)
 
 
 def _metric_value(

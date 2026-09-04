@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -9,6 +10,8 @@ import subprocess
 import sys
 
 import pytest
+
+from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 ROOT = Path(__file__).parents[2]
@@ -78,6 +81,22 @@ def test_fixture_payload_size_and_live_shape():
         value = BENCH.payload_bytes(4096, live)
         assert len(value) == 4096
         assert ("messages" in json.loads(value)) is not live
+
+
+async def test_cancel_fault_waits_for_an_in_flight_transport() -> None:
+    result = BENCH.Result(end=BENCH.perf_counter_ns() + 1_000_000_000)
+    cancellation = CancellationToken()
+    waiting = asyncio.create_task(
+        BENCH.cancel_when_transport_active(result, cancellation)
+    )
+
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    assert not cancellation.is_cancelled()
+    result.transport_outcomes["started"] = 1
+    await asyncio.wait_for(waiting, 1)
+
+    assert cancellation.reason == "benchmark cancellation"
 
 
 def test_all_scenarios_use_real_components_and_exact_counts():

@@ -8,12 +8,17 @@ from typing import Any, Iterable, cast
 
 from perf_benchmark.core.lifecycle import (
     EXECUTOR_BOUND,
+    EXPORTER_OUTPUT_COMPLETED,
     RUN_BEFORE_START,
     RUN_CANCELLED,
     RUN_COMPLETED,
     RUN_FAILED,
     RUN_PREPARING,
     RUN_STARTED,
+    SAVER_ARTIFACT_CREATED,
+    SAVER_TRANSACTION_COMMITTED,
+    SAVER_TRANSACTION_ROLLED_BACK,
+    SAVER_TRANSACTION_STARTED,
 )
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run, require_metadata
@@ -26,16 +31,15 @@ from perf_benchmark.pipeline.hooks import (
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.pipeline.contracts.stages import (
-    ExecutorPlugin,
-    ExporterPlugin,
-    MetricsPlugin,
-    SaverPlugin,
-    SchedulerPlugin,
-)
+from perf_benchmark.pipeline.contracts.executor import ExecutorPlugin
+from perf_benchmark.pipeline.contracts.exporter import ExporterPlugin, ExportResult
+from perf_benchmark.pipeline.contracts.metrics import MetricsPlugin
+from perf_benchmark.pipeline.contracts.saver import SaverPlugin
+from perf_benchmark.pipeline.contracts.scheduler import SchedulerPlugin
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.metrics import MetricsRuntime
+from perf_benchmark.pipeline.saver import SaverRuntime
 from perf_benchmark.pipeline.streaming import PreparedCorpus
 from perf_benchmark.pipeline.trials import TrialController
 from perf_benchmark.plugins import (
@@ -57,7 +61,7 @@ class _StageLifecycle:
         await self.ctx.events.emit(
             f"{stage}.started",
             stage=stage,
-            data={"plugin": self.ctx.stage(stage).plugin},
+            data={"plugin": self.ctx.binding(stage).name},
         )
 
     async def complete(
@@ -113,7 +117,7 @@ class _StageLifecycle:
             return
         self.states[stage] = outcome
         data = {
-            "plugin": self.ctx.stage(stage).plugin,
+            "plugin": self.ctx.binding(stage).name,
             "status": status,
         }
         if error is not None:
@@ -142,6 +146,7 @@ class Coordinator:
         cancellation: CancellationToken | None = None,
     ) -> Run:
         self._validate(config)
+        bindings = self.registry.bind_pipeline(config["pipeline"])
         configure_logging(config.get("logging"))
         resources = AsyncExitStack()
         resources.callback(shutdown_logging)
@@ -177,9 +182,7 @@ class Coordinator:
             run.name = before["name"]
             run.metadata = require_metadata(before["metadata"], event=RUN_BEFORE_START)
             ctx = RunContext(
-                run.id,
-                run.name,
-                config,
+                bindings,
                 root,
                 dispatcher,
                 cancellation or CancellationToken(),
@@ -205,9 +208,6 @@ class Coordinator:
                 run,
                 ctx,
                 stages,
-                self._create("loader", ctx),
-                self._create("normalization", ctx),
-                self._create("selector", ctx),
             )
             if ctx.cancellation.is_cancelled():
                 run.finish(ctx.cancellation.reason)
@@ -222,7 +222,7 @@ class Coordinator:
             await stages.start("executor")
             executor_plugin = cast(
                 ExecutorPlugin,
-                self._create("executor", ctx),
+                ctx.binding("executor").plugin,
             )
             await dispatcher.emit(
                 EXECUTOR_BOUND,
@@ -235,20 +235,30 @@ class Coordinator:
             await stages.start("saver")
             saver_plugin = cast(
                 SaverPlugin,
-                self._create("saver", ctx),
+                ctx.binding("saver").plugin,
             )
-            sink = await saver_plugin.open(
-                run,
-                ctx.stage("saver"),
+            await dispatcher.emit(
+                SAVER_TRANSACTION_STARTED,
+                stage="saver",
+                data={"plugin": ctx.binding("saver").name},
+            )
+            sink = await SaverRuntime.create(saver_plugin, run, ctx.saver_context())
+            await dispatcher.emit(
+                SAVER_ARTIFACT_CREATED,
+                stage="saver",
+                data={
+                    "kind": sink.artifact.kind,
+                    "location": sink.artifact.location,
+                },
             )
 
             close_sink = own(resources, sink.close)
 
             await stages.start("metrics")
-            metrics_plugin = cast(MetricsPlugin, self._create("metrics", ctx))
+            metrics_plugin = cast(MetricsPlugin, ctx.binding("metrics").plugin)
             metrics_runtime = await MetricsRuntime.create(
                 metrics_plugin,
-                ctx.stage("metrics"),
+                ctx.metrics_context(),
                 publish_results=sink.write_results,
             )
             close_metrics = own(resources, metrics_runtime.close)
@@ -265,11 +275,11 @@ class Coordinator:
             if not ctx.cancellation.is_cancelled():
                 scheduler_plugin = cast(
                     SchedulerPlugin,
-                    self._create("scheduler", ctx),
+                    ctx.binding("scheduler").plugin,
                 )
                 await scheduler_plugin.schedule(
                     trials,
-                    ctx.stage("scheduler"),
+                    ctx.scheduler_context(),
                 )
 
             if ctx.cancellation.is_cancelled():
@@ -293,18 +303,36 @@ class Coordinator:
             await close_metrics()
             await stages.complete("metrics", status=run.status)
             results = await sink.finalize(run)
+            await dispatcher.emit(
+                SAVER_TRANSACTION_COMMITTED,
+                stage="saver",
+                data={"location": sink.artifact.location},
+            )
             await stages.complete("saver", status=run.status)
 
             await stages.start("exporter")
             exporter_plugin = cast(
                 ExporterPlugin,
-                self._create("exporter", ctx),
+                ctx.binding("exporter").plugin,
             )
-            await exporter_plugin.export(
+            exported = await exporter_plugin.export(
                 run.id,
                 results,
-                ctx.stage("exporter"),
+                ctx.exporter_context(),
             )
+            if not isinstance(exported, ExportResult):
+                raise TypeError("exporter must return ExportResult")
+            for output in exported.outputs:
+                run.artifacts[output.kind] = output.location
+                await dispatcher.emit(
+                    EXPORTER_OUTPUT_COMPLETED,
+                    stage="exporter",
+                    data={
+                        "kind": output.kind,
+                        "location": output.location,
+                        "format": output.format,
+                    },
+                )
             await stages.complete("exporter", status=run.status)
             await close_sink()
 
@@ -335,9 +363,31 @@ class Coordinator:
             if sink is not None:
                 try:
                     await sink.finalize(run)
+                    await dispatcher.emit(
+                        SAVER_TRANSACTION_COMMITTED,
+                        stage="saver",
+                        data={"location": sink.artifact.location},
+                    )
                     await stages.complete("saver", status="partial")
                 except BaseException:
+                    try:
+                        await dispatcher.emit(
+                            SAVER_TRANSACTION_ROLLED_BACK,
+                            stage="saver",
+                            data={"location": sink.artifact.location},
+                        )
+                    except Exception:
+                        logger.exception("saver rollback hook failed")
                     logger.exception("partial result finalization failed")
+            elif stages.states.get("saver") == "started":
+                try:
+                    await dispatcher.emit(
+                        SAVER_TRANSACTION_ROLLED_BACK,
+                        stage="saver",
+                        data={"plugin": ctx.binding("saver").name},
+                    )
+                except Exception:
+                    logger.exception("saver rollback hook failed")
             await stages.fail_open(exc)
             try:
                 await dispatcher.emit(
@@ -354,14 +404,6 @@ class Coordinator:
         finally:
             await resources.__aexit__(*sys.exc_info())
 
-    def _create(self, stage: str, ctx: RunContext):
-        stage_ctx = ctx.stage(stage)
-        return self.registry.create(
-            stage,
-            stage_ctx.plugin,
-            stage_ctx.settings,
-        )
-
     @staticmethod
     def _validate(config: dict[str, Any]) -> None:
         if "plugins" in config:
@@ -372,12 +414,6 @@ class Coordinator:
         pipeline = config.get("pipeline")
         if not isinstance(pipeline, dict):
             raise ValueError("pipeline must be an object")
-        for stage in StageRegistry.STAGES:
-            binding = pipeline.get(stage)
-            if not isinstance(binding, dict) or not binding.get("plugin"):
-                raise ValueError(f"pipeline.{stage}.plugin is required")
-            if not isinstance(binding.get("settings", {}), dict):
-                raise ValueError(f"pipeline.{stage}.settings must be an object")
         if "streaming" in config:
             raise ValueError("streaming configuration is not supported")
 

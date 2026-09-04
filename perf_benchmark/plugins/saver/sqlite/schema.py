@@ -5,7 +5,7 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 5
+ARTIFACT_SCHEMA_VERSION = 6
 MEASUREMENT_CONTRACT = "standard-window-v4"
 
 SCHEMA = """
@@ -13,7 +13,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (5, 'standard-window-v4');
+INSERT INTO artifact_meta VALUES (6, 'standard-window-v4');
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
@@ -27,6 +27,14 @@ CREATE TABLE trials(
   finished_at TEXT, error TEXT, session_count INTEGER NOT NULL,
   turn_count INTEGER NOT NULL, succeeded_turns INTEGER NOT NULL,
   failed_or_cancelled_turns INTEGER NOT NULL
+);
+CREATE TABLE trial_facts(
+  trial_id TEXT PRIMARY KEY REFERENCES trials(trial_id),
+  load_profile_json TEXT NOT NULL, resource_limits_json TEXT NOT NULL,
+  comparison_group_id TEXT, comparison_axis_name TEXT,
+  comparison_axis_value_json TEXT, comparison_axis_unit TEXT,
+  repetition_index INTEGER NOT NULL, expected_repetitions INTEGER NOT NULL,
+  scheduling_json TEXT NOT NULL
 );
 CREATE TABLE sessions(
   session_id TEXT PRIMARY KEY, trial_id TEXT NOT NULL REFERENCES trials(trial_id),
@@ -72,6 +80,8 @@ CREATE TABLE metric_points(
 );
 CREATE INDEX metric_points_lookup
   ON metric_points(run_id, scope, scope_id, window, metric, statistic);
+CREATE INDEX trial_facts_comparison
+  ON trial_facts(comparison_group_id, comparison_axis_name);
 """
 
 

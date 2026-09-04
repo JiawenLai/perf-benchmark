@@ -8,33 +8,61 @@ loader -> normalization -> selector -> PreparedCorpus
                                                    -> metrics -> saver -> exporter
 ```
 
-八个 Stage Plugin 都必须显式配置。它们的职责是：
+八个 Stage 都必须显式配置。每个 Stage 是一个深模块：公共 Host 固定该阶段不允许随实现
+变化的生命周期、测量、资源和数据不变量，Plugin 只替换业务策略。
 
-| Stage | 责任 |
-| --- | --- |
-| loader | 按 `batch_rows` 读取 raw Arrow batch，并追加稳定的 `source_order` |
-| normalization | 定义 Session 与 Turn 顺序语义，将正文追加到 BlobStore，输出 normalized metadata |
-| selector | 在线程中直接查询 Arrow metadata，完成排序、过滤、limit 和最终 ordinal |
-| executor | 构造目标协议请求，解释响应语义与完成标记，调用 transport 并记录事实 |
-| scheduler | Session/Attempt 到达、准入、速率、并发、retry、停止与有界 ready window |
-| metrics | Backend 的批内公式、窗口和 sweep 聚合、DuckDB memory/temp 设置；公共层接收事实并发布完整结果 |
-| saver | 后台序列化和逐批提交每次 Run 的唯一权威 SQLite 结果 |
-| exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
+| Stage | Plugin 的变化轴 | Host / 公共 runtime 固定的不变量 |
+| --- | --- | --- |
+| loader | 打开具体数据源并返回 `RawBatchSource` | schema 一致性、保留列冲突、全局 `source_order`、单次消费、逐 batch `to_thread`、取消与关闭 |
+| normalization | 将 raw batch 映射为 `TurnDraft` | Draft/Token 校验、正文序列化、BlobStore、tokenizer、canonical schema、线程边界 |
+| selector | 返回最终顺序的 Arrow row indices 和诊断 | indices 范围/唯一性、Session/Turn 完整性、最终 ordinal、counts、selected schema |
+| executor | 构造协议请求并解释响应、usage、完成标记和 continuation | typed Attempt 交接、prepare/execute/release、session/runtime close；HTTP/Duplex 传输、反压、收包打点与 decoder worker |
+| scheduler | 组合 `TrialPlan`、负载模型和 Turn 决策 | typed Trial host、绝对时间时钟、ready/pending queue、admission、worker、retry、stop/drain 和 facts |
+| metrics | Backend 计算公式、窗口和 comparison 聚合 | 8,192 队列、单 owner thread、批处理、身份校验、结果发布和失败传播 |
+| saver | 同步消费 immutable records 的存储 Backend | `SaverRuntime` snapshot、8,192 队列、单 writer、事务/flush/finalize/close、过载失败与部分结果 |
+| exporter | 只通过 `ResultReader` 派生展示 | 校验 `ExportResult`、登记 artifact、发送固定生命周期事件 |
+
+正式契约按 Stage 拆在 `perf_benchmark/pipeline/contracts/{loader,normalization,selector,executor,scheduler,metrics,saver,exporter}.py`，
+跨阶段不可变事实在 `facts.py`，结果读取视图在 `results.py`；稳定名称统一由
+`perf_benchmark.pipeline.contracts` 导出。八个接口按各自变化轴设计，不建立泛化的
+`Stage[I, O]`。
 
 ## Plugin 注册与配置选择
 
-Plugin 使用 `@register_plugin(stage=..., name=..., description=...)` 在实现旁直接登记。
-装饰器创建不可变 `PluginSpec`，返回原类或无参工厂；不包装执行方法、不创建运行实例，
-也不将名称等元数据重复附加到 Plugin 类或实例。
+Plugin 使用
+`@register_plugin(stage=..., name=..., description=..., settings_parser=...)` 在实现旁直接登记。
+装饰器创建包含 `settings_parser + factory` 的不可变 `PluginSpec`，返回原 class/factory；
+不包装执行方法、不创建运行实例，也不将名称等元数据重复附加到 Plugin 类或实例。
+`settings_parser` 必须拒绝未知字段并返回类型化或已规范化的值。Registry 深度冻结解析结果，
+再把同一个值传给 factory，形成不可变 `StageBinding(spec, settings, plugin)`。
 
 `plugins.create_registry()` 内的显式导入触发登记，再浅拷贝默认目录供 Coordinator 使用。
 每个副本独立持有 `(stage, name)` 字典并共享不可变定义；修改或替换一个副本不影响其他
 副本或默认目录。导入列表定义可用实现，`pipeline.<stage>.plugin/settings` 决定本次运行
-选择哪个实现及其配置。未选中的实现仍被导入，但不会创建 Stage 运行实例。
+选择哪个实现及其配置。Coordinator 在创建 Run、Hook dispatcher、BlobStore、数据库和网络资源前，
+先解析、冻结全部八个 Stage，再统一构造八个 binding；任一选择或配置错误都不会留下外部资源。
+未选中的实现仍被导入，但不会创建 Stage 运行实例。
 
 `StageRegistry.register()` 是同一个装饰器接口，重复键默认报错；测试在独立 Registry 上
 显式使用 `replace=True` 替换实现。默认目录在启动导入阶段登记，运行期间不修改；不提供
-自动发现、类路径配置、别名、热重载或导入失败 fallback。Hook 注册机制独立于此接口。
+自动发现、类路径配置、别名、热重载、第二套 Args registry 或导入失败 fallback。Hook 注册机制
+独立于此接口。
+
+## 扩展局部性与纵向变更
+
+在同一公开契约下增加仓内实现，改动面必须局限于插件目录、`plugins/__init__.py` 的一行
+显式 catalog 导入、插件测试和可选示例。核心不得导入具体 Plugin，具体 Plugin 不得相互导入；
+两个以上实现复用，或承载生命周期/测量不变量的代码，应进入 `pipeline` 或 `runtime` 公共底座并
+计入核心行数。
+
+只有以下变化允许形成 contracts → runtime → metrics → schema/reader 的受控纵向改动：
+
+- 新增或改变 `Run -> Trial -> Session -> Turn` 的领域事实；
+- 改变资源所有权、状态转换、取消、retry、drain 或 exactly-once close/release 等生命周期；
+- 改变测量时间点、公式、单位、统计分母、窗口或 unavailable 语义。
+
+协议字段、数据集格式、选择规则、负载组合、存储介质或展示样式在现有契约能表达时，属于单
+Stage 的局部变化，不应让其他 Stage 解释插件 settings 或字符串参数键。
 
 ## Preparation
 
@@ -79,9 +107,11 @@ drain 已接纳工作再失败。嵌套 metadata 深复制，正文始终只由 
 
 Run 和 Trial 通过标准库 `AsyncExitStack` 管理已获取资源。业务 finalize 和资源 close 分离；
 每个资源只登记一次关闭动作，提前关闭会消费该动作。清理异常不能覆盖原始业务失败。
-Trial 持有 runtime、collector 和 SessionStream；Run 持有 MetricsRuntime、Saver、Hook dispatcher
-与 PreparedCorpus。StageContext 只包含本 Stage settings、基础标识、事件、取消和正文访问，
-不暴露完整 config。TrialContext 直接持有本 Trial 的 recorder，不通过 RunContext 转发。
+Trial 持有 runtime、collector 和 SessionStream；Run 持有 MetricsRuntime、SaverRuntime、Hook
+dispatcher 与 PreparedCorpus。没有通用 `StageContext`：Loader、Normalization、Selector、Executor、
+Scheduler、Metrics、Saver、Exporter 各自只接收冻结的窄 Context。Plugin settings 在构造时注入，
+Context 不携带 settings；`RunContext` 只保存已绑定 Stage 和公共运行服务，不保存供任意 Stage
+读取的原始 Run config。TrialContext 直接持有本 Trial 的 recorder，不通过 RunContext 转发。
 
 ## 执行内存与多轮历史
 
@@ -94,11 +124,24 @@ Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由
 不会先拼成一个完整 Python `bytes`。recorded continuation 从 BlobStore 读取；live continuation
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
-`Turn` 不保存 response body 或 response PayloadRef。`AttemptResult` 返回独立请求事实以及可选的 live
-continuation bytes；Metrics 处理事实，Engine 管理 continuation。snapshot/live 正文组装在后台 worker thread 中完成，
+`Turn` 不保存 response body 或 response PayloadRef。`AttemptInput` 是 runtime 的冻结输入，
+`PreparedAttempt` 是 preparation/release 交接对象，`AttemptResult` 返回独立请求事实以及可选的 live
+continuation bytes；ExecutionEngine 收口 exactly-once release、session/runtime close 和 continuation，
+Metrics 处理事实。snapshot/live 正文组装在后台 worker thread 中完成，
 不会与正在收流的 event loop 竞争同步 JSON 工作。
 
-## 四类 Scheduler 与停止语义
+## Typed Trial 与四类 Scheduler
+
+Scheduler 通过冻结 `TrialPlan` 打开 Trial。`TrialPlan` 明确保存 `StopPlan`、`ResourceLimits`、
+`LoadProfile`、可选 `ComparisonPoint`、`RepetitionPlan`、request parameters 和 metadata。
+`trial.before_start` 只生成新的 `EffectiveTrial`，仅允许修改 name、metadata 和 request parameters；
+ID、load profile、资源限制和 comparison 不可改。Trial 结束时 Host 生成 `TrialFact`，其中的
+`TrialSchedulingFact` 明确保存 offered/admitted/completed 数量、drain duration、demand exhaustion
+和终止原因。Metrics、Saver 和 Exporter 不再从 Scheduler 参数字典解释这些语义。
+
+`contracts.scheduler` 正式声明 `SessionAdmission`、`AttemptGate` 和 `TurnStrategy`；公共
+`pipeline.scheduling` 实现绝对单调时间 `RateClock`、有界 gate/worker、retry 和 stop/drain。
+具体 Scheduler 只组合负载模型。
 
 Scheduler Plugin 只有四个显式实现：
 
@@ -112,7 +155,7 @@ Scheduler Plugin 只有四个显式实现：
 默认不配置 `stop`。Selector 完成后，Trial 把实际选中的 Session 数 M 解析为
 `stop: {session_count: M}` 并持久化 `stop_source: selector`；每个 plan 只调度一次，此时不配置、
 也不持久化 `on_exhausted`。闭环在 Session 完成后立即补位，开环按 Session rate 产生这 M 个到达；
-Sweep 的每个 Trial 都重放这份选择结果一次。
+Comparison/repetition 的每个 Trial 都重放这份选择结果一次。
 
 显式配置时，`stop` 必须且只能选择 `session_count` 或 `duration_s`，并同时显式配置
 `on_exhausted: cycle|error`；单独配置 `on_exhausted` 立即拒绝。duration 到期后不再产生新
@@ -163,7 +206,7 @@ SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，�
 
 每次 Attempt 的 `ResponseTrace` 与不可变标量快照一起提交 Metrics。Turn 终态复用最终 Attempt
 的事实；请求公式只有一份实现，之前失败的 Attempt 不混入最终 Turn 的延迟分布。Metrics owner thread 通过 Python 函数派生请求标量与 ITL，向 DuckDB 追加聚合输入，随后释放
-原始 samples；只保留窗口、分布和 sweep 真正需要的列。event loop 不执行 JSON serialization、
+原始 samples；只保留窗口、分布和 comparison 真正需要的列。event loop 不执行 JSON serialization、
 指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
 输出样本为不可变的 `(event_index, received_ns, output_chars)` 整数 tuple；不使用每条都要被 GC
@@ -220,7 +263,9 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 5 与 `standard-window-v4` measurement contract。Saver 或 ResultReader 打开旧 artifact 时立即失败，
+artifact schema version 6 与 `standard-window-v4` measurement contract。schema 6 独立保存 typed
+Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
+ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
 
 这一结果约束不限制独立离线命令的数据集、画像和 manifest 输出，也不将 HF cache 或临时
@@ -235,8 +280,8 @@ Attempt / Turn / Session 终态事实
   -> Saver queue (8,192 records)
   -> SQLite owner thread：允许类型与正文/凭据/非有限数校验、orjson、事务提交
 
-Trial finalize：排空事实和结果发布 -> 窗口聚合 -> 保存汇总 -> flush SQLite
-Run finalize：sweep 聚合 -> Saver.finalize -> ResultReader -> Exporter
+Trial finalize：排空事实和结果发布 -> 窗口聚合 -> 保存 TrialFact/汇总 -> flush SQLite
+Run finalize：comparison 聚合 -> SaverRuntime.finalize -> ResultReader -> Exporter
 ```
 
 没有第三条结果队列或核心 Hook 总线。每批最多 100 条输入，从首条开始最多等待 100 ms 组批；
@@ -254,9 +299,11 @@ Turn。Session/Attempt pending overflow 停止新到达、drain 已接纳工作�
 HTTP 错误只保留状态码和安全诊断，不读取错误响应正文。
 
 分布家族共用一次排名聚合查询，继续使用 `quantile_disc`、`stddev_samp` 和原有权重；
-sweep 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重复实验语义不变。
-`single-turn-closed-loop` 通过 Trial 参数传递 `expected_repetitions`，Metrics/Saver 不读取 Scheduler 配置。
-Exporter 根据 ResultReader 返回的指标集合、统计量、单位和窗口展示，不导入标准 Metrics 实现。
+comparison 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重复实验语义不变。
+`RepetitionPlan.expected` 通过 `TrialFact` 传给 Metrics/Saver，结果阶段不读取 Scheduler 配置。
+`ResultReader.comparison_points(run_id)` 提供通用 comparison 视图，不提供 sweep 或
+`max_concurrency` 专用查询。Exporter 根据 Reader 返回的 Trial、指标、comparison、统计量、单位和
+窗口展示，不导入标准 Metrics 实现；未知指标必须走通用展示路径。
 
 ## 收敛验证
 
@@ -266,18 +313,21 @@ Exporter 根据 ResultReader 返回的指标集合、统计量、单位和窗口
 
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
-峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。性能门槛与核心 6,000 物理行硬门槛
-互不替代，不通过删除功能、校验、必要注释或将 Python 搬成 SQL 达标。
+峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。核心生产源码以
+6,000 物理行为设计目标，8,000 行为 CI 硬门槛；性能门槛与代码量门槛互不替代，不通过删除
+功能、校验、必要注释或把公共 Host/support 藏入具体 Plugin 达标。
 
 ## Plugin 与 Hook 扩展契约
 
-八个阶段分别使用 ABC，不共享空父类。HTTP 适配器只实现 build_request/create_decoder；
-Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。四个 Scheduler Plugin 共用私有
-rate clock、pending queue、admission lease、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
+八个阶段分别使用面向各自变化轴的接口，不共享空父类。HTTP 适配器只实现
+`build_request/create_decoder`；Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。
+HTTP/Duplex 公共 runtime 拥有连接、POST、反压、原始 bytes 接收时间戳、decoder worker 和资源释放。
+四个 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、
+worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
 在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
 请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。
-详细签名、场景配置和结果语义以各 Plugin 契约及行为测试为准。
+详细签名、资源所有权、取消恢复和结果语义见 [Plugin runtime 契约](plugin-runtime.md)。
 
 `openai-chat` 默认启用 `executor.settings.cache_salt_on_cycle: true`。当 Scheduler 为
 Session 记录 `metadata.cycle >= 1` 时，Executor 会在请求顶层加入工具生成的

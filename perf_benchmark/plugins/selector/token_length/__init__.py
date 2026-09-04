@@ -1,30 +1,61 @@
 from __future__ import annotations
 
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.selector._arrow import (
+from dataclasses import dataclass
+from typing import Any
+
+from perf_benchmark.pipeline.contracts.selector import (
     metadata_query,
-    MetadataSelector,
-    selected_batches,
+    SelectionResult,
+    SelectorPlugin,
+    selection_indices,
 )
+from perf_benchmark.plugins import register_plugin
+
+
+@dataclass(frozen=True, slots=True)
+class _Settings:
+    input_tokens_gt: int
+    output_tokens_lt: int
+    limit: int
+
+
+def parse_settings(settings: dict[str, Any]) -> _Settings:
+    required = {"input_tokens_gt", "output_tokens_lt", "limit"}
+    unknown = sorted(set(settings) - required)
+    if unknown:
+        raise ValueError(
+            "unknown token-length selector settings: " + ", ".join(unknown)
+        )
+    missing = sorted(required - set(settings))
+    if missing:
+        raise ValueError(f"missing selector settings: {', '.join(missing)}")
+    values = tuple(settings[name] for name in (
+        "input_tokens_gt", "output_tokens_lt", "limit"
+    ))
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in values):
+        raise TypeError("selector thresholds and limit must be integers")
+    input_gt, output_lt, limit = values
+    if input_gt < 0 or output_lt <= 0 or limit <= 0:
+        raise ValueError("selector thresholds and limit are invalid")
+    return _Settings(input_gt, output_lt, limit)
 
 
 @register_plugin(
     stage="selector",
     name="token-length",
     description="Select complete Sessions whose every Turn meets token limits",
+    settings_parser=parse_settings,
 )
-class TokenLengthSelector(MetadataSelector):
-    def select_metadata(self, table, ctx):
-        required = ("input_tokens_gt", "output_tokens_lt", "limit")
-        missing = [name for name in required if name not in ctx.settings]
-        if missing:
-            raise ValueError(f"missing selector settings: {', '.join(missing)}")
-        input_gt = int(ctx.settings["input_tokens_gt"])
-        output_lt = int(ctx.settings["output_tokens_lt"])
-        limit = int(ctx.settings["limit"])
-        if input_gt < 0 or output_lt <= 0 or limit <= 0:
-            raise ValueError("selector thresholds and limit are invalid")
+class TokenLengthSelector(SelectorPlugin):
+    def __init__(self, settings: object) -> None:
+        if not isinstance(settings, _Settings):
+            raise TypeError("token-length selector requires parsed settings")
+        self._settings = settings
 
+    def select(self, table):
+        input_gt = self._settings.input_tokens_gt
+        output_lt = self._settings.output_tokens_lt
+        limit = self._settings.limit
         with metadata_query(table) as db:
             db.execute(
                 """
@@ -47,10 +78,10 @@ class TokenLengthSelector(MetadataSelector):
                     f"every Turn input_tokens>{input_gt} and "
                     f"output_tokens<{output_lt}; required {limit}"
                 )
-            batches, turns = selected_batches(
+            indices = selection_indices(
                 db,
                 """
-                SELECT metadata.* FROM metadata JOIN (
+                SELECT metadata.input_ordinal FROM metadata JOIN (
                   SELECT session_id, first_order, first_seen FROM sessions
                   WHERE qualified ORDER BY first_order, first_seen LIMIT ?
                 ) chosen USING(session_id)
@@ -58,12 +89,7 @@ class TokenLengthSelector(MetadataSelector):
             """,
                 [limit],
             )
-            return batches, {
-                "candidates": candidates,
-                "qualified": qualified,
-                "selected": limit,
-                "selected_turns": turns,
-            }
+            return SelectionResult(indices, {"qualified": qualified})
 
 
-__all__ = ["TokenLengthSelector"]
+__all__ = ["TokenLengthSelector", "parse_settings"]

@@ -1,10 +1,15 @@
 import json
+from types import MappingProxyType
 
 import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run, Trial
+from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
+from perf_benchmark.pipeline.contracts.normalization import NormalizationPlugin
+from perf_benchmark.pipeline.contracts.selector import SelectorPlugin
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.registry import PluginSpec, StageBinding
 from perf_benchmark.pipeline.streaming import (
     DatasetExhausted,
     PreparedCorpus,
@@ -158,12 +163,6 @@ def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
 async def test_preparation_failure_closes_blob_store(run_context) -> None:
     run = Run(name="failed-preparation")
     stage = run_context("loader", run=run)
-    stage.config["pipeline"].update(
-        {
-            "normalization": {"plugin": "fixture", "settings": {}},
-            "selector": {"plugin": "fixture", "settings": {}},
-        }
-    )
 
     class Lifecycle:
         async def start(self, stage):
@@ -173,20 +172,37 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
             pass
 
     class Source:
+        schema = pa.schema([pa.field("value", pa.string())])
+
+        def batches(self):
+            yield pa.record_batch([["bad"]], schema=self.schema)
+
         async def close(self):
             pass
 
-    class Loader:
-        async def open(self, run, ctx):
+    class Loader(LoaderPlugin):
+        async def open(self, ctx):
             return Source()
 
-    class Normalizer:
-        def transform(self, source, run, ctx):
-            async def failed():
-                raise ValueError("bad record")
-                yield
+    class Normalizer(NormalizationPlugin):
+        def normalize_batch(self, batch):
+            raise ValueError("bad record")
 
-            return failed()
+    class Selector(SelectorPlugin):
+        def select(self, table):
+            raise AssertionError("selector must not run")
+
+    def binding(name, plugin):
+        spec = PluginSpec(name, name, lambda value: plugin, "fixture", lambda value: value)
+        return StageBinding(spec, MappingProxyType({}), plugin)
+
+    stage.bindings = MappingProxyType(
+        {
+            "loader": binding("loader", Loader()),
+            "normalization": binding("normalization", Normalizer()),
+            "selector": binding("selector", Selector()),
+        }
+    )
 
     corpus = PreparedCorpus(stage.payloads)
     try:
@@ -195,9 +211,6 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
                 run,
                 stage,
                 Lifecycle(),
-                Loader(),
-                Normalizer(),
-                object(),
             )
     finally:
         await corpus.close()

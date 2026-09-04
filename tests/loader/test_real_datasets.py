@@ -9,14 +9,24 @@ import pytest
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.context import (
+    LoaderContext,
+    NormalizationContext,
+)
+from perf_benchmark.pipeline.datasets import LoaderHost, SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
-from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
-from perf_benchmark.plugins.normalization.gsm8k import GSM8KNormalization
+from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, NormalizationHost
+from perf_benchmark.plugins.loader.hf_datasets import (
+    HFDatasetsLoader,
+    parse_settings as parse_loader_settings,
+)
+from perf_benchmark.plugins.normalization.gsm8k import (
+    GSM8KNormalization,
+    parse_settings as parse_gsm8k_settings,
+)
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
+    parse_settings as parse_openai_settings,
 )
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -54,27 +64,17 @@ async def _scan(loader, settings: dict, tmp_path: Path) -> ScanResult:
         {},
         HookContext(run.id, run.name, tmp_path),
     )
-    config = {
-        "pipeline": {
-            "loader": {
-                "plugin": type(loader).__name__,
-                "settings": settings,
-            }
-        },
-    }
     payloads = BlobStore()
-    context = RunContext(
-        run.id,
-        run.name,
-        config,
+    cancellation = CancellationToken()
+    context = LoaderContext(
         tmp_path,
-        events,
-        CancellationToken(),
-        payloads,
+        cancellation,
     )
     source = None
     try:
-        source = await loader.open(run, context.stage("loader"))
+        source = await LoaderHost(
+            loader(parse_loader_settings(settings)), events=events
+        ).open(context)
         rows = 0
         batches = 0
         arrow_bytes = 0
@@ -115,27 +115,30 @@ async def _normalize_first(
     events = EventDispatcher(
         run, HookRegistry(), {}, HookContext(run.id, run.name, tmp_path)
     )
-    config = {
-        "pipeline": {
-            "loader": {"plugin": "fixture", "settings": loader_settings},
-            "normalization": {
-                "plugin": "fixture",
-                "settings": normalization_settings,
-            },
-        },
-    }
     payloads = BlobStore()
-    context = RunContext(
-        run.id,
-        run.name,
-        config,
+    cancellation = CancellationToken()
+    loader_ctx = LoaderContext(
         tmp_path,
-        events,
-        CancellationToken(),
-        payloads,
+        cancellation,
     )
-    source = await loader.open(run, context.stage("loader"))
-    stream = normalizer.transform(source, run, context.stage("normalization"))
+    normalization_ctx = NormalizationContext(
+        tmp_path,
+        cancellation,
+    )
+    source = await LoaderHost(
+        loader(parse_loader_settings(loader_settings)), events=events
+    ).open(loader_ctx)
+    parser = (
+        parse_gsm8k_settings
+        if normalizer is GSM8KNormalization
+        else parse_openai_settings
+    )
+    stream = NormalizationHost(
+        normalizer(parser(normalization_settings)),
+        run_id=run.id,
+        payloads=payloads,
+        events=events,
+    ).transform(source, normalization_ctx)
     try:
         batch = await anext(stream)
         row = batch.to_pylist()[0]
@@ -163,7 +166,7 @@ async def test_gsm8k_parquet_loader(tmp_path) -> None:
     files = sorted(str(path) for path in GSM8K.glob("*/*.parquet"))
     assert len(files) == 4
     result = await _scan(
-        HFDatasetsLoader(),
+        HFDatasetsLoader,
         {"dataset": "parquet", "data_files": files, "split": "train"},
         tmp_path,
     )
@@ -175,7 +178,7 @@ async def test_gsm8k_parquet_loader(tmp_path) -> None:
 async def test_openqa_jsonl_loader(tmp_path) -> None:
     _require(OPEN_QA)
     result = await _scan(
-        HFDatasetsLoader(),
+        HFDatasetsLoader,
         {"dataset": "json", "data_files": [str(OPEN_QA)], "split": "train"},
         tmp_path,
     )
@@ -192,7 +195,7 @@ async def test_openqa_jsonl_loader(tmp_path) -> None:
 async def test_swe_bench_json_directory_loader(tmp_path) -> None:
     _require(SWE_BENCH)
     result = await _scan(
-        HFDatasetsLoader(),
+        HFDatasetsLoader,
         {
             "dataset": "json",
             "data_files": str(SWE_BENCH),
@@ -219,13 +222,13 @@ async def test_gsm8k_real_first_batch_normalizes(tmp_path) -> None:
     _require(GSM8K)
     _require(TOKENIZER)
     batch, row, payload = await _normalize_first(
-        HFDatasetsLoader(),
+        HFDatasetsLoader,
         {
             "dataset": "parquet",
             "data_files": [str(GSM8K / "main/test-00000-of-00001.parquet")],
             "split": "train",
         },
-        GSM8KNormalization(),
+        GSM8KNormalization,
         {"tokenizer_path": str(TOKENIZER)},
         tmp_path,
     )
@@ -238,14 +241,14 @@ async def test_gsm8k_real_first_batch_normalizes(tmp_path) -> None:
 async def test_swe_real_first_batch_normalizes_openai_snapshot(tmp_path) -> None:
     _require(SWE_BENCH)
     batch, row, payload = await _normalize_first(
-        HFDatasetsLoader(),
+        HFDatasetsLoader,
         {
             "dataset": "json",
             "data_files": str(SWE_BENCH),
             "split": "train",
             "cache_dir": str(tmp_path / "cache"),
         },
-        OpenAIMessagesNormalization(),
+        OpenAIMessagesNormalization,
         {"multi_turn": False},
         tmp_path,
     )

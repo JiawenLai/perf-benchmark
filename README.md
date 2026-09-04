@@ -6,11 +6,13 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 压测内核固定执行一条八阶段流水线：
 
-    loader -> normalization -> selector -> executor -> scheduler -> metrics -> saver -> exporter
+    loader -> normalization -> selector -> PreparedCorpus
+                                          -> scheduler -> executor/runtime
+                                                       -> metrics -> saver -> exporter
 
-领域对象只有 `Run -> Trial -> Session -> Turn`。Stage Plugin 完整实现一个阶段；runtime 和
-scheduler 内部策略负责控制流；Lifecycle Hook 只在稳定生命周期点观察或有限拦截。全局 logging
-是固定内核模块，不注册为 Hook。
+领域对象只有 `Run -> Trial -> Session -> Turn`。每个 Stage 由公共 Host 与可替换 Plugin 组成：
+Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现该阶段的变化策略。Lifecycle Hook
+只在稳定生命周期点观察或有限拦截；全局 logging 是固定内核模块，不注册为 Hook。
 
 ## Builtin Plugin
 
@@ -49,12 +51,13 @@ Canonical Turn 使用由 Plugin 约定的非空 `input_kind`（现有 normalizat
 文本计数不要求 chat template；离线完整聊天计数必须应用目标模型模板。
 
 Selector 还提供 `created-turns`：按 `(created_at, source_order)` 精确选择 N 个 Turn，要求每个
-入选 Session 都是从首轮开始的前缀。Sweep Trial 重放同一个 PreparedCorpus，不会重新加载、
+入选 Session 都是从首轮开始的前缀。Comparison/repetition Trial 重放同一个 PreparedCorpus，不会重新加载、
 normalization 或复制正文。
 
 `embedding`、`rerank` 当前提供正式 normalization；执行端的 HTTP JSON、multipart、binary 和
 Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件目前仍为 `openai-chat`。
-Plugin 责任、Hook 边界与重试/取消语义见 [架构说明](docs/architecture.md)。
+Plugin 责任、Hook 边界与重试/取消语义见 [架构说明](docs/architecture.md) 和
+[Plugin runtime 契约](docs/plugin-runtime.md)。
 
 Executor settings 配置 model、stream、headers，`request_defaults` 配置 temperature 等请求参数；
 [完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
@@ -81,33 +84,75 @@ pipeline:
 ## 新增 Stage Plugin
 
 在 `perf_benchmark/plugins/<stage>/<plugin>/` 实现该 Stage 的接口，并使用装饰器登记。
+八个接口分别位于 `perf_benchmark/pipeline/contracts/<stage>.py`，并统一从
+`perf_benchmark.pipeline.contracts` 正式导出。每个 Plugin 必须提供严格 settings parser；
+parser 拒绝未知字段并返回已解析值，Registry 冻结该值后将其传给类构造器或 factory。
 例如，一个只导出 Run 名称的 Exporter：
 
 ```python
 import asyncio
+from dataclasses import dataclass
 
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.pipeline.contracts import ExporterPlugin
+from perf_benchmark.pipeline.context import ExporterContext
+from perf_benchmark.pipeline.contracts import (
+    ExportOutput,
+    ExportResult,
+    ResultReader,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RunNameSettings:
+    prefix: str = ""
+
+
+def parse_settings(raw: dict[str, object]) -> RunNameSettings:
+    unknown = set(raw) - {"prefix"}
+    if unknown:
+        raise ValueError(f"unknown run-name setting: {sorted(unknown)[0]}")
+    prefix = raw.get("prefix", "")
+    if not isinstance(prefix, str):
+        raise TypeError("prefix must be text")
+    return RunNameSettings(prefix)
 
 
 @register_plugin(
     stage="exporter",
     name="run-name",
     description="Print the completed Run name",
+    settings_parser=parse_settings,
 )
-class RunNameExporter(ExporterPlugin):
-    async def export(self, run_id, results, ctx):
+class RunNameExporter:
+    def __init__(self, settings: RunNameSettings) -> None:
+        self.settings = settings
+
+    async def export(
+        self,
+        run_id: str,
+        results: ResultReader,
+        ctx: ExporterContext,
+    ) -> ExportResult:
         summary = await asyncio.to_thread(results.summary, run_id)
-        await asyncio.to_thread(print, summary["name"])
+        await asyncio.to_thread(print, f"{self.settings.prefix}{summary['name']}")
+        return ExportResult(
+            (ExportOutput(kind="stream", location="stdout", format="text"),)
+        )
 ```
 
 在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入新模块，然后在
-配置中选择 `pipeline.exporter.plugin: run-name`，其余七个 Stage 仍须配置。不再为每个
-Plugin 编写注册函数，也不在入口逐个调用注册方法；已有配置名称和 settings 格式不变。
+配置中选择 `pipeline.exporter.plugin: run-name`，其余七个 Stage 仍须配置。显式 catalog
+是唯一可用实现目录；没有自动扫描、entry point、class path 或第二套 Args registry。
 
-装饰器只登记定义，不创建实例。`create_registry()` 返回独立的目录副本，Coordinator
-按配置创建和管理 Plugin；未选中的实现仍会导入，但不会启动其运行资源。完整规则见
+装饰器只登记包含 `settings_parser + factory` 的不可变 `PluginSpec`，不创建实例。
+`create_registry()` 返回独立的目录副本；Coordinator 先解析并冻结全部八个 Stage 的配置，
+再创建八个 `StageBinding`，之后才创建 Run、Hook 或外部资源。未选中的实现仍会导入，
+但不会启动其运行资源。完整规则见
 [Plugin 注册与配置选择](docs/architecture.md#plugin-注册与配置选择)。
+
+同一公开契约下新增仓内实现，只应修改插件目录、catalog 的一行显式导入、插件测试和可选示例。
+只有领域事实、生命周期状态机，或测量公式、单位、时间点、窗口发生变化时，才允许形成
+contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
@@ -143,7 +188,8 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 `examples/gsm8k-openai.yaml`、`examples/sharegpt-recorded-openai.yaml` 和
 `examples/swe-openai-messages.yaml`。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 4 保存四层状态、各次 Attempt、场景判定、时间和 metric points，
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 6 / `standard-window-v4` 保存四层状态、
+typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
 

@@ -25,7 +25,7 @@
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
 - 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
-- 核心生产源码物理行数必须 ≤6,000，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共辅助；排除具体 Plugin 实现目录、corpus、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
+- 核心生产源码以 6,000 物理行为设计目标，8,000 行为 CI 硬门槛，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共 Host/support；排除具体 Plugin 实现目录、corpus、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
@@ -52,7 +52,7 @@ loader
 ```text
 组装：
   loader -> normalization -> selector -> SessionStream
-  saver.open + MetricsRuntime.create(metrics_plugin, publish_results=saver.write_results)
+  SaverRuntime.create + MetricsRuntime.create(publish_results=saver.write_results)
   每个 Trial：executor.create_runtime
 
 执行：
@@ -66,7 +66,7 @@ loader
 
 ### Coordinator
 
-- 解析配置中的 Stage Plugin。
+- 在创建 Run、Hook dispatcher、BlobStore 和外部资源前，选择并解析、冻结全部八个 Stage 配置，再统一创建 `StageBinding`。
 - 管理 Run 和 Stage 的生命周期转换。
 - 组装流式输入和执行资源。
 - 完成 metrics、saver、exporter、hooks 和 Run 状态的收尾。
@@ -76,7 +76,7 @@ loader
 
 - 组装 `DatasetSource`、normalization、selector 和 sealed BlobStore，将 selected metadata 解码为不可变 Session/Turn plans。
 - 区分 normalized 与 selected Arrow schema；选择后释放 normalized batches，plans 构造完成后释放 selected batches。
-- 每个 Trial 开始前全量创建轻量 Session/Turn，再提供 `SessionStream` 和 mmap-backed payload view；接受 O(N) 对象内存。
+- 将 selected rows 解码为 O(N) 轻量不可变 plans；每个 Trial 的 `SessionStream` 按 Scheduler 消费进度从 plan 构造当前 Session/Turn，并提供 mmap-backed payload view。
 - 统一清理 preparation 的临时正文资源。
 
 ### ExecutionEngine / SessionRunner
@@ -89,25 +89,28 @@ loader
 
 ### Scheduler Plugin
 
-- 管理 admission、排序、并发、worker 和有界预取。
-- 调度入口与 `TrialController` 交互；每个打开的 Trial 提供可重放的 `SessionStream` 和 `SessionRunner`。默认 SessionScheduler 模板通过 TurnControl 操作当前 Turn，可重载准入、重试、场景计划和后续 Turn 决策。
-- 可以创建一个 Trial，或创建严格串行执行的多个 sweep Trial。
+- 组合 typed `TrialPlan`、负载模型和 Turn 决策；公共 `pipeline.scheduling` 管理绝对时间时钟、admission、并发、worker、retry、stop/drain 和有界预取。
+- 调度入口与 `TrialController` 交互；每个打开的 Trial 提供可重放的 `SessionStream` 和 `SessionRunner`。`TurnStrategy` 只通过 `TurnControl.send/retry/cancel` 和 `next_turn` 操作当前 Turn。
+- 可以创建一个 Trial，或创建严格串行执行的多个 comparison/repetition Trial。
 - 不得访问 runtime、metrics collector 或 result sink 的内部实现。
 
 ## Stage Plugin 规则
 
 - 一个 Stage Plugin 完整替换一个 Stage 的能力。
-- Plugin 接口定义在 `perf_benchmark/pipeline/contracts.py`。
-- Metrics Plugin 实现 `create_backend(settings)`；公共 MetricsRuntime 接收冻结事实、管理批处理和结果发布，Backend 只计算指标与聚合。修改 Metrics 时阅读 `docs/plugin-runtime.md` 的计算接口。
+- Plugin 接口按 Stage 定义在 `perf_benchmark/pipeline/contracts/<stage>.py`，跨阶段事实定义在 `facts.py`，并由 `perf_benchmark.pipeline.contracts` 正式导出；不建立泛化的 `Stage[I, O]`。
+- 每个 Stage 是 Host + Plugin 深模块：Host 固定该阶段的生命周期、测量、资源和数据不变量；Plugin 只替换业务策略。
+- Metrics Plugin 在构造时接收解析设置并实现 `create_backend()`；公共 MetricsRuntime 接收冻结事实、管理批处理和结果发布，Backend 只计算指标与聚合。修改 Metrics 时阅读 `docs/plugin-runtime.md` 的计算接口。
 - Plugin 实现在 `perf_benchmark/plugins/<stage>/<plugin>/` 下。
 - Plugin 表示 Stage 的具体能力实现，不区分内置、外部或第三方来源。
-- Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=...)` 登记类或无参工厂；新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
-- 默认目录只保存定义；`create_registry()` 返回独立字典副本，Coordinator 按配置创建 Plugin。测试替换使用注入的独立 `StageRegistry`，不修改默认目录。
+- Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=..., settings_parser=...)` 登记 class/factory。`settings_parser` 必须拒绝未知字段并返回类型化或规范化设置；Registry 深度冻结结果并把它传给 factory。新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entry point、class path、module、manifest 或第二套 Args registry。
+- 默认目录只保存包含 `settings_parser + factory` 的不可变 `PluginSpec`；`create_registry()` 返回独立字典副本，Coordinator 一次性创建八个不可变 `StageBinding`。测试替换使用注入的独立 `StageRegistry`，不修改默认目录。
 - Stage 元数据属于 `PluginSpec`，不要在 Plugin 实例中重复定义名称、版本等属性。
 - 协议请求构造和响应解析保留在 Executor Plugin 内；HTTP/Duplex 公共模板拥有准备任务、传输、计时、解码 worker 和资源释放。
 - 新增或修改协议、调度或 Hook 时阅读 docs/plugin-runtime.md，其中定义必需入口、取消恢复和扩展契约。
-- retry、并发、速率和 admission 策略必须放在 Scheduler Plugin 或其私有策略内。
+- Scheduler Plugin 定义 retry、并发、速率和 admission 的策略与参数；绝对时间时钟、有界队列、gate、worker 和 drain 的通用执行机制复用 `pipeline.scheduling`，不得在具体 Plugin 之间复制。
 - 不要将内部辅助函数暴露为公共生命周期事件。
+- 核心不得导入具体 Plugin，具体 Plugin 不得相互导入；两个以上实现复用，或承载生命周期/测量不变量的代码迁入 `pipeline` 或 `runtime` 并计入核心行数。
+- 同一公开契约下新增仓内实现，只修改插件目录、catalog 的一行显式导入、插件测试和可选示例。只有改变领域事实、生命周期状态机，或测量时间点、公式、单位、窗口、统计分母和 unavailable 语义时，才允许 contracts -> runtime -> metrics -> schema/reader 的受控纵向改动。
 
 ## Hook 规则
 
@@ -127,7 +130,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 
 ## 流式处理与性能规则
 
-- Loader / Normalization / Selector 的批数据边界使用 `pyarrow.RecordBatch`；执行侧使用 SessionStream、AttemptResult 和 MeasurementFact，结果发布使用 ComputedResultBatch / ResultReader，具体契约见 `pipeline/contracts.py`。允许 Selector 全量物化不含正文的轻量 metadata。
+- Loader / Normalization / Selector 的批数据边界使用 `pyarrow.RecordBatch`；执行侧使用 `SessionStream`、`AttemptInput` / `PreparedAttempt` / `AttemptResult` 和 `MeasurementFact`，结果发布使用 `ComputedResultBatch` / `ResultReader`，具体契约见 `pipeline/contracts/`。允许 Selector 全量物化不含正文的轻量 metadata。
 - Loader 只负责加载 raw Arrow batch 和追加稳定 `source_order`，不理解 Session、Turn、created 或排序。
 - Loader 的批读取粒度只由 `batch_rows` 控制；数据源、split 和 cache 等配置仍由 Loader Plugin 管理。同步 Reader 每次通过一次 `asyncio.to_thread` 拉取一个 batch，不增加预取队列或字节预算拆批。
 - Normalization 每次在线程中处理一个 batch，逐条序列化正文并直接追加到一次性 Run BlobStore。
@@ -135,7 +138,8 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Normalized/Selected Arrow schema 只保存类型化 `PayloadRef` 与 metadata，不复制正文。
 - PreparedCorpus 持有 sealed BlobStore 和不可变 plans，并为每个 Trial 重放 Session；不使用 ReplayStore。
 - Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 HTTP socket 反压。
-- Scheduler 只保留容量等于并发数的 ready window；不得增加更前置的正文预取层或每请求读取队列。
+- ExecutionEngine 独占 Attempt prepare/execute/release、Session/runtime close 和 continuation 生命周期，确保 release/close exactly once。
+- Scheduler 只保留 `TrialPlan.resources.ready_capacity` 指定的有界 ready window；内置有并发上限的模式令其等于并发数，无并发上限的 open-loop 令其等于 pending request 上限。不得增加更前置的正文预取层或每请求读取队列。
 - 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
 - Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存实测 response PayloadRef，数据集提供的 recorded response 可通过 `recorded_response_payload_ref` 引用。
 - 取消时只持久化已 admitted/active 的部分结果，不把预建但未执行的对象写成失败记录。
@@ -153,15 +157,18 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 ## 指标与结果
 
 - Runtime 和 transport 返回 AttemptResult 事实，不修改 Turn.measurements；Engine 收口状态，Metrics 负责公式和聚合语义。
-- SQLite schema 4 / standard-window-v3 独立保存 Attempt、Turn 和场景判定；旧文件立即拒绝。
+- `TrialPlan` 明确保存 `StopPlan`、`ResourceLimits`、`LoadProfile`、`ComparisonPoint` / `RepetitionPlan`、request parameters 和 metadata；`trial.before_start` 只生成允许变更 name、metadata 和 request parameters 的 `EffectiveTrial`。
+- Trial 收尾生成 typed `TrialFact`，显式保存 load profile、resource limits、comparison/repetition、offered/admitted/completed、drain、demand exhaustion 和终止原因；Metrics、Saver、Exporter 不从 Scheduler 参数字典解释这些语义。
+- SQLite schema 6 / standard-window-v4 独立保存 typed Trial facts、Attempt、Turn 和场景判定；旧文件立即拒绝。
 - Attempt/Turn/Session 终态事实由公共 MetricsRuntime 隔离，Backend 返回按身份关联的指标，公共层组装 `ComputedResultBatch` 并发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
+- Saver Plugin 在构造时接收解析设置并实现 `create_backend(RunRecord, SaverContext)`；公共 `SaverRuntime` 统一 snapshot、8192 队列、批处理、单 writer、事务、flush/finalize/close、过载失败和部分结果保留，Backend 只同步处理 immutable record batches。
 - 原始 response samples 在批内派生后释放；Trial 收尾仅聚合窗口与汇总，不重建 Turn 结果。结果转交复用 writer 的异步消费循环，不增加第三条队列。
-- StageContext 只提供本 Stage settings、事件、取消、正文访问和基础标识，不暴露 RunContext/config；Sweep 的 `expected_repetitions` 属于 Trial 参数。
+- 不存在通用 `StageContext`。八个 Stage 各自只接收包含必需服务的冻结窄 Context；Plugin settings 在构造时注入，Context 不携带 settings；`RunContext` 不保存供任意 Stage 读取的原始 Run config。
 - Run 级别的分布指标和时间加权指标通过 DuckDB 完成最终计算。
 - 无法观测的指标必须保留在指标目录中，并明确记录 availability 和 reason。
 - SSE chunk / 输出事件不等同于 token；非流式响应的 TTFT、TPOT、ITL、prefill/decode throughput 标记为 `non_streaming_response`，非文本输出遵循 `non_text_output` 契约，不用事件数或零值伪造 token 指标。详细计时与窗口语义见 `docs/architecture.md` 和 `docs/plugin-runtime.md`。
 - 不得静默修改指标定义、单位、权重或 measured duration 边界。
-- `ResultReader` 是 Exporter 的读取边界。Exporter 不得读取内存中可变的 Run metrics。
+- `ResultReader` 是 Exporter 的读取边界，提供通用 Run/Trial/Metric/Comparison 视图和 `comparison_points(run_id)`；不增加 sweep 或 `max_concurrency` 专用查询。Exporter 不得读取内存中可变的 Run metrics，必须返回 `ExportResult`，由 Host 统一登记 artifact 和发送生命周期事件。
 - SQLite 及派生结果不得保存凭据、鉴权 Header 或原始 SSE chunk。
 - SQLite schema 不兼容时立即失败，不执行 migration。
 

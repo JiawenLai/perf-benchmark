@@ -6,10 +6,14 @@ import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run
+from perf_benchmark.pipeline.contracts.normalization import (
+    NORMALIZED_SCHEMA,
+    RecordNormalizationPlugin,
+    TurnDraft,
+)
 from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
-from perf_benchmark.plugins.normalization._support import AdapterNormalization, Draft
+from perf_benchmark.pipeline.streaming import NormalizationHost
 
 
 class _Source:
@@ -20,11 +24,10 @@ class _Source:
         yield pa.RecordBatch.from_pylist(self.rows)
 
 
-async def test_normalization_emits_metadata_and_appends_bodies(stage_context) -> None:
-    class Normalization(AdapterNormalization):
-        def normalize_record(self, record, source_order, settings):
-            del settings
-            yield Draft(
+async def test_normalization_emits_metadata_and_appends_bodies(run_context) -> None:
+    class Normalization(RecordNormalizationPlugin):
+        def normalize_record(self, record, source_order):
+            yield TurnDraft(
                 f"session-{source_order}",
                 f"turn-{source_order}",
                 0,
@@ -34,24 +37,28 @@ async def test_normalization_emits_metadata_and_appends_bodies(stage_context) ->
             )
 
     run = Run(name="normalization")
-    ctx = stage_context("normalization", {}, run)
+    run_ctx = run_context("normalization", {}, run)
+    ctx = run_ctx.normalization_context()
     source = _Source(
         [
             {"value": "first", SOURCE_ORDER_COLUMN: 0},
             {"value": "second", SOURCE_ORDER_COLUMN: 1},
         ]
     )
-    batches = [batch async for batch in Normalization().transform(source, run, ctx)]
+    host = NormalizationHost(
+        Normalization({}), run_id=run.id, payloads=run_ctx.payloads, events=run_ctx.events
+    )
+    batches = [batch async for batch in host.transform(source, ctx)]
 
     assert len(batches) == 1
     assert batches[0].schema.equals(NORMALIZED_SCHEMA)
     assert not any("body" in name for name in batches[0].schema.names)
     rows = batches[0].to_pylist()
-    ctx.payloads.seal()
+    run_ctx.payloads.seal()
     payloads = [
         json.loads(
             bytes(
-                ctx.payloads.view(
+                run_ctx.payloads.view(
                     PayloadRef(row["request_payload_offset"], row["request_payload_bytes"])
                 )
             )
@@ -61,19 +68,20 @@ async def test_normalization_emits_metadata_and_appends_bodies(stage_context) ->
     assert payloads == [{"value": "first"}, {"value": "second"}]
 
 
-async def test_normalization_reports_bad_source_record(stage_context) -> None:
-    class Normalization(AdapterNormalization):
-        def normalize_record(self, record, source_order, settings):
-            del record, source_order, settings
+async def test_normalization_reports_bad_source_record(run_context) -> None:
+    class Normalization(RecordNormalizationPlugin):
+        def normalize_record(self, record, source_order):
+            del record, source_order
             raise ValueError("bad row")
             yield
 
     run = Run(name="normalization")
-    ctx = stage_context("normalization", {}, run)
-    stream = Normalization().transform(
-        _Source([{"value": "bad", SOURCE_ORDER_COLUMN: 7}]),
-        run,
-        ctx,
+    run_ctx = run_context("normalization", {}, run)
+    ctx = run_ctx.normalization_context()
+    stream = NormalizationHost(
+        Normalization({}), run_id=run.id, payloads=run_ctx.payloads, events=run_ctx.events
+    ).transform(
+        _Source([{"value": "bad", SOURCE_ORDER_COLUMN: 7}]), ctx
     )
     with pytest.raises(ValueError, match="bad row"):
         _ = [batch async for batch in stream]

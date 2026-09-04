@@ -1,0 +1,240 @@
+# 八 Stage Plugin Runtime 契约
+
+本文定义 Stage Plugin 作者可依赖的公开边界，以及公共 Host 必须独占的生命周期、测量和资源
+责任。接口源码按 Stage 位于 `perf_benchmark/pipeline/contracts/<stage>.py`，跨阶段不可变事实位于
+`facts.py`，结果读取视图位于 `results.py`；稳定名称统一从
+`perf_benchmark.pipeline.contracts` 导入。
+
+## 先判断变化属于哪里
+
+同一公开契约下新增仓内实现，是局部变化，只应修改：
+
+1. `perf_benchmark/plugins/<stage>/<plugin>/`；
+2. `perf_benchmark/plugins/__init__.py` 中 catalog 的一行显式导入；
+3. 该 Plugin 的 conformance/行为测试；
+4. 可选示例配置。
+
+只有改变以下合同，才允许形成 contracts → runtime → metrics → schema/reader 的受控纵向改动：
+
+- 领域事实：`Run -> Trial -> Session -> Turn` 或 Attempt/调度/场景的正式事实；
+- 生命周期：状态转换、资源所有权、取消、retry、drain、release/close 时机；
+- 测量合同：打点位置、公式、单位、统计分母、窗口、availability 或 unavailable reason。
+
+协议字段、数据集格式、选择规则、负载组合、存储介质和展示样式，在现有契约能表达时都属于
+单 Stage 变化。不得让其他 Stage 通过 `Mapping[str, Any]`、`getattr` 或私有字符串键补充解释。
+
+## 注册、解析与绑定
+
+注册装饰器必须同时声明 factory 和严格 parser：
+
+```python
+@register_plugin(
+    stage="exporter",
+    name="example",
+    description="Example exporter",
+    settings_parser=parse_settings,
+)
+class ExampleExporter:
+    def __init__(self, settings: ExampleSettings) -> None:
+        self.settings = settings
+```
+
+`settings_parser(raw)` 负责拒绝未知字段、类型检查、默认值和规范化。若返回 dataclass，它必须是
+frozen dataclass。Registry 会递归冻结 mapping、list/tuple、set 和 frozen dataclass，然后将解析值
+原样传给 class/factory。parser 不能只做校验后让 factory 再读取 raw settings。
+
+`PluginSpec` 只保存 `name`、`stage`、`description`、`settings_parser` 和 `factory`。
+`StageBinding` 保存 spec、冻结 settings 和已创建 Plugin。Coordinator 先完成全部八个 Stage 的
+resolve、parse 和 freeze，再创建全部 Plugin；全部 binding 成功后，才创建 Run、Hook dispatcher、
+BlobStore、SQLite 或网络资源。
+
+可用实现只由 `plugins.create_registry()` 的显式 import catalog 决定。配置只选择已登记实现；没有
+entry point、自动扫描、class path、manifest、别名、导入 fallback 或第二套 Args registry。
+
+## 窄 Context
+
+Plugin settings 通过构造器注入，不放在 Context。没有通用 `StageContext`。
+
+| Context | 可见服务 |
+| --- | --- |
+| `LoaderContext` | `base_dir`、cancellation |
+| `NormalizationContext` | `base_dir`、cancellation |
+| `SelectorContext` | cancellation |
+| `ExecutorContext` | cancellation |
+| `SchedulerContext` | cancellation |
+| `MetricsContext` | cancellation |
+| `SaverContext` | `base_dir`、cancellation |
+| `ExporterContext` | `base_dir`、cancellation |
+
+`RunContext` 只保存八个 `StageBinding` 和 Coordinator 组装所需的公共服务，不保存供 Plugin 任意读取
+的原始 Run config。跨 Stage 只传公开值对象和冻结 facts。
+
+## 八个 Stage 的稳定接口
+
+### Loader
+
+```python
+class LoaderPlugin:
+    async def open(self, ctx: LoaderContext) -> RawBatchSource: ...
+```
+
+Plugin 拥有具体数据源、文件/Hub 解析、cache、split 和 `batch_rows`。返回的同步
+`RawBatchSource` 提供 `schema`、`batches()` 和 `close()`。
+
+`LoaderHost` 校验 Arrow schema 和保留列冲突，逐 batch 使用一次 `asyncio.to_thread`，检查所有
+batch schema 一致，追加全局稳定 `__perf_source_order`，保证 source 只能消费一次，并统一处理取消
+和关闭。Plugin 不生成 `source_order`，也不解释 Session、Turn、created 或排序。
+
+### Normalization
+
+```python
+class NormalizationPlugin:
+    @property
+    def tokenizer_path(self) -> str | None: ...
+
+    def normalize_batch(self, batch: RecordBatch) -> Iterable[TurnDraft]: ...
+```
+
+Plugin 只把源记录映射为 `TurnDraft`，定义 session/turn identity、`turn_order_key`、输入种类、上下文
+模式和 payload 值。`NormalizationHost` 校验 Draft、source order、token plan 和 metadata；公共
+tokenizer 批量执行缺失计数，把请求/recorded response 序列化到 BlobStore，并输出唯一的
+`NORMALIZED_SCHEMA`。正文、ID 规范和 batch 线程边界都属于 Host。
+
+独立逐行映射可复用 `RecordNormalizationPlugin`；它是公共 convenience contract，不包含某个
+数据集的语义。
+
+### Selector
+
+```python
+class SelectorPlugin:
+    def select(self, table: Table) -> SelectionResult: ...
+```
+
+Plugin 返回按最终顺序排列的 int64 Arrow row indices 和整数 diagnostics。公共
+`metadata_query()` / `selection_indices()` 提供 DuckDB metadata 查询 support。
+
+`SelectorHost` 全量物化不含正文的 normalized table，校验 indices 类型、非空、范围和唯一性，
+保证 Session/Turn 完整且顺序合法，生成最终 session/turn ordinal、counts 和
+`SELECTED_SCHEMA`。Plugin 不自行组装最终 plans 或复制正文。
+
+### Executor
+
+```python
+class ExecutorPlugin:
+    async def create_runtime(
+        self, trial: ExecutorTrial, ctx: ExecutorContext
+    ) -> ExecutorRuntime: ...
+```
+
+正式交接对象是冻结的 `ExecutorTrial` 和 `AttemptInput`；runtime 的每个 Attempt 必须经过
+`prepare_attempt -> execute_attempt -> release`，并提供 `prepare`、`close_session` 和 `close`。
+`PreparedAttempt` 携带对应 input 与 `TurnRequestFacts`，`AttemptResult` 返回测量事实、usage、错误、
+retryability、scenario 和可选 continuation，不直接修改 Turn。
+
+`ExecutionEngine` 独占状态收口、Attempt exactly-once release、Session/runtime close、取消和 live
+continuation 生命周期。通用 HTTP/Duplex Plugin 应继承公共模板：底座拥有连接、POST/双向传输、
+socket 反压、原始 bytes 接收时间戳、decoder worker 和资源释放；具体 Plugin 拥有 URL、headers、
+body、JSON、`[DONE]`、usage、continuation 和协议完成语义。
+
+`ReceivedChunk.received_ns` 必须在客户端库交出 raw bytes 时立即使用 `perf_counter_ns()` 记录，早于
+SSE/JSON、Hook、Metrics 和数据库。协议解析不得重新打点。TTFT、ITL、TPOT、E2E 不包含解析、Hook
+或持久化延迟。
+
+### Scheduler
+
+```python
+class SchedulerPlugin:
+    async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None: ...
+```
+
+Scheduler 用冻结 `TrialPlan` 和 `TurnStrategy` 调用 `trials.open(plan, strategy)`。`TrialPlan` 显式
+保存 `StopPlan`、`ResourceLimits`、`LoadProfile`、可选 `ComparisonPoint`、`RepetitionPlan`、request
+parameters 和 metadata。`trial.before_start` 只能生成允许修改 name、metadata 和 request parameters
+的 `EffectiveTrial`；ID、stop、load profile、resource limits 和 comparison 保持不变。
+
+`TurnStrategy` 通过 `TurnControl.send/retry/cancel` 和 `next_turn` 决策，不访问 Executor runtime、
+Metrics collector 或 Saver。`contracts.scheduler` 声明 `SessionAdmission`、`AttemptGate` 和
+`TurnStrategy`；公共 `pipeline.scheduling` 提供绝对单调时间 `RateClock`、ready/pending queue、
+gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。Plugin 只组合负载模型；Poisson
+seed、arrival distribution 和 retry 细节保持在 Scheduler settings 内，除非它们成为 Metrics
+必须解释的新测量事实。
+
+Trial 结束时 Host 生成 `TrialFact`：
+
+- `LoadProfile`：mode、目标 concurrency/session rate/request rate 和 active 上限；
+- `ResourceLimits`：ready、pending sessions、pending requests；
+- `ComparisonPoint` / `RepetitionPlan`：通用比较轴及重复实验身份；
+- `TrialSchedulingFact`：offered/admitted/completed、drain、demand exhaustion 和终止原因。
+
+Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin settings 或解析 Trial 参数键。
+
+### Metrics
+
+```python
+class MetricsPlugin:
+    def create_backend(self) -> MetricsBackend: ...
+```
+
+解析设置已在 Plugin 构造时注入。Backend 同步实现 `open`、`consume(facts)`、
+`finalize_trial(TrialFact)`、`release_trial`、`finalize_run` 和 `close`。它只消费冻结的
+`MeasurementFact` / `TrialFact`，返回按 identity 关联的 `MetricUpdate`、`TrialMetricReport` 和
+`MetricPoint`。
+
+公共 `MetricsRuntime` 独占容量 8,192 的记录队列、单 owner thread、每批最多 100 条、首条后最多
+等待 100 ms、identity 完整性校验、`ComputedResultBatch` 组装、结果发布和故障传播。Backend 不接收
+可变 Domain 对象，也不控制队列或发布。
+
+### Saver
+
+```python
+class SaverPlugin:
+    def create_backend(
+        self, run: RunRecord, ctx: SaverContext
+    ) -> SaverBackend: ...
+```
+
+Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[SaverRecord])`、`finalize(RunRecord)` 和
+`close`。输入是 immutable snapshot records；`finalize` 返回 `ResultReader`。
+
+公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
+事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
+Turn，也不重新实现后台队列。当前 artifact 是 schema 6，measurement contract 是
+`standard-window-v4`；旧 schema/contract 立即拒绝，不执行 migration。
+
+### Exporter
+
+```python
+class ExporterPlugin:
+    async def export(
+        self, run_id: str, results: ResultReader, ctx: ExporterContext
+    ) -> ExportResult: ...
+```
+
+Exporter 只通过 `ResultReader` 的通用 Run、Trial、Metric 和 Comparison 视图读取已提交结果。
+`comparison_points(run_id)` 返回通用轴定义；没有 sweep 或 `max_concurrency` 专用查询。Exporter 可以
+优化标准指标展示，但未知指标必须有通用路径。
+
+Plugin 返回 `ExportResult(outputs=...)`。Host 校验结果、把每个 `ExportOutput` 登记为 Run artifact，
+并发送固定 lifecycle event；Plugin 不伪造 Stage 终态事件，也不读取可变 Run metrics。
+
+## Hook 与生命周期边界
+
+Stage Host 发送 `started/completed/failed/cancelled`，Plugin 不能发送或改写 Stage 终态。仅
+`run.before_start` 和 `trial.before_start` 可 inline 拦截：前者只改 name/metadata，后者只改
+name/metadata/request parameters。其他 Hook 后台观察冻结 snapshot；失败只记日志和计数。
+
+Hook 不控制 admission、retry、取消、持久化或指标公式。高频观察事件可以按 Hook 队列策略丢弃，
+核心 `MeasurementFact`、Metrics/Saver 队列记录和已接纳的部分结果不可丢失。队列过载或 writer
+故障必须使 Run 失败，并保留已经提交的结果。
+
+## Conformance 验收
+
+新增实现至少证明：
+
+- 只依赖 `perf_benchmark.pipeline.contracts`、所属 Stage Context 和明确公开的 support；
+- parser 拒绝未知字段，factory 实际收到解析且冻结的 settings；
+- 使用本 Stage 的 mock 输入可独立通过，不依赖相邻具体 Plugin；
+- 取消、异常和正常路径的资源均只关闭一次；
+- core/pipeline/runtime 不导入具体 Plugin，具体 Plugin 不跨目录导入另一实现；
+- 替换该实现时 Pipeline 不识别插件名或私有配置键；
+- 修改测量或持久化语义时同步更新 contract、runtime、Metrics、schema/reader 和行为测试。

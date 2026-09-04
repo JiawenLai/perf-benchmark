@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from tokenizers import Tokenizer
@@ -8,7 +9,8 @@ from tokenizers.pre_tokenizers import Whitespace
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext, StageContext
+from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.registry import PluginSpec, StageBinding
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -36,13 +38,17 @@ def run_context(tmp_path: Path):
             {},
             HookContext(domain_run.id, domain_run.name, tmp_path),
         )
-        config = {
-            "pipeline": {stage: {"plugin": "fixture", "settings": settings or {}}},
-        }
+        parsed = MappingProxyType(dict(settings or {}))
+        spec = PluginSpec(
+            "fixture",
+            stage,
+            lambda value: object(),
+            "fixture",
+            lambda value: value,
+        )
+        bindings = MappingProxyType({stage: StageBinding(spec, parsed, object())})
         context = RunContext(
-            domain_run.id,
-            domain_run.name,
-            config,
+            bindings,
             tmp_path,
             dispatcher,
             CancellationToken(),
@@ -58,8 +64,20 @@ def run_context(tmp_path: Path):
 
 @pytest.fixture
 def stage_context(run_context):
-    def create(stage: str, settings: dict | None = None, run: Run | None = None) -> StageContext:
-        return run_context(stage, settings, run).stage(stage)
+    methods = {
+        "loader": "loader_context",
+        "normalization": "normalization_context",
+        "selector": "selector_context",
+        "executor": "executor_context",
+        "scheduler": "scheduler_context",
+        "metrics": "metrics_context",
+        "saver": "saver_context",
+        "exporter": "exporter_context",
+    }
+
+    def create(stage: str, settings: dict | None = None, run: Run | None = None):
+        context = run_context(stage, settings, run)
+        return getattr(context, methods[stage])()
 
     return create
 

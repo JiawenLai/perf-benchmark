@@ -1,14 +1,20 @@
-from perf_benchmark.pipeline.contracts.stages import TrialSpec
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop._shared import (
-    SchedulerBase, _positive_int, trial_parameters, validate_common,
+from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
+from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
+from perf_benchmark.pipeline.scheduling import (
+    SchedulerBase,
+    parse_common_settings,
+    positive_int,
+    stop_plan,
 )
+from perf_benchmark.plugins import register_plugin
 
 
 def validate(settings):
-    validate_common(settings)
-    active = _positive_int(settings.get("max_active_sessions"), "max_active_sessions")
-    maximum = _positive_int(settings.get("max_concurrency"), "max_concurrency")
+    settings = parse_common_settings(
+        settings, allowed={"max_active_sessions", "max_concurrency"}
+    )
+    active = positive_int(settings.get("max_active_sessions"), "max_active_sessions")
+    maximum = positive_int(settings.get("max_concurrency"), "max_concurrency")
     if active < maximum:
         raise ValueError("max_active_sessions must be greater than or equal to max_concurrency")
     return settings
@@ -18,17 +24,23 @@ def validate(settings):
     stage="scheduler",
     name="multi-turn-closed-loop",
     description="Closed-loop multi-Turn Sessions with separate Session and HTTP limits",
-    settings_schema=validate,
+    settings_parser=validate,
 )
 class MultiTurnClosedLoopScheduler(SchedulerBase):
-    def trial_specs(self, ctx):
-        settings = ctx.settings
-        yield TrialSpec(
+    expected_turns = 2
+
+    def trial_plans(self):
+        settings = self.settings
+        active, maximum = settings["max_active_sessions"], settings["max_concurrency"]
+        yield TrialPlan(
             "multi-turn-closed-loop",
-            trial_parameters(
-                settings, "multi-turn-closed-loop",
-                max_active_sessions=settings["max_active_sessions"],
-                max_concurrency=settings["max_concurrency"],
+            stop_plan(settings),
+            ResourceLimits(maximum, active, active),
+            LoadProfile(
+                "multi-turn-closed-loop",
+                target_concurrency=maximum,
+                max_active_sessions=active,
+                max_concurrency=maximum,
             ),
         )
 

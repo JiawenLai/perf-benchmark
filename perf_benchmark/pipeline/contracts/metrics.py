@@ -1,0 +1,73 @@
+"""Metrics Stage contracts.
+
+The public backend consumes immutable measurement and scheduling facts.  It does
+not receive Scheduler settings or mutable domain objects.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from perf_benchmark.core.models import Metadata, MetricValue, MetricWindowMeasurement, Run, Trial
+from perf_benchmark.pipeline.context import MeasurementRecorder
+from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, MetricPoint
+from perf_benchmark.pipeline.measurement import MeasurementFact
+
+
+@dataclass(frozen=True, slots=True)
+class MetricUpdate:
+    scope: str
+    id: str
+    metrics: dict[str, MetricValue]
+    attempt: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class TrialMetricReport:
+    points: tuple[MetricPoint, ...]
+    windows: tuple[MetricWindowMeasurement, ...]
+    counts: dict[str, int]
+    diagnostics: Metadata
+
+
+ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
+
+
+class MetricsBackend(Protocol):
+    def open(self) -> None: ...
+    def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate]: ...
+    def finalize_trial(self, fact: TrialFact) -> TrialMetricReport: ...
+    def release_trial(self, trial_id: str) -> None: ...
+    def finalize_run(self, run_id: str) -> tuple[MetricPoint, ...]: ...
+    def close(self) -> None: ...
+
+
+class MetricsPlugin(Protocol):
+    def create_backend(self) -> MetricsBackend: ...
+
+
+class MetricsCollector(MeasurementRecorder, Protocol):
+    async def finalize(
+        self, trial: Trial, fact: TrialFact
+    ) -> tuple[MetricPoint, ...]: ...
+    async def close(self) -> None: ...
+
+
+class MetricsRuntime(Protocol):
+    async def open_trial(self, trial: Trial) -> MetricsCollector: ...
+    async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
+    async def close(self) -> None: ...
+
+
+__all__ = [
+    "MetricUpdate",
+    "MetricsBackend",
+    "MetricsCollector",
+    "MetricsPlugin",
+    "MetricsRuntime",
+    "ResultPublisher",
+    "TrialMetricReport",
+]

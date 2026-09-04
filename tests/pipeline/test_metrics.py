@@ -15,7 +15,14 @@ from perf_benchmark.core.models import (
     Turn,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.facts import (
+    LoadProfile,
+    RepetitionPlan,
+    ResourceLimits,
+    TrialFact,
+    TrialSchedulingFact,
+)
+from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
 from perf_benchmark.pipeline.measurement import (
     AttemptFact,
     OccupancyFact,
@@ -24,7 +31,7 @@ from perf_benchmark.pipeline.measurement import (
 )
 from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.runtime.attempt import AttemptResult, AttemptPlan
+from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 
 
 class Backend:
@@ -35,7 +42,7 @@ class Backend:
     def called(self, method):
         self.calls.append((method, get_ident()))
 
-    def create_backend(self, settings):
+    def create_backend(self):
         return self
 
     def open(self):
@@ -59,8 +66,9 @@ class Backend:
             if not isinstance(f, OccupancyFact)
         ]
 
-    def finalize_trial(self, *args):
+    def finalize_trial(self, fact):
         self.called("finalize_trial")
+        self.trial_fact = fact
         return TrialMetricReport((), (), {"custom_count": 3}, {"custom_diagnostic": True})
 
     def release_trial(self, trial_id):
@@ -95,6 +103,20 @@ def turn():
     )
 
 
+def trial_fact(trial: Trial) -> TrialFact:
+    return TrialFact(
+        trial_id=trial.id,
+        status=trial.status,
+        load_profile=LoadProfile(
+            "test", target_concurrency=1, max_active_sessions=1, max_concurrency=1
+        ),
+        resource_limits=ResourceLimits(1, 1, 1),
+        comparison=None,
+        repetition=RepetitionPlan(),
+        scheduling=TrialSchedulingFact(),
+    )
+
+
 async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts(stage_context):
     backend, batches = Backend(), []
     main_thread = get_ident()
@@ -106,7 +128,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
     runtime = await MetricsRuntime.create(
         backend, stage_context("metrics"), publish_results=publish
     )
-    trial = Trial(id="trial", parameters={"max_concurrency": 1})
+    trial = Trial(id="trial", status="succeeded")
     collector = await runtime.open_trial(trial)
     original = turn()
     trace = ResponseTrace(original.id, ((1, 3, 1), (2, 4, 1)), 2)
@@ -138,7 +160,9 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
     result.request.started_ns = 999
     result.usage["completion_tokens"] = 999
     try:
-        await collector.finalize(trial)
+        fact = trial_fact(trial)
+        await collector.finalize(trial, fact)
+        assert backend.trial_fact is fact
         assert len(batches) == 1  # finalize waits for publication, not just backend consumption.
         batch = batches[0]
         assert batch.turns[0].metadata == {"nested": {"values": [1, 2]}}
@@ -233,10 +257,10 @@ async def test_empty_metrics_preserve_records_and_publication_is_awaited(stage_c
     runtime = await MetricsRuntime.create(
         backend, stage_context("metrics"), publish_results=publish
     )
-    trial = Trial(id="trial")
+    trial = Trial(id="trial", status="succeeded")
     collector = await runtime.open_trial(trial)
     collector.record_turn(turn())
-    finalizing = asyncio.create_task(collector.finalize(trial))
+    finalizing = asyncio.create_task(collector.finalize(trial, trial_fact(trial)))
     await asyncio.wait_for(entered.wait(), 2)
     assert not finalizing.done()
     assert not any(name == "finalize_trial" for name, _ in backend.calls)
@@ -270,10 +294,14 @@ async def test_failure_always_closes_backend_once(stage_context, failure):
         runtime = await MetricsRuntime.create(
             backend, stage_context("metrics"), publish_results=publish
         )
-        trial = Trial(id="trial")
+        trial = Trial(id="trial", status="succeeded")
         collector = await runtime.open_trial(trial)
         collector.record_turn(turn())
-        for operation in (lambda: collector.finalize(trial), collector.close, runtime.close):
+        for operation in (
+            lambda: collector.finalize(trial, trial_fact(trial)),
+            collector.close,
+            runtime.close,
+        ):
             try:
                 await operation()
             except RuntimeError as exc:

@@ -8,14 +8,17 @@ import pyarrow.parquet as pq
 import pytest
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader
+from perf_benchmark.pipeline.datasets import LoaderHost, SOURCE_ORDER_COLUMN
+from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader, parse_settings
 
 
-async def _rows(settings, stage_context):
+async def _rows(settings, run_context):
     run = Run(name="loader")
-    ctx = stage_context("loader", settings, run)
-    source = await HFDatasetsLoader().open(run, ctx)
+    run_ctx = run_context("loader", settings, run)
+    ctx = run_ctx.loader_context()
+    source = await LoaderHost(
+        HFDatasetsLoader(parse_settings(settings)), events=run_ctx.events
+    ).open(ctx)
     try:
         return [
             row async for batch in source.batches() for row in batch.to_pylist()
@@ -24,12 +27,17 @@ async def _rows(settings, stage_context):
         await source.close()
 
 
+def test_hf_datasets_settings_reject_unknown_keys() -> None:
+    with pytest.raises(ValueError, match="unknown hf-datasets settings"):
+        parse_settings({"dataset": "json", "split": "train", "mystery": True})
+
+
 @pytest.mark.parametrize("builder,suffix", [
     ("text", ".txt"), ("csv", ".csv"), ("json", ".json"),
     ("json", ".jsonl"), ("parquet", ".parquet"), ("arrow", ".arrow"),
 ])
 async def test_hf_datasets_prepares_common_local_formats(
-    builder, suffix, tmp_path, stage_context, monkeypatch
+    builder, suffix, tmp_path, run_context, monkeypatch
 ) -> None:
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     path = tmp_path / f"data{suffix}"
@@ -51,28 +59,28 @@ async def test_hf_datasets_prepares_common_local_formats(
     rows, run = await _rows({
         "dataset": builder, "data_files": [str(path)], "split": "train",
         "cache_dir": str(cache),
-    }, stage_context)
+    }, run_context)
     assert [row[SOURCE_ORDER_COLUMN] for row in rows] == [0, 1]
     assert run.event_counts["loader.batch.loaded"] >= 1
     assert any(cache.rglob("*.arrow"))
 
 
-async def test_hf_cache_refreshes_after_local_source_change(tmp_path, stage_context) -> None:
+async def test_hf_cache_refreshes_after_local_source_change(tmp_path, run_context) -> None:
     path = tmp_path / "data.jsonl"
     settings = {
         "dataset": "json", "data_files": [str(path)], "split": "train",
         "cache_dir": str(tmp_path / "cache"),
     }
     path.write_text('{"question":"first"}\n')
-    first, _ = await _rows(settings, stage_context)
+    first, _ = await _rows(settings, run_context)
     path.write_text('{"question":"second"}\n')
-    second, _ = await _rows(settings, stage_context)
+    second, _ = await _rows(settings, run_context)
     assert first[0]["question"] == "first"
     assert second[0]["question"] == "second"
 
 
 async def test_hf_datasets_caches_multiline_json_objects_with_mixed_content(
-    tmp_path, stage_context, monkeypatch
+    tmp_path, run_context, monkeypatch
 ) -> None:
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     path = tmp_path / "record.json"
@@ -87,12 +95,12 @@ async def test_hf_datasets_caches_multiline_json_objects_with_mixed_content(
         "dataset": "json", "data_files": [str(path)], "split": "train",
         "cache_dir": str(tmp_path / "cache"),
     }
-    rows, _ = await _rows(settings, stage_context)
+    rows, _ = await _rows(settings, run_context)
     assert json.loads(rows[0]["messages"]) == record["messages"]
     assert any((tmp_path / "cache").rglob("*.arrow"))
 
 
-async def test_hf_datasets_orders_local_directory(tmp_path, stage_context) -> None:
+async def test_hf_datasets_orders_local_directory(tmp_path, run_context) -> None:
     directory = tmp_path / "parts"
     directory.mkdir()
     (directory / "b.jsonl").write_text('{"question":"b"}\n')
@@ -102,13 +110,13 @@ async def test_hf_datasets_orders_local_directory(tmp_path, stage_context) -> No
     rows, _ = await _rows({
         "dataset": "json", "data_files": str(directory), "split": "train",
         "cache_dir": str(tmp_path / "cache"),
-    }, stage_context)
+    }, run_context)
     assert [row["question"] for row in rows] == ["a", "b", "part-2", "part-10"]
 
 
 async def test_hf_datasets_does_not_fork_from_loader_thread(
     tmp_path,
-    stage_context,
+    run_context,
     monkeypatch,
 ) -> None:
     paths = []
@@ -140,7 +148,7 @@ async def test_hf_datasets_does_not_fork_from_loader_thread(
                     "split": "train",
                     "cache_dir": str(tmp_path / "cache"),
                 },
-                stage_context,
+                run_context,
             )
     finally:
         stop.set()

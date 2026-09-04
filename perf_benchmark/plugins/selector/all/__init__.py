@@ -1,26 +1,43 @@
-from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.selector._arrow import (
+from collections.abc import Mapping
+from typing import Any
+
+from perf_benchmark.pipeline.contracts.selector import (
     metadata_query,
-    MetadataSelector,
-    selected_batches,
+    SelectionResult,
+    SelectorPlugin,
+    selection_indices,
 )
+from perf_benchmark.plugins import register_plugin
+
+
+def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    if settings:
+        raise ValueError("unknown all selector settings: " + ", ".join(sorted(settings)))
+    return {}
 
 
 @register_plugin(
     stage="selector",
     name="all",
     description="Keep every complete Session",
+    settings_parser=parse_settings,
 )
-class AllSelector(MetadataSelector):
-    def select_metadata(self, table, ctx):
+class AllSelector(SelectorPlugin):
+    def __init__(self, settings: object) -> None:
+        if not isinstance(settings, Mapping):
+            raise TypeError("all selector requires parsed settings")
+
+    def select(self, table):
         with metadata_query(table) as db:
-            batches, turns = selected_batches(
+            indices = selection_indices(
                 db,
                 """
-                SELECT * FROM metadata ORDER BY
+                SELECT input_ordinal FROM metadata ORDER BY
                   min(source_order) OVER (PARTITION BY session_id),
                   min(input_ordinal) OVER (PARTITION BY session_id), turn_order_key
             """,
             )
-            count = len(set(table.column("session_id").to_pylist()))
-            return batches, {"candidates": count, "selected": count, "selected_turns": turns}
+            return SelectionResult(indices)
+
+
+__all__ = ["AllSelector", "parse_settings"]

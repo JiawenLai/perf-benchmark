@@ -1,22 +1,21 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.contracts.stages import LoaderPlugin
-
 import asyncio
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
+import re
+from types import MappingProxyType
+from typing import Any
 from urllib.parse import urlparse
 
 import multiprocess
 import orjson
+import pyarrow as pa
 from platformdirs import user_cache_path
 
-from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.contracts.stages import DatasetSource
-from perf_benchmark.pipeline.datasets import (
-    PreparedDatasetSource,
-    resolve_local_files,
-)
+from perf_benchmark.pipeline.context import LoaderContext
+from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
 from perf_benchmark.plugins import register_plugin
 
 _BUILDERS = {"text", "csv", "json", "parquet", "arrow"}
@@ -29,46 +28,123 @@ _SUFFIXES = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class _HFDatasetsSettings:
+    dataset: str
+    split: str
+    data_files: str | tuple[str, ...] | None
+    cache_dir: str | None
+    batch_rows: int
+    load_kwargs: Mapping[str, Any]
+
+
+def parse_settings(settings: dict[str, Any]) -> _HFDatasetsSettings:
+    allowed = {
+        "dataset",
+        "split",
+        "data_files",
+        "cache_dir",
+        "batch_rows",
+        "load_kwargs",
+    }
+    unknown = sorted(set(settings) - allowed)
+    if unknown:
+        raise ValueError("unknown hf-datasets settings: " + ", ".join(unknown))
+    dataset = settings.get("dataset")
+    split = settings.get("split")
+    if not isinstance(dataset, str) or not dataset:
+        raise ValueError("hf-datasets dataset is required")
+    if not isinstance(split, str) or not split:
+        raise ValueError("hf-datasets split is required")
+    load_kwargs = settings.get("load_kwargs", {})
+    if not isinstance(load_kwargs, dict):
+        raise TypeError("hf-datasets load_kwargs must be an object")
+    forbidden = {
+        "cache_dir",
+        "data_files",
+        "keep_in_memory",
+        "split",
+        "streaming",
+    }.intersection(load_kwargs)
+    if forbidden:
+        raise ValueError(
+            "hf-datasets load_kwargs cannot override: " + ", ".join(sorted(forbidden))
+        )
+    data_files = settings.get("data_files")
+    if isinstance(data_files, list):
+        data_files = tuple(data_files)
+    if data_files is not None and not isinstance(data_files, (str, tuple)):
+        raise TypeError("hf-datasets data_files must contain paths")
+    if isinstance(data_files, tuple) and not all(
+        isinstance(value, str) and value for value in data_files
+    ):
+        raise TypeError("hf-datasets data_files must contain paths")
+    if dataset in _BUILDERS and not data_files:
+        raise ValueError("hf-datasets data_files is required for a file builder")
+    cache_dir = settings.get("cache_dir")
+    if cache_dir is not None and (not isinstance(cache_dir, str) or not cache_dir):
+        raise TypeError("hf-datasets cache_dir must be a path")
+    batch_rows = settings.get("batch_rows", 128)
+    if isinstance(batch_rows, bool) or not isinstance(batch_rows, int) or batch_rows <= 0:
+        raise ValueError("hf-datasets batch_rows must be positive")
+    return _HFDatasetsSettings(
+        dataset,
+        split,
+        data_files,
+        cache_dir,
+        batch_rows,
+        MappingProxyType(dict(load_kwargs)),
+    )
+
+
 @register_plugin(
     stage="loader",
     name="hf-datasets",
     description="Prepare cached local or Hugging Face datasets and iterate Arrow batches",
+    settings_parser=parse_settings,
 )
 class HFDatasetsLoader(LoaderPlugin):
-    async def open(self, run: Run, ctx: StageContext) -> DatasetSource:
-        del run
-        dataset = ctx.settings.get("dataset")
-        split = ctx.settings.get("split")
-        if not isinstance(dataset, str) or not dataset:
-            raise ValueError("hf-datasets dataset is required")
-        if not isinstance(split, str) or not split:
-            raise ValueError("hf-datasets split is required")
-        load_kwargs = ctx.settings.get("load_kwargs", {})
-        if not isinstance(load_kwargs, dict):
-            raise TypeError("hf-datasets load_kwargs must be an object")
-        forbidden = {
-            "cache_dir",
-            "data_files",
-            "keep_in_memory",
-            "split",
-            "streaming",
-        }.intersection(load_kwargs)
-        if forbidden:
-            raise ValueError(
-                "hf-datasets load_kwargs cannot override: " + ", ".join(sorted(forbidden))
-            )
-        data_files = _data_files(dataset, ctx.settings.get("data_files"), ctx.base_dir)
-        cache_dir = _cache_dir(ctx.settings.get("cache_dir"), ctx.base_dir)
+    def __init__(self, settings: object) -> None:
+        if not isinstance(settings, _HFDatasetsSettings):
+            raise TypeError("hf-datasets requires parsed settings")
+        self._settings = settings
+
+    async def open(self, ctx: LoaderContext) -> _HFDatasetSource:
+        settings = self._settings
+        data_files = _data_files(settings.dataset, settings.data_files, ctx.base_dir)
+        cache_dir = _cache_dir(settings.cache_dir, ctx.base_dir)
         prepared = await asyncio.to_thread(
             _load_dataset,
-            _local_dataset_path(dataset, ctx.base_dir),
+            _local_dataset_path(settings.dataset, ctx.base_dir),
             data_files,
-            split,
+            settings.split,
             cache_dir,
-            load_kwargs,
+            settings.load_kwargs,
         )
-        batch_rows = int(ctx.settings.get("batch_rows", 128))
-        return PreparedDatasetSource(prepared, batch_rows, ctx)
+        return _HFDatasetSource(prepared, settings.batch_rows)
+
+
+class _HFDatasetSource:
+    def __init__(self, dataset, batch_rows: int) -> None:
+        self._dataset = dataset.with_format("arrow")
+        self._batch_rows = batch_rows
+        self._schema = dataset.features.arrow_schema
+        self._closed = False
+
+    @property
+    def schema(self) -> pa.Schema:
+        return self._schema
+
+    def batches(self) -> Iterator[pa.RecordBatch]:
+        for value in self._dataset.iter(batch_size=self._batch_rows):
+            if self._closed:
+                break
+            if not isinstance(value, pa.Table):
+                raise TypeError("Hugging Face dataset did not produce an Arrow table")
+            yield from value.to_batches(max_chunksize=self._batch_rows)
+
+    async def close(self) -> None:
+        self._closed = True
 
 
 def _load_dataset(
@@ -76,7 +152,7 @@ def _load_dataset(
     data_files: object,
     split: str,
     cache_dir: Path,
-    load_kwargs: dict,
+    load_kwargs: Mapping[str, Any],
 ):
     import datasets
 
@@ -224,4 +300,41 @@ def _data_files(dataset: str, value: object, base_dir: Path) -> object:
     return resolved
 
 
-__all__ = ["HFDatasetsLoader"]
+def _natural_path_key(path: Path) -> tuple[tuple[int, int | str], ...]:
+    return tuple(
+        (1, int(part)) if part.isdigit() else (0, part.casefold())
+        for part in re.split(r"(\d+)", path.name)
+    )
+
+
+def resolve_local_files(
+    value: str | tuple[str, ...] | list[str],
+    *,
+    base_dir: Path,
+    suffixes: frozenset[str],
+) -> tuple[Path, ...]:
+    requested = (value,) if isinstance(value, str) else tuple(value)
+    files: list[Path] = []
+    for item in requested:
+        if not isinstance(item, str) or not item:
+            raise TypeError("data_files must contain paths")
+        path = Path(item).expanduser()
+        if not path.is_absolute():
+            path = base_dir / path
+        path = path.resolve()
+        if path.is_dir():
+            files.extend(
+                candidate
+                for candidate in sorted(path.iterdir(), key=_natural_path_key)
+                if candidate.is_file() and candidate.suffix.lower() in suffixes
+            )
+        elif path.is_file() and path.suffix.lower() in suffixes:
+            files.append(path)
+        else:
+            raise ValueError(f"unsupported or missing dataset path: {path}")
+    if not files:
+        raise ValueError("dataset contains no supported files")
+    return tuple(files)
+
+
+__all__ = ["HFDatasetsLoader", "parse_settings"]

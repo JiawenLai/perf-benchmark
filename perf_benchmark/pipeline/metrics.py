@@ -5,12 +5,14 @@ from collections.abc import Mapping
 from dataclasses import asdict, fields
 import logging
 
-from perf_benchmark.core.lifecycle import METRICS_CALCULATED
 from perf_benchmark.core.models import (
     LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements,
     freeze_snapshot,
 )
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
+from perf_benchmark.pipeline.context import MetricsContext
+from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.metrics import MetricsBackend, MetricsPlugin, ResultPublisher
 from perf_benchmark.pipeline.contracts.results import (
     ComputedAttemptResult, ComputedResultBatch, ComputedSessionResult, ComputedTurnResult,
 )
@@ -109,7 +111,12 @@ class _MetricProcessor:
 
 
 class MetricsRuntime:
-    def __init__(self, backend, ctx, publish_results):
+    def __init__(
+        self,
+        backend: MetricsBackend,
+        ctx: MetricsContext,
+        publish_results: ResultPublisher,
+    ) -> None:
         self.backend, self.ctx = backend, ctx
         self.writer = AsyncBatchWriter(
             _MetricProcessor(backend), publish=publish_results, on_error=ctx.cancellation.cancel,
@@ -117,8 +124,14 @@ class MetricsRuntime:
         self.active_trial = None
 
     @classmethod
-    async def create(cls, plugin, ctx, *, publish_results):
-        runtime = cls(plugin.create_backend(ctx.settings), ctx, publish_results)
+    async def create(
+        cls,
+        plugin: MetricsPlugin,
+        ctx: MetricsContext,
+        *,
+        publish_results: ResultPublisher,
+    ):
+        runtime = cls(plugin.create_backend(), ctx, publish_results)
         await runtime.writer.start()
         return runtime
 
@@ -207,23 +220,22 @@ class MetricsCollector:
     def record_occupancy(self, kind, at_ns, value):
         self._submit(OccupancyFact(self.trial_id, kind, at_ns, value))
 
-    async def finalize(self, trial):
+    async def finalize(self, trial, fact: TrialFact):
         if self.closed or self.finalized or trial.id != self.trial_id:
             raise ValueError("metrics collector finalized for a closed or different Trial")
+        if fact.trial_id != trial.id or fact.status != trial.status:
+            raise ValueError("TrialFact belongs to another Trial state")
         self.finalized = True
-        report = await self.runtime.writer.call(
-            self.runtime.backend.finalize_trial, trial.id, trial.status, freeze_snapshot(trial.parameters),
-        )
+        report = await self.runtime.writer.call(self.runtime.backend.finalize_trial, fact)
         trial.measurements.metric_windows = report.windows
         trial.measurements.metric_counts = report.counts
         trial.measurements.diagnostics.update(report.diagnostics)
-        await self.runtime.ctx.events.emit(
-            METRICS_CALCULATED, stage="metrics", trial_id=trial.id,
-            data={"metrics": len({p.metric for p in report.points}),
-                  "windows": len(report.windows), "points": len(report.points)},
+        logger.info(
+            "stage=metrics event=metrics.calculated trial_id=%s status=%s points=%s",
+            trial.id,
+            trial.status,
+            len(report.points),
         )
-        logger.info("stage=metrics event=metrics.calculated run_id=%s trial_id=%s status=%s points=%s",
-                    self.runtime.ctx.run_id, trial.id, trial.status, len(report.points))
         return report.points
 
     async def close(self):
