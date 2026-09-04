@@ -8,7 +8,7 @@ import logging
 from perf_benchmark.core.lifecycle import METRICS_CALCULATED
 from perf_benchmark.core.models import LifecycleMeasurements, RequestMeasurements, TurnMeasurements, freeze_snapshot
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
-from perf_benchmark.pipeline.contracts import (
+from perf_benchmark.pipeline.contracts.results import (
     ComputedAttemptResult, ComputedResultBatch, ComputedSessionResult, ComputedTurnResult,
 )
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact

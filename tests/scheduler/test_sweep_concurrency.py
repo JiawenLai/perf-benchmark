@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial
-from perf_benchmark.pipeline.contracts import TrialExecution
+from perf_benchmark.pipeline.contracts.stages import TrialExecution
 from perf_benchmark.plugins.scheduler.sweep_concurrency import (
     SweepConcurrencyScheduler,
 )

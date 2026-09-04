@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from perf_benchmark.pipeline.contracts import NormalizationPlugin
+from perf_benchmark.pipeline.contracts.stages import NormalizationPlugin
 
 import asyncio
 from collections.abc import Iterable, Iterator, Mapping

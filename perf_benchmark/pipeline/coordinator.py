@@ -26,7 +26,7 @@ from perf_benchmark.pipeline.hooks import (
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.pipeline.contracts import (
+from perf_benchmark.pipeline.contracts.stages import (
     ExecutorPlugin,
     ExporterPlugin,
     MetricsPlugin,

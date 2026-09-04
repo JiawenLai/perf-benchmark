@@ -1,30 +1,21 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol, TypedDict
-
-import pyarrow as pa
 
 from perf_benchmark.core.models import (
     Metadata,
-    MetricWindowMeasurement,
     MetricValue,
+    MetricWindowMeasurement,
+    RequestMeasurements,
     Run,
     Session,
     Trial,
     TurnMeasurements,
-    RequestMeasurements,
 )
-from perf_benchmark.pipeline.context import MeasurementRecorder, StageContext, TrialContext
-
+from perf_benchmark.pipeline.context import MeasurementRecorder
 from perf_benchmark.pipeline.measurement import MeasurementFact
-
-ArrowBatchStream = AsyncIterator[pa.RecordBatch]
-SessionStream = AsyncIterator[Session]
 
 
 class RunSummary(TypedDict):
@@ -83,27 +74,6 @@ class SweepPointRecord(TypedDict):
     concurrency: int
 
 
-class DatasetSource(Protocol):
-    @property
-    def schema(self) -> pa.Schema: ...
-    def batches(self) -> ArrowBatchStream: ...
-    async def close(self) -> None: ...
-
-
-class ExecutorRuntime(Protocol):
-    async def prepare(self, run: Run, ctx: TrialContext) -> None: ...
-    async def prepare_attempt(self, session, turn, history, ctx, attempt) -> Any: ...
-    async def execute_attempt(self, session, turn, prepared, ctx, attempt, signal): ...
-    async def release(self, prepared) -> None: ...
-    async def close_session(self, session) -> None: ...
-    async def close(self) -> None: ...
-
-
-class MetricsCollector(MeasurementRecorder, Protocol):
-    async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
-    async def close(self) -> None: ...
-
-
 @dataclass(frozen=True, slots=True)
 class MetricPoint:
     scope: str
@@ -120,6 +90,11 @@ class MetricPoint:
     valid_sample_count: int | None = None
     expected_sample_count: int | None = None
     missing_sample_count: int | None = None
+
+
+class MetricsCollector(MeasurementRecorder, Protocol):
+    async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]: ...
+    async def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,13 +146,6 @@ class ComputedSessionResult:
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedResultBatch:
-    turns: tuple[ComputedTurnResult, ...] = ()
-    sessions: tuple[ComputedSessionResult, ...] = ()
-    attempts: tuple[ComputedAttemptResult, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class ComputedAttemptResult:
     turn_id: str
     session_id: str
@@ -193,6 +161,13 @@ class ComputedAttemptResult:
     decision_ns: int | None
     applied_ns: int | None
     plan: dict
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedResultBatch:
+    turns: tuple[ComputedTurnResult, ...] = ()
+    sessions: tuple[ComputedSessionResult, ...] = ()
+    attempts: tuple[ComputedAttemptResult, ...] = ()
 
 
 ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
@@ -217,7 +192,12 @@ class TrialMetricReport:
 class MetricsBackend(Protocol):
     def open(self) -> None: ...
     def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate]: ...
-    def finalize_trial(self, trial_id: str, status: str, parameters: Mapping) -> TrialMetricReport: ...
+    def finalize_trial(
+        self,
+        trial_id: str,
+        status: str,
+        parameters: Mapping,
+    ) -> TrialMetricReport: ...
     def release_trial(self, trial_id: str) -> None: ...
     def finalize_run(self, run_id: str) -> tuple[MetricPoint, ...]: ...
     def close(self) -> None: ...
@@ -276,105 +256,3 @@ class ResultSink(Protocol):
     async def flush(self) -> None: ...
     async def finalize(self, run: Run) -> ResultReader: ...
     async def close(self) -> None: ...
-
-
-class LoaderPlugin(ABC):
-    @abstractmethod
-    async def open(self, run: Run, ctx: StageContext) -> DatasetSource: ...
-
-
-class NormalizationPlugin(ABC):
-    @abstractmethod
-    def transform(self, source: DatasetSource, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
-
-
-class SelectorPlugin(ABC):
-    @abstractmethod
-    def select(self, source: ArrowBatchStream, run: Run, ctx: StageContext) -> ArrowBatchStream: ...
-
-
-class ExecutorPlugin(ABC):
-    @abstractmethod
-    async def create_runtime(self, trial: Trial, ctx: StageContext) -> ExecutorRuntime: ...
-
-
-class SessionRunner(Protocol):
-    async def run(self, session: Session) -> None: ...
-    async def cancel(self, session: Session, reason: str) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class TrialSpec:
-    name: str
-    parameters: Mapping[str, Any]
-    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
-
-
-@dataclass(slots=True)
-class TrialExecution:
-    trial: Trial
-    sessions: SessionStream
-    runner: SessionRunner
-
-
-class TrialController(Protocol):
-    def open(
-        self,
-        spec: TrialSpec,
-        policy=None,
-    ) -> AbstractAsyncContextManager[TrialExecution]: ...
-
-
-class SchedulerPlugin(ABC):
-    @abstractmethod
-    async def schedule(
-        self,
-        trials: TrialController,
-        ctx: StageContext,
-    ) -> None: ...
-
-
-class MetricsPlugin(ABC):
-    @abstractmethod
-    def create_backend(self, settings: Mapping[str, Any]) -> MetricsBackend: ...
-
-
-class SaverPlugin(ABC):
-    @abstractmethod
-    async def open(self, run: Run, ctx: StageContext) -> ResultSink: ...
-
-
-class ExporterPlugin(ABC):
-    @abstractmethod
-    async def export(self, run_id: str, results: ResultReader, ctx: StageContext) -> None: ...
-
-
-__all__ = [
-    "ComputedAttemptResult",
-    "ComputedTurnResult",
-    "ComputedSessionResult",
-    "ComputedResultBatch",
-    "ResultPublisher",
-    "ArrowBatchStream",
-    "DatasetSource",
-    "ExecutorRuntime",
-    "MetricPoint",
-    "MetricRecord",
-    "MetricWindowRecord",
-    "MetricUpdate",
-    "TrialMetricReport",
-    "MetricsBackend",
-    "MetricsCollector",
-    "MetricsRuntime",
-    "ResultReader",
-    "ResultSink",
-    "RunSummary",
-    "SessionRunner",
-    "StatisticMetadata",
-    "SweepPointRecord",
-    "TrialRecord",
-    "SessionStream",
-    "TrialController",
-    "TrialExecution",
-    "TrialSpec",
-]

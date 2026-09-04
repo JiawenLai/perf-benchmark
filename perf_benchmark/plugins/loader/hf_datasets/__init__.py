@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.contracts import LoaderPlugin
+from perf_benchmark.pipeline.contracts.stages import LoaderPlugin
 
 import asyncio
 from pathlib import Path
@@ -12,7 +12,7 @@ from platformdirs import user_cache_path
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.contracts import DatasetSource
+from perf_benchmark.pipeline.contracts.stages import DatasetSource
 from perf_benchmark.pipeline.datasets import (
     PreparedDatasetSource,
     resolve_local_files,

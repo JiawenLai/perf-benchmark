@@ -6,7 +6,7 @@ import pytest
 from perf_benchmark.runtime.attempt import AttemptResult
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.contracts import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricReport
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler

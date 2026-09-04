@@ -11,7 +11,7 @@ from time import perf_counter_ns
 
 import aiohttp
 
-from perf_benchmark.pipeline.contracts import ExecutorPlugin
+from perf_benchmark.pipeline.contracts.stages import ExecutorPlugin
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.attempt import AttemptResult
 from perf_benchmark.runtime.http import ReceivedChunk

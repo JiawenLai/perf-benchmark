@@ -15,7 +15,7 @@ from perf_benchmark.core.models import (
     Turn,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.contracts import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.results import MetricUpdate, TrialMetricReport
 from perf_benchmark.pipeline.measurement import (
     AttemptFact,
     OccupancyFact,

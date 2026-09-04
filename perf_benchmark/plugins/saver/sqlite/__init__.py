@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.contracts import SaverPlugin
+from perf_benchmark.pipeline.contracts.stages import SaverPlugin
 
 import asyncio
 from collections import defaultdict
@@ -33,7 +33,7 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.contracts import (
+from perf_benchmark.pipeline.contracts.results import (
     ComputedTurnResult,
     ComputedSessionResult,
     ComputedResultBatch,

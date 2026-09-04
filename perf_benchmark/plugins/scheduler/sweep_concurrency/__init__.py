@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.contracts import TrialSpec
+from perf_benchmark.pipeline.contracts.stages import TrialSpec
 from perf_benchmark.pipeline.context import StageContext
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler._closed_loop import (

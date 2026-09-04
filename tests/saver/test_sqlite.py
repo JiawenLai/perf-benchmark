@@ -12,7 +12,7 @@ from perf_benchmark.core.models import (
     TrialMeasurements,
     Turn,
 )
-from perf_benchmark.pipeline.contracts import (
+from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     ComputedSessionResult,
     ComputedTurnResult,

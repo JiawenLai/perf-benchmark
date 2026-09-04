@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.contracts import TrialExecution
+from perf_benchmark.pipeline.contracts.stages import TrialExecution
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.scheduler.closed_loop import (
     ClosedLoopScheduler,

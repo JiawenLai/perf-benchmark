@@ -8,7 +8,7 @@ import duckdb
 import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import SELECTOR_BATCH_COMPLETED
-from perf_benchmark.pipeline.contracts import SelectorPlugin
+from perf_benchmark.pipeline.contracts.stages import SelectorPlugin
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, SELECTED_SCHEMA
 
 

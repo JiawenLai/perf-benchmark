@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 
-from perf_benchmark.pipeline.contracts import SchedulerPlugin, TrialSpec
+from perf_benchmark.pipeline.contracts.stages import SchedulerPlugin, TrialSpec
 from perf_benchmark.runtime.attempt import AttemptPlan, NextTurn
 
 from perf_benchmark.pipeline.resources import finish_task

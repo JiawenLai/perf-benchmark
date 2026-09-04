@@ -10,7 +10,7 @@ from types import MappingProxyType
 from perf_benchmark.core.lifecycle import TRIAL_BEFORE_START, TRIAL_COMPLETED, TRIAL_STARTED
 from perf_benchmark.core.models import Trial, require_metadata
 from perf_benchmark.pipeline.context import RunContext
-from perf_benchmark.pipeline.contracts import TrialExecution, TrialSpec
+from perf_benchmark.pipeline.contracts.stages import TrialExecution, TrialSpec
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own

@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from perf_benchmark.pipeline.contracts import MetricRecord, ResultReader, TrialRecord
+from perf_benchmark.pipeline.contracts.results import MetricRecord, ResultReader, TrialRecord
 
 WINDOW_LABELS = {
     "overall": "Overall",

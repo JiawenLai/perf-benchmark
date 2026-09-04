@@ -2,7 +2,8 @@
 
 Plugin 提供阶段能力与策略；Hook 在 Run / Trial 开始前修改 name、metadata，Trial 开始前还可覆盖请求参数；其余事件后台观察不可变事实。
 底座执行操作并维护状态和资源。
-所有阶段接口位于 `pipeline/contracts.py`；显式注册、`settings_schema` 和 `create_registry()` 导入规则不变。
+阶段接口位于 `pipeline/contracts/stages.py`，指标、持久化和读取结果接口位于
+`pipeline/contracts/results.py`；显式注册、`settings_schema` 和 `create_registry()` 导入规则不变。
 
 ## 八个阶段
 

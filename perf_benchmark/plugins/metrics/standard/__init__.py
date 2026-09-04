@@ -1,4 +1,4 @@
-from perf_benchmark.pipeline.contracts import MetricsPlugin
+from perf_benchmark.pipeline.contracts.stages import MetricsPlugin
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 
