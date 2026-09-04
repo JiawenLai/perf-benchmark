@@ -4,6 +4,7 @@ import logging
 import hashlib
 import json
 from contextlib import AsyncExitStack, asynccontextmanager
+from copy import deepcopy
 from types import MappingProxyType
 
 from perf_benchmark.core.lifecycle import TRIAL_BEFORE_START, TRIAL_COMPLETED, TRIAL_STARTED
@@ -11,6 +12,7 @@ from perf_benchmark.core.models import Trial, require_metadata
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts import TrialExecution, TrialSpec
 from perf_benchmark.pipeline.execution import ExecutionEngine
+from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own
 from perf_benchmark.plugins.scheduler._closed_loop import SessionScheduler
 from perf_benchmark.pipeline.streaming import _PreparedSessionStream
@@ -57,7 +59,13 @@ class TrialController:
                 try:
                     payload = await self.ctx.events.emit(
                         TRIAL_BEFORE_START,
-                        {"name": trial.name, "metadata": dict(trial.metadata)},
+                        {
+                            "name": trial.name,
+                            "metadata": dict(trial.metadata),
+                            "request_parameters": deepcopy(
+                                trial.parameters.get("request_parameters", {})
+                            ),
+                        },
                         stage="scheduler",
                         trial_id=trial.id,
                     )
@@ -71,6 +79,9 @@ class TrialController:
                     trial.metadata = require_metadata(
                         payload["metadata"], event=TRIAL_BEFORE_START
                     )
+                    request_parameters = require_request_parameters(payload["request_parameters"])
+                    if request_parameters or "request_parameters" in trial.parameters:
+                        trial.parameters["request_parameters"] = request_parameters
                     scheduler = self.ctx.config["pipeline"]["scheduler"]
                     trial.metadata["scheduler_plugin"] = scheduler["plugin"]
                     trial.metadata["scheduler_fingerprint"] = hashlib.sha256(

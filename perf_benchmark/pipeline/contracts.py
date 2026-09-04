@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -11,6 +11,7 @@ import pyarrow as pa
 
 from perf_benchmark.core.models import (
     Metadata,
+    MetricWindowMeasurement,
     MetricValue,
     Run,
     Session,
@@ -19,6 +20,8 @@ from perf_benchmark.core.models import (
     RequestMeasurements,
 )
 from perf_benchmark.pipeline.context import MeasurementRecorder, StageContext, TrialContext
+
+from perf_benchmark.pipeline.measurement import MeasurementFact
 
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 SessionStream = AsyncIterator[Session]
@@ -195,6 +198,31 @@ class ComputedAttemptResult:
 ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
 
 
+@dataclass(frozen=True, slots=True)
+class MetricUpdate:
+    scope: str
+    id: str
+    metrics: dict[str, MetricValue]
+    attempt: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class TrialMetricReport:
+    points: tuple[MetricPoint, ...]
+    windows: tuple[MetricWindowMeasurement, ...]
+    counts: dict[str, int]
+    diagnostics: Metadata
+
+
+class MetricsBackend(Protocol):
+    def open(self) -> None: ...
+    def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate]: ...
+    def finalize_trial(self, trial_id: str, status: str, parameters: Mapping) -> TrialMetricReport: ...
+    def release_trial(self, trial_id: str) -> None: ...
+    def finalize_run(self, run_id: str) -> tuple[MetricPoint, ...]: ...
+    def close(self) -> None: ...
+
+
 class MetricsRuntime(Protocol):
     async def open_trial(self, trial: Trial) -> MetricsCollector: ...
     async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
@@ -308,13 +336,7 @@ class SchedulerPlugin(ABC):
 
 class MetricsPlugin(ABC):
     @abstractmethod
-    async def bind(
-        self,
-        run: Run,
-        ctx: StageContext,
-        *,
-        publish_results: ResultPublisher,
-    ) -> MetricsRuntime: ...
+    def create_backend(self, settings: Mapping[str, Any]) -> MetricsBackend: ...
 
 
 class SaverPlugin(ABC):
@@ -339,6 +361,9 @@ __all__ = [
     "MetricPoint",
     "MetricRecord",
     "MetricWindowRecord",
+    "MetricUpdate",
+    "TrialMetricReport",
+    "MetricsBackend",
     "MetricsCollector",
     "MetricsRuntime",
     "ResultReader",

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.metadata import entry_points
+import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -74,9 +75,27 @@ class HookRegistry:
 
 
 def create_registry() -> HookRegistry:
+    from perf_benchmark.hooks.request_parameters import register
+
     registry = HookRegistry()
+    register(registry)
     load_entrypoints(registry)
     return registry
+
+
+def require_request_parameters(value: object) -> dict:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise TypeError("request_parameters must be an object with string keys")
+    forbidden = set(value) & {
+        "messages", "input", "audio", "file", "headers", "api_key", "api_key_env",
+        "base_url", "endpoint",
+    }
+    if forbidden:
+        raise ValueError(f"request_parameters cannot contain: {', '.join(sorted(forbidden))}")
+    encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+    if len(encoded) > 64 * 1024:
+        raise ValueError("request_parameters must not exceed 64 KiB")
+    return json.loads(encoded)
 
 
 def load_entrypoints(registry: HookRegistry) -> None:
@@ -129,4 +148,5 @@ __all__ = [
     "load_entrypoints",
     "load_manifest",
     "load_module",
+    "require_request_parameters",
 ]

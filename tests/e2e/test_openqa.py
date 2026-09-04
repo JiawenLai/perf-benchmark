@@ -116,7 +116,16 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         assert "p50_median" in repeated["ttft"]["statistics"]
         assert run.event_counts["request.first_output"] == 40
     else:
-        assert all(body["stream"] is False and body["temperature"] == 0.1 for body in requests)
+        assert all(
+            body["stream"] is False and body["temperature"] == 0.1 and body["think"] is False
+            and "stream_options" not in body
+            for body in requests
+        )
+        assert run.event_counts["trial.before_start"] == 4
+        assert all(trial["parameters"]["request_parameters"] == {
+            "stream": False, "temperature": 0.1, "think": False,
+        } for trial in trials)
+        assert config["pipeline"]["executor"]["settings"]["stream"] is True
         assert "request.first_output" not in run.event_counts
         assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
             "non_stream"

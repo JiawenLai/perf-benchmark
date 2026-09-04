@@ -52,7 +52,7 @@ loader
 ```text
 组装：
   loader -> normalization -> selector -> SessionStream
-  saver.open + metrics.bind(publish_results=saver.write_results)
+  saver.open + MetricsRuntime.create(metrics_plugin, publish_results=saver.write_results)
   每个 Trial：executor.create_runtime
 
 执行：
@@ -98,6 +98,7 @@ loader
 
 - 一个 Stage Plugin 完整替换一个 Stage 的能力。
 - Plugin 接口定义在 `perf_benchmark/pipeline/contracts.py`。
+- Metrics Plugin 实现 `create_backend(settings)`；公共 MetricsRuntime 接收冻结事实、管理批处理和结果发布，Backend 只计算指标与聚合。修改 Metrics 时阅读 `docs/plugin-runtime.md` 的计算接口。
 - Plugin 实现在 `perf_benchmark/plugins/<stage>/<plugin>/` 下。
 - Plugin 表示 Stage 的具体能力实现，不区分内置、外部或第三方来源。
 - Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=...)` 登记类或无参工厂；新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entrypoint、module 或 manifest 发现机制。
@@ -114,8 +115,8 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 
 - 具体 Hook 放在 `perf_benchmark/hooks/`；契约、注册和加载集中在 `pipeline/hooks.py`，事件分发与后台 worker 放在 `runtime/events.py`。
 - `run.before_start` 只允许修改 name 和 metadata。
-- `trial.before_start` 只允许修改 name 和 metadata，不允许修改 parameters。
-- Session/Turn metadata 在准备阶段由 Normalization / Selector Plugin 生成；请求 URL、headers 和参数由 Executor Plugin 构造，可读取当前 Turn 和 Attempt。执行期间 Hook 不修改这些数据。
+- `trial.before_start` 允许修改 name、metadata 和 request_parameters；请求参数保存到 Trial.parameters.request_parameters，在创建 Executor runtime 前完成校验和隔离。并发、重试等调度参数仍由 Scheduler 管理。
+- Session/Turn metadata 在准备阶段由 Normalization / Selector Plugin 生成；请求 URL、headers 和参数由 Executor Plugin 构造，可读取当前 Turn、Attempt 和 Trial 请求参数。具体协议负责应用 Trial 请求参数并校验输出约定；执行期间 Hook 不修改这些数据。
 - inline 权限按固定事件白名单校验，非法模式和未知事件配置启动时立即失败。
 - ID、parent ID、ordinal、status、measurements、并发和取消决策始终由底座或 Stage Plugin 管理。
 - Fact Hook 通过后台 worker 观察不可变 snapshot。
@@ -153,7 +154,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 
 - Runtime 和 transport 返回 AttemptResult 事实，不修改 Turn.measurements；Engine 收口状态，Metrics 负责公式和聚合语义。
 - SQLite schema 4 / standard-window-v3 独立保存 Attempt、Turn 和场景判定；旧文件立即拒绝。
-- Turn/Session 终态事实由 Metrics 在运行中批量计算，通过 `publish_results(ComputedResultBatch)` 直接发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
+- Attempt/Turn/Session 终态事实由公共 MetricsRuntime 隔离，Backend 返回按身份关联的指标，公共层组装 `ComputedResultBatch` 并发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
 - 原始 response samples 在批内派生后释放；Trial 收尾仅聚合窗口与汇总，不重建 Turn 结果。结果转交复用 writer 的异步消费循环，不增加第三条队列。
 - StageContext 只提供本 Stage settings、事件、取消、正文访问和基础标识，不暴露 RunContext/config；Sweep 的 `expected_repetitions` 属于 Trial 参数。
 - Run 级别的分布指标和时间加权指标通过 DuckDB 完成最终计算。

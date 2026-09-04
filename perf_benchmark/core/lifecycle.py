@@ -72,7 +72,7 @@ INTERCEPTOR_EVENTS = frozenset(
 INTERCEPTOR_FIELDS = MappingProxyType(
     {
         RUN_BEFORE_START: frozenset({"name", "metadata"}),
-        TRIAL_BEFORE_START: frozenset({"name", "metadata"}),
+        TRIAL_BEFORE_START: frozenset({"name", "metadata", "request_parameters"}),
     }
 )
 

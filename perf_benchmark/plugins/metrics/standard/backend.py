@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
 import logging
 import math
 from pathlib import Path
@@ -11,43 +10,128 @@ from typing import Any
 
 import duckdb
 import pyarrow as pa
-from perf_benchmark.core.lifecycle import METRICS_CALCULATED
-from perf_benchmark.core.models import (
-    LifecycleMeasurements,
-    Metadata,
-    MetricWindowMeasurement,
-    RequestMeasurements,
-    Run,
-    Session,
-    Trial,
-    Turn,
-    TurnMeasurements,
-)
-from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
-from perf_benchmark.pipeline.context import StageContext
-from perf_benchmark.pipeline.contracts import (
-    ComputedResultBatch,
-    ComputedAttemptResult,
-    ComputedSessionResult,
-    ComputedTurnResult,
-    MetricPoint,
-    ResultPublisher,
-)
-from perf_benchmark.pipeline.measurement import OutputEventSample, ResponseTrace
+from perf_benchmark.core.models import MetricWindowMeasurement
+from perf_benchmark.pipeline.contracts import MetricPoint, MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.measurement import AttemptFact, SessionFact, OccupancyFact
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
     repetition_statistics,
 )
-from perf_benchmark.plugins.metrics.standard.formulas import scalar
-from perf_benchmark.plugins.metrics.standard.windows import (
-    MeasurementWindow,
-    measurement_windows,
+from perf_benchmark.plugins.metrics.standard.formulas import (
+    scalar,
+    request_values,
+    request_metrics,
+    integer,
+    itl_values,
 )
+from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
 
 FORMULA_VERSION = "standard-window-v3"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
+
+_TURN_COLUMNS = (
+    "trial_id",
+    "turn_id",
+    "session_id",
+    "ordinal",
+    "status",
+    "offered_ns",
+    "request_ns",
+    "response_mode",
+    "response_completed_ns",
+    "first_ns",
+    "last_ns",
+    "output_event_count",
+    "prompt",
+    "completion",
+    "cached",
+    "attempts",
+    "input_estimate",
+    "ttft",
+    "tpot",
+    "e2e",
+    "time_to_last_output",
+    "response_drain",
+    "prefill",
+    "decode",
+    "decode_tokens",
+    "decode_ns",
+    "turn_total_duration",
+    "output_kind",
+)
+TURN_SCHEMA = pa.schema(
+    [
+        (
+            name,
+            pa.string()
+            if name
+            in {"trial_id", "turn_id", "session_id", "status", "response_mode", "output_kind"}
+            else pa.float64()
+            if name
+            in {
+                "ttft",
+                "tpot",
+                "e2e",
+                "time_to_last_output",
+                "response_drain",
+                "prefill",
+                "decode",
+                "turn_total_duration",
+            }
+            else pa.int64(),
+        )
+        for name in _TURN_COLUMNS
+    ]
+)
+ITL_SCHEMA = pa.schema(
+    [("trial_id", pa.string()), ("turn_id", pa.string()), ("value", pa.float64())]
+)
+ATTEMPT_SCHEMA = pa.schema(
+    [
+        ("trial_id", pa.string()),
+        ("turn_id", pa.string()),
+        ("attempt", pa.int64()),
+        ("status", pa.string()),
+        ("origin", pa.string()),
+        ("started_ns", pa.int64()),
+    ]
+)
+
+
+def turn_row(fact, values):
+    return (
+        fact.trial_id,
+        fact.id,
+        fact.session_id,
+        fact.ordinal,
+        fact.status,
+        fact.offered_ns,
+        fact.request_ns,
+        fact.response_mode,
+        fact.response_completed_ns,
+        fact.first_ns,
+        fact.last_ns,
+        fact.output_event_count,
+        integer(fact.usage.get("prompt_tokens")),
+        integer(fact.usage.get("completion_tokens")),
+        integer(fact.usage.get("cached_tokens")),
+        fact.attempts,
+        fact.estimated_input_tokens,
+        values["ttft"],
+        values["tpot"],
+        values["e2e"],
+        values["time_to_last_output"],
+        values["response_drain"],
+        values["prefill_throughput"],
+        values["decode_throughput"],
+        values["decode_tokens"],
+        values["decode_ns"],
+        values["turn_total_duration"],
+        fact.output_kind,
+    )
+
 
 _DISTRIBUTION_SOURCES = {
     "input_tokens": "server_usage",
@@ -106,42 +190,18 @@ def _duckdb_connection(settings: dict, temporary: str) -> duckdb.DuckDBPyConnect
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _TurnFactSnapshot:
-    trial_id: str
-    id: str
-    session_id: str | None
-    ordinal: int
-    status: str
-    started_at: str | None
-    finished_at: str | None
-    error: str | None
-    estimated_input_tokens: int | None
-    reference_output_tokens: int | None
-    requested_output_tokens: int | None
-    usage: dict[str, int]
-    metadata: Metadata
-    response_samples: tuple[OutputEventSample, ...]
-    offered_ns: int | None
-    turn_completed_ns: int | None
-    attempts: int
-    response_mode: str | None
-    request_ns: int | None
-    first_ns: int | None
-    last_ns: int | None
-    response_completed_ns: int | None
-    http_status: int | None
-    output_event_count: int
-    output_chars: int
-    finish_reason: str | None
-    scenario_passed: bool | None = None
-    total_started_ns: int | None = None
-    output_kind: str = "text"
-
-
-class _MetricsBackend:
+class StandardMetricsBackend:
     def __init__(self, settings: dict) -> None:
         self.settings = settings
+        steady = settings.get("steady", {})
+        if not isinstance(steady, dict):
+            raise ValueError("metrics steady settings must be an object")
+        self.min_ratio = float(steady.get("min_ratio", 0.9))
+        self.min_duration_s = float(steady.get("min_duration_s", 1.0))
+        if not 0 < self.min_ratio <= 1:
+            raise ValueError("steady.min_ratio must be in (0, 1]")
+        if self.min_duration_s <= 0:
+            raise ValueError("steady.min_duration_s must be positive")
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
 
@@ -188,147 +248,78 @@ class _MetricsBackend:
             );
         """)
 
-    def write_batch(self, items: list[object]) -> ComputedResultBatch | None:
-        facts, sessions, occupancy, attempts = [], [], [], []
-        groups = {"turn": facts, "session": sessions, "occupancy": occupancy, "attempt": attempts}
-        for kind, payload in items:
-            groups[kind].append(payload)
-        results = []
-        session_results = []
+    def consume(self, facts):
+        turns, attempts, sessions, occupancy, intervals, output = [], [], [], [], [], []
         self.db.begin()
         try:
-            if facts:
-                derived = self._derive_facts(facts, persist=True)
-                results = [
-                    _computed_turn(fact, derived[(fact.trial_id, fact.id)]) for fact in facts
-                ]
-            final_metrics = {
-                (fact.id, fact.attempts): result.metrics for fact, result in zip(facts, results)
-            }
-            pending = [
-                (fact, record)
-                for fact, record in attempts
-                if (record.turn_id, record.attempt) not in final_metrics
-            ]
-            attempt_metrics = {}
-            if pending:
-                derived = self._derive_facts([fact for fact, _ in pending], persist=False)
-                attempt_metrics = {
-                    (record.turn_id, record.attempt): _computed_turn(
-                        fact, derived[(fact.trial_id, fact.id)]
-                    ).metrics
-                    for fact, record in pending
-                }
-            attempt_results = [
-                replace(
-                    record,
-                    metrics=final_metrics.get(
-                        (record.turn_id, record.attempt),
-                        attempt_metrics.get((record.turn_id, record.attempt), {}),
-                    ),
-                )
-                for _, record in attempts
-            ]
-            attempt_results = [
-                replace(
-                    result,
-                    metrics={
-                        name: metric
-                        for name, metric in result.metrics.items()
-                        if name != "turn_total_duration"
-                    },
-                )
-                for result in attempt_results
-            ]
-            if attempts:
-                self._append(
-                    "attempts",
-                    [
+            for fact in facts:
+                if isinstance(fact, OccupancyFact):
+                    occupancy.append((fact.trial_id, fact.kind, fact.at_ns, fact.value))
+                elif isinstance(fact, SessionFact):
+                    duration = (fact.completed_ns - fact.started_ns) / 1e6
+                    sessions.append(
                         (
                             fact.trial_id,
-                            record.turn_id,
-                            record.attempt,
-                            record.status,
-                            record.error_origin,
-                            record.measurements.started_ns,
+                            fact.status,
+                            fact.started_ns,
+                            fact.completed_ns,
+                            duration,
+                            fact.turn_count,
+                            fact.succeeded_turns,
                         )
-                        for fact, record in attempts
-                    ],
-                    pa.schema(
-                        [
-                            ("trial_id", pa.string()),
-                            ("turn_id", pa.string()),
-                            ("attempt", pa.int64()),
-                            ("status", pa.string()),
-                            ("origin", pa.string()),
-                            ("started_ns", pa.int64()),
-                        ]
-                    ),
-                )
-            if sessions:
-                self._append(
-                    "sessions",
-                    [
-                        (
-                            snapshot.trial_id,
-                            snapshot.status,
-                            start,
-                            end,
-                            (end - start) / 1e6,
-                            snapshot.turn_count,
-                            succeeded,
-                        )
-                        for snapshot, start, end, succeeded in sessions
-                    ],
-                    _SESSION_SCHEMA,
-                )
-                session_results = [
-                    replace(
-                        snapshot,
-                        metrics={
-                            "session_duration": scalar(
-                                METRIC_CATALOG["session_duration"],
-                                (end - start) / 1e6,
-                                source="scheduler",
-                            ),
-                            "session_turns": scalar(
-                                METRIC_CATALOG["session_turns"],
-                                snapshot.turn_count,
-                                source="scheduler",
-                            ),
-                        },
                     )
-                    for snapshot, start, end, _ in sessions
-                ]
-            if occupancy:
-                self._append("occupancy", occupancy, _OCCUPANCY_SCHEMA)
+                    output.append(
+                        MetricUpdate(
+                            "session",
+                            fact.id,
+                            {
+                                "session_duration": scalar(
+                                    METRIC_CATALOG["session_duration"], duration, source="scheduler"
+                                ),
+                                "session_turns": scalar(
+                                    METRIC_CATALOG["session_turns"],
+                                    fact.turn_count,
+                                    source="scheduler",
+                                ),
+                            },
+                        )
+                    )
+                else:
+                    values = request_values(fact)
+                    metrics = request_metrics(fact, values)
+                    if isinstance(fact, AttemptFact):
+                        metrics.pop("turn_total_duration")
+                        attempts.append(
+                            (
+                                fact.trial_id,
+                                fact.id,
+                                fact.attempts,
+                                fact.status,
+                                fact.error_origin,
+                                fact.request_ns,
+                            )
+                        )
+                        output.append(MetricUpdate("attempt", fact.id, metrics, fact.attempts))
+                    else:
+                        turns.append(turn_row(fact, values))
+                        intervals.extend(
+                            (fact.trial_id, fact.id, value) for value in itl_values(fact)
+                        )
+                        output.append(MetricUpdate("turn", fact.id, metrics))
+            for table, rows, schema in (
+                ("turns", turns, TURN_SCHEMA),
+                ("itl", intervals, ITL_SCHEMA),
+                ("attempts", attempts, ATTEMPT_SCHEMA),
+                ("sessions", sessions, _SESSION_SCHEMA),
+                ("occupancy", occupancy, _OCCUPANCY_SCHEMA),
+            ):
+                if rows:
+                    self._append(table, rows, schema)
             self.db.commit()
         except BaseException:
             self.db.rollback()
             raise
-        return (
-            ComputedResultBatch(tuple(results), tuple(session_results), tuple(attempt_results))
-            if facts or sessions or attempts
-            else None
-        )
-
-    def _derive_facts(self, facts, *, persist):
-        samples = [
-            (
-                fact.trial_id,
-                fact.id,
-                [i for i, _, _ in fact.response_samples],
-                [at for _, at, _ in fact.response_samples],
-            )
-            for fact in facts
-        ]
-        self.db.register("batch_turns", _arrow_table(map(_raw_turn_row, facts), _TURN_SCHEMA))
-        self.db.register("batch_samples", _arrow_table(samples, _SAMPLE_SCHEMA))
-        try:
-            return self._derive_batch(persist=persist)
-        finally:
-            self.db.unregister("batch_turns")
-            self.db.unregister("batch_samples")
+        return output
 
     def _append(self, table, rows, schema):
         self.db.register("batch_facts", _arrow_table(rows, schema))
@@ -337,18 +328,12 @@ class _MetricsBackend:
         finally:
             self.db.unregister("batch_facts")
 
-    def aggregate_trial(
+    def finalize_trial(
         self,
         trial_id: str,
         status: str,
-        parameters: dict,
-        min_ratio: float,
-        min_duration_s: float,
-    ) -> tuple[
-        tuple[MetricPoint, ...],
-        list[dict[str, object]],
-        dict[str, object],
-    ]:
+        parameters,
+    ) -> TrialMetricReport:
         target = int(parameters["concurrency"])
         raw_bounds = self._one(
             "SELECT min(coalesce(offered_ns,request_ns,response_completed_ns)), "
@@ -372,8 +357,8 @@ class _MetricsBackend:
             bounds,
             occupancy,
             target,
-            min_ratio=min_ratio,
-            min_duration_s=min_duration_s,
+            min_ratio=self.min_ratio,
+            min_duration_s=self.min_duration_s,
         )
         points: list[MetricPoint] = []
         window_rows: list[dict[str, object]] = []
@@ -441,103 +426,26 @@ class _MetricsBackend:
                 },
             }
         )
-        return tuple(points), window_rows, diagnostics
-
-    def _derive_batch(self, *, persist=True) -> dict[tuple[str, str], tuple]:
-        query = """
-            WITH base AS (
-              SELECT
-                trial_id, turn_id, session_id, ordinal, status, offered_ns,
-                request_ns, response_mode, response_completed_ns,
-                first_ns, last_ns, output_event_count,
-                prompt, completion, cached, attempts, input_estimate,
-                CASE
-                  WHEN response_mode='stream' AND output_kind='text'
-                    AND request_ns IS NOT NULL AND first_ns IS NOT NULL
-                  THEN (first_ns - request_ns) / 1000000.0
-                END AS ttft,
-                CASE
-                  WHEN request_ns IS NOT NULL
-                    AND response_completed_ns IS NOT NULL
-                  THEN (response_completed_ns - request_ns) / 1000000.0
-                END AS e2e,
-                CASE
-                  WHEN response_mode='stream' AND output_kind='text' AND output_event_count>=2
-                    AND first_ns IS NOT NULL AND last_ns>first_ns
-                  THEN last_ns - first_ns
-                END AS decode_ns,
-                CASE
-                  WHEN response_mode='stream' AND output_kind='text' AND completion>1
-                  THEN completion - 1
-                END AS decode_tokens
-                , total_started_ns, turn_completed_ns, output_kind
-              FROM batch_turns
-            )
-            SELECT
-              trial_id, turn_id, session_id, ordinal, status, offered_ns,
-              request_ns, response_mode, response_completed_ns,
-              first_ns, last_ns, output_event_count,
-              prompt, completion, cached, attempts, input_estimate, ttft,
-              CASE
-                WHEN decode_ns IS NOT NULL AND decode_tokens IS NOT NULL
-                THEN decode_ns / 1000000.0 / decode_tokens
-              END AS tpot,
-              e2e,
-              CASE
-                WHEN response_mode='stream' AND request_ns IS NOT NULL
-                  AND last_ns IS NOT NULL
-                THEN (last_ns-request_ns)/1000000.0
-                WHEN response_mode='non_stream' AND request_ns IS NOT NULL
-                  AND response_completed_ns IS NOT NULL
-                THEN (response_completed_ns-request_ns)/1000000.0
-              END AS time_to_last_output,
-              CASE
-                WHEN response_mode='stream' AND last_ns IS NOT NULL
-                  AND response_completed_ns>=last_ns
-                THEN (response_completed_ns-last_ns)/1000000.0
-              END AS response_drain,
-              CASE
-                WHEN response_mode='stream' AND prompt IS NOT NULL AND ttft>0
-                THEN prompt / (ttft / 1000.0)
-              END AS prefill,
-              CASE
-                WHEN decode_tokens IS NOT NULL AND decode_ns > 0
-                THEN decode_tokens / (decode_ns / 1000000000.0)
-              END AS decode,
-              decode_tokens, decode_ns,
-              (turn_completed_ns-total_started_ns)/1000000.0 AS turn_total_duration, output_kind
-            FROM base
-        """
-        columns = "trial_id, turn_id, ttft, tpot, e2e, time_to_last_output, response_drain, prefill, decode, turn_total_duration"
-        query = (
-            f"INSERT INTO turns {query} RETURNING {columns}"
-            if persist
-            else f"SELECT {columns} FROM ({query})"
+        counts = diagnostics.pop("metric_counts")
+        diagnostics.pop("metric_windows")
+        overall = {
+            (p.metric, p.statistic): p.value
+            for p in points
+            if p.window == "overall" and p.availability == "available"
+        }
+        logger.info(
+            "trial_id=%s workload_rps=%s ttft_p95_ms=%s tpot_p95_ms=%s",
+            trial_id,
+            overall.get(("workload_rps", "value")),
+            overall.get(("ttft", "p95")),
+            overall.get(("tpot", "p95")),
         )
-        derived = self.db.execute(query).fetchall()
-        if not persist:
-            return {(row[0], row[1]): row[2:] for row in derived}
-        self.db.execute("""
-            INSERT INTO itl
-            SELECT trial_id, turn_id,
-                   (received_ns - previous_ns) / 1000000.0
-            FROM (
-              SELECT trial_id, turn_id, event_index, received_ns,
-                     lag(received_ns) OVER (
-                       PARTITION BY trial_id, turn_id ORDER BY event_index
-                     ) AS previous_ns
-              FROM (
-                SELECT trial_id, turn_id,
-                       unnest(event_indexes) AS event_index,
-                       unnest(received_values) AS received_ns
-                FROM batch_samples WHERE turn_id IN (
-                  SELECT turn_id FROM batch_turns WHERE output_kind='text' AND response_mode='stream'
-                )
-              )
-            )
-            WHERE previous_ns IS NOT NULL
-        """)
-        return {(row[0], row[1]): row[2:] for row in derived}
+        return TrialMetricReport(
+            tuple(points),
+            tuple(MetricWindowMeasurement(**row) for row in window_rows),
+            counts,
+            diagnostics,
+        )
 
     def release_trial(self, trial_id: str) -> None:
         for table in (
@@ -549,7 +457,7 @@ class _MetricsBackend:
         ):
             self.db.execute(f"DELETE FROM {table} WHERE trial_id=?", [trial_id])
 
-    def aggregate_repetitions(
+    def finalize_run(
         self,
         run_id: str,
     ) -> tuple[MetricPoint, ...]:
@@ -1242,206 +1150,6 @@ class _MetricsBackend:
             self.temporary = None
 
 
-class StandardMetricsCollector:
-    def __init__(
-        self,
-        runtime: StandardMetricsRuntime,
-        trial: Trial,
-    ) -> None:
-        self.runtime = runtime
-        self.trial = trial
-        self.responses: dict[tuple[str, int], ResponseTrace] = {}
-
-    def attach_response(self, trace: ResponseTrace) -> None:
-        if (trace.turn_id, trace.attempt) in self.responses:
-            raise RuntimeError(f"duplicate response trace: {trace.turn_id}")
-        self.responses[(trace.turn_id, trace.attempt)] = trace
-
-    def record_turn(self, turn: Turn) -> None:
-        trace = self.responses.pop((turn.id, turn.measurements.request.attempts or 1), None)
-        self._submit(
-            (
-                "turn",
-                _snapshot_turn(
-                    self.trial.id,
-                    turn,
-                    trace.samples if trace is not None else (),
-                ),
-            )
-        )
-
-    def record_attempt(self, turn, result):
-        record = ComputedAttemptResult(
-            turn.id,
-            turn.session_id,
-            result.attempt,
-            result.status,
-            result.error,
-            result.error_origin,
-            replace(result.request),
-            dict(result.usage),
-            {},
-            result.scenario_passed,
-            result.trigger_ns,
-            result.decision_ns,
-            result.applied_ns,
-            asdict(result.plan) if result.plan else {},
-        )
-        fact = replace(
-            _snapshot_turn(self.trial.id, turn, result.trace.samples if result.trace else ()),
-            id=f"{turn.id}:attempt-{result.attempt}",
-            status=result.status,
-            error=result.error,
-            turn_completed_ns=result.request.response_completed_ns,
-        )
-        self._submit(("attempt", (fact, record)))
-
-    def record_session(self, session: Session) -> None:
-        started_ns = session.measurements.lifecycle.started_ns
-        completed_ns = session.measurements.lifecycle.completed_ns
-        if started_ns is None or completed_ns is None:
-            raise RuntimeError("session lifecycle measurements are incomplete")
-        self._submit(
-            (
-                "session",
-                (
-                    ComputedSessionResult.snapshot(session),
-                    started_ns,
-                    completed_ns,
-                    sum(turn.status == "succeeded" for turn in session.turns),
-                ),
-            )
-        )
-
-    def record_occupancy(self, kind: str, at_ns: int, value: int) -> None:
-        self._submit(
-            (
-                "occupancy",
-                (self.trial.id, kind, at_ns, value),
-            )
-        )
-
-    def _submit(self, item: object) -> None:
-        self.runtime.writer.submit(item)
-
-    async def finalize(self, trial: Trial) -> tuple[MetricPoint, ...]:
-        if trial.id != self.trial.id:
-            raise ValueError("metrics collector finalized for another Trial")
-        if self.responses:
-            identifiers = ", ".join(str(key) for key in sorted(self.responses)[:3])
-            raise RuntimeError(f"orphan response traces: {identifiers}")
-        points, windows, diagnostics = await self.runtime.writer.call(
-            self.runtime.backend.aggregate_trial,
-            trial.id,
-            trial.status,
-            dict(trial.parameters),
-            self.runtime.min_ratio,
-            self.runtime.min_duration_s,
-        )
-        trial.measurements.metric_windows = tuple(
-            MetricWindowMeasurement(
-                window=str(item["window"]),
-                start_ns=(int(item["start_ns"]) if item["start_ns"] is not None else None),
-                end_ns=(int(item["end_ns"]) if item["end_ns"] is not None else None),
-                duration_s=(float(item["duration_s"]) if item["duration_s"] is not None else None),
-                availability=str(item["availability"]),
-                unavailable_reason=(
-                    str(item["unavailable_reason"])
-                    if item["unavailable_reason"] is not None
-                    else None
-                ),
-            )
-            for item in windows
-        )
-        trial.measurements.metric_counts = {
-            str(name): int(value) for name, value in diagnostics.pop("metric_counts").items()
-        }
-        diagnostics.pop("metric_windows", None)
-        trial.measurements.diagnostics = diagnostics
-        await self.runtime.ctx.events.emit(
-            METRICS_CALCULATED,
-            stage="metrics",
-            trial_id=trial.id,
-            data={
-                "metrics": len(METRIC_CATALOG),
-                "windows": len(windows),
-                "points": len(points),
-            },
-        )
-        overall = {
-            (point.metric, point.statistic): point.value
-            for point in points
-            if point.window == "overall" and point.availability == "available"
-        }
-        logger.info(
-            "stage=metrics event=metrics.calculated "
-            "run_id=%s trial_id=%s trial=%s status=%s concurrency=%s "
-            "workload_rps=%s success_rate=%s "
-            "ttft_p50_ms=%s ttft_p95_ms=%s "
-            "tpot_p50_ms=%s tpot_p95_ms=%s "
-            "completion_tokens_s=%s",
-            self.runtime.ctx.run_id,
-            trial.id,
-            trial.name,
-            trial.status,
-            trial.parameters.get("concurrency"),
-            overall.get(("workload_rps", "value")),
-            overall.get(("success_rate", "value")),
-            overall.get(("ttft", "p50")),
-            overall.get(("ttft", "p95")),
-            overall.get(("tpot", "p50")),
-            overall.get(("tpot", "p95")),
-            overall.get(("workload_completion", "value")),
-        )
-        await self.runtime.writer.call(self.runtime.backend.release_trial, trial.id)
-        return points
-
-    async def close(self) -> None:
-        self.responses.clear()
-        self.runtime.active_trial = None
-
-
-class StandardMetricsRuntime:
-    def __init__(self, ctx: StageContext, publish_results: ResultPublisher) -> None:
-        self.ctx = ctx
-        steady = ctx.settings.get("steady", {})
-        if not isinstance(steady, dict):
-            raise ValueError("metrics steady settings must be an object")
-        self.min_ratio = float(steady.get("min_ratio", 0.9))
-        self.min_duration_s = float(steady.get("min_duration_s", 1.0))
-        if not 0 < self.min_ratio <= 1:
-            raise ValueError("steady.min_ratio must be in (0, 1]")
-        if self.min_duration_s <= 0:
-            raise ValueError("steady.min_duration_s must be positive")
-        self.backend = _MetricsBackend(ctx.settings)
-        self.writer = AsyncBatchWriter(
-            self.backend,
-            publish=publish_results,
-            on_error=ctx.cancellation.cancel,
-        )
-        self.active_trial: str | None = None
-
-    async def start(self) -> None:
-        await self.writer.start()
-
-    async def open_trial(self, trial: Trial) -> StandardMetricsCollector:
-        if self.active_trial is not None:
-            raise RuntimeError("only one metrics Trial may be active")
-        self.active_trial = trial.id
-        return StandardMetricsCollector(self, trial)
-
-    async def finalize(self, run: Run) -> tuple[MetricPoint, ...]:
-        if self.active_trial is not None:
-            raise RuntimeError("cannot finalize metrics with an active Trial")
-        return await self.writer.call(
-            self.backend.aggregate_repetitions,
-            run.id,
-        )
-
-    async def close(self) -> None:
-        await self.writer.close()
-
-
 def _arrow_table(rows, schema):
     return pa.Table.from_arrays(
         [pa.array(column, type=field.type) for column, field in zip(zip(*rows), schema)],
@@ -1449,246 +1157,8 @@ def _arrow_table(rows, schema):
     )
 
 
-def _integer(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _snapshot_turn(
-    trial_id: str,
-    turn: Turn,
-    response_samples: tuple[OutputEventSample, ...],
-) -> _TurnFactSnapshot:
-    lifecycle = turn.measurements.lifecycle
-    request = turn.measurements.request
-    return _TurnFactSnapshot(
-        trial_id,
-        turn.id,
-        turn.session_id,
-        turn.ordinal,
-        turn.status,
-        turn.started_at,
-        turn.finished_at,
-        turn.error,
-        turn.estimated_input_tokens,
-        turn.reference_output_tokens,
-        turn.requested_output_tokens,
-        dict(turn.usage),
-        dict(turn.metadata),
-        response_samples,
-        lifecycle.started_ns,
-        lifecycle.completed_ns,
-        request.attempts,
-        request.response_mode,
-        request.started_ns,
-        request.first_output_ns,
-        request.last_output_ns,
-        request.response_completed_ns,
-        request.http_status,
-        request.output_event_count,
-        request.output_chars,
-        request.finish_reason,
-        turn.scenario_passed,
-        turn.measurements.total_started_ns,
-        request.output_kind,
-    )
-
-
-_TURN_SCHEMA = pa.schema(
-    [
-        (
-            name,
-            pa.string()
-            if name
-            in {"trial_id", "turn_id", "session_id", "status", "response_mode", "output_kind"}
-            else pa.int64(),
-        )
-        for name in (
-            "trial_id",
-            "turn_id",
-            "session_id",
-            "ordinal",
-            "status",
-            "offered_ns",
-            "request_ns",
-            "response_mode",
-            "first_ns",
-            "last_ns",
-            "response_completed_ns",
-            "output_event_count",
-            "prompt",
-            "completion",
-            "cached",
-            "attempts",
-            "input_estimate",
-            "total_started_ns",
-            "turn_completed_ns",
-            "output_kind",
-        )
-    ]
-)
-_SAMPLE_SCHEMA = pa.schema(
-    [
-        ("trial_id", pa.string()),
-        ("turn_id", pa.string()),
-        ("event_indexes", pa.list_(pa.int64())),
-        ("received_values", pa.list_(pa.int64())),
-    ]
-)
-
-
-def _raw_turn_row(turn: _TurnFactSnapshot) -> tuple:
-    return (
-        turn.trial_id,
-        turn.id,
-        turn.session_id,
-        turn.ordinal,
-        turn.status,
-        turn.offered_ns,
-        turn.request_ns,
-        turn.response_mode,
-        turn.first_ns,
-        turn.last_ns,
-        turn.response_completed_ns,
-        turn.output_event_count,
-        _integer(turn.usage.get("prompt_tokens")),
-        _integer(turn.usage.get("completion_tokens")),
-        _integer(turn.usage.get("cached_tokens")),
-        turn.attempts,
-        turn.estimated_input_tokens,
-        turn.total_started_ns,
-        turn.turn_completed_ns,
-        turn.output_kind,
-    )
-
-
-def _computed_turn(turn: _TurnFactSnapshot, derived: tuple) -> ComputedTurnResult:
-    values = (
-        ("input_tokens", _integer(turn.usage.get("prompt_tokens")), "server_usage"),
-        ("output_tokens", _integer(turn.usage.get("completion_tokens")), "server_usage"),
-        ("ttft", derived[0], "protocol_output_event"),
-        ("tpot", derived[1], "protocol_output_event+server_usage"),
-        ("e2e", derived[2], "client_clock"),
-        ("turn_total_duration", derived[7], "client_clock"),
-        (
-            "time_to_last_output",
-            derived[3],
-            "protocol_output_event" if turn.response_mode == "stream" else "response_body_complete",
-        ),
-        ("response_drain", derived[4], "client_clock"),
-        ("prefill_throughput", derived[5], "server_usage"),
-        ("decode_throughput", derived[6], "protocol_output_event+server_usage"),
-    )
-    measurements = TurnMeasurements(
-        LifecycleMeasurements(turn.offered_ns, turn.turn_completed_ns),
-        RequestMeasurements(
-            attempts=turn.attempts,
-            response_mode=turn.response_mode,
-            started_ns=turn.request_ns,
-            first_output_ns=turn.first_ns,
-            last_output_ns=turn.last_ns,
-            response_completed_ns=turn.response_completed_ns,
-            http_status=turn.http_status,
-            output_event_count=turn.output_event_count,
-            output_chars=turn.output_chars,
-            finish_reason=turn.finish_reason,
-            output_kind=turn.output_kind,
-        ),
-        turn.total_started_ns,
-    )
-    metrics = {
-        name: scalar(
-            METRIC_CATALOG[name],
-            value,
-            source=source,
-            reason=(
-                "usage_not_reported"
-                if name in {"input_tokens", "output_tokens"}
-                else _turn_unavailable_reason(
-                    name,
-                    turn.response_mode,
-                    turn.output_kind,
-                    turn.output_event_count,
-                    _integer(turn.usage.get("completion_tokens")),
-                    turn.first_ns,
-                    turn.last_ns,
-                )
-            ),
-        )
-        for name, value, source in values
-    }
-    return ComputedTurnResult(
-        turn.id,
-        turn.session_id,
-        turn.ordinal,
-        turn.status,
-        turn.started_at,
-        turn.finished_at,
-        turn.error,
-        turn.estimated_input_tokens,
-        turn.reference_output_tokens,
-        turn.requested_output_tokens,
-        turn.usage,
-        measurements,
-        metrics,
-        turn.metadata,
-        turn.scenario_passed,
-    )
-
-
-def _turn_unavailable_reason(
-    name: str,
-    mode: str | None,
-    output_kind: str,
-    events: int,
-    completion: int | None,
-    first_ns: object,
-    last_ns: object,
-) -> str:
-    if (
-        name
-        in {
-            "ttft",
-            "tpot",
-            "response_drain",
-            "prefill_throughput",
-            "decode_throughput",
-        }
-        and mode == "non_stream"
-    ):
-        return "non_streaming_response"
-    if output_kind != "text" and name in {
-        "ttft",
-        "tpot",
-        "prefill_throughput",
-        "decode_throughput",
-    }:
-        return "non_text_output"
-    if name in {"ttft", "response_drain", "prefill_throughput"}:
-        return "no_output_events" if not events else "usage_not_reported"
-    if name in {"tpot", "decode_throughput"}:
-        if events < 2:
-            return "insufficient_output_events"
-        if completion is None:
-            return "usage_not_reported"
-        if completion <= 1:
-            return "insufficient_output_tokens"
-        if not isinstance(first_ns, int) or not isinstance(last_ns, int):
-            return "decode_interval_not_observable"
-        if last_ns <= first_ns:
-            return "decode_interval_not_observable"
-    return "not_observed"
-
-
-def _finite(value) -> bool:
+def _finite(value):
     try:
         return math.isfinite(float(value))
     except (TypeError, ValueError):
         return False
-
-
-__all__ = [
-    "FORMULA_VERSION",
-    "REPETITION_FORMULA_VERSION",
-    "StandardMetricsCollector",
-    "StandardMetricsRuntime",
-]

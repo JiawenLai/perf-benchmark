@@ -11,6 +11,7 @@ from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.scheduler._closed_loop import SessionScheduler
 from perf_benchmark.runtime.attempt import AttemptPlan
@@ -54,9 +55,7 @@ async def execution(run_context, url, settings, policy=None, executor=None, coun
         scope.push_async_callback(ctx.events.close)
         sink = await SQLiteSaver().open(run, ctx.stage("saver"))
         scope.push_async_callback(sink.close)
-        metrics = await StandardMetrics().bind(
-            run, ctx.stage("metrics"), publish_results=sink.write_results
-        )
+        metrics = await MetricsRuntime.create(StandardMetrics(), ctx.stage('metrics'), publish_results=sink.write_results)
         scope.push_async_callback(metrics.close)
         collector = await metrics.open_trial(trial)
         scope.push_async_callback(collector.close)

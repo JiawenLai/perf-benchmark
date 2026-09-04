@@ -57,9 +57,10 @@ Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件�
 Plugin 基类、Hook 边界与重试/取消用法见 [公共执行模板](docs/plugin-runtime.md)。
 
 Executor settings 配置 model、stream、headers，`request_defaults` 配置 temperature 等请求参数；
-[完整示例](examples/openqa-non-stream.yaml)演示非流式请求。逐 Turn / Attempt 的动态请求由
-Executor Plugin 构造。仅 `run.before_start`、`trial.before_start` 支持 inline Hook 修改 name 和
-metadata；其余事件通过后台 Hook 观察不可变快照。
+[完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
+覆盖该 Trial 的请求参数并切换为非流式。逐 Turn / Attempt 的动态请求由 Executor Plugin 构造。
+`run.before_start` 支持 inline 修改 name、metadata；`trial.before_start` 还允许修改
+request_parameters，并发与重试仍由 Scheduler 管理。其余事件通过后台 Hook 观察不可变快照。
 
 本地结构化文件默认由 Hugging Face Datasets 在 benchmark 开始前完成解析和 Arrow cache
 构建。第二次读取相同文件和 loader settings 时复用 HF cache；本地文件 prepare 不联网。

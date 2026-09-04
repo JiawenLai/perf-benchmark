@@ -1,0 +1,60 @@
+"""Frozen pre-refactor outputs, generated before replacing the DuckDB scalar formulas."""
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.pipeline.measurement import OccupancyFact, TurnFact
+from perf_benchmark.plugins.metrics.standard import StandardMetrics
+
+
+def assert_same(actual, expected):
+    if isinstance(expected, dict):
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            assert_same(actual[key], expected[key])
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected)
+        for a, e in zip(actual, expected):
+            assert_same(a, e)
+    elif isinstance(expected, float):
+        assert actual == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    else:
+        assert actual == expected
+
+
+def test_standard_matches_pre_refactor_scalar_and_window_results():
+    fixture = json.loads(
+        Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()
+    )
+    facts = [
+        TurnFact(**{**row, "response_samples": tuple(map(tuple, row["response_samples"]))})
+        for row in fixture["facts"]
+    ]
+    backend = StandardMetrics().create_backend({"steady": {"min_duration_s": 0.01}})
+    backend.open()
+    try:
+        updates = backend.consume(
+            (
+                *facts,
+                OccupancyFact("trial", "in_flight", 1000000000, 1),
+                OccupancyFact("trial", "in_flight", 1350000009, 0),
+            )
+        )
+        assert_same(
+            {u.id: {name: asdict(value) for name, value in u.metrics.items()} for u in updates},
+            fixture["metrics"],
+        )
+        report = backend.finalize_trial("trial", "failed", {"concurrency": 1})
+        points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
+        assert_same([list(asdict(p).values()) for p in points], fixture["points"])
+        windows = [asdict(w) for w in report.windows]
+        assert_same(windows, fixture["windows"])
+        assert_same(
+            {**report.diagnostics, "metric_windows": windows, "metric_counts": report.counts},
+            fixture["diagnostics"],
+        )
+    finally:
+        backend.close()

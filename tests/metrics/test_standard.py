@@ -13,6 +13,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     repetition_statistics,
@@ -41,7 +42,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="turn",
@@ -67,17 +68,8 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         ),
     )
     collector.record_occupancy("in_flight", 1_000_000_000, 1)
-    collector.attach_response(
-        ResponseTrace(
-            turn.id,
-            (
-                (1, 1_100_000_000, 1),
-                (2, 1_120_000_000, 1),
-                (3, 1_300_000_000, 1),
-            ),
-        )
-    )
-    collector.record_turn(turn)
+    trace = ResponseTrace(turn.id, ((1, 1100000000, 1), (2, 1120000000, 1), (3, 1300000000, 1)))
+    collector.record_turn(turn, trace)
     collector.record_occupancy("in_flight", 1_350_000_000, 0)
     collector.record_session(
         Session(
@@ -142,7 +134,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     collector.record_turn(
         Turn(
@@ -194,7 +186,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="same-timestamp",
@@ -214,16 +206,8 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
             ),
         ),
     )
-    collector.attach_response(
-        ResponseTrace(
-            turn.id,
-            (
-                (1, 2_000_000, 1),
-                (2, 2_000_000, 1),
-            ),
-        )
-    )
-    collector.record_turn(turn)
+    trace = ResponseTrace(turn.id, ((1, 2000000, 1), (2, 2000000, 1)))
+    collector.record_turn(turn, trace)
     points = await collector.finalize(trial)
     await collector.close()
     await runtime.finalize(run)
@@ -255,7 +239,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     cases = (
         (
@@ -285,6 +269,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
             measurements=TurnMeasurements(
                 lifecycle=LifecycleMeasurements(started_ns=first_ns - 1_000_000),
                 request=RequestMeasurements(
+                    attempts=1,
                     response_mode="stream",
                     started_ns=first_ns - 1_000_000,
                     first_output_ns=first_ns,
@@ -294,8 +279,8 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
                 ),
             ),
         )
-        collector.attach_response(ResponseTrace(turn.id, samples))
-        collector.record_turn(turn)
+        trace = ResponseTrace(turn.id, samples)
+        collector.record_turn(turn, trace)
     await collector.finalize(trial)
     await collector.close()
     await runtime.finalize(run)
@@ -326,7 +311,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     turns = (
         Turn(
@@ -401,7 +386,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics(), ctx, publish_results=publish)
     collector = await runtime.open_trial(trial)
     for index in range(257):
         collector.record_turn(
@@ -430,38 +415,23 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
     assert len({turn.id for batch in batches for turn in batch}) == 257
 
 
-async def test_standard_metrics_rejects_orphan_response_trace(stage_context) -> None:
-    run = Run(name="metrics-orphan")
-    ctx = stage_context("metrics", run=run)
-    trial = Trial(id="trial")
-    trial.parameters["concurrency"] = 1
-    batches = []
-
+@pytest.mark.parametrize("trace", [ResponseTrace("other-turn", ()), ResponseTrace("turn", (), 2)])
+async def test_standard_metrics_rejects_mismatched_response_trace(stage_context, trace):
     async def publish(batch):
-        if batch.turns:
-            batches.append(batch.turns)
+        pytest.fail("mismatched trace must not publish a result")
 
-    runtime = await StandardMetrics().bind(run, ctx, publish_results=publish)
-    collector = await runtime.open_trial(trial)
-    collector.attach_response(
-        ResponseTrace(
-            "missing-turn",
-            ((1, 1, 1),),
-        )
+    runtime = await MetricsRuntime.create(
+        StandardMetrics(), stage_context("metrics"), publish_results=publish
     )
-
+    collector = await runtime.open_trial(Trial(id="trial"))
+    turn = Turn(id="turn", request_payload_ref=PayloadRef(0, 1))
+    turn.measurements.request.attempts = 1
     try:
-        with pytest.raises(RuntimeError, match="orphan response traces"):
-            await collector.finalize(trial)
+        with pytest.raises(ValueError, match="another Turn or Attempt"):
+            collector.record_turn(turn, trace)
     finally:
-        collector.record_turn(
-            Turn(
-                id="missing-turn",
-                request_payload_ref=PayloadRef(0, 1),
-            )
-        )
         await collector.close()
-    await runtime.close()
+        await runtime.close()
 
 
 async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(stage_context):
@@ -470,8 +440,8 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
     async def publish(batch):
         pass
 
-    runtime = await StandardMetrics().bind(
-        run, stage_context("metrics", run=run), publish_results=publish
+    runtime = await MetricsRuntime.create(
+        StandardMetrics(), stage_context("metrics", run=run), publish_results=publish
     )
     try:
         for index, status in enumerate(("succeeded", "failed"), 1):
@@ -550,14 +520,15 @@ def test_repetition_statistics_cover_all_nine_summaries() -> None:
 
 
 async def test_audio_progress_never_manufactures_text_token_latencies(stage_context):
-    run = Run(name="audio")
     trial = Trial(id="audio-trial", parameters={"concurrency": 1}, status="succeeded")
     batches = []
 
     async def publish(batch):
         batches.append(batch)
 
-    runtime = await StandardMetrics().bind(run, stage_context("metrics"), publish_results=publish)
+    runtime = await MetricsRuntime.create(
+        StandardMetrics(), stage_context("metrics"), publish_results=publish
+    )
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="audio-turn",
@@ -578,10 +549,8 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
         ),
     )
     try:
-        collector.attach_response(
-            ResponseTrace(turn.id, ((1, 1_100_000_000, 0), (2, 1_300_000_000, 0)))
-        )
-        collector.record_turn(turn)
+        trace = ResponseTrace(turn.id, ((1, 1100000000, 0), (2, 1300000000, 0)))
+        collector.record_turn(turn, trace)
         points = await collector.finalize(trial)
         measured = batches[0].turns[0]
         for name in ("ttft", "tpot", "prefill_throughput", "decode_throughput"):

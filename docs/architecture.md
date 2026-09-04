@@ -17,7 +17,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | selector | 在线程中直接查询 Arrow metadata，完成排序、过滤、limit 和最终 ordinal |
 | executor | 构造目标协议请求，解释响应语义与完成标记，调用 transport 并记录事实 |
 | scheduler | admission、并发、worker 和容量为并发数的 ready window |
-| metrics | 批内派生 Turn/Session 结果、窗口和 sweep 聚合、DuckDB memory/temp 设置 |
+| metrics | Backend 的批内公式、窗口和 sweep 聚合、DuckDB memory/temp 设置；公共层接收事实并发布完整结果 |
 | saver | 后台序列化和逐批提交每次 Run 的唯一权威 SQLite 结果 |
 | exporter | 在线程中只通过 `ResultReader` 读取并渲染结果 |
 
@@ -129,14 +129,15 @@ SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，�
 协议错误只暴露错误类型和安全的行列位置，不输出原始 data、JSON 摘录或上游 error 对象。
 
 每次 Attempt 的 `ResponseTrace` 与不可变标量快照一起提交 Metrics。Turn 终态复用最终 Attempt
-的事实；同批次只派生一次相同的响应指标，之前失败的 Attempt 不混入最终 Turn 的延迟分布。DuckDB owner thread 在当前批次派生 Turn 标量与 ITL 聚合输入，随后释放
+的事实；请求公式只有一份实现，之前失败的 Attempt 不混入最终 Turn 的延迟分布。Metrics owner thread 通过 Python 函数派生请求标量与 ITL，向 DuckDB 追加聚合输入，随后释放
 原始 samples；只保留窗口、分布和 sweep 真正需要的列。event loop 不执行 JSON serialization、
 指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
 输出样本为不可变的 `(event_index, received_ns, output_chars)` 整数 tuple；不使用每条都要被 GC
 跟踪的 tuple 子类。生产代码不关闭 GC、不修改 GC 阈值，接收打点位置保持不变。
 
-聚合使用 DuckDB 内存连接与临时表，受 `memory_limit` 约束，超出后写入 `temp_directory`；
+聚合使用 DuckDB 内存连接与临时表，通过 `memory_limit` 和 `temp_directory` 管理可溢写状态；
+该限制不是进程 RSS 硬上限，复杂聚合仍可能因内存不足失败。
 不为可丢弃的中间数据支付持久化 WAL 提交成本。SQLite 的事务提交和耐久性设置不变。
 这一选择复用 [DuckDB 临时表与溢写能力](https://duckdb.org/docs/current/sql/statements/create_table#temporary-tables)，
 不将所有聚合数据无上限留在 Python 内存中。
@@ -195,7 +196,8 @@ BlobStore 计为 Run 结果。报告与 Web/TUI 的结果展示从 ResultReader 
 ```text
 Attempt / Turn / Session 终态事实
   -> Metrics queue (8,192 records)
-  -> DuckDB owner thread：批内派生、保留聚合输入
+  -> Metrics owner thread：Backend Python 公式 + DuckDB 聚合输入 -> MetricUpdate
+  -> 公共层校验 Update 身份、保全事实并组装 ComputedResultBatch
   -> AsyncBatchWriter 异步消费循环：publish_results(ComputedResultBatch)
   -> Saver queue (8,192 records)
   -> SQLite owner thread：允许类型与正文/凭据/非有限数校验、orjson、事务提交
@@ -238,5 +240,7 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 八个阶段分别使用 ABC，不共享空父类。HTTP 适配器只实现 build_request/create_decoder；
 Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。Scheduler 的默认模板
 提供准入、plan_attempt、retry_delay、next_turn、run_turn。仅 run.before_start、trial.before_start
-允许 inline Hook 修改 name、metadata；其余事件只能后台观察不可变事实。请求由 Executor Plugin 构造。
+允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
+在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
+请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。
 完整签名、场景配置、结果语义和验收依据见 [公共执行模板](plugin-runtime.md)。

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from collections.abc import Mapping
+from typing import Any
 from typing import TypeAlias
 
 
@@ -16,4 +18,71 @@ class ResponseTrace:
     attempt: int = 1
 
 
-__all__ = ["OutputEventSample", "ResponseTrace"]
+@dataclass(frozen=True, slots=True)
+class TurnFact:
+    trial_id: str
+    id: str
+    session_id: str | None
+    ordinal: int
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    estimated_input_tokens: int | None
+    reference_output_tokens: int | None
+    requested_output_tokens: int | None
+    usage: Mapping[str, int]
+    metadata: Mapping[str, Any]
+    response_samples: tuple[OutputEventSample, ...]
+    offered_ns: int | None
+    turn_completed_ns: int | None
+    attempts: int
+    response_mode: str | None
+    request_ns: int | None
+    first_ns: int | None
+    last_ns: int | None
+    response_completed_ns: int | None
+    http_status: int | None
+    output_event_count: int
+    output_chars: int
+    finish_reason: str | None
+    scenario_passed: bool | None = None
+    total_started_ns: int | None = None
+    output_kind: str = "text"
+
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptFact(TurnFact):
+    error_origin: str | None = None
+    trigger_ns: int | None = None
+    decision_ns: int | None = None
+    applied_ns: int | None = None
+    plan: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionFact:
+    id: str
+    trial_id: str | None
+    ordinal: int
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    error: str | None
+    metadata: Mapping[str, Any]
+    turn_count: int
+    started_ns: int
+    completed_ns: int
+    succeeded_turns: int
+
+
+@dataclass(frozen=True, slots=True)
+class OccupancyFact:
+    trial_id: str
+    kind: str
+    at_ns: int
+    value: int
+
+
+MeasurementFact = TurnFact | AttemptFact | SessionFact | OccupancyFact

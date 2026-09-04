@@ -12,13 +12,10 @@ class Metrics:
     def __init__(self):
         self.completed = []
 
-    def attach_response(self, trace):
-        pass
-
     def record_attempt(self, turn, result):
         pass
 
-    def record_turn(self, turn):
+    def record_turn(self, turn, trace=None):
         self.completed.append(turn.id)
 
     def record_session(self, session):

@@ -48,6 +48,7 @@ from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.runtime.attempt import AttemptResult, AttemptPlan, AttemptSignal
 from perf_benchmark.pipeline.execution import emit_attempt_observations
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -181,20 +182,16 @@ class Recorder:
     def __init__(self, result, args, delegate=None):
         self.result, self.args, self.delegate = result, args, delegate
 
-    def attach_response(self, trace):
-        if self.args.transport == "python":
-            for _, at, chars in trace.samples:
-                if self.result.contains(at):
-                    self.result.events += 1
-                    self.result.chars += chars
-        if self.delegate:
-            self.delegate.attach_response(trace)
-
     def record_attempt(self, turn, result):
         if self.delegate:
             self.delegate.record_attempt(turn, result)
 
-    def record_turn(self, turn):
+    def record_turn(self, turn, trace=None):
+        if trace is not None and self.args.transport == "python":
+            for _, at, chars in trace.samples:
+                if self.result.contains(at):
+                    self.result.events += 1
+                    self.result.chars += chars
         self.result.turn(turn, self.args.chunks, not self.args.non_stream)
         request = turn.measurements.request
         if (
@@ -205,7 +202,7 @@ class Recorder:
         ):
             self.result.chars += request.output_chars
         if self.delegate:
-            self.delegate.record_turn(turn)
+            self.delegate.record_turn(turn, trace)
 
     def record_session(self, session):
         if self.delegate:
@@ -756,9 +753,7 @@ async def client(args, url):
             if args.scenario == "full":
                 sink = await SQLiteSaver().open(run, ctx.stage("saver"))
                 resources.push_async_callback(close_resource, sink)
-                metrics_runtime = await StandardMetrics().bind(
-                    run, ctx.stage("metrics"), publish_results=sink.write_results
-                )
+                metrics_runtime = await MetricsRuntime.create(StandardMetrics(), ctx.stage('metrics'), publish_results=sink.write_results)
                 resources.push_async_callback(close_resource, metrics_runtime)
                 collector = await metrics_runtime.open_trial(trial)
                 resources.push_async_callback(close_resource, collector)
@@ -975,15 +970,13 @@ async def client(args, url):
                                         value.request,
                                         value.usage,
                                     )
-                                    if value.trace is not None:
-                                        recorder.attach_response(value.trace)
                                     await emit_attempt_observations(trial_ctx, session, value)
                                     if value.status != "succeeded":
                                         raise RuntimeError(value.error)
                                     if value.continuation_payload is not None:
                                         history[turn.id] = value.continuation_payload
                                     turn.succeed()
-                                    recorder.record_turn(turn)
+                                    recorder.record_turn(turn, value.trace)
                             except Exception as exc:
                                 turn.fail(type(exc).__name__)
                                 if args.scenario == "raw":
@@ -1117,7 +1110,6 @@ async def client(args, url):
             "ready_requests": len(engine.ready_turns) if engine else 0,
             "http_open": runtime.transport._session is not None,
             "decoder_open": runtime.decoder is not None and not runtime.decoder.closed,
-            "response_traces": len(collector.responses) if collector else 0,
             "errors": result.cleanup_errors,
         },
         "profile_samples_p99": {k: percentile(v) for k, v in result.profile_samples.items()},

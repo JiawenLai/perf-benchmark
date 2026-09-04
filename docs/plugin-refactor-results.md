@@ -96,13 +96,15 @@ aiohttp 沿用工作区已锁定版本。配置、职责文档、旧接口引用
 
 ## 当前 Hook 权限与请求构造
 
-仅 run.before_start、trial.before_start 支持 inline 修改 name、metadata；Trial parameters 不可修改。
-Session、Turn、Request 执行期间仅发布后台观察事实，删除执行期拦截事件、请求参数 Hook 及其注册。
+仅 run.before_start、trial.before_start 支持 inline 修改 name、metadata；trial.before_start 还支持
+request_parameters，并在 runtime 创建前保存到 Trial.parameters.request_parameters。调度参数不可由 Hook 修改。
+Session、Turn、Request 执行期间仅发布后台观察事实。请求参数 Hook 保留在 hooks/request_parameters.py，
+默认注册为 request-parameters，每个 Trial 开始前执行一次；执行期拦截事件已删除。
 未知事件或错误 mode 的配置立即失败，不提供兼容入口。
 分发统一使用 emit：两个 inline 事件在同一入口完成 mapping 校验、字段白名单校验和结果合并，
 没有订阅者时仍校验。Hook 返回部分字段保留原始输入的其他字段，返回 None 时使用当前输入；后台返回值不参与修改。
 
-静态参数通过 Executor settings / request_defaults 配置；动态请求通过 build_request 的 Turn 和
+静态默认参数通过 Executor settings / request_defaults 配置，Trial 请求参数由 Hook 覆盖；动态请求通过 build_request 的 Turn 和
 options["attempt"] 构造。流式/非流式 decoder、usage 开关、fixed/natural 输出约定继续由 Executor 校验。
 非流式示例为 [openqa-non-stream.yaml](../examples/openqa-non-stream.yaml)。
 

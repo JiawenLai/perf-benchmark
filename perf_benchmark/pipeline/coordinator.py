@@ -35,6 +35,7 @@ from perf_benchmark.pipeline.contracts import (
 )
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.resources import own
+from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.pipeline.streaming import PreparedCorpus
 from perf_benchmark.pipeline.trials import TrialController
 from perf_benchmark.plugins import (
@@ -245,8 +246,8 @@ class Coordinator:
 
             await stages.start("metrics")
             metrics_plugin = cast(MetricsPlugin, self._create("metrics", ctx))
-            metrics_runtime = await metrics_plugin.bind(
-                run,
+            metrics_runtime = await MetricsRuntime.create(
+                metrics_plugin,
                 ctx.stage("metrics"),
                 publish_results=sink.write_results,
             )

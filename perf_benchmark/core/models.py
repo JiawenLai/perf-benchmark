@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter_ns
@@ -12,6 +14,16 @@ if TYPE_CHECKING:
 
 def new_id(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex[:12]}"
+
+
+def freeze_snapshot(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(key): freeze_snapshot(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(freeze_snapshot(item) for item in value)
+    if isinstance(value, set):
+        return frozenset(freeze_snapshot(item) for item in value)
+    return value
 
 
 def now() -> str:

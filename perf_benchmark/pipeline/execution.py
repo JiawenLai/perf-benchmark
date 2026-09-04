@@ -268,9 +268,7 @@ class ExecutionEngine:
             and result.status != "succeeded"
         ):
             turn.scenario_passed = None
-        if result.trace is not None:
-            self.ctx.attach_response(result.trace)
-        await self._finish_turn(turn)
+        await self._finish_turn(turn, result.trace)
         decision = self.policy.next_turn(turn, result, self.policy_ctx)
         if completed and (
             result.status == "succeeded" or (decision.proceed and decision.retain_partial)
@@ -285,8 +283,8 @@ class ExecutionEngine:
             raise result.fatal_error
         return completed and decision.proceed and not self.ctx.cancellation.is_cancelled()
 
-    async def _finish_turn(self, turn: Turn) -> None:
-        self.metrics.record_turn(turn)
+    async def _finish_turn(self, turn: Turn, trace=None) -> None:
+        self.metrics.record_turn(turn, trace)
         await asyncio.sleep(0)
         event_name = (
             TURN_COMPLETED

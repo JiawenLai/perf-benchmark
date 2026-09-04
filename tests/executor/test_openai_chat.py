@@ -1,13 +1,14 @@
 import asyncio
 import json
 from threading import Event, current_thread
+from copy import deepcopy
 import traceback
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
-from perf_benchmark.core.models import ContextMode, Run, Session, Turn
+from perf_benchmark.core.models import ContextMode, Run, Session, Trial, Turn
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptPlan, AttemptSignal
@@ -91,6 +92,74 @@ async def _decode_chunks(chunks):
         return await handle.finish()
     finally:
         await pool.close()
+
+
+@pytest.mark.parametrize("policy", [None, "fixed", "natural"])
+async def test_trial_request_parameters_are_applied_and_isolated(
+    trial_context, stage_context, policy,
+):
+    settings = {
+        "base_url": "http://127.0.0.1:1", "model": "default", "stream": True,
+        "request_defaults": {"temperature": 0.9, "max_tokens": 50, "top_p": 0.8},
+    }
+    overrides = {"model": "trial-model", "stream": False, "temperature": 0.1,
+                 "thinking": {"enabled": False}, "max_tokens": 100}
+    original = deepcopy(overrides)
+    trial = Trial(parameters={"concurrency": 1, "request_parameters": overrides})
+    executor_ctx = stage_context("executor", settings)
+    plugin = OpenAIChatExecutor()
+    runtime = await plugin.create_runtime(trial, executor_ctx)
+    following = await plugin.create_runtime(Trial(parameters={"concurrency": 1}), executor_ctx)
+    ctx = trial_context("executor")
+    turn = await _turn(ctx, "turn", "input")
+    if policy:
+        turn.metadata["dataset_output_policy"] = policy
+    ctx.payloads.seal()
+    try:
+        overrides["thinking"]["enabled"] = True
+        prepared = await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, attempt=1)
+        body = json.loads(b"".join(prepared.body.segments))
+        assert body["model"] == "trial-model"
+        assert body["stream"] is False
+        assert body["temperature"] == 0.1 and body["top_p"] == 0.8
+        assert body["thinking"] == {"enabled": False}
+        assert body["max_tokens"] == 3  # The dataset target still wins over Trial defaults.
+        assert prepared.spec.mode == "json" and prepared.spec.streaming is False
+        assert "stream_options" not in body
+        if policy == "fixed":
+            assert body["ignore_eos"] is True
+        assert following.settings == settings
+        assert runtime.settings["request_defaults"]["thinking"] == original["thinking"]
+        assert executor_ctx.settings == settings
+    finally:
+        await runtime.close()
+        await following.close()
+        ctx.payloads.close()
+
+
+@pytest.mark.parametrize("policy,overrides,match", [
+    ("fixed", {"ignore_eos": False}, "fixed output conflicts"),
+    ("fixed", {"stop": ["done"]}, "fixed output conflicts"),
+    ("natural", {"ignore_eos": True}, "natural output conflicts"),
+    (None, {"max_completion_tokens": 10}, "request_defaults must use max_tokens"),
+])
+async def test_trial_request_parameters_preserve_output_contract(
+    trial_context, stage_context, policy, overrides, match,
+):
+    ctx = trial_context("executor")
+    turn = await _turn(ctx, "turn", "input")
+    turn.metadata["dataset_output_policy"] = policy
+    ctx.payloads.seal()
+    runtime = await OpenAIChatExecutor().create_runtime(
+        Trial(parameters={"concurrency": 1, "request_parameters": overrides}),
+        stage_context("executor", {"base_url": "http://127.0.0.1:1", "model": "test"}),
+    )
+    try:
+        with pytest.raises(ValueError, match=match):
+            await runtime.prepare_attempt(Session(turns=[turn]), turn, {}, ctx, attempt=1)
+    finally:
+        await runtime.close()
+        ctx.payloads.close()
 
 
 @pytest.mark.parametrize(
@@ -280,7 +349,7 @@ async def test_decoder_overload_cancels_run_after_publishing_partial_trace(
             pass
 
     class Recorder:
-        def attach_response(self, trace):
+        def record_turn(self, turn, trace=None):
             self.trace = trace
 
     ctx = trial_context("executor")
@@ -547,7 +616,7 @@ async def test_transport_failure_keeps_partial_stream_trace(trial_context) -> No
         def __init__(self):
             self.traces = []
 
-        def attach_response(self, trace):
+        def record_turn(self, turn, trace=None):
             self.traces.append(trace)
 
     run = Run(name="partial")
@@ -771,7 +840,7 @@ async def test_openai_stream_submits_one_terminal_trace(
         def __init__(self):
             self.traces = []
 
-        def attach_response(self, trace):
+        def record_turn(self, turn, trace=None):
             self.traces.append(trace)
 
     app = web.Application()

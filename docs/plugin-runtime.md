@@ -1,6 +1,6 @@
 # Plugin、Hook 与公共执行模板
 
-Plugin 提供阶段能力与策略；Hook 仅在 Run / Trial 开始前修改 name、metadata，其余事件后台观察不可变事实。
+Plugin 提供阶段能力与策略；Hook 在 Run / Trial 开始前修改 name、metadata，Trial 开始前还可覆盖请求参数；其余事件后台观察不可变事实。
 底座执行操作并维护状态和资源。
 所有阶段接口位于 `pipeline/contracts.py`；显式注册、`settings_schema` 和 `create_registry()` 导入规则不变。
 
@@ -13,12 +13,35 @@ Plugin 提供阶段能力与策略；Hook 仅在 Run / Trial 开始前修改 nam
 | SelectorPlugin | select(source, run, ctx) | MetadataSelector：只实现 select_metadata |
 | ExecutorPlugin | create_runtime(trial, ctx) | HttpExecutorPlugin、DuplexExecutorPlugin |
 | SchedulerPlugin | schedule(trials, ctx) | SessionScheduler |
-| MetricsPlugin | bind(run, ctx, publish_results=...) | AsyncBatchWriter；事实、公式和聚合由插件实现 |
+| MetricsPlugin | create_backend(settings) | MetricsRuntime 接收事实、组批和发布；Backend 计算指标与聚合 |
 | SaverPlugin | open(run, ctx) | AsyncBatchWriter；持久化和 ResultReader 由插件实现 |
 | ExporterPlugin | export(run_id, reader, ctx) | 仅依赖 ResultReader |
 
 基类的必需方法使用 `abstractmethod`。默认模板的策略方法可以只覆盖所需部分。
 没有统一空 StagePlugin、Factory 中转、自动发现或旧接口兼容路径。
+
+## Metrics 计算接口
+
+`MetricsPlugin.create_backend(settings)` 返回一个计算 Backend。Coordinator 使用公共
+`pipeline.metrics.MetricsRuntime` 连接 Backend 与 Saver；Backend 不持有发布回调或可变领域对象。
+
+Backend 的 `open()`、`consume(facts)`、`finalize_trial(trial_id, status, parameters)`、
+`release_trial(trial_id)`、`finalize_run(run_id)`、`close()` 都在同一个 owner thread 调用。
+`consume` 接收冻结的 TurnFact、AttemptFact、SessionFact、OccupancyFact，返回 MetricUpdate 序列。
+Update 的 scope 为 turn/session/attempt；Turn、Session 按 ID，Attempt 按 `(turn_id, attempt)` 匹配。
+每条终态事实必须返回一个指标字典，允许为空；occupancy 不返回 Update。缺失、重复、未知身份立即失败。
+
+公共层在记录时隔离 metadata、usage、时间和场景事实，并复用不可变 response samples。
+Engine 直接调用 `record_turn(turn, trace)` 交付最终 Attempt 的样本，`record_attempt(turn, result)`
+从对应 AttemptResult 取值；样本的 Turn/Attempt 身份不符立即拒绝。
+公共层将计算结果附加到事实，发布 ComputedResultBatch；Plugin 只返回指标，不能改写事实字段。
+
+Trial 汇总返回 TrialMetricReport：points、windows、counts、diagnostics；公共层等待已提交批次
+转交完成，再写入 Trial measurements、发送 metrics.calculated，关闭 collector 时释放该 Trial 的计算状态。
+消费或发布失败仍尝试释放状态与关闭 Backend，不把失败降级为空结果。
+
+`standard` 的 Python 纯函数在线程中计算单请求指标与 ITL，DuckDB 保留聚合所需列和逐 ITL 样本，
+负责窗口、精确分位数和加权统计。所有公式、目录及 DuckDB schema 属于该 Plugin。
 
 ## HTTP 适配器
 
@@ -37,7 +60,9 @@ parameters 是请求 body 中的小型字段；messages、音频等正文内容�
 Chat 继续将 mmap view 放入 PreparedBody.segments，避免重新复制完整请求。
 
 Chat 的 settings 配置 model、stream、headers，request_defaults 配置 temperature、max_tokens、
-ignore_eos、thinking、stream_options 等小型参数。Turn 提供的 requested_output_tokens 优先于默认 max_tokens。
+ignore_eos、thinking、stream_options 等小型参数。Chat 在 create_runtime 中复制 settings，并应用
+Trial.parameters.request_parameters：model、stream 覆盖对应 settings，其他字段覆盖 request_defaults。
+Turn 提供的 requested_output_tokens 优先于这些默认 max_tokens，包括 Trial 提供的默认值。
 Chat 根据最终 stream 选择 JSON/SSE decoder 与计时模式；stream=False 会移除 stream_options。
 流式请求的 include_usage 默认 True，但尊重 request_defaults 显式设置的 False。
 ignore_eos、thinking 等扩展字段按原结构透传，服务端支持哪些名称与取值由具体协议决定。
@@ -104,13 +129,17 @@ retain_partial 控制 live continuation。无效的未完成工具调用不能�
 | Event | 模式 | 可修改字段 |
 | --- | --- | --- |
 | run.before_start | inline | name、metadata |
-| trial.before_start | inline | name、metadata，不含 parameters |
+| trial.before_start | inline | name、metadata、request_parameters；不含调度 parameters |
 | 其余事件 | background | 无；观察不可变 snapshot |
 
 权限由固定事件白名单决定。省略 mode 时按事件选择上述模式；显式配置错误模式或未知事件在启动时立即失败。
 调用统一使用 `await events.emit(name, payload, ...)`。两个 inline 事件要求 mapping 输入与处理结果，
 返回结果经过字段白名单校验后合并回原始输入，未返回的字段保留原值；没有订阅者时也执行该校验。
 Hook 返回 None 时继续使用当前输入。name 的非空字符串校验与 metadata 的 JSON 值校验由 Run / Trial 调用方负责。
+Trial 的 request_parameters 输入是该 Trial 已有的请求覆盖值，默认空对象；返回值在 runtime 创建前
+校验、复制并存入 Trial.parameters.request_parameters。只接受最多 64 KiB 的 JSON 对象；正文与连接、
+鉴权字段不能放入其中。参数随 Trial 写入 SQLite，不放在 metadata 中传递控制指令。
+并发、速率、重试与场景判定参数不向 Hook 开放。
 两个 inline interceptor 按订阅顺序执行，完成后才继续；异常中止执行。Session、Turn、Request 路径
 只发出 session.started、turn.started、request.queued、request.started 等事实，后台返回值不改变执行输入。
 Session/Turn metadata 在准备阶段由 Normalization / Selector Plugin 生成，请求 URL、headers、参数由 Executor Plugin 构造。
@@ -123,23 +152,34 @@ Fact Hook 可延迟、丢观察事件、独立失败；正式测量、取消、�
 `pipeline/hooks.py` 定义 HookContext、LifecycleHook、HookSpec、HookRegistry，并负责默认注册与外部 Hook 加载。
 `runtime/events.py` 负责事件分发、拦截字段校验、后台 worker 与清理。
 新增 Hook 从 `perf_benchmark.pipeline.hooks` 导入契约和注册类型。
-请求参数通过 Executor settings 配置：
+内置 `hooks/request_parameters.py` 注册 `request-parameters`，每个 Trial 开始前调用一次，
+按字段覆盖 request_parameters；嵌套值整项替换。Executor Plugin 在 create_runtime(trial, ctx)
+读取这些值并按协议校验、应用，公共 HTTP/Duplex 传输层不解释协议参数。Chat 已实现该路径。
+请求默认值通过 Executor settings 配置，Trial 级覆盖通过 Hook 配置：
 
 ```yaml
+hooks:
+  events:
+    trial.before_start:
+    - hook: request-parameters
+      settings:
+        parameters:
+          stream: false
+          temperature: 0.1
+          think: false
 pipeline:
   executor:
     plugin: openai-chat
     settings:
       base_url: http://127.0.0.1:11434
       model: qwen3.5:0.8b
-      stream: false
+      stream: true
       request_defaults:
         max_tokens: 50
-        temperature: 0.1
-        think: false
 ```
 
-request_defaults 每次构造请求时复制，嵌套参数修改不会泄漏到后续请求；messages 正文由数据集与会话上下文提供。
+Trial 覆盖值在创建 runtime 时复制，request_defaults 每次构造请求时复制，嵌套参数修改不会
+泄漏到其他 Trial 或后续请求；messages 正文由数据集与会话上下文提供。
 完整八阶段示例见 [openqa-non-stream.yaml](../examples/openqa-non-stream.yaml)，其中使用本地 Ollama。
 
 ## 结果和配置

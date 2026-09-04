@@ -6,6 +6,8 @@ import pytest
 from perf_benchmark.runtime.attempt import AttemptResult
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.pipeline.registry import StageRegistry
+from perf_benchmark.pipeline.contracts import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
 from perf_benchmark.plugins.scheduler.closed_loop import ClosedLoopScheduler
 from perf_benchmark.plugins.selector.token_length import TokenLengthSelector
@@ -80,38 +82,31 @@ def pipeline_resources(*, fail=None, cancel=None):
         async def create_runtime(self, trial, ctx):
             return Runtime()
 
-    class Collector:
-        def record_attempt(self, turn, result):
-            pass
-
-        def record_turn(self, turn):
-            pass
-
-        def record_session(self, session):
-            pass
-
-        def record_occupancy(self, *args):
-            pass
-
-        async def finalize(self, trial):
-            if "collector.finalize" in faults:
-                raise ValueError("collector.finalize")
-            return ()
-
-        async def close(self):
-            close("collector")
-
     class Metrics:
-        async def bind(self, run, ctx, *, publish_results):
+        def create_backend(self, settings):
             return self
 
-        async def open_trial(self, trial):
-            return Collector()
+        def open(self):
+            pass
 
-        async def finalize(self, run):
+        def consume(self, facts):
+            return [MetricUpdate(
+                "attempt" if isinstance(f, AttemptFact) else "session" if isinstance(f, SessionFact) else "turn",
+                f.id, {}, f.attempts if isinstance(f, AttemptFact) else 0,
+            ) for f in facts if not isinstance(f, OccupancyFact)]
+
+        def finalize_trial(self, *args):
+            if "collector.finalize" in faults:
+                raise ValueError("collector.finalize")
+            return TrialMetricReport((), (), {}, {})
+
+        def release_trial(self, trial_id):
+            close("collector")
+
+        def finalize_run(self, run_id):
             return ()
 
-        async def close(self):
+        def close(self):
             close("metrics")
 
     class Saver:
@@ -183,6 +178,46 @@ async def test_run_and_trial_resources_close_once(tmp_path):
         assert run.event_counts[f"{stage}.completed"] == 1
         assert not run.event_counts.get(f"{stage}.failed", 0)
         assert not run.event_counts.get(f"{stage}.cancelled", 0)
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+async def test_trial_request_parameters_are_validated_before_runtime(tmp_path, invalid):
+    from perf_benchmark.pipeline.hooks import HookSpec
+
+    coordinator, config, _, _ = pipeline_resources()
+    calls = []
+    retained = {}
+
+    class Override:
+        async def handle(self, event, payload, ctx):
+            calls.append("hook")
+            assert "parameters" not in payload
+            retained.update({"messages": ["body"]} if invalid else {"thinking": {"enabled": False}})
+            return {"request_parameters": retained}
+
+    coordinator.hook_registry.register(HookSpec("override", lambda settings: Override(), "test"))
+    executor = coordinator.registry.resolve("executor", "test").entrypoint
+
+    @coordinator.registry.register(stage="executor", name="inspect", description="inspect Trial")
+    class InspectExecutor:
+        async def create_runtime(self, trial, ctx):
+            calls.append("runtime")
+            retained["thinking"]["enabled"] = True
+            assert trial.parameters == {
+                "concurrency": 1, "request_parameters": {"thinking": {"enabled": False}},
+            }
+            return await executor().create_runtime(trial, ctx)
+
+    config["pipeline"]["executor"] = {"plugin": "inspect"}
+    config["hooks"] = {"events": {"trial.before_start": [{"hook": "override"}]}}
+    if invalid:
+        with pytest.raises(ValueError, match="request_parameters cannot contain: messages"):
+            await coordinator.execute(config, base_dir=tmp_path)
+        assert calls == ["hook"]
+    else:
+        run = await coordinator.execute(config, base_dir=tmp_path)
+        assert run.status == "succeeded"
+        assert calls == ["hook", "runtime"]
 
 
 async def test_configuration_constructs_only_selected_plugin_and_passes_settings(tmp_path):

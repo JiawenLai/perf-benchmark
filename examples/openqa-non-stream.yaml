@@ -2,6 +2,15 @@ name: openqa-non-stream
 logging:
   level: INFO
   stream: stderr
+hooks:
+  events:
+    trial.before_start:
+    - hook: request-parameters
+      settings:
+        parameters:
+          stream: false
+          temperature: 0.1
+          think: false
 pipeline:
   loader:
     plugin: hf-datasets
@@ -27,12 +36,10 @@ pipeline:
     settings:
       base_url: http://127.0.0.1:11434
       model: qwen3.5:0.8b
-      stream: false
+      stream: true
       timeout_seconds: 60
       request_defaults:
         max_tokens: 50
-        temperature: 0.1
-        think: false
   scheduler:
     plugin: closed-loop
     settings:

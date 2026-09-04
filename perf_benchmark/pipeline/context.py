@@ -12,8 +12,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 class MeasurementRecorder(Protocol):
-    def attach_response(self, trace: ResponseTrace) -> None: ...
-    def record_turn(self, turn: Turn) -> None: ...
+    def record_turn(self, turn: Turn, trace: ResponseTrace | None = None) -> None: ...
     def record_attempt(self, turn: Turn, result) -> None: ...
     def record_session(self, session: Session) -> None: ...
     def record_occupancy(self, kind: str, at_ns: int, value: int) -> None: ...
@@ -70,10 +69,5 @@ class TrialContext:
     cancellation: CancellationToken
     payloads: BlobStore
     measurements: MeasurementRecorder | None = None
-
-    def attach_response(self, trace: ResponseTrace) -> None:
-        if self.measurements is not None:
-            self.measurements.attach_response(trace)
-
 
 __all__ = ["RunContext", "StageContext", "TrialContext"]

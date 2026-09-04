@@ -4,7 +4,6 @@ import asyncio
 from dataclasses import dataclass
 import logging
 from time import perf_counter_ns
-from types import MappingProxyType
 from typing import Any, Mapping
 
 from perf_benchmark.core.lifecycle import (
@@ -15,7 +14,7 @@ from perf_benchmark.core.lifecycle import (
     LifecycleEvent,
     utc_now,
 )
-from perf_benchmark.core.models import Run
+from perf_benchmark.core.models import Run, freeze_snapshot
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, LifecycleHook
 
 logger = logging.getLogger(__name__)
@@ -29,16 +28,6 @@ _PERFORMANCE_PREFIXES = (
     "turn.",
     "usage.",
 )
-
-
-def _freeze(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze(item) for item in value)
-    if isinstance(value, set):
-        return frozenset(_freeze(item) for item in value)
-    return value
 
 
 @dataclass(slots=True)
@@ -126,7 +115,7 @@ class EventDispatcher:
         event = LifecycleEvent(
             name=name, at=utc_now(), at_ns=at_ns if at_ns is not None else perf_counter_ns(),
             run_id=self._run.id, stage=stage, trial_id=trial_id, session_id=session_id,
-            turn_id=turn_id, attempt=attempt, data=_freeze(dict(data or {})),
+            turn_id=turn_id, attempt=attempt, data=freeze_snapshot(dict(data or {})),
         )
         self._run.record_event(event.to_dict())
         if (
@@ -168,7 +157,7 @@ class EventDispatcher:
                 raise ValueError(f"{name} returned unsupported fields: {', '.join(sorted(unknown))}")
             return {**original, **dict(current)}
         if background:
-            snapshot = _freeze(
+            snapshot = freeze_snapshot(
                 event.to_dict() if payload is None else payload
             )
             for worker in background:
@@ -200,7 +189,7 @@ class EventDispatcher:
             name=HANDLER_FAILED, at=utc_now(), at_ns=perf_counter_ns(),
             run_id=self._run.id, stage=source.stage, trial_id=source.trial_id,
             session_id=source.session_id, turn_id=source.turn_id, attempt=source.attempt,
-            data=_freeze({"hook": hook_name, "event": source.name, "error": f"{type(error).__name__}: {error}"}),
+            data=freeze_snapshot({"hook": hook_name, "event": source.name, "error": f"{type(error).__name__}: {error}"}),
         )
         self._run.record_event(failure.to_dict())
         logger.exception("hook failed hook=%s event=%s", hook_name, source.name)
