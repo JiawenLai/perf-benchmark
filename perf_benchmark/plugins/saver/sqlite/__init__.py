@@ -13,14 +13,7 @@ from typing import Any
 
 import orjson
 
-from perf_benchmark.core.models import (
-    freeze_snapshot,
-    LifecycleMeasurements,
-    MetricValue,
-    RequestMeasurements,
-    SessionMeasurements,
-    TurnMeasurements,
-)
+from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.results import (
     ComparisonRecord,
     MetricPoint,
@@ -486,9 +479,9 @@ def _database_row(run_id: str, item: SaverRecord) -> tuple[str, tuple]:
 def _encode_row(row: tuple) -> tuple:
     values = []
     for value in row:
-        _validate_fact_value(value)
+        value = _plain(value)
         if isinstance(value, (Mapping, list, tuple)) or is_dataclass(value):
-            value = _json_text(value)
+            value = orjson.dumps(value, option=orjson.OPT_SORT_KEYS).decode()
         values.append(value)
     return tuple(values)
 
@@ -497,19 +490,6 @@ def _json_text(value: object) -> str:
     return orjson.dumps(_plain(value), option=orjson.OPT_SORT_KEYS).decode()
 
 
-def _plain(value):
-    if is_dataclass(value):
-        return {item.name: _plain(getattr(value, item.name)) for item in fields(value)}
-    if isinstance(value, Mapping):
-        return {str(key): _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
-
-
-_RESULT_VALUES = (
-    LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements, MetricValue,
-)
 _FORBIDDEN_FIELDS = frozenset(
     {
         "messages",
@@ -531,34 +511,32 @@ def _field_names(kind):
     return tuple(item.name for item in fields(kind))
 
 
-def _validate_fact_value(value) -> None:
+def _plain(value):
+    """Validate and materialize JSON values in one traversal."""
     if value is None or isinstance(value, (bool, int)):
-        return
+        return value
     if isinstance(value, float):
         if not math.isfinite(value):
             raise ValueError("fact contains a non-finite number")
-        return
+        return value
     if isinstance(value, str):
         if len(value) > 4096:
             raise ValueError("fact string exceeds 4096 characters")
-        return
+        return value
     if isinstance(value, (list, tuple)):
-        for item in value:
-            _validate_fact_value(item)
-        return
+        return [_plain(item) for item in value]
     if isinstance(value, Mapping):
         overlap = _FORBIDDEN_FIELDS.intersection(str(key).lower() for key in value)
         if overlap:
             raise ValueError(f"fact contains body field or credential: {sorted(overlap)[0]}")
+        output = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError("fact keys must be strings")
-            _validate_fact_value(item)
-        return
-    if type(value) in _RESULT_VALUES or is_dataclass(value):
-        for name in _field_names(type(value)):
-            _validate_fact_value(getattr(value, name))
-        return
+            output[key] = _plain(item)
+        return output
+    if is_dataclass(value):
+        return {name: _plain(getattr(value, name)) for name in _field_names(type(value))}
     raise TypeError(f"fact contains unsupported {type(value).__name__}")
 
 

@@ -33,9 +33,11 @@ from perf_benchmark.pipeline.contracts.saver import (
 
 
 def _freeze(value):
+    if value is None or type(value) in (str, int, float, bool):
+        return value
     if is_dataclass(value):
         return MappingProxyType(
-            {item.name: _freeze(getattr(value, item.name)) for item in fields(value)}
+            {name: _freeze(getattr(value, name)) for name in _record_fields(type(value))}
         )
     if isinstance(value, Mapping):
         return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})

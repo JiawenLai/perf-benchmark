@@ -410,3 +410,36 @@ def _trial_fact(
         repetition or RepetitionPlan(),
         TrialSchedulingFact(),
     )
+
+
+@pytest.mark.parametrize(
+    'value, error, message',
+    [
+        ({'nested': [{'Authorization': 'secret'}]}, ValueError, 'credential'),
+        ({'nested': [float('nan')]}, ValueError, 'non-finite'),
+        ({'nested': ['x' * 4097]}, ValueError, '4096'),
+        ({'nested': {1: 'value'}}, TypeError, 'keys must be strings'),
+        ({'nested': b'body'}, TypeError, 'unsupported'),
+    ],
+)
+async def test_invalid_nested_fact_preserves_prior_commit(
+    tmp_path, stage_context, value, error, message
+):
+    run = Run(name='nested-validation')
+    database = tmp_path / 'nested.db'
+    sink = await SaverRuntime.create(
+        SQLiteSaver({'path': str(database)}), run, stage_context('saver', run=run)
+    )
+    trial = Trial(id='trial', run_id=run.id)
+    await sink.write_trial(trial)
+    await sink.flush()
+    from perf_benchmark.pipeline.contracts.saver import MeasurementRecord
+
+    sink.writer.submit(MeasurementRecord(run.id, 'trial', trial.id, 'diagnostic', value))
+    try:
+        with pytest.raises(error, match=message):
+            await sink.flush()
+    finally:
+        with pytest.raises(error, match=message):
+            await sink.close()
+    assert (await asyncio.to_thread(reader_summary, database, run.id))['trial_count'] == 1

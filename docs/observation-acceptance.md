@@ -43,6 +43,59 @@ event-loop lag P99 仍约 14.8–18.1ms，高于 10ms 硬门槛。显式全场�
 功能与静态验证：`uv lock --check`、Ruff、compileall、核心 8000 行检查通过；全量测试为
 523 passed、11 skipped。真实 vLLM 服务端 Trace 和专用隔离机上的统计收敛仍未验证。
 
+## 2026-09-05 结果快照与编码优化复验
+
+本轮基于 `2d7af7b8167c527c985be117d33ad1772d4bd53d`，在主工作区继续修改。
+Saver 对不可变标量直接复用，缓存 dataclass 字段名，仍递归复制所有嵌套容器；SQLite 将
+校验和 JSON 展开合为一次遍历，继续使用 orjson 和每批 multi-row INSERT 事务。
+队列容量 8192、默认批量 100、记录身份及测量合同均未改变。
+
+新增嵌套 MeasurementRecord 用例还复现了原实现提前编码 JSON、绕过凭据和非有限数值校验的
+缺口。本轮统一在编码前校验；非法值使 writer 失败，已提交的 Trial 仍可读取。
+
+使用相同 harness、C1000、64 事件、20 events/s、5 秒预热、20 秒测量、各三轮：
+
+| 实现 | 三轮 loop-lag P99（ms） | 中位数（ms） | 判断 |
+| --- | --- | ---: | --- |
+| 修改前 | 21.02 / 16.31 / 16.81 | 16.81 | 未通过 |
+| 保留的快照与编码优化 | 12.07 / 11.68 / 16.58 | 12.07 | 未通过 |
+| 实验：批量 32（未保留） | 11.26 / 14.45 / 11.11 | 11.26 | 未通过 |
+| 实验：批次间 sleep(0)（未保留） | 10.22 / 13.87 / 10.87 | 10.87 | 未通过 |
+| 保留实现 + Observation | 20.10 / 11.42 / 12.81 | 12.81 | 未通过 |
+
+15 轮均完成 8000/8000 请求，吞吐均为 300 requests/s。保留实现的 loop-lag P99 中位数
+下降约 28.2%，但三轮均超过 10ms，不能宣称整体性能验收通过。本轮是顺序执行的前后对照，
+不是新的五轮配对置信区间验收；此前 C256 的 inconclusive 结论仍未被替代。
+两个批处理实验都未稳定达标，未修改生产批量或加入主动休眠。
+Observation 开启三轮 Metrics/Saver 均无错误、Observer 均未 degraded；开启组没有本轮修改前
+的配对基线，因此不把 off/on 的非配对结果解释为 Observation 相对开销。
+本轮未重跑原有五路径 × 三轮 guardrail；上述 full 路径三轮已明确未通过相同 10ms 门槛。
+
+代表性含 10 个指标的 Turn 记录微测量（1000 次、三轮最佳值，仅用于定位）：快照构造
+25.9 → 11.5 μs/record，编码 48.1 → 26.9 μs/record；不以微测量代替端到端验收。
+
+[全部 15 轮原始数据](../benchmarks/reports/result-path-optimization-2d7af7b.json.gz)
+包含吞吐、延迟、队列峰值、writer 错误、源端统计和环境。
+复现保留实现：
+
+```bash
+uv run python benchmarks/client_saturation.py --scenario full --concurrency 1000 \
+  --repetitions 3 --warmup 5 --duration 20 --chunks 64 --rate 20 --json
+```
+
+本轮最终验证：
+
+- `uv lock --check`、Ruff、compileall、核心 8000 行门槛通过。
+- `uv run --extra observation pytest -q`：528 passed、11 skipped，无 warning。
+  跳过项仍包括显式启用的真实服务/数据集与完整五路径性能测试。
+- 对本轮 off/on 六轮原始结果执行相同 10ms 断言，六轮全部失败；请求数量、目标在途比例
+  ≥95% 和 writer 无错误检查通过。
+- `uv run --extra observation pyrefly check perf_benchmark --output-format json`：
+  **189 errors、6 warnings，未通过**。同一工具对 `2d7af7b` 的检查也为 189 errors、6 warnings；
+  按文件、类别、诊断内容和严重性比较，新增/消除诊断均为 0（忽略编辑造成的行号偏移）。
+  使用既有 `pyrightconfig.json` 环境设置，未新增 ignore 或降级检查。
+  这次是生产源码检查，不宣称测试与 benchmark 脚本已通过类型检查。
+
 ## 固定版本与方法
 
 - 重构前基线：`0c31a332131973d4ed02aab52969a3c8f4ac0330`。
