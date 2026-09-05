@@ -1294,12 +1294,14 @@ observation = [
     { name = "psutil" },
 ]
 test = [
+    { name = "psutil" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "psutil" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -1318,6 +1320,7 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.3" },
     { name = "prometheus-client", marker = "extra == 'observation'", specifier = ">=0.21,<1" },
     { name = "psutil", marker = "extra == 'observation'", specifier = ">=6,<8" },
+    { name = "psutil", marker = "extra == 'test'", specifier = ">=6,<8" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pyrefly", specifier = ">=0.60.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
@@ -1331,6 +1334,7 @@ provides-extras = ["test", "observation"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "psutil", specifier = ">=6,<8" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "ruff", specifier = ">=0.12" },

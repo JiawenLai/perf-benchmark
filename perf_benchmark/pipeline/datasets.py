@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Protocol
 
 import pyarrow as pa
@@ -19,7 +19,7 @@ _END = object()
 
 
 class _EventSink(Protocol):
-    async def emit(self, name: str, **values: object) -> None: ...
+    async def emit(self, name: str, *, stage: str, data: Mapping[str, object]) -> object: ...
 
 
 class _HostedDatasetSource:

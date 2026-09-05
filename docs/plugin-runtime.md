@@ -140,6 +140,22 @@ body、JSON、`[DONE]`、usage、continuation 和协议完成语义。
 SSE/JSON、Hook、Metrics 和数据库。协议解析不得重新打点。TTFT、ITL、TPOT、E2E 不包含解析、Hook
 或持久化延迟。
 
+### Go HTTP 执行
+
+`openai-chat` 的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
+`GoHttpExecutorRuntime`；其 Go package 提供 main，调用公共 `goprocess.Serve` / `HTTP.Execute`，
+实现 `Decoder.Feed` 与 `Decoder.Finish`。协议策略保留在具体 Plugin，公共进程协议和 HTTP 生命周期
+计入核心。通用 Python `HttpExecutorPlugin` 仍要求 `create_decoder`，两种模板没有互相 fallback。
+
+Go worker 按 Trial 在 prepare 时通过 `go build -mod=readonly -trimpath` 构建，复用 Go 标准构建缓存；
+编译和时钟验证完成后才进入请求执行。需要 macOS/Linux 与 Go >= 1.23，Go 源码、go.mod 和 go.sum
+随 Python 包发布。首次运行需要 Go 模块下载可达，也可预先执行 `cd perf_benchmark && go mod download`；
+`GOPROXY` 遵循用户的 Go 环境。编译失败直接失败，不退回 Python。
+
+二进制帧携带命令与事实，正文作为独立长度段传输；仅当前 live Session 所需 continuation 返回 Python。
+取消独立传送，并由接收循环统一结算 pending Attempt；重复取消不跳过清理。子进程死亡属于工具故障，
+不能报告请求成功或丢弃事实后继续 Run。原 SQLite schema 及指标公式不变。
+
 ### Scheduler
 
 ```python

@@ -2,13 +2,13 @@ import base64
 from copy import deepcopy
 import hmac
 import secrets
-from collections.abc import Mapping
+from pathlib import Path
 
+from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
-from perf_benchmark.plugins.executor.openai_chat.response import ChatDecoder
-from perf_benchmark.runtime.http_executor import HttpExecutorPlugin
+from perf_benchmark.runtime.http_executor import HttpRequestPlugin
 
 
 _SETTING_KEYS = {
@@ -19,18 +19,9 @@ _SETTING_KEYS = {
     "api_key_env",
     "stream",
     "timeout_seconds",
-    "decoder_workers",
     "request_defaults",
     "cache_salt_on_cycle",
 }
-
-
-def _thaw(value):
-    if isinstance(value, Mapping):
-        return {str(key): _thaw(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return [_thaw(item) for item in value]
-    return value
 
 
 def validate(settings):
@@ -57,11 +48,6 @@ def validate(settings):
     timeout = parsed.setdefault("timeout_seconds", 300.0)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         raise ValueError("timeout_seconds must be positive")
-    workers = parsed.get("decoder_workers")
-    if workers is not None and (
-        isinstance(workers, bool) or not isinstance(workers, int) or workers <= 0
-    ):
-        raise ValueError("decoder_workers must be a positive integer")
     headers = parsed.setdefault("headers", {})
     if not isinstance(headers, dict) or any(
         not isinstance(key, str) or not isinstance(value, str)
@@ -84,14 +70,20 @@ def validate(settings):
     description="OpenAI-compatible chat protocol",
     settings_parser=validate,
 )
-class OpenAIChatExecutor(HttpExecutorPlugin):
+class OpenAIChatExecutor(HttpRequestPlugin):
     def __init__(self, settings):
         super().__init__(settings)
         self._cache_salt_key = secrets.token_bytes(32)
 
+    async def create_runtime(self, trial, ctx):
+        from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+        return GoHttpExecutorRuntime(
+            self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("go"),
+        )
+
     def settings_for_trial(self, trial: ExecutorTrial):
-        settings = _thaw(self.settings)
-        parameters = _thaw(trial.request_parameters)
+        settings = thaw_snapshot(self.settings)
+        parameters = thaw_snapshot(trial.request_parameters)
         if "cache_salt_on_cycle" in parameters:
             raise ValueError("cache_salt_on_cycle is an Executor setting")
         if "cache_salt" in settings.get("request_defaults", {}) or "cache_salt" in parameters:
@@ -112,9 +104,6 @@ class OpenAIChatExecutor(HttpExecutorPlugin):
             digest = hmac.digest(self._cache_salt_key, identity, "sha256")
             cache_salt = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
         return build_chat_request(value, settings, cache_salt)
-
-    def create_decoder(self, request):
-        return ChatDecoder(request.mode, request.retain_output)
 
 
 __all__ = ["OpenAIChatExecutor"]

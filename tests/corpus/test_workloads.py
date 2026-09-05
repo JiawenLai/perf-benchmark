@@ -1,3 +1,4 @@
+from typing import Any
 import asyncio
 from copy import deepcopy
 import json
@@ -160,7 +161,7 @@ async def test_tools_and_fixed_prompts_counted_and_not_truncated(tmp_path, model
 @pytest.mark.parametrize("mutation", ["duplicate", "missing", "arguments", "multimodal", "order"])
 def test_invalid_tool_chains(mutation):
     scene = tools_history()
-    request = {"tools": scene["tools"], "messages": scene["history"] + [{"role": "user", "content": "a"}]}
+    request: dict[str, Any] = {"tools": scene["tools"], "messages": scene["history"] + [{"role": "user", "content": "a"}]}
     if mutation == "duplicate":
         request["messages"].insert(3, deepcopy(request["messages"][2]))
     elif mutation == "missing":

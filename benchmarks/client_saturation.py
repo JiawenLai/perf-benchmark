@@ -23,6 +23,11 @@ import sys
 import tempfile
 from time import perf_counter_ns, process_time_ns, thread_time_ns
 from unittest.mock import patch
+from typing import cast
+from collections.abc import Mapping
+from perf_benchmark.pipeline.contracts import MetricsPlugin, SaverPlugin
+from perf_benchmark.runtime.http_executor import HttpRequestPlugin
+from perf_benchmark.pipeline.scheduling import SchedulerBase
 
 import aiohttp
 from aiohttp import web
@@ -50,6 +55,7 @@ from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime import response as response_decoder
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution import emit_attempt_observations
 from perf_benchmark.pipeline.metrics import MetricsRuntime
@@ -221,7 +227,7 @@ class Recorder:
         self._record("record_attempt", turn, result)
 
     def record_turn(self, turn, trace=None):
-        if trace is not None and self.args.transport == "python":
+        if trace is not None and self.args.transport == "native-go":
             for _, at, chars in trace.samples:
                 if self.result.contains(at):
                     self.result.events += 1
@@ -230,7 +236,7 @@ class Recorder:
         request = turn.measurements.request
         if (
             self.args.non_stream
-            and self.args.transport == "python"
+            and self.args.transport == "native-go"
             and turn.status == "succeeded"
             and self.result.contains(request.response_completed_ns or 0)
         ):
@@ -309,6 +315,9 @@ class NoopHook:
 class GoDriver:
     """Private comparison adapter; request preparation and admission stay in Python."""
 
+    process: asyncio.subprocess.Process | None
+    reader: asyncio.Task[None] | None
+
     def __init__(self, binary, result):
         self.binary, self.result = binary, result
         self.process = self.reader = None
@@ -342,6 +351,7 @@ class GoDriver:
         self.uncertainty_ns = roundtrip // 2
 
     async def _read(self):
+        assert self.process is not None and self.process.stdout is not None
         try:
             while line := await self.process.stdout.readline():
                 value = orjson.loads(line)
@@ -357,13 +367,14 @@ class GoDriver:
         future = self.pending.pop(token)
         before = self.requests.pop(token, None)
         if before is not None:
+            assert value is not None or error is not None
             outcome = (
                 "failed"
                 if error is not None
                 else "cancelled"
-                if value["cancelled"]
+                if value is not None and value["cancelled"]
                 else "failed"
-                if value["error"]
+                if value is not None and value["error"]
                 else "succeeded"
             )
             self.result.transport_outcomes[outcome] += 1
@@ -396,6 +407,7 @@ class GoDriver:
             self.requests[token] = before if before is not None else perf_counter_ns()
             self.result.transport_outcomes["started"] += 1
         try:
+            assert self.process is not None and self.process.stdin is not None
             self.process.stdin.write(encoded)
         except BaseException as exc:
             self._resolve(token, error=exc)
@@ -403,11 +415,13 @@ class GoDriver:
         return token, future
 
     async def call(self, kind, **fields):
+        assert self.process is not None and self.process.stdin is not None
         _, future = self.send(kind, **fields)
         await self.process.stdin.drain()
         return await future
 
     async def execute(self, prepared, streaming, retain):
+        assert self.process is not None and self.process.stdin is not None
         before = perf_counter_ns()
         try:
             body = b"".join(prepared.body.segments)
@@ -446,6 +460,7 @@ class GoDriver:
     async def _close(self):
         if self.process is None:
             return
+        assert self.process.stdin is not None and self.reader is not None
         self.process.stdin.close()
         with suppress(BrokenPipeError, ConnectionResetError):
             await self.process.stdin.wait_closed()
@@ -471,10 +486,15 @@ class GoRuntime(HttpExecutorRuntime):
     async def prepare(self):
         await self.driver.open()
 
+    def _create_response_decoder(self, spec):
+        return None
+
     async def execute_attempt(self, prepared, signal):
         value = prepared.input
         retain = value.turn.context_mode == "live" and not value.is_final_turn
-        signal.bind(asyncio.current_task().cancel)
+        task = asyncio.current_task()
+        assert task is not None
+        signal.bind(task.cancel)
         try:
             value = await self.driver.execute(prepared, prepared.spec.streaming, retain)
         finally:
@@ -629,7 +649,7 @@ async def server(args, pipe):
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0, backlog=4096)
     await site.start()
-    pipe.send(f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}")
+    pipe.send(f"http://127.0.0.1:{runner.addresses[0][1]}")
     try:
         await done.wait()
     finally:
@@ -709,6 +729,34 @@ def context(root, run, args, url):
 
 
 def observe(runtime, result, args, stack):
+    if args.scenario != "raw" and args.transport == "native-go":
+        execute = runtime.execute_attempt
+
+        async def observed_execute(prepared, signal):
+            result.body_sizes.add(prepared.body.content_length)
+            if result.first_body_sha256 is None:
+                digest = sha256()
+                for segment in prepared.body.segments:
+                    digest.update(segment)
+                result.first_body_sha256 = digest.hexdigest()
+            result.transport_outcomes["started"] += 1
+            try:
+                outcome = await execute(prepared, signal)
+            except BaseException:
+                result.transport_outcomes["failed"] += 1
+                raise
+            result.transport_outcomes[outcome.status] += 1
+            request = outcome.request
+            if request.started_ns is not None:
+                result.http_requests += 1
+                result.http_ns += overlap_ns(
+                    request.started_ns, request.response_completed_ns,
+                    result.start, result.end,
+                )
+            return outcome
+
+        runtime.execute_attempt = observed_execute
+        return
     original_post = runtime.transport.request
 
     def observed_post(*a, **k):
@@ -779,6 +827,7 @@ async def monitor(result, queues):
 
 async def client(args, url):
     result = Result()
+    process_probe = None
     observation_metrics = None
     driver = (
         GoDriver(args.go_binary, result)
@@ -817,6 +866,8 @@ async def client(args, url):
                 resources.push_async_callback(close_resource, observation)
             scheduler_binding = ctx.binding("scheduler")
             scheduler = scheduler_binding.plugin
+            assert isinstance(scheduler, SchedulerBase)
+            assert isinstance(scheduler_binding.settings, Mapping)
             plans = tuple(scheduler.trial_plans())
             if len(plans) != 1:
                 raise RuntimeError("client benchmark requires exactly one Scheduler TrialPlan")
@@ -837,24 +888,30 @@ async def client(args, url):
             resources.push_async_callback(ctx.events.close)
             ref = ctx.payloads.append(payload_bytes(args.payload_bytes, args.scenario == "multi"))
             ctx.payloads.seal()
-            collector = metrics_runtime = sink = engine = None
+            collector = metrics_runtime = sink = engine = result_process = None
             if args.scenario == "full":
-                sink = await SaverRuntime.create(
-                    ctx.binding("saver").plugin,
-                    run,
-                    ctx.saver_context(),
-                )
-                resources.push_async_callback(close_resource, sink)
+                if args.result_process:
+                    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                    from benchmarks.result_process import ResultProcess
+                    result_process = await ResultProcess.create(
+                        ctx.binding("metrics"), ctx.binding("saver"), run, ctx,
+                    )
+                    sink, metrics_runtime = result_process.saver, result_process.metrics
+                    resources.push_async_callback(close_resource, sink)
+                else:
+                    sink = await SaverRuntime.create(
+                        cast(SaverPlugin, ctx.binding("saver").plugin), run, ctx.saver_context(),
+                    )
+                    resources.push_async_callback(close_resource, sink)
+                    metrics_runtime = await MetricsRuntime.create(
+                        cast(MetricsPlugin, ctx.binding("metrics").plugin), ctx.metrics_context(),
+                        publish_results=sink.write_results,
+                    )
+                resources.push_async_callback(close_resource, metrics_runtime)
                 if observation:
                     await observation.start(sink, {
                         "plugin": "sqlite", "settings": {"path": str(root / "results.db")},
                     }, run)
-                metrics_runtime = await MetricsRuntime.create(
-                    ctx.binding("metrics").plugin,
-                    ctx.metrics_context(),
-                    publish_results=sink.write_results,
-                )
-                resources.push_async_callback(close_resource, metrics_runtime)
                 if observation:
                     observation.watch("metrics", metrics_runtime.writer)
                 collector = await metrics_runtime.open_trial(trial)
@@ -863,6 +920,7 @@ async def client(args, url):
             recorder = Recorder(result, args, collector)
             trial_ctx = ctx.for_trial(run, trial, recorder)
             executor = ctx.binding("executor").plugin
+            assert isinstance(executor, HttpRequestPlugin)
             executor_trial = ExecutorTrial(trial.id)
             runtime = (
                 GoRuntime(
@@ -874,11 +932,13 @@ async def client(args, url):
                 if driver
                 else await executor.create_runtime(executor_trial, ctx.executor_context())
             )
+            assert isinstance(runtime, HttpExecutorRuntime)
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
                 resources.enter_context(
                     patch.object(response_decoder.os, "cpu_count", return_value=1)
                 )
             if sink:
+                assert metrics_runtime is not None
                 strategy = StandardTurnStrategy(
                     scheduler_binding.settings,
                     plan,
@@ -904,6 +964,14 @@ async def client(args, url):
             if not driver:
                 observe(runtime, result, args, resources)
             decoder_worker_count = runtime.decoder.worker_count if runtime.decoder else 0
+            if args.transport == "native-go" and args.scenario != "raw":
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                from benchmarks.process_probe import ProcessProbe
+
+                assert isinstance(runtime, GoHttpExecutorRuntime) and runtime.worker.process is not None
+                process_probe = ProcessProbe(runtime.worker.process.pid)
+                resources.push_async_callback(close_resource, process_probe)
+                await process_probe.ready()
             if args.profile:
                 gc_starts = {}
 
@@ -919,9 +987,11 @@ async def client(args, url):
                 gc.callbacks.append(measured_gc)
                 resources.callback(gc.callbacks.remove, measured_gc)
             if sink:
+                assert metrics_runtime is not None
                 metrics_runtime.writer.batch_size = args.writer_batch_size
                 sink.writer.batch_size = args.writer_batch_size
-            if args.profile and sink:
+            if args.profile and sink and not result_process:
+                assert metrics_runtime is not None
                 for label, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer)):
                     original = writer.backend.write_batch
                     result.profile_samples[label + "_batch_cpu_us"] = []
@@ -955,6 +1025,10 @@ async def client(args, url):
                 ) as response:
                     window = await response.json()
                 result.start, result.end = window["start"], window["end"]
+                if process_probe:
+                    process_probe.window(result.start, result.end)
+                if result_process:
+                    await result_process.window(result.start, result.end)
                 if driver:
                     await driver.call(
                         "window",
@@ -966,6 +1040,7 @@ async def client(args, url):
                 if runtime.decoder:
                     queues.update({f"decoder-{i}": q for i, q in enumerate(runtime.decoder.queues)})
                 if sink:
+                    assert metrics_runtime is not None
                     queues.update(metrics=metrics_runtime.writer.queue, saver=sink.writer.queue)
                 monitor_task = asyncio.create_task(monitor(result, queues))
 
@@ -989,6 +1064,7 @@ async def client(args, url):
                         await cancel_when_transport_active(result, ctx.cancellation)
                         return
                     try:
+                        assert metrics_runtime is not None and sink is not None
                         await metrics_runtime.writer.flush()
                         await sink.flush()
                         writer = (
@@ -1012,9 +1088,9 @@ async def client(args, url):
                     framer = RawFramer()
                     first_output = None
                     body = bytearray()
-                    request = runtime.transport.request(
+                    request = cast(ObservedRequest, runtime.transport.request(
                         prepared.spec.url, body=prepared.body, headers=prepared.spec.headers
-                    )
+                    ))
                     async with request as response:
                         if response.status != 200:
                             raise RuntimeError(f"HTTP {response.status}")
@@ -1049,6 +1125,7 @@ async def client(args, url):
                         if args.non_stream:
                             result.chars += args.chunks * len(TEXT)
                     if result.contains(request.request_started_ns or 0):
+                        assert request.request_started_ns is not None and request.last is not None
                         result.e2e.append((request.last - request.request_started_ns) / 1e6)
                         if first_output is not None:
                             result.ttft.append((first_output - request.request_started_ns) / 1e6)
@@ -1101,29 +1178,33 @@ async def client(args, url):
                                     await runtime.release(prepared)
 
                 class Runner:
+                    def __init__(self, engine: ExecutionEngine):
+                        self.engine = engine
+
                     async def run(self, session, admission):
                         if perf_counter_ns() < result.end:
-                            await engine.run(session, admission)
+                            await self.engine.run(session, admission)
 
                     async def cancel(self, session, reason):
-                        await engine.cancel(session, reason)
+                        await self.engine.cancel(session, reason)
 
                     def record_queue(self, kind, value):
-                        engine.record_queue(kind, value)
+                        self.engine.record_queue(kind, value)
 
                     def record_scheduling(self, fact):
-                        engine.record_scheduling(fact)
+                        self.engine.record_scheduling(fact)
 
                     async def worker_started(self, index):
-                        await engine.worker_started(index)
+                        await self.engine.worker_started(index)
 
                     async def worker_stopped(self, index):
-                        await engine.worker_stopped(index)
+                        await self.engine.worker_stopped(index)
 
                 try:
                     if engine:
+                        assert stream is not None
                         await run_workload(
-                            TrialExecution(stream, Runner()),
+                            TrialExecution(stream, Runner(engine)),
                             strategy,
                             plan,
                             ctx.scheduler_context(),
@@ -1132,6 +1213,7 @@ async def client(args, url):
                     else:
                         await asyncio.gather(*(worker() for _ in range(args.concurrency)))
                     if sink:
+                        assert engine is not None and collector is not None and metrics_runtime is not None
                         trial.finish()
                         fact = TrialFact(
                             trial.id,
@@ -1165,9 +1247,14 @@ async def client(args, url):
                     if cancellation:
                         await cancellation
                     if sink:
+                        assert metrics_runtime is not None
                         with suppress(Exception):
                             await sink.writer.flush()
                         result.committed_after = await asyncio.to_thread(count_committed)
+                if result_process:
+                    await result_process.collect_stats()
+                if process_probe:
+                    await process_probe.collect()
                 if driver:
                     driver.stats = await driver.call("stats")
                 async with control.get(url + "/control/stats") as response:
@@ -1177,12 +1264,13 @@ async def client(args, url):
                 if observation:
                     # Diagnostic scrape after the measurement window, never on a request path.
                     try:
-                        async with control.get(f"http://127.0.0.1:{port}/metrics") as response:
+                        async with control.get(f"http://127.0.0.1:{observation.settings.port}/metrics") as response:
                             observation_metrics = await response.text()
                     except Exception as exc:
                         observation_metrics = f"unavailable: {type(exc).__name__}"
     duration = args.duration
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
+    probe_stats = process_probe.stats if process_probe else None
     return {
         "scenario": args.scenario,
         "observation": bool(observation),
@@ -1199,19 +1287,24 @@ async def client(args, url):
         "first_body_sha256": result.first_body_sha256,
         "decoder_workers": args.decoder_workers,
         "profile": args.profile,
-        "transport": "go" if driver else "python",
+        "transport": "go-prototype" if driver else "python" if args.scenario == "raw" else "native-go",
         "writer_batch_size": args.writer_batch_size,
         "decoder_worker_count": decoder_worker_count,
         "requests_s": result.requests / duration,
         "events_s": result.events / duration,
-        "network_reads_s": result.reads / duration,
-        "bytes_s": result.bytes / duration,
+        "network_reads_s": None if args.transport == "native-go" and args.scenario != "raw" else result.reads / duration,
+        "bytes_s": None if args.transport == "native-go" and args.scenario != "raw" else result.bytes / duration,
         "output_chars": result.chars,
         "target_pct": result.events / duration / (args.concurrency * args.rate),
         "average_in_flight": result.http_ns / (result.end - result.start),
         "loop_lag_p99_ms": percentile(result.lag),
+        "result_process": {**result_process.stats, "exit_code": result_process.process.exitcode}
+        if result_process else None,
+        "request_host_and_result_cpu_seconds": cpu + (result_process.stats.get("cpu_seconds", 0) if result_process else 0),
         "cpu_seconds": cpu,
         "cpu_cores": cpu / duration,
+        "execution_process_measurement": probe_stats,
+        "host_and_executor_cpu_seconds": sum(probe_stats["cpu_seconds"].values()) if probe_stats is not None else None,
         "rss_high_water_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         / (1024**2 if sys.platform == "darwin" else 1024),
         "rss_high_water_samples_mib": result.rss_samples,
@@ -1242,7 +1335,7 @@ async def client(args, url):
             else None
             for name, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer))
         }
-        if sink
+        if sink and metrics_runtime
         else {},
         "go": {
             "cpu_seconds": driver.stats["cpu_seconds"],
@@ -1252,7 +1345,7 @@ async def client(args, url):
             "clock_uncertainty_ms": driver.uncertainty_ns / 1e6,
             "http_to_lifecycle_gap_p99_ms": percentile(driver.handoff_ms),
             "pending_after_cleanup": len(driver.pending),
-            "exit_code": driver.process.returncode,
+            "exit_code": driver.process.returncode if driver.process is not None else None,
         }
         if driver
         else None,
@@ -1260,6 +1353,8 @@ async def client(args, url):
             "ready_requests": 0,
             "http_open": runtime.transport._session is not None,
             "decoder_open": runtime.decoder is not None and not runtime.decoder.closed,
+            "execution_open": hasattr(runtime, "worker") and runtime.worker.process is not None and runtime.worker.process.returncode is None,
+            "execution_pending": len(runtime.worker.pending) if hasattr(runtime, "worker") else 0,
             "errors": result.cleanup_errors,
         },
         "profile_samples_p99": {k: percentile(v) for k, v in result.profile_samples.items()},
@@ -1274,7 +1369,7 @@ def _client_entry(args, url, pipe):
         record = uvloop.run(client(args, url))
         if profiler:
             profiler.disable()
-            entries = pstats.Stats(profiler).stats
+            entries = getattr(pstats.Stats(profiler), "stats")
             record["profile_top"] = [
                 {
                     "function": f"{key[0]}:{key[1]}:{key[2]}",
@@ -1364,6 +1459,7 @@ def main():
         ),
         default="none",
     )
+    parser.add_argument("--result-process", action="store_true", help="benchmark-only Metrics/Saver isolation")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument(
         "--cprofile", action="store_true", help="also enable intrusive call profiling"
@@ -1373,17 +1469,19 @@ def main():
     )
     parser.add_argument(
         "--transport",
-        choices=("python", "go"),
-        default="python",
-        help="Go is a benchmark-only executor comparison",
+        choices=("native-go", "go"),
+        default="native-go",
+        help="native-go uses the production executor; go retains the historical prototype comparison",
     )
     parser.add_argument(
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
-    if args.observation and (args.scenario != "full" or args.transport != "python"):
-        parser.error("--observation requires --scenario full --transport python")
+    if args.observation and (args.scenario != "full" or args.transport != "native-go"):
+        parser.error("--observation requires --scenario full --transport native-go")
     args.profile |= args.cprofile
+    if args.result_process and (args.scenario != "full" or args.writer_batch_size != 100):
+        parser.error("--result-process requires full scenario and batch size 100")
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")
     if not 1 <= args.writer_batch_size <= 100:

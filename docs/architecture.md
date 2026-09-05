@@ -121,7 +121,7 @@ in-flight body 和 C 个 ready body，因此发送工作集约为 `2 × C × req
 in-flight body 由 rate 和服务时间自然决定。没有更前置的正文预取层。
 
 Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由 HTTP socket 反压发送，
-不会先拼成一个完整 Python `bytes`。recorded continuation 从 BlobStore 读取；live continuation
+不会先拼成一个完整 Python `bytes`；openai-chat 的 Go worker 另有一份当前请求正文缓冲。recorded continuation 从 BlobStore 读取；live continuation
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
 `Turn` 不保存 response body 或 response PayloadRef。`AttemptInput` 是 runtime 的冻结输入，
@@ -171,38 +171,36 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 `(n - 1) / (last - first)`，不把响应 drain 混入到达率；少于两个到达点时标记 unavailable。
 完成吞吐仍由 `workload_rps` 表达。
 
-## 请求接收与后台解析
+## 请求接收与解析
 
-`HttpResponse.chunks()` 在 aiohttp 交出每段原始 bytes 后立即创建
-`ReceivedChunk(data, received_ns)`。时间戳使用 `perf_counter_ns()`，早于 SSE framing、JSON、Hook、
-Metrics 和数据库操作。
+`openai-chat` 每个 Trial 使用独立 Go 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
+Metrics 与 Saver；Go 公共 Host (`runtime/goprocess`) 拥有 net/http 连接池、请求发送、原始 bytes
+读取打点、SSE 分帧与传输取消；具体协议目录的 Go decoder 拥有 JSON、usage、工具调用、完成标记和
+continuation。没有 OpenAI Python 解码回退。其他 Python HTTP/Duplex 扩展仍使用公共 Python 模板。
 
-这里记录的是应用读取到 bytes 的时间，不是网卡或内核收包时间；底层缓冲、event-loop 调度及
-此前的 GIL 竞争仍可能推迟读取。HTTP POST、连接池、分段发送及 socket 反压属于底座 transport；
-URL、鉴权、请求字段、响应语义和协议完成判定属于 Executor Plugin。
+Python 将 `PreparedBody.segments` 以 64 KiB 分段写入有反压的二进制 IPC，不拼接或 Base64 编码。
+Go 为当前 Attempt 接收一份正文缓冲，再由 net/http 发送。Scheduler 的 active/ready window 仍是唯一
+请求数量边界；这会额外增加约 active C × request body 的 Go 正文工作集。响应正文只在当前 Go
+Attempt 内解析；完成后仅传回请求事实、trace、usage 及确有后续 live Turn 时的 continuation。
+独立控制 socket 发送取消，正文传输不会阻塞取消通知。父进程取消后仍等待响应结算与正在发送的正文
+完成或进程失败，再释放 mmap view；worker 异常退出使 Run 失败，已提交 SQLite 结果保留。
 
-底座 `runtime.sse.SSEDecoder` 是同步、无 I/O 的标准 SSE 解帧 module；它只接受
-`ReceivedChunk`，逐个产出不可变 `SSEEvent(event, data, id, retry, received_ns)`。调用者按顺序
-消费 `feed()` 返回的迭代器；若提前停止消费，必须调用 `finish()` 并丢弃迭代器，不可再 feed。
-它支持 UTF-8/BOM、LF/CRLF/CR、注释、多行 data、标准字段及跨块分片；不识别 JSON、OpenAI
-字段或 `[DONE]`。id 与最后有效的 retry 只维护和透传，不触发自动重连或重试。
-每个未完成事件的字段／注释行累计最多 1 MiB 原始字节（不计行分隔符，包含未完成行），
-超过即失败；空行结束事件后重置额度。`finish()` 释放缓存并丢弃未完成尾部，不补造事件。
-实现以 [WHATWG SSE 解帧规则](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)
-为准，复用标准库，不新增 HTTP 栈或依赖库的私有 decoder。
+Go 在 net/http Body.Read 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
+CLOCK_MONOTONIC，与 CPython perf_counter_ns 共用纳秒时钟；启动时用三次往返区间验证，失败立即终止，
+不使用近似 IPC 偏移投影。时间表示应用读取 bytes，不表示网卡或内核收包；Go 的调度、缓冲和前序解析
+仍可能推迟下一次读取。当前事件的 TTFT/ITL/TPOT/E2E 不包含随后发生的解析、IPC、Hook 或数据库处理。
+按输出数和首输出后延迟的 AttemptPlan 在 Go 内触发、决策和施加；外部取消保留 Python 决策时间及 Go
+实际施加时间。Engine 继续拥有 result_ready_ns 和最终领域状态。
 
-每个 Trial 的公共 HTTP/Duplex runtime 创建私有 `StreamDecoderPool`：线程数为
-`decoder_workers` 显式配置值，未配置时为可用 CPU 数；它与 Scheduler 并发上限解耦。请求按
-round-robin 固定到一个 shard，同一请求严格有序。event loop
-只读取 `ReceivedChunk` 并执行有界 `put_nowait`；总 pending chunk 上限固定为 8,192。后台线程增量完成
-SSE/JSON 解析、usage、continuation 和 output-event sample 构造。队列满时立即取消 Run 并将测量判为
-invalid，不等待也不丢核心 Measurement。
-过载错误在解码池中保留，停止 admission、排空已接收事实并释放资源后由 close 再次上报；
-因此 Trial／Run 保持 failed，不会被用于停止执行的取消信号覆盖成 cancelled。用户主动取消不受影响。
+Go SSE reader 使用标准库 bufio.Scanner 提供有界缓存，支持 BOM、CR/LF/CRLF、多行 data 和分片，
+只在空行处分发，EOF 丢弃未完成尾部；字段与注释累计上限为 1 MiB，不计行分隔符。
+验证过的 go-sse v0.11 会在 EOF 补发事件且把分隔符计入额度，不能满足现有测量契约，因此没有采用。
+OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决定。
 
-SSE framing 与 OpenAI JSON 解析仍在同一后台 worker 中连续执行，不新增队列或线程池。
-插件 `openai_chat.response` 保留 usage、工具调用、continuation 和输出判定，不将其上移至底座。
-协议错误只暴露错误类型和安全的行列位置，不输出原始 data、JSON 摘录或上游 error 对象。
+Python HTTP/Duplex 模板仍在 aiohttp 交出 bytes 时记录 ReceivedChunk，并使用 Trial 私有
+StreamDecoderPool 在后台解析。其 8,192 chunk 上限、过载失败及资源清理契约不变；它不参与
+openai-chat 的收流路径。openai-chat 已删除 decoder_workers 配置，未知配置启动时拒绝。
+协议错误只返回安全类型，不输出原始 data、JSON 摘录或上游 error 对象。
 
 每次 Attempt 的 `ResponseTrace` 与不可变标量快照一起提交 Metrics。Turn 终态复用最终 Attempt
 的事实；请求公式只有一份实现，之前失败的 Attempt 不混入最终 Turn 的延迟分布。Metrics owner thread 通过 Python 函数派生请求标量与 ITL，向 DuckDB 追加聚合输入，随后释放
@@ -314,13 +312,14 @@ comparison 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
 峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。核心生产源码以
-6,000 物理行为设计目标，8,000 行为 CI 硬门槛；性能门槛与代码量门槛互不替代，不通过删除
+6,000 物理行为设计目标，Python/Go/SQL 合计 9,000 行为 CI 硬门槛；性能门槛与代码量门槛互不替代，不通过删除
 功能、校验、必要注释或把公共 Host/support 藏入具体 Plugin 达标。
 
 ## Plugin 与 Hook 扩展契约
 
-八个阶段分别使用面向各自变化轴的接口，不共享空父类。HTTP 适配器只实现
-`build_request/create_decoder`；Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。
+八个阶段分别使用面向各自变化轴的接口，不共享空父类。Python HTTP 适配器实现
+`build_request/create_decoder`；Go HTTP 适配器在 Python 构造请求，在具体 Go package 实现 Decoder。
+Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。
 HTTP/Duplex 公共 runtime 拥有连接、POST、反压、原始 bytes 接收时间戳、decoder worker 和资源释放。
 四个 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、
 worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start

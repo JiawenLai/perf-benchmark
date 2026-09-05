@@ -1,6 +1,8 @@
 """Measure local OpenAI-message preparation; reuse --cache-dir to measure a hit."""
 
 from __future__ import annotations
+from perf_benchmark.pipeline.contracts import LoaderPlugin, NormalizationPlugin, SelectorPlugin
+from typing import Any
 
 import argparse
 import asyncio
@@ -32,6 +34,9 @@ class TimedSource:
         self.schema = source.schema
         self.read_seconds = 0.0
 
+    async def close(self):
+        await self.source.close()
+
     async def batches(self):
         stream = self.source.batches()
         while True:
@@ -47,7 +52,7 @@ class TimedSource:
 
 async def measure(args):
     run = Run(name="preparation-benchmark")
-    config = {
+    config: dict[str, Any] = {
         "pipeline": {
             "loader": {
                 "plugin": "hf-datasets",
@@ -87,17 +92,23 @@ async def measure(args):
         CancellationToken(),
         BlobStore(),
     )
+    loader_plugin = bindings["loader"].plugin
+    normalization_plugin = bindings["normalization"].plugin
+    selector_plugin = bindings["selector"].plugin
+    assert isinstance(loader_plugin, LoaderPlugin)
+    assert isinstance(normalization_plugin, NormalizationPlugin)
+    assert isinstance(selector_plugin, SelectorPlugin)
     source = None
     started = perf_counter()
     try:
-        loader = LoaderHost(bindings["loader"].plugin, events=events)
+        loader = LoaderHost(loader_plugin, events=events)
         normalizer = NormalizationHost(
-            bindings["normalization"].plugin,
+            normalization_plugin,
             run_id=run.id,
             payloads=ctx.payloads,
             events=events,
         )
-        selector = SelectorHost(bindings["selector"].plugin, events=events)
+        selector = SelectorHost(selector_plugin, events=events)
         source = await loader.open(ctx.loader_context())
         opened = perf_counter()
         timed = TimedSource(source)

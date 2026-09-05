@@ -2,7 +2,6 @@ import math
 import re
 from collections.abc import Mapping
 
-from perf_benchmark.pipeline.contracts.metrics import MetricsBackend
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 
@@ -52,7 +51,7 @@ class StandardMetrics:
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
 
-    def create_backend(self) -> MetricsBackend:
+    def create_backend(self) -> StandardMetricsBackend:
         return StandardMetricsBackend(self.settings)
 
 

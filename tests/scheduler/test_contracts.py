@@ -1,3 +1,5 @@
+from operator import setitem
+from typing import cast
 import pytest
 
 from perf_benchmark.pipeline.contracts.facts import (
@@ -36,7 +38,7 @@ def test_trial_plan_exposes_only_typed_cross_stage_facts():
     assert plan.resources.ready_capacity == 2
     assert plan.request_parameters == {"temperature": 0.2}
     with pytest.raises(TypeError):
-        plan.request_parameters["temperature"] = 1
+        setitem(cast(dict, plan.request_parameters), "temperature", 1)
 
 
 def test_trial_fact_is_an_immutable_final_scheduler_snapshot():
@@ -63,7 +65,7 @@ def test_trial_fact_is_an_immutable_final_scheduler_snapshot():
 
     assert fact.scheduling.completed_attempts == 4
     with pytest.raises(AttributeError):
-        fact.status = "failed"
+        setattr(fact, "status", "failed")
 
 
 @pytest.mark.parametrize(

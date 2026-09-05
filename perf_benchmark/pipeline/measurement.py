@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 from typing import TypeAlias
 from perf_benchmark.core.observation import TraceContext
+from perf_benchmark.core.models import ResponseMode
 
 
 # (event index, raw receive timestamp in ns, output characters).
@@ -41,7 +42,7 @@ class TurnFact:
     turn_started_ns: int | None
     turn_completed_ns: int | None
     attempts: int
-    response_mode: str | None
+    response_mode: ResponseMode | None
     request_ns: int | None
     first_ns: int | None
     last_ns: int | None

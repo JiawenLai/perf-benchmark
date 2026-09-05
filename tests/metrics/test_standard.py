@@ -490,7 +490,9 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     assert steady[("workload_rps", "value")].value == pytest.approx(0.1)
     assert steady[("total_completion_tokens", "value")].value == 4
     assert steady[("mean_output_tokens", "value")].value == 2
-    assert trial.measurements.diagnostics["window_cohorts"]["steady_occupancy"] == {
+    cohorts = trial.measurements.diagnostics["window_cohorts"]
+    assert isinstance(cohorts, dict)
+    assert cohorts["steady_occupancy"] == {
         "offered": 1,
         "started": 1,
         "completed": 1,
@@ -520,7 +522,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
             Turn(
                 id=f"turn-{index:03d}",
                 session_id="session",
-                request_payload_ref=PayloadRef(f"request:{index}:1", 1),
+                request_payload_ref=PayloadRef(index, 1),
                 status="succeeded",
                 measurements=TurnMeasurements(
                     lifecycle=LifecycleMeasurements(started_ns=index + 1),

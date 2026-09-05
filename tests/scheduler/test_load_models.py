@@ -18,6 +18,7 @@ from perf_benchmark.pipeline.scheduling import (
     RateClock,
     SchedulerOverloaded,
     StandardTurnStrategy,
+    SchedulerBase,
 )
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
@@ -93,7 +94,9 @@ def _ctx():
 
 
 def _plugin(name, settings):
-    return create_registry().bind("scheduler", name, settings).plugin
+    plugin = create_registry().bind("scheduler", name, settings).plugin
+    assert isinstance(plugin, SchedulerBase)
+    return plugin
 
 
 async def test_single_turn_closed_loop_merges_serial_sweep():
@@ -205,6 +208,7 @@ def test_registry_exposes_only_four_explicit_scheduler_plugins():
 )
 def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings):
     binding = create_registry().bind("scheduler", name, settings)
+    assert isinstance(binding.plugin, SchedulerBase)
     assert tuple(binding.plugin.trial_plans())[0].stop == StopPlan()
 
 
@@ -335,5 +339,5 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
             raise AssertionError("retry must not be offered after the duration deadline")
 
     control = Control()
-    assert await strategy.run_turn(None, control) is failed
+    assert await strategy.run_turn(Turn(request_payload_ref=PayloadRef(0, 0)), control) is failed
     assert control.stop_reason == "duration_elapsed"

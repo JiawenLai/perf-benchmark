@@ -354,7 +354,7 @@ def _render_comparison_summary(console: Console, run_id: str, results: ResultRea
             _label(comparison["axis_name"]),
             _axis_value(comparison["axis_value"], comparison["axis_unit"]),
             *cells,
-            str(status),
+            status,
             "-" if valid is None else f"{valid}/{expected or 0}",
         )
     console.print(table)

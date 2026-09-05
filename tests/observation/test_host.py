@@ -62,6 +62,8 @@ def test_managed_http_trace_header_conflicts_fail_at_binding_validation(header):
     binding = create_registry().bind("executor", "openai-chat", {
         "base_url": "http://127.0.0.1:9", "model": "unused", "headers": {header: "unrelated"},
     })
+    from perf_benchmark.pipeline.contracts.executor import ExecutorPlugin
+    assert isinstance(binding.plugin, ExecutorPlugin)
     with pytest.raises(ValueError, match="trace headers"):
         binding.plugin.validate_observation()
 
@@ -80,6 +82,7 @@ async def test_port_conflict_is_a_startup_failure(tmp_path, stage_context):
         try:
             with pytest.raises(RuntimeError, match="startup failed"):
                 await asyncio.wait_for(runtime.start(sink, {"plugin": "sqlite", "settings": settings}, run), 10)
+            assert runtime.process is not None
             assert runtime.closed and runtime.process.returncode is not None
         finally:
             await runtime.close()
@@ -101,6 +104,7 @@ async def test_child_exit_does_not_fail_or_prevent_result_commits(tmp_path, stag
     runtime = ObservationRuntime(ObservationSettings(enabled=True, port=port))
     try:
         await runtime.start(sink, {"plugin": "sqlite", "settings": settings}, run)
+        assert runtime.process is not None
         runtime.process.kill()
         await runtime.process.wait()
         async with asyncio.timeout(3):

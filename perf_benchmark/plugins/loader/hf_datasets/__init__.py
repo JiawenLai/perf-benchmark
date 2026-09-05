@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Protocol, cast
 from urllib.parse import urlparse
 
 import multiprocess
@@ -149,7 +149,7 @@ class _HFDatasetSource:
 
 def _load_dataset(
     dataset: str,
-    data_files: object,
+    data_files: str | tuple[str, ...] | list[str] | None,
     split: str,
     cache_dir: Path,
     load_kwargs: Mapping[str, Any],
@@ -172,11 +172,11 @@ def _load_dataset(
             cache_dir=str(cache_dir),
             keep_in_memory=False,
             num_proc=min(8, len(files)),
-            split=split,
+            split=datasets.NamedSplit(split),
         )
     elif data_files is None and Path(dataset).is_dir():
         try:
-            loaded = datasets.load_from_disk(str(dataset), keep_in_memory=False)
+            loaded = datasets.load_from_disk(dataset, keep_in_memory=False)
         except FileNotFoundError:
             loaded = datasets.load_dataset(
                 dataset,
@@ -233,9 +233,16 @@ def _generate_json_objects(files, columns):
         yield record
 
 
+class _ProcessContext(Protocol):
+    def get_start_method(self, allow_none: bool = False) -> str | None: ...
+    def set_start_method(self, method: str, force: bool = False) -> None: ...
+
+
 def _use_forkserver() -> None:
-    if multiprocess.get_start_method(allow_none=True) != "forkserver":
-        multiprocess.set_start_method("forkserver", force=True)
+    # multiprocess publishes these methods dynamically from its default context.
+    context = cast(_ProcessContext, multiprocess)
+    if context.get_start_method(allow_none=True) != "forkserver":
+        context.set_start_method("forkserver", force=True)
 
 
 def _json_object_features(datasets, path: Path):
@@ -281,7 +288,9 @@ def _local_dataset_path(dataset: str, base_dir: Path) -> str:
     return str(candidate.resolve()) if candidate.exists() else dataset
 
 
-def _data_files(dataset: str, value: object, base_dir: Path) -> object:
+def _data_files(
+    dataset: str, value: str | tuple[str, ...] | None, base_dir: Path,
+) -> str | tuple[str, ...] | list[str] | None:
     if dataset not in _BUILDERS:
         return value
     if not isinstance(value, (str, list, tuple)):

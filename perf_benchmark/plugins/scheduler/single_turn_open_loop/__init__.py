@@ -1,3 +1,5 @@
+from typing import cast
+
 from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
 from perf_benchmark.pipeline.scheduling import (
@@ -18,7 +20,7 @@ def validate(settings):
     )
     positive_number(settings.get("request_rate"), "request_rate")
     positive_int(settings.get("max_pending_requests"), "max_pending_requests")
-    if settings.get("max_concurrency") is not None:
+    if cast(int | None, settings.get("max_concurrency")) is not None:
         positive_int(settings["max_concurrency"], "max_concurrency")
     return settings
 
@@ -34,8 +36,8 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
 
     def trial_plans(self):
         settings = self.settings
-        maximum = settings.get("max_concurrency")
-        pending = settings["max_pending_requests"]
+        maximum = cast(int | None, settings.get("max_concurrency"))
+        pending = cast(int, settings["max_pending_requests"])
         yield TrialPlan(
             "request-rate",
             stop_plan(settings),
@@ -46,8 +48,8 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
             ),
             LoadProfile(
                 "single-turn-open-loop",
-                target_session_rate=float(settings["request_rate"]),
-                target_request_rate=float(settings["request_rate"]),
+                target_session_rate=float(cast(int | float, settings["request_rate"])),
+                target_request_rate=float(cast(int | float, settings["request_rate"])),
                 max_active_sessions=maximum,
                 max_concurrency=maximum,
             ),

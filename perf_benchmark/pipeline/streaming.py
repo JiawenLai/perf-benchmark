@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
 from contextlib import AsyncExitStack
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -63,7 +63,7 @@ from perf_benchmark.pipeline.resources import own
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 
 class _EventSink(Protocol):
-    async def emit(self, name: str, **values: object) -> None: ...
+    async def emit(self, name: str, *, stage: str, data: Mapping[str, object]) -> object: ...
 
 
 class _TokenizerState:
@@ -100,8 +100,8 @@ class NormalizationHost:
         self,
         source: DatasetSource,
         ctx: NormalizationContext,
-    ) -> ArrowBatchStream:
-        async def generate() -> AsyncIterator[pa.RecordBatch]:
+    ) -> AsyncGenerator[pa.RecordBatch, None]:
+        async def generate() -> AsyncGenerator[pa.RecordBatch, None]:
             tokenizer = _TokenizerState(self._plugin.tokenizer_path, ctx.base_dir)
             async for batch in source.batches():
                 if ctx.cancellation.is_cancelled():
@@ -484,7 +484,7 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
             # metadata, paired references and ordering need semantic validation.
             turns.append(_TurnPlan(
                 ordinal=ordinal,
-                input_kind=cast(InputKind, input_kind),
+                input_kind=input_kind,
                 context_mode=cast(ContextMode, context_mode),
                 request_payload_ref=PayloadRef(
                     int(row["request_payload_offset"]), int(row["request_payload_bytes"]),
@@ -525,7 +525,7 @@ def _materialize_session(
             )
             for turn in plan.turns
     ]
-    metadata = {"source_session_id": plan.source_session_id}
+    metadata: Metadata = {"source_session_id": plan.source_session_id}
     if cycle is not None:
         metadata.update(cycle=cycle, source_session_ordinal=plan.ordinal)
     session = Session(

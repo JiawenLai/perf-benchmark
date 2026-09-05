@@ -19,6 +19,13 @@ class _Source:
     def __init__(self, batches):
         self.values = batches
 
+    @property
+    def schema(self):
+        return pa.Table.from_pylist(self.values[0]).schema.append(pa.field(SOURCE_ORDER_COLUMN, pa.int64()))
+
+    async def close(self):
+        pass
+
     async def batches(self):
         order = 0
         for records in self.values:

@@ -9,6 +9,7 @@ import os
 import math
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event, Lock
+from _thread import LockType
 from time import perf_counter_ns
 from typing import Protocol
 
@@ -43,7 +44,7 @@ class Playback:
     played_ms: float = 0
     started_ns: int | None = None
     stopped_ns: int | None = None
-    lock: object = field(default_factory=Lock, repr=False)
+    lock: LockType = field(default_factory=Lock, repr=False)
 
     def offer(self, duration_ms, received_ns):
         if not math.isfinite(duration_ms) or duration_ms < 0:
@@ -161,6 +162,8 @@ class _DecodeState:
             if self.framing:
                 self.framing.finish()
             if self.error is None and self.mode == "json" and termination == "succeeded":
+                if self.last_received_ns is None:
+                    raise ProtocolError("empty JSON response")
                 self.decoder.feed(ReceivedChunk(bytes(self.body), self.last_received_ns))
         except Exception as exc:
             self.error = self.error or exc

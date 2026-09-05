@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from operator import setitem
+from typing import cast
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -49,14 +52,19 @@ def test_binding_uses_parsed_frozen_settings_before_construction(factory_kind):
     assert isinstance(first.plugin, Plugin) and isinstance(second.plugin, Plugin)
     assert first.plugin is not second.plugin
     assert first.spec is spec and second.spec is spec
+    assert isinstance(first.settings, Mapping)
     assert dict(first.settings) == {"normalized": (7,)}
     with pytest.raises(TypeError):
-        first.settings["normalized"] = ()
+        setitem(cast(dict, first.settings), "normalized", ())
     assert calls[0] == ("parse", settings)
     assert calls[2] == ("parse", settings)
     assert calls[1][0] == calls[3][0] == "construct"
     assert calls[1][1] is first.settings
     assert calls[3][1] is second.settings
+
+
+def _empty_plugin(settings):
+    return object()
 
 
 def test_invalid_settings_fail_before_construction():
@@ -141,7 +149,7 @@ def test_pipeline_binding_parses_every_stage_before_constructing_any_plugin():
         *(("construct", stage) for stage in StageRegistry.STAGES),
     ]
     with pytest.raises(TypeError):
-        bindings["loader"] = bindings["loader"]
+        setitem(cast(dict, bindings), "loader", bindings["loader"])
 
 
 def test_unknown_stage_and_plugin_fail_without_registration():
@@ -150,7 +158,7 @@ def test_unknown_stage_and_plugin_fail_without_registration():
         registry.register(
             stage="unknown", name="sample", description="invalid stage",
             settings_parser=lambda value: value,
-        )(object)
+        )(_empty_plugin)
     assert all(registry.names(stage) == () for stage in StageRegistry.STAGES)
     with pytest.raises(PluginNotFound, match="plugin not found: executor:missing"):
         registry.bind("executor", "missing", {})
@@ -161,7 +169,7 @@ def test_names_are_scoped_by_stage_and_exact():
     for stage in ("loader", "executor"):
         registry.register(
             stage=stage, name="sample", description=stage, settings_parser=lambda value: value,
-        )(object)
+        )(_empty_plugin)
     assert registry.resolve("loader", "sample").description == "loader"
     assert registry.resolve("executor", "sample").description == "executor"
     with pytest.raises(PluginNotFound):
@@ -188,15 +196,15 @@ def test_copy_shares_definitions_but_isolates_registration_and_replacement():
     copied.register(
         stage="loader", name="sample", description="replacement",
         settings_parser=parser, replace=True,
-    )(object)
+    )(_empty_plugin)
     copied.register(
         stage="executor", name="extra", description="extra", settings_parser=parser,
-    )(object)
+    )(_empty_plugin)
     original.register(
         stage="saver", name="later", description="later", settings_parser=parser,
-    )(object)
+    )(_empty_plugin)
     assert original.resolve("loader", "sample") is spec
-    assert copied.resolve("loader", "sample").factory is object
+    assert copied.resolve("loader", "sample").factory is _empty_plugin
     assert original.names("executor") == ()
     assert copied.names("saver") == ()
 
@@ -208,9 +216,9 @@ def test_default_registry_replacement_does_not_change_other_or_future_copies():
     first.register(
         stage="executor", name="openai-chat", description="local replacement",
         settings_parser=lambda value: value, replace=True,
-    )(object)
+    )(_empty_plugin)
     third = create_registry()
-    assert first.resolve("executor", "openai-chat").factory is object
+    assert first.resolve("executor", "openai-chat").factory is _empty_plugin
     assert second.resolve("executor", "openai-chat") is original
     assert third.resolve("executor", "openai-chat") is original
     assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 20

@@ -26,8 +26,10 @@ async def test_request_parameters_merge_once_per_trial_without_sharing_values(tm
     assert first == {**original, "request_parameters": {
         "top_p": 0.8, "stream": False, "thinking": {"enabled": False}, "temperature": 0.1,
     }}
+    assert isinstance(first, dict)
     first["request_parameters"]["thinking"]["enabled"] = True
     second = await dispatcher.emit(TRIAL_BEFORE_START, original)
+    assert isinstance(second, dict)
     assert second["request_parameters"]["thinking"] == {"enabled": False}
     assert original["request_parameters"] == {"top_p": 0.8, "stream": True}
     assert settings == original_settings

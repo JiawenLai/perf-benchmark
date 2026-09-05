@@ -200,12 +200,14 @@ class ExecutionEngine:
                 turn.fail(result.error or type(result.fatal_error).__name__)
             else:
                 turn.cancel(control.cancel_reason or self.ctx.cancellation.reason)
-        elif result.status == "succeeded":
-            turn.succeed()
-        elif result.status == "cancelled":
-            turn.cancel(result.error or "cancelled")
         else:
-            turn.fail(result.error or "request failed")
+            assert result is not None
+            if result.status == "succeeded":
+                turn.succeed()
+            elif result.status == "cancelled":
+                turn.cancel(result.error or "cancelled")
+            else:
+                turn.fail(result.error or "request failed")
         turn.scenario_passed = (
             all(control.assessments) if completed and control.assessments else None
         )
@@ -331,6 +333,12 @@ class ExecutionEngine:
 
 
 class TurnControl:
+    result: AttemptResult | None
+    signal: AttemptSignal | None
+    task: asyncio.Task | None
+    running: bool
+    stop_reason: str | None
+
     def __init__(self, engine, session, turn, history):
         self.engine, self.session, self.turn = engine, session, turn
         self.history = history
@@ -350,7 +358,7 @@ class TurnControl:
             raise RuntimeError("send requires a running Turn without an Attempt")
         return await self._execute(1, plan)
 
-    async def retry(self, delay, plan=None):
+    async def retry(self, delay_s: float, plan=None):
         if (
             self.running
             or self.turn.status != "running"
@@ -360,11 +368,11 @@ class TurnControl:
             raise RuntimeError("retry requires a completed failed Attempt in a running Turn")
         if not self.result.recoverable or self.result.fatal_error is not None:
             raise RuntimeError("runtime cannot safely retry this Attempt")
-        if not math.isfinite(delay) or delay < 0:
+        if not math.isfinite(delay_s) or delay_s < 0:
             raise ValueError("retry delay must be finite and nonnegative")
         self.running = True
         try:
-            await asyncio.sleep(delay)
+            await asyncio.sleep(delay_s)
         finally:
             self.running = False
         return await self._execute(self.result.attempt + 1, plan)
@@ -384,6 +392,7 @@ class TurnControl:
         ctx = engine.ctx
         plan = supplied_plan or engine.strategy.plan_attempt(turn, attempt)
         self.signal = AttemptSignal(plan)
+        assert self.task is not None
         self.signal.bind(self.task.cancel)
         prepared = None
         ticket = lease = None
@@ -470,6 +479,7 @@ class TurnControl:
         ):
             raise TypeError("runtime returned a result for another Attempt")
         if admitted:
+            assert lease is not None
             result.request.result_ready_ns = result_ready_ns
             result.request.trace_context = trace_context
             result.request.attempts = attempt

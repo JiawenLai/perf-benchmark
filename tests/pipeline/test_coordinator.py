@@ -5,6 +5,10 @@ from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.plugins import create_registry
 
 
+def _empty_plugin(settings):
+    return object()
+
+
 def test_builtin_registry_contains_all_stage_plugins() -> None:
     registry = create_registry()
     expected = {
@@ -41,12 +45,12 @@ def test_plugin_replacement_is_explicit() -> None:
             settings_parser=lambda value: value,
             **values,
         )
-    register("first")(object)
+    register("first")(_empty_plugin)
     first = registry.resolve("selector", "sample")
     with pytest.raises(ValueError, match="already registered"):
-        register("second")(object)
+        register("second")(_empty_plugin)
     assert registry.resolve("selector", "sample") is first
-    register("second", replace=True)(object)
+    register("second", replace=True)(_empty_plugin)
     assert registry.resolve("selector", "sample").description == "second"
 
 

@@ -152,7 +152,9 @@ def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
 
     first_metadata = first[0].turns[0].metadata
     second_metadata = second[0].turns[0].metadata
-    first_metadata["nested"]["labels"].append("mutated")
+    nested = first_metadata["nested"]
+    assert isinstance(nested, dict) and isinstance(nested["labels"], list)
+    nested["labels"].append("mutated")
     assert second_metadata["nested"] == {"labels": ["original"]}
     assert first[0].id == "trial-a:session-0"
     assert second[0].id == "trial-b:session-0"

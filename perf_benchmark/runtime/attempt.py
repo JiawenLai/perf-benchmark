@@ -66,6 +66,9 @@ def apply_control(result: AttemptResult, signal: AttemptSignal) -> None:
 
 
 class AttemptSignal:
+    trigger_ns: int | None
+    decision_ns: int | None
+    applied_ns: int | None
     """A worker can trigger once; the owning event loop performs the operation."""
 
     def __init__(self, plan: AttemptPlan):

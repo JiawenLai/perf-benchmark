@@ -1,3 +1,4 @@
+from typing import cast
 import asyncio
 from dataclasses import FrozenInstanceError, replace
 from threading import Event, get_ident
@@ -154,7 +155,9 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         )
     )
     collector.record_occupancy("in_flight", 2, 1)
-    original.metadata["nested"]["values"].append(99)
+    nested = original.metadata["nested"]
+    assert isinstance(nested, dict) and isinstance(nested["values"], list)
+    nested["values"].append(99)
     original.measurements.request.started_ns = 99
     original.usage["completion_tokens"] = 99
     result.request.started_ns = 999
@@ -221,7 +224,7 @@ async def test_invalid_metric_identities_fail_without_publication(stage_context,
             "duplicate": updates * 2,
             "unknown": [replace(updates[0], id="unknown")],
             "wrong_attempt": [replace(updates[0], attempt=3)],
-            "bad_metrics": [replace(updates[0], metrics=None)],
+            "bad_metrics": [replace(updates[0], metrics=cast(dict[str, MetricValue], None))],
         }[fault]
 
     backend.consume = consume

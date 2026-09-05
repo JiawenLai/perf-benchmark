@@ -4,6 +4,8 @@ import argparse
 import asyncio
 from contextlib import suppress
 from pathlib import Path
+from typing import cast
+from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 import socket
 import sys
 from time import monotonic, time
@@ -24,7 +26,9 @@ async def serve(args, settings):
     source = orjson.loads(args.saver_config) if args.saver_config else {
         "plugin": "sqlite", "settings": {"path": str(args.database)},
     }
-    plugin = create_registry().bind("saver", source["plugin"], source["settings"]).plugin
+    if not isinstance(source, dict) or not isinstance(source.get("plugin"), str) or not isinstance(source.get("settings"), dict):
+        raise ValueError("saver config must contain plugin and settings")
+    plugin = cast(SaverPlugin, create_registry().bind("saver", source["plugin"], source["settings"]).plugin)
     reader = await asyncio.to_thread(plugin.open_reader, str(args.database.resolve()))
     registry = CollectorRegistry()
     telemetry = Telemetry(registry)

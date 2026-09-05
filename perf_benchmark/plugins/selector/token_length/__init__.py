@@ -69,9 +69,11 @@ class TokenLengthSelector(SelectorPlugin):
             """,
                 [input_gt, output_lt],
             )
-            candidates, qualified = db.execute(
+            counts = db.execute(
                 "SELECT count(*), count(*) FILTER (WHERE qualified) FROM sessions"
             ).fetchone()
+            assert counts is not None
+            candidates, qualified = counts
             if qualified < limit:
                 raise ValueError(
                     f"only {qualified} of {candidates} candidates satisfy "

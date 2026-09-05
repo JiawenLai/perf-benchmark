@@ -1,3 +1,5 @@
+from typing import cast
+
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint,
     LoadProfile,
@@ -40,9 +42,9 @@ class SingleTurnClosedLoopScheduler(SchedulerBase):
     expected_turns = 1
 
     def trial_plans(self):
-        value = self.settings["max_concurrency"]
+        value = cast(int | tuple[int, ...], self.settings["max_concurrency"])
         values = value if isinstance(value, tuple) else (value,)
-        repetitions = self.settings["repetitions"]
+        repetitions = cast(int, self.settings["repetitions"])
         for maximum in values:
             point = f"max-concurrency-{maximum}"
             for repetition in range(1, repetitions + 1):

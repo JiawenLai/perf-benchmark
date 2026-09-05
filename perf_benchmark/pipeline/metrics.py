@@ -41,6 +41,7 @@ def _computed(fact, metrics):
             ),
             metadata=thaw_snapshot(fact.metadata), metrics=metrics,
         )
+    assert isinstance(fact, (AttemptFact, TurnFact))
     request = RequestMeasurements(
         attempts=fact.attempts, response_mode=fact.response_mode,
         target_ns=fact.target_ns, offered_ns=fact.offered_ns, admitted_ns=fact.admitted_ns,
@@ -52,6 +53,7 @@ def _computed(fact, metrics):
         result_ready_ns=fact.result_ready_ns, trace_context=fact.trace_context,
     )
     if isinstance(fact, AttemptFact):
+        assert fact.session_id is not None
         return ComputedAttemptResult(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, dict(fact.usage), metrics, fact.scenario_passed, fact.trigger_ns,

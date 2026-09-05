@@ -10,11 +10,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import random
 from time import perf_counter_ns
+from typing import cast
 
 from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import (
+    AttemptTicket as TicketIdentity,
     NextTurn,
     SchedulerPlugin,
     SchedulingStopped,
@@ -208,7 +210,8 @@ class BoundedAttemptGate:
             self.changed.notify_all()
             return ticket
 
-    async def admit(self, ticket: AttemptTicket) -> AttemptLease:
+    async def admit(self, ticket: TicketIdentity) -> AttemptLease:
+        ticket = cast(AttemptTicket, ticket)
         async with self.changed:
             await self.changed.wait_for(lambda: not ticket.queued or self.queue[0] is ticket)
             if ticket.queued:
@@ -226,7 +229,8 @@ class BoundedAttemptGate:
             self._completed,
         )
 
-    async def cancel(self, ticket: AttemptTicket) -> None:
+    async def cancel(self, ticket: TicketIdentity) -> None:
+        ticket = cast(AttemptTicket, ticket)
         async with self.changed:
             if ticket.queued:
                 self.queue.remove(ticket)
@@ -245,7 +249,8 @@ class StandardTurnStrategy:
             if plan.stop.duration_s is not None
             else None
         )
-        mode, seed = plan.load_profile.mode, int(settings.get("seed", 0))
+        mode, seed = plan.load_profile.mode, settings.get("seed", 0)
+        assert isinstance(seed, int)
         distribution = str(settings.get("arrival_distribution", "constant"))
         session_rate = plan.load_profile.target_session_rate
         request_rate = plan.load_profile.target_request_rate
@@ -296,10 +301,13 @@ class StandardTurnStrategy:
         return None
 
     def plan_attempt(self, turn: Turn, attempt: int) -> AttemptPlan:
-        return AttemptPlan(**self.settings.get("control", {}))
+        control = self.settings.get("control", {})
+        assert isinstance(control, Mapping)
+        return AttemptPlan(**control)
 
     def retry_delay(self, result: AttemptResult) -> float | None:
         retry = self.settings["retry"]
+        assert isinstance(retry, Mapping)
         return (
             float(retry["delay_s"])
             if result.status == "failed"
@@ -495,8 +503,10 @@ async def run_workload(
 class SchedulerBase(SchedulerPlugin):
     expected_turns: int
 
-    def __init__(self, settings: Mapping[str, object]) -> None:
-        self.settings = settings
+    def __init__(self, settings: object) -> None:
+        if not isinstance(settings, Mapping):
+            raise TypeError("Scheduler settings must be a mapping")
+        self.settings: Mapping[str, object] = settings
 
     def trial_plans(self) -> Iterable[TrialPlan]:
         raise NotImplementedError

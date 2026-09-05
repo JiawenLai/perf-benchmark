@@ -6,7 +6,7 @@ from pathlib import Path
 from perf_benchmark.plugins import create_registry
 
 
-def test_core_targets_6000_and_never_exceeds_8000_physical_lines():
+def test_core_targets_6000_and_never_exceeds_9000_physical_lines():
     root = Path(__file__).resolve().parents[2] / "perf_benchmark"
     registry = create_registry()
     concrete = {
@@ -17,7 +17,7 @@ def test_core_targets_6000_and_never_exceeds_8000_physical_lines():
     counts = Counter()
     excluded = Counter()
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.suffix not in {".py", ".sql"}:
+        if not path.is_file() or path.suffix not in {".py", ".sql", ".go"} or path.name.endswith("_test.go"):
             continue
         relative = path.relative_to(root)
         lines = len(path.read_text().splitlines())
@@ -29,7 +29,7 @@ def test_core_targets_6000_and_never_exceeds_8000_physical_lines():
             counts[relative.parts[0] if len(relative.parts) > 1 else "entrypoints"] += lines
     total = sum(counts.values())
     print(
-        f"core={total} (target=6000, hard_limit=8000): "
+        f"core={total} (target=6000, hard_limit=9000): "
         f"{dict(counts)}; excluded={dict(excluded)}"
     )
-    assert total <= 8000, f"core={dict(counts)}, excluded={dict(excluded)}"
+    assert total <= 9000, f"core={dict(counts)}, excluded={dict(excluded)}"

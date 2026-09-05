@@ -1,18 +1,17 @@
 from __future__ import annotations
+from typing import Any
 
 import asyncio
 import json
 import sqlite3
-from threading import Event, enumerate as active_threads
+from threading import enumerate as active_threads
 
-from aiohttp import StreamReader, web
+from aiohttp import web
 from aiohttp.test_utils import TestServer
-import orjson
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
-from perf_benchmark.runtime.response import StreamDecoderOverloaded
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -23,7 +22,7 @@ def _config(
     normalization_settings,
     base_url,
     database,
-):
+) -> dict[str, Any]:
     multi_turn = bool(normalization_settings.get("multi_turn"))
     scheduler = {
         "plugin": "multi-turn-closed-loop" if multi_turn else "single-turn-closed-loop",
@@ -236,7 +235,7 @@ async def test_stream_completion_and_safe_partial_results_are_persisted(
         assert secret not in str(run.diagnostics) + caplog.text + output.out + output.err
 
 
-@pytest.mark.parametrize("stop", ["disconnect", "cancel", "overload"])
+@pytest.mark.parametrize("stop", ["disconnect", "cancel"])
 async def test_interrupted_http_stream_keeps_partial_results_and_closes_resources(
     tmp_path,
     monkeypatch,
@@ -244,32 +243,8 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
     capsys,
     stop,
 ):
-    from perf_benchmark.runtime.response import CHUNK_QUEUE_CAPACITY
-
-    loop = asyncio.get_running_loop()
-    entered, pending, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    release = Event()
+    finished = asyncio.Event()
     cancellation = CancellationToken()
-    loads, iter_any = orjson.loads, StreamReader.iter_any
-
-    def blocked_loads(value):
-        if value == '{"test_barrier":true}':
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(10), "test did not release decoder"
-        return loads(value)
-
-    async def observed_reads(reader):
-        async for chunk in iter_any(reader):
-            if chunk.startswith(b": rejected"):
-                # The first offer beyond capacity fails before this callback releases the
-                # worker. Neither queue capacity nor offer behavior is mocked.
-                loop.call_soon(release.set)
-            yield chunk
-            if chunk.startswith(b": pending"):
-                pending.set()
-
-    monkeypatch.setattr(orjson, "loads", blocked_loads)
-    monkeypatch.setattr(StreamReader, "iter_any", observed_reads)
 
     async def complete(request):
         await request.read()
@@ -280,20 +255,12 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
             b'"usage":{"completion_tokens":2}}\n\n'
             b'data: {"test_barrier":true}\n\n'
         )
-        await asyncio.wait_for(entered.wait(), 10)
-        if stop == "overload":
-            for _ in range(CHUNK_QUEUE_CAPACITY - 1):
-                pending.clear()
-                await response.write(b": pending\n\n")
-                # Count real socket reads, not writes that HTTP could coalesce.
-                await asyncio.wait_for(pending.wait(), 10)
-            await response.write(b": rejected\n\n")
+        # A real Go reader consumes the prefix while this server keeps the body open.
+        await asyncio.sleep(0.1)
+        if stop == "cancel":
+            cancellation.cancel("user cancellation")
         else:
-            if stop == "cancel":
-                cancellation.cancel("user cancellation")
-            else:
-                request.transport.close()
-            release.set()
+            request.transport.close()
         await finished.wait()
         return response
 
@@ -318,14 +285,9 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
                 base_dir=tmp_path,
                 cancellation=cancellation,
             )
-            if stop == "overload":
-                with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
-                    await asyncio.wait_for(execution, 30)
-            else:
-                run = await asyncio.wait_for(execution, 30)
-                assert run.status == ("cancelled" if stop == "cancel" else "failed")
+            run = await asyncio.wait_for(execution, 30)
+            assert run.status == ("cancelled" if stop == "cancel" else "failed")
         finally:
-            release.set()
             finished.set()
 
     def read_results():
@@ -670,3 +632,70 @@ async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(
         assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
         assert connection.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
         assert connection.execute("SELECT count(*) FROM turns").fetchone() == (0,)
+
+
+async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_path):
+    from perf_benchmark.plugins import create_registry
+    from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
+    from perf_benchmark.runtime.go_executor import GoWorkerError
+
+    runtimes = []
+
+    class Captured(OpenAIChatExecutor):
+        async def create_runtime(self, trial, ctx):
+            runtime = await super().create_runtime(trial, ctx)
+            runtimes.append(runtime)
+            return runtime
+
+    registry = create_registry()
+    registry.register(
+        stage="executor", name="captured", description="capture managed worker",
+        settings_parser=registry.resolve("executor", "openai-chat").settings_parser,
+    )(Captured)
+    source, database = tmp_path / "worker.jsonl", tmp_path / "worker.db"
+    source.write_text("".join(json.dumps({
+        "id": f"request-{index}", "token_name": f"session-{index}",
+        "created": "2026-09-03T00:00:00Z", "messages": [{"role": "user", "content": "question"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+    }) + "\n" for index in range(2)))
+    calls = 0
+    finished = asyncio.Event()
+
+    def committed():
+        with sqlite3.connect(database) as connection:
+            return connection.execute("SELECT count(*) FROM turns WHERE status='succeeded'").fetchone()[0]
+
+    async def complete(request):
+        nonlocal calls
+        await request.read()
+        calls += 1
+        if calls == 1:
+            return web.Response(body=b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+                                content_type="text/event-stream")
+        async with asyncio.timeout(5):
+            while not await asyncio.to_thread(committed):
+                await asyncio.sleep(.01)
+        process = runtimes[0].worker.process
+        assert process is not None
+        process.kill()
+        await finished.wait()
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")), database)
+        config["pipeline"]["selector"]["settings"]["limit"] = 2
+        config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 2}
+        config["pipeline"]["executor"]["plugin"] = "captured"
+        try:
+            with pytest.raises(GoWorkerError):
+                await asyncio.wait_for(Coordinator(registry).execute(config, base_dir=tmp_path), 15)
+        finally:
+            finished.set()
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
+        assert connection.execute("SELECT count(*) FROM turns WHERE status='succeeded'").fetchone() == (1,)
+    assert calls == 2
+    assert runtimes[0].worker.pending == {}
+    assert runtimes[0].worker.process.returncode is not None

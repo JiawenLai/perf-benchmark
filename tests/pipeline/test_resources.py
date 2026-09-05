@@ -1,3 +1,4 @@
+from typing import Any
 from collections import Counter
 
 import pyarrow as pa
@@ -204,7 +205,7 @@ def pipeline_resources(*, fail=None, cancel=None):
             description="test resource boundary",
             settings_parser=parser,
         )(factory)
-    config = {
+    config: dict[str, Any] = {
         "logging": {"level": "WARNING"},
         "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES},
     }
@@ -251,8 +252,8 @@ async def test_omitted_stop_resolves_to_selector_session_count_before_persistenc
 
     saver = coordinator.registry.resolve("saver", "test").factory
     assert run.status == "succeeded"
-    assert saver.written_trial_parameters
-    for parameters in saver.written_trial_parameters:
+    assert getattr(saver, "written_trial_parameters")
+    for parameters in getattr(saver, "written_trial_parameters"):
         assert parameters["stop"] == {"session_count": 1}
         assert parameters["stop_source"] == "selector"
         assert parameters["on_exhausted"] == "error"
@@ -290,7 +291,7 @@ async def test_trial_request_parameters_are_validated_before_runtime(tmp_path, i
             calls.append("runtime")
             retained["thinking"]["enabled"] = True
             assert trial.request_parameters == {"thinking": {"enabled": False}}
-            return await executor({}).create_runtime(trial, ctx)
+            return await getattr(executor({}), "create_runtime")(trial, ctx)
 
     config["pipeline"]["executor"] = {"plugin": "inspect"}
     config["hooks"] = {"events": {"trial.before_start": [{"hook": "override"}]}}
@@ -322,7 +323,7 @@ async def test_configuration_constructs_only_selected_plugin_and_passes_settings
             bound_settings.append(dict(settings))
 
         async def create_runtime(self, trial, ctx):
-            return await executor({}).create_runtime(trial, ctx)
+            return await getattr(executor({}), "create_runtime")(trial, ctx)
 
     @coordinator.registry.register(
         stage="executor",

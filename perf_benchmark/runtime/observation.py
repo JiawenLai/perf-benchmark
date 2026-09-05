@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 class ObservationRuntime:
+    process: asyncio.subprocess.Process | None
+    channel: socket.socket | None
+    task: asyncio.Task[None] | None
+    degraded: bool
+
     def __init__(self, settings: ObservationSettings):
         self.settings = settings
         self.process = self.channel = self.task = None
@@ -61,6 +66,7 @@ class ObservationRuntime:
                 pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
+            assert self.process.stdout is not None
             async with asyncio.timeout(10):
                 response = await self.process.stdout.readline()
             if response != b"ready\n":
@@ -93,6 +99,7 @@ class ObservationRuntime:
         self.notify({"event": event.name})
 
     async def _sample(self, run):
+        assert self.process is not None
         while True:
             deadline = perf_counter() + 1
             await asyncio.sleep(1)

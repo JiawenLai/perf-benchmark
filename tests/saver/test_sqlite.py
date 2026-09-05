@@ -346,6 +346,7 @@ async def test_sqlite_saves_windowed_trial_and_generic_comparison_metrics(
     assert metrics["workload_rps"]["statistics"]["value"] == 3.0
     stored_trial = reader.trials(run.id)[0]
     assert stored_trial["parameters"] == {"plugin_private": "preserved-but-not-interpreted"}
+    assert stored_trial["load_profile"] is not None and stored_trial["scheduling"] is not None
     assert stored_trial["load_profile"]["target_concurrency"] == 2
     assert stored_trial["scheduling"]["demand_limited"] is False
     assert reader.comparison_points(run.id) == (

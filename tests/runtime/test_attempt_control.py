@@ -7,7 +7,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
-from perf_benchmark.core.models import Run, Session, Trial, Turn
+from perf_benchmark.core.models import ContextMode, Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import (
     ExecutorContext,
     MetricsContext,
@@ -62,7 +62,7 @@ async def execution(
     policy=None,
     executor=None,
     count=2,
-    mode="live",
+    mode: ContextMode = "live",
 ):
     run = Run(name="attempts")
     run.prepare()
@@ -345,7 +345,7 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
 
 @pytest.mark.parametrize("fragment", [1, 17, 65536])
 async def test_control_uses_business_events_across_network_chunks(fragment, trial_context):
-    from perf_benchmark.plugins.executor.openai_chat.response import ChatDecoder
+    from tests.runtime.test_http_response import MockDecoder
     from perf_benchmark.runtime.attempt import AttemptSignal
     from perf_benchmark.runtime.http import ReceivedChunk
     from perf_benchmark.runtime.response import StreamDecoderPool
@@ -357,7 +357,7 @@ async def test_control_uses_business_events_across_network_chunks(fragment, tria
     handle = pool.open(
         "turn",
         attempt=1,
-        decoder=ChatDecoder("sse", True),
+        decoder=MockDecoder("sse", True),
         mode="sse",
         signal=signal,
         on_terminal=lambda: None,
@@ -373,6 +373,7 @@ async def test_control_uses_business_events_across_network_chunks(fragment, tria
         await asyncio.wait_for(applied.wait(), 1)
         assert len(decoded.trace.samples) == 2
         assert signal.trigger_ns == 100
+        assert signal.decision_ns is not None and signal.applied_ns is not None
         assert signal.decision_ns <= signal.applied_ns
     finally:
         signal.close()
@@ -391,6 +392,7 @@ async def test_control_timer_starts_at_first_output_not_request(trial_context):
     signal.observe(1, first)
     await asyncio.wait_for(fired.wait(), 1)
     assert signal.trigger_ns == first + 20_000_000
+    assert signal.applied_ns is not None and signal.trigger_ns is not None
     assert signal.applied_ns >= signal.trigger_ns
     signal.close()
 

@@ -1,8 +1,13 @@
 """Shared numeric validation for frozen facts and plugin configuration."""
 
 import math
+from typing import Literal, overload
 
 
+@overload
+def positive_int(value: object, name: str, *, optional: Literal[False] = False) -> int: ...
+@overload
+def positive_int(value: object, name: str, *, optional: Literal[True]) -> int | None: ...
 def positive_int(value, name, *, optional=False):
     if optional and value is None:
         return None

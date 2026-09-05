@@ -114,7 +114,7 @@ class SQLiteResultReader:
         )
         if not rows:
             raise ValueError(f"run not found: {run_id}")
-        return dict(rows[0])
+        return RunSummary(**dict(rows[0]))
 
     def trials(self, run_id: str) -> tuple[TrialRecord, ...]:
         rows = self._rows(
@@ -133,7 +133,7 @@ class SQLiteResultReader:
         )
         output = []
         for row in rows:
-            comparison = None
+            comparison: ComparisonRecord | None = None
             if row["comparison_group_id"] is not None:
                 comparison = {
                     "group_id": row["comparison_group_id"],
@@ -183,7 +183,7 @@ class SQLiteResultReader:
     def run_ids(self) -> tuple[str, ...]:
         return tuple(row[0] for row in self._rows("SELECT run_id FROM runs ORDER BY rowid"))
 
-    def turn_records(self, run_id: str) -> tuple[dict[str, object], ...]:
+    def turn_records(self, run_id: str) -> tuple[dict[str, Any], ...]:
         rows = self._rows(
             "SELECT t.*,s.trial_id FROM turns t JOIN sessions s USING(session_id) "
             "JOIN trials r USING(trial_id) WHERE r.run_id=? ORDER BY r.ordinal,s.ordinal,t.ordinal",
@@ -219,7 +219,7 @@ class SQLiteResultReader:
     ) -> tuple[MetricWindowRecord, ...]:
         return tuple(
             map(
-                dict,
+                lambda row: MetricWindowRecord(**dict(row)),
                 self._rows(
                     """
             SELECT window,start_ns,end_ns,duration_s,availability,unavailable_reason
@@ -347,9 +347,9 @@ class _SQLiteBackend:
                 f" ON CONFLICT({primary}) DO UPDATE SET {updates}",
             )
 
-    def write_batch(self, items: Sequence[SaverRecord]) -> None:
+    def write_batch(self, records: Sequence[SaverRecord]) -> None:
         rows: dict[str, list[tuple]] = defaultdict(list)
-        for item in items:
+        for item in records:
             kind, payload = _database_row(self.run.id, item)
             rows[kind].append(_encode_row(payload))
         assert self.connection is not None

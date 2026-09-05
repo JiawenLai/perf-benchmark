@@ -10,10 +10,10 @@ from typing import Any
 
 import duckdb
 import pyarrow as pa
-from perf_benchmark.core.models import MetricWindowMeasurement
+from perf_benchmark.core.models import Metadata, MetricWindowMeasurement
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
-from perf_benchmark.pipeline.contracts.results import MetricPoint
+from perf_benchmark.pipeline.contracts.results import MetricPoint, MetricWindowRecord
 from perf_benchmark.pipeline.measurement import AttemptFact, SessionFact, OccupancyFact
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
@@ -344,6 +344,7 @@ class StandardMetricsBackend:
         return output
 
     def _flush_pending(self, *, force=False):
+        assert self.db is not None
         schemas = {
             "turns": (TURN_SCHEMA, 1000),
             "itl": (ITL_SCHEMA, 10000),
@@ -371,6 +372,7 @@ class StandardMetricsBackend:
             rows.clear()
 
     def _append(self, table, rows, schema):
+        assert self.db is not None
         self.db.register("batch_facts", _arrow_table(rows, schema))
         try:
             self.db.execute(f"INSERT INTO {table} SELECT * FROM batch_facts")
@@ -378,6 +380,7 @@ class StandardMetricsBackend:
             self.db.unregister("batch_facts")
 
     def finalize_trial(self, fact: TrialFact) -> TrialMetricReport:
+        assert self.db is not None
         self._flush_pending(force=True)
         trial_id = fact.trial_id
         target = fact.load_profile.target_concurrency
@@ -414,7 +417,7 @@ class StandardMetricsBackend:
             min_duration_s=self.min_duration_s,
         )
         points: list[MetricPoint] = []
-        window_rows: list[dict[str, object]] = []
+        window_rows: list[MetricWindowRecord] = []
         self._window_diagnostics: dict[str, dict[str, int]] = {}
         for window in windows:
             window_rows.append(
@@ -464,23 +467,15 @@ class StandardMetricsBackend:
             "FROM turns WHERE trial_id=?",
             [trial_id],
         )
-        diagnostics: dict[str, object] = dict(window_diagnostics)
-        diagnostics.update(
-            {
-                "itl_contract": "output_event_interval",
-                "window_cohorts": self._window_diagnostics,
-                "metric_windows": window_rows,
-                "metric_counts": {
-                    "offered": int(offered),
-                    "admitted": int(admitted),
-                    "succeeded": int(succeeded),
-                    "failed": int(failed),
-                    "cancelled": int(cancelled),
-                },
-            }
-        )
-        counts = diagnostics.pop("metric_counts")
-        diagnostics.pop("metric_windows")
+        diagnostics: Metadata = {
+            **window_diagnostics,
+            "itl_contract": "output_event_interval",
+            "window_cohorts": {name: {**values} for name, values in self._window_diagnostics.items()},
+        }
+        counts = {
+            "offered": int(offered), "admitted": int(admitted),
+            "succeeded": int(succeeded), "failed": int(failed), "cancelled": int(cancelled),
+        }
         overall = {
             (p.metric, p.statistic): p.value
             for p in points
@@ -501,6 +496,7 @@ class StandardMetricsBackend:
         )
 
     def release_trial(self, trial_id: str) -> None:
+        assert self.db is not None
         for rows in self._pending.values():
             rows[:] = (row for row in rows if row[0] != trial_id)
         for table in (
@@ -516,6 +512,7 @@ class StandardMetricsBackend:
         self,
         run_id: str,
     ) -> tuple[MetricPoint, ...]:
+        assert self.db is not None
         groups = self.db.execute("""
             SELECT comparison_id, max(expected), count(*),
                    count(*) FILTER (WHERE status='succeeded')
@@ -854,6 +851,7 @@ class StandardMetricsBackend:
     def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started):
         # One ranked aggregate over the latency/usage/session families. Cohorts stay
         # separate: request start for Turn statistics, Session start for Session stats.
+        assert self.db is not None
         rows = self.db.execute(
             """
             WITH trial AS (
@@ -920,7 +918,7 @@ class StandardMetricsBackend:
             row = by_name.get(name)
             count = row[0] if row else 0
             definition = METRIC_CATALOG[name]
-            stats = {"n": (count, None), "eligible_n": (eligible, None)}
+            stats: dict[str, tuple[float | None, str | None]] = {"n": (count, None), "eligible_n": (eligible, None)}
             if row:
                 stats.update(
                     {
@@ -984,7 +982,7 @@ class StandardMetricsBackend:
     def _usage_totals(
         self,
         where: str,
-        params: list[object],
+        params: Sequence[object],
         column: str,
         succeeded: int,
     ) -> tuple[int | None, int]:
@@ -1074,7 +1072,7 @@ class StandardMetricsBackend:
         trial_id: str,
         window: str,
         where: str,
-        params: list[object],
+        params: Sequence[object],
         duration: float,
         succeeded: int,
     ) -> list[MetricPoint]:
@@ -1214,6 +1212,7 @@ class StandardMetricsBackend:
         query: str,
         params: Sequence[object] = (),
     ) -> tuple[Any, ...]:
+        assert self.db is not None
         row = self.db.execute(query, params).fetchone()
         if row is None:
             raise RuntimeError("metrics aggregate query returned no row")

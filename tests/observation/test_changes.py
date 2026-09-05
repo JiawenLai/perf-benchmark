@@ -1,3 +1,5 @@
+from operator import setitem
+from typing import cast
 import asyncio
 from dataclasses import replace
 import sqlite3
@@ -27,7 +29,7 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
     with pytest.raises(ValueError):
         await asyncio.to_thread(reader.read_changes, replace(first.cursor, sequence=100000))
     with pytest.raises(TypeError):
-        first.changes[0].values["status"] = "failed"
+        setitem(cast(dict, first.changes[0].values), "status", "failed")
 
     def rollback():
         with sqlite3.connect(path) as db:

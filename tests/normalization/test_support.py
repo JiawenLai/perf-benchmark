@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 
 import pyarrow as pa
 import pytest
@@ -19,6 +20,13 @@ from perf_benchmark.pipeline.streaming import NormalizationHost
 class _Source:
     def __init__(self, rows):
         self.rows = rows
+
+    @property
+    def schema(self):
+        return pa.RecordBatch.from_pylist(self.rows).schema
+
+    async def close(self):
+        pass
 
     async def batches(self):
         yield pa.RecordBatch.from_pylist(self.rows)
@@ -70,10 +78,9 @@ async def test_normalization_emits_metadata_and_appends_bodies(run_context) -> N
 
 async def test_normalization_reports_bad_source_record(run_context) -> None:
     class Normalization(RecordNormalizationPlugin):
-        def normalize_record(self, record, source_order):
+        def normalize_record(self, record, source_order) -> Iterator[TurnDraft]:
             del record, source_order
             raise ValueError("bad row")
-            yield
 
     run = Run(name="normalization")
     run_ctx = run_context("normalization", {}, run)

@@ -78,6 +78,10 @@ class _StageLifecycle:
 class _Results:
     """One result cluster shared by success and partial-result finalization."""
 
+    sink: SaverRuntime | None
+    metrics: MetricsRuntime | None
+    metrics_finalized: bool
+
     def __init__(self, stages):
         self.stages = stages
         self.sink = self.metrics = None
@@ -85,11 +89,13 @@ class _Results:
 
     async def finalize_metrics(self, run):
         if self.metrics is not None and not self.metrics_finalized:
+            assert self.sink is not None
             points = await self.metrics.finalize(run)
             await self.sink.write_metric_points(points)
             self.metrics_finalized = True
 
     async def finalize_saver(self, run, status):
+        assert self.sink is not None
         reader = await self.sink.finalize(run)
         await self.stages.emit("saver.transaction.committed", location=self.sink.artifact.location)
         await self.stages.complete("saver", status=status)

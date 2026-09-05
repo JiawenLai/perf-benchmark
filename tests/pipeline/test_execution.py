@@ -340,16 +340,15 @@ async def test_cancellation_closes_each_attempt_phase(phase, trial_context):
         settings={"retry": {"max_attempts": 2, "delay_s": 60}},
     )
     if phase == "admission":
-        original = strategy.attempts.admit
+        original_admit = strategy.attempts.admit
 
         async def admit(ticket):
             entered.set()
             await asyncio.Event().wait()
-            return await original(ticket)
+            return await original_admit(ticket)
 
         strategy.attempts.admit = admit
     elif phase == "retry":
-        original = strategy.run_turn
 
         async def retry(turn, control):
             await control.send()

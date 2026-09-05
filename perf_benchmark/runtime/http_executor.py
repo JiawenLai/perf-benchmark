@@ -22,7 +22,7 @@ from perf_benchmark.pipeline.contracts.executor import (
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.attempt import apply_control, receive_result
 from perf_benchmark.runtime.http import HttpTransport, PreparedBody
-from perf_benchmark.runtime.response import Playback, StreamDecoderOverloaded, StreamDecoderPool
+from perf_benchmark.runtime.response import ResponseDecoder, Playback, StreamDecoderOverloaded, StreamDecoderPool
 
 
 @dataclass(slots=True)
@@ -54,16 +54,16 @@ class PreparedRequest:
             await self.body.close()
 
 
-class HttpExecutorPlugin(ExecutorPlugin):
+class HttpRequestPlugin(ExecutorPlugin):
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
 
     def validate_observation(self):
-        if any(key.lower() in {"traceparent", "tracestate"} for key in self.settings.get("headers", {})):
+        headers = self.settings.get("headers", {})
+        if not isinstance(headers, Mapping):
+            raise TypeError("Executor headers must be a mapping")
+        if any(key.lower() in {"traceparent", "tracestate"} for key in headers):
             raise ValueError("managed tracing conflicts with Executor trace headers")
-
-    async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext):
-        return HttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation)
 
     def settings_for_trial(self, trial: ExecutorTrial) -> Mapping[str, object]:
         if trial.request_parameters:
@@ -75,11 +75,18 @@ class HttpExecutorPlugin(ExecutorPlugin):
         self, value: AttemptInput, settings: Mapping[str, object]
     ) -> HttpRequestSpec: ...
 
+
+class HttpExecutorPlugin(HttpRequestPlugin):
+    async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext):
+        return HttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation)
+
     @abstractmethod
-    def create_decoder(self, request: HttpRequestSpec): ...
+    def create_decoder(self, request: HttpRequestSpec) -> ResponseDecoder: ...
 
 
 class HttpExecutorRuntime:
+    decoder: StreamDecoderPool | None
+
     def __init__(self, plugin, settings, cancellation):
         self.plugin, self.settings = plugin, dict(settings)
         self.cancellation = cancellation
@@ -134,11 +141,14 @@ class HttpExecutorRuntime:
         prepared = PreparedRequest(value, spec, body, None, request_facts)
         self._prepared[id(prepared)] = prepared
         try:
-            prepared.decoder = self.plugin.create_decoder(spec)
+            prepared.decoder = self._create_response_decoder(spec)
         except BaseException:
             await self.release(prepared)
             raise
         return prepared
+
+    def _create_response_decoder(self, spec):
+        return self.plugin.create_decoder(spec)
 
     async def release(self, prepared):
         if self._prepared.pop(id(prepared), None) is not None:
@@ -155,7 +165,9 @@ class HttpExecutorRuntime:
         result.request.response_mode = "stream" if prepared.spec.streaming else "non_stream"
         request = handle = None
         error = None
-        signal.bind(asyncio.current_task().cancel)
+        task = asyncio.current_task()
+        assert task is not None
+        signal.bind(task.cancel)
         try:
             spec = prepared.spec
             request = self.transport.request(
@@ -172,6 +184,7 @@ class HttpExecutorRuntime:
                     result.retryable = response.status in {429, 502, 503, 504}
                 else:
                     loop = asyncio.get_running_loop()
+                    assert self.decoder is not None
                     handle = self.decoder.open(
                         value.turn.id,
                         attempt=value.attempt,

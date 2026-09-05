@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -50,7 +50,7 @@ class SelectorPlugin(ABC):
 
 
 @contextmanager
-def metadata_query(table: pa.Table) -> Iterator[duckdb.DuckDBPyConnection]:
+def metadata_query(table: pa.Table) -> Generator[duckdb.DuckDBPyConnection, None, None]:
     """Expose canonical metadata plus a stable zero-based input ordinal."""
 
     with duckdb.connect(config={"threads": 1}) as db:

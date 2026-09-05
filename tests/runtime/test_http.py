@@ -1,6 +1,8 @@
 from time import perf_counter_ns
 
 import pytest
+import aiohttp
+from unittest.mock import Mock
 
 from perf_benchmark.runtime.http import HttpResponse, HttpTransport, PreparedBody, RequestTiming
 
@@ -17,7 +19,7 @@ async def test_response_timestamps_each_raw_chunk_before_consumer_work(monkeypat
 
     ticks = iter((11, 22))
     monkeypatch.setattr("perf_benchmark.runtime.http.perf_counter_ns", lambda: next(ticks))
-    chunks = HttpResponse(Response(), RequestTiming(1)).chunks()
+    chunks = HttpResponse(Mock(spec=aiohttp.ClientResponse, status=200, content=Content()), RequestTiming(1)).chunks()
 
     first = await anext(chunks)
     assert (first.data, first.received_ns) == (b"first", 11)
@@ -53,7 +55,7 @@ async def test_http_transport_starts_timing_immediately_before_post() -> None:
             return Request()
 
     transport = HttpTransport(1)
-    transport._session = Session()
+    transport._session = Mock(spec=aiohttp.ClientSession, request=Session().request)
     request = transport.request(
         "http://example.test",
         body=PreparedBody((b"{", b"}"), 2),
@@ -103,7 +105,7 @@ async def test_http_payload_releases_mmap_view_after_socket_write() -> None:
 
     view = memoryview(bytearray(b"body"))
     transport = HttpTransport(1)
-    transport._session = Session()
+    transport._session = Mock(spec=aiohttp.ClientSession, request=Session().request)
     request = transport.request(
         "http://example.test",
         body=PreparedBody((view,), 4),

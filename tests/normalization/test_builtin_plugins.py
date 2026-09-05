@@ -54,6 +54,13 @@ class _Source:
     def __init__(self, records):
         self.records = records
 
+    @property
+    def schema(self):
+        return pa.Table.from_pylist(self.records).schema.append(pa.field(SOURCE_ORDER_COLUMN, pa.int64()))
+
+    async def close(self):
+        pass
+
     async def batches(self):
         table = pa.Table.from_pylist(self.records)
         orders = pa.array(range(len(self.records)), type=pa.int64())

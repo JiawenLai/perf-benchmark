@@ -41,6 +41,9 @@ class Plugin:
     def create_backend(self, run, ctx):
         return self.backend
 
+    def open_reader(self, location):
+        raise NotImplementedError("this test exercises writes only")
+
 
 async def test_saver_runtime_owns_queue_and_passes_only_immutable_records(stage_context):
     run = Run(id="run", name="runtime")
@@ -48,7 +51,9 @@ async def test_saver_runtime_owns_queue_and_passes_only_immutable_records(stage_
     runtime = await SaverRuntime.create(Plugin(backend), run, stage_context("saver"))
     session = Session(id="session", trial_id="trial", turns=[], metadata={"labels": ["a"]})
     await runtime.write_session(session)
-    session.metadata["labels"].append("changed")
+    labels = session.metadata["labels"]
+    assert isinstance(labels, list)
+    labels.append("changed")
     await runtime.flush()
 
     record = backend.records[0]

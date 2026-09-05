@@ -94,6 +94,7 @@ def analyze(sessions, tokenizer, destination, *, keep_seeds=False):
         db.read_parquet(str(destination / "lengths.parquet")).create_view("lengths")
         summary = db.sql("""SELECT min(input),avg(input),max(input),quantile_cont(input,0.5),
             quantile_cont(input,0.95),count(reference_output),count(requested_output) FROM lengths""").fetchone()
+    assert summary is not None
     (destination / "token-parts.parquet").unlink()
     (destination / "prefix-parts.parquet").unlink()
     manifest = {

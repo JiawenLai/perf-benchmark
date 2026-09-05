@@ -25,7 +25,7 @@
 - 不保留向后兼容。删除废弃的 API、路径、配置、别名、fallback 和 migration 代码。
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
 - 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
-- 核心生产源码以 6,000 物理行为设计目标，8,000 行为 CI 硬门槛，包含空行、注释、docstring 和手写 SQL。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共 Host/support；排除具体 Plugin 实现目录、corpus、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
+- 核心生产源码以 6,000 物理行为设计目标，9,000 行为 CI 硬门槛，统一统计 Python、Go、手写 SQL 及空行、注释、docstring。纳入 app/core/pipeline/runtime/hooks、入口、Plugin 注册与公共 Host/support；排除具体 Plugin 实现目录、corpus、测试、示例与基准脚本。新增公共能力计入核心，不通过压缩排版或移动公共代码规避检查。统计门槛在 tests/core/test_code_size.py。
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
@@ -137,7 +137,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Normalization 定义 `session_id`、`turn_order_key` 和 `created_at`；Selector 执行排序、过滤、limit 和最终 ordinal。
 - Normalized/Selected Arrow schema 只保存类型化 `PayloadRef` 与 metadata，不复制正文。
 - PreparedCorpus 持有 sealed BlobStore 和不可变 plans，并为每个 Trial 重放 Session；不使用 ReplayStore。
-- Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 HTTP socket 反压。
+- Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 IPC 与 HTTP socket 反压。openai-chat 的独立 Go 进程持有当前 Attempt 的正文缓冲、收流与解码资源；修改该边界时阅读 docs/plugin-runtime.md 的 Go HTTP 执行契约。
 - ExecutionEngine 独占 Attempt prepare/execute/release、Session/runtime close 和 continuation 生命周期，确保 release/close exactly once。
 - Scheduler 只保留 `TrialPlan.resources.ready_capacity` 指定的有界 ready window；内置有并发上限的模式令其等于并发数，无并发上限的 open-loop 令其等于 pending request 上限。不得增加更前置的正文预取层或每请求读取队列。
 - 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
@@ -220,5 +220,7 @@ uv run pytest
 ```bash
 PERF_BENCHMARK_REAL_E2E=1 uv run pytest
 ```
+
+修改 Go 执行进程时，另外在 `perf_benchmark/` 下执行 `go test -race ./runtime/goprocess ./plugins/executor/openai_chat/go`。
 
 只有相关行为测试通过、没有 warning，并且不存在废弃接口或路径残留时，修改才算完成。

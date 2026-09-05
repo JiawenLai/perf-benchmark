@@ -3,6 +3,7 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,6 +53,7 @@ def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
                 )
             )
         assert appended == [("occupancy", 4000)]
+        assert backend.db is not None
         assert backend.db.execute("SELECT count(*) FROM occupancy").fetchone() == (4000,)
     finally:
         backend.close()
@@ -61,16 +63,14 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
     fixture = json.loads(
         Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()
     )
-    facts = [
-        TurnFact(**{
-            **row,
-            "target_ns": row["offered_ns"],
-            "admitted_ns": row["request_ns"],
+    facts = []
+    for row in fixture["facts"]:
+        values: dict[str, Any] = {
+            **row, "target_ns": row["offered_ns"], "admitted_ns": row["request_ns"],
             "turn_started_ns": row["offered_ns"],
             "response_samples": tuple(map(tuple, row["response_samples"])),
-        })
-        for row in fixture["facts"]
-    ]
+        }
+        facts.append(TurnFact(**values))
     backend = StandardMetrics(
         {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}
     ).create_backend()

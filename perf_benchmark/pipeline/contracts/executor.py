@@ -132,9 +132,7 @@ class AttemptInput:
             index = next(index for index, item in enumerate(session.turns) if item is turn)
         except StopIteration:
             raise ValueError(f"Turn is not part of Session: {turn.id}") from None
-        history = {
-            str(turn_id): bytes(value) for turn_id, value in live_history.items()
-        }
+        history = dict(live_history)
         return cls(
             session=ExecutorSession(session.id, freeze_snapshot(session.metadata)),
             turn=ExecutorTurn.capture(turn),
@@ -181,6 +179,7 @@ class AttemptResult:
 
 
 class AttemptControl(Protocol):
+    plan: AttemptPlan
     action: str
     origin: str
     trigger_ns: int | None

@@ -6,6 +6,7 @@ import pytest
 SPEC = importlib.util.spec_from_file_location(
     "observation_comparison", Path(__file__).resolve().parents[2] / "benchmarks/observation.py",
 )
+assert SPEC is not None and SPEC.loader is not None
 BENCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BENCH)
 

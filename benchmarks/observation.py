@@ -13,6 +13,7 @@ from random import Random
 from statistics import median
 import subprocess
 import sys
+from typing import Any
 
 
 def guard_errors(record):
@@ -117,7 +118,7 @@ def main():
                         capture_output=True, text=True, timeout=args.warmup + args.duration + 2 * chunks / args.rate + 90,
                     )
                     values = [json.loads(line) for line in completed.stdout.splitlines() if line.startswith("{")]
-                    record = values[0] if len(values) == 1 else {"fatal": "invalid benchmark output"}
+                    record: dict[str, Any] = values[0] if len(values) == 1 else {"fatal": "invalid benchmark output"}
                     record.update(variant=variant, round=repetition + 1, concurrency=concurrency, chunks=chunks,
                                   exit_code=completed.returncode, stderr=completed.stderr[-8000:])
                     record["guards"] = guard_errors(record)

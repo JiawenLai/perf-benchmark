@@ -5,7 +5,7 @@ from types import MappingProxyType
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter_ns
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, overload
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -27,6 +27,12 @@ def freeze_snapshot(value: Any) -> Any:
     return value
 
 
+@overload
+def thaw_snapshot(value: Mapping) -> dict[str, Any]: ...
+@overload
+def thaw_snapshot(value: list | tuple) -> list[Any]: ...
+@overload
+def thaw_snapshot(value: object) -> object: ...
 def thaw_snapshot(value):
     """Make a mutable copy of a frozen configuration or fact mapping."""
     if isinstance(value, Mapping):

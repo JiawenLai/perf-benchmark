@@ -1,8 +1,6 @@
-import asyncio
+from typing import Any
 import json
-from threading import Event, current_thread
 from copy import deepcopy
-import traceback
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -15,17 +13,10 @@ from perf_benchmark.pipeline.contracts.executor import (
     ExecutorTrial,
 )
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
-from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+from pathlib import Path
+from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.plugins.executor import openai_chat
 from perf_benchmark.runtime.attempt import AttemptSignal
-from perf_benchmark.plugins.executor.openai_chat.response import ChatDecoder
-from perf_benchmark.runtime import response as response_runtime
-from perf_benchmark.runtime.response import (
-    CHUNK_QUEUE_CAPACITY,
-    StreamDecoderOverloaded,
-    StreamDecoderPool,
-)
-from perf_benchmark.runtime.http import ReceivedChunk
-from perf_benchmark.runtime.sse import MAX_EVENT_BYTES
 
 
 def _plugin(settings):
@@ -34,7 +25,7 @@ def _plugin(settings):
 
 def _runtime(settings, ctx):
     plugin = _plugin(settings)
-    return HttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation)
+    return GoHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, Path(openai_chat.__file__).with_name("go"))
 
 
 def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1):
@@ -91,41 +82,8 @@ async def _execute(runtime, session, turn, ctx, live_history=None):
     )
 
 
-async def _response_runtime(response, ctx, turn):
-    runtime = _runtime({"base_url": "http://example.test", "model": "test"}, ctx)
-    await runtime.prepare()
-    response.status = 200
-    response.request_started_ns = 1
-
-    class Request:
-        request_started_ns = 1
-
-        async def __aenter__(self):
-            return response
-
-        async def __aexit__(self, *args):
-            pass
-
-    runtime.transport.request = lambda *args, **kwargs: Request()
-    return runtime
 
 
-async def _decode_chunks(chunks):
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", True),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    try:
-        for chunk in chunks:
-            handle.offer(chunk)
-        return await handle.finish()
-    finally:
-        await pool.close()
 
 
 @pytest.mark.parametrize("policy", [None, "fixed", "natural"])
@@ -184,7 +142,7 @@ async def test_trial_request_parameters_preserve_output_contract(
     turn = await _turn(ctx, "turn", "input")
     turn.metadata["dataset_output_policy"] = policy
     ctx.payloads.seal()
-    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
     runtime = await _plugin(settings).create_runtime(
         ExecutorTrial("trial", overrides),
         stage_context("executor", {"base_url": "http://127.0.0.1:1", "model": "test"}),
@@ -249,424 +207,28 @@ async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
         ctx.payloads.close()
 
 
-@pytest.mark.parametrize(
-    "tail",
-    [
-        b"",
-        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
-        b"data: [DONE]",
-        b"data: [DONE]\n",
-    ],
-)
-async def test_decoder_requires_complete_done_and_keeps_partial_results(tail):
-    decoded = await _decode_chunks(
-        [
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
-                b'data: {"usage":{"completion_tokens":1}}\n\n' + tail,
-                10,
-            )
-        ]
-    )
-    assert isinstance(decoded.error, RuntimeError)
-    assert "before [DONE]" in str(decoded.error)
-    assert decoded.trace.samples == ((1, 10, 2),)
-    assert decoded.content.usage == {"completion_tokens": 1}
-    assert decoded.content.continuation_payload is None
 
 
-@pytest.mark.parametrize(
-    "bad_event",
-    [
-        b'{"secret-response-body": bad}',
-        b'{"error":{"message":"secret-response-body"}}',
-    ],
-)
-async def test_protocol_errors_are_body_free_and_preserve_same_chunk_prefix(bad_event):
-    decoded = await _decode_chunks(
-        [
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"ok"}}],'
-                b'"usage":{"completion_tokens":1}}\n\ndata: ' + bad_event + b"\n\n",
-                10,
-            )
-        ]
-    )
-    assert isinstance(decoded.error, RuntimeError)
-    assert "secret-response-body" not in "".join(traceback.format_exception(decoded.error))
-    assert decoded.trace.samples == ((1, 10, 2),)
-    assert decoded.content.usage == {"completion_tokens": 1}
-    assert decoded.content.continuation_payload is None
 
 
-async def test_delayed_decoder_keeps_framing_times_and_stops_at_done(monkeypatch):
-    from perf_benchmark.plugins.executor.openai_chat import response
-
-    loop = asyncio.get_running_loop()
-    entered, release = asyncio.Event(), Event()
-    loads = response.orjson.loads
-
-    def delayed_loads(value):
-        loop.call_soon_threadsafe(entered.set)
-        assert release.wait(5), "test did not release decoder"
-        return loads(value)
-
-    monkeypatch.setattr(response.orjson, "loads", delayed_loads)
-    task = asyncio.create_task(
-        _decode_chunks(
-            [
-                ReceivedChunk(b'data: {"choices":\ndata: [{"delta":{"content":"ok"}}]}\n', 10),
-                ReceivedChunk(b'\ndata: {"choices":[{"delta":{"content":"z"}}]}\n\n', 20),
-                ReceivedChunk(b"data: [DONE]\r", 30),
-                ReceivedChunk(b"\n\rdata: {bad}\n\n", 40),
-                ReceivedChunk(b"data: " + b"x" * (MAX_EVENT_BYTES + 1), 99),
-            ]
-        )
-    )
-    try:
-        await asyncio.wait_for(entered.wait(), 5)
-    finally:
-        release.set()
-        decoded = await task
-    assert decoded.error is None
-    assert decoded.trace.samples == ((1, 20, 2), (2, 20, 1))
-    assert decoded.completed_ns == 40
-    assert json.loads(decoded.content.continuation_payload)["content"] == "okz"
 
 
-async def test_done_without_semantic_output_is_not_success():
-    decoded = await _decode_chunks(
-        [
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: [DONE]\n\n',
-                10,
-            )
-        ]
-    )
-    assert isinstance(decoded.error, RuntimeError)
-    assert "without output chunks" in str(decoded.error)
-    assert decoded.trace.samples == ()
 
 
-async def test_decoder_overload_cancels_run_after_publishing_partial_trace(
-    monkeypatch,
-    trial_context,
-):
-    from perf_benchmark.plugins.executor.openai_chat import response
-
-    loop = asyncio.get_running_loop()
-    entered, release = asyncio.Event(), Event()
-    loads = response.orjson.loads
-
-    def blocked_loads(value):
-        if value == '{"blocked":true}':
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(5), "test did not release decoder"
-        return loads(value)
-
-    monkeypatch.setattr(response.orjson, "loads", blocked_loads)
-
-    class Response:
-        async def chunks(self):
-            yield ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: {"blocked":true}\n\n',
-                10,
-            )
-            await asyncio.wait_for(entered.wait(), 5)
-            for _ in range(CHUNK_QUEUE_CAPACITY - 1):
-                yield ReceivedChunk(b": pending\n", 20)
-            # The next offer runs synchronously before releasing the worker.
-            loop.call_soon(release.set)
-            yield ReceivedChunk(b": rejected\n", 30)
-
-        def close(self):
-            pass
-
-    class Recorder:
-        def record_turn(self, turn, trace=None):
-            self.trace = trace
-
-    ctx = trial_context("executor")
-    ctx.measurements = Recorder()
-    turn = await _turn(ctx, "turn", "question")
-    ctx.payloads.seal()
-    runtime = await _response_runtime(Response(), ctx, turn)
-    try:
-        result = await _execute(runtime, Session(turns=[turn]), turn, ctx)
-        assert isinstance(result.fatal_error, StreamDecoderOverloaded)
-    finally:
-        release.set()
-        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
-            await runtime.close()
-    assert ctx.cancellation.is_cancelled()
-    assert result.trace.samples == ((1, 10, 2),)
-    assert result.request.first_output_ns == 10
 
 
-async def test_decoder_preserves_timestamps_across_fragmented_events(
-    monkeypatch,
-) -> None:
-    from perf_benchmark.plugins.executor.openai_chat import response
-
-    parser_threads = []
-    loads = response.orjson.loads
-    feed = response_runtime._DecodeState.feed
-    loop = asyncio.get_running_loop()
-    entered, release = asyncio.Event(), Event()
-
-    def paused_feed(state, chunk):
-        if not release.is_set():
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(5), "test did not release decoder"
-        return feed(state, chunk)
-
-    def tracked_loads(value):
-        parser_threads.append(current_thread().name)
-        return loads(value)
-
-    monkeypatch.setattr(response.orjson, "loads", tracked_loads)
-    monkeypatch.setattr(response_runtime._DecodeState, "feed", paused_feed)
-    closed = []
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", True),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: closed.append(True),
-    )
-    try:
-        handle.offer(
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"hel',
-                10,
-            )
-        )
-        # A single response can deliver several fragments before its worker runs.
-        # Block before parsing: no JSON failure or previous request can cause this.
-        await asyncio.wait_for(entered.wait(), 5)
-        handle.offer(
-            ReceivedChunk(
-                b'lo"}}]}\n\ndata: {"choices":[{"delta":{"reasoning":"x"}}]}\n\n',
-                20,
-            )
-        )
-        handle.offer(
-            ReceivedChunk(
-                b'data: {"choices":[],"usage":{"prompt_tokens":2,'
-                b'"completion_tokens":2}}\n\ndata: [DO',
-                30,
-            )
-        )
-        handle.offer(ReceivedChunk(b"NE]\n\n", 40))
-        release.set()
-        decoded = await handle.finish()
-    finally:
-        release.set()
-        await pool.close()
-
-    assert decoded.error is None
-    assert decoded.content.continuation_payload == (
-        b'{"role":"assistant","content":"hello","reasoning_content":"x"}'
-    )
-    assert decoded.content.output_chars == 6
-    assert decoded.content.usage == {"prompt_tokens": 2, "completion_tokens": 2}
-    assert tuple(decoded.trace.samples) == ((1, 20, 5), (2, 20, 1))
-    assert decoded.completed_ns == 40
-    assert closed == [True]
-    assert parser_threads
-    assert all(name.startswith("perf-stream-decoder") for name in parser_threads)
 
 
-async def test_decoder_returns_partial_trace_with_parse_error() -> None:
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", False),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    try:
-        handle.offer(
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
-                10,
-            )
-        )
-        handle.offer(ReceivedChunk(b"data: {bad}\n\n", 20))
-        decoded = await handle.finish()
-    finally:
-        await pool.close()
-
-    assert tuple(decoded.trace.samples) == ((1, 10, 2),)
-    assert isinstance(decoded.error, RuntimeError)
-    assert "invalid OpenAI stream event" in str(decoded.error)
 
 
-async def test_decoder_counts_only_semantic_output_events() -> None:
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", True),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    try:
-        handle.offer(
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
-                b'data: {"choices":[{"delta":{"content":""}}]}\n\n'
-                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
-                b'"id":"call-1","type":"function","function":'
-                b'{"name":"search","arguments":"{\\"q\\":"}}]}}]}\n\n',
-                10,
-            )
-        )
-        handle.offer(
-            ReceivedChunk(
-                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
-                b'"function":{"arguments":"\\"x\\"}"}}]}}]}\n\n'
-                b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
-                b'data: {"choices":[],"usage":{"completion_tokens":2}}\n\n'
-                b"data: [DONE]\n\n",
-                20,
-            )
-        )
-        decoded = await handle.finish()
-    finally:
-        await pool.close()
-
-    assert decoded.error is None
-    assert tuple(decoded.trace.samples) == ((1, 10, 11), (2, 20, 4))
-    assert decoded.content.output_chars == 15
-    assert decoded.content.usage == {"completion_tokens": 2}
-    assert json.loads(decoded.content.continuation_payload) == {
-        "role": "assistant",
-        "content": "",
-        "tool_calls": [
-            {
-                "id": "call-1",
-                "type": "function",
-                "function": {"name": "search", "arguments": '{"q":"x"}'},
-            }
-        ],
-    }
 
 
-async def test_non_streaming_decoder_uses_last_raw_chunk_as_completion() -> None:
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="json",
-        attempt=1,
-        decoder=ChatDecoder("json", False),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    try:
-        body = (
-            b'{"choices":[{"message":{"role":"assistant",'
-            b'"content":"answer"}}],"usage":{"completion_tokens":1}}'
-        )
-        handle.offer(ReceivedChunk(body[:31], 10))
-        handle.offer(ReceivedChunk(body[31:], 20))
-        decoded = await handle.finish()
-    finally:
-        await pool.close()
-
-    assert decoded.error is None
-    assert decoded.completed_ns == 20
-    assert decoded.trace.samples == ()
-    assert decoded.content.output_chars == len("answer")
 
 
-async def test_decoder_offer_fails_instead_of_waiting_when_saturated() -> None:
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", False),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    for _ in range(CHUNK_QUEUE_CAPACITY):
-        assert pool.chunk_slots.acquire(blocking=False)
-    try:
-        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
-            handle.offer(ReceivedChunk(b"data: x\n", 10))
-    finally:
-        for _ in range(CHUNK_QUEUE_CAPACITY):
-            pool.chunk_slots.release()
-        await handle.finish()
-        with pytest.raises(StreamDecoderOverloaded, match="measurement is invalid"):
-            await pool.close()
-        await pool.close()
 
 
-async def test_decoder_rejects_oversized_event() -> None:
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        mode="sse",
-        attempt=1,
-        decoder=ChatDecoder("sse", False),
-        signal=AttemptSignal(AttemptPlan()),
-        on_terminal=lambda: None,
-    )
-    try:
-        handle.offer(
-            ReceivedChunk(
-                b"data: " + b"x" * (MAX_EVENT_BYTES + 1) + b"\n",
-                10,
-            )
-        )
-        decoded = await handle.finish()
-    finally:
-        await pool.close()
-
-    assert isinstance(decoded.error, RuntimeError)
-    assert "exceeds 1 MiB" in str(decoded.error)
 
 
-async def test_transport_failure_keeps_partial_stream_trace(trial_context) -> None:
-    class Response:
-        async def chunks(self):
-            yield ReceivedChunk(
-                b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
-                10,
-            )
-            raise ConnectionError("disconnected")
-
-        def close(self):
-            pass
-
-    class Recorder:
-        def __init__(self):
-            self.traces = []
-
-        def record_turn(self, turn, trace=None):
-            self.traces.append(trace)
-
-    run = Run(name="partial")
-    ctx = trial_context("executor", run=run)
-    recorder = Recorder()
-    ctx.measurements = recorder
-    turn = await _turn(ctx, "turn", "question")
-    ctx.payloads.seal()
-    runtime = await _response_runtime(Response(), ctx, turn)
-    try:
-        result = await _execute(runtime, Session(turns=[turn]), turn, ctx)
-    finally:
-        await runtime.close()
-    assert result.status == "failed"
-    assert result.error_origin == "transport"
-    assert result.trace.samples == ((1, 10, 2),)
 
 
 async def test_executor_creates_unprepared_runtime(trial_context, stage_context):
@@ -715,7 +277,7 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
     for session in (original, replay, peer, disabled):
         session.link()
 
-    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
     disabled_settings = {**settings, "cache_salt_on_cycle": False}
     runtime = await _plugin(settings).create_runtime(
         ExecutorTrial("trial"), stage_context("executor", settings)
@@ -875,7 +437,7 @@ async def test_executor_settings_build_body_and_select_matching_decoder(
     stream, include_usage, trial_context
 ):
     requests = []
-    parameters = {
+    parameters: dict[str, Any] = {
         "ignore_eos": True,
         "thinking": True,
         "temperature": 0.1,
@@ -1036,7 +598,7 @@ async def test_openai_stream_retains_only_required_multiturn_history(
         await runtime.close()
         await server.close()
 
-    assert first_result.continuation_payload == (b'{"role":"assistant","content":"answer"}')
+    assert json.loads(first_result.continuation_payload) == {"role": "assistant", "content": "answer"}
     assert second_result.continuation_payload is None
     assert requests[1]["messages"] == [
         {"role": "user", "content": "first"},
@@ -1224,7 +786,7 @@ async def test_body_construction_failure_releases_partial_views(trial_context, f
     ctx.payloads.seal()
     session = Session(turns=turns)
     session.link()
-    settings = {"base_url": "http://127.0.0.1:1", "model": "test"}
+    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
     if failure == "parameters":
         settings["request_defaults"] = {"extra": "x" * 65536}
     runtime = _runtime(settings, ctx)
@@ -1298,35 +860,6 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
         await _prepare(runtime, session, turns[-1], ctx)
 
 
-async def test_runtime_keeps_first_close_error_and_releases_body(trial_context):
-    ctx = trial_context("executor", run=Run(name="close-errors"))
-    turn = await _turn(ctx, "turn", "question")
-    ctx.payloads.seal()
-    session = Session(turns=[turn])
-    session.link()
-    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
-    prepared = await _prepare(runtime, session, turn, ctx)
-    closed = []
-
-    class Broken:
-        def __init__(self, name):
-            self.name = name
-
-        async def close(self):
-            closed.append(self.name)
-            raise RuntimeError(self.name)
-
-    runtime.transport = Broken("transport")
-    runtime.decoder = Broken("decoder")
-    with pytest.raises(RuntimeError, match="transport") as retained:
-        await runtime.close()
-    with pytest.raises(RuntimeError, match="transport"):
-        await runtime.close()
-    assert closed == ["transport", "decoder"]
-    assert any("decoder" in note for note in retained.value.__notes__)
-    ctx.payloads.close()
-    with pytest.raises(ValueError, match="released memoryview"):
-        bytes(prepared.body.segments[1])
 
 
 async def test_multimodal_snapshot_preserves_protocol_content_without_copying_body(trial_context):

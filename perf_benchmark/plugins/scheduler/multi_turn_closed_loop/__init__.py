@@ -1,3 +1,5 @@
+from typing import cast
+
 from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
 from perf_benchmark.pipeline.scheduling import (
@@ -31,7 +33,8 @@ class MultiTurnClosedLoopScheduler(SchedulerBase):
 
     def trial_plans(self):
         settings = self.settings
-        active, maximum = settings["max_active_sessions"], settings["max_concurrency"]
+        active = cast(int, settings["max_active_sessions"])
+        maximum = cast(int, settings["max_concurrency"])
         yield TrialPlan(
             "multi-turn-closed-loop",
             stop_plan(settings),

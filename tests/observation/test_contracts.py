@@ -22,7 +22,7 @@ def test_defaults_and_frozen_configuration():
     assert not settings.enabled
     assert (settings.poll_seconds, settings.sample_rate, settings.page_size) == (2, .01, 500)
     with pytest.raises(FrozenInstanceError):
-        settings.enabled = True
+        setattr(settings, "enabled", True)
 
 
 def test_trace_identity_is_stable_across_retries_and_replay():

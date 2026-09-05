@@ -17,10 +17,11 @@ from perf_benchmark.runtime.attempt import AttemptSignal, assess_result
 from perf_benchmark.runtime.duplex import DuplexAdapter, DuplexExecutorPlugin, DuplexRequestSpec
 from perf_benchmark.runtime.http import PreparedBody
 from perf_benchmark.runtime.http_executor import HttpExecutorPlugin, HttpRequestSpec
-from perf_benchmark.runtime.response import DecodedContent, OutputProgress
+from perf_benchmark.runtime.response import DecodedContent, OutputProgress, ResponseDecoder
 
 
 class DataDecoder:
+    value: bytes | dict | None
     def __init__(self, binary=False):
         self.binary, self.parts, self.value = binary, [], None
 
@@ -66,7 +67,7 @@ class DataHTTP(HttpExecutorPlugin):
             mode="binary" if self.kind == "binary" else "json",
         )
 
-    def create_decoder(self, request):
+    def create_decoder(self, request) -> ResponseDecoder:
         decoder = DataDecoder(request.mode == "binary")
         self.decoders.append(decoder)
         return decoder
@@ -186,10 +187,10 @@ class AudioAdapter(DuplexAdapter):
             streaming=True,
         )
 
-    async def inputs(self, ordinal, request):
+    async def inputs(self, body, request):
         try:
             yield json.dumps({"type": "start", "key": request.key})
-            if ordinal == 0:
+            if body == 0:
                 await asyncio.Event().wait()
             yield json.dumps({"type": "input_done", "key": request.key})
         finally:
@@ -197,7 +198,7 @@ class AudioAdapter(DuplexAdapter):
 
     def decode_event(self, frame):
         value = json.loads(frame.data)
-        return tuple(value["key"]), SimpleNamespace(data=value, received_ns=frame.received_ns)
+        return (value["key"][0], value["key"][1]), SimpleNamespace(data=value, received_ns=frame.received_ns)
 
     def create_decoder(self, request):
         return AudioDecoder(request)
@@ -309,9 +310,11 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
             assert result.status == "cancelled"
             assert result.recoverable == acknowledge
             assert plugin.input_stopped.is_set()
+            assert result.trigger_ns is not None and result.decision_ns is not None and result.applied_ns is not None
             assert result.trigger_ns <= result.decision_ns <= result.applied_ns
             (cancel,) = [value for value in seen if value["type"] == "cancel"]
             assert 0 <= cancel["heard_ms"] < 10000
+            assert result.continuation_payload is not None
             partial = json.loads(result.continuation_payload)
             assert partial["audio"] == ["current"]
             assert 0 <= partial["heard_ms"] < 10000
@@ -326,6 +329,7 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
             )
             if acknowledge:
                 assert result.status == "succeeded"
+                assert result.continuation_payload is not None
                 assert json.loads(result.continuation_payload)["audio"] == ["current"]
                 assert result.request.output_event_count == 1
             else:

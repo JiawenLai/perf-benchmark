@@ -223,7 +223,8 @@ class ResultObserver:
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
                 trace = self.builder.build(scope, row, self.run_id)
-                exemplar = {"trace_id": trace[0].context.trace_id.to_bytes(16).hex()} if trace else None
+                context = trace[0].context if trace else None
+                exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
                 for name, histogram in self.telemetry.histograms.items():
                     metric = row["metrics"].get(name, {})
                     value = metric.get("statistics", {}).get("value")

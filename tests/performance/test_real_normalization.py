@@ -1,4 +1,6 @@
 from __future__ import annotations
+from perf_benchmark.pipeline.contracts import LoaderPlugin, NormalizationPlugin, SelectorPlugin
+from typing import Any
 
 import json
 import os
@@ -51,7 +53,7 @@ def _context(
         {},
         HookContext(run.id, run.name, tmp_path),
     )
-    config = {
+    config: dict[str, Any] = {
         "pipeline": {
             "loader": {
                 "plugin": "hf-datasets",
@@ -102,13 +104,19 @@ async def _consume(
 ) -> tuple[float, int]:
     run = Run(name="swe-normalization-performance")
     context, events = _context(run, tmp_path)
+    loader_plugin = context.binding("loader").plugin
+    normalization_plugin = context.binding("normalization").plugin
+    selector_plugin = context.binding("selector").plugin
+    assert isinstance(loader_plugin, LoaderPlugin)
+    assert isinstance(normalization_plugin, NormalizationPlugin)
+    assert isinstance(selector_plugin, SelectorPlugin)
     source = None
     normalized = None
     started = perf_counter()
     try:
-        loader = LoaderHost(context.binding("loader").plugin, events=events)
+        loader = LoaderHost(loader_plugin, events=events)
         normalizer = NormalizationHost(
-            context.binding("normalization").plugin,
+            normalization_plugin,
             run_id=run.id,
             payloads=context.payloads,
             events=events,
@@ -121,7 +129,7 @@ async def _consume(
                 for batch in batches:
                     yield batch
 
-            selector = SelectorHost(context.binding("selector").plugin, events=events)
+            selector = SelectorHost(selector_plugin, events=events)
             selected = await selector.select(metadata(), context.selector_context())
             rows = sum(batch.num_rows for batch in selected.batches)
         else:

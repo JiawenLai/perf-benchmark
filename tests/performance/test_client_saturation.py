@@ -19,6 +19,7 @@ ROOT = Path(__file__).parents[2]
 SPEC = importlib.util.spec_from_file_location(
     "client_saturation", ROOT / "benchmarks/client_saturation.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 BENCH = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = BENCH
 SPEC.loader.exec_module(BENCH)
@@ -31,7 +32,7 @@ SERVER_WRITE_GROWTH_TOLERANCE_MS = 0.20
 
 
 def invoke(*args, timeout=120):
-    transport = os.getenv("PERF_BENCHMARK_TRANSPORT", "python")
+    transport = os.getenv("PERF_BENCHMARK_TRANSPORT", "native-go")
     if "--transport" not in args:
         args = (*args, "--transport", transport)
     completed = subprocess.run(
@@ -153,7 +154,10 @@ def test_all_scenarios_use_real_components_and_exact_counts():
         assert record["succeeded"] > 0
         assert record["failed"] == record["cancelled"] == record["accuracy_errors"] == 0
         assert record["output_chars"] == int(round(record["events_s"] * 0.5)) * len(BENCH.TEXT)
-        assert record["network_reads_s"] > 0
+        if record["scenario"] == "raw":
+            assert record["network_reads_s"] > 0
+        else:
+            assert record["network_reads_s"] is None
         assert 0 <= record["average_in_flight"] <= 2
     assert by_name["full"]["scheduler_workers"] == 2
     assert {"metrics", "saver"} <= by_name["full"]["queue_peaks"].keys()
@@ -219,7 +223,7 @@ def test_full_pipeline_failures_are_visible_and_preserve_committed_results(fault
     assert records[0]["committed_turns_after_run"] >= records[0]["failed"]
 
 
-@pytest.mark.parametrize("transport", ["python", "go"])
+@pytest.mark.parametrize("transport", ["native-go", "go"])
 def test_raw_and_full_use_identical_prepared_http_body(transport):
     if transport == "go" and shutil.which("go") is None:
         pytest.skip("Go comparison requires the Go toolchain")
@@ -247,7 +251,7 @@ def test_raw_and_full_use_identical_prepared_http_body(transport):
     assert by_name["raw"]["request_body_bytes"] == by_name["full"]["request_body_bytes"]
 
 
-@pytest.mark.parametrize("transport", ["python", "go"])
+@pytest.mark.parametrize("transport", ["native-go", "go"])
 def test_cancellation_preserves_partial_results_and_releases_resources(transport):
     if transport == "go" and shutil.which("go") is None:
         pytest.skip("Go comparison requires the Go toolchain")
@@ -381,11 +385,15 @@ def test_client_does_not_pollute_server_measurements():
             ), name
             assert result["loop_lag_p99_ms"] is not None
             assert result["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name
+            assert not any(result["cleanup"].values()), name
+            if result["transport"] == "native-go":
+                measured = result["execution_process_measurement"]
+                assert measured["cpu_seconds"]["executor"] > 0, name
+                assert result["host_and_executor_cpu_seconds"] > result["cpu_seconds"], name
             if result.get("go"):
                 assert result["go"]["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name
                 assert result["go"]["pending_after_cleanup"] == 0, name
                 assert result["go"]["exit_code"] == 0, name
-                assert not any(result["cleanup"].values()), name
             if name == "full":
                 assert not any(result["writer_errors"].values()), name
             assert result["average_in_flight"] >= concurrency * THROUGHPUT_MIN, name
@@ -522,7 +530,7 @@ async def test_go_child_exit_resolves_all_pending_requests(cleanup_go_binary, ki
         await server.close()
 
 
-@pytest.mark.parametrize("transport", ["python", "go"])
+@pytest.mark.parametrize("transport", ["native-go", "go"])
 @pytest.mark.parametrize("fault", ["metrics-overload", "saver-overload"])
 def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transport, fault):
     if transport == "go" and shutil.which("go") is None:

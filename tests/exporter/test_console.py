@@ -5,10 +5,11 @@ import pytest
 from rich.console import Console
 
 from perf_benchmark.core.models import Run
+from perf_benchmark.pipeline.contracts.results import RunSummary, TrialRecord, MetricWindowRecord, MetricRecord, ComparisonRecord
 from perf_benchmark.plugins.exporter.console import ConsoleExporter, parse_settings
 
 
-def _point(unit, statistics, *, availability="available", reason=None, metadata=None):
+def _point(unit, statistics, *, availability="available", reason=None, metadata=None) -> MetricRecord:
     return {
         "unit": unit,
         "formula_version": "test",
@@ -28,7 +29,19 @@ def test_console_exporter_rejects_settings():
 class Reader:
     location = "/tmp/results.db"
 
-    def summary(self, run_id):
+    def run_ids(self):
+        return ("run-console",)
+
+    def turn_records(self, run_id):
+        raise AssertionError("console must read aggregate views")
+
+    def attempt_records(self, run_id):
+        raise AssertionError("console must read aggregate views")
+
+    def read_changes(self, cursor=None, limit=500):
+        raise AssertionError("console must read aggregate views")
+
+    def summary(self, run_id) -> RunSummary:
         return {
             "run_id": run_id,
             "name": "table-test",
@@ -40,7 +53,7 @@ class Reader:
             "metric_count": 100,
         }
 
-    def trials(self, run_id):
+    def trials(self, run_id) -> tuple[TrialRecord, ...]:
         return (
             {
                 "trial_id": "trial-1",
@@ -76,7 +89,7 @@ class Reader:
             },
         )
 
-    def metric_windows(self, run_id, *, scope, scope_id):
+    def metric_windows(self, run_id, *, scope, scope_id) -> tuple[MetricWindowRecord, ...]:
         return tuple(
             {
                 "window": window,
@@ -130,7 +143,7 @@ class Reader:
         }
         return points if names is None else {name: points[name] for name in names if name in points}
 
-    def comparison_points(self, run_id):
+    def comparison_points(self, run_id) -> tuple[ComparisonRecord, ...]:
         return (
             {
                 "group_id": "batch-128",
@@ -173,14 +186,14 @@ async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_con
     threads = []
 
     class PluginReader(Reader):
-        def summary(self, run_id):
+        def summary(self, run_id) -> RunSummary:
             threads.append(current_thread())
             return super().summary(run_id)
 
-        def metric_windows(self, run_id, *, scope, scope_id):
+        def metric_windows(self, run_id, *, scope, scope_id) -> tuple[MetricWindowRecord, ...]:
             return (
                 {
-                    "window": "custom_window",
+                    "window": "custom_window", "start_ns": 0, "end_ns": 1_000_000_000,
                     "duration_s": 1.0,
                     "availability": "available",
                     "unavailable_reason": None,
@@ -190,7 +203,7 @@ async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_con
         def metric_points(self, run_id, *, scope, scope_id, window, names=None):
             return {"custom_score": _point("points", {"value": 123.0})}
 
-        def comparison_points(self, run_id):
+        def comparison_points(self, run_id) -> tuple[ComparisonRecord, ...]:
             return ()
 
     output = StringIO()

@@ -161,7 +161,12 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
+openai-chat 使用独立 Go 执行进程，需要 macOS/Linux 和 Go >= 1.23。
+首次运行需能下载 Go 模块；可先在 `perf_benchmark/` 下运行 `go mod download`。
+worker 在 Trial 准备阶段构建，失败即终止，不回退 Python。详见 [执行契约](docs/plugin-runtime.md#go-http-执行)。
+
     uv sync
+    uv run pyrefly check --min-severity warn
     uv run pytest -q
 
 默认 E2E 读取 `examples/openqa-ollama.yaml`，但替换为临时 OpenQA 数据、测试 tokenizer、mock

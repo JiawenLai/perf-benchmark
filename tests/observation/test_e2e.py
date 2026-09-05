@@ -115,7 +115,9 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                             break
                         await asyncio.sleep(.2)
             reader = await asyncio.to_thread(SQLiteResultReader, path)
-            assert (await asyncio.to_thread(reader.trials, (await asyncio.to_thread(reader.read_changes)).changes[0].values["run_id"]))[0]["status"] == "running"
+            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].values["run_id"]
+            assert isinstance(run_id, str)
+            assert (await asyncio.to_thread(reader.trials, run_id))[0]["status"] == "running"
         if cancel_last:
             cancellation.cancel("observation cancellation E2E")
         else:

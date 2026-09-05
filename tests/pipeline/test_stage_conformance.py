@@ -1,5 +1,9 @@
 """Public-contract conformance and replaceability test for all eight Stages."""
 
+from operator import setitem
+from typing import Any, cast
+from perf_benchmark.pipeline.contracts.executor import PreparedAttempt
+
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from time import perf_counter_ns
@@ -93,7 +97,7 @@ class _Selector(SelectorPlugin):
         return SelectionResult(pa.array([0], type=pa.int64()))
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Prepared:
     input: AttemptInput
     request_facts: TurnRequestFacts
@@ -103,10 +107,10 @@ class _ExecutorRuntime:
     async def prepare(self) -> None:
         pass
 
-    async def prepare_attempt(self, value: AttemptInput) -> _Prepared:
+    async def prepare_attempt(self, value: AttemptInput) -> PreparedAttempt:
         return _Prepared(value, TurnRequestFacts(1))
 
-    async def execute_attempt(self, prepared: _Prepared, signal) -> AttemptResult:
+    async def execute_attempt(self, prepared: PreparedAttempt, signal) -> AttemptResult:
         del signal
         return AttemptResult(
             prepared.input.turn.id,
@@ -114,7 +118,7 @@ class _ExecutorRuntime:
             request_facts=prepared.request_facts,
         )
 
-    async def release(self, prepared: _Prepared) -> None:
+    async def release(self, prepared: PreparedAttempt) -> None:
         del prepared
 
     async def close_session(self, session_id: str) -> None:
@@ -252,6 +256,9 @@ class _Reader(ResultReader):
         del names
         return {}
 
+    def read_changes(self, cursor=None, limit=500):
+        raise NotImplementedError("the conformance exporter does not read incremental changes")
+
     def comparison_points(self, run_id: str):
         assert run_id == self.run.id
         return ()
@@ -374,7 +381,7 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
         settings_parser=replacement_parser,
     )(factory(replacement_stage, replacement_name))
 
-    config = {
+    config: dict[str, Any] = {
         "logging": {"level": "WARNING"},
         "pipeline": {
             stage: {"plugin": "baseline"}
@@ -400,7 +407,7 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
     assert isinstance(frozen, MappingProxyType)
     assert frozen["probe"][private_key] == ("accepted",)
     with pytest.raises(TypeError):
-        frozen["new"] = "forbidden"
+        setitem(cast(dict, frozen), "new", "forbidden")
     with pytest.raises(TypeError):
         frozen["probe"]["new"] = "forbidden"
     assert all(

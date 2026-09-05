@@ -188,9 +188,13 @@ def generate(recipe, tokenizer, directory, source_profile=None):
             if manifest.get("version") != 1 or manifest["tokenizer_fingerprint"] != tokenizer.fingerprint:
                 raise ValueError("source profile tokenizer/version does not match the recipe")
             content = SeedContent(db, source_profile) if mode == "seed" else ProfileContent(db, source_profile, recipe.get("unigram_mix", 0.05))
+        structure_count = 0
         if mode == "profile":
+            assert source_profile is not None
             db.read_parquet(str(source_profile / "structures.parquet")).create_view("structures")
-            structure_count = db.sql("SELECT count(*) FROM structures").fetchone()[0]
+            structure_row = db.sql("SELECT count(*) FROM structures").fetchone()
+            assert structure_row is not None
+            structure_count = structure_row[0]
             if recipe.get("lengths"):
                 raise ValueError("profile mode samples complete empirical sessions; lengths cannot replace their joint structure")
         writer = scope.enter_context(RowsWriter(directory / "data.parquet", DATASET_SCHEMA))
@@ -201,12 +205,15 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                 if recipe.get("scenarios"):
                     category = scenario.get("name", "default")
                     query = "SELECT structure FROM structures WHERE json_extract_string(structure,'$[0].category')=?"
-                    eligible = db.execute("SELECT count(*) FROM (" + query + ")", [category]).fetchone()[0]
+                    eligible_row = db.execute("SELECT count(*) FROM (" + query + ")", [category]).fetchone()
+                    assert eligible_row is not None
+                    eligible = eligible_row[0]
                     if not eligible:
                         raise ValueError("profile scenario name has no matching source sessions")
                     row = db.execute(query + " ORDER BY ordinal LIMIT 1 OFFSET ?", [category, rng.randrange(eligible)]).fetchone()
                 else:
                     row = db.execute("SELECT structure FROM structures WHERE ordinal=?", [rng.randrange(structure_count)]).fetchone()
+                assert row is not None
                 specs = json.loads(row[0])
             else:
                 specs = weighted(rng, recipe.get("lengths"))["turns"]
@@ -254,6 +261,7 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                     actual = fit_input(tokenizer, request, index, prefix, suffix, spec["input_tokens"], output,
                         lambda n: content.sample(current_rng, n, group), context_tokens=context_tokens)
                     if prefix_key is not None:
+                        assert isinstance(content, ProfileContent)
                         content.remember_prefix(prefix_key, request["messages"][index]["content"])
                 writer.append(dataset_row(session_id, turn_index, request, actual, output, category, policy, tokenizer))
                 turn_count += 1

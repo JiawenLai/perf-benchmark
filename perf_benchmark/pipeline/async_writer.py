@@ -6,6 +6,7 @@ from contextlib import suppress
 from queue import Empty, Queue
 from threading import Lock
 from time import monotonic, perf_counter
+from typing import Generic, TypeVar
 
 
 class BatchWriterOverloaded(RuntimeError):
@@ -16,14 +17,24 @@ _Call = namedtuple("_Call", "function args future after_error", defaults=(False,
 _STOP = object()
 
 
-class AsyncBatchWriter:
+_Published = TypeVar("_Published")
+_Return = TypeVar("_Return")
+
+
+class AsyncBatchWriter(Generic[_Published]):
+    task: Future[None] | None
+    loop: asyncio.AbstractEventLoop | None
+    error: BaseException | None
+    rejection: BatchWriterOverloaded | None
+    batch_seconds: float
+
     def __init__(
         self,
         backend,
         *,
         capacity: int = 8192,
         batch_size: int = 100,
-        publish: Callable[[object], None] | None = None,
+        publish: Callable[[_Published], None] | None = None,
         on_error: Callable[[str], None] | None = None,
     ) -> None:
         if capacity <= 0 or not 0 < batch_size <= 100:
@@ -71,7 +82,7 @@ class AsyncBatchWriter:
         await asyncio.to_thread(self.queue.join)
         self._raise_error()
 
-    async def call(self, function, *args, after_error=False) -> object:
+    async def call(self, function: Callable[..., _Return], *args, after_error=False) -> _Return:
         await (asyncio.to_thread(self.queue.join) if after_error else self.flush())
         command = _Call(function, args, Future(), after_error)
         self.queue.put_nowait(command)
@@ -87,6 +98,7 @@ class AsyncBatchWriter:
         except BaseException as exc:
             failure = exc
         self.queue.put(_STOP)
+        assert self.task is not None
         await asyncio.wrap_future(self.task)
         try:
             await asyncio.wrap_future(self.executor.submit(self.backend.close))

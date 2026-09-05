@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from contextlib import AsyncExitStack, suppress
 from collections.abc import AsyncGenerator
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from time import perf_counter_ns
 
@@ -22,7 +22,7 @@ from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.attempt import apply_control, receive_result
 from perf_benchmark.runtime.http import ReceivedChunk
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime, HttpRequestSpec
-from perf_benchmark.runtime.response import StreamDecoderOverloaded
+from perf_benchmark.runtime.response import ResponseDecoder, StreamDecoderOverloaded
 
 
 @dataclass(slots=True)
@@ -40,17 +40,17 @@ class DuplexAdapter(ABC):
         """Return an async generator of text/binary WebSocket messages."""
 
     @abstractmethod
-    def decode_event(self, frame):
+    def decode_event(self, frame) -> tuple[tuple[str, int], object] | None:
         """Return (Attempt key, protocol frame), or None for connection events."""
 
     @abstractmethod
-    def create_decoder(self, request): ...
+    def create_decoder(self, request) -> ResponseDecoder: ...
 
     def initialize(self, request):
         return ()
 
     @abstractmethod
-    def cancel(self, request, consumed_ms):
+    def cancel(self, request, consumed_ms) -> Sequence[str | bytes]:
         """Encode generation cancellation and any required context truncation."""
 
 
@@ -88,7 +88,7 @@ class _CorrelatedDecoder:
 
 @dataclass(slots=True)
 class _Connection:
-    ws: object
+    ws: aiohttp.ClientWebSocketResponse
     request: DuplexRequestSpec
     reader: asyncio.Task | None = None
     handle: object = None
@@ -170,7 +170,9 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
         result.request.attempts, result.request.response_mode = value.attempt, "stream"
         connection = self.connections.get(value.session.id)
         sender = waiter = cancel_task = handle = None
-        signal.bind(asyncio.current_task().cancel)
+        task = asyncio.current_task()
+        assert task is not None
+        signal.bind(task.cancel)
         try:
             async with asyncio.timeout(float(self.settings.get("timeout_seconds", 300))):
                 result.request.started_ns = perf_counter_ns()
@@ -184,21 +186,22 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                     raise RuntimeError("previous duplex Attempt has not safely ended")
                 if (spec.url, spec.headers) != (connection.request.url, connection.request.headers):
                     raise ValueError("cannot change the URL or headers of an open Session connection")
-                connection.done = asyncio.Event()
+                response_done = connection.done = asyncio.Event()
                 loop = asyncio.get_running_loop()
+                assert self.decoder is not None
                 handle = self.decoder.open(
                     value.turn.id,
                     attempt=value.attempt,
                     decoder=prepared.decoder,
                     mode="binary",
-                    on_terminal=lambda: loop.call_soon_threadsafe(connection.done.set),
+                    on_terminal=lambda: loop.call_soon_threadsafe(response_done.set),
                     signal=signal,
                     playback=spec.playback,
                     drain_after_signal=True,
                 )
                 connection.handle = handle
                 sender = asyncio.create_task(self._inputs(connection, prepared))
-                waiter = asyncio.create_task(connection.done.wait())
+                waiter = asyncio.create_task(response_done.wait())
 
                 async def cancel_generation():
                     sender.cancel()
@@ -208,7 +211,7 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                     if signal.action == "fail":
                         connection.healthy = False
                         await connection.ws.close()
-                        connection.done.set()
+                        response_done.set()
                     else:
                         await self._send(
                             connection.ws, spec.adapter.cancel(spec, spec.playback.consumed_ms)
@@ -217,11 +220,11 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                             async with asyncio.timeout(
                                 float(self.settings.get("cancel_timeout_seconds", 2))
                             ):
-                                await connection.done.wait()
+                                await response_done.wait()
                         except TimeoutError:
                             connection.healthy = False
                             await connection.ws.close()
-                            connection.done.set()
+                            response_done.set()
 
                 def request_cancel():
                     nonlocal cancel_task
@@ -272,6 +275,7 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
                                 None,
                                 None,
                             )
+                        assert connection is not None
                         result.recoverable = connection.healthy
                     receive_result(result, decoded)
                 apply_control(result, signal)
