@@ -5,6 +5,7 @@ from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from dataclasses import fields, is_dataclass
 from functools import cache
+from itertools import chain
 import math
 from pathlib import Path
 import sqlite3
@@ -348,8 +349,9 @@ class _SQLiteBackend:
             )
             # REPLACE deletes parent rows and scans their already-persisted children.
             self.statements[kind] = (
-                f"INSERT INTO {table} VALUES ({placeholders}) "
-                f"ON CONFLICT({primary}) DO UPDATE SET {updates}"
+                f"INSERT INTO {table} VALUES ",
+                f"({placeholders})",
+                f" ON CONFLICT({primary}) DO UPDATE SET {updates}",
             )
 
     def write_batch(self, items: Sequence[SaverRecord]) -> None:
@@ -359,9 +361,10 @@ class _SQLiteBackend:
             rows[kind].append(_encode_row(payload))
         assert self.connection is not None
         with self.connection:
-            for kind, statement in self.statements.items():
+            for kind, (prefix, placeholders, suffix) in self.statements.items():
                 if rows[kind]:
-                    self.connection.executemany(statement, rows[kind])
+                    statement = prefix + ",".join([placeholders] * len(rows[kind])) + suffix
+                    self.connection.execute(statement, tuple(chain.from_iterable(rows[kind])))
 
     def finalize(self, run: RunRecord) -> SQLiteResultReader:
         assert self.connection is not None

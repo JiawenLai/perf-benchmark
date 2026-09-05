@@ -41,16 +41,16 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
         {}, TurnMeasurements(), {}, {},
     )
     batch = ComputedResultBatch((turn,), ())
-    await sink.write_results(batch)
+    sink.write_results(batch)
     await sink.flush()
     page = await asyncio.to_thread(reader.read_changes, first.cursor, 1)
     assert len(page.changes) == 1
     assert page.changes[0].kind == "turns"
     assert page.changes[0].values["trial_id"] == trial.id
-    await sink.write_results(batch)
+    sink.write_results(batch)
     await sink.flush()
     assert not (await asyncio.to_thread(reader.read_changes, page.cursor)).changes
-    await sink.write_results(ComputedResultBatch((replace(turn, status="failed"),), ()))
+    sink.write_results(ComputedResultBatch((replace(turn, status="failed"),), ()))
     with pytest.raises(sqlite3.IntegrityError, match="conflicting terminal"):
         await sink.flush()
     with pytest.raises(sqlite3.IntegrityError):

@@ -86,7 +86,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -178,7 +178,7 @@ async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
     run = Run(name="arrival-rates")
     ctx = stage_context("metrics", run=run)
     trial = Trial(id="trial", status="succeeded")
-    async def publish(batch):
+    def publish(batch):
         pass
 
     runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
@@ -251,7 +251,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -302,7 +302,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -354,7 +354,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -425,7 +425,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -509,7 +509,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
     trial.status = "succeeded"
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         if batch.turns:
             batches.append(batch.turns)
 
@@ -544,7 +544,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
 
 @pytest.mark.parametrize("trace", [ResponseTrace("other-turn", ()), ResponseTrace("turn", (), 2)])
 async def test_standard_metrics_rejects_mismatched_response_trace(stage_context, trace):
-    async def publish(batch):
+    def publish(batch):
         pytest.fail("mismatched trace must not publish a result")
 
     runtime = await MetricsRuntime.create(
@@ -564,7 +564,7 @@ async def test_standard_metrics_rejects_mismatched_response_trace(stage_context,
 async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(stage_context):
     run = Run(name="failed repetition")
 
-    async def publish(batch):
+    def publish(batch):
         pass
 
     runtime = await MetricsRuntime.create(
@@ -650,7 +650,7 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
     trial = Trial(id="audio-trial", status="succeeded")
     batches = []
 
-    async def publish(batch):
+    def publish(batch):
         batches.append(batch)
 
     runtime = await MetricsRuntime.create(

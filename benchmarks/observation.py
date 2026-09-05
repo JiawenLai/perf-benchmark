@@ -106,7 +106,7 @@ def main():
                 for variant in variants:
                     source = baseline if variant == "baseline" else root
                     command = [
-                        sys.executable, str(source / "benchmarks/client_saturation.py"),
+                        sys.executable, str(root / "benchmarks/client_saturation.py"),
                         "--scenario", "full", "--concurrency", str(concurrency),
                         "--chunks", str(chunks), "--rate", str(args.rate), "--warmup", str(args.warmup),
                         "--duration", str(args.duration), "--repetitions", "1", "--json",

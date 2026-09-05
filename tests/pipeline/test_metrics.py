@@ -1,6 +1,6 @@
 import asyncio
 from dataclasses import FrozenInstanceError, replace
-from threading import get_ident
+from threading import Event, get_ident
 
 import pytest
 
@@ -121,8 +121,8 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
     backend, batches = Backend(), []
     main_thread = get_ident()
 
-    async def publish(batch):
-        assert get_ident() == main_thread
+    def publish(batch):
+        assert get_ident() != main_thread
         batches.append(batch)
 
     runtime = await MetricsRuntime.create(
@@ -226,7 +226,7 @@ async def test_invalid_metric_identities_fail_without_publication(stage_context,
 
     backend.consume = consume
 
-    async def publish(batch):
+    def publish(batch):
         pytest.fail("invalid metric results cannot reach Saver")
 
     ctx = stage_context("metrics")
@@ -247,12 +247,12 @@ async def test_invalid_metric_identities_fail_without_publication(stage_context,
 async def test_empty_metrics_preserve_records_and_publication_is_awaited(stage_context):
     backend = Backend()
     backend.consume = lambda facts: [MetricUpdate("turn", f.id, {}) for f in facts]
-    entered, release = asyncio.Event(), asyncio.Event()
+    entered, release = Event(), Event()
 
-    async def publish(batch):
+    def publish(batch):
         assert batch.turns[0].metrics == {}
         entered.set()
-        await release.wait()
+        release.wait()
 
     runtime = await MetricsRuntime.create(
         backend, stage_context("metrics"), publish_results=publish
@@ -261,7 +261,7 @@ async def test_empty_metrics_preserve_records_and_publication_is_awaited(stage_c
     collector = await runtime.open_trial(trial)
     collector.record_turn(turn())
     finalizing = asyncio.create_task(collector.finalize(trial, trial_fact(trial)))
-    await asyncio.wait_for(entered.wait(), 2)
+    assert await asyncio.to_thread(entered.wait, 2)
     assert not finalizing.done()
     assert not any(name == "finalize_trial" for name, _ in backend.calls)
     release.set()
@@ -283,7 +283,7 @@ async def test_failure_always_closes_backend_once(stage_context, failure):
     if failure != "publish":
         setattr(backend, failure, fail)
 
-    async def publish(batch):
+    def publish(batch):
         if failure == "publish":
             fail()
 

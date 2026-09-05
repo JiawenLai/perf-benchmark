@@ -102,7 +102,7 @@ class SaverRuntime:
     def artifact(self):
         return self.backend.artifact
 
-    async def write_results(self, batch: ComputedResultBatch) -> None:
+    def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
             tuple(_snapshot(TurnResultRecord, turn) for turn in batch.turns)
             + tuple(_session_record(session) for session in batch.sessions)

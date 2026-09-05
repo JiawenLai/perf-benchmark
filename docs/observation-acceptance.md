@@ -3,6 +3,46 @@
 本轮是独立验收，不能用此前 6 秒短窗口数据代替。**结论：性能验收未通过。**
 有效负载中存在超过预算的 P99 TTFT 回归，高并发还存在明确的队列过载。
 
+## 2026-09-05 后续定位与修复
+
+本节覆盖下文对“当前候选实现”的描述；下文原始结果仍保留为合入时的历史证据。
+修复后整体性能验收仍未通过，但原来的两个主要症状已经被区分：
+
+- Metrics 与 Saver 改为各自由单 owner thread 直接消费 8192 有界队列，已接收事实继续按
+  exactly-once 队列记账排空；过载或 backend 故障仍使 Run 失败。
+- Standard Metrics 将 DuckDB 临时行按类型有界合并，Trial finalize 前强制写入；没有改变
+  `standard-window-v4` 公式、窗口、单位或 unavailable 语义。
+- SQLite 保持每批一个事务和最多 100 条记录，但同类记录使用 multi-row INSERT，诊断中
+  Saver 单批 CPU P99 从约 18.9ms 降至 9.2ms。
+- cyclic GC 只在 Executor runtime 已准备完成到关闭的测量窗口内暂停，并按原状态恢复；
+  请求计时仍只使用已有单调时间事实。
+- Observer 不再把“Prometheus 端口已监听”报告为 ready；至少完成一次增量读取并追平可见
+  sequence 后才向 Host 报告 ready。
+- 性能 harness 将吞吐 cohort 与延迟 cohort 分开：吞吐仍按窗口内完成计数，TTFT/E2E
+  改为按窗口内开始的请求取样。baseline/off/on 统一运行当前 harness，仅通过
+  `PYTHONPATH` 切换被测生产源码。
+
+最终 C=256 / 256 事件使用 5 组成对、5 秒预热和 20 秒测量，15 次运行全部通过基础 guard：
+
+| 对照 | 吞吐中位变化 | P99 TTFT 中位变化 | P99 E2E 中位变化 | 判断 |
+| --- | ---: | ---: | ---: | --- |
+| baseline → off | 0.00% | −6.52% | −0.013% | 本比较通过 |
+| baseline → on | 0.00% | −9.38% | +0.00008% | inconclusive |
+| off → on | 0.00% | −3.10% | +0.0031% | inconclusive |
+
+后两项的 TTFT bootstrap 区间仍跨越 +2% 门槛，因此不能宣称 Observation 开销验收通过；
+但合入时 `off → on` 的确定性 +15.71% 回归未复现。没有删除单轮或放宽阈值。
+
+C=1000 / 64 事件的 baseline 仍在预热期发生 Metrics overload，不能作为有效相对基线。
+修复后的 off/on 单轮均完成 8000/8000 请求，Metrics/Saver 无过载，Observation 开启时
+Observer 未 degraded；吞吐为 300 requests/s，目标在途比例约 96%。但是 full 路径的
+event-loop lag P99 仍约 14.8–18.1ms，高于 10ms 硬门槛。显式全场景 guardrail 的
+15 次运行也因 full 路径 16ms 左右的 lag 失败，raw 与 single/multi 明显更低。
+因此结论是“高并发容量故障已修复，但尾部调度延迟尚未达标”，不是 passed。
+
+功能与静态验证：`uv lock --check`、Ruff、compileall、核心 8000 行检查通过；全量测试为
+523 passed、11 skipped。真实 vLLM 服务端 Trace 和专用隔离机上的统计收敛仍未验证。
+
 ## 固定版本与方法
 
 - 重构前基线：`0c31a332131973d4ed02aab52969a3c8f4ac0330`。

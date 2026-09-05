@@ -4,9 +4,7 @@ The public backend consumes immutable measurement and scheduling facts.  It does
 not receive Scheduler settings or mutable domain objects.
 """
 
-from __future__ import annotations
-
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -33,7 +31,7 @@ class TrialMetricReport:
     diagnostics: Metadata
 
 
-ResultPublisher = Callable[[ComputedResultBatch], Awaitable[None]]
+ResultPublisher = Callable[[ComputedResultBatch], None]
 
 
 class MetricsBackend(Protocol):

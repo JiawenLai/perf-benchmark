@@ -174,6 +174,7 @@ class Result:
             self.accuracy_errors += not correct
             if self.contains(request.response_completed_ns or 0):
                 self.requests += 1
+            if self.contains(request.started_ns or 0):
                 self.e2e.append((request.response_completed_ns - request.started_ns) / 1e6)
                 if request.first_output_ns is not None:
                     self.ttft.append((request.first_output_ns - request.started_ns) / 1e6)
@@ -199,10 +200,25 @@ async def cancel_when_transport_active(result, cancellation):
 class Recorder:
     def __init__(self, result, args, delegate=None):
         self.result, self.args, self.delegate = result, args, delegate
+        self.delegate_calls = {}
+
+    def _record(self, name, *args):
+        if not self.delegate:
+            return
+        count = self.delegate_calls.get(name, 0) + 1
+        self.delegate_calls[name] = count
+        function = getattr(self.delegate, name)
+        if not self.args.profile or count % 128:
+            function(*args)
+            return
+        started = thread_time_ns()
+        function(*args)
+        self.result.profile_samples.setdefault("metric_" + name[7:] + "_cpu_us", []).append(
+            (thread_time_ns() - started) / 1000
+        )
 
     def record_attempt(self, turn, result):
-        if self.delegate:
-            self.delegate.record_attempt(turn, result)
+        self._record("record_attempt", turn, result)
 
     def record_turn(self, turn, trace=None):
         if trace is not None and self.args.transport == "python":
@@ -219,16 +235,13 @@ class Recorder:
             and self.result.contains(request.response_completed_ns or 0)
         ):
             self.result.chars += request.output_chars
-        if self.delegate:
-            self.delegate.record_turn(turn, trace)
+        self._record("record_turn", turn, trace)
 
     def record_session(self, session):
-        if self.delegate:
-            self.delegate.record_session(session)
+        self._record("record_session", session)
 
     def record_occupancy(self, *args):
-        if self.delegate:
-            self.delegate.record_occupancy(*args)
+        self._record("record_occupancy", *args)
 
 
 class ObservedRequest:
@@ -1035,6 +1048,7 @@ async def client(args, url):
                         result.requests += 1
                         if args.non_stream:
                             result.chars += args.chunks * len(TEXT)
+                    if result.contains(request.request_started_ns or 0):
                         result.e2e.append((request.last - request.request_started_ns) / 1e6)
                         if first_output is not None:
                             result.ttft.append((first_output - request.request_started_ns) / 1e6)

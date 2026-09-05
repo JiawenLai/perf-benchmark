@@ -208,6 +208,33 @@ async def test_execution_engine_skips_prepare_when_already_cancelled(trial_conte
     assert calls == ["close"]
 
 
+@pytest.mark.parametrize("initially_enabled", [False, True])
+async def test_execution_engine_suspends_gc_only_for_the_execution_window(
+    trial_context, monkeypatch, initially_enabled
+):
+    calls = []
+
+    class Runtime:
+        async def prepare(self):
+            calls.append("prepare")
+
+        async def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.isenabled", lambda: initially_enabled)
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.disable", lambda: calls.append("disable"))
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.enable", lambda: calls.append("enable"))
+    ctx = trial_context("scheduler")
+    engine = ExecutionEngine(
+        ctx.domain_run, Runtime(), Metrics(), Sink(), ctx, _strategy(concurrency=1)
+    )
+
+    assert await engine.open()
+    await engine.close()
+
+    assert calls == ["prepare", "disable", "close", *(["enable"] if initially_enabled else [])]
+
+
 async def test_execution_engine_bounds_ready_requests_to_concurrency(trial_context):
     outstanding = maximum = 0
     release_execution = asyncio.Event()

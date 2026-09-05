@@ -43,10 +43,9 @@ async def serve(args, settings):
         processes["benchmark"] = psutil.Process(args.parent_pid)
     for process in processes.values():
         process.cpu_percent()
-    print("ready", flush=True)
     cursor = None
     next_read = 0.0
-    caught_up = False
+    caught_up = ready = False
     try:
         while True:
             if channel:
@@ -93,6 +92,9 @@ async def serve(args, settings):
             telemetry.resources.labels("observer", "trace_pending_spans").set(spans.count)
             telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes)
             telemetry.updated.set(time())
+            if caught_up and not ready:
+                print("ready", flush=True)
+                ready = True
             if deadline is not None and monotonic() >= deadline and caught_up:
                 break
             if caught_up:

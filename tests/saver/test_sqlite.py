@@ -212,7 +212,7 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
         checking = True
         for session in sessions:
             session.finish()
-        await sink.write_results(
+        sink.write_results(
             ComputedResultBatch(
                 sessions=tuple(ComputedSessionResult(
                     session.id, session.trial_id, session.ordinal, session.status,
@@ -277,7 +277,7 @@ async def test_sqlite_saves_windowed_trial_and_generic_comparison_metrics(
         ),
     )
     await sink.write_session(session)
-    await sink.write_results(
+    sink.write_results(
         ComputedResultBatch(
             turns=(
                 ComputedTurnResult(

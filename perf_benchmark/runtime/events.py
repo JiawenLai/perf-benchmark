@@ -84,9 +84,6 @@ class EventDispatcher:
             self._inline[event_name] = tuple(inline)
             self._background[event_name] = tuple(background)
 
-    def has_subscribers(self, name: str) -> bool:
-        return bool(self._inline.get(name) or self._background.get(name))
-
     def add_observer(self, name: str, hook: LifecycleHook, events: tuple[str, ...]) -> None:
         if any(event not in EVENT_NAMES or event in INTERCEPTOR_EVENTS for event in events):
             raise ValueError("observers may subscribe only to known fact events")

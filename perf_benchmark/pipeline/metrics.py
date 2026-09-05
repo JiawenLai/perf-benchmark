@@ -1,6 +1,3 @@
-from __future__ import annotations
-
-import asyncio
 from dataclasses import asdict, fields
 import logging
 
@@ -238,10 +235,9 @@ class MetricsCollector:
                 await self.runtime.writer.flush()
             finally:
                 # Cleanup must run even when flush reports a failed consumer or publisher.
-                loop = asyncio.get_running_loop()
                 try:
-                    await loop.run_in_executor(
-                        self.runtime.writer.executor, self.runtime.backend.release_trial, self.trial_id,
+                    await self.runtime.writer.call(
+                        self.runtime.backend.release_trial, self.trial_id, after_error=True
                     )
                 finally:
                     self.runtime.active_trial = None

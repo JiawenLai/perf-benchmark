@@ -1,61 +1,52 @@
-from __future__ import annotations
-
 import asyncio
-from time import perf_counter
-from collections.abc import Awaitable, Callable, Collection, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections import namedtuple
+from collections.abc import Callable, Collection
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
-from functools import partial
-from typing import Any, Protocol
-
-
-class BatchBackend(Protocol):
-    def open(self) -> None: ...
-    def write_batch(self, items: Sequence[object]) -> Any: ...
-    def close(self) -> None: ...
+from queue import Empty, Queue
+from threading import Lock
+from time import monotonic, perf_counter
 
 
 class BatchWriterOverloaded(RuntimeError):
-    """The background writer cannot accept another item without waiting."""
+    pass
+
+
+_Call = namedtuple("_Call", "function args future after_error", defaults=(False,))
+_STOP = object()
 
 
 class AsyncBatchWriter:
     def __init__(
         self,
-        backend: BatchBackend,
+        backend,
         *,
         capacity: int = 8192,
         batch_size: int = 100,
-        publish: Callable[[Any], Awaitable[None]] | None = None,
+        publish: Callable[[object], None] | None = None,
         on_error: Callable[[str], None] | None = None,
     ) -> None:
         if capacity <= 0 or not 0 < batch_size <= 100:
             raise ValueError("writer capacity must be positive and batch_size must be in [1, 100]")
-        self.backend = backend
-        self.queue: asyncio.Queue[object] = asyncio.Queue(maxsize=capacity)
-        self.batch_size = batch_size
-        self.executor = ThreadPoolExecutor(max_workers=1)
-        self.task: asyncio.Task[None] | None = None
-        self.error: BaseException | None = None
-        self.rejection: BatchWriterOverloaded | None = None
-        self.closed = False
-        self.publish = publish
-        self.observe = False
-        self.processing = self.processed = 0
-        self.batch_seconds = 0.0
-        self.on_error = on_error
+        self.backend, self.publish, self.on_error = backend, publish, on_error
+        self.queue: Queue[object] = Queue(maxsize=capacity)
+        self.batch_size, self.executor = batch_size, ThreadPoolExecutor(max_workers=1)
+        self.task = self.loop = self.error = self.rejection = None
+        self.closed = self.observe = False
+        self.processing = self.processed = self.batch_seconds = 0
+        self.submit_lock = Lock()
 
     async def start(self) -> None:
-        loop = asyncio.get_running_loop()
+        self.loop = asyncio.get_running_loop()
         try:
-            await loop.run_in_executor(self.executor, self.backend.open)
+            await asyncio.wrap_future(self.executor.submit(self.backend.open))
         except BaseException:
             with suppress(Exception):
-                await loop.run_in_executor(self.executor, self.backend.close)
+                await asyncio.wrap_future(self.executor.submit(self.backend.close))
             self.executor.shutdown(wait=True)
             self.closed = True
             raise
-        self.task = asyncio.create_task(self._work())
+        self.task = self.executor.submit(self._work)
 
     def submit(self, item: object) -> None:
         self.submit_many((item,))
@@ -64,27 +55,27 @@ class AsyncBatchWriter:
         if self.closed:
             raise RuntimeError("batch writer is closed")
         self._raise_error()
-        if self.queue.qsize() + len(items) > self.queue.maxsize:
-            self.rejection = BatchWriterOverloaded(
-                "background writer queue is full; measurement is invalid"
-            )
-            if self.on_error is not None:
-                self.on_error(str(self.rejection))
-            raise self.rejection
-        for item in items:
-            self.queue.put_nowait(item)
+        with self.submit_lock:
+            if self.queue.qsize() + len(items) > self.queue.maxsize:
+                self.rejection = BatchWriterOverloaded(
+                    "background writer queue is full; measurement is invalid"
+                )
+                if self.on_error is not None and self.loop is not None:
+                    self.loop.call_soon_threadsafe(self.on_error, str(self.rejection))
+                raise self.rejection
+            for item in items:
+                self.queue.put_nowait(item)
         self._raise_error()
 
     async def flush(self) -> None:
-        await self.queue.join()
+        await asyncio.to_thread(self.queue.join)
         self._raise_error()
 
-    async def call(self, function, *args) -> Any:
-        await self.flush()
-        loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(self.executor, partial(function, *args))
-        self._raise_error()
-        return result
+    async def call(self, function, *args, after_error=False) -> object:
+        await (asyncio.to_thread(self.queue.join) if after_error else self.flush())
+        command = _Call(function, args, Future(), after_error)
+        self.queue.put_nowait(command)
+        return await asyncio.wrap_future(command.future)
 
     async def close(self) -> None:
         if self.closed:
@@ -95,49 +86,62 @@ class AsyncBatchWriter:
             await self.flush()
         except BaseException as exc:
             failure = exc
-        if self.task is not None:
-            self.task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self.task
-        loop = asyncio.get_running_loop()
+        self.queue.put(_STOP)
+        await asyncio.wrap_future(self.task)
         try:
-            await loop.run_in_executor(self.executor, self.backend.close)
+            await asyncio.wrap_future(self.executor.submit(self.backend.close))
         except BaseException as exc:
             failure = failure or exc
         self.executor.shutdown(wait=True)
         if failure is not None:
             raise failure
 
-    async def _work(self) -> None:
-        loop = asyncio.get_running_loop()
+    def _work(self) -> None:
+        carry = None
         while True:
-            first = await self.queue.get()
+            first = carry if carry is not None else self.queue.get()
+            carry = None
+            if first is _STOP:
+                self.queue.task_done()
+                return
+            if isinstance(first, _Call):
+                self._execute(first)
+                continue
             batch = [first]
-            try:
-                async with asyncio.timeout(0.1):
-                    while len(batch) < self.batch_size:
-                        batch.append(await self.queue.get())
-            except TimeoutError:
-                pass
-            first = None
-            try:
-                if self.error is None:
-                    result = await loop.run_in_executor(
-                        self.executor,
-                        self._write_batch if self.observe else self.backend.write_batch,
-                        tuple(batch),
-                    )
-                    if self.publish is not None and result is not None:
-                        await self.publish(result)
-            except BaseException as exc:
-                self.error = exc
-                if self.on_error is not None:
-                    self.on_error(f"background writer failed: {type(exc).__name__}")
-            finally:
-                for _ in batch:
-                    self.queue.task_done()
-                batch.clear()
-                result = None
+            deadline = monotonic() + 0.1
+            while len(batch) < self.batch_size:
+                try:
+                    item = self.queue.get(timeout=max(0, deadline - monotonic()))
+                except Empty:
+                    break
+                if item is _STOP or isinstance(item, _Call):
+                    carry = item
+                    break
+                batch.append(item)
+            self._write(batch)
+
+    def _write(self, batch) -> None:
+        try:
+            if self.error is None:
+                function = self._write_batch if self.observe else self.backend.write_batch
+                result = function(tuple(batch))
+                if self.publish is not None and result is not None:
+                    self.publish(result)
+        except BaseException as exc:
+            self._fail(exc, f"background writer failed: {type(exc).__name__}")
+        finally:
+            for _ in batch:
+                self.queue.task_done()
+
+    def _execute(self, command) -> None:
+        try:
+            if not command.after_error:
+                self._raise_error()
+            command.future.set_result(command.function(*command.args))
+        except BaseException as exc:
+            command.future.set_exception(exc)
+        finally:
+            self.queue.task_done()
 
     def _write_batch(self, items):
         self.processing = len(items)
@@ -150,8 +154,13 @@ class AsyncBatchWriter:
             self.batch_seconds = perf_counter() - started
             self.processing = 0
 
+    def _fail(self, error, message) -> None:
+        if self.error is None:
+            self.error = error
+            if self.on_error is not None and self.loop is not None:
+                self.loop.call_soon_threadsafe(self.on_error, message)
+
     def _raise_error(self) -> None:
-        if self.error is not None:
-            raise self.error
-        if self.rejection is not None:
-            raise self.rejection
+        failure = self.error or self.rejection
+        if failure is not None:
+            raise failure

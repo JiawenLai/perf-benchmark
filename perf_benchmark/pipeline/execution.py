@@ -2,6 +2,7 @@ from __future__ import annotations
 from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 import asyncio
+import gc
 import math
 from contextlib import suppress
 from dataclasses import asdict
@@ -89,6 +90,8 @@ class ExecutionEngine:
         await self._runtime_event(
             lifecycle.RUNTIME_PREPARE_COMPLETED,
         )
+        self._restore_gc = gc.isenabled()
+        gc.disable()
         return True
 
     async def run(self, session: Session, admission: SessionAdmission) -> None:
@@ -156,6 +159,8 @@ class ExecutionEngine:
                     self.cancellation_watcher.cancel()
                     with suppress(asyncio.CancelledError):
                         await self.cancellation_watcher
+                if getattr(self, "_restore_gc", False):
+                    gc.enable()
         await self._runtime_event(
             lifecycle.RUNTIME_CLOSE_COMPLETED,        )
 

@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,6 +75,34 @@ def test_http_occupancy_uses_clipped_request_intervals():
     assert BENCH.overlap_ns(15, 30, 10, 20) == 5
     assert BENCH.overlap_ns(20, 30, 10, 20) == 0
     assert BENCH.overlap_ns(0, 9, 10, 20) == 0
+
+
+def test_latency_cohort_uses_request_start_independently_of_throughput_window():
+    result = BENCH.Result(start=100, end=200)
+
+    def turn(started_ns, response_completed_ns):
+        request = SimpleNamespace(
+            started_ns=started_ns,
+            first_output_ns=started_ns + 10,
+            response_completed_ns=response_completed_ns,
+            output_chars=len(BENCH.TEXT),
+            output_event_count=1,
+        )
+        return SimpleNamespace(
+            status="succeeded",
+            usage={"prompt_tokens": 8, "completion_tokens": 1, "total_tokens": 9},
+            measurements=SimpleNamespace(request=request),
+        )
+
+    result.turn(turn(150, 250), expected=1, streaming=True)
+    assert result.requests == 0
+    assert result.ttft == [10 / 1e6]
+    assert result.e2e == [100 / 1e6]
+
+    result.turn(turn(50, 150), expected=1, streaming=True)
+    assert result.requests == 1
+    assert result.ttft == [10 / 1e6]
+    assert result.e2e == [100 / 1e6]
 
 
 def test_fixture_payload_size_and_live_shape():

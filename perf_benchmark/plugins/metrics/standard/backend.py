@@ -216,6 +216,13 @@ class StandardMetricsBackend:
             raise ValueError("steady.min_duration_s must be positive")
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
+        self._pending = {
+            "turns": [],
+            "itl": [],
+            "attempts": [],
+            "sessions": [],
+            "occupancy": [],
+        }
 
     def open(self) -> None:
         self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-")
@@ -265,82 +272,103 @@ class StandardMetricsBackend:
 
     def consume(self, facts):
         turns, attempts, sessions, occupancy, intervals, output = [], [], [], [], [], []
-        self.db.begin()
-        try:
-            for fact in facts:
-                if isinstance(fact, OccupancyFact):
-                    occupancy.append((fact.trial_id, fact.kind, fact.at_ns, fact.value))
-                elif isinstance(fact, SessionFact):
-                    duration = (fact.completed_ns - fact.started_ns) / 1e6
-                    sessions.append(
+        for fact in facts:
+            if isinstance(fact, OccupancyFact):
+                occupancy.append((fact.trial_id, fact.kind, fact.at_ns, fact.value))
+            elif isinstance(fact, SessionFact):
+                duration = (fact.completed_ns - fact.started_ns) / 1e6
+                sessions.append(
+                    (
+                        fact.trial_id,
+                        fact.status,
+                        fact.target_ns,
+                        fact.offered_ns,
+                        fact.admitted_ns,
+                        fact.started_ns,
+                        fact.completed_ns,
+                        duration,
+                        fact.turn_count,
+                        fact.succeeded_turns,
+                    )
+                )
+                output.append(
+                    MetricUpdate(
+                        "session",
+                        fact.id,
+                        {
+                            "session_duration": scalar(
+                                METRIC_CATALOG["session_duration"], duration, source="scheduler"
+                            ),
+                            "session_turns": scalar(
+                                METRIC_CATALOG["session_turns"],
+                                fact.turn_count,
+                                source="scheduler",
+                            ),
+                        },
+                    )
+                )
+            else:
+                values = request_values(fact)
+                metrics = request_metrics(fact, values)
+                if isinstance(fact, AttemptFact):
+                    metrics.pop("turn_total_duration")
+                    attempts.append(
                         (
                             fact.trial_id,
+                            fact.id,
+                            fact.attempts,
                             fact.status,
+                            fact.error_origin,
                             fact.target_ns,
                             fact.offered_ns,
                             fact.admitted_ns,
-                            fact.started_ns,
-                            fact.completed_ns,
-                            duration,
-                            fact.turn_count,
-                            fact.succeeded_turns,
+                            fact.request_ns,
                         )
                     )
-                    output.append(
-                        MetricUpdate(
-                            "session",
-                            fact.id,
-                            {
-                                "session_duration": scalar(
-                                    METRIC_CATALOG["session_duration"], duration, source="scheduler"
-                                ),
-                                "session_turns": scalar(
-                                    METRIC_CATALOG["session_turns"],
-                                    fact.turn_count,
-                                    source="scheduler",
-                                ),
-                            },
-                        )
-                    )
+                    output.append(MetricUpdate("attempt", fact.id, metrics, fact.attempts))
                 else:
-                    values = request_values(fact)
-                    metrics = request_metrics(fact, values)
-                    if isinstance(fact, AttemptFact):
-                        metrics.pop("turn_total_duration")
-                        attempts.append(
-                            (
-                                fact.trial_id,
-                                fact.id,
-                                fact.attempts,
-                                fact.status,
-                                fact.error_origin,
-                                fact.target_ns,
-                                fact.offered_ns,
-                                fact.admitted_ns,
-                                fact.request_ns,
-                            )
-                        )
-                        output.append(MetricUpdate("attempt", fact.id, metrics, fact.attempts))
-                    else:
-                        turns.append(turn_row(fact, values))
-                        intervals.extend(
-                            (fact.trial_id, fact.id, value) for value in itl_values(fact)
-                        )
-                        output.append(MetricUpdate("turn", fact.id, metrics))
-            for table, rows, schema in (
-                ("turns", turns, TURN_SCHEMA),
-                ("itl", intervals, ITL_SCHEMA),
-                ("attempts", attempts, ATTEMPT_SCHEMA),
-                ("sessions", sessions, _SESSION_SCHEMA),
-                ("occupancy", occupancy, _OCCUPANCY_SCHEMA),
-            ):
-                if rows:
-                    self._append(table, rows, schema)
+                    turns.append(turn_row(fact, values))
+                    intervals.extend(
+                        (fact.trial_id, fact.id, value) for value in itl_values(fact)
+                    )
+                    output.append(MetricUpdate("turn", fact.id, metrics))
+        for table, rows in (
+            ("turns", turns),
+            ("itl", intervals),
+            ("attempts", attempts),
+            ("sessions", sessions),
+            ("occupancy", occupancy),
+        ):
+            self._pending[table].extend(rows)
+        self._flush_pending()
+        return output
+
+    def _flush_pending(self, *, force=False):
+        schemas = {
+            "turns": (TURN_SCHEMA, 1000),
+            "itl": (ITL_SCHEMA, 10000),
+            "attempts": (ATTEMPT_SCHEMA, 1000),
+            "sessions": (_SESSION_SCHEMA, 1000),
+            "occupancy": (_OCCUPANCY_SCHEMA, 4000),
+        }
+        ready = [
+            (table, rows, schema)
+            for table, rows in self._pending.items()
+            for schema, threshold in (schemas[table],)
+            if rows and (force or len(rows) >= threshold)
+        ]
+        if not ready:
+            return
+        self.db.begin()
+        try:
+            for table, rows, schema in ready:
+                self._append(table, rows, schema)
             self.db.commit()
         except BaseException:
             self.db.rollback()
             raise
-        return output
+        for _, rows, _ in ready:
+            rows.clear()
 
     def _append(self, table, rows, schema):
         self.db.register("batch_facts", _arrow_table(rows, schema))
@@ -350,6 +378,7 @@ class StandardMetricsBackend:
             self.db.unregister("batch_facts")
 
     def finalize_trial(self, fact: TrialFact) -> TrialMetricReport:
+        self._flush_pending(force=True)
         trial_id = fact.trial_id
         target = fact.load_profile.target_concurrency
         raw_bounds = self._one(
@@ -472,6 +501,8 @@ class StandardMetricsBackend:
         )
 
     def release_trial(self, trial_id: str) -> None:
+        for rows in self._pending.values():
+            rows[:] = (row for row in rows if row[0] != trial_id)
         for table in (
             "itl",
             "attempts",

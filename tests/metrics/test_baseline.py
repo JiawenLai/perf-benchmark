@@ -32,6 +32,31 @@ def assert_same(actual, expected):
         assert actual == expected
 
 
+def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
+    backend = StandardMetrics({}).create_backend()
+    backend.open()
+    appended = []
+    original = backend._append
+
+    def observe(table, rows, schema):
+        appended.append((table, len(rows)))
+        original(table, rows, schema)
+
+    monkeypatch.setattr(backend, "_append", observe)
+    try:
+        for batch in range(40):
+            backend.consume(
+                tuple(
+                    OccupancyFact("trial", "in_flight", batch * 100 + index, index)
+                    for index in range(100)
+                )
+            )
+        assert appended == [("occupancy", 4000)]
+        assert backend.db.execute("SELECT count(*) FROM occupancy").fetchone() == (4000,)
+    finally:
+        backend.close()
+
+
 def test_standard_matches_pre_refactor_scalar_and_window_results():
     fixture = json.loads(
         Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()

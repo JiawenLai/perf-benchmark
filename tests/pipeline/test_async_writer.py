@@ -1,4 +1,5 @@
 import asyncio
+from threading import Event
 import time
 
 import pytest
@@ -11,8 +12,8 @@ from perf_benchmark.pipeline.async_writer import (
 
 async def test_flush_waits_until_batch_results_are_published() -> None:
     published = []
-    publishing = asyncio.Event()
-    release = asyncio.Event()
+    publishing = Event()
+    release = Event()
 
     class Backend:
         def open(self):
@@ -24,9 +25,9 @@ async def test_flush_waits_until_batch_results_are_published() -> None:
         def close(self):
             pass
 
-    async def publish(result):
+    def publish(result):
         publishing.set()
-        await release.wait()
+        release.wait()
         published.extend(result)
 
     writer = AsyncBatchWriter(Backend(), capacity=2, publish=publish)
@@ -34,7 +35,7 @@ async def test_flush_waits_until_batch_results_are_published() -> None:
     writer.submit("completed turn")
     flushing = asyncio.create_task(writer.flush())
     try:
-        await asyncio.wait_for(publishing.wait(), 1)
+        assert await asyncio.to_thread(publishing.wait, 1)
         assert not flushing.done()
         release.set()
         await asyncio.wait_for(flushing, 1)
@@ -159,7 +160,7 @@ async def test_writer_failure_reaches_flush_and_close_without_hanging(failure):
         def close(self):
             closed.append(True)
 
-    async def publish(items):
+    def publish(items):
         raise ValueError("publish failed")
 
     writer = AsyncBatchWriter(Backend(), publish=publish, on_error=failures.append)
@@ -174,7 +175,7 @@ async def test_writer_failure_reaches_flush_and_close_without_hanging(failure):
     assert stored == ([] if failure == "backend" else [1, 2])
 
 
-async def test_flush_finishes_when_batch_timer_fires_before_its_clock_deadline(monkeypatch):
+async def test_flush_finishes_when_partial_batch_reaches_its_deadline():
     stored = []
 
     class Backend:
@@ -189,39 +190,9 @@ async def test_flush_finishes_when_batch_timer_fires_before_its_clock_deadline(m
 
     writer = AsyncBatchWriter(Backend())
     await writer.start()
-    loop = asyncio.get_running_loop()
-    call_at = loop.call_at
-    fired = asyncio.Event()
-    observed = []
-
-    def early_first_timer(when, callback, *args, **kwargs):
-        # Drive an early deadline notification without depending on clock resolution.
-        handle = call_at(when, callback, *args, **kwargs)
-        if not observed:
-            observed.append(when)
-            handle.cancel()
-
-            def fire():
-                observed.append(loop.time())
-                callback(*args)
-                fired.set()
-
-            loop.call_soon(fire)
-        return handle
-
-    flushing = None
     try:
-        with monkeypatch.context() as patcher:
-            patcher.setattr(loop, "call_at", early_first_timer)
-            writer.submit("accepted fact")
-            await fired.wait()
-        assert observed[1] < observed[0]
-        flushing = asyncio.create_task(writer.flush())
-        await asyncio.wait_for(asyncio.shield(flushing), 0.5)
+        writer.submit("accepted fact")
+        await asyncio.wait_for(writer.flush(), 0.5)
         assert stored == ["accepted fact"]
     finally:
-        # The pre-fix implementation needs another item to recover its lost wakeup.
-        if flushing is not None and not flushing.done():
-            writer.submit("test cleanup wakeup")
-            await flushing
         await writer.close()
