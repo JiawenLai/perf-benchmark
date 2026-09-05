@@ -2,6 +2,9 @@
 
 ## 结论
 
+本文件保留开发阶段的短窗口验证。合入后的 90 轮对照与 15 轮原有 guardrail 已完成，
+最新结论为 **性能验收未通过**，详见 [合入后性能验收](observation-acceptance.md)。
+
 功能闭环已实现；**性能整体验收为 inconclusive，不是 passed，也不能声称零开销**。
 请求测量公式、窗口、统计分母和 unavailable 合同仍为 standard-window-v4。
 SQLite 使用 schema 7 / observation-v1，无旧格式兼容或迁移。

@@ -169,7 +169,8 @@ Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致
 
 ## 验收
 
-本轮实际结果及未验证项见 [验证记录](observation-validation.md)。功能实现不等于性能验收通过。
+功能验证见 [验证记录](observation-validation.md)，最新性能结果见 [合入后性能验收](observation-acceptance.md)：
+**性能验收未通过**。功能实现不等于性能验收通过。
 
 `tests/observation` 覆盖配置/身份/时钟、事务分页/回滚/幂等、跨进程运行中读取、OTLP 实际 protobuf、
 重试/错误概要、头冲突、无 SDK 关闭路径、端口冲突、IPC 拥塞和导出有界性。
