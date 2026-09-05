@@ -214,7 +214,11 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
             session.finish()
         await sink.write_results(
             ComputedResultBatch(
-                sessions=tuple(ComputedSessionResult.snapshot(session) for session in sessions)
+                sessions=tuple(ComputedSessionResult(
+                    session.id, session.trial_id, session.ordinal, session.status,
+                    session.started_at, session.finished_at, session.error,
+                    session.metadata, session.measurements, session.metrics, len(session.turns),
+                ) for session in sessions)
             )
         )
         await sink.flush()
@@ -378,11 +382,12 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
         SQLiteResultReader(database)
 
 
-def test_sqlite_reader_rejects_schema_5_without_migration(tmp_path) -> None:
-    database = tmp_path / "schema-5.db"
+@pytest.mark.parametrize("version", [5, 6])
+def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -> None:
+    database = tmp_path / f"schema-{version}.db"
     ResultDatabase(database)
     with sqlite3.connect(database) as connection:
-        connection.execute("UPDATE artifact_meta SET schema_version=5")
+        connection.execute("UPDATE artifact_meta SET schema_version=?", (version,))
 
     with pytest.raises(RuntimeError, match="incompatible result database contract"):
         SQLiteResultReader(database)

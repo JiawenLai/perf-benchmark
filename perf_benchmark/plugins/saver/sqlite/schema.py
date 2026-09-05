@@ -5,7 +5,7 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 6
+ARTIFACT_SCHEMA_VERSION = 7
 MEASUREMENT_CONTRACT = "standard-window-v4"
 
 SCHEMA = """
@@ -13,7 +13,14 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (6, 'standard-window-v4');
+INSERT INTO artifact_meta VALUES (7, 'standard-window-v4');
+CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
+INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
+CREATE TABLE result_changes(
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL, record_key TEXT NOT NULL
+);
+CREATE INDEX result_changes_key ON result_changes(kind,record_key,sequence);
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
@@ -114,16 +121,33 @@ def _initialize(connection: sqlite3.Connection) -> None:
     actual = _signature(connection)
     if not actual:
         connection.executescript(SCHEMA)
+        _change_tracking(connection)
         connection.commit()
         return
     _validate(connection, actual)
+
+
+def _change_tracking(connection):
+    for table in ("runs", "trials", "trial_facts", "sessions", "turns", "attempts", "measurements", "metric_windows", "metric_points"):
+        columns = connection.execute(f"PRAGMA table_info({table})").fetchall()
+        keys = sorted((column for column in columns if column[5]), key=lambda column: column[5])
+        key = "json_array(" + ",".join(f"NEW.{column[1]}" for column in keys) + ")"
+        changed = " OR ".join(f"OLD.{column[1]} IS NOT NEW.{column[1]}" for column in columns)
+        if table in {"turns", "attempts"}:
+            connection.execute(f"""CREATE TRIGGER {table}_immutable BEFORE UPDATE ON {table}
+                WHEN {changed} BEGIN SELECT RAISE(ABORT, 'conflicting terminal result'); END""")
+        for operation in ("INSERT", "UPDATE"):
+            condition = f"WHEN {changed}" if operation == "UPDATE" else ""
+            connection.execute(f"""CREATE TRIGGER {table}_{operation.lower()} AFTER {operation}
+                ON {table} {condition} BEGIN
+                INSERT INTO result_changes(kind,record_key) VALUES ('{table}',{key}); END""")
 
 
 def validate_result_database(path: str | Path) -> None:
     database = Path(path)
     if not database.is_file():
         raise FileNotFoundError(f"result database not found: {database}")
-    with closing(sqlite3.connect(database)) as connection:
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         _validate(connection, _signature(connection))
 
 
@@ -133,6 +157,7 @@ def _validate(
 ) -> None:
     with closing(sqlite3.connect(":memory:")) as canonical:
         canonical.executescript(SCHEMA)
+        _change_tracking(canonical)
         expected = _signature(canonical)
     if actual != expected:
         raise RuntimeError("incompatible result database structure")
@@ -141,6 +166,9 @@ def _validate(
     ).fetchall()
     if marker != [(ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT)]:
         raise RuntimeError("incompatible result database contract")
+    identity = connection.execute("SELECT database_id,observation_contract FROM result_identity").fetchall()
+    if len(identity) != 1 or len(identity[0][0]) != 32 or identity[0][1] != "observation-v1":
+        raise RuntimeError("incompatible observation database contract")
 
 
 def _signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:

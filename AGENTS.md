@@ -159,7 +159,8 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Runtime 和 transport 返回 AttemptResult 事实，不修改 Turn.measurements；Engine 收口状态，Metrics 负责公式和聚合语义。
 - `TrialPlan` 明确保存 `StopPlan`、`ResourceLimits`、`LoadProfile`、`ComparisonPoint` / `RepetitionPlan`、request parameters 和 metadata；`trial.before_start` 只生成允许变更 name、metadata 和 request parameters 的 `EffectiveTrial`。
 - Trial 收尾生成 typed `TrialFact`，显式保存 load profile、resource limits、comparison/repetition、offered/admitted/completed、drain、demand exhaustion 和终止原因；Metrics、Saver、Exporter 不从 Scheduler 参数字典解释这些语义。
-- SQLite schema 6 / standard-window-v4 独立保存 typed Trial facts、Attempt、Turn 和场景判定；旧文件立即拒绝。
+- SQLite schema 7 / standard-window-v4 独立保存 typed Trial facts、Attempt、Turn、场景判定和 observation-v1 诊断事实；旧文件立即拒绝。
+- 修改 Trace 传播、Observation 子进程、增量读取或运行中指标展示时，阅读 `docs/observation.md`。请求事实走 SQLite 可靠路径，Hook/IPC 只转交低频通知；关闭 Observation 时不加载可选 SDK。
 - Attempt/Turn/Session 终态事实由公共 MetricsRuntime 隔离，Backend 返回按身份关联的指标，公共层组装 `ComputedResultBatch` 并发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
 - Saver Plugin 在构造时接收解析设置并实现 `create_backend(RunRecord, SaverContext)`；公共 `SaverRuntime` 统一 snapshot、8192 队列、批处理、单 writer、事务、flush/finalize/close、过载失败和部分结果保留，Backend 只同步处理 immutable record batches。
 - 原始 response samples 在批内派生后释放；Trial 收尾仅聚合窗口与汇总，不重建 Turn 结果。结果转交复用 writer 的异步消费循环，不增加第三条队列。

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -92,79 +91,6 @@ class LifecycleEvent:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name,
-            "at": self.at,
-            "at_ns": self.at_ns,
-            "run_id": self.run_id,
-            "stage": self.stage,
-            "trial_id": self.trial_id,
-            "session_id": self.session_id,
-            "turn_id": self.turn_id,
-            "attempt": self.attempt,
-            "data": dict(self.data),
+            item.name: dict(self.data) if item.name == "data" else getattr(self, item.name)
+            for item in fields(self)
         }
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-__all__ = [
-    "EXECUTOR_BOUND",
-    "EVENT_NAMES",
-    "EXPORTER_OUTPUT_COMPLETED",
-    "HANDLER_FAILED",
-    "INTERCEPTOR_EVENTS",
-    "INTERCEPTOR_FIELDS",
-    "LOADER_BATCH_LOADED",
-    "LOADER_RECORD_INVALID",
-    "METRICS_CALCULATED",
-    "METRICS_UNAVAILABLE",
-    "NORMALIZATION_BATCH_COMPLETED",
-    "NORMALIZATION_RECORD_FAILED",
-    "REQUEST_CANCELLED",
-    "REQUEST_COMPLETED",
-    "REQUEST_FAILED",
-    "REQUEST_FIRST_OUTPUT",
-    "REQUEST_QUEUED",
-    "REQUEST_STARTED",
-    "RUNTIME_CLOSE_COMPLETED",
-    "RUNTIME_CLOSE_FAILED",
-    "RUNTIME_CLOSE_STARTED",
-    "RUNTIME_CREATED",
-    "RUNTIME_PREPARE_COMPLETED",
-    "RUNTIME_PREPARE_FAILED",
-    "RUNTIME_PREPARE_STARTED",
-    "RUN_BEFORE_START",
-    "RUN_CANCELLED",
-    "RUN_COMPLETED",
-    "RUN_FAILED",
-    "RUN_PREPARING",
-    "RUN_STARTED",
-    "SAVER_ARTIFACT_CREATED",
-    "SAVER_TRANSACTION_COMMITTED",
-    "SAVER_TRANSACTION_ROLLED_BACK",
-    "SAVER_TRANSACTION_STARTED",
-    "SCHEDULER_CONCURRENCY_CHANGED",
-    "SCHEDULER_QUEUE_CHANGED",
-    "SCHEDULER_WORKER_STARTED",
-    "SCHEDULER_WORKER_STOPPED",
-    "SELECTOR_BATCH_COMPLETED",
-    "SELECTOR_COMPLETED",
-    "SESSION_COMPLETED",
-    "SESSION_STARTED",
-    "TRIAL_BEFORE_START",
-    "TRIAL_COMPLETED",
-    "TRIAL_STARTED",
-    "TURN_ATTEMPT_CANCELLED",
-    "TURN_ATTEMPT_COMPLETED",
-    "TURN_ATTEMPT_FAILED",
-    "TURN_ATTEMPT_STARTED",
-    "TURN_CANCELLED",
-    "TURN_COMPLETED",
-    "TURN_FAILED",
-    "TURN_STARTED",
-    "USAGE_RECEIVED",
-    "LifecycleEvent",
-    "utc_now",
-]

@@ -79,10 +79,13 @@ def _session(*ids):
 
 async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context):
     calls = []
+    timestamps = {}
 
     class Runtime:
         async def release(self, prepared):
-            pass
+            timestamps["release_started"] = perf_counter_ns()
+            await asyncio.sleep(.01)
+            timestamps["release_finished"] = perf_counter_ns()
 
         async def close_session(self, session_id):
             calls.append(f"close-{session_id}")
@@ -97,12 +100,18 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context)
 
         async def execute_attempt(self, prepared, signal):
             calls.append(prepared.turn.id)
-            return AttemptResult(
+            result = AttemptResult(
                 prepared.turn.id,
                 prepared.attempt,
                 continuation_payload=b'{"role":"assistant","content":"ok"}',
                 request_facts=TurnRequestFacts(7, {"execution_fingerprint": "abc"}),
             )
+            result.request.started_ns = perf_counter_ns()
+            result.request.response_completed_ns = perf_counter_ns()
+            timestamps["response_completed"] = result.request.response_completed_ns
+            await asyncio.sleep(.01)  # decoding, outside the transport's E2E boundary
+            timestamps["executor_return"] = perf_counter_ns()
+            return result
 
         async def close(self):
             calls.append("close")
@@ -126,6 +135,10 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context)
     assert trial.succeeded_turns == 1
     assert session.turns[0].requested_output_tokens == 7
     assert session.turns[0].metadata["execution_fingerprint"] == "abc"
+    request = session.turns[0].measurements.request
+    assert request.response_completed_ns == timestamps["response_completed"]
+    assert request.response_completed_ns < timestamps["executor_return"] <= request.result_ready_ns
+    assert request.result_ready_ns <= timestamps["release_started"] < timestamps["release_finished"]
 
 
 async def test_executor_receives_frozen_live_history_snapshots(trial_context):

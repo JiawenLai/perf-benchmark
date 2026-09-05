@@ -12,9 +12,8 @@ from perf_benchmark.core.lifecycle import (
     INTERCEPTOR_EVENTS,
     INTERCEPTOR_FIELDS,
     LifecycleEvent,
-    utc_now,
 )
-from perf_benchmark.core.models import Run, freeze_snapshot
+from perf_benchmark.core.models import Run, freeze_snapshot, now
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, LifecycleHook
 
 logger = logging.getLogger(__name__)
@@ -88,6 +87,14 @@ class EventDispatcher:
     def has_subscribers(self, name: str) -> bool:
         return bool(self._inline.get(name) or self._background.get(name))
 
+    def add_observer(self, name: str, hook: LifecycleHook, events: tuple[str, ...]) -> None:
+        if any(event not in EVENT_NAMES or event in INTERCEPTOR_EVENTS for event in events):
+            raise ValueError("observers may subscribe only to known fact events")
+        worker = _Worker(name, hook, asyncio.Queue(maxsize=16))
+        self._workers.append(worker)
+        for event in events:
+            self._background[event] = (*self._background.get(event, ()), worker)
+
     async def emit(
         self, name: str, payload: object | None = None, *, stage: str | None = None,
         trial_id: str | None = None, session_id: str | None = None,
@@ -113,7 +120,7 @@ class EventDispatcher:
             self._run.record_event({"name": name})
             return payload
         event = LifecycleEvent(
-            name=name, at=utc_now(), at_ns=at_ns if at_ns is not None else perf_counter_ns(),
+            name=name, at=now(), at_ns=at_ns if at_ns is not None else perf_counter_ns(),
             run_id=self._run.id, stage=stage, trial_id=trial_id, session_id=session_id,
             turn_id=turn_id, attempt=attempt, data=freeze_snapshot(dict(data or {})),
         )
@@ -186,7 +193,7 @@ class EventDispatcher:
     def _record_failure(self, hook_name: str, source: LifecycleEvent, error: Exception) -> None:
         self._run.handler_failure_count += 1
         failure = LifecycleEvent(
-            name=HANDLER_FAILED, at=utc_now(), at_ns=perf_counter_ns(),
+            name=HANDLER_FAILED, at=now(), at_ns=perf_counter_ns(),
             run_id=self._run.id, stage=source.stage, trial_id=source.trial_id,
             session_id=source.session_id, turn_id=source.turn_id, attempt=source.attempt,
             data=freeze_snapshot({"hook": hook_name, "event": source.name, "error": f"{type(error).__name__}: {error}"}),
@@ -212,6 +219,3 @@ class EventDispatcher:
                 self._run.id,
                 self._run.dropped_hook_event_count,
             )
-
-
-__all__ = ["EventDispatcher"]

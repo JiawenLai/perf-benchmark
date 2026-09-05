@@ -60,14 +60,3 @@ class MetricsRuntime(Protocol):
     async def open_trial(self, trial: Trial) -> MetricsCollector: ...
     async def finalize(self, run: Run) -> tuple[MetricPoint, ...]: ...
     async def close(self) -> None: ...
-
-
-__all__ = [
-    "MetricUpdate",
-    "MetricsBackend",
-    "MetricsCollector",
-    "MetricsPlugin",
-    "MetricsRuntime",
-    "ResultPublisher",
-    "TrialMetricReport",
-]

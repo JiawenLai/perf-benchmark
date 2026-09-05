@@ -1,0 +1,47 @@
+name: perf-benchmark-observation
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.123.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./collector.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:4317:4317"
+    depends_on: [tempo]
+  tempo:
+    image: grafana/tempo:2.7.2
+    # Local development only: permits initializing the named volume.
+    user: "0:0"
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - prometheus:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:9090:9090"
+  grafana:
+    image: grafana/grafana:11.6.0
+    volumes:
+      - ./datasources.yaml:/etc/grafana/provisioning/datasources/perf.yaml:ro
+      - ./dashboards.yaml:/etc/grafana/provisioning/dashboards/perf.yaml:ro
+      - ./dashboard.json:/var/lib/grafana/dashboards/perf.json:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus, tempo]
+volumes:
+  tempo: {}
+  prometheus: {}
+  grafana: {}

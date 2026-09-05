@@ -143,6 +143,3 @@ class StageRegistry:
 
     def names(self, stage: str) -> tuple[str, ...]:
         return tuple(sorted(name for item_stage, name in self._specs if item_stage == stage))
-
-
-__all__ = ["PluginSpec", "StageBinding", "StageRegistry"]

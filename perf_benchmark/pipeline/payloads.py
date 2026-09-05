@@ -78,6 +78,3 @@ class BlobStore:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("blob store is closed")
-
-
-__all__ = ["BlobStore", "PayloadRef"]

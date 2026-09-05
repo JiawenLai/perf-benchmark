@@ -2,24 +2,10 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.validation import positive_int, positive_number
+
 from dataclasses import dataclass
 import math
-
-
-def _positive_int(value: int | None, name: str, *, optional: bool = False) -> None:
-    if optional and value is None:
-        return
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-
-
-def _positive_rate(value: float | None, name: str) -> None:
-    if value is None:
-        return
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be finite and positive")
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be finite and positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,11 +20,11 @@ class LoadProfile:
     def __post_init__(self) -> None:
         if not isinstance(self.mode, str) or not self.mode:
             raise ValueError("load profile mode must not be empty")
-        _positive_int(self.target_concurrency, "target_concurrency", optional=True)
-        _positive_rate(self.target_session_rate, "target_session_rate")
-        _positive_rate(self.target_request_rate, "target_request_rate")
-        _positive_int(self.max_active_sessions, "max_active_sessions", optional=True)
-        _positive_int(self.max_concurrency, "max_concurrency", optional=True)
+        positive_int(self.target_concurrency, "target_concurrency", optional=True)
+        positive_number(self.target_session_rate, "target_session_rate", optional=True)
+        positive_number(self.target_request_rate, "target_request_rate", optional=True)
+        positive_int(self.max_active_sessions, "max_active_sessions", optional=True)
+        positive_int(self.max_concurrency, "max_concurrency", optional=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,9 +34,9 @@ class ResourceLimits:
     max_pending_requests: int
 
     def __post_init__(self) -> None:
-        _positive_int(self.ready_capacity, "ready_capacity")
-        _positive_int(self.max_pending_sessions, "max_pending_sessions")
-        _positive_int(self.max_pending_requests, "max_pending_requests")
+        positive_int(self.ready_capacity, "ready_capacity")
+        positive_int(self.max_pending_sessions, "max_pending_sessions")
+        positive_int(self.max_pending_requests, "max_pending_requests")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +65,8 @@ class RepetitionPlan:
     expected: int = 1
 
     def __post_init__(self) -> None:
-        _positive_int(self.index, "repetition index")
-        _positive_int(self.expected, "expected repetitions")
+        positive_int(self.index, "repetition index")
+        positive_int(self.expected, "expected repetitions")
         if self.index > self.expected:
             raise ValueError("repetition index cannot exceed expected repetitions")
 
@@ -110,13 +96,7 @@ class TrialSchedulingFact:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
-        if (
-            isinstance(self.drain_duration_ms, bool)
-            or not isinstance(self.drain_duration_ms, (int, float))
-            or not math.isfinite(self.drain_duration_ms)
-            or self.drain_duration_ms < 0
-        ):
-            raise ValueError("drain_duration_ms must be finite and nonnegative")
+        positive_number(self.drain_duration_ms, "drain_duration_ms", allow_zero=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,13 +114,3 @@ class TrialFact:
             raise ValueError("trial_id must not be empty")
         if self.status not in {"succeeded", "failed", "cancelled"}:
             raise ValueError("TrialFact requires a terminal status")
-
-
-__all__ = [
-    "ComparisonPoint",
-    "LoadProfile",
-    "RepetitionPlan",
-    "ResourceLimits",
-    "TrialFact",
-    "TrialSchedulingFact",
-]

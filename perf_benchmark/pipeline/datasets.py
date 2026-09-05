@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from typing import Protocol
 
 import pyarrow as pa
@@ -16,19 +15,7 @@ from perf_benchmark.pipeline.contracts.loader import (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class _End:
-    pass
-
-
-_END = _End()
-
-
-def _next(iterator):
-    try:
-        return next(iterator)
-    except StopIteration:
-        return _END
+_END = object()
 
 
 class _EventSink(Protocol):
@@ -61,7 +48,7 @@ class _HostedDatasetSource:
         order = 0
         batch_index = 0
         while not self._closed and not self._ctx.cancellation.is_cancelled():
-            value = await asyncio.to_thread(_next, iterator)
+            value = await asyncio.to_thread(next, iterator, _END)
             if value is _END:
                 break
             if not isinstance(value, pa.RecordBatch):
@@ -109,6 +96,3 @@ class LoaderHost:
             await raw.close()
             raise
         return _HostedDatasetSource(raw, ctx, self._events)
-
-
-__all__ = ["LoaderHost", "SOURCE_ORDER_COLUMN"]

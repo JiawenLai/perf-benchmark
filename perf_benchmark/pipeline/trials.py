@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
+from functools import partial
 import hashlib
 import json
 import logging
@@ -14,7 +15,7 @@ from perf_benchmark.core.lifecycle import (
     TRIAL_COMPLETED,
     TRIAL_STARTED,
 )
-from perf_benchmark.core.models import Trial, require_metadata
+from perf_benchmark.core.models import Trial, require_metadata, thaw_snapshot
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import (
@@ -31,16 +32,6 @@ from perf_benchmark.pipeline.resources import own
 logger = logging.getLogger(__name__)
 
 
-def _mutable(value):
-    if isinstance(value, dict):
-        return {str(key): _mutable(item) for key, item in value.items()}
-    if hasattr(value, "items"):
-        return {str(key): _mutable(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return [_mutable(item) for item in value]
-    return value
-
-
 def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
     stop = (
         {"session_count": plan.stop.session_count}
@@ -55,7 +46,7 @@ def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
         "resource_limits": asdict(plan.resources),
         "comparison": asdict(plan.comparison) if plan.comparison is not None else None,
         "repetition": asdict(plan.repetition),
-        "request_parameters": _mutable(plan.request_parameters),
+        "request_parameters": thaw_snapshot(plan.request_parameters),
     }
 
 
@@ -94,14 +85,15 @@ class TrialController:
             name=plan.name,
             ordinal=ordinal,
             parameters=_plan_parameters(plan, stop_source=stop_source),
-            metadata=_mutable(plan.metadata),
+            metadata=thaw_snapshot(plan.metadata),
         )
+        emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         metrics = close_engine = close_metrics = close_stream = engine = None
         error = None
         try:
             async with AsyncExitStack() as resources:
                 try:
-                    payload = await self.ctx.events.emit(
+                    payload = await emit(
                         TRIAL_BEFORE_START,
                         {
                             "name": trial.name,
@@ -110,8 +102,6 @@ class TrialController:
                                 trial.parameters["request_parameters"]
                             ),
                         },
-                        stage="scheduler",
-                        trial_id=trial.id,
                     )
                     if (
                         not isinstance(payload, dict)
@@ -133,7 +123,7 @@ class TrialController:
                         json.dumps(
                             {
                                 "plugin": scheduler.name,
-                                "settings": _mutable(scheduler.settings),
+                                "settings": thaw_snapshot(scheduler.settings),
                             },
                             sort_keys=True,
                             separators=(",", ":"),
@@ -174,10 +164,8 @@ class TrialController:
                         engine.open_ready_window(plan.resources.ready_capacity)
                         trial.start()
                         await self.sink.write_trial(trial)
-                        await self.ctx.events.emit(
+                        await emit(
                             TRIAL_STARTED,
-                            stage="scheduler",
-                            trial_id=trial.id,
                             data={
                                 "name": trial.name,
                                 "parameters": MappingProxyType(
@@ -213,6 +201,7 @@ class TrialController:
         close_metrics,
         error,
     ):
+        emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         failure = error
         for close in execution_resources:
             if close is not None:
@@ -246,10 +235,9 @@ class TrialController:
             try:
                 points = await metrics.finalize(trial, fact)
                 await self.sink.write_metric_points(points)
-                await self.ctx.events.emit(
+                await emit(
                     METRICS_CALCULATED,
                     stage="metrics",
-                    trial_id=trial.id,
                     data={
                         "metrics": len({point.metric for point in points}),
                         "windows": len(trial.measurements.metric_windows),
@@ -270,10 +258,8 @@ class TrialController:
             await self.sink.write_trial(trial, fact)
             await self.sink.flush()
             self.run.observe_trial(trial)
-            await self.ctx.events.emit(
+            await emit(
                 TRIAL_COMPLETED,
-                stage="scheduler",
-                trial_id=trial.id,
                 data={
                     "status": trial.status,
                     "name": trial.name,
@@ -304,6 +290,3 @@ class TrialController:
             plan.repetition,
             scheduling,
         )
-
-
-__all__ = ["TrialController"]

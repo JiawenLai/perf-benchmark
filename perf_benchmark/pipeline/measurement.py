@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from collections.abc import Mapping
 from typing import Any
 from typing import TypeAlias
+from perf_benchmark.core.observation import TraceContext
 
 
 # (event index, raw receive timestamp in ns, output characters).
@@ -52,6 +53,8 @@ class TurnFact:
     scenario_passed: bool | None = None
     total_started_ns: int | None = None
     output_kind: str = "text"
+    result_ready_ns: int | None = None
+    trace_context: TraceContext | None = None
 
 
 

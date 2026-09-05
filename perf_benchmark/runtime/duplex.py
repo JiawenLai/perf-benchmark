@@ -105,6 +105,13 @@ class DuplexExecutorRuntime(HttpExecutorRuntime):
         self.adapters, self.connections = {}, {}
         super().__init__(self, settings, cancellation)
 
+    def propagate_trace(self, value, spec):
+        """A persistent connection's handshake cannot identify each Attempt.
+
+        Client summaries remain available; message-level propagation belongs to
+        a protocol adapter, not changing the handshake on every Turn.
+        """
+
     def build_request(self, value, settings):
         session = value.session
         if session.id not in self.adapters:

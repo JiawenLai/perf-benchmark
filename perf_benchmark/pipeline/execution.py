@@ -1,31 +1,14 @@
 from __future__ import annotations
+from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 import asyncio
 import math
 from contextlib import suppress
 from dataclasses import asdict
+from functools import partial
 from time import perf_counter_ns
 
-from perf_benchmark.core.lifecycle import (
-    REQUEST_QUEUED,
-    RUNTIME_CLOSE_COMPLETED,
-    RUNTIME_CLOSE_FAILED,
-    RUNTIME_CLOSE_STARTED,
-    RUNTIME_CREATED,
-    RUNTIME_PREPARE_COMPLETED,
-    RUNTIME_PREPARE_FAILED,
-    RUNTIME_PREPARE_STARTED,
-    SCHEDULER_CONCURRENCY_CHANGED,
-    SCHEDULER_WORKER_STARTED,
-    SCHEDULER_WORKER_STOPPED,
-    SESSION_COMPLETED,
-    SESSION_STARTED,
-    TURN_ATTEMPT_STARTED,
-    TURN_CANCELLED,
-    TURN_COMPLETED,
-    TURN_FAILED,
-    TURN_STARTED,
-)
+from perf_benchmark.core import lifecycle
 from perf_benchmark.runtime.attempt import AttemptSignal, assess_result
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
@@ -54,6 +37,8 @@ class ExecutionEngine:
         self.metrics = metrics
         self.sink = sink
         self.ctx = ctx
+        self._scheduler_event = partial(ctx.events.emit, stage="scheduler", trial_id=ctx.trial.id)
+        self._runtime_event = partial(ctx.events.emit, stage="executor", trial_id=ctx.trial.id)
         self.strategy = strategy
         self.controls = {}
         self.trial: Trial = ctx.trial
@@ -73,46 +58,36 @@ class ExecutionEngine:
 
     async def open(self) -> bool:
         self.cancellation_watcher = asyncio.create_task(self._cancel_active_tasks())
-        await self.ctx.events.emit(
-            RUNTIME_CREATED,
-            stage="executor",
-            trial_id=self.trial.id,
+        await self._runtime_event(
+            lifecycle.RUNTIME_CREATED,
             data={"runtime": type(self.runtime).__name__},
         )
         if self.ctx.cancellation.is_cancelled():
             return False
-        await self.ctx.events.emit(
-            RUNTIME_PREPARE_STARTED,
-            stage="executor",
-            trial_id=self.trial.id,
+        await self._runtime_event(
+            lifecycle.RUNTIME_PREPARE_STARTED,
         )
         try:
             completed, _ = await self._interruptible(
                 self.runtime.prepare,
             )
         except BaseException as exc:
-            await self.ctx.events.emit(
-                RUNTIME_PREPARE_FAILED,
-                stage="executor",
-                trial_id=self.trial.id,
+            await self._runtime_event(
+                lifecycle.RUNTIME_PREPARE_FAILED,
                 data={"error": f"{type(exc).__name__}: {exc}"},
             )
             raise
         if not completed:
-            await self.ctx.events.emit(
-                RUNTIME_PREPARE_FAILED,
-                stage="executor",
-                trial_id=self.trial.id,
+            await self._runtime_event(
+                lifecycle.RUNTIME_PREPARE_FAILED,
                 data={
                     "error": self.ctx.cancellation.reason,
                     "cancelled": True,
                 },
             )
             return False
-        await self.ctx.events.emit(
-            RUNTIME_PREPARE_COMPLETED,
-            stage="executor",
-            trial_id=self.trial.id,
+        await self._runtime_event(
+            lifecycle.RUNTIME_PREPARE_COMPLETED,
         )
         return True
 
@@ -127,8 +102,8 @@ class ExecutionEngine:
         session.measurements.admitted_ns = perf_counter_ns()
         session.start()
         await self.sink.write_session(session)
-        await self.ctx.events.emit(
-            SESSION_STARTED, stage="scheduler", trial_id=self.trial.id, session_id=session.id
+        await self._scheduler_event(
+            lifecycle.SESSION_STARTED,session_id=session.id
         )
         await self._occupancy("active_sessions", 1)
         history = {}
@@ -164,17 +139,14 @@ class ExecutionEngine:
     async def close(self) -> None:
         # Release runtime even when emitting a lifecycle observation fails.
         try:
-            await self.ctx.events.emit(
-                RUNTIME_CLOSE_STARTED, stage="executor", trial_id=self.trial.id
-            )
+            await self._runtime_event(
+                lifecycle.RUNTIME_CLOSE_STARTED,            )
         finally:
             try:
                 await self.runtime.close()
             except BaseException as exc:
-                await self.ctx.events.emit(
-                    RUNTIME_CLOSE_FAILED,
-                    stage="executor",
-                    trial_id=self.trial.id,
+                await self._runtime_event(
+                    lifecycle.RUNTIME_CLOSE_FAILED,
                     data={"error": f"{type(exc).__name__}: {exc}"},
                 )
                 raise
@@ -184,9 +156,8 @@ class ExecutionEngine:
                     self.cancellation_watcher.cancel()
                     with suppress(asyncio.CancelledError):
                         await self.cancellation_watcher
-        await self.ctx.events.emit(
-            RUNTIME_CLOSE_COMPLETED, stage="executor", trial_id=self.trial.id
-        )
+        await self._runtime_event(
+            lifecycle.RUNTIME_CLOSE_COMPLETED,        )
 
     async def _run_turn(self, session, turn, history):
         reason = self.strategy.begin_turn(turn)
@@ -195,10 +166,8 @@ class ExecutionEngine:
         if turn.measurements.total_started_ns is None:
             turn.measurements.total_started_ns = perf_counter_ns()
         turn.start()
-        await self.ctx.events.emit(
-            TURN_STARTED,
-            stage="scheduler",
-            trial_id=self.trial.id,
+        await self._scheduler_event(
+            lifecycle.TURN_STARTED,
             session_id=session.id,
             turn_id=turn.id,
         )
@@ -263,16 +232,14 @@ class ExecutionEngine:
         self.metrics.record_turn(turn, trace)
         await asyncio.sleep(0)
         event_name = (
-            TURN_COMPLETED
+            lifecycle.TURN_COMPLETED
             if turn.status == "succeeded"
-            else TURN_CANCELLED
+            else lifecycle.TURN_CANCELLED
             if turn.status == "cancelled"
-            else TURN_FAILED
+            else lifecycle.TURN_FAILED
         )
-        await self.ctx.events.emit(
+        await self._scheduler_event(
             event_name,
-            stage="scheduler",
-            trial_id=self.trial.id,
             session_id=turn.session_id,
             turn_id=turn.id,
             data={"status": turn.status, "error": turn.error},
@@ -285,10 +252,8 @@ class ExecutionEngine:
         elif cancellation_reason is not None:
             session.status, session.error = "cancelled", cancellation_reason
         self.metrics.record_session(session)
-        await self.ctx.events.emit(
-            SESSION_COMPLETED,
-            stage="scheduler",
-            trial_id=self.trial.id,
+        await self._scheduler_event(
+            lifecycle.SESSION_COMPLETED,
             session_id=session.id,
             data={"status": session.status},
         )
@@ -303,10 +268,8 @@ class ExecutionEngine:
             value = self.in_flight
         at_ns = perf_counter_ns()
         self.metrics.record_occupancy(kind, at_ns, value)
-        await self.ctx.events.emit(
-            SCHEDULER_CONCURRENCY_CHANGED,
-            stage="scheduler",
-            trial_id=self.trial.id,
+        await self._scheduler_event(
+            lifecycle.SCHEDULER_CONCURRENCY_CHANGED,
             at_ns=at_ns,
             data={"kind": kind, "value": value},
         )
@@ -321,18 +284,14 @@ class ExecutionEngine:
         self.trial.measurements.diagnostics.update(asdict(fact))
 
     async def worker_started(self, index: int) -> None:
-        await self.ctx.events.emit(
-            SCHEDULER_WORKER_STARTED,
-            stage="scheduler",
-            trial_id=self.trial.id,
+        await self._scheduler_event(
+            lifecycle.SCHEDULER_WORKER_STARTED,
             data={"worker": index},
         )
 
     async def worker_stopped(self, index: int) -> None:
-        await self.ctx.events.emit(
-            SCHEDULER_WORKER_STOPPED,
-            stage="scheduler",
-            trial_id=self.trial.id,
+        await self._scheduler_event(
+            lifecycle.SCHEDULER_WORKER_STOPPED,
             data={"worker": index},
         )
 
@@ -424,6 +383,11 @@ class TurnControl:
         prepared = None
         ticket = lease = None
         occupied = admitted = ready_slot = pending = False
+        trace_context = (
+            TraceContext.create(ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate)
+            if ctx.observation.enabled else None
+        )
+        result_ready_ns = None
         fields = dict(
             stage="scheduler",
             trial_id=ctx.trial.id,
@@ -449,6 +413,7 @@ class TurnControl:
                     self.history,
                     attempt=attempt,
                     payloads=ctx.payloads,
+                    trace_context=trace_context,
                 )
             )
             lease = await engine.strategy.attempts.admit(ticket)
@@ -459,11 +424,12 @@ class TurnControl:
             if ready_slot:
                 engine.ready_slots.release()
                 ready_slot = False
-            await ctx.events.emit(REQUEST_QUEUED, **fields)
-            await ctx.events.emit(TURN_ATTEMPT_STARTED, **fields)
+            await ctx.events.emit(lifecycle.REQUEST_QUEUED, **fields)
+            await ctx.events.emit(lifecycle.TURN_ATTEMPT_STARTED, **fields)
             await engine._occupancy("in_flight", 1)
             occupied = True
             result = await engine.runtime.execute_attempt(prepared, self.signal)
+            result_ready_ns = perf_counter_ns()
         except SchedulingStopped as exc:
             self.stop_reason = exc.reason
             result = None
@@ -476,6 +442,7 @@ class TurnControl:
                 error_origin="client",
             )
         finally:
+            result_ready_ns = result_ready_ns or perf_counter_ns()
             self.running = False
             self.signal.close()
             if ticket is not None and not admitted:
@@ -498,6 +465,8 @@ class TurnControl:
         ):
             raise TypeError("runtime returned a result for another Attempt")
         if admitted:
+            result.request.result_ready_ns = result_ready_ns
+            result.request.trace_context = trace_context
             result.request.attempts = attempt
             result.request.target_ns = lease.target_ns
             result.request.offered_ns = lease.offered_ns
@@ -561,6 +530,3 @@ async def emit_attempt_observations(ctx, session, result):
             "error_origin": result.error_origin,
         },
     )
-
-
-__all__ = ["ExecutionEngine", "TurnControl"]

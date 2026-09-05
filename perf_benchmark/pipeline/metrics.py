@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import asdict, fields
 import logging
 
 from perf_benchmark.core.models import (
     LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements,
-    freeze_snapshot,
+    freeze_snapshot, thaw_snapshot,
 )
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import MetricsContext
@@ -19,14 +18,6 @@ from perf_benchmark.pipeline.contracts.results import (
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
 
 logger = logging.getLogger("perf_benchmark.metrics")
-
-
-def _mutable(value):
-    if isinstance(value, Mapping):
-        return {key: _mutable(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return [_mutable(item) for item in value]
-    return value
 
 
 def _key(fact):
@@ -51,7 +42,7 @@ def _computed(fact, metrics):
                 LifecycleMeasurements(fact.started_ns, fact.completed_ns),
                 fact.target_ns, fact.offered_ns, fact.admitted_ns,
             ),
-            metadata=_mutable(fact.metadata), metrics=metrics,
+            metadata=thaw_snapshot(fact.metadata), metrics=metrics,
         )
     request = RequestMeasurements(
         attempts=fact.attempts, response_mode=fact.response_mode,
@@ -61,16 +52,17 @@ def _computed(fact, metrics):
         response_completed_ns=fact.response_completed_ns, http_status=fact.http_status,
         output_event_count=fact.output_event_count, output_chars=fact.output_chars,
         finish_reason=fact.finish_reason, output_kind=fact.output_kind,
+        result_ready_ns=fact.result_ready_ns, trace_context=fact.trace_context,
     )
     if isinstance(fact, AttemptFact):
         return ComputedAttemptResult(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, dict(fact.usage), metrics, fact.scenario_passed, fact.trigger_ns,
-            fact.decision_ns, fact.applied_ns, _mutable(fact.plan),
+            fact.decision_ns, fact.applied_ns, thaw_snapshot(fact.plan),
         )
     return ComputedTurnResult(
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedTurnResult]},
-        metadata=_mutable(fact.metadata), usage=dict(fact.usage),
+        metadata=thaw_snapshot(fact.metadata), usage=dict(fact.usage),
         measurements=TurnMeasurements(
             LifecycleMeasurements(fact.turn_started_ns, fact.turn_completed_ns),
             request, fact.total_started_ns,
@@ -195,7 +187,8 @@ class MetricsCollector:
             output_event_count=request.output_event_count, output_chars=request.output_chars,
             finish_reason=request.finish_reason,
             scenario_passed=result.scenario_passed if result is not None else turn.scenario_passed,
-            total_started_ns=turn.measurements.total_started_ns, output_kind=request.output_kind, **extras,
+            total_started_ns=turn.measurements.total_started_ns, output_kind=request.output_kind,
+            result_ready_ns=request.result_ready_ns, trace_context=request.trace_context, **extras,
         )
 
     def record_turn(self, turn, trace=None):

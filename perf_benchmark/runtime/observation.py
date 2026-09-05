@@ -1,0 +1,134 @@
+"""Optional observation Host: no SDK or per-request IPC in the benchmark process."""
+
+import asyncio
+from contextlib import suppress
+from dataclasses import asdict
+from importlib.util import find_spec
+import logging
+import os
+import socket
+import sys
+from time import perf_counter
+
+import orjson
+
+from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
+from perf_benchmark.core.models import freeze_snapshot
+from perf_benchmark.pipeline.contracts.saver import MeasurementRecord
+
+logger = logging.getLogger(__name__)
+
+
+class ObservationRuntime:
+    def __init__(self, settings: ObservationSettings):
+        self.settings = settings
+        self.process = self.channel = self.task = None
+        self.writers = {}
+        self.dropped = 0
+        self.degraded = False
+        self.closed = False
+
+    @staticmethod
+    def validate(settings):
+        if not settings.enabled:
+            return
+        try:
+            installed = all(find_spec(name) is not None for name in (
+                "prometheus_client", "opentelemetry.sdk", "psutil",
+                "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+            ))
+        except ModuleNotFoundError:
+            installed = False
+        if not installed:
+            raise ValueError("Observation requires: uv sync --extra observation")
+
+    async def start(self, sink, saver_config, run):
+        if not self.settings.enabled:
+            return
+        anchor = ClockAnchor.capture()
+        sink.writer.submit(MeasurementRecord(run.id, "run", run.id, "observation", freeze_snapshot({
+            "clock": asdict(anchor), "settings": asdict(self.settings),
+        })))
+        await sink.flush()
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        parent.setblocking(False)
+        self.channel = parent
+        try:
+            self.process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "perf_benchmark.app.observe", sink.artifact.location,
+                "--saver-config", orjson.dumps(saver_config).decode(), "--control-fd", str(child.fileno()),
+                "--parent-pid", str(os.getpid()), "--settings", orjson.dumps(asdict(self.settings)).decode(),
+                pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            async with asyncio.timeout(10):
+                response = await self.process.stdout.readline()
+            if response != b"ready\n":
+                raise RuntimeError(f"Observer startup failed: {response.decode().strip()}")
+            self.watch("saver", sink.writer)
+            self.task = asyncio.create_task(self._sample(run))
+        except BaseException:
+            await self.close()
+            raise
+        finally:
+            child.close()
+
+    def watch(self, name, writer):
+        if self.settings.enabled:
+            writer.observe = True
+            self.writers[name] = writer
+
+    def notify(self, values):
+        if self.channel is None or self.closed:
+            return
+        try:
+            data = orjson.dumps(values)
+            if len(data) > 4096:
+                raise ValueError("oversized observation notification")
+            self.channel.send(data)
+        except (BlockingIOError, OSError, ValueError):
+            self.dropped += 1
+
+    async def handle(self, event, payload, ctx):
+        self.notify({"event": event.name})
+
+    async def _sample(self, run):
+        while True:
+            deadline = perf_counter() + 1
+            await asyncio.sleep(1)
+            if self.process.returncode is not None:
+                self.degraded = True
+                run.diagnostics.append({"observation": "process_exited", "code": self.process.returncode})
+                logger.warning("observation process exited; benchmark measurements remain active")
+                return
+            self.notify({
+                "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
+                "writers": {name: {"queued": writer.queue.qsize(), "processing": writer.processing,
+                    "processed": writer.processed, "batch_seconds": writer.batch_seconds}
+                    for name, writer in self.writers.items()},
+            })
+
+    async def close(self):
+        if self.closed:
+            return
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
+        if self.process is not None and self.process.returncode is None:
+            self.notify({"stop": True})
+            try:
+                async with asyncio.timeout(15):
+                    await self.process.wait()
+            except TimeoutError:
+                self.degraded = True
+                with suppress(ProcessLookupError):
+                    self.process.kill()
+                await self.process.wait()
+                logger.warning("observation shutdown timed out; replay committed results with observe")
+        if self.channel is not None:
+            self.channel.close()
+        if self.process is not None and self.process.returncode:
+            self.degraded = True
+            logger.warning("observation incomplete; replay committed results with observe (exit=%s)", self.process.returncode)
+        self.closed = True

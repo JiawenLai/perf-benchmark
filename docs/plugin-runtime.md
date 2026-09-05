@@ -198,7 +198,7 @@ Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[SaverRecord]
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 6，measurement contract 是
+Turn，也不重新实现后台队列。当前 artifact 是 schema 7，measurement contract 是
 `standard-window-v4`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
@@ -226,6 +226,16 @@ name/metadata/request parameters。其他 Hook 后台观察冻结 snapshot；失
 Hook 不控制 admission、retry、取消、持久化或指标公式。高频观察事件可以按 Hook 队列策略丢弃，
 核心 `MeasurementFact`、Metrics/Saver 队列记录和已接纳的部分结果不可丢失。队列过载或 writer
 故障必须使 Run 失败，并保留已经提交的结果。
+
+## Observation 扩展
+
+正式类型从 `perf_benchmark.pipeline.contracts` 导出：ObservationSettings、TraceContext、ClockAnchor、
+ResultCursor、ResultChange、ResultPage。公共目录是唯一显式导出清单，内部 Host 不保留另一套兼容导出。
+HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
+非 HTTP 实现可以保留默认验证。AttemptInput 交接冻结 TraceContext；Engine 独占 result_ready_ns。
+Saver Plugin 提供 `open_reader(location)`，自动 Observer 使用同一 catalog 绑定实现后打开只读 Reader；
+仓内新 Saver 的读取实现仍留在自身目录，Observation 不识别私有存储字段或自行选择备选实现。
+增量版本、短事务、指标来源、单进程所有权和失败语义见 [Observation 契约](observation.md)。
 
 ## Conformance 验收
 

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.validation import positive_int, positive_number
+
 import asyncio
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-import math
 import random
 from time import perf_counter_ns
 
-from perf_benchmark.core.models import Session, Turn
+from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import (
@@ -29,23 +30,6 @@ from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResul
 
 class SchedulerOverloaded(RuntimeError):
     pass
-
-
-def positive_int(value, name):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-    return value
-
-
-def positive_number(value, name):
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
-    ):
-        raise ValueError(f"{name} must be finite and positive")
-    return float(value)
 
 
 def parse_common_settings(
@@ -69,7 +53,7 @@ def parse_common_settings(
     unknown = set(settings) - common - allowed
     if unknown:
         raise ValueError(f"unknown scheduler settings: {', '.join(sorted(unknown))}")
-    parsed = _copy_value(settings)
+    parsed = thaw_snapshot(settings)
     if "stop" not in parsed:
         if "on_exhausted" in parsed:
             raise ValueError("on_exhausted requires an explicit stop")
@@ -88,13 +72,7 @@ def parse_common_settings(
         raise ValueError("retry must contain only max_attempts and delay_s")
     positive_int(retry.setdefault("max_attempts", 1), "retry.max_attempts")
     delay = retry.setdefault("delay_s", 0.2)
-    if (
-        isinstance(delay, bool)
-        or not isinstance(delay, (int, float))
-        or not math.isfinite(delay)
-        or delay < 0
-    ):
-        raise ValueError("retry.delay_s must be finite and nonnegative")
+    positive_number(delay, "retry.delay_s", allow_zero=True)
     control = parsed.setdefault("control", {})
     if not isinstance(control, dict):
         raise ValueError("control must be an object")
@@ -123,14 +101,6 @@ def stop_plan(settings: Mapping[str, object]) -> StopPlan:
         duration_s=value.get("duration_s"),
         on_exhausted=str(settings["on_exhausted"]),
     )
-
-
-def _copy_value(value):
-    if isinstance(value, Mapping):
-        return {str(key): _copy_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_copy_value(item) for item in value]
-    return value
 
 
 class RateClock:
@@ -544,17 +514,3 @@ class SchedulerBase(SchedulerPlugin):
                     ctx,
                     expected_turns=self.expected_turns,
                 )
-
-
-__all__ = [
-    "BoundedAttemptGate",
-    "RateClock",
-    "SchedulerBase",
-    "SchedulerOverloaded",
-    "StandardTurnStrategy",
-    "parse_common_settings",
-    "positive_int",
-    "positive_number",
-    "run_workload",
-    "stop_plan",
-]

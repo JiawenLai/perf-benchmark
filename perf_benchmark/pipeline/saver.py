@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from dataclasses import fields, is_dataclass
 from itertools import islice
+from functools import cache
 from types import MappingProxyType
 
 from perf_benchmark.core.models import Run, Session, Trial
@@ -43,70 +44,34 @@ def _freeze(value):
     return value
 
 
-def _run_record(run: Run) -> RunRecord:
-    return RunRecord(
-        run.id,
-        run.name,
-        run.status,
-        run.created_at,
-        run.preparing_at,
-        run.started_at,
-        run.finished_at,
-        run.error,
-        _freeze(run.counts),
-    )
+@cache
+def _record_fields(record_type):
+    return tuple(item.name for item in fields(record_type))
+
+
+def _snapshot(record_type, source, **overrides):
+    """Copy only the fields declared by the persistence contract, never bodies."""
+    return record_type(**{
+        name: _freeze(overrides[name] if name in overrides else getattr(source, name))
+        for name in _record_fields(record_type)
+    })
 
 
 def _trial_records(trial: Trial, fact: TrialFact | None):
     if trial.run_id is None:
         raise ValueError("cannot persist a Trial before it is registered with a Run")
-    yield TrialResultRecord(
-        trial.id,
-        trial.run_id,
-        trial.name,
-        trial.ordinal,
-        trial.status,
-        _freeze(trial.parameters),
-        _freeze(trial.metadata),
-        trial.started_at,
-        trial.finished_at,
-        trial.error,
-        trial.session_count,
-        trial.turn_count,
-        trial.succeeded_turns,
-        trial.failed_turns + trial.cancelled_turns,
+    yield _snapshot(
+        TrialResultRecord, trial,
+        failed_or_cancelled_turns=trial.failed_turns + trial.cancelled_turns,
     )
-    yield MeasurementRecord(
-        trial.run_id, "trial", trial.id, "lifecycle", _freeze(trial.measurements.lifecycle)
-    )
-    yield MeasurementRecord(
-        trial.run_id,
-        "trial",
-        trial.id,
-        "metric_counts",
-        _freeze(trial.measurements.metric_counts),
-    )
-    yield MeasurementRecord(
-        trial.run_id,
-        "trial",
-        trial.id,
-        "diagnostics",
-        _freeze(trial.measurements.diagnostics),
-    )
-    yield from (
-        MetricWindowResultRecord(
-            trial.run_id,
-            "trial",
-            trial.id,
-            item.window,
-            item.start_ns,
-            item.end_ns,
-            item.duration_s,
-            item.availability,
-            item.unavailable_reason,
+    for name in ("lifecycle", "metric_counts", "diagnostics"):
+        yield MeasurementRecord(
+            trial.run_id, "trial", trial.id, name, _freeze(getattr(trial.measurements, name)),
         )
-        for item in trial.measurements.metric_windows
-    )
+    for window in trial.measurements.metric_windows:
+        yield _snapshot(
+            MetricWindowResultRecord, window, run_id=trial.run_id, scope="trial", scope_id=trial.id,
+        )
     if fact is not None:
         if fact.trial_id != trial.id or fact.status != trial.status:
             raise ValueError("TrialFact belongs to another Trial state")
@@ -114,58 +79,8 @@ def _trial_records(trial: Trial, fact: TrialFact | None):
 
 
 def _session_record(session) -> SessionResultRecord:
-    return SessionResultRecord(
-        session.id,
-        session.trial_id,
-        session.ordinal,
-        session.status,
-        session.started_at,
-        session.finished_at,
-        session.error,
-        _freeze(session.metadata),
-        _freeze(session.measurements),
-        _freeze(session.metrics),
-        len(session.turns) if isinstance(session, Session) else session.turn_count,
-    )
-
-
-def _turn_record(turn) -> TurnResultRecord:
-    return TurnResultRecord(
-        turn.id,
-        turn.session_id,
-        turn.ordinal,
-        turn.status,
-        turn.started_at,
-        turn.finished_at,
-        turn.error,
-        turn.estimated_input_tokens,
-        turn.reference_output_tokens,
-        turn.requested_output_tokens,
-        _freeze(turn.usage),
-        _freeze(turn.measurements),
-        _freeze(turn.metrics),
-        _freeze(turn.metadata),
-        turn.scenario_passed,
-    )
-
-
-def _attempt_record(attempt) -> AttemptResultRecord:
-    return AttemptResultRecord(
-        attempt.turn_id,
-        attempt.session_id,
-        attempt.attempt,
-        attempt.status,
-        attempt.error,
-        attempt.error_origin,
-        _freeze(attempt.measurements),
-        _freeze(attempt.usage),
-        _freeze(attempt.metrics),
-        attempt.scenario_passed,
-        attempt.trigger_ns,
-        attempt.decision_ns,
-        attempt.applied_ns,
-        _freeze(attempt.plan),
-    )
+    count = len(session.turns) if isinstance(session, Session) else session.turn_count
+    return _snapshot(SessionResultRecord, session, turn_count=count)
 
 
 class SaverRuntime:
@@ -177,7 +92,7 @@ class SaverRuntime:
 
     @classmethod
     async def create(cls, plugin: SaverPlugin, run: Run, ctx: SaverContext):
-        runtime = cls(plugin.create_backend(_run_record(run), ctx), run, ctx)
+        runtime = cls(plugin.create_backend(_snapshot(RunRecord, run), ctx), run, ctx)
         await runtime.writer.start()
         artifact = runtime.backend.artifact
         run.artifacts[artifact.kind] = artifact.location
@@ -189,9 +104,9 @@ class SaverRuntime:
 
     async def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
-            tuple(_turn_record(turn) for turn in batch.turns)
+            tuple(_snapshot(TurnResultRecord, turn) for turn in batch.turns)
             + tuple(_session_record(session) for session in batch.sessions)
-            + tuple(_attempt_record(attempt) for attempt in batch.attempts)
+            + tuple(_snapshot(AttemptResultRecord, attempt) for attempt in batch.attempts)
         )
 
     async def write_session(self, session: Session) -> None:
@@ -215,10 +130,7 @@ class SaverRuntime:
                 run.id, "run", run.id, "lifecycle", _freeze(run.measurements.lifecycle)
             )
         )
-        return await self.writer.call(self.backend.finalize, _run_record(run))
+        return await self.writer.call(self.backend.finalize, _snapshot(RunRecord, run))
 
     async def close(self) -> None:
         await self.writer.close()
-
-
-__all__ = ["SaverRuntime"]

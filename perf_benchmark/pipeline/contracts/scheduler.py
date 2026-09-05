@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.validation import positive_int, positive_number
+
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-import math
 from types import MappingProxyType
 from typing import Protocol
 
@@ -47,19 +48,8 @@ class StopPlan:
     def __post_init__(self) -> None:
         if self.session_count is not None and self.duration_s is not None:
             raise ValueError("stop must contain exactly one of session_count or duration_s")
-        if self.session_count is not None and (
-            isinstance(self.session_count, bool)
-            or not isinstance(self.session_count, int)
-            or self.session_count <= 0
-        ):
-            raise ValueError("stop.session_count must be a positive integer")
-        if self.duration_s is not None and (
-            isinstance(self.duration_s, bool)
-            or not isinstance(self.duration_s, (int, float))
-            or not math.isfinite(self.duration_s)
-            or self.duration_s <= 0
-        ):
-            raise ValueError("stop.duration_s must be finite and positive")
+        positive_int(self.session_count, "stop.session_count", optional=True)
+        positive_number(self.duration_s, "stop.duration_s", optional=True)
         if self.on_exhausted not in {"cycle", "error"}:
             raise ValueError("on_exhausted must be cycle or error")
         if self.session_count is None and self.duration_s is None and self.on_exhausted != "error":
@@ -191,24 +181,3 @@ class TrialHost(Protocol):
 class SchedulerPlugin(ABC):
     @abstractmethod
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None: ...
-
-
-__all__ = [
-    "AttemptAdmission",
-    "AttemptGate",
-    "AttemptLease",
-    "AttemptTicket",
-    "EffectiveTrial",
-    "NextTurn",
-    "SchedulerContext",
-    "SchedulerPlugin",
-    "SchedulingStopped",
-    "SessionAdmission",
-    "SessionRunner",
-    "StopPlan",
-    "TrialExecution",
-    "TrialHost",
-    "TrialPlan",
-    "TurnControl",
-    "TurnStrategy",
-]

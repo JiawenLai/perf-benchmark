@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.validation import positive_int, positive_number
+
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-import math
 from types import MappingProxyType
 from typing import Protocol
 
@@ -21,6 +22,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,19 +34,8 @@ class AttemptPlan:
     expected_http_status: int | None = None
 
     def __post_init__(self) -> None:
-        if self.after_outputs is not None and (
-            isinstance(self.after_outputs, bool)
-            or not isinstance(self.after_outputs, int)
-            or self.after_outputs <= 0
-        ):
-            raise ValueError("after_outputs must be a positive integer")
-        if self.after_first_output_ms is not None and (
-            isinstance(self.after_first_output_ms, bool)
-            or not isinstance(self.after_first_output_ms, (int, float))
-            or not math.isfinite(self.after_first_output_ms)
-            or self.after_first_output_ms < 0
-        ):
-            raise ValueError("after_first_output_ms must be finite and nonnegative")
+        positive_int(self.after_outputs, "after_outputs", optional=True)
+        positive_number(self.after_first_output_ms, "after_first_output_ms", optional=True, allow_zero=True)
         if self.after_outputs is not None and self.after_first_output_ms is not None:
             raise ValueError("choose one output trigger")
         if self.action not in {"cancel", "fail"}:
@@ -122,6 +113,7 @@ class AttemptInput:
     attempt: int
     is_final_turn: bool
     payloads: PayloadReader = field(repr=False, compare=False)
+    trace_context: TraceContext | None = None
 
     @classmethod
     def capture(
@@ -132,6 +124,7 @@ class AttemptInput:
         *,
         attempt: int,
         payloads: PayloadReader,
+        trace_context: TraceContext | None = None,
     ) -> "AttemptInput":
         if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt <= 0:
             raise ValueError("attempt must be a positive integer")
@@ -150,6 +143,7 @@ class AttemptInput:
             attempt=attempt,
             is_final_turn=index == len(session.turns) - 1,
             payloads=payloads,
+            trace_context=trace_context,
         )
 
 
@@ -159,12 +153,7 @@ class TurnRequestFacts:
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
-        if self.requested_output_tokens is not None and (
-            isinstance(self.requested_output_tokens, bool)
-            or not isinstance(self.requested_output_tokens, int)
-            or self.requested_output_tokens <= 0
-        ):
-            raise ValueError("requested_output_tokens must be a positive integer when present")
+        positive_int(self.requested_output_tokens, "requested_output_tokens", optional=True)
         object.__setattr__(self, "metadata", freeze_snapshot(self.metadata))
 
 
@@ -225,23 +214,10 @@ class ExecutorRuntime(Protocol):
 
 
 class ExecutorPlugin(ABC):
+    def validate_observation(self) -> None:
+        """Validate managed tracing before any requests are admitted."""
+
     @abstractmethod
     async def create_runtime(
         self, trial: ExecutorTrial, ctx: ExecutorContext
     ) -> ExecutorRuntime: ...
-
-
-__all__ = [
-    "AttemptInput",
-    "AttemptControl",
-    "AttemptPlan",
-    "AttemptResult",
-    "ExecutorPlugin",
-    "ExecutorRuntime",
-    "ExecutorSession",
-    "ExecutorTrial",
-    "ExecutorTurn",
-    "PayloadReader",
-    "PreparedAttempt",
-    "TurnRequestFacts",
-]

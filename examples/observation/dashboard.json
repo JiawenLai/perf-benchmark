@@ -1,0 +1,598 @@
+{
+  "uid": "perf-observation",
+  "title": "perf-benchmark Observation",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "2s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "tags": [
+    "benchmark",
+    "observation"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "run",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": "label_values(perf_benchmark_status, run)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "scope",
+        "type": "custom",
+        "query": "turn,attempt",
+        "current": {
+          "text": "turn",
+          "value": "turn"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Observer ready (1 = caught up)",
+      "description": "Rebuild/read backlog must clear before ready. Absence means no observer.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_observer_ready",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Data freshness",
+      "description": "Observation read freshness, not exact request completion time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - perf_benchmark_observer_updated_unixtime",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "TTFT P99 — 已完成样本、近似值",
+      "description": "Cumulative completed successful available samples. Power-of-two buckets introduce approximation; final Trial values are separate.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_ttft_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "TPOT P99 — 已完成样本、近似值",
+      "description": "Cumulative completed successful available samples. Power-of-two buckets introduce approximation; final Trial values are separate.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s/token"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_tpot_seconds_per_token_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "E2E P99 — 已完成样本、近似值",
+      "description": "Cumulative completed successful available samples. Power-of-two buckets introduce approximation; final Trial values are separate.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_e2e_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "最终 Benchmark points — 原始单位",
+      "description": "Metrics authoritative values, unit/window/statistic labels retained; never average Trial quantiles.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_metric_value{run=~\"$run\",scope=~\"trial|run|comparison\",metric=~\"ttft|tpot|e2e\",statistic=~\"p50|p95|p99|value\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": true,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "完成状态（Attempt / Turn 分离）",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_completed_total{run=~\"$run\",scope=\"$scope\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "不可观测指标",
+      "description": "Unavailable is not a zero latency.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_unavailable_total{run=~\"$run\",scope=\"$scope\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "CPU %",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{metric=\"cpu_percent\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "RSS bytes",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{metric=\"rss_bytes\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Event-loop lag",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{metric=\"loop_lag_seconds\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Writer queued / processing",
+      "description": "Empty queued does not imply all writes committed.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=~\"queued|processing\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "SQLite read backlog",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_observer_backlog",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Trace drops / failures",
+      "description": "Replay from SQLite is available. OTLP delivery is not exactly-once.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_trace_dropped_total or perf_benchmark_trace_export_failures_total",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Writer batch duration",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=\"batch_seconds\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "主进程诊断数据年龄",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{metric=\"state_age_seconds\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Observer pending spans",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_resource{process=\"observer\",metric=\"trace_pending_spans\"}",
+          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "instant": false,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "客户端 Trace 搜索（需服务端开启 tracing 才有 Server Span）",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ resource.service.name = \"perf-benchmark\" }",
+          "limit": 20
+        }
+      ],
+      "description": "Open a trace to inspect request.start → result.ready, metric values, retries and linked vLLM spans. Missing server instrumentation is not synthesized."
+    }
+  ]
+}

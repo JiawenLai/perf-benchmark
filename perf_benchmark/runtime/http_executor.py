@@ -58,6 +58,10 @@ class HttpExecutorPlugin(ExecutorPlugin):
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
 
+    def validate_observation(self):
+        if any(key.lower() in {"traceparent", "tracestate"} for key in self.settings.get("headers", {})):
+            raise ValueError("managed tracing conflicts with Executor trace headers")
+
     async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext):
         return HttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation)
 
@@ -96,6 +100,7 @@ class HttpExecutorRuntime:
         if self._close_task is not None:
             raise RuntimeError("HTTP runtime is closed")
         spec = self.plugin.build_request(value, self.settings)
+        self.propagate_trace(value, spec)
         spec.retain_output = value.turn.context_mode == "live" and not value.is_final_turn
         task = asyncio.create_task(self._prepare(value, spec))
         self._preparations.add(task)
@@ -106,6 +111,12 @@ class HttpExecutorRuntime:
             if self._preparation_error is exc:
                 self._preparation_error = None
             raise
+
+    def propagate_trace(self, value, spec):
+        if value.trace_context is not None:
+            if any(key.lower() in {"traceparent", "tracestate"} for key in spec.headers):
+                raise ValueError("managed tracing conflicts with Executor trace headers")
+            spec.headers = {**spec.headers, "traceparent": value.trace_context.traceparent}
 
     def _prepared_done(self, task):
         self._preparations.discard(task)

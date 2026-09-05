@@ -8,7 +8,6 @@ from perf_benchmark.core.models import (
     Metadata,
     MetricValue,
     RequestMeasurements,
-    Session,
     SessionMeasurements,
     TurnMeasurements,
 )
@@ -128,23 +127,6 @@ class ComputedSessionResult:
     metrics: dict[str, MetricValue]
     turn_count: int
 
-    @classmethod
-    def snapshot(cls, session: Session) -> ComputedSessionResult:
-        return cls(
-            session.id,
-            session.trial_id,
-            session.ordinal,
-            session.status,
-            session.started_at,
-            session.finished_at,
-            session.error,
-            dict(session.metadata),
-            session.measurements,
-            dict(session.metrics),
-            len(session.turns),
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class ComputedAttemptResult:
     turn_id: str
@@ -171,6 +153,8 @@ class ComputedResultBatch:
 
 
 class ResultReader(Protocol):
+    def read_changes(self, cursor: ResultCursor | None = None, limit: int = 500) -> ResultPage: ...
+
     @property
     def location(self) -> str: ...
 
@@ -203,3 +187,26 @@ class ResultReader(Protocol):
     ) -> Mapping[str, MetricRecord]: ...
 
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResultCursor:
+    database_id: str
+    sequence: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ResultChange:
+    sequence: int
+    kind: str
+    key: tuple[str | int, ...]
+    values: Mapping[str, object]
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class ResultPage:
+    changes: tuple[ResultChange, ...]
+    cursor: ResultCursor
+    high_watermark: int
+    measurement_contract: str

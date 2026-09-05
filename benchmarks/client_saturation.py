@@ -604,6 +604,11 @@ async def server(args, pipe):
 
     app = web.Application(client_max_size=16 * 1024 * 1024)
     app.router.add_post("/v1/chat/completions", complete)
+    async def traces(request):
+        await request.read()
+        return web.Response(body=b"", content_type="application/x-protobuf")
+
+    app.router.add_post("/v1/traces", traces)
     app.router.add_post("/control/start", start)
     app.router.add_get("/control/stats", snapshot)
     app.router.add_post("/control/stop", stop)
@@ -761,6 +766,7 @@ async def monitor(result, queues):
 
 async def client(args, url):
     result = Result()
+    observation_metrics = None
     driver = (
         GoDriver(args.go_binary, result)
         if args.transport == "go" and args.scenario != "raw"
@@ -782,6 +788,20 @@ async def client(args, url):
             run.prepare()
             run.start()
             ctx = context(root, run, args, url)
+            observation = None
+            if args.observation:
+                from perf_benchmark.core.observation import ObservationSettings
+                from perf_benchmark.runtime.observation import ObservationRuntime
+                import socket
+
+                with socket.socket() as reservation:
+                    reservation.bind(("127.0.0.1", 0))
+                    port = reservation.getsockname()[1]
+                ctx.observation = ObservationSettings(
+                    enabled=True, port=port, otlp_endpoint=url + "/v1/traces",
+                )
+                observation = ObservationRuntime(ctx.observation)
+                resources.push_async_callback(close_resource, observation)
             scheduler_binding = ctx.binding("scheduler")
             scheduler = scheduler_binding.plugin
             plans = tuple(scheduler.trial_plans())
@@ -812,12 +832,18 @@ async def client(args, url):
                     ctx.saver_context(),
                 )
                 resources.push_async_callback(close_resource, sink)
+                if observation:
+                    await observation.start(sink, {
+                        "plugin": "sqlite", "settings": {"path": str(root / "results.db")},
+                    }, run)
                 metrics_runtime = await MetricsRuntime.create(
                     ctx.binding("metrics").plugin,
                     ctx.metrics_context(),
                     publish_results=sink.write_results,
                 )
                 resources.push_async_callback(close_resource, metrics_runtime)
+                if observation:
+                    observation.watch("metrics", metrics_runtime.writer)
                 collector = await metrics_runtime.open_trial(trial)
                 resources.push_async_callback(close_resource, collector)
                 await sink.write_trial(trial)
@@ -1134,10 +1160,20 @@ async def client(args, url):
                     server_stats = await response.json()
                 scheduler_workers = run.event_counts.get(SCHEDULER_WORKER_STARTED, 0)
                 hook_drops = run.dropped_hook_event_count
+                if observation:
+                    # Diagnostic scrape after the measurement window, never on a request path.
+                    try:
+                        async with control.get(f"http://127.0.0.1:{port}/metrics") as response:
+                            observation_metrics = await response.text()
+                    except Exception as exc:
+                        observation_metrics = f"unavailable: {type(exc).__name__}"
     duration = args.duration
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
     return {
         "scenario": args.scenario,
+        "observation": bool(observation),
+        "observation_degraded": observation.degraded if observation else False,
+        "observation_metrics": observation_metrics,
         "concurrency": args.concurrency,
         "rate": args.rate,
         "repetition": args.repetition,
@@ -1300,6 +1336,7 @@ def main():
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
     parser.add_argument("--decoder-workers", choices=("current", "one"), default="current")
     parser.add_argument("--non-stream", action="store_true")
+    parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
     parser.add_argument(
         "--fault",
         choices=(
@@ -1330,6 +1367,8 @@ def main():
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
+    if args.observation and (args.scenario != "full" or args.transport != "python"):
+        parser.error("--observation requires --scenario full --transport python")
     args.profile |= args.cprofile
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")

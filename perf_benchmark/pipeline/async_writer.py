@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from time import perf_counter
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -39,6 +40,9 @@ class AsyncBatchWriter:
         self.rejection: BatchWriterOverloaded | None = None
         self.closed = False
         self.publish = publish
+        self.observe = False
+        self.processing = self.processed = 0
+        self.batch_seconds = 0.0
         self.on_error = on_error
 
     async def start(self) -> None:
@@ -119,7 +123,9 @@ class AsyncBatchWriter:
             try:
                 if self.error is None:
                     result = await loop.run_in_executor(
-                        self.executor, self.backend.write_batch, tuple(batch)
+                        self.executor,
+                        self._write_batch if self.observe else self.backend.write_batch,
+                        tuple(batch),
                     )
                     if self.publish is not None and result is not None:
                         await self.publish(result)
@@ -133,11 +139,19 @@ class AsyncBatchWriter:
                 batch.clear()
                 result = None
 
+    def _write_batch(self, items):
+        self.processing = len(items)
+        started = perf_counter()
+        try:
+            result = self.backend.write_batch(items)
+            self.processed += len(items)
+            return result
+        finally:
+            self.batch_seconds = perf_counter() - started
+            self.processing = 0
+
     def _raise_error(self) -> None:
         if self.error is not None:
             raise self.error
         if self.rejection is not None:
             raise self.rejection
-
-
-__all__ = ["AsyncBatchWriter", "BatchBackend", "BatchWriterOverloaded"]

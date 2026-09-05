@@ -71,12 +71,3 @@ def selection_indices(
     if any(len(row) != 1 for row in rows):
         raise TypeError("selector query must return only input_ordinal")
     return pa.array((row[0] for row in rows), type=pa.int64())
-
-
-__all__ = [
-    "SELECTED_SCHEMA",
-    "SelectionResult",
-    "SelectorPlugin",
-    "metadata_query",
-    "selection_indices",
-]

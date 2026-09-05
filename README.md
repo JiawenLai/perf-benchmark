@@ -14,6 +14,11 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现该阶段的变化策略。Lifecycle Hook
 只在稳定生命周期点观察或有限拦截；全局 logging 是固定内核模块，不注册为 Hook。
 
+可选 [Observation](docs/observation.md) 使用独立进程读取 SQLite 已提交结果，提供运行中指标预览、
+完整客户端 Attempt Trace 与 vLLM Trace Context 关联。安装 `uv sync --extra observation` 后，
+在 Run 顶层配置 `observation: {enabled: true}`；标准 Collector/Prometheus/Tempo/Grafana 配置位于
+`examples/observation/`。关闭时不加载可选 SDK，指标与正文计时口径保持不变。
+
 ## Builtin Plugin
 
 离线负载构造使用独立的 `dataset stats`、`dataset generate` 和 `dataset compare` 命令，
@@ -188,7 +193,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 `examples/gsm8k-openai.yaml`、`examples/sharegpt-recorded-openai.yaml` 和
 `examples/swe-openai-messages.yaml`。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 6 / `standard-window-v4` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 7 / `standard-window-v4` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。

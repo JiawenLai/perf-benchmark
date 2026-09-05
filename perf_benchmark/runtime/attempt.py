@@ -130,6 +130,3 @@ class AttemptSignal:
             self.closed = True
         if self.timer is not None:
             self.timer.cancel()
-
-
-__all__ = ["AttemptSignal", "apply_control", "assess_result", "receive_result"]

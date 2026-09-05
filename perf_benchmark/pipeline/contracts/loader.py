@@ -39,12 +39,3 @@ class LoaderPlugin(ABC):
     @abstractmethod
     async def open(self, ctx: LoaderContext) -> RawBatchSource:
         raise NotImplementedError
-
-
-__all__ = [
-    "ArrowBatchStream",
-    "DatasetSource",
-    "LoaderPlugin",
-    "RawBatchSource",
-    "SOURCE_ORDER_COLUMN",
-]

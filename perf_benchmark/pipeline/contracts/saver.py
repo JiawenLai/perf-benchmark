@@ -151,20 +151,5 @@ class SaverBackend(Protocol):
 
 
 class SaverPlugin(Protocol):
+    def open_reader(self, location: str) -> ResultReader: ...
     def create_backend(self, run: RunRecord, ctx: SaverContext) -> SaverBackend: ...
-
-
-__all__ = [
-    "AttemptResultRecord",
-    "MeasurementRecord",
-    "MetricWindowResultRecord",
-    "RunRecord",
-    "SaverArtifact",
-    "SaverBackend",
-    "SaverPlugin",
-    "SaverRecord",
-    "SessionResultRecord",
-    "TrialFactRecord",
-    "TrialResultRecord",
-    "TurnResultRecord",
-]

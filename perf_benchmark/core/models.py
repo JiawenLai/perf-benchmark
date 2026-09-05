@@ -10,6 +10,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from perf_benchmark.pipeline.payloads import PayloadRef
+    from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 
 def new_id(prefix: str) -> str:
@@ -23,6 +24,15 @@ def freeze_snapshot(value: Any) -> Any:
         return tuple(freeze_snapshot(item) for item in value)
     if isinstance(value, set):
         return frozenset(freeze_snapshot(item) for item in value)
+    return value
+
+
+def thaw_snapshot(value):
+    """Make a mutable copy of a frozen configuration or fact mapping."""
+    if isinstance(value, Mapping):
+        return {str(key): thaw_snapshot(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw_snapshot(item) for item in value]
     return value
 
 
@@ -49,15 +59,7 @@ def require_metadata(value: object, *, event: str) -> Metadata:
 
 
 def _require_json_value(value: object, *, event: str) -> JsonValue:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return value
-    if isinstance(value, str):
+    if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, list):
         return [_require_json_value(item, event=event) for item in value]
@@ -88,6 +90,8 @@ class RequestMeasurements:
     output_chars: int = 0
     finish_reason: str | None = None
     output_kind: str = "text"
+    result_ready_ns: int | None = None
+    trace_context: TraceContext | None = None
 
 
 @dataclass(slots=True)
@@ -391,26 +395,3 @@ class Run:
         if name.endswith((".failed", ".cancelled")) or name == "handler.failed":
             self.diagnostics.append(event)
             del self.diagnostics[:-100]
-
-
-__all__ = [
-    "JsonValue",
-    "ContextMode",
-    "InputKind",
-    "LifecycleMeasurements",
-    "Metadata",
-    "MetricValue",
-    "MetricWindowMeasurement",
-    "RequestMeasurements",
-    "Run",
-    "RunMeasurements",
-    "Session",
-    "SessionMeasurements",
-    "Trial",
-    "TrialMeasurements",
-    "Turn",
-    "TurnMeasurements",
-    "new_id",
-    "now",
-    "require_metadata",
-]

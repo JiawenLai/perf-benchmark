@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import json
+from itertools import chain, groupby
 import sys
 from pathlib import Path
 from types import MappingProxyType
@@ -46,6 +47,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
     RecordNormalizationError,
     TokenTexts,
     TurnDraft,
+    compact_json_text,
     resolve_token,
     token_plan,
 )
@@ -250,9 +252,9 @@ def _normalized_row(
     run_id: str,
     payloads: BlobStore,
 ) -> dict[str, object]:
-    request_ref = payloads.append(_json_bytes(draft.request))
+    request_ref = payloads.append(compact_json_text(draft.request).encode())
     response_ref = (
-        payloads.append(_json_bytes(draft.recorded_response))
+        payloads.append(compact_json_text(draft.recorded_response).encode())
         if draft.recorded_response is not None
         else None
     )
@@ -280,10 +282,6 @@ def _normalized_row(
         "created_at": draft.created_at,
         "metadata_json": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
     }
-
-
-def _json_bytes(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 @dataclass(frozen=True, slots=True)
@@ -451,51 +449,22 @@ class _SessionPlan:
     turns: tuple[_TurnPlan, ...]
 
 
-def _decode_session_plans(
-    batches: tuple[pa.RecordBatch, ...],
-) -> tuple[_SessionPlan, ...]:
-    current_source_id: str | None = None
-    current_session_ordinal: int | None = None
-    turns: list[_TurnPlan] = []
+def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_SessionPlan, ...]:
+    if any(not batch.schema.equals(SELECTED_SCHEMA) for batch in batches):
+        raise TypeError("selection does not match selected Arrow schema")
     sessions: list[_SessionPlan] = []
     seen: set[str] = set()
-
-    def append_session(source_id: str, ordinal: int) -> None:
-        if not turns:
-            raise ValueError(f"session has no Turns: {source_id}")
-        metadata_source_id = turns[0].metadata.get("source_session_id", source_id)
-        sessions.append(
-            _SessionPlan(
-                ordinal=ordinal,
-                source_session_id=str(metadata_source_id),
-                turns=tuple(turns),
-            )
-        )
-
-    for batch in batches:
-        if not batch.schema.equals(SELECTED_SCHEMA):
-            raise TypeError("selection does not match selected Arrow schema")
-        for row in batch.to_pylist():
-            source_session_id = str(row["session_id"])
-            session_ordinal = int(row["session_ordinal"])
-            if current_source_id is not None and source_session_id != current_source_id:
-                seen.add(current_source_id)
-                if source_session_id in seen:
-                    raise ValueError(f"session_id is not contiguous: {source_session_id}")
-                assert current_session_ordinal is not None
-                append_session(current_source_id, current_session_ordinal)
-                turns = []
-            if source_session_id != current_source_id:
-                if session_ordinal != len(seen):
-                    raise ValueError("session ordinal is not contiguous")
-                current_source_id = source_session_id
-                current_session_ordinal = session_ordinal
-            elif session_ordinal != current_session_ordinal:
-                raise ValueError("session ordinal changed within Session")
-
-            ordinal = int(row["turn_ordinal"])
-            if ordinal != len(turns):
-                raise ValueError(f"turn ordinal is not contiguous in session {source_session_id}")
+    rows = chain.from_iterable(batch.to_pylist() for batch in batches)
+    for source_id, group in groupby(rows, key=lambda row: str(row["session_id"])):
+        if source_id in seen:
+            raise ValueError(f"session_id is not contiguous: {source_id}")
+        seen.add(source_id)
+        turns = []
+        for ordinal, row in enumerate(group):
+            if row["session_ordinal"] != len(sessions):
+                raise ValueError("session ordinal is not contiguous")
+            if row["turn_ordinal"] != ordinal:
+                raise ValueError(f"turn ordinal is not contiguous in session {source_id}")
             metadata = json.loads(row["metadata_json"])
             if not isinstance(metadata, dict):
                 raise TypeError("canonical metadata must decode to an object")
@@ -511,38 +480,26 @@ def _decode_session_plans(
                 raise ValueError("recorded response payload ref is incomplete")
             if context_mode == "recorded" and response_offset is None:
                 raise ValueError("recorded Turn requires an assistant response payload")
-            source_turn_id = str(row["turn_id"])
-            turns.append(
-                _TurnPlan(
-                    ordinal=ordinal,
-                    input_kind=cast(InputKind, input_kind),
-                    context_mode=cast(ContextMode, context_mode),
-                    request_payload_ref=PayloadRef(
-                        int(row["request_payload_offset"]),
-                        int(row["request_payload_bytes"]),
-                    ),
-                    recorded_response_payload_ref=(
-                        PayloadRef(int(response_offset), int(response_bytes))
-                        if response_offset is not None
-                        else None
-                    ),
-                    estimated_input_tokens=int(row["estimated_input_tokens"]),
-                    reference_output_tokens=(
-                        int(row["reference_output_tokens"])
-                        if row["reference_output_tokens"] is not None
-                        else None
-                    ),
-                    metadata={
-                        "source_session_id": source_session_id,
-                        "source_turn_id": source_turn_id,
-                        **metadata,
-                    },
-                    requested_output_tokens=row["requested_output_tokens"],
-                )
-            )
-    if current_source_id is not None:
-        assert current_session_ordinal is not None
-        append_session(current_source_id, current_session_ordinal)
+            # Arrow has already checked the scalar column types. Only nested
+            # metadata, paired references and ordering need semantic validation.
+            turns.append(_TurnPlan(
+                ordinal=ordinal,
+                input_kind=cast(InputKind, input_kind),
+                context_mode=cast(ContextMode, context_mode),
+                request_payload_ref=PayloadRef(
+                    int(row["request_payload_offset"]), int(row["request_payload_bytes"]),
+                ),
+                recorded_response_payload_ref=(
+                    PayloadRef(response_offset, response_bytes) if response_offset is not None else None
+                ),
+                estimated_input_tokens=int(row["estimated_input_tokens"]),
+                reference_output_tokens=row["reference_output_tokens"],
+                requested_output_tokens=row["requested_output_tokens"],
+                metadata={"source_session_id": source_id, "source_turn_id": str(row["turn_id"]), **metadata},
+            ))
+        sessions.append(_SessionPlan(
+            len(sessions), str(turns[0].metadata.get("source_session_id", source_id)), tuple(turns),
+        ))
     return tuple(sessions)
 
 
@@ -704,12 +661,3 @@ class PreparedCorpus:
     async def close(self) -> None:
         self.plans = ()
         self.payloads.close()
-
-
-__all__ = [
-    "ArrowBatchStream",
-    "NORMALIZED_SCHEMA",
-    "PreparedCorpus",
-    "SELECTED_SCHEMA",
-    "DatasetExhausted",
-]

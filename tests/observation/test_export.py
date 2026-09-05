@@ -1,0 +1,149 @@
+import asyncio
+from dataclasses import asdict
+from threading import Event as ThreadEvent
+
+import pytest
+
+pytest.importorskip("opentelemetry.sdk")
+pytest.importorskip("prometheus_client")
+from opentelemetry.sdk.trace.export import SpanExportResult
+from prometheus_client import CollectorRegistry
+
+from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
+from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
+from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
+
+
+def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000):
+    trace = TraceContext.create("run", "turn", attempt, 1 if sampled else 0)
+    request = RequestMeasurements(
+        attempts=attempt, response_mode="stream", admitted_ns=900_000_000,
+        started_ns=1_000_000_000, first_output_ns=2_000_000_000,
+        last_output_ns=3_000_000_000, response_completed_ns=4_000_000_000,
+        result_ready_ns=end, trace_context=trace,
+    )
+    metric = {"unit": "ms", "statistics": {"value": 3000.0}, "availability": "available",
+              "unavailable_reason": None, "source": "transport", "formula_version": "test-contract"}
+    return {
+        "turn_id": "turn", "session_id": "session", "trial_id": "trial", "attempt": attempt,
+        "status": status, "measurements": asdict(request), "usage": {"completion_tokens": 2},
+        "metrics": {"e2e": metric, "ttft": {**metric, "statistics": {"value": 1000.0}},
+                    "tpot": {**metric, "unit": "ms/token", "statistics": {"value": 1000.0}}},
+        "metadata": {"private": "SECRET"}, "error": "SECRET", "body": "SECRET",
+    }
+
+
+def builder(slow=10):
+    value = TraceBuilder(slow)
+    value.clock = ClockAnchor(0, 1_000_000_000_000, 3)
+    return value
+
+
+@pytest.mark.parametrize("status,sampled,slow,expected", [
+    ("succeeded", False, 10, None), ("succeeded", True, 10, "head"),
+    ("failed", False, 10, "error"), ("cancelled", False, 10, "error"),
+    ("succeeded", False, 2, "slow"),
+])
+def test_sampling_and_client_summary_reason(status, sampled, slow, expected):
+    result = builder(slow).build("attempt", record(status=status, sampled=sampled), "run")
+    if expected is None:
+        assert result is None
+    else:
+        span, priority = result
+        assert span.attributes["sampling.reason"] == expected
+        assert span.attributes["sampling.server_details_may_be_missing"] is not sampled
+        assert priority == (expected != "head")
+        assert "SECRET" not in span.to_json()
+
+
+def test_diagnostic_delay_does_not_change_metrics_or_raw_events():
+    short = builder().build("attempt", record(), "run")[0]
+    delayed = builder().build("attempt", record(end=9_000_000_000), "run")[0]
+    assert delayed.attributes["benchmark.metric.e2e.value"] == 3000
+    assert delayed.attributes["benchmark.metric.e2e.formula_version"] == "test-contract"
+    assert delayed.end_time - short.end_time == 4_000_000_000
+    assert [(e.name, e.timestamp) for e in delayed.events[:-1]] == [(e.name, e.timestamp) for e in short.events[:-1]]
+    assert {e.name for e in delayed.events} == {"request.start", "first_output", "last_output", "response.complete", "result.ready"}
+
+
+def test_unsent_admitted_failure_never_invents_request_start():
+    row = record(status="failed", sampled=False)
+    for field in ("started_ns", "first_output_ns", "last_output_ns", "response_completed_ns"):
+        row["measurements"][field] = None
+    span = builder().build("attempt", row, "run")[0]
+    assert [event.name for event in span.events] == ["result.ready"]
+    assert span.start_time == builder().clock.unix(900_000_000)
+
+
+def test_successful_retry_retains_parent_for_unsampled_error():
+    row = record(sampled=False, attempt=2)
+    request = RequestMeasurements(**row["measurements"])
+    row["measurements"] = asdict(TurnMeasurements(LifecycleMeasurements(0, 6_000_000_000), request, 500_000_000))
+    span, priority = builder().build("turn", row, "run")
+    assert priority and span.parent is None
+    assert span.start_time == builder().clock.unix(500_000_000)
+
+
+def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
+    registry = CollectorRegistry()
+    telemetry = Telemetry(registry)
+    queue = SpanQueue(None, telemetry)
+    observer = ResultObserver(telemetry, queue, ObservationSettings())
+    observer.run_id = "run"
+    row = record()
+    # A different Metrics implementation owns this value; Observer must not derive 3000ms from timestamps.
+    row["metrics"]["e2e"]["statistics"]["value"] = 123.0
+    page = ResultPage((ResultChange(1, "attempts", ("turn", 1), freeze_snapshot(row), 1),), ResultCursor("db", 1), 1, "test-contract")
+    observer.consume(page)
+    observer.consume(page)
+    labels = {"run": "run", "trial": "trial", "scope": "attempt", "status": "succeeded"}
+    assert registry.get_sample_value("perf_benchmark_completed_total", labels) == 1
+    assert registry.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
+    rebuilt = CollectorRegistry()
+    other = ResultObserver(Telemetry(rebuilt), queue, ObservationSettings())
+    other.run_id = "run"
+    other.consume(page)
+    assert rebuilt.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
+
+
+def test_span_queue_is_bounded_and_prefers_error_summaries():
+    telemetry = Telemetry(CollectorRegistry())
+    queue = SpanQueue(None, telemetry, capacity=2)
+    normal = builder().build("attempt", record(), "run")
+    error = builder().build("attempt", record(status="failed"), "run")
+    queue.offer(*normal)
+    queue.offer(*error)
+    queue.offer(*error)
+    assert queue.count == 2 and all(item[1] for item in queue.waiting)
+    queue.offer(*normal)
+    assert queue.count == 2 and queue.incomplete
+    tiny = SpanQueue(None, telemetry, byte_limit=1)
+    tiny.offer(*error)
+    assert tiny.count == tiny.bytes == 0 and tiny.incomplete
+
+
+async def test_blocked_network_does_not_block_reading_or_defeat_inflight_bound():
+    entered, release = ThreadEvent(), ThreadEvent()
+
+    class Exporter:
+        def export(self, spans):
+            entered.set()
+            release.wait(5)
+            return SpanExportResult.SUCCESS
+
+    telemetry = Telemetry(CollectorRegistry())
+    queue = SpanQueue(Exporter(), telemetry, capacity=1)
+    queue.offer(*builder().build("attempt", record(), "run"))
+    queue.closing = True
+    task = asyncio.create_task(queue.run())
+    try:
+        async with asyncio.timeout(3):
+            while not entered.is_set():
+                await asyncio.sleep(.01)
+        assert queue.count == 1 and not queue.waiting
+        queue.offer(*builder().build("attempt", record(status="failed"), "run"))
+        assert queue.count == 1 and queue.incomplete
+    finally:
+        release.set()
+        await task
+    assert queue.count == queue.bytes == 0

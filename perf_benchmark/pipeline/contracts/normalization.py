@@ -99,11 +99,16 @@ class RecordNormalizationPlugin(NormalizationPlugin):
     def normalize_batch(self, batch: pa.RecordBatch) -> Iterable[TurnDraft]:
         if SOURCE_ORDER_COLUMN not in batch.schema.names:
             raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
-        for index in range(batch.num_rows):
-            one = batch.slice(index, 1)
-            source_order = int(one.column(SOURCE_ORDER_COLUMN)[0].as_py())
+        json_columns = {
+            field.name for field in batch.schema
+            if isinstance(field.type, pa.BaseExtensionType) and field.type.extension_name == "arrow.json"
+        }
+        for record in batch.to_pylist():
+            source_order = int(record.pop(SOURCE_ORDER_COLUMN))
             try:
-                record = _record(one)
+                for name in json_columns:
+                    if record[name] is not None:
+                        record[name] = json.loads(record[name])
                 for draft in self.normalize_record(record, source_order):
                     if not isinstance(draft, TurnDraft):
                         raise TypeError("normalization plugin must yield TurnDraft values")
@@ -146,19 +151,6 @@ def parse_record_settings(
     ):
         raise TypeError("tokenizer_path must be a non-empty path")
     return parsed
-
-
-def _record(one: pa.RecordBatch) -> dict[str, Any]:
-    record: dict[str, Any] = {}
-    for name in one.schema.names:
-        if name == SOURCE_ORDER_COLUMN:
-            continue
-        field_type = one.schema.field(name).type
-        value = one.column(name)[0].as_py()
-        if value is not None and getattr(field_type, "extension_name", None) == "arrow.json":
-            value = json.loads(value)
-        record[name] = value
-    return record
 
 
 def _dataset_tokens(record: Mapping[str, Any], draft: TurnDraft) -> TurnDraft:
@@ -304,26 +296,3 @@ def _token_integer(value: object, name: str) -> int:
     if value < 0:
         raise ValueError(f"{name} must be a non-negative integer")
     return value
-
-
-__all__ = [
-    "FixedTokens",
-    "NORMALIZED_SCHEMA",
-    "NormalizationPlugin",
-    "RecordNormalizationError",
-    "RecordNormalizationPlugin",
-    "TokenTexts",
-    "TokenValue",
-    "TurnDraft",
-    "combine_tokens",
-    "compact_json_text",
-    "fixed_tokens",
-    "message_tokens",
-    "optional_text",
-    "parse_created",
-    "parse_record_settings",
-    "required_text",
-    "resolve_token",
-    "token_plan",
-    "token_texts",
-]

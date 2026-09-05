@@ -11,6 +11,7 @@ from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.pipeline.registry import StageBinding
+from perf_benchmark.core.observation import ObservationSettings
 
 
 class MeasurementRecorder(Protocol):
@@ -71,6 +72,7 @@ class RunContext:
     events: EventDispatcher
     cancellation: CancellationToken
     payloads: BlobStore
+    observation: ObservationSettings = ObservationSettings()
 
     def binding(self, stage: str) -> StageBinding:
         try:
@@ -104,7 +106,8 @@ class RunContext:
 
     def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
         return TrialContext(
-            domain_run, trial, self.events, self.cancellation, self.payloads, measurements
+            domain_run, trial, self.events, self.cancellation, self.payloads, measurements,
+            self.observation,
         )
 
 
@@ -116,3 +119,4 @@ class TrialContext:
     cancellation: CancellationToken
     payloads: BlobStore
     measurements: MeasurementRecorder | None = None
+    observation: ObservationSettings = ObservationSettings()

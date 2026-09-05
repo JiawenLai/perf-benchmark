@@ -13,6 +13,7 @@ from typing import Any
 import orjson
 
 from perf_benchmark.core.models import (
+    freeze_snapshot,
     LifecycleMeasurements,
     MetricValue,
     RequestMeasurements,
@@ -27,6 +28,7 @@ from perf_benchmark.pipeline.contracts.results import (
     RunSummary,
     StatisticMetadata,
     TrialRecord,
+    ResultCursor, ResultChange, ResultPage,
 )
 from perf_benchmark.pipeline.contracts.saver import (
     AttemptResultRecord,
@@ -51,17 +53,56 @@ from perf_benchmark.plugins.saver.sqlite.schema import (
 
 class SQLiteResultReader:
     def __init__(self, path: Path) -> None:
-        self.path = path
-        validate_result_database(path)
+        self.path = path.resolve()
+        validate_result_database(self.path)
 
     @property
     def location(self) -> str:
         return str(self.path)
 
     def _rows(self, query, params=()):
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             return connection.execute(query, params).fetchall()
+
+    def read_changes(self, cursor=None, limit=500):
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise ValueError("result page limit must be between 1 and 5000")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            identity = db.execute("SELECT database_id FROM result_identity").fetchone()[0]
+            high = db.execute("SELECT coalesce(max(sequence),0) FROM result_changes").fetchone()[0]
+            cursor = cursor or ResultCursor(identity)
+            if cursor.database_id != identity or type(cursor.sequence) is not int or not 0 <= cursor.sequence <= high:
+                raise ValueError("result cursor belongs to another database or is ahead of its commits")
+            changes = db.execute(
+                "SELECT c.*, (SELECT max(sequence) FROM result_changes "
+                "WHERE kind=c.kind AND record_key=c.record_key) AS version "
+                "FROM result_changes c WHERE sequence>? ORDER BY sequence LIMIT ?",
+                (cursor.sequence, limit),
+            ).fetchall()
+            output = []
+            for change in changes:
+                table, key = change["kind"], tuple(orjson.loads(change["record_key"]))
+                if table not in {"runs", "trials", "trial_facts", "sessions", "turns", "attempts", "measurements", "metric_windows", "metric_points"}:
+                    raise ValueError("unknown result change kind")
+                primary = sorted(
+                    (row for row in db.execute(f"PRAGMA table_info({table})") if row[5]),
+                    key=lambda row: row[5],
+                )
+                where = " AND ".join(f"{row[1]}=?" for row in primary)
+                row = db.execute(f"SELECT * FROM {table} WHERE {where}", key).fetchone()
+                values = {name[:-5] if name.endswith("_json") else name:
+                          orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()}
+                if table in {"turns", "attempts"}:
+                    values["trial_id"] = db.execute(
+                        "SELECT trial_id FROM sessions WHERE session_id=?", (row["session_id"],)
+                    ).fetchone()[0]
+                output.append(ResultChange(change["sequence"], table, key, freeze_snapshot(values), change["version"]))
+            sequence = changes[-1]["sequence"] if changes else cursor.sequence
+            contract = db.execute("SELECT measurement_contract FROM artifact_meta").fetchone()[0]
+            return ResultPage(tuple(output), ResultCursor(identity, sequence), high, contract)
 
     def summary(self, run_id: str) -> RunSummary:
         rows = self._rows(
@@ -354,6 +395,10 @@ def parse_settings(settings: dict) -> dict:
     settings_parser=parse_settings,
 )
 class SQLiteSaver:
+    @staticmethod
+    def open_reader(location: str):
+        return SQLiteResultReader(Path(location).resolve())
+
     def __init__(self, settings) -> None:
         self.path = str(settings["path"])
 
@@ -446,7 +491,7 @@ def _encode_row(row: tuple) -> tuple:
 
 
 def _json_text(value: object) -> str:
-    return orjson.dumps(_plain(value)).decode()
+    return orjson.dumps(_plain(value), option=orjson.OPT_SORT_KEYS).decode()
 
 
 def _plain(value):
