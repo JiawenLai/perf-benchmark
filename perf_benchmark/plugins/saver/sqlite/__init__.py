@@ -40,6 +40,7 @@ from perf_benchmark.pipeline.contracts.saver import (
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.saver.sqlite.schema import (
+    RESULT_TABLES,
     ResultDatabase,
     validate_result_database,
 )
@@ -49,6 +50,13 @@ class SQLiteResultReader:
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
         validate_result_database(self.path)
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            self.keys = {
+                table: tuple(row[1] for row in sorted(
+                    (row for row in db.execute(f"PRAGMA table_info({table})") if row[5]),
+                    key=lambda row: row[5],
+                )) for table in RESULT_TABLES
+            }
 
     @property
     def location(self) -> str:
@@ -76,27 +84,43 @@ class SQLiteResultReader:
                 "FROM result_changes c WHERE sequence>? ORDER BY sequence LIMIT ?",
                 (cursor.sequence, limit),
             ).fetchall()
-            output = []
+            grouped = defaultdict(dict)
             for change in changes:
                 table, key = change["kind"], tuple(orjson.loads(change["record_key"]))
-                if table not in {"runs", "trials", "trial_facts", "sessions", "turns", "attempts", "measurements", "metric_windows", "metric_points"}:
-                    raise ValueError("unknown result change kind")
-                primary = sorted(
-                    (row for row in db.execute(f"PRAGMA table_info({table})") if row[5]),
-                    key=lambda row: row[5],
-                )
-                where = " AND ".join(f"{row[1]}=?" for row in primary)
-                row = db.execute(f"SELECT * FROM {table} WHERE {where}", key).fetchone()
-                values = {name[:-5] if name.endswith("_json") else name:
-                          orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()}
-                if table in {"turns", "attempts"}:
-                    values["trial_id"] = db.execute(
-                        "SELECT trial_id FROM sessions WHERE session_id=?", (row["session_id"],)
-                    ).fetchone()[0]
-                output.append(ResultChange(change["sequence"], table, key, freeze_snapshot(values), change["version"]))
+                if table not in self.keys or len(key) != len(self.keys[table]):
+                    raise ValueError("invalid result change identity")
+                grouped[table][key] = None
+            rows = {}
+            for table, identities in grouped.items():
+                primary = self.keys[table]
+                keys = tuple(identities)
+                batch_size = min(500, db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) // len(primary))
+                columns = ",".join(primary)
+                join = " JOIN sessions s ON s.session_id=r.session_id" if table in {"turns", "attempts"} else ""
+                select = "r.*,s.trial_id" if join else "r.*"
+                for offset in range(0, len(keys), batch_size):
+                    batch = keys[offset:offset + batch_size]
+                    placeholders = ",".join("(" + ",".join("?" for _ in primary) + ")" for _ in batch)
+                    found = db.execute(
+                        f"WITH wanted({columns}) AS (VALUES {placeholders}) "
+                        f"SELECT {select} FROM {table} r JOIN wanted USING({columns}){join}",
+                        tuple(chain.from_iterable(batch)),
+                    ).fetchall()
+                    rows.update(((table, tuple(row[name] for name in primary)), row) for row in found)
             sequence = changes[-1]["sequence"] if changes else cursor.sequence
             contract = db.execute("SELECT measurement_contract FROM artifact_meta").fetchone()[0]
-            return ResultPage(tuple(output), ResultCursor(identity, sequence), high, contract)
+        # Release the read snapshot before decoding/freezing; each identity is decoded once per page.
+        values = {
+            key: freeze_snapshot({
+                name[:-5] if name.endswith("_json") else name:
+                orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()
+            }) for key, row in rows.items()
+        }
+        output = tuple(ResultChange(
+            change["sequence"], change["kind"], key := tuple(orjson.loads(change["record_key"])),
+            values[change["kind"], key], change["version"],
+        ) for change in changes)
+        return ResultPage(output, ResultCursor(identity, sequence), high, contract)
 
     def summary(self, run_id: str) -> RunSummary:
         rows = self._rows(

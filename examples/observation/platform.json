@@ -1,0 +1,218 @@
+{
+  "uid": "perf-platform",
+  "title": "Observation platform — four signals",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "tags": [
+    "benchmark",
+    "observation"
+  ],
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Platform metric targets",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Alloy owns scraping; Prometheus receives samples via remote_write.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"observation-platform\"}",
+          "legendFormat": "{{instance}} {{engine}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Observer intentional slow-summary sampling",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Intentional budget sampling is separate from failed/dropped accepted exports.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_trace_sampled_out_total",
+          "legendFormat": "{{instance}} {{engine}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Platform logs",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Only containers of this Compose project are collected.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"observation-platform\"}",
+          "legendFormat": "{{instance}} {{engine}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Benchmark logs",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Optional logs/*.log or OTLP logs. No per-token logging and no fabricated request context.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"perf-benchmark\"}",
+          "legendFormat": "{{instance}} {{engine}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Alloy CPU profile",
+      "type": "flamegraph",
+      "datasource": {
+        "type": "grafana-pyroscope-datasource",
+        "uid": "pyroscope"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Real profile of the collector. This is not a profile of benchmark Python/Go or a GPU kernel.",
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "profile",
+          "profileTypeId": "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+          "labelSelector": "{service_name=\"alloy\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Observer mode (0 live, 1 standalone replay)",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 4
+      },
+      "description": "Absence means no observer. Standalone replay counter growth does not mean new requests.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "perf_benchmark_observer_replay",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No observer"
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "title": "Benchmark",
+      "url": "/d/perf-observation",
+      "type": "link"
+    },
+    {
+      "title": "Engine metrics",
+      "url": "/d/perf-engines",
+      "type": "link"
+    },
+    {
+      "title": "Four signals",
+      "url": "/d/perf-platform",
+      "type": "link"
+    }
+  ]
+}

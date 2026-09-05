@@ -1,11 +1,5 @@
 global:
   scrape_interval: 2s
   evaluation_interval: 2s
-scrape_configs:
-  - job_name: perf-benchmark
-    static_configs:
-      - targets: ["host.docker.internal:9464"]
-  - job_name: vllm
-    static_configs:
-      - targets: ["host.docker.internal:8000"]
-    # Preserve vllm_* names and server-side timing semantics separately.
+# Alloy owns scraping and forwards samples/exemplars through remote_write.
+scrape_configs: []

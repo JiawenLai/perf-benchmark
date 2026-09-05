@@ -233,7 +233,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "完成状态（Attempt / Turn 分离）",
-      "description": "",
+      "description": "Committed terminal records. Replay rebuilds these counters; neither replay nor live arrival rate is the exact request completion timeline.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -295,7 +295,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "CPU %",
-      "description": "",
+      "description": "benchmark = Python host; workers = child processes including Go executor (excluding Observer); benchmark_total = host + workers; observer is separate. First CPU interval is unavailable.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -316,7 +316,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{metric=\"cpu_percent\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -326,7 +326,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "RSS bytes",
-      "description": "",
+      "description": "RSS sampled at the same observation tick. benchmark_total sums host and workers, excluding Observer; shared pages may be counted more than once.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -347,7 +347,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{metric=\"rss_bytes\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -378,7 +378,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{metric=\"loop_lag_seconds\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -409,7 +409,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=~\"queued|processing\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -471,7 +471,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_trace_dropped_total or perf_benchmark_trace_export_failures_total",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{__name__}} {{reason}}",
           "instant": false,
           "format": "time_series"
         }
@@ -502,7 +502,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=\"batch_seconds\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -533,7 +533,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{metric=\"state_age_seconds\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -564,7 +564,7 @@
         {
           "refId": "A",
           "expr": "perf_benchmark_resource{process=\"observer\",metric=\"trace_pending_spans\"}",
-          "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
+          "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
         }
@@ -573,7 +573,7 @@
     {
       "id": 18,
       "type": "table",
-      "title": "客户端 Trace 搜索（需服务端开启 tracing 才有 Server Span）",
+      "title": "客户端 Trace 搜索",
       "datasource": {
         "type": "tempo",
         "uid": "tempo"
@@ -592,7 +592,24 @@
           "limit": 20
         }
       ],
-      "description": "Open a trace to inspect request.start → result.ready, metric values, retries and linked vLLM spans. Missing server instrumentation is not synthesized."
+      "description": "Client spans only. Inference engine span integration is deferred; missing server spans are not synthesized."
+    }
+  ],
+  "links": [
+    {
+      "title": "Benchmark",
+      "url": "/d/perf-observation",
+      "type": "link"
+    },
+    {
+      "title": "Engine metrics",
+      "url": "/d/perf-engines",
+      "type": "link"
+    },
+    {
+      "title": "Four signals",
+      "url": "/d/perf-platform",
+      "type": "link"
     }
   ]
 }

@@ -16,10 +16,56 @@ import yaml
 from perf_benchmark.core.observation import ObservationSettings
 
 
+class ProcessSampler:
+    """Sample the host and its workers externally; the observer is a separate resource group."""
+
+    def __init__(self, parent_pid):
+        import psutil
+
+        self.psutil = psutil
+        self.observer = psutil.Process()
+        self.parent = psutil.Process(parent_pid) if parent_pid else None
+        self.previous = {}
+
+    def sample(self):
+        now, samples, previous = monotonic(), {}, {}
+        groups = {"observer": [self.observer]}
+        alive = self.parent is None or self.parent.is_running()
+        if self.parent is not None and alive:
+            groups["benchmark"] = [self.parent]
+            try:
+                groups["workers"] = [p for p in self.parent.children(recursive=True) if p.pid != self.observer.pid]
+            except self.psutil.Error:
+                pass
+        for name, processes in groups.items():
+            rss, cpu, valid = 0, 0.0, True
+            try:
+                for process in processes:
+                    with process.oneshot():
+                        identity = process.pid, process.create_time()
+                        times = process.cpu_times()
+                        elapsed_cpu = times.user + times.system
+                        rss += process.memory_info().rss
+                    before = self.previous.get(identity)
+                    valid &= before is not None
+                    if before is not None:
+                        cpu += max(0, elapsed_cpu - before[0]) / max(now - before[1], 1e-9) * 100
+                    previous[identity] = elapsed_cpu, now
+                samples[name, "rss_bytes"] = rss
+                if valid:
+                    samples[name, "cpu_percent"] = cpu
+            except self.psutil.Error:
+                continue
+        for metric in ("cpu_percent", "rss_bytes"):
+            if all((name, metric) in samples for name in ("benchmark", "workers")):
+                samples["benchmark_total", metric] = sum(samples[name, metric] for name in ("benchmark", "workers"))
+        self.previous = previous
+        return samples, alive
+
+
 async def serve(args, settings):
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from prometheus_client import CollectorRegistry, start_http_server
-    import psutil
     from perf_benchmark.plugins import create_registry
     from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry
 
@@ -32,9 +78,10 @@ async def serve(args, settings):
     reader = await asyncio.to_thread(plugin.open_reader, str(args.database.resolve()))
     registry = CollectorRegistry()
     telemetry = Telemetry(registry)
+    telemetry.replay.set(args.parent_pid is None)
     http, thread = start_http_server(settings.port, addr=settings.host, registry=registry)
     exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
-    spans = SpanQueue(exporter, telemetry)
+    spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
     observer = ResultObserver(telemetry, spans, settings)
     channel = socket.socket(fileno=args.control_fd) if args.control_fd is not None else None
     if channel:
@@ -42,11 +89,9 @@ async def serve(args, settings):
     sender = asyncio.create_task(spans.run())
     deadline = None
     last_sample = last_control = monotonic()
-    processes = {"observer": psutil.Process()}
-    if args.parent_pid:
-        processes["benchmark"] = psutil.Process(args.parent_pid)
-    for process in processes.values():
-        process.cpu_percent()
+    sampler = ProcessSampler(args.parent_pid)
+    await asyncio.to_thread(sampler.sample)
+    resource_labels = set()
     cursor = None
     next_read = 0.0
     caught_up = ready = False
@@ -69,17 +114,14 @@ async def serve(args, settings):
                                 telemetry.resources.labels(name, metric).set(value)
             if monotonic() - last_sample >= 1:
                 last_sample = monotonic()
-                for name, process in tuple(processes.items()):
-                    try:
-                        cpu, rss = await asyncio.to_thread(lambda p=process: (p.cpu_percent(), p.memory_info().rss))
-                        telemetry.resources.labels(name, "cpu_percent").set(cpu)
-                        telemetry.resources.labels(name, "rss_bytes").set(rss)
-                    except psutil.Error:
-                        telemetry.resources.remove(name, "cpu_percent")
-                        telemetry.resources.remove(name, "rss_bytes")
-                        del processes[name]
-                        if name == "benchmark" and deadline is None:
-                            deadline = monotonic() + 10
+                samples, parent_alive = await asyncio.to_thread(sampler.sample)
+                for labels in resource_labels - samples.keys():
+                    telemetry.resources.remove(*labels)
+                for labels, value in samples.items():
+                    telemetry.resources.labels(*labels).set(value)
+                resource_labels = set(samples)
+                if not parent_alive and deadline is None:
+                    deadline = monotonic() + 10
                 telemetry.resources.labels("benchmark", "state_age_seconds").set(monotonic() - last_control)
                 if caught_up:
                     telemetry.retire_trials()

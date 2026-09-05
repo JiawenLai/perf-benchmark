@@ -130,7 +130,7 @@ def test_span_queue_is_bounded_and_prefers_error_summaries():
     queue.offer(*normal)
     queue.offer(*error)
     queue.offer(*error)
-    assert queue.count == 2 and all(item[1] for item in queue.waiting)
+    assert queue.count == 2 and len(queue.priority) == 2 and not queue.normal
     queue.offer(*normal)
     assert queue.count == 2 and queue.incomplete
     tiny = SpanQueue(None, telemetry, byte_limit=1)
@@ -156,10 +156,72 @@ async def test_blocked_network_does_not_block_reading_or_defeat_inflight_bound()
         async with asyncio.timeout(3):
             while not entered.is_set():
                 await asyncio.sleep(.01)
-        assert queue.count == 1 and not queue.waiting
+        assert queue.count == 1 and not queue.normal and not queue.priority
         queue.offer(*required_span("attempt", record(status="failed"), "run"))
         assert queue.count == 1 and queue.incomplete
     finally:
         release.set()
         await task
+    assert queue.count == queue.bytes == 0
+
+
+def test_slow_budget_does_not_limit_head_samples_or_errors(monkeypatch):
+    import perf_benchmark.runtime.observation_export as module
+
+    now = [0.0]
+    monkeypatch.setattr(module, "monotonic", lambda: now[0])
+    registry = CollectorRegistry()
+    queue = SpanQueue(None, Telemetry(registry), slow_rate=.5)
+    slow = builder(2).build("attempt", record(sampled=False), "run")
+    assert slow is not None
+    assert queue.offer(*slow)
+    assert not queue.offer(*slow)
+    assert not queue.incomplete  # Deliberate sampling is distinct from losing an accepted export.
+    assert registry.get_sample_value("perf_benchmark_trace_sampled_out_total", {"reason": "slow_budget"}) == 1
+    now[0] = 2.0
+    assert queue.offer(*slow)
+    for row in (record(sampled=True), record(status="failed", sampled=False)):
+        trace = builder(2).build("attempt", row, "run")
+        assert trace is not None and queue.offer(*trace)
+
+
+async def test_export_failure_does_not_add_another_retry_loop():
+    class Exporter:
+        calls = 0
+
+        def export(self, spans):
+            self.calls += 1
+            return SpanExportResult.FAILURE
+
+    exporter = Exporter()
+    registry = CollectorRegistry()
+    queue = SpanQueue(exporter, Telemetry(registry))
+    queue.offer(*required_span("attempt", record(), "run"))
+    queue.closing = True
+    await queue.run()
+    assert exporter.calls == 1
+    assert queue.count == queue.bytes == 0 and queue.incomplete
+    assert registry.get_sample_value("perf_benchmark_trace_export_failures_total") == 1
+
+
+async def test_priority_batches_leave_capacity_for_normal_samples(monkeypatch):
+    received = []
+
+    class Exporter:
+        def export(self, spans):
+            received.extend(spans)
+            return SpanExportResult.SUCCESS
+
+    queue = SpanQueue(Exporter(), Telemetry(CollectorRegistry()))
+    normal = required_span("attempt", record(), "run")
+    error = required_span("attempt", record(status="failed"), "run")
+    monkeypatch.setattr(normal[0], "to_json", lambda: pytest.fail("redundant JSON encoding"))
+    for _ in range(300):
+        queue.offer(*error)
+    for _ in range(30):
+        queue.offer(*normal)
+    queue.closing = True
+    await queue.run()
+    assert len(received) == 330
+    assert received[3].attributes["sampling.reason"] == "head"
     assert queue.count == queue.bytes == 0

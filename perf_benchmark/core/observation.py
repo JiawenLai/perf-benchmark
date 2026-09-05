@@ -14,6 +14,7 @@ class ObservationSettings:
     page_size: int = 500
     sample_rate: float = 0.01
     slow_seconds: float = 10.0
+    slow_spans_per_second: float = 20.0
     host: str = "127.0.0.1"
     port: int = 9464
     otlp_endpoint: str = "http://127.0.0.1:4318/v1/traces"
@@ -27,11 +28,12 @@ class ObservationSettings:
         result = cls(**value)
         if type(result.enabled) is not bool:
             raise TypeError("observation.enabled must be boolean")
-        for name in ("poll_seconds", "sample_rate", "slow_seconds"):
+        for name in ("poll_seconds", "sample_rate", "slow_seconds", "slow_spans_per_second"):
             number = getattr(result, name)
             if type(number) not in (int, float) or not math.isfinite(number):
                 raise ValueError(f"observation.{name} must be finite")
-        if result.poll_seconds <= 0 or result.slow_seconds <= 0 or not 0 <= result.sample_rate <= 1:
+        if (result.poll_seconds <= 0 or result.slow_seconds <= 0
+                or result.slow_spans_per_second <= 0 or not 0 <= result.sample_rate <= 1):
             raise ValueError("invalid observation interval or sample rate")
         for name, maximum in (("page_size", 5000), ("port", 65535)):
             number = getattr(result, name)

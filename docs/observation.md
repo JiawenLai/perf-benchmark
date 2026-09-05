@@ -23,6 +23,7 @@ observation:
   page_size: 500
   sample_rate: 0.01
   slow_seconds: 10
+  slow_spans_per_second: 20
   host: 127.0.0.1
   port: 9464
   otlp_endpoint: http://127.0.0.1:4318/v1/traces
@@ -34,8 +35,10 @@ observation:
 配置拒绝未知字段，正时间间隔、采样率 [0,1]、页大小 1–5000、端口 1–65535；OTLP URL 不接受内嵌凭据。
 
 Grafana 默认入口 `http://127.0.0.1:3000`，首次登录为 admin/admin，请立即设置密码。
-示例面向本机诊断，不是生产部署；Collector、Tempo、Grafana 是 SQLite 的派生消费端，不替代权威结果。
-Compose 中 Prometheus 通过 host.docker.internal 抓取本机 Observer。Docker Desktop 下使用示例
+示例面向本机诊断，不是生产部署；Alloy 和四信号后端是派生诊断系统，不替代权威结果。
+完整部署和引擎 `/metrics` 目标配置见[四信号平台](../examples/observation/README.md)。
+Compose 中 Alloy 通过 host.docker.internal 抓取本机 Observer，再 remote_write 到 Prometheus。
+Docker Desktop 下使用示例
 observe.yaml 的 `host: 0.0.0.0` 才能被容器访问；这会开放监听地址，应配合主机防火墙。
 Linux 可把 Prometheus 部署在宿主机，保持 Observer 默认 loopback，或显式配置可达的受限地址。
 
@@ -54,7 +57,9 @@ HTTP bytes / Engine → frozen MeasurementFact → Metrics owner thread
 主进程没有 OpenTelemetry SpanProcessor、SDK Span 或逐请求 IPC。公共 ObservationRuntime
 持有一个 socketpair datagram 通道和一个显式 subprocess 入口；不 fork 活跃 event loop/数据库连接。
 其内置后台 Hook 只通知 Run 生命周期；请求结果从 ResultReader 获取，Hook 丢包不会丢失请求事实。
-CPU/RSS 由 Observer 的 psutil 采样；主进程每秒只测一次 loop lag 并读取 writer 数值快照。
+CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括 Go executor，
+排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
+可能重复计算共享页。主进程每秒只测一次 loop lag 并读取 writer 数值快照。
 IPC 非阻塞、每条最多 4096 bytes，满时跳过并计数。每个 writer 的 processing/processed/batch_seconds
 在已有 owner thread 更新；queued 是待处理深度，processed 是完成批处理的记录数，
 observer_sequence 才是观察者读到的已提交进度。不要以 queued=0 推断写入已经提交。
@@ -106,7 +111,9 @@ Run/Trial/Session 等可变记录的新状态产生新版本；读取端允许�
 所以进度消费者按版本合并，不重复累加可变状态。终态请求的统计不会因重复提交重复累加。
 JSON 对象键规范排序保证重排键的同内容提交一致。
 
-每页读完即释放事务再做指标/Span 转换，页间没有常驻快照。积压时连续分页追赶，不每页睡 2 秒。
+Reader 初始化时读取固定 schema 主键，页内按表批量取行并 JOIN Session 获得 Trial，遵守 SQL 参数上限；
+同页重复身份只解码一次，仍逐项返回原 change sequence/latest version。读出同快照行后释放事务，
+再做 JSON 解码、冻结与指标/Span 转换，页间没有常驻快照。积压时连续分页追赶，不每页睡 2 秒。
 保留 WAL/checkpoint 策略；长读快照会阻碍 checkpoint，这也是短事务分页的原因。
 [SQLite WAL](https://sqlite.org/wal.html)
 
@@ -117,14 +124,21 @@ JSON 对象键规范排序保证重排键的同内容提交一致。
 采样标志未开启的请求不能恢复已被服务端丢弃的细节，明确标注 server_details_may_be_missing。
 没有在线 P99 阈值，也没有全量 tail-sampling 缓存。
 
+未 head-sample 的慢概要额外受 slow_spans_per_second 预算限制，默认 20 Span/s。它限制的是 Span，
+可能使慢 Trace 概要不完整；head-selected、错误和重试不受该预算限制，但仍受队列总限额约束。
+主动预算采样计入 trace_sampled_out，不记为故障或改变正式结果；普通长输出不会无限抢占优先导出。
+
 OTLP 周期 1 秒，每批最多 256 Span；等待加正在导出总计最多 2048 Span、估计 JSON payload 8 MiB。
-估计值不是 Python RSS 硬限；另外监测 Observer RSS。拥塞时先淘汰普通采样，异常队列也有上限。
-导出在独立线程执行，短超时、有界次数重试与退避不会阻塞分页；所有淘汰/失败可见。
+估计值由白名单字段长度保守计算，不再为估算完整编码 JSON；它不是 Python RSS 硬限，另外监测 Observer RSS。
+普通/优先两队列共享总预算（含 in-flight），拥塞时 O(1) 淘汰普通样本；取批为普通样本保留机会。
+导出在独立线程执行，SDK 在短超时内管理重试，不叠加应用重试循环；Alloy 管理后端重试。
+网络不阻塞分页，所有淘汰/失败可见。
 这里不用 SDK 私有属性，也不承诺 OTLP exactly-once；网络超时重试/补导可能重复，使用持久化稳定身份关联。
 SDK 的公开 ReadableSpan/SpanExporter 允许从已经完成的事实构造和导出 Span。
 [OpenTelemetry Python Trace](https://opentelemetry-python.readthedocs.io/en/latest/sdk/trace.html)
 
-重启 observe 从 sequence=0 重建内存指标，完成追赶前 ready=0。自动模式不持久化消费游标，
+重启 observe 从 sequence=0 重建内存指标，完成追赶前 ready=0；独立 observe 的 observer_replay=1，
+重建 counter 增长不能解释为新请求吞吐。自动模式不持久化消费游标，
 不新增 Observer 数据库、Run JSON/JSONL 副本。正常未采样请求的指标仍全量保存在 SQLite。
 Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数值、时间/采样诊断；
 不导出正文、异常原文、headers、任意 metadata 或 URL。
@@ -140,37 +154,32 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
   state_age_seconds 标记主进程状态过期；未知 CPU/RSS 删除 sample，不填零。
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
+- 本地 Prometheus 保留 24 小时；Run/Trial labels 限于诊断部署。进程释放 sample 不删除 Prometheus 历史。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
 
 [Prometheus Histogram](https://prometheus.io/docs/practices/histograms/)、
 [命名与 Label](https://prometheus.io/docs/practices/naming/)
 
-## vLLM 关联与验证界限
+## 推理引擎接入与验证界限
 
-本轮只传播 Trace Context，不改 vLLM Scheduler/Batch/GPU 埋点。示例：
-
-```bash
-OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf \
-OTEL_TRACES_SAMPLER=parentbased_always_off \
-vllm serve /path/to/model --port 8000 \
-  --otlp-traces-endpoint http://127.0.0.1:4318/v1/traces
-```
-
-vLLM 环境需安装其版本支持的 tracing 可选依赖。父采样保留客户端选中的请求；
-不要默认打开 collect-detailed-traces，它可能引入昂贵或阻塞的操作。
-当前本地源码依据为 `vllm-main/vllm/config/observability.py` 源码快照，无 Git 元数据。
+当前本地只有 Ollama。vLLM/SGLang 预留 `http://<ip>:<port>/metrics`，默认 targets/engines.json 为 []。
+Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。
+SGLang 需按版本启用 --enable-metrics；具体配置见[平台说明](../examples/observation/README.md)。
+客户端已有 Trace Context 传播契约保留，服务端 Span 接入与 detailed tracing 验证留到后续。
 WebSocket 长连接不能通过每次更换握手 Header 标识后续 Attempt：本轮 Duplex 只保存客户端概要，
 如需服务端消息级关联应由具体协议适配器传递上下文。
 
-验证父子关系时，先以 sample_rate=1 做少量功能请求：Collector 同时接收客户端和 vLLM Span，
+未来验证父子关系时，先以 sample_rate=1 做少量功能请求：Alloy 同时接收客户端和服务端 Span，
 Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致。
 随后恢复 1% 并独立对照 vLLM tracing 开/关。没有服务端 Span 时不能声称全服务链路已验证，
 即使客户端已完整覆盖 request.start 到 result.ready。
 
 ## 验收
 
-功能验证见 [验证记录](observation-validation.md)，最新性能结果见 [合入后性能验收](observation-acceptance.md)：
-**性能验收未通过**。功能实现不等于性能验收通过。
+最新功能和五轮性能证据见 [Alloy 四信号验证](observation-alloy-2026-09-05.md)：
+**性能验收未通过**，C1000 短输出开启观测的 TTFT P99 超过 2% 门槛。
+历史记录见 [原功能验证](observation-validation.md)和[原性能验收](observation-acceptance.md)。
+功能实现不等于性能验收通过。
 
 `tests/observation` 覆盖配置/身份/时钟、事务分页/回滚/幂等、跨进程运行中读取、OTLP 实际 protobuf、
 重试/错误概要、头冲突、无 SDK 关闭路径、端口冲突、IPC 拥塞和导出有界性。
@@ -180,11 +189,12 @@ Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致
 至少 5 轮、交替顺序，记录全部单轮而非最好一次。基线失败或噪声无法区分门槛时只报告 inconclusive。
 真实 vLLM 与 Docker Compose 的运行验证有独立前置条件，配置能解析不等于完整服务链或性能验收通过。
 
-已有 Collector/Tempo 时可显式运行真实 OTLP 后端集成（请求服务仍为 mock）：
+已有 Alloy/Tempo 时可显式运行真实 OTLP 后端集成（请求服务仍为 mock）：
 
 ```bash
 PERF_BENCHMARK_OBSERVATION_STACK=trace uv run --extra observation pytest -q tests/observation/test_e2e.py
 ```
 
-完整 Compose 已就绪时把变量设为 `1`，还会验证 Prometheus 在 Trial 结束前抓到请求指标。
+完整 Compose 已就绪时把变量设为 `1`，还会验证 Alloy 在 Trial 结束前采集请求指标并送入 Prometheus。
 此测试会临时监听 `0.0.0.0:9464` 供 Docker Desktop 访问；不要与其他 Observer 同时运行。
+`tests/observation/test_stack.py` 另外验证引擎 metrics fixture 动态发现、OTLP 日志到 Loki 和真实 Alloy CPU Profile。

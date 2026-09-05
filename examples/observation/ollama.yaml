@@ -1,0 +1,67 @@
+name: ollama-four-signals
+logging:
+  level: INFO
+  stream: stderr
+hooks:
+  modules: []
+  manifests: []
+  events: {}
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+      - /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
+      split: train
+      cache_dir: ~/.cache/perf-benchmark/datasets
+      batch_rows: 128
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+  selector:
+    plugin: token-length
+    settings:
+      input_tokens_gt: 20
+      output_tokens_lt: 50
+      limit: 2
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:11434
+      model: qwen3.5:0.8b
+      stream: true
+      timeout_seconds: 60
+      request_defaults:
+        max_tokens: 50
+        think: false
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 2
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings:
+      steady:
+        min_ratio: 0.9
+        min_duration_s: 1.0
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/ollama.db
+  exporter:
+    plugin: console
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 9464
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 1
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces

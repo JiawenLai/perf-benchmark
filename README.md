@@ -15,9 +15,10 @@ Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现�
 只在稳定生命周期点观察或有限拦截；全局 logging 是固定内核模块，不注册为 Hook。
 
 可选 [Observation](docs/observation.md) 使用独立进程读取 SQLite 已提交结果，提供运行中指标预览、
-完整客户端 Attempt Trace 与 vLLM Trace Context 关联。安装 `uv sync --extra observation` 后，
-在 Run 顶层配置 `observation: {enabled: true}`；标准 Collector/Prometheus/Tempo/Grafana 配置位于
-`examples/observation/`。关闭时不加载可选 SDK，指标与正文计时口径保持不变。
+采样客户端 Attempt Trace 和跨进程资源诊断。安装 `uv sync --extra observation` 后，
+在 Run 顶层配置 `observation: {enabled: true}`；[四信号平台](examples/observation/README.md) 使用
+Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，并预留 vLLM/SGLang `/metrics` 目标。
+服务端 Span 接入留待后续。关闭 Observation 时不加载可选 SDK，指标与正文计时口径保持不变。
 
 ## Builtin Plugin
 

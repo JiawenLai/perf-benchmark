@@ -8,6 +8,7 @@ from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, 
 @pytest.mark.parametrize("values", [
     {"unknown": 1}, {"enabled": 1}, {"sample_rate": -1}, {"sample_rate": float("nan")},
     {"poll_seconds": 0}, {"slow_seconds": float("inf")}, {"page_size": True},
+    {"slow_spans_per_second": 0}, {"slow_spans_per_second": float("nan")},
     {"port": 0}, {"host": ""}, {"otlp_endpoint": "https://secret:password@host"},
     {"otlp_endpoint": "https://:password@host"}, {"otlp_endpoint": "https://host?token=secret"},
     {"otlp_endpoint": "http://host:bad"}, {"otlp_endpoint": "http://host:0"},

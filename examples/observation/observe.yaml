@@ -1,5 +1,5 @@
 # Standalone `observe` settings. For automatic mode put these under observation:.
-# Docker Desktop Prometheus must reach the host; protect this listener with a firewall.
+# Docker Desktop Alloy must reach this host listener.
 enabled: true
 host: 0.0.0.0
 port: 9464
@@ -7,4 +7,5 @@ poll_seconds: 2
 page_size: 500
 sample_rate: 0.01
 slow_seconds: 10
+slow_spans_per_second: 20
 otlp_endpoint: http://127.0.0.1:4318/v1/traces

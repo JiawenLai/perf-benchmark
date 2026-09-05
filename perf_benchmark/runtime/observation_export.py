@@ -20,6 +20,7 @@ BUCKETS = tuple(0.0001 * 2**k for k in range(21))
 class Telemetry:
     def __init__(self, registry):
         self.ready = Gauge(PREFIX + "observer_ready", "Caught up to committed results", registry=registry)
+        self.replay = Gauge(PREFIX + "observer_replay", "Standalone replay, not a live completion clock", registry=registry)
         self.progress = Gauge(PREFIX + "observer_sequence", "Committed read progress", registry=registry)
         self.backlog = Gauge(PREFIX + "observer_backlog", "Unread change records", registry=registry)
         self.updated = Gauge(PREFIX + "observer_updated_unixtime", "Last successful read", registry=registry)
@@ -40,6 +41,7 @@ class Telemetry:
         self.final_available = Gauge(PREFIX + "metric_available", "Final point availability", final_labels, registry=registry)
         self.dropped = Counter(PREFIX + "trace_dropped", "Unexported spans; replay available", ["reason"], registry=registry)
         self.failures = Counter(PREFIX + "trace_export_failures", "OTLP export failures", registry=registry)
+        self.sampled_out = Counter(PREFIX + "trace_sampled_out", "Intentional summary sampling", ["reason"], registry=registry)
         self.resources = Gauge(PREFIX + "resource", "Process and writer diagnostic sample", ["process", "metric"], registry=registry)
         self.retire = {}
         self.groups = set()
@@ -83,8 +85,8 @@ class TraceBuilder:
         e2e = metrics.get("e2e", {}).get("statistics", {}).get("value")
         reason = (
             "error" if row["status"] in {"failed", "cancelled"} else
-            "slow" if metrics.get("e2e", {}).get("unit") == "ms" and _number(e2e) and e2e >= self.slow_seconds * 1000 else
-            "retry" if request["attempts"] > 1 else "head" if trace.sampled else None
+            "retry" if request["attempts"] > 1 else "head" if trace.sampled else
+            "slow" if metrics.get("e2e", {}).get("unit") == "ms" and _number(e2e) and e2e >= self.slow_seconds * 1000 else None
         )
         if reason is None:
             return None
@@ -143,54 +145,65 @@ class TraceBuilder:
 
 
 class SpanQueue:
-    def __init__(self, exporter, telemetry, capacity=2048, byte_limit=8 * 1024 * 1024):
+    def __init__(self, exporter, telemetry, capacity=2048, byte_limit=8 * 1024 * 1024, slow_rate=20):
         self.exporter, self.telemetry = exporter, telemetry
         self.capacity, self.byte_limit = capacity, byte_limit
-        self.waiting = deque()
+        self.normal, self.priority = deque(), deque()
         self.count = self.bytes = 0
         self.incomplete = False
         self.closing = False
+        self.slow_rate, self.tokens = slow_rate, max(1, slow_rate)
+        self.refilled = monotonic()
 
     def offer(self, span, priority):
-        size = len(span.to_json().encode())
+        if span.attributes.get("sampling.reason") == "slow":
+            now = monotonic()
+            self.tokens = min(max(1, self.slow_rate), self.tokens + (now - self.refilled) * self.slow_rate)
+            self.refilled = now
+            if self.tokens < 1:
+                self.telemetry.sampled_out.labels("slow_budget").inc()
+                return False
+            self.tokens -= 1
+        # Conservative field budget, not a Python RSS bound. Do not serialize JSON before protobuf.
+        size = 1024 + sum(64 + 4 * (len(key) + len(str(value))) for key, value in span.attributes.items())
+        size += sum(128 + 4 * len(event.name) for event in span.events)
         while self.count >= self.capacity or self.bytes + size > self.byte_limit:
-            victim = next((item for item in self.waiting if not item[1]), None)
-            if victim is None:
+            if not self.normal:
                 self.incomplete = True
                 self.telemetry.dropped.labels("overload").inc()
-                return
-            self.waiting.remove(victim)
+                return False
+            _, victim_size = self.normal.popleft()
             self.incomplete = True
             self.count -= 1
-            self.bytes -= victim[2]
+            self.bytes -= victim_size
             self.telemetry.dropped.labels("evicted_normal").inc()
-        self.waiting.append((span, priority, size))
+        (self.priority if priority else self.normal).append((span, size))
         self.count += 1
         self.bytes += size
+        return True
 
     async def run(self):
-        while not self.closing or self.waiting:
-            if not self.waiting:
+        while not self.closing or self.normal or self.priority:
+            if not self.normal and not self.priority:
                 await asyncio.sleep(0.1)
                 continue
-            if not self.closing and len(self.waiting) < 256:
+            if not self.closing and len(self.normal) + len(self.priority) < 256:
                 await asyncio.sleep(1)
-            batch = tuple(self.waiting.popleft() for _ in range(min(256, len(self.waiting))))
-            success = False
-            for attempt in range(3):
-                try:
-                    success = await asyncio.to_thread(self.exporter.export, tuple(item[0] for item in batch)) == SpanExportResult.SUCCESS
-                except Exception:
-                    success = False
-                if success:
-                    break
-                self.telemetry.failures.inc()
-                await asyncio.sleep(min(2**attempt, 4))
+            batch = []
+            while len(batch) < 256 and (self.normal or self.priority):
+                queue = self.normal if self.normal and (not self.priority or len(batch) % 4 == 3) else self.priority
+                batch.append(queue.popleft())
+            try:
+                # The SDK owns short retry within its timeout; Alloy owns downstream retry.
+                success = await asyncio.to_thread(self.exporter.export, tuple(item[0] for item in batch)) == SpanExportResult.SUCCESS
+            except Exception:
+                success = False
             if not success:
+                self.telemetry.failures.inc()
                 self.incomplete = True
                 self.telemetry.dropped.labels("export_failed").inc(len(batch))
             self.count -= len(batch)
-            self.bytes -= sum(item[2] for item in batch)
+            self.bytes -= sum(item[1] for item in batch)
 
 
 class ResultObserver:
@@ -223,7 +236,8 @@ class ResultObserver:
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
                 trace = self.builder.build(scope, row, self.run_id)
-                context = trace[0].context if trace else None
+                accepted = trace and self.traces.offer(*trace)
+                context = trace[0].context if accepted else None
                 exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
                 for name, histogram in self.telemetry.histograms.items():
                     metric = row["metrics"].get(name, {})
@@ -233,8 +247,6 @@ class ResultObserver:
                         histogram.labels(*labels).observe(value / 1000, exemplar=exemplar)
                     else:
                         self.telemetry.missing.labels(*labels, name).inc()
-                if trace:
-                    self.traces.offer(*trace)
             elif kind == "metric_points" and row["scope"] in {"run", "trial", "comparison"}:
                 labels = tuple(row[name] for name in (
                     "run_id", "scope", "scope_id", "window", "metric", "statistic", "unit",

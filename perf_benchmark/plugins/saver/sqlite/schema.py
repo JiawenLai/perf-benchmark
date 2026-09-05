@@ -7,6 +7,10 @@ from pathlib import Path
 
 ARTIFACT_SCHEMA_VERSION = 7
 MEASUREMENT_CONTRACT = "standard-window-v4"
+RESULT_TABLES = (
+    "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
+    "measurements", "metric_windows", "metric_points",
+)
 
 SCHEMA = """
 CREATE TABLE artifact_meta(
@@ -128,7 +132,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
 
 
 def _change_tracking(connection):
-    for table in ("runs", "trials", "trial_facts", "sessions", "turns", "attempts", "measurements", "metric_windows", "metric_points"):
+    for table in RESULT_TABLES:
         columns = connection.execute(f"PRAGMA table_info({table})").fetchall()
         keys = sorted((column for column in columns if column[5]), key=lambda column: column[5])
         key = "json_array(" + ",".join(f"NEW.{column[1]}" for column in keys) + ")"

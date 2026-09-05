@@ -90,3 +90,42 @@ async def test_short_pages_release_snapshot_and_observe_new_state(tmp_path, stag
         assert not (await asyncio.to_thread(reader.read_changes, cursor)).changes
     finally:
         await sink.close()
+
+
+async def test_large_pages_batch_keys_with_limited_sql_parameters(tmp_path, stage_context, monkeypatch):
+    run = Run(id="run", name="batch-reader")
+    path = tmp_path / "batch.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    try:
+        trial = Trial(id="trial", run_id=run.id)
+        session = Session(id="session", trial_id=trial.id, turns=[])
+        await sink.write_trial(trial)
+        await sink.write_session(session)
+        await sink.flush()
+        reader = await asyncio.to_thread(SQLiteResultReader, path)
+        initial = await asyncio.to_thread(reader.read_changes)
+        for offset in range(0, 1200, 100):
+            turns = tuple(ComputedTurnResult(
+                f"turn-{i}", session.id, i, "succeeded", None, None, None, None, None, None,
+                {}, TurnMeasurements(), {}, {},
+            ) for i in range(offset, offset + 100))
+            sink.write_results(ComputedResultBatch(turns, ()))
+        await sink.flush()
+        statements = []
+        connect = sqlite3.connect
+
+        def limited(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+            db.set_trace_callback(statements.append)
+            return db
+
+        monkeypatch.setattr(sqlite3, "connect", limited)
+        page = await asyncio.to_thread(reader.read_changes, initial.cursor, 5000)
+        assert len(page.changes) == 1200
+        assert [c.values["ordinal"] for c in page.changes] == list(range(1200))
+        assert all(c.values["trial_id"] == trial.id for c in page.changes)
+        assert len(statements) < 20
+        assert not any("PRAGMA table_info" in sql for sql in statements)
+    finally:
+        await sink.close()
