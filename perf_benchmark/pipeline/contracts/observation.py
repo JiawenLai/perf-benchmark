@@ -1,5 +1,21 @@
 """Public observation values shared with the domain model."""
 
-from perf_benchmark.core.observation import ClockAnchor, ObservationSettings, TraceContext
+from collections.abc import Callable
+from dataclasses import dataclass
 
-__all__ = ["ClockAnchor", "ObservationSettings", "TraceContext"]
+from perf_benchmark.core.observation import (
+    ClockAnchor as ClockAnchor,
+    ObservationSettings as ObservationSettings,
+    TraceContext as TraceContext,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class WriterSnapshot:
+    queued: int
+    processing: int
+    processed: int
+    batch_seconds: float
+
+
+DiagnosticSource = Callable[[], WriterSnapshot]

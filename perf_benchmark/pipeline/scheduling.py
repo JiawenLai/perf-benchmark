@@ -242,14 +242,15 @@ class BoundedAttemptGate:
 
 
 class StandardTurnStrategy:
-    def __init__(self, settings: Mapping[str, object], plan: TrialPlan, started_ns: int):
+    def __init__(self, settings: Mapping[str, object], plan: TrialPlan, started_ns: int,
+                 *, reuse_session_arrival: bool):
         self.settings, self.plan = settings, plan
         self.deadline_ns = (
             started_ns + int(plan.stop.duration_s * 1e9)
             if plan.stop.duration_s is not None
             else None
         )
-        mode, seed = plan.load_profile.mode, settings.get("seed", 0)
+        seed = settings.get("seed", 0)
         assert isinstance(seed, int)
         distribution = str(settings.get("arrival_distribution", "constant"))
         session_rate = plan.load_profile.target_session_rate
@@ -261,7 +262,7 @@ class StandardTurnStrategy:
         )
         request_clock = (
             self.session_clock
-            if mode == "single-turn-open-loop"
+            if reuse_session_arrival
             else RateClock(request_rate, distribution, seed + 2)
             if request_rate is not None
             else None
@@ -271,7 +272,7 @@ class StandardTurnStrategy:
             plan.load_profile.max_concurrency,
             request_clock,
             self.deadline_ns,
-            reuse_session_arrival=mode == "single-turn-open-loop",
+            reuse_session_arrival=reuse_session_arrival,
         )
 
     async def offer_session(self) -> SessionAdmission:
@@ -511,11 +512,14 @@ class SchedulerBase(SchedulerPlugin):
     def trial_plans(self) -> Iterable[TrialPlan]:
         raise NotImplementedError
 
+    def create_strategy(self, plan: TrialPlan, started_ns: int) -> StandardTurnStrategy:
+        raise NotImplementedError
+
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None:
         for plan in self.trial_plans():
             if ctx.cancellation.is_cancelled():
                 return
-            strategy = StandardTurnStrategy(self.settings, plan, perf_counter_ns())
+            strategy = self.create_strategy(plan, perf_counter_ns())
             async with trials.open(plan, strategy) as execution:
                 await run_workload(
                     execution,

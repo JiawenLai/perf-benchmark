@@ -51,7 +51,7 @@ def _trial_plan() -> TrialPlan:
 class SessionScheduler(StandardTurnStrategy):
     def __init__(self, settings=None):
         parsed = parse_common_settings(settings or {}, allowed=set())
-        super().__init__(parsed, _trial_plan(), perf_counter_ns())
+        super().__init__(parsed, _trial_plan(), perf_counter_ns(), reuse_session_arrival=False)
 
 
 @asynccontextmanager

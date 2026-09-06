@@ -113,6 +113,45 @@ def test_fixture_payload_size_and_live_shape():
         assert ("messages" in json.loads(value)) is not live
 
 
+def test_reference_peer_isolates_otlp_and_closes_both_processes(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    monkeypatch.setenv("GORACE", "halt_on_error=1")
+    binary = tmp_path / "fixture"
+    subprocess.run(
+        ["go", "build", "-mod=readonly", "-race", "-o", str(binary),
+         str(ROOT / "benchmarks/client_saturation_server.go")],
+        cwd=ROOT / "perf_benchmark", check=True, capture_output=True,
+    )
+    args = SimpleNamespace(
+        fixture_binary=str(binary), observation=True, chunks=4, rate=40,
+        framing="split", fault="none",
+    )
+    with BENCH.fixture_servers(args) as peers:
+        server, sink = peers["inference"][0], peers["otlp"][0]
+        assert peers["inference"][1] != peers["otlp"][1]
+        body = json.dumps({"model": "benchmark", "messages": [{}], "stream": True}).encode()
+        with urlopen(Request(server + "/v1/chat/completions", data=body), timeout=5) as response:
+            framer = BENCH.RawFramer()
+            assert framer.feed(response.read()) == 4
+            framer.finish(4)
+        with urlopen(Request(sink + "/v1/traces", data=b"protobuf fixture"), timeout=5) as response:
+            assert response.status == 200
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(server + "/v1/traces", data=b"not an inference request"), timeout=5)
+        assert error.value.code == 404
+        for name, (url, pid) in peers.items():
+            with urlopen(url + "/control/stats", timeout=5) as response:
+                stats = json.load(response)
+            assert stats["pid"] == pid
+            assert stats["mode"] == name
+            assert stats["requests"] == 1
+    for _, pid in peers.values():
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
 async def test_cancel_fault_waits_for_an_in_flight_transport() -> None:
     result = BENCH.Result(end=BENCH.perf_counter_ns() + 1_000_000_000)
     cancellation = CancellationToken()

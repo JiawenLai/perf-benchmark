@@ -34,7 +34,7 @@ vLLM/SGLang 没有真实服务，测试只临时注入标有 `integration-fixtur
 
 ## 性能对照
 
-**性能验收未通过。** 正式矩阵已完成 90 次，18 项三方配对比较中 12 passed、4 inconclusive、2 regression。执行跨 2026-09-05/06，本机为 macOS 26.6.2 arm64、10 CPU、Python 3.12.9。命令：
+**历史性能验收未通过；后续确认存在参考服务污染，见 [归因与修复](observation-ttft-2026-09-06.md)。** 原始正式矩阵已完成 90 次，18 项三方配对比较中 12 passed、4 inconclusive、2 regression。执行跨 2026-09-05/06，本机为 macOS 26.6.2 arm64、10 CPU、Python 3.12.9。命令：
 
 ```bash
 uv run --extra observation python benchmarks/observation.py \
@@ -44,7 +44,7 @@ uv run --extra observation python benchmarks/observation.py \
 
 固定 native-go full 路径；C32/256/1000，64/256 个输出事件，每秒 20 事件，预热 5 s、测量 20 s。每种负载进行改动前关闭观测、改动后关闭观测、改动后开启观测三种配置，各五轮、交替顺序，共 90 次。保留全部单轮与 bootstrap 配对区间；吞吐下降 ≤1%、TTFT/E2E P99 增幅 ≤2%，事件循环 P99 ≤10 ms，另保留错误、占用和 server write 检查。
 
-性能测量期间暂停本轮六个观测容器，不并行执行测试、构建或下载。该矩阵使用 harness 的隔离 OTLP 接收端，衡量 Observer 对当前客户端路径的影响，不包含六个实际后端的同机 CPU/磁盘竞争。真实 Alloy 四信号链路另由上述集成测试验证，二者不能互相替代。
+性能测量期间暂停本轮六个观测容器，不并行执行测试、构建或下载。该矩阵的 OTLP 接收端与 Python 推理参考服务处于同一进程，未实现二者隔离；后续归因发现参考服务 GC 会污染比较，见 [TTFT 夹具修复](observation-ttft-2026-09-06.md)。矩阵不包含六个实际后端的同机 CPU/磁盘竞争。真实 Alloy 四信号链路另由上述集成测试验证，二者不能互相替代。
 
 ### 正式矩阵结果
 
@@ -78,7 +78,7 @@ C1000/64 下，当前 on 相对改动前 off 的 TTFT P99 中位增幅也达到 
 
 旧版本开启观测也有明显开销，说明问题并非本次改动才出现；但三轮结果不足以证明本次改动没有额外影响，具体 CPU/调度/读取归因仍未完成。降低优先级没有稳定消除回退，因此没有将 nice 改动写入生产代码，也没有以牺牲实时观察或删减正式事实绕过门槛。
 
-[诊断原始记录](../benchmarks/reports/observation-alloy-diagnosis.json.gz)保留全部 12 次结果。未解决项是 C1000 短输出下实时 Observation 的 TTFT 开销，以及部分场景配对区间不收敛。平台功能已验证，不能宣称观测无干扰或性能已验收。
+[诊断原始记录](../benchmarks/reports/observation-alloy-diagnosis.json.gz)保留全部 12 次结果。当时未解决的是 C1000 短输出 TTFT 差异的归因，以及部分场景配对区间不收敛；后续定位见上述修复报告。平台功能已验证，不能宣称观测无干扰或性能已验收。
 
 ## 使用
 

@@ -326,7 +326,7 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
             max_concurrency=1,
         ),
     )
-    strategy = StandardTurnStrategy(settings, plan, perf_counter_ns())
+    strategy = StandardTurnStrategy(settings, plan, perf_counter_ns(), reuse_session_arrival=False)
     failed = AttemptResult("turn", 1, status="failed", retryable=True, recoverable=True)
 
     class Control:
@@ -341,3 +341,47 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
     control = Control()
     assert await strategy.run_turn(Turn(request_payload_ref=PayloadRef(0, 0)), control) is failed
     assert control.stop_reason == "duration_elapsed"
+
+
+@pytest.mark.parametrize("mode", ["single-turn-open-loop", "external-bursty-model"])
+@pytest.mark.parametrize("reuse", [False, True])
+async def test_arrival_reuse_is_explicit_policy_independent_of_mode(mode, reuse):
+    plan = TrialPlan("custom", StopPlan(session_count=1), ResourceLimits(2, 2, 2),
+                     LoadProfile(mode, target_session_rate=10, target_request_rate=20, max_concurrency=1))
+    strategy = StandardTurnStrategy({}, plan, perf_counter_ns(), reuse_session_arrival=reuse)
+    assert (strategy.attempts.clock is strategy.session_clock) is reuse
+    arrival = await strategy.offer_session()
+    ticket = await strategy.attempts.offer(arrival)
+    lease = await strategy.attempts.admit(ticket)
+    assert (lease.target_ns == arrival.target_ns) is reuse
+    lease.release()
+
+
+async def test_scheduler_base_uses_plugin_strategy_factory():
+    from dataclasses import replace
+
+    original = _plugin("single-turn-closed-loop", {"max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"})
+    plan = replace(next(iter(original.trial_plans())), load_profile=LoadProfile(
+        "external-model", max_active_sessions=1, max_concurrency=1, target_concurrency=1))
+    selected = []
+
+    class CustomStrategy(StandardTurnStrategy):
+        async def offer_session(self):
+            selected.append("offered")
+            return await super().offer_session()
+
+    class CustomScheduler(SchedulerBase):
+        expected_turns = 1
+
+        def trial_plans(self):
+            yield plan
+
+        def create_strategy(self, plan, started_ns):
+            assert plan.load_profile.mode == "external-model"
+            selected.append("created")
+            return CustomStrategy(self.settings, plan, started_ns, reuse_session_arrival=False)
+
+    trials = _Trials(2)
+    await CustomScheduler(original.settings).schedule(trials, _ctx())
+    assert selected == ["created", "offered", "offered"]
+    assert trials.scheduling[0].completed_sessions == 2

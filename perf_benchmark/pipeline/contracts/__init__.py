@@ -86,18 +86,30 @@ from .metrics import (
     TrialMetricReport as TrialMetricReport,
 )
 from .saver import (
+    SaverArtifact as SaverArtifact,
+    SaverBackend as SaverBackend,
+    SaverPlugin as SaverPlugin,
+)
+from .results import (
     AttemptResultRecord as AttemptResultRecord,
     MeasurementRecord as MeasurementRecord,
     MetricWindowResultRecord as MetricWindowResultRecord,
     RunRecord as RunRecord,
-    SaverArtifact as SaverArtifact,
-    SaverBackend as SaverBackend,
-    SaverPlugin as SaverPlugin,
-    SaverRecord as SaverRecord,
+    ResultRecord as ResultRecord,
     SessionResultRecord as SessionResultRecord,
     TrialFactRecord as TrialFactRecord,
     TrialResultRecord as TrialResultRecord,
     TurnResultRecord as TurnResultRecord,
+    ResultReader as ResultReader,
+    ResultCursor as ResultCursor,
+    ResultChange as ResultChange,
+    ResultPage as ResultPage,
+    TraceSnapshot as TraceSnapshot,
+    LifecycleSnapshot as LifecycleSnapshot,
+    RequestSnapshot as RequestSnapshot,
+    TurnSnapshot as TurnSnapshot,
+    SessionSnapshot as SessionSnapshot,
+    ScalarMetricRecord as ScalarMetricRecord,
 )
 from .exporter import (
     ExporterPlugin as ExporterPlugin,
@@ -105,9 +117,4 @@ from .exporter import (
     ExportResult as ExportResult,
 )
 from .observation import ClockAnchor as ClockAnchor, ObservationSettings as ObservationSettings, TraceContext as TraceContext
-from .results import (
-    ResultReader as ResultReader,
-    ResultCursor as ResultCursor,
-    ResultChange as ResultChange,
-    ResultPage as ResultPage,
-)
+from .observation import DiagnosticSource as DiagnosticSource, WriterSnapshot as WriterSnapshot

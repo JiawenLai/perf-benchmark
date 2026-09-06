@@ -59,7 +59,9 @@ HTTP bytes / Engine → frozen MeasurementFact → Metrics owner thread
 其内置后台 Hook 只通知 Run 生命周期；请求结果从 ResultReader 获取，Hook 丢包不会丢失请求事实。
 CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括 Go executor，
 排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
-可能重复计算共享页。主进程每秒只测一次 loop lag 并读取 writer 数值快照。
+可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 `WriterSnapshot`。
+Metrics/Saver Host 通过 `enable_diagnostics()` 提供只读回调；Observation 不持有 writer、队列或提交接口。
+时钟锚点通过 `SaverRuntime.write_run_measurement()` 写入，再由 Host 确认提交。
 IPC 非阻塞、每条最多 4096 bytes，满时跳过并计数。每个 writer 的 processing/processed/batch_seconds
 在已有 owner thread 更新；queued 是待处理深度，processed 是完成批处理的记录数，
 observer_sequence 才是观察者读到的已提交进度。不要以 queued=0 推断写入已经提交。
@@ -102,7 +104,10 @@ Attempt/Turn measurements 保存 TraceContext/result_ready_ns。关闭 Observati
 `ResultReader.read_changes(cursor=None, limit=500) -> ResultPage` 为公开读取接口。
 ResultCursor 绑定随机数据库身份及提交 sequence；跨库或超前游标立即失败。ResultPage 含冻结 ResultChange、
 下一游标、同一短事务内的 high_watermark 和 measurement_contract。
-每项含 sequence、kind、稳定复合 key、最新 values、该行的 version（该身份最新提交 sequence）。
+每项含 sequence、稳定复合 key、类型化 record、version（该身份最新提交 sequence）、run_id 和可选 trial_id。
+`record: ResultRecord` 与 Saver 写入契约共用九种冻结记录，消费者通过 `isinstance` 分派，
+不读取数据库表名或 SQL 列名字典。Attempt/Turn 变更必须提供 trial_id；嵌套 measurements、metrics、
+usage 和 metadata 也冻结，计时字段由 `RequestSnapshot` / `TurnSnapshot` / `SessionSnapshot` 明确定义。
 sequence 表示变更日志位置，不是完成时间或业务 ordinal；允许有间隙。
 
 索引通过 SQLite trigger 与所属行在同一事务提交，只有 kind/key/sequence，不复制 payload。
@@ -176,8 +181,9 @@ Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致
 
 ## 验收
 
-最新功能和五轮性能证据见 [Alloy 四信号验证](observation-alloy-2026-09-05.md)：
-**性能验收未通过**，C1000 短输出开启观测的 TTFT P99 超过 2% 门槛。
+最新性能证据见 [TTFT 夹具修复与 180 次验证](observation-ttft-2026-09-06.md)：
+修正参考服务 GC 与 OTLP 共进程污染后，18 组配对比较全部通过；C1000 短输出 on/off TTFT P99 中位变化 −0.291%，95% 区间 [−0.708%, +0.479%]。该结论不等于每轮无抖动，单轮异常和实际平台同机资源竞争边界见报告。
+平台功能与历史失败数据见 [Alloy 四信号验证](observation-alloy-2026-09-05.md)。
 历史记录见 [原功能验证](observation-validation.md)和[原性能验收](observation-acceptance.md)。
 功能实现不等于性能验收通过。
 

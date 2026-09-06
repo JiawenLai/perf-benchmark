@@ -159,7 +159,7 @@ class _Scheduler(SchedulerPlugin):
                 max_concurrency=1,
             ),
         )
-        strategy = StandardTurnStrategy(self.settings, plan, perf_counter_ns())
+        strategy = StandardTurnStrategy(self.settings, plan, perf_counter_ns(), reuse_session_arrival=False)
         async with trials.open(plan, strategy) as execution:
             await run_workload(execution, strategy, plan, ctx, expected_turns=1)
 

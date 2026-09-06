@@ -29,7 +29,8 @@ assert not any(name.startswith(('opentelemetry.sdk', 'prometheus_client', 'psuti
 async def test_disabled_runtime_allocates_no_process_socket_or_probe():
     runtime = ObservationRuntime(ObservationSettings())
     await runtime.start(None, None, None)
-    runtime.watch("metrics", None)
+    runtime.watch("metrics", lambda: pytest.fail("disabled observation must not sample"))
+    assert not runtime.sources
     await runtime.close()
     await runtime.close()
     assert runtime.process is runtime.channel is runtime.task is None

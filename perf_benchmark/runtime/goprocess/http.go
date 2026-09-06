@@ -31,8 +31,7 @@ func (IncompleteResponse) Error() string { return "response ended before protoco
 // Reading, raw-byte timestamps and transport cancellation belong to this Host.
 // Protocol JSON, output semantics and continuation belong to the supplied Decoder.
 type HTTP struct {
-	client    *http.Client
-	transport *http.Transport
+	client *http.Client
 }
 
 func NewHTTP() *HTTP {
@@ -40,9 +39,9 @@ func NewHTTP() *HTTP {
 	transport.MaxConnsPerHost = 0
 	transport.MaxIdleConns = 0
 	transport.MaxIdleConnsPerHost = 10000
-	return &HTTP{&http.Client{Transport: transport}, transport}
+	return &HTTP{&http.Client{Transport: transport}}
 }
-func (h *HTTP) Close() { h.transport.CloseIdleConnections() }
+func (h *HTTP) Close() { h.client.CloseIdleConnections() }
 
 type timedReader struct {
 	io.Reader
@@ -77,6 +76,7 @@ func (c *control) stop(reason, origin string, at int64) {
 	c.Lock()
 	defer c.Unlock()
 	if c.closed || c.reason != "" {
+		c.cancel()
 		return
 	}
 	c.reason, c.origin, c.trigger = reason, origin, at
@@ -107,7 +107,7 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 	if parent.Err() != nil {
 		ctrl.stop("cancelled", "client", Now())
 	}
-	var reader *timedReader
+	var response *http.Response
 	var decodeError error
 	defer func() {
 		ctrl.Lock()
@@ -140,6 +140,14 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 				result.Error = "IncompleteResponse"
 			}
 		}
+		if response != nil {
+			if result.Status == "succeeded" {
+				cleanup := time.AfterFunc(100*time.Millisecond, cancel)
+				_, _ = io.CopyN(io.Discard, response.Body, 64<<10)
+				cleanup.Stop()
+			}
+			_ = response.Body.Close()
+		}
 	}()
 	request, err := http.NewRequestWithContext(ctx, cmd.Method, cmd.URL, bytes.NewReader(body))
 	if err != nil {
@@ -157,7 +165,7 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 	}
 	start := Now()
 	result.StartedNS = &start
-	response, err := h.client.Do(request)
+	response, err = h.client.Do(request)
 	if err != nil {
 		end := Now()
 		result.CompletedNS = &end
@@ -167,7 +175,6 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 		}
 		return
 	}
-	defer response.Body.Close()
 	result.HTTPStatus = &response.StatusCode
 	if response.StatusCode >= 400 {
 		end := Now()
@@ -176,7 +183,7 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 		result.Retryable = response.StatusCode == 429 || response.StatusCode == 502 || response.StatusCode == 503 || response.StatusCode == 504
 		return
 	}
-	reader = &timedReader{Reader: response.Body}
+	reader := &timedReader{Reader: response.Body}
 	if cmd.Stream {
 		for event, err := range ReadSSE(reader) {
 			if err != nil {

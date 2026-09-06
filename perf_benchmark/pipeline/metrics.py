@@ -10,7 +10,10 @@ from perf_benchmark.pipeline.context import MetricsContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricsBackend, MetricsPlugin, ResultPublisher
 from perf_benchmark.pipeline.contracts.results import (
-    ComputedAttemptResult, ComputedResultBatch, ComputedSessionResult, ComputedTurnResult,
+    ComputedAttemptResult,
+    ComputedResultBatch,
+    ComputedSessionResult,
+    ComputedTurnResult,
 )
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
 
@@ -112,6 +115,8 @@ class MetricsRuntime:
         self.writer = AsyncBatchWriter(
             _MetricProcessor(backend), publish=publish_results, on_error=ctx.cancellation.cancel,
         )
+        self.enable_diagnostics = self.writer.enable_diagnostics
+        self.close = self.writer.close
         self.active_trial = None
 
     @classmethod
@@ -137,8 +142,6 @@ class MetricsRuntime:
             raise RuntimeError("cannot finalize metrics with an active Trial")
         return await self.writer.call(self.backend.finalize_run, run.id)
 
-    async def close(self):
-        await self.writer.close()
 
 
 class MetricsCollector:

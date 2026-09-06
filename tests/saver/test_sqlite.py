@@ -434,7 +434,7 @@ async def test_invalid_nested_fact_preserves_prior_commit(
     trial = Trial(id='trial', run_id=run.id)
     await sink.write_trial(trial)
     await sink.flush()
-    from perf_benchmark.pipeline.contracts.saver import MeasurementRecord
+    from perf_benchmark.pipeline.contracts.results import MeasurementRecord
 
     sink.writer.submit(MeasurementRecord(run.id, 'trial', trial.id, 'diagnostic', value))
     try:

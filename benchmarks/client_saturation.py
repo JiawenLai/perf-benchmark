@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, ExitStack, contextmanager, suppress
 import cProfile
 import gc
 from hashlib import sha256
@@ -17,6 +17,8 @@ from pathlib import Path
 import platform
 import pstats
 import resource
+import select
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -30,7 +32,6 @@ from perf_benchmark.runtime.http_executor import HttpRequestPlugin
 from perf_benchmark.pipeline.scheduling import SchedulerBase
 
 import aiohttp
-from aiohttp import web
 import orjson
 import uvloop
 
@@ -536,131 +537,38 @@ class GoRuntime(HttpExecutorRuntime):
             await self.driver.close()
 
 
-async def server(args, pipe):
-    window = [0, 0]
-    stats = {
-        "events": 0,
-        "bytes": 0,
-        "disconnects": 0,
-        "requests": 0,
-        "live_requests": 0,
-        "write_count": [0, 0],
-        "write_ms": [0.0, 0.0],
-        "lag_us": [],
-        "late_events": 0,
-    }
-    done = asyncio.Event()
-
-    async def start(request):
-        settings = await request.json()
-        window[0] = perf_counter_ns() + int(settings["warmup"] * 1e9)
-        window[1] = window[0] + int(settings["duration"] * 1e9)
-        return web.json_response({"start": window[0], "end": window[1]})
-
-    async def snapshot(request):
-        return web.json_response(
-            {**stats, "lag_us": percentile(stats["lag_us"]), "cpu_seconds": process_time_ns() / 1e9}
-        )
-
-    async def stop(request):
-        done.set()
-        return web.Response()
-
-    async def complete(request):
-        body = await request.json()
-        if not body.get("messages") or body.get("model") != "benchmark":
-            return web.Response(status=400)
-        stats["requests"] += 1
-        stats["live_requests"] += len(body["messages"]) > 1
-        if args.fault == "http":
-            return web.Response(status=503)
-        usage = {
-            "prompt_tokens": 8,
-            "completion_tokens": args.chunks,
-            "total_tokens": args.chunks + 8,
-        }
-        if not body["stream"]:
-            return web.json_response(
-                {
-                    "choices": [{"message": {"role": "assistant", "content": TEXT * args.chunks}}],
-                    "usage": usage,
-                }
-            )
-        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
-        await response.prepare(request)
-        target = perf_counter_ns()
-        sent = 0
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
         try:
-            await response.write(EMPTY_EVENT)
-            while sent < args.chunks:
-                count = min(4 if args.framing == "coalesced" else 1, args.chunks - sent)
-                target += int(count * 1e9 / args.rate)
-                await asyncio.sleep(max(0, (target - perf_counter_ns()) / 1e9))
-                payload = EVENT * count
-                before = perf_counter_ns()
-                if args.framing == "split":
-                    cut = payload.index(TEXT.encode()) + 1
-                    await response.write(payload[:cut])
-                    await asyncio.sleep(0)
-                    await response.write(payload[cut:])
-                else:
-                    await response.write(payload)
-                after = perf_counter_ns()
-                if window[0] <= before < window[1]:
-                    phase = int(before >= (window[0] + window[1]) // 2)
-                    stats["write_count"][phase] += 1
-                    stats["write_ms"][phase] += (after - before) / 1e6
-                    stats["events"] += count
-                    stats["bytes"] += len(payload)
-                    stats["late_events"] += (before - target) > 10_000_000
-                    if stats["events"] % 128 == 0:
-                        stats["lag_us"].append(max(0, before - target) / 1000)
-                sent += count
-                if args.fault == "disconnect":
-                    request.transport.close()
-                    return response
-                if args.fault == "stream":
-                    await response.write(b'data: {"error":{"message":"fixture"}}\n\n')
-                    return response
-            await response.write(
-                b"data: " + orjson.dumps({"choices": [], "usage": usage}) + b"\n\n"
-            )
-            if args.framing == "split":
-                await response.write(b"data: [DO")
-                await asyncio.sleep(0)
-                await response.write(b"NE]\n\n")
-            else:
-                await response.write(b"data: [DONE]\n\n")
-        except (ConnectionError, asyncio.CancelledError):
-            stats["disconnects"] += 1
-        return response
-
-    app = web.Application(client_max_size=16 * 1024 * 1024)
-    app.router.add_post("/v1/chat/completions", complete)
-    async def traces(request):
-        await request.read()
-        return web.Response(body=b"", content_type="application/x-protobuf")
-
-    app.router.add_post("/v1/traces", traces)
-    app.router.add_post("/control/start", start)
-    app.router.add_get("/control/stats", snapshot)
-    app.router.add_post("/control/stop", stop)
-    runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0, backlog=4096)
-    await site.start()
-    pipe.send(f"http://127.0.0.1:{runner.addresses[0][1]}")
-    try:
-        await done.wait()
-    finally:
-        await runner.cleanup()
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    if process.returncode not in (0, -signal.SIGTERM):
+        raise RuntimeError(f"reference fixture exited with code {process.returncode}")
 
 
-def _server_entry(args, pipe):
-    try:
-        uvloop.run(server(args, pipe))
-    finally:
-        pipe.close()
+@contextmanager
+def fixture_servers(args):
+    # The inference peer and OTLP sink must not share an event loop or GC heap.
+    peers = {}
+    with ExitStack() as resources:
+        for mode in (("inference", "otlp") if args.observation else ("inference",)):
+            process = resources.enter_context(subprocess.Popen(
+                [args.fixture_binary, "-mode", mode, "-chunks", str(args.chunks),
+                 "-rate", str(args.rate), "-framing", args.framing, "-fault", args.fault],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ))
+            resources.callback(stop_process, process)
+            assert process.stdout is not None
+            if not select.select([process.stdout], [], [], 15)[0]:
+                raise TimeoutError(f"{mode} fixture startup")
+            url = process.stdout.readline().strip()
+            if not url.startswith("http://127.0.0.1:"):
+                raise RuntimeError(f"{mode} fixture failed to start")
+            peers[mode] = (url, process.pid)
+        yield peers
 
 
 def payload_bytes(size, live=False):
@@ -860,7 +768,7 @@ async def client(args, url):
                     reservation.bind(("127.0.0.1", 0))
                     port = reservation.getsockname()[1]
                 ctx.observation = ObservationSettings(
-                    enabled=True, port=port, otlp_endpoint=url + "/v1/traces",
+                    enabled=True, port=port, otlp_endpoint=args.otlp_endpoint + "/v1/traces",
                 )
                 observation = ObservationRuntime(ctx.observation)
                 resources.push_async_callback(close_resource, observation)
@@ -913,7 +821,7 @@ async def client(args, url):
                         "plugin": "sqlite", "settings": {"path": str(root / "results.db")},
                     }, run)
                 if observation:
-                    observation.watch("metrics", metrics_runtime.writer)
+                    observation.watch("metrics", metrics_runtime.enable_diagnostics())
                 collector = await metrics_runtime.open_trial(trial)
                 resources.push_async_callback(close_resource, collector)
                 await sink.write_trial(trial)
@@ -942,7 +850,7 @@ async def client(args, url):
                 strategy = StandardTurnStrategy(
                     scheduler_binding.settings,
                     plan,
-                    perf_counter_ns(),
+                    perf_counter_ns(), reuse_session_arrival=False,
                 )
                 engine = ExecutionEngine(
                     run,
@@ -1392,44 +1300,33 @@ def _client_entry(args, url, pipe):
 
 def run_isolated(args):
     context = mp.get_context("spawn")
-    server_rx, server_tx = context.Pipe(duplex=False)
     client_rx, client_tx = context.Pipe(duplex=False)
-    target = context.Process(target=_server_entry, args=(args, server_tx))
-    worker = None
-    target.start()
-    server_tx.close()
-    try:
-        if not server_rx.poll(15):
-            raise TimeoutError("SSE server startup")
-        url = server_rx.recv()
-        worker = context.Process(target=_client_entry, args=(args, url, client_tx))
-        worker.start()
-        client_tx.close()
-        timeout = args.warmup + args.duration + 2 * args.chunks / args.rate + 60
-        if not client_rx.poll(timeout):
-            raise TimeoutError("client benchmark completion")
-        record = client_rx.recv()
-        worker.join(timeout=10)
-        record.update(
-            {
-                "scenario": args.scenario,
-                "concurrency": args.concurrency,
-                "rate": args.rate,
-                "repetition": args.repetition,
-            }
-        )
-        return record
-    finally:
-        for process in (worker, target):
-            if process is not None:
-                if process.is_alive():
-                    process.terminate()
-                process.join(timeout=5)
-                if process.is_alive():
-                    process.kill()
-                    process.join()
-        server_rx.close()
-        client_rx.close()
+    with fixture_servers(args) as peers:
+        args.otlp_endpoint = peers["otlp"][0] if "otlp" in peers else None
+        worker = context.Process(target=_client_entry, args=(args, peers["inference"][0], client_tx))
+        try:
+            worker.start()
+            client_tx.close()
+            timeout = args.warmup + args.duration + 2 * args.chunks / args.rate + 60
+            if not client_rx.poll(timeout):
+                raise TimeoutError("client benchmark completion")
+            record = client_rx.recv()
+            worker.join(timeout=10)
+            record.update(
+                scenario=args.scenario, concurrency=args.concurrency, rate=args.rate,
+                repetition=args.repetition, fixture_processes={name: peer[1] for name, peer in peers.items()},
+            )
+            return record
+        finally:
+            if worker.pid is not None:
+                if worker.is_alive():
+                    worker.terminate()
+                worker.join(timeout=5)
+                if worker.is_alive():
+                    worker.kill()
+                    worker.join()
+            client_rx.close()
+            client_tx.close()
 
 
 def main():
@@ -1499,10 +1396,20 @@ def main():
         "aiohttp": version("aiohttp"),
         "orjson": version("orjson"),
         "uvloop": version("uvloop"),
+        "implementation_file": sys.modules["perf_benchmark"].__file__,
+        "harness_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
+        "fixture_sha256": sha256(Path(__file__).with_name("client_saturation_server.go").read_bytes()).hexdigest(),
     }
     scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
     failed = False
     with tempfile.TemporaryDirectory(prefix="client-saturation-go-") as build:
+        args.fixture_binary = str(Path(build) / "fixture")
+        subprocess.run(
+            ["go", "build", "-mod=readonly", "-trimpath", "-o", args.fixture_binary,
+             str(Path(__file__).with_name("client_saturation_server.go"))],
+            cwd=Path(__file__).resolve().parents[1] / "perf_benchmark", check=True,
+        )
+        environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()
         args.go_binary = str(Path(build) / "worker")
         if args.transport == "go":
             environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()

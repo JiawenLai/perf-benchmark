@@ -2,8 +2,10 @@
 
 import asyncio
 from collections import deque
+from collections.abc import Mapping
 import math
 from time import monotonic
+from typing import TypeGuard
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan
@@ -12,6 +14,15 @@ from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, Trace
 from prometheus_client import Counter, Gauge, Histogram
 
 from perf_benchmark.core.observation import ClockAnchor, TraceContext
+
+from perf_benchmark.pipeline.contracts.results import (
+    AttemptResultRecord,
+    MeasurementRecord,
+    MetricPoint,
+    RunRecord,
+    TrialResultRecord,
+    TurnResultRecord,
+)
 
 PREFIX = "perf_benchmark_"
 BUCKETS = tuple(0.0001 * 2**k for k in range(21))
@@ -64,8 +75,8 @@ class Telemetry:
             del self.retire[trial]
 
 
-def _number(value):
-    return type(value) in (float, int) and math.isfinite(value)
+def _number(value: object) -> TypeGuard[int | float]:
+    return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 class TraceBuilder:
@@ -75,23 +86,24 @@ class TraceBuilder:
         self.slow_seconds = slow_seconds
         self.resource = Resource.create({"service.name": "perf-benchmark"})
 
-    def build(self, scope, row, run_id):
-        measurement = row["measurements"]
-        request = measurement["request"] if scope == "turn" else measurement
+    def build(self, row: TurnResultRecord | AttemptResultRecord, run_id: str, trial_id: str):
+        scope = "turn" if isinstance(row, TurnResultRecord) else "attempt"
+        request = row.measurements["request"] if isinstance(row, TurnResultRecord) else row.measurements
         if self.clock is None or not request.get("trace_context"):
             return None
         trace = TraceContext(**request["trace_context"])
-        metrics = row["metrics"]
+        metrics = row.metrics
         e2e = metrics.get("e2e", {}).get("statistics", {}).get("value")
         reason = (
-            "error" if row["status"] in {"failed", "cancelled"} else
+            "error" if row.status in {"failed", "cancelled"} else
             "retry" if request["attempts"] > 1 else "head" if trace.sampled else
             "slow" if metrics.get("e2e", {}).get("unit") == "ms" and _number(e2e) and e2e >= self.slow_seconds * 1000 else None
         )
         if reason is None:
             return None
         start, end = request["started_ns"], request.get("result_ready_ns")
-        if scope == "turn":
+        if isinstance(row, TurnResultRecord):
+            measurement = row.measurements
             start = measurement["total_started_ns"] or measurement["lifecycle"]["started_ns"]
             end = measurement["lifecycle"]["completed_ns"]
         else:
@@ -105,15 +117,17 @@ class TraceBuilder:
             int(trace.trace_id, 16), int(trace.parent_span_id, 16), False, TraceFlags(1)
         )
         attributes = {
-            "benchmark.run_id": run_id, "benchmark.trial_id": row["trial_id"],
-            "benchmark.session_id": row["session_id"], "benchmark.turn_id": row["turn_id"],
-            "benchmark.attempt": request["attempts"], "benchmark.status": row["status"],
+            "benchmark.run_id": run_id, "benchmark.trial_id": trial_id,
+            "benchmark.turn_id": row.id if isinstance(row, TurnResultRecord) else row.turn_id,
+            "benchmark.attempt": request["attempts"], "benchmark.status": row.status,
             "benchmark.observation_version": "observation-v1",
             "sampling.reason": reason, "sampling.server_details_may_be_missing": not trace.sampled,
             "clock.uncertainty_ns": self.clock.uncertainty_ns,
         }
+        if row.session_id is not None:
+            attributes["benchmark.session_id"] = row.session_id
         for name in ("prompt_tokens", "completion_tokens"):
-            value = row["usage"].get(name)
+            value = row.usage.get(name)
             if _number(value):
                 attributes["benchmark.usage." + name] = value
         # Only numeric metric values and contract descriptions cross this seam;
@@ -139,7 +153,7 @@ class TraceBuilder:
         return ReadableSpan(
             name="benchmark." + scope, context=context, parent=parent, resource=self.resource,
             attributes=attributes, events=events, kind=SpanKind.CLIENT if scope == "attempt" else SpanKind.INTERNAL,
-            status=Status(StatusCode.ERROR if row["status"] == "failed" else StatusCode.UNSET),
+            status=Status(StatusCode.ERROR if row.status == "failed" else StatusCode.UNSET),
             start_time=self.clock.unix(start), end_time=self.clock.unix(end),
         ), reason != "head"
 
@@ -210,7 +224,6 @@ class ResultObserver:
     def __init__(self, telemetry, traces, settings):
         self.telemetry, self.traces = telemetry, traces
         self.builder = TraceBuilder(settings.slow_seconds)
-        self.run_id = ""
         self.sequence = 0
 
     def consume(self, page):
@@ -219,41 +232,43 @@ class ResultObserver:
             if change.sequence <= self.sequence:
                 continue
             self.sequence = change.sequence
-            row, kind = change.values, change.kind
-            if kind == "measurements" and row["name"] == "observation":
-                self.builder.clock = ClockAnchor(**row["value"]["clock"])
+            row = change.record
+            if isinstance(row, MeasurementRecord) and row.name == "observation":
+                if not isinstance(row.value, Mapping):
+                    raise TypeError("observation measurement must be a mapping")
+                self.builder.clock = ClockAnchor(**row.value["clock"])
                 self.telemetry.available.set(1)
-            elif kind in {"runs", "trials"}:
-                self.run_id = row["run_id"]
-                trial = row.get("trial_id", "")
+            elif isinstance(row, (RunRecord, TrialResultRecord)):
+                kind = "runs" if isinstance(row, RunRecord) else "trials"
+                trial = change.trial_id or ""
                 for status in ("pending", "preparing", "running", "succeeded", "failed", "cancelled"):
-                    self.telemetry.status.labels(self.run_id, trial, kind, status).set(status == row["status"])
-                if kind == "trials" and row["status"] in {"succeeded", "failed", "cancelled"}:
+                    self.telemetry.status.labels(change.run_id, trial, kind, status).set(status == row.status)
+                if isinstance(row, TrialResultRecord) and row.status in {"succeeded", "failed", "cancelled"}:
                     self.telemetry.retire.setdefault(trial, None)
-            elif kind in {"turns", "attempts"}:
-                scope = "turn" if kind == "turns" else "attempt"
-                labels = (self.run_id, row["trial_id"], scope, row["status"])
+            elif isinstance(row, (TurnResultRecord, AttemptResultRecord)):
+                if change.trial_id is None:
+                    raise ValueError("request result requires Trial identity")
+                scope = "turn" if isinstance(row, TurnResultRecord) else "attempt"
+                labels = (change.run_id, change.trial_id, scope, row.status)
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
-                trace = self.builder.build(scope, row, self.run_id)
+                trace = self.builder.build(row, change.run_id, change.trial_id)
                 accepted = trace and self.traces.offer(*trace)
                 context = trace[0].context if accepted else None
                 exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
                 for name, histogram in self.telemetry.histograms.items():
-                    metric = row["metrics"].get(name, {})
+                    metric = row.metrics.get(name, {})
                     value = metric.get("statistics", {}).get("value")
                     unit = "ms/token" if name == "tpot" else "ms"
                     if metric.get("availability") == "available" and metric.get("unit") == unit and _number(value):
                         histogram.labels(*labels).observe(value / 1000, exemplar=exemplar)
                     else:
                         self.telemetry.missing.labels(*labels, name).inc()
-            elif kind == "metric_points" and row["scope"] in {"run", "trial", "comparison"}:
-                labels = tuple(row[name] for name in (
-                    "run_id", "scope", "scope_id", "window", "metric", "statistic", "unit",
-                ))
-                valid = row["availability"] == "available" and _number(row["value"])
+            elif isinstance(row, MetricPoint) and row.scope in {"run", "trial", "comparison"}:
+                labels = (change.run_id, row.scope, row.scope_id, row.window, row.metric, row.statistic, row.unit)
+                valid = row.availability == "available" and _number(row.value)
                 self.telemetry.final_available.labels(*labels).set(valid)
                 if valid:
-                    self.telemetry.final.labels(*labels).set(row["value"])
+                    self.telemetry.final.labels(*labels).set(row.value)
                 else:
                     self.telemetry.final.remove(*labels)

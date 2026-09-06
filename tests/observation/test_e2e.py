@@ -16,6 +16,10 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.pipeline.contracts.results import (
+    AttemptResultRecord, MeasurementRecord, MetricPoint, MetricWindowResultRecord,
+    RunRecord, SessionResultRecord, TrialFactRecord, TrialResultRecord, TurnResultRecord,
+)
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,7 +119,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                             break
                         await asyncio.sleep(.2)
             reader = await asyncio.to_thread(SQLiteResultReader, path)
-            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].values["run_id"]
+            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].run_id
             assert isinstance(run_id, str)
             assert (await asyncio.to_thread(reader.trials, run_id))[0]["status"] == "running"
         if cancel_last:
@@ -130,6 +134,24 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
             await asyncio.gather(task, return_exceptions=True)
         await server.close()
     assert run.status == ("cancelled" if cancel_last else "succeeded")
+    cursor, changed = None, []
+    while True:
+        page = await asyncio.to_thread(reader.read_changes, cursor)
+        changed.extend(page.changes)
+        cursor = page.cursor
+        if cursor.sequence == page.high_watermark:
+            break
+    assert {type(change.record) for change in changed} == {
+        RunRecord, TrialResultRecord, TrialFactRecord, SessionResultRecord, TurnResultRecord,
+        AttemptResultRecord, MeasurementRecord, MetricWindowResultRecord, MetricPoint,
+    }
+    assert all(change.run_id == run.id for change in changed)
+    assert all(change.trial_id is not None for change in changed
+               if isinstance(change.record, (AttemptResultRecord, TurnResultRecord, TrialFactRecord)))
+    for change in changed:
+        if isinstance(change.record, TurnResultRecord):
+            with pytest.raises(TypeError):
+                change.record.measurements["request"]["started_ns"] = 0
     attempts = await asyncio.to_thread(reader.attempt_records, run.id)
     assert len(attempts) == 3
     assert sum(row["status"] == "cancelled" for row in attempts) == int(cancel_last)

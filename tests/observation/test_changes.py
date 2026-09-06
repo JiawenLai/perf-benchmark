@@ -1,14 +1,17 @@
-from operator import setitem
-from typing import cast
 import asyncio
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 import sqlite3
 
 import pytest
 
 from perf_benchmark.core.models import Run, Session, Trial, TurnMeasurements
 from perf_benchmark.pipeline.contracts import ResultCursor
-from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, ComputedTurnResult
+from perf_benchmark.pipeline.contracts.results import (
+    ComputedResultBatch,
+    ComputedTurnResult,
+    TurnResultRecord,
+    TrialResultRecord,
+)
 from perf_benchmark.pipeline.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 
@@ -28,8 +31,8 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
         await asyncio.to_thread(reader.read_changes, ResultCursor("wrong", first.cursor.sequence))
     with pytest.raises(ValueError):
         await asyncio.to_thread(reader.read_changes, replace(first.cursor, sequence=100000))
-    with pytest.raises(TypeError):
-        setitem(cast(dict, first.changes[0].values), "status", "failed")
+    with pytest.raises(FrozenInstanceError):
+        setattr(first.changes[0].record, "status", "failed")
 
     def rollback():
         with sqlite3.connect(path) as db:
@@ -47,8 +50,8 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
     await sink.flush()
     page = await asyncio.to_thread(reader.read_changes, first.cursor, 1)
     assert len(page.changes) == 1
-    assert page.changes[0].kind == "turns"
-    assert page.changes[0].values["trial_id"] == trial.id
+    assert isinstance(page.changes[0].record, TurnResultRecord)
+    assert page.changes[0].trial_id == trial.id
     sink.write_results(batch)
     await sink.flush()
     assert not (await asyncio.to_thread(reader.read_changes, page.cursor)).changes
@@ -81,7 +84,7 @@ async def test_short_pages_release_snapshot_and_observe_new_state(tmp_path, stag
             if cursor.sequence == page.high_watermark:
                 break
         assert [c.sequence for c in changes] == sorted({c.sequence for c in changes})
-        assert [c for c in changes if c.kind == "trials"][-1].values["status"] == "running"
+        assert [c.record for c in changes if isinstance(c.record, TrialResultRecord)][-1].status == "running"
         # A long-lived Reader does not retain a snapshot between pages.
         def checkpoint():
             with sqlite3.connect(path) as db:
@@ -123,8 +126,8 @@ async def test_large_pages_batch_keys_with_limited_sql_parameters(tmp_path, stag
         monkeypatch.setattr(sqlite3, "connect", limited)
         page = await asyncio.to_thread(reader.read_changes, initial.cursor, 5000)
         assert len(page.changes) == 1200
-        assert [c.values["ordinal"] for c in page.changes] == list(range(1200))
-        assert all(c.values["trial_id"] == trial.id for c in page.changes)
+        assert [c.record.ordinal for c in page.changes if isinstance(c.record, TurnResultRecord)] == list(range(1200))
+        assert all(c.trial_id == trial.id for c in page.changes)
         assert len(statements) < 20
         assert not any("PRAGMA table_info" in sql for sql in statements)
     finally:

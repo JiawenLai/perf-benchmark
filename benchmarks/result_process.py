@@ -27,7 +27,8 @@ from multiprocess.process import BaseProcess
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter, BatchWriterOverloaded, _Call
 from perf_benchmark.pipeline.context import MetricsContext, SaverContext
-from perf_benchmark.pipeline.contracts.saver import RunRecord, SaverBackend
+from perf_benchmark.pipeline.contracts.saver import SaverBackend
+from perf_benchmark.pipeline.contracts.results import RunRecord
 from perf_benchmark.pipeline.contracts.results import ResultReader
 from perf_benchmark.pipeline.metrics import MetricsRuntime
 from perf_benchmark.pipeline.saver import SaverRuntime, _snapshot
@@ -210,6 +211,7 @@ class _RemoteMetrics(MetricsRuntime):
     def __init__(self, service, ctx):
         self.ctx, self.active_trial = ctx, None
         self.backend, self.writer = _MetricsBackend(service), _Port(service, "metrics")
+        self.close = self.writer.close
 
 
 class _RemoteSaver(SaverRuntime):
@@ -220,6 +222,7 @@ class _RemoteSaver(SaverRuntime):
         self.run, self.ctx = run, ctx
         self.backend = _SaverBackend(service, plugin, artifact)
         self.writer = _Port(service, "saver")
+        self.close = self.writer.close
 
 
 class ResultProcess:

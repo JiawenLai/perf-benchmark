@@ -17,19 +17,19 @@ from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
-from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, MetricPoint
-from perf_benchmark.pipeline.contracts.saver import (
+from perf_benchmark.pipeline.contracts.results import (
+    ComputedResultBatch,
+    MetricPoint,
     AttemptResultRecord,
     MeasurementRecord,
     MetricWindowResultRecord,
     RunRecord,
-    SaverBackend,
-    SaverPlugin,
     SessionResultRecord,
     TrialFactRecord,
     TrialResultRecord,
     TurnResultRecord,
 )
+from perf_benchmark.pipeline.contracts.saver import SaverBackend, SaverPlugin
 
 
 def _freeze(value):
@@ -91,6 +91,8 @@ class SaverRuntime:
         self.run = run
         self.ctx = ctx
         self.writer = AsyncBatchWriter(backend, on_error=ctx.cancellation.cancel)
+        self.enable_diagnostics = self.writer.enable_diagnostics
+        self.close = self.writer.close
 
     @classmethod
     async def create(cls, plugin: SaverPlugin, run: Run, ctx: SaverContext):
@@ -103,6 +105,9 @@ class SaverRuntime:
     @property
     def artifact(self):
         return self.backend.artifact
+
+    async def write_run_measurement(self, name: str, value: object) -> None:
+        self.writer.submit(MeasurementRecord(self.run.id, "run", self.run.id, name, _freeze(value)))
 
     def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
@@ -133,6 +138,3 @@ class SaverRuntime:
             )
         )
         return await self.writer.call(self.backend.finalize, _snapshot(RunRecord, run))
-
-    async def close(self) -> None:
-        await self.writer.close()

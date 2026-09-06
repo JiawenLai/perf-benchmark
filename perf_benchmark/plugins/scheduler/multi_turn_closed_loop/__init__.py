@@ -4,6 +4,7 @@ from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
 from perf_benchmark.pipeline.scheduling import (
     SchedulerBase,
+    StandardTurnStrategy,
     parse_common_settings,
     positive_int,
     stop_plan,
@@ -30,6 +31,11 @@ def validate(settings):
 )
 class MultiTurnClosedLoopScheduler(SchedulerBase):
     expected_turns = 2
+
+    def create_strategy(self, plan: TrialPlan, started_ns: int) -> StandardTurnStrategy:
+        return StandardTurnStrategy(
+            self.settings, plan, started_ns, reuse_session_arrival=False,
+        )
 
     def trial_plans(self):
         settings = self.settings

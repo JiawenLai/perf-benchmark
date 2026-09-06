@@ -2,7 +2,9 @@
 
 Example: python benchmarks/observation.py --baseline /tmp/baseline-source --output /tmp/observation.json
 The baseline must be a clean source snapshot from before this change. Each subprocess
-sets PYTHONPATH explicitly so an editable installation cannot silently select current code.
+uses its own harness and sets PYTHONPATH explicitly so API changes and editable installs
+cannot silently select current code. Harness changes must be reviewed for identical load
+and measurement semantics; both harness and server hashes are retained in each round.
 """
 
 import argparse
@@ -84,22 +86,26 @@ def main():
     parser.add_argument("--concurrency", type=int, nargs="+", default=[32, 256, 1000])
     parser.add_argument("--chunks", type=int, nargs="+", default=[64, 256])
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--round-offset", type=int, default=0)
     parser.add_argument("--warmup", type=float, default=5)
     parser.add_argument("--duration", type=float, default=20)
     parser.add_argument("--rate", type=float, default=20)
     args = parser.parse_args()
-    if args.rounds < 5:
-        parser.error("at least five paired rounds are required")
+    if args.rounds < 5 or args.round_offset < 0:
+        parser.error("at least five paired rounds and a nonnegative round offset are required")
     root = Path(__file__).resolve().parents[1]
     baseline = args.baseline.resolve()
     if baseline == root or not (baseline / "benchmarks/client_saturation.py").is_file():
         parser.error("baseline must be a separate pre-change source tree")
     if args.output.exists():
         parser.error("output already exists; choose a new report path")
+    fixture = "benchmarks/client_saturation_server.go"
+    if (baseline / fixture).read_bytes() != (root / fixture).read_bytes():
+        parser.error("baseline and candidate must use the identical server fixture")
     report = {"baseline": str(baseline), "candidate": str(root), "command": sys.argv, "rounds": [], "comparisons": []}
     for concurrency in args.concurrency:
         for chunks in args.chunks:
-            for repetition in range(args.rounds):
+            for repetition in range(args.round_offset, args.round_offset + args.rounds):
                 variants = ["baseline", "off", "on"]
                 variants = variants[repetition % 3:] + variants[:repetition % 3]
                 if repetition % 2:
@@ -107,7 +113,7 @@ def main():
                 for variant in variants:
                     source = baseline if variant == "baseline" else root
                     command = [
-                        sys.executable, str(root / "benchmarks/client_saturation.py"),
+                        sys.executable, str(source / "benchmarks/client_saturation.py"),
                         "--scenario", "full", "--concurrency", str(concurrency),
                         "--chunks", str(chunks), "--rate", str(args.rate), "--warmup", str(args.warmup),
                         "--duration", str(args.duration), "--repetitions", "1", "--json",

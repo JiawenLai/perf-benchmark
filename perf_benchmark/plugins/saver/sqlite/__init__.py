@@ -14,6 +14,9 @@ from typing import Any
 import orjson
 
 from perf_benchmark.core.models import freeze_snapshot
+from perf_benchmark.pipeline.contracts.facts import (
+    ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
+)
 from perf_benchmark.pipeline.contracts.results import (
     ComparisonRecord,
     MetricPoint,
@@ -22,21 +25,20 @@ from perf_benchmark.pipeline.contracts.results import (
     RunSummary,
     StatisticMetadata,
     TrialRecord,
-    ResultCursor, ResultChange, ResultPage,
-)
-from perf_benchmark.pipeline.contracts.saver import (
+    ResultCursor,
+    ResultChange,
+    ResultPage,
     AttemptResultRecord,
     MeasurementRecord,
     MetricWindowResultRecord,
     RunRecord,
-    SaverArtifact,
-    SaverBackend,
-    SaverRecord,
+    ResultRecord,
     SessionResultRecord,
     TrialFactRecord,
     TrialResultRecord,
     TurnResultRecord,
 )
+from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.saver.sqlite.schema import (
@@ -44,6 +46,48 @@ from perf_benchmark.plugins.saver.sqlite.schema import (
     ResultDatabase,
     validate_result_database,
 )
+
+
+_CHANGE_RECORDS = {
+    "runs": RunRecord,
+    "trials": TrialResultRecord,
+    "sessions": SessionResultRecord,
+    "turns": TurnResultRecord,
+    "attempts": AttemptResultRecord,
+    "measurements": MeasurementRecord,
+    "metric_windows": MetricWindowResultRecord,
+    "metric_points": MetricPoint,
+}
+
+
+def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str | None]:
+    values = {
+        name[:-5] if name.endswith("_json") else name:
+        orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()
+    }
+    run_id, trial_id = values["run_id"], values.get("trial_id")
+    if values.get("scope") == "trial":
+        trial_id = values["scope_id"]
+    if table == "trial_facts":
+        assert trial_id is not None
+        comparison = None if values["comparison_group_id"] is None else ComparisonPoint(
+            values["comparison_group_id"], values["comparison_axis_name"],
+            values["comparison_axis_value"], values["comparison_axis_unit"],
+        )
+        record = TrialFactRecord(TrialFact(
+            trial_id, values["status"], LoadProfile(**values["load_profile"]),
+            ResourceLimits(**values["resource_limits"]), comparison,
+            RepetitionPlan(values["repetition_index"], values["expected_repetitions"]),
+            TrialSchedulingFact(**values["scheduling"]),
+        ))
+    else:
+        record_type = _CHANGE_RECORDS[table]
+        if table in {"runs", "trials", "sessions", "turns"}:
+            values["id"] = values[table[:-1] + "_id"]
+        if values.get("scenario_passed") is not None:
+            values["scenario_passed"] = bool(values["scenario_passed"])
+        record = record_type(**freeze_snapshot({name: values[name] for name in _field_names(record_type)}))
+    return record, run_id, trial_id
 
 
 class SQLiteResultReader:
@@ -96,8 +140,13 @@ class SQLiteResultReader:
                 keys = tuple(identities)
                 batch_size = min(500, db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) // len(primary))
                 columns = ",".join(primary)
-                join = " JOIN sessions s ON s.session_id=r.session_id" if table in {"turns", "attempts"} else ""
-                select = "r.*,s.trial_id" if join else "r.*"
+                join, select = "", "r.*"
+                if table in {"turns", "attempts"}:
+                    join = " JOIN sessions s ON s.session_id=r.session_id JOIN trials t ON t.trial_id=s.trial_id"
+                    select += ",s.trial_id,t.run_id"
+                elif table in {"sessions", "trial_facts"}:
+                    join = " JOIN trials t ON t.trial_id=r.trial_id"
+                    select += ",t.run_id" + (",t.status" if table == "trial_facts" else "")
                 for offset in range(0, len(keys), batch_size):
                     batch = keys[offset:offset + batch_size]
                     placeholders = ",".join("(" + ",".join("?" for _ in primary) + ")" for _ in batch)
@@ -110,15 +159,10 @@ class SQLiteResultReader:
             sequence = changes[-1]["sequence"] if changes else cursor.sequence
             contract = db.execute("SELECT measurement_contract FROM artifact_meta").fetchone()[0]
         # Release the read snapshot before decoding/freezing; each identity is decoded once per page.
-        values = {
-            key: freeze_snapshot({
-                name[:-5] if name.endswith("_json") else name:
-                orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()
-            }) for key, row in rows.items()
-        }
+        values = {key: _change_record(key[0], row) for key, row in rows.items()}
         output = tuple(ResultChange(
-            change["sequence"], change["kind"], key := tuple(orjson.loads(change["record_key"])),
-            values[change["kind"], key], change["version"],
+            change["sequence"], key := tuple(orjson.loads(change["record_key"])),
+            values[change["kind"], key][0], change["version"], *values[change["kind"], key][1:],
         ) for change in changes)
         return ResultPage(output, ResultCursor(identity, sequence), high, contract)
 
@@ -371,7 +415,7 @@ class _SQLiteBackend:
                 f" ON CONFLICT({primary}) DO UPDATE SET {updates}",
             )
 
-    def write_batch(self, records: Sequence[SaverRecord]) -> None:
+    def write_batch(self, records: Sequence[ResultRecord]) -> None:
         rows: dict[str, list[tuple]] = defaultdict(list)
         for item in records:
             kind, payload = _database_row(self.run.id, item)
@@ -443,7 +487,7 @@ def _run_row(run: RunRecord) -> tuple:
     )
 
 
-def _database_row(run_id: str, item: SaverRecord) -> tuple[str, tuple]:
+def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
     if isinstance(item, TrialResultRecord):
         return "trial", (
             item.id,

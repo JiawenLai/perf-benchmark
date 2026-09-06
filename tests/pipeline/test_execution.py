@@ -33,7 +33,7 @@ def _strategy(*, concurrency=8, pending=64, settings=None):
             **(settings or {}),
         },
         plan,
-        perf_counter_ns(),
+        perf_counter_ns(), reuse_session_arrival=False,
     )
 
 

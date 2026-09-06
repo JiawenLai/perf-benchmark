@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from threading import Event as ThreadEvent
 from typing import Any
 
@@ -12,6 +12,7 @@ from prometheus_client import CollectorRegistry
 
 from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
 from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
+from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord
 from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
 
 
@@ -43,8 +44,17 @@ def builder(slow=10):
     return value
 
 
+def public_record(scope, row):
+    record_type = TurnResultRecord if scope == "turn" else AttemptResultRecord
+    defaults = dict(id=row["turn_id"], ordinal=0, started_at=None, finished_at=None,
+                    estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
+                    error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={})
+    values = {**defaults, **row}
+    return record_type(**freeze_snapshot({field.name: values[field.name] for field in fields(record_type)}))
+
+
 def required_span(scope, row, run_id):
-    result = builder().build(scope, row, run_id)
+    result = builder().build(public_record(scope, row), run_id, "trial")
     assert result is not None
     return result
 
@@ -55,7 +65,7 @@ def required_span(scope, row, run_id):
     ("succeeded", False, 2, "slow"),
 ])
 def test_sampling_and_client_summary_reason(status, sampled, slow, expected):
-    result = builder(slow).build("attempt", record(status=status, sampled=sampled), "run")
+    result = builder(slow).build(public_record("attempt", record(status=status, sampled=sampled)), "run", "trial")
     if expected is None:
         assert result is None
     else:
@@ -105,11 +115,10 @@ def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
     telemetry = Telemetry(registry)
     queue = SpanQueue(None, telemetry)
     observer = ResultObserver(telemetry, queue, ObservationSettings())
-    observer.run_id = "run"
     row = record()
     # A different Metrics implementation owns this value; Observer must not derive 3000ms from timestamps.
     row["metrics"]["e2e"]["statistics"]["value"] = 123.0
-    page = ResultPage((ResultChange(1, "attempts", ("turn", 1), freeze_snapshot(row), 1),), ResultCursor("db", 1), 1, "test-contract")
+    page = ResultPage((ResultChange(1, ("turn", 1), public_record("attempt", row), 1, "run", "trial"),), ResultCursor("db", 1), 1, "test-contract")
     observer.consume(page)
     observer.consume(page)
     labels = {"run": "run", "trial": "trial", "scope": "attempt", "status": "succeeded"}
@@ -117,7 +126,6 @@ def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
     assert registry.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
     rebuilt = CollectorRegistry()
     other = ResultObserver(Telemetry(rebuilt), queue, ObservationSettings())
-    other.run_id = "run"
     other.consume(page)
     assert rebuilt.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
 
@@ -172,7 +180,7 @@ def test_slow_budget_does_not_limit_head_samples_or_errors(monkeypatch):
     monkeypatch.setattr(module, "monotonic", lambda: now[0])
     registry = CollectorRegistry()
     queue = SpanQueue(None, Telemetry(registry), slow_rate=.5)
-    slow = builder(2).build("attempt", record(sampled=False), "run")
+    slow = builder(2).build(public_record("attempt", record(sampled=False)), "run", "trial")
     assert slow is not None
     assert queue.offer(*slow)
     assert not queue.offer(*slow)
@@ -181,7 +189,7 @@ def test_slow_budget_does_not_limit_head_samples_or_errors(monkeypatch):
     now[0] = 2.0
     assert queue.offer(*slow)
     for row in (record(sampled=True), record(status="failed", sampled=False)):
-        trace = builder(2).build("attempt", row, "run")
+        trace = builder(2).build(public_record("attempt", row), "run", "trial")
         assert trace is not None and queue.offer(*trace)
 
 

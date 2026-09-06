@@ -156,6 +156,11 @@ Go worker 按 Trial 在 prepare 时通过 `go build -mod=readonly -trimpath` 构
 取消独立传送，并由接收循环统一结算 pending Attempt；重复取消不跳过清理。子进程死亡属于工具故障，
 不能报告请求成功或丢弃事实后继续 Run。原 SQLite schema 及指标公式不变。
 
+成功请求先冻结协议完成状态和原始接收时间戳，再读完 HTTP 响应体并关闭，使连接可复用。
+`[DONE]` 与 HTTP EOF 可以分开发送；EOF 清理不产生响应 samples，也不进入 TTFT / E2E。
+清理最多读取 64 KiB、等待 100 ms，同时受请求 deadline 和父级取消约束；清理取消不改写已冻结事实。
+失败或取消的请求直接关闭响应体。达到清理上限时关闭连接，不等待服务端结束 HTTP 消息。
+
 ### Scheduler
 
 ```python
@@ -204,13 +209,18 @@ class MetricsPlugin:
 
 ```python
 class SaverPlugin:
+    def open_reader(self, location: str) -> ResultReader: ...
     def create_backend(
         self, run: RunRecord, ctx: SaverContext
     ) -> SaverBackend: ...
 ```
 
-Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[SaverRecord])`、`finalize(RunRecord)` 和
+Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[ResultRecord])`、`finalize(RunRecord)` 和
 `close`。输入是 immutable snapshot records；`finalize` 返回 `ResultReader`。
+`ResultRecord` 在 `contracts/results.py` 定义并由公共目录导出，包含 Run、Trial、TrialFact、Session、
+Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` 复用这些记录，
+`ResultChange` 显式携带 `sequence/key/record/version/run_id/trial_id`，不暴露 SQLite 表名和行字典。
+请求结果中的 measurements 与 scalar metrics 使用公开的嵌套 snapshot 类型；容器深度冻结。
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
@@ -264,3 +274,17 @@ Saver Plugin 提供 `open_reader(location)`，自动 Observer 使用同一 catal
 - core/pipeline/runtime 不导入具体 Plugin，具体 Plugin 不跨目录导入另一实现；
 - 替换该实现时 Pipeline 不识别插件名或私有配置键；
 - 修改测量或持久化语义时同步更新 contract、runtime、Metrics、schema/reader 和行为测试。
+
+
+### 公共调度机制与观察诊断
+
+使用 `SchedulerBase` 的 Plugin 必须实现 `create_strategy(plan, started_ns)`，由 Plugin 选择和构造策略。
+`StandardTurnStrategy` 要求显式传入 `reuse_session_arrival`；单轮 open-loop 选择 True，其他内置模型
+选择 False。公共机制不根据 `LoadProfile.mode` 字符串选择策略，mode 只描述负载事实。
+独立 Scheduler 仍可直接实现 `schedule()`，复用公开的 rate clock、admission、gate 和 worker。
+
+Metrics/Saver Host 的 `enable_diagnostics()` 返回 `DiagnosticSource`，调用后获得冻结的
+`WriterSnapshot(queued, processing, processed, batch_seconds)`。Observation 只消费这个只读回调；
+队列、writer 和提交能力保留在所属 Host。快照是低频诊断采样，不用于公式或调度决策，多个计数
+可能跨越一次 writer 状态更新，不表示事务一致的请求事实。关闭 Observation 时不启用诊断计时。
+运行级观察锚点通过 `SaverRuntime.write_run_measurement()` 提交并 flush，不直接操作 writer。

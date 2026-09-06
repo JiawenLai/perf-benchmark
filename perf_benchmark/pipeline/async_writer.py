@@ -8,6 +8,8 @@ from threading import Lock
 from time import monotonic, perf_counter
 from typing import Generic, TypeVar
 
+from perf_benchmark.pipeline.contracts.observation import DiagnosticSource, WriterSnapshot
+
 
 class BatchWriterOverloaded(RuntimeError):
     pass
@@ -43,9 +45,16 @@ class AsyncBatchWriter(Generic[_Published]):
         self.queue: Queue[object] = Queue(maxsize=capacity)
         self.batch_size, self.executor = batch_size, ThreadPoolExecutor(max_workers=1)
         self.task = self.loop = self.error = self.rejection = None
-        self.closed = self.observe = False
+        self.closed = self._observed = False
         self.processing = self.processed = self.batch_seconds = 0
         self.submit_lock = Lock()
+
+    def enable_diagnostics(self) -> DiagnosticSource:
+        self._observed = True
+        return self._snapshot
+
+    def _snapshot(self) -> WriterSnapshot:
+        return WriterSnapshot(self.queue.qsize(), self.processing, self.processed, self.batch_seconds)
 
     async def start(self) -> None:
         self.loop = asyncio.get_running_loop()
@@ -135,7 +144,7 @@ class AsyncBatchWriter(Generic[_Published]):
     def _write(self, batch) -> None:
         try:
             if self.error is None:
-                function = self._write_batch if self.observe else self.backend.write_batch
+                function = self._write_batch if self._observed else self.backend.write_batch
                 result = function(tuple(batch))
                 if self.publish is not None and result is not None:
                     self.publish(result)

@@ -196,3 +196,35 @@ async def test_flush_finishes_when_partial_batch_reaches_its_deadline():
         assert stored == ["accepted fact"]
     finally:
         await writer.close()
+
+
+async def test_public_diagnostic_source_is_detached_immutable_snapshot():
+    from dataclasses import FrozenInstanceError
+    from perf_benchmark.pipeline.contracts import WriterSnapshot
+
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, records):
+            pass
+
+        def close(self):
+            pass
+
+    writer = AsyncBatchWriter(Backend())
+    source = writer.enable_diagnostics()
+    before = source()
+    assert isinstance(before, WriterSnapshot)
+    with pytest.raises(FrozenInstanceError):
+        setattr(before, "processed", 99)
+    await writer.start()
+    try:
+        writer.submit("fact")
+        await writer.flush()
+        after = source()
+        assert before.processed == 0 and after.processed == 1
+        assert after.queued == after.processing == 0
+        assert after.batch_seconds >= 0
+    finally:
+        await writer.close()

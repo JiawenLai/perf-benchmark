@@ -13,8 +13,7 @@ from time import perf_counter
 import orjson
 
 from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
-from perf_benchmark.core.models import freeze_snapshot
-from perf_benchmark.pipeline.contracts.saver import MeasurementRecord
+from perf_benchmark.pipeline.contracts.observation import DiagnosticSource
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +27,7 @@ class ObservationRuntime:
     def __init__(self, settings: ObservationSettings):
         self.settings = settings
         self.process = self.channel = self.task = None
-        self.writers = {}
+        self.sources: dict[str, DiagnosticSource] = {}
         self.dropped = 0
         self.degraded = False
         self.closed = False
@@ -51,9 +50,9 @@ class ObservationRuntime:
         if not self.settings.enabled:
             return
         anchor = ClockAnchor.capture()
-        sink.writer.submit(MeasurementRecord(run.id, "run", run.id, "observation", freeze_snapshot({
+        await sink.write_run_measurement("observation", {
             "clock": asdict(anchor), "settings": asdict(self.settings),
-        })))
+        })
         await sink.flush()
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         parent.setblocking(False)
@@ -71,7 +70,7 @@ class ObservationRuntime:
                 response = await self.process.stdout.readline()
             if response != b"ready\n":
                 raise RuntimeError(f"Observer startup failed: {response.decode().strip()}")
-            self.watch("saver", sink.writer)
+            self.watch("saver", sink.enable_diagnostics())
             self.task = asyncio.create_task(self._sample(run))
         except BaseException:
             await self.close()
@@ -79,10 +78,9 @@ class ObservationRuntime:
         finally:
             child.close()
 
-    def watch(self, name, writer):
+    def watch(self, name: str, source: DiagnosticSource) -> None:
         if self.settings.enabled:
-            writer.observe = True
-            self.writers[name] = writer
+            self.sources[name] = source
 
     def notify(self, values):
         if self.channel is None or self.closed:
@@ -110,9 +108,7 @@ class ObservationRuntime:
                 return
             self.notify({
                 "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
-                "writers": {name: {"queued": writer.queue.qsize(), "processing": writer.processing,
-                    "processed": writer.processed, "batch_seconds": writer.batch_seconds}
-                    for name, writer in self.writers.items()},
+                "writers": {name: asdict(source()) for name, source in self.sources.items()},
             })
 
     async def close(self):

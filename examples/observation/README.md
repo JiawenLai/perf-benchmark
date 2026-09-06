@@ -140,3 +140,5 @@ docker compose -f examples/observation/compose.yaml stop
 ```
 
 停止不会删除后端持久卷。结束后如仍要查看派生指标，启动独立 observe；SQLite 正式结果始终可单独读取。
+
+性能验证、旧 Python 参考服务的 GC 污染归因及隔离后结果见 [TTFT 验证报告](../../docs/observation-ttft-2026-09-06.md)。配对中位数验收通过不代表每轮无抖动，也不覆盖六个后端同机部署的全部竞争。

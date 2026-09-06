@@ -184,7 +184,8 @@ class Coordinator:
                     metrics_plugin, ctx.metrics_context(), publish_results=sink.write_results,
                 )
                 close_metrics = own(resources, metrics.close)
-                observation.watch("metrics", metrics.writer)
+                if observation.settings.enabled:
+                    observation.watch("metrics", metrics.enable_diagnostics())
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx)
                 if not ctx.cancellation.is_cancelled():
