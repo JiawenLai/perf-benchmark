@@ -47,12 +47,18 @@ pipeline:
             - {metric: ttft, statistic: am, op: le, value: 1s}
             - {metric: tpot, statistic: am, op: le, value: 50ms}
             - {metric: e2e, statistic: p99, op: le, value: 1m}
+            - {metric: goodput_percentage, statistic: value, op: ge, value: 0.99}
       repetitions: 1
       stop: {session_count: 10}
       on_exhausted: error
   metrics:
     plugin: standard
     settings:
+      goodput:
+        rules:
+          - {metric: ttft, op: le, value: 1s}
+          - {metric: tpot, op: le, value: 50ms}
+          - {metric: e2e, op: le, value: 1m}
       steady:
         min_ratio: 0.9
         min_duration_s: 1.0

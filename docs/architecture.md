@@ -249,7 +249,7 @@ openai-chat 的收流路径。openai-chat 已删除 decoder_workers 配置，未
   source 固定为 `protocol_output_event`，diagnostics 固定写入
   `itl_contract=output_event_interval`；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
 
-公式版本为 `standard-window-v5`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
+公式版本为 `standard-window-v6`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns，窗口与分母不变。
 SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 
@@ -263,6 +263,11 @@ SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 - Session duration/成功率按 session-start cohort，sessions completed/failed 按 completion cohort；
 - concurrency 与 active sessions 继续按窗口积分。
 
+Standard Metrics 的可选 `goodput.rules` 对 request-start cohort 中每个成功请求执行
+TTFT/TPOT/E2E 联合 AND 判定。`goodput_qualified` 为合格数，`goodput_rate` 为合格数除以
+窗口时长，`goodput_percentage` 为合格数除以该 cohort 的 admitted 数；失败、取消和必需
+指标不可观测均不合格，但不从分母删除。
+
 Trial diagnostics 为每个窗口持久化 offered、started、completed、latency eligible/missing 和
 cross-window completion 数量，使分母可追溯。
 
@@ -270,7 +275,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 8 与 `standard-window-v5` measurement contract。schema 8 独立保存 typed
+artifact schema version 8 与 `standard-window-v6` measurement contract。schema 8 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
@@ -340,7 +345,7 @@ worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/诊断时间随 Metrics →
 Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 8 / observation-v1 与 standard-window-v5 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 8 / observation-v1 与 standard-window-v6 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 `openai-chat` 默认启用 `executor.settings.cache_salt_on_cycle: true`。当 Scheduler 为

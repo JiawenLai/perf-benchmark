@@ -50,7 +50,7 @@ def outcome(value, ordinal, *, count=1000):
     identity = f"trial-{ordinal}"
     points = tuple(
         MetricPoint("trial", identity, "overall", metric, stat, amount, unit,
-                    "standard-window-v5", "available", None, "test", count, count, 0)
+                    "standard-window-v6", "available", None, "test", count, count, 0)
         for metric, stat, amount, unit in (
             ("ttft", "am", value / 10, "s"),
             ("tpot", "am", value * 2, "ms"),
@@ -212,6 +212,35 @@ def test_invalid_metric_evidence_and_fail_precedence():
     assert [c.status for c in checks] == ["fail", "pass", "pass"]
     for point in (replace(result.points[0], unit="ms"), replace(result.points[0], value=float("nan"))):
         assert evaluate(replace(result, points=(point,)), instance.slo_rules, "overall", 1)[0].status == "indeterminate"
+
+
+def test_search_slo_can_consume_derived_goodput_metric():
+    instance = plugin(
+        rules=[
+            {
+                "metric": "goodput_percentage",
+                "statistic": "value",
+                "op": "ge",
+                "value": 0.99,
+            }
+        ]
+    )
+    point = MetricPoint(
+        "trial",
+        "trial-1",
+        "overall",
+        "goodput_percentage",
+        "value",
+        0.995,
+        "ratio",
+        "standard-window-v6",
+        "available",
+        None,
+        "goodput_slo",
+    )
+    result = TrialOutcome("trial-1", "succeeded", TrialSchedulingFact(), (point,))
+
+    assert evaluate(result, instance.slo_rules, "overall", 1)[0].status == "pass"
 
 
 @pytest.mark.parametrize("name,settings,axis,values", [

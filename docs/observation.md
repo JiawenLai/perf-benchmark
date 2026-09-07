@@ -96,7 +96,7 @@ Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变
 
 ## SQLite schema 8 与增量读取
 
-旧 schema 直接拒绝，没有 migration。measurement contract 仍为 standard-window-v5；
+旧 schema 直接拒绝，没有 migration。measurement contract 仍为 standard-window-v6；
 observation-v1 单独标识诊断契约。Run 的 observation measurement 保存 ClockAnchor 和冻结设置快照；
 Attempt/Turn measurements 保存 TraceContext/result_ready_ns。关闭 Observation 的数据库仍能增量查看指标，
 但没有完整 Trace 身份/时钟锚点，独立 observe 不会事后伪造它们。

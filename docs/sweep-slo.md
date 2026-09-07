@@ -54,7 +54,40 @@ TPOT 的 ms 表示每输出 token 间隔的平均毫秒数，分母仍是既有�
 统计必须由所选 Metrics Plugin 的 `describe()` 正式提供：TTFT/E2E 可用 am、百分位等；
 TPOT 支持 am/twm/百分位，**不支持 hm**。am 对有效请求等权，twm 沿用既有 token 权重；
 TPOT P99 是请求级 TPOT 分布的 P99，不是逐 token 间隔的 P99。ITL 仍为 output-event interval。
-本次未实现逐请求联合 goodput；多个延迟 P99 同时达标不能解释为 99% 请求同时达标。
+多个延迟 P99 同时达标不能解释为 99% 请求同时达标；需要这种联合判定时使用下文的
+逐请求 goodput 规则。
+
+## Goodput 设置
+
+Goodput 的“单个请求是否合格”由 Standard Metrics Plugin 设置，不从 Scheduler 的
+`sweep.slo` 反向推导：
+
+```yaml
+pipeline:
+  metrics:
+    plugin: standard
+    settings:
+      goodput:
+        rules:
+          - {metric: ttft, op: le, value: 1s}
+          - {metric: tpot, op: le, value: 50ms}
+          - {metric: e2e, op: le, value: 10s}
+```
+
+当前支持 `ttft`、`tpot` 和 `e2e`，每条规则使用 `le` 或 `ge`，阈值的单位规则与
+`sweep.slo` 相同。只有请求终态为 succeeded，且所有必需指标都可观测并通过 AND
+判定时，该请求才计入 goodput。缺失必需指标的请求不合格，但会在窗口 diagnostics 中单独计数。
+
+Goodput 按 request-start cohort 聚合，与延迟和成功率使用同一窗口分母：
+
+- `goodput_qualified` = 联合规则合格的请求数；
+- `goodput_rate` = `goodput_qualified / window_duration_s`；
+- `goodput_percentage` = `goodput_qualified / admitted`，其中 admitted 为窗口内已开始的请求，
+  失败、取消或超过阈值的请求都留在分母中。
+
+未配置 `metrics.settings.goodput` 时，三个指标保留在目录中，但以
+`slo_not_configured` 标记为 unavailable。自适应搜索如需要以 goodput 为边界，再在
+`scheduler.settings.sweep.slo.rules` 中对 `goodput_rate` 或 `goodput_percentage` 设置 Trial 级目标。
 
 ## 窗口与判定
 

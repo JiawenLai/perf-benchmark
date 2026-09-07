@@ -339,6 +339,12 @@ pipeline:
       steady:                          # 可选对象；只影响稳态窗口选取，不改变原始 TTFT/TPOT 计时或发压负载。
         min_ratio: 0.9                 # 默认 0.9；有限数 (0,1]；占用阈值为 ceil(target_concurrency*min_ratio)。
         min_duration_s: 1.0            # 默认 1.0；有限数 >0，秒；满足占用阈值的连续段至少要这么长。
+      # goodput:                       # 可选；定义逐请求联合 SLO，不从 scheduler.sweep.slo 自动推导。
+      #   rules:                       # 必填非空列表；所有规则 AND，请求成功且全部达标才计入 goodput。
+      #     - {metric: ttft, op: le, value: 1s}    # metric 仅支持 ttft | tpot | e2e；op 仅 le | ge。
+      #     - {metric: tpot, op: le, value: 50ms}  # 单位规则与 sweep.slo 一致；不可观测的必需指标使请求不合格。
+      #     - {metric: e2e, op: le, value: 10s}
+      # goodput_qualified/rate/percentage 分别为合格数、合格数/窗口秒数、合格数/request-start cohort admitted。
       # 窗口固定产生：overall、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
       # last30s=最后最多30秒；drop_first_20pct=裁掉整体时间轴前20%；不是删除前20%的请求数。
       # steady_occupancy=满足阈值的最长连续稳态段；steady_strip_10pct=再裁去其首尾各10%。

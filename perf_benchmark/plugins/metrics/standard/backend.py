@@ -29,8 +29,14 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
 )
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
 
-FORMULA_VERSION = "standard-window-v5"
+FORMULA_VERSION = "standard-window-v6"
 REPETITION_FORMULA_VERSION = "repetition-v1"
+
+_GOODPUT_COLUMNS = {
+    "ttft": "ttft / 1000.0",
+    "tpot": "tpot",
+    "e2e": "e2e / 1000.0",
+}
 logger = logging.getLogger("perf_benchmark.metrics.standard")
 
 _TURN_COLUMNS = (
@@ -215,6 +221,12 @@ class StandardMetricsBackend:
             raise ValueError("steady.min_ratio must be in (0, 1]")
         if self.min_duration_s <= 0:
             raise ValueError("steady.min_duration_s must be positive")
+        goodput = settings.get("goodput")
+        self.goodput_rules = (
+            tuple(goodput["rules"])
+            if isinstance(goodput, Mapping)
+            else ()
+        )
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
         self._pending = {
@@ -806,19 +818,56 @@ class StandardMetricsBackend:
                 int(completed_succeeded),
             )
         )
-        for name in ("goodput_qualified", "goodput_rate", "goodput_percentage"):
-            points.append(
-                self._point(
-                    trial_id,
-                    window.name,
-                    name,
-                    "value",
-                    None,
-                    "unavailable",
-                    "slo_not_configured",
-                    None,
+        goodput_qualified = goodput_missing = None
+        if self.goodput_rules:
+            predicates = []
+            thresholds = []
+            missing = []
+            for rule in self.goodput_rules:
+                column = _GOODPUT_COLUMNS[str(rule["metric"])]
+                predicates.append(
+                    f"({column}) {'<=' if rule['op'] == 'le' else '>='} ?"
                 )
+                thresholds.append(float(rule["threshold"]))
+                missing.append(f"({column}) IS NULL")
+            goodput_qualified = int(
+                self._one(
+                    "SELECT count(*) FROM turns WHERE "
+                    f"{started_where} AND status='succeeded' AND "
+                    + " AND ".join(predicates),
+                    [*params, *thresholds],
+                )[0]
             )
+            goodput_missing = int(
+                self._one(
+                    "SELECT count(*) FROM turns WHERE "
+                    f"{started_where} AND status='succeeded' AND ("
+                    + " OR ".join(missing)
+                    + ")",
+                    params,
+                )[0]
+            )
+            add_scalar("goodput_qualified", goodput_qualified, "goodput_slo")
+            add_scalar("goodput_rate", goodput_qualified / duration, "goodput_slo")
+            add_scalar(
+                "goodput_percentage",
+                goodput_qualified / admitted if admitted else 0.0,
+                "goodput_slo",
+            )
+        else:
+            for name in ("goodput_qualified", "goodput_rate", "goodput_percentage"):
+                points.append(
+                    self._point(
+                        trial_id,
+                        window.name,
+                        name,
+                        "value",
+                        None,
+                        "unavailable",
+                        "slo_not_configured",
+                        None,
+                    )
+                )
 
         points.extend(
             self._distribution_points(
@@ -830,7 +879,7 @@ class StandardMetricsBackend:
                 sessions_started,
             )
         )
-        self._window_diagnostics[window.name] = {
+        diagnostics = {
             "offered": int(offered),
             "started": int(admitted),
             "completed": int(completed),
@@ -848,6 +897,14 @@ class StandardMetricsBackend:
             ),
             "cross_window_completions": int(crossed),
         }
+        if self.goodput_rules:
+            assert goodput_qualified is not None and goodput_missing is not None
+            diagnostics.update(
+                goodput_denominator=int(admitted),
+                goodput_qualified=goodput_qualified,
+                goodput_missing_required_metric=goodput_missing,
+            )
+        self._window_diagnostics[window.name] = diagnostics
         return points
 
     def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started):

@@ -7,10 +7,46 @@ from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsC
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
+from perf_benchmark.pipeline.sweep import threshold
+
+
+_GOODPUT_METRICS = frozenset({"ttft", "tpot", "e2e"})
+
+
+def _parse_goodput(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("metrics goodput settings must be an object")
+    unknown = set(value) - {"rules"}
+    if unknown:
+        raise ValueError(f"unknown metrics goodput setting: {sorted(unknown)[0]}")
+    rules = value.get("rules")
+    if not isinstance(rules, list) or not rules:
+        raise ValueError("metrics goodput.rules must be a non-empty list")
+    parsed = []
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) != {"metric", "op", "value"}:
+            raise ValueError("goodput rule requires exactly metric, op and value")
+        metric = rule["metric"]
+        if not isinstance(metric, str) or metric not in _GOODPUT_METRICS:
+            raise ValueError(f"unsupported goodput metric: {metric}")
+        op = rule["op"]
+        if not isinstance(op, str) or op not in {"le", "ge"}:
+            raise ValueError("goodput rule op must be le or ge")
+        unit = METRIC_CATALOG[metric].unit
+        parsed.append(
+            {
+                "metric": metric,
+                "op": op,
+                "value": rule["value"],
+                "threshold": threshold(rule["value"], unit),
+                "unit": unit,
+            }
+        )
+    return {"rules": parsed}
 
 
 def parse_settings(settings: dict) -> dict:
-    unknown = set(settings) - {"memory_limit", "temp_directory", "steady"}
+    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput"}
     if unknown:
         raise ValueError(f"unknown standard metrics setting: {sorted(unknown)[0]}")
     memory = settings.get("memory_limit", "512MB")
@@ -41,6 +77,8 @@ def parse_settings(settings: dict) -> dict:
     parsed = {"memory_limit": memory.upper(), "steady": {"min_ratio": float(ratio), "min_duration_s": float(duration)}}
     if temporary is not None:
         parsed["temp_directory"] = temporary
+    if "goodput" in settings:
+        parsed["goodput"] = _parse_goodput(settings["goodput"])
     return parsed
 
 

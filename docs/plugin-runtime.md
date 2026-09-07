@@ -303,7 +303,7 @@ Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` �
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 8，measurement contract 是
-`standard-window-v5`；旧 schema/contract 立即拒绝，不执行 migration。
+`standard-window-v6`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
 

@@ -66,11 +66,40 @@ def _fact(
         ({"unknown": True}, "unknown standard metrics setting"),
         ({"steady": {"unknown": 1}}, "unknown metrics steady setting"),
         ({"memory_limit": "512"}, "memory_limit"),
+        ({"goodput": {}}, "goodput.rules"),
+        (
+            {"goodput": {"rules": [{"metric": "itl", "op": "le", "value": "1ms"}]}},
+            "unsupported goodput metric",
+        ),
+        (
+            {"goodput": {"rules": [{"metric": "ttft", "op": "lt", "value": "1s"}]}},
+            "goodput rule op",
+        ),
     ],
 )
 def test_standard_metrics_settings_are_strict(settings, message):
     with pytest.raises(ValueError, match=message):
         parse_settings(settings)
+
+
+def test_standard_metrics_normalizes_goodput_threshold_units():
+    settings = parse_settings(
+        {
+            "goodput": {
+                "rules": [
+                    {"metric": "ttft", "op": "le", "value": "500ms"},
+                    {"metric": "tpot", "op": "le", "value": "0.05s"},
+                ]
+            }
+        }
+    )
+
+    assert settings["goodput"] == {
+        "rules": [
+            {"metric": "ttft", "op": "le", "value": "500ms", "threshold": 0.5, "unit": "s"},
+            {"metric": "tpot", "op": "le", "value": "0.05s", "threshold": 50.0, "unit": "ms"},
+        ]
+    }
 
 
 async def test_standard_metrics_builds_complete_five_window_matrix(
@@ -161,7 +190,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v5"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v6"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -415,12 +444,19 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
 async def test_window_metrics_use_separate_start_and_completion_cohorts(
     stage_context,
 ) -> None:
-    run = Run(name="metrics-cohorts")
-    ctx = stage_context(
-        "metrics",
-        {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}},
-        run,
+    settings = parse_settings(
+        {
+            "steady": {"min_ratio": 0.9, "min_duration_s": 0.01},
+            "goodput": {
+                "rules": [
+                    {"metric": "ttft", "op": "le", "value": "1s"},
+                    {"metric": "e2e", "op": "le", "value": "20s"},
+                ]
+            },
+        }
     )
+    run = Run(name="metrics-cohorts")
+    ctx = stage_context("metrics", settings, run)
     trial = Trial(id="trial")
     trial.status = "succeeded"
     batches = []
@@ -430,7 +466,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
             batches.append(batch.turns)
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics({"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}),
+        StandardMetrics(settings),
         ctx,
         publish_results=publish,
     )
@@ -444,12 +480,15 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
             measurements=TurnMeasurements(
                 lifecycle=LifecycleMeasurements(started_ns=12_000_000_000),
                     request=RequestMeasurements(
-                        response_mode="non_stream",
+                        response_mode="stream",
                         target_ns=12_000_000_000,
                         offered_ns=12_000_000_000,
                         admitted_ns=12_000_000_000,
                         started_ns=12_000_000_000,
-                    response_completed_ns=30_000_000_000,
+                        first_output_ns=12_500_000_000,
+                        last_output_ns=12_500_000_000,
+                        response_completed_ns=30_000_000_000,
+                        output_event_count=1,
                 ),
             ),
         ),
@@ -470,6 +509,63 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
                 ),
             ),
         ),
+        Turn(
+            id="started-in-window-over-slo",
+            request_payload_ref=PayloadRef(2, 1),
+            status="succeeded",
+            usage={"prompt_tokens": 1, "completion_tokens": 2},
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(started_ns=13_000_000_000),
+                request=RequestMeasurements(
+                    response_mode="stream",
+                    target_ns=13_000_000_000,
+                    offered_ns=13_000_000_000,
+                    admitted_ns=13_000_000_000,
+                    started_ns=13_000_000_000,
+                    first_output_ns=13_800_000_000,
+                    last_output_ns=13_800_000_000,
+                    response_completed_ns=34_000_000_000,
+                    output_event_count=1,
+                ),
+            ),
+        ),
+        Turn(
+            id="started-in-window-missing-ttft",
+            request_payload_ref=PayloadRef(3, 1),
+            status="succeeded",
+            usage={"prompt_tokens": 1, "completion_tokens": 2},
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(started_ns=14_000_000_000),
+                request=RequestMeasurements(
+                    response_mode="non_stream",
+                    target_ns=14_000_000_000,
+                    offered_ns=14_000_000_000,
+                    admitted_ns=14_000_000_000,
+                    started_ns=14_000_000_000,
+                    response_completed_ns=15_000_000_000,
+                ),
+            ),
+        ),
+        Turn(
+            id="failed-in-window",
+            request_payload_ref=PayloadRef(4, 1),
+            status="failed",
+            error="service error",
+            measurements=TurnMeasurements(
+                lifecycle=LifecycleMeasurements(16_000_000_000, 17_000_000_000),
+                request=RequestMeasurements(
+                    response_mode="stream",
+                    target_ns=16_000_000_000,
+                    offered_ns=16_000_000_000,
+                    admitted_ns=16_000_000_000,
+                    started_ns=16_000_000_000,
+                    first_output_ns=16_100_000_000,
+                    last_output_ns=16_100_000_000,
+                    response_completed_ns=17_000_000_000,
+                    output_event_count=1,
+                ),
+            ),
+        ),
     )
     collector.record_occupancy("in_flight", 10_000_000_000, 1)
     collector.record_occupancy("in_flight", 20_000_000_000, 0)
@@ -485,20 +581,26 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         for point in points
         if point.window == "steady_occupancy"
     }
-    assert steady[("e2e", "n")].value == 1
+    assert steady[("e2e", "n")].value == 3
     assert steady[("e2e", "p50")].value == 18.0
-    assert steady[("workload_rps", "value")].value == pytest.approx(0.1)
-    assert steady[("total_completion_tokens", "value")].value == 4
+    assert steady[("workload_rps", "value")].value == pytest.approx(0.2)
+    assert steady[("goodput_qualified", "value")].value == 1
+    assert steady[("goodput_rate", "value")].value == pytest.approx(0.1)
+    assert steady[("goodput_percentage", "value")].value == pytest.approx(0.25)
+    assert steady[("total_completion_tokens", "value")].value == 6
     assert steady[("mean_output_tokens", "value")].value == 2
     cohorts = trial.measurements.diagnostics["window_cohorts"]
     assert isinstance(cohorts, dict)
     assert cohorts["steady_occupancy"] == {
-        "offered": 1,
-        "started": 1,
-        "completed": 1,
-        "latency_eligible": 1,
+        "offered": 4,
+        "started": 4,
+        "completed": 3,
+        "latency_eligible": 3,
         "latency_missing": 0,
-        "cross_window_completions": 1,
+        "cross_window_completions": 2,
+        "goodput_denominator": 4,
+        "goodput_qualified": 1,
+        "goodput_missing_required_metric": 1,
     }
 
 

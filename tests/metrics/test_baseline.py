@@ -63,7 +63,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
     fixture = json.loads(
         Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()
     )
-    # Convert the frozen millisecond baseline independently to the v5 public units.
+    # Convert the frozen millisecond baseline independently to the v6 public units.
     for metrics in fixture["metrics"].values():
         for name, metric in metrics.items():
             metric["unit"] = {"ms/token": "ms", "tokens/s": "tok/s"}.get(metric["unit"], metric["unit"])
@@ -107,7 +107,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v5" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v6" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]
