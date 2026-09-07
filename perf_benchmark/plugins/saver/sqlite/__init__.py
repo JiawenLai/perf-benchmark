@@ -14,6 +14,7 @@ from typing import Any
 import orjson
 
 from perf_benchmark.core.models import freeze_snapshot
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
 )
@@ -68,7 +69,9 @@ def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
     run_id, trial_id = values["run_id"], values.get("trial_id")
     if values.get("scope") == "trial":
         trial_id = values["scope_id"]
-    if table == "trial_facts":
+    if table == "sweeps":
+        record = _sweep_record(values["payload"])
+    elif table == "trial_facts":
         assert trial_id is not None
         comparison = None if values["comparison_group_id"] is None else ComparisonPoint(
             values["comparison_group_id"], values["comparison_axis_name"],
@@ -340,6 +343,7 @@ class SQLiteResultReader:
             point = result[metric]
             point["statistics"][statistic] = value
             point["statistic_metadata"][statistic] = StatisticMetadata(
+                unit=str(unit),
                 availability=str(availability),
                 unavailable_reason=(str(reason) if reason is not None else None),
                 source=str(source) if source is not None else None,
@@ -351,6 +355,11 @@ class SQLiteResultReader:
                 point["availability"] = "available"
                 point["unavailable_reason"] = None
         return result
+
+    def sweep_records(self, run_id: str) -> tuple[SweepRecord, ...]:
+        return tuple(_sweep_record(orjson.loads(row[0])) for row in self._rows(
+            "SELECT payload_json FROM sweeps WHERE run_id=? ORDER BY sequence", (run_id,),
+        ))
 
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]:
         stored = {
@@ -393,6 +402,7 @@ class _SQLiteBackend:
         self.connection.commit()
         self.statements = {}
         for kind, table in (
+            ("sweep", "sweeps"),
             ("trial", "trials"),
             ("trial_fact", "trial_facts"),
             ("session", "sessions"),
@@ -488,6 +498,8 @@ def _run_row(run: RunRecord) -> tuple:
 
 
 def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
+    if isinstance(item, SweepRecord):
+        return "sweep", (item.run_id, item.sequence, _json_text(item))
     if isinstance(item, TrialResultRecord):
         return "trial", (
             item.id,
@@ -620,3 +632,16 @@ __all__ = [
     "SQLiteSaver",
     "parse_settings",
 ]
+
+
+def _sweep_record(value: dict[str, Any]) -> SweepRecord:
+    value = dict(value)
+    checks = []
+    for item in value["checks"]:
+        item = dict(item)
+        item["rule"] = SloRule(**item["rule"])
+        checks.append(SloCheck(**item))
+    value["checks"] = tuple(checks)
+    value["trial_ids"] = tuple(value["trial_ids"])
+    value["definition"] = freeze_snapshot(value["definition"])
+    return SweepRecord(**value)

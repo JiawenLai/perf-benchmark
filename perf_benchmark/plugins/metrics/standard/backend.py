@@ -15,7 +15,7 @@ from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
 from perf_benchmark.pipeline.contracts.results import MetricPoint, MetricWindowRecord
 from perf_benchmark.pipeline.measurement import AttemptFact, SessionFact, OccupancyFact
-from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 from perf_benchmark.plugins.metrics.standard.distributions import (
     REPETITION_STATISTICS,
     repetition_statistics,
@@ -29,7 +29,7 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
 )
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
 
-FORMULA_VERSION = "standard-window-v4"
+FORMULA_VERSION = "standard-window-v5"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 logger = logging.getLogger("perf_benchmark.metrics.standard")
 
@@ -483,7 +483,7 @@ class StandardMetricsBackend:
             if p.window == "overall" and p.availability == "available"
         }
         logger.info(
-            "trial_id=%s workload_rps=%s ttft_p95_ms=%s tpot_p95_ms=%s",
+            "trial_id=%s workload_rps=%s ttft_p95_s=%s tpot_p95_ms=%s",
             trial_id,
             overall.get(("workload_rps", "value")),
             overall.get(("ttft", "p95")),
@@ -559,7 +559,7 @@ class StandardMetricsBackend:
                             str(metric),
                             f"{statistic}_{name}",
                             summaries[name],
-                            str(unit),
+                            "ratio" if name == "cv" else str(unit),
                             REPETITION_FORMULA_VERSION,
                             "available" if available else "unavailable",
                             None if available else "insufficient_metric_samples",
@@ -1240,8 +1240,8 @@ class StandardMetricsBackend:
             window,
             metric,
             statistic,
-            float(value) if value is not None else None,
-            METRIC_CATALOG[metric].unit,
+            public_value(METRIC_CATALOG[metric], statistic, float(value)) if value is not None else None,
+            "samples" if statistic in {"n", "eligible_n"} else METRIC_CATALOG[metric].unit,
             FORMULA_VERSION,
             availability,
             reason,

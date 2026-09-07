@@ -7,14 +7,14 @@ from perf_benchmark.core.validation import positive_int, positive_number
 import asyncio
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import random
 from time import perf_counter_ns
 from typing import cast
 
 from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
-from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact
+from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact, RepetitionPlan
 from perf_benchmark.pipeline.contracts.scheduler import (
     AttemptTicket as TicketIdentity,
     NextTurn,
@@ -44,7 +44,7 @@ def parse_common_settings(
     if not isinstance(settings, dict):
         raise ValueError("scheduler settings must be an object")
     common = {
-        "stop",
+        "stop", "repetitions",
         "on_exhausted",
         "retry",
         "cancel",
@@ -58,6 +58,7 @@ def parse_common_settings(
     if unknown:
         raise ValueError(f"unknown scheduler settings: {', '.join(sorted(unknown))}")
     parsed = thaw_snapshot(settings)
+    positive_int(parsed.setdefault("repetitions", 1), "repetitions")
     if "stop" not in parsed:
         if "on_exhausted" in parsed:
             raise ValueError("on_exhausted requires an explicit stop")
@@ -510,23 +511,38 @@ class SchedulerBase(SchedulerPlugin):
         if not isinstance(settings, Mapping):
             raise TypeError("Scheduler settings must be a mapping")
         self.settings: Mapping[str, object] = settings
+        self.slo_rules = ()
+
+    def validate_metrics(self, metrics) -> None:
+        from perf_benchmark.pipeline.sweep import resolve_rules
+        sweep = cast(Mapping[str, object], self.settings.get("sweep", {}))
+        self.slo_rules = resolve_rules(sweep, metrics.describe()) if "slo" in sweep else ()
+
+    def trial_plan(self, settings) -> TrialPlan:
+        raise NotImplementedError
 
     def trial_plans(self) -> Iterable[TrialPlan]:
-        raise NotImplementedError
+        plan = self.trial_plan(self.settings)
+        count = cast(int, self.settings.get("repetitions", 1))
+        for index in range(1, count + 1):
+            yield replace(plan, name=plan.name if count == 1 else f"{plan.name}-repetition-{index}",
+                          repetition=RepetitionPlan(index, count))
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
         raise NotImplementedError
 
+    async def execute_plan(self, plan, trials, ctx):
+        strategy = self.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
+        async with trials.open(plan, strategy) as execution:
+            await run_workload(execution, strategy, plan, ctx, expected_turns=self.expected_turns)
+        return execution
+
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None:
+        if "sweep" in self.settings:
+            from perf_benchmark.pipeline.sweep import Sweep
+            await Sweep(self, trials, ctx).run()
+            return
         for plan in self.trial_plans():
             if ctx.cancellation.is_cancelled():
                 return
-            strategy = self.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
-            async with trials.open(plan, strategy) as execution:
-                await run_workload(
-                    execution,
-                    strategy,
-                    plan,
-                    ctx,
-                    expected_turns=self.expected_turns,
-                )
+            await self.execute_plan(plan, trials, ctx)

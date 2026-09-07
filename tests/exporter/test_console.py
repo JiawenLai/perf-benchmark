@@ -122,26 +122,29 @@ class Reader:
                         }
                     },
                 ),
-                "ttft": _point("ms", {"p50_median": 100.0}),
-                "tpot": _point("ms/token", {"p50_median": 5.0}),
-                "workload_completion": _point("tokens/s", {"value_median": 40.0}),
+                "ttft": _point("s", {"p50_median": 0.1}),
+                "tpot": _point("ms", {"p50_median": 5.0}),
+                "workload_completion": _point("tok/s", {"value_median": 40.0}),
             }
         if window != "overall":
             return {
-                "ttft": _point("ms", {}, availability="unavailable", reason="target_not_reached")
+                "ttft": _point("s", {}, availability="unavailable", reason="target_not_reached")
             }
         points = {
             "succeeded": _point("requests", {"value": 10.0}),
             "workload_rps": _point("req/s", {"value": 3.25}),
-            "workload_completion": _point("tokens/s", {"value": 42.0}),
+            "workload_completion": _point("tok/s", {"value": 42.0}),
             "ttft": _point(
-                "ms",
-                {"n": 10.0, "eligible_n": 10.0, "am": 110.0, "p50": 100.0, "p95": 150.0},
+                "s",
+                {"n": 10.0, "eligible_n": 10.0, "am": 0.11, "p50": 0.1, "p95": 0.15},
             ),
-            "tpot": _point("ms/token", {"p50": 5.0}),
+            "tpot": _point("ms", {"p50": 5.0}),
             "target_concurrency": _point("requests", {"value": 2.0}),
         }
         return points if names is None else {name: points[name] for name in names if name in points}
+
+    def sweep_records(self, run_id):
+        return ()
 
     def comparison_points(self, run_id) -> tuple[ComparisonRecord, ...]:
         return (
@@ -176,7 +179,7 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "Batch size" in text
     assert "128 requests" in text
     assert "TTFT" in text
-    assert "100.000" in text
+    assert "0.100" in text
     assert "target_not_reached" in text
     assert "/tmp/results.db" in text
     assert result.outputs[0].location == "stdout"

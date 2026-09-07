@@ -127,6 +127,7 @@ def render_report(console: Console, run_id: str, results: ResultReader) -> None:
     for trial in trials:
         _render_trial(console, run_id, trial, results)
     _render_comparison_summary(console, run_id, results)
+    _render_sweep(console, results.sweep_records(run_id))
 
 
 def _render_run_summary(
@@ -400,7 +401,7 @@ def _cell(point: MetricRecord | None, statistic: str, unit: str) -> str:
             return "-"
         eligible = point.get("statistics", {}).get("eligible_n")
         return f"{int(value):,}" if eligible is None else f"{int(value):,}/{int(eligible):,}"
-    return _format_value(value, unit)
+    return _format_value(value, metadata.get("unit", unit))
 
 
 def _format_value(value: object, unit: str) -> str:
@@ -423,3 +424,27 @@ def _label(name: str) -> str:
 
 
 __all__ = ["render_report"]
+
+
+def _render_sweep(console, records):
+    if not records:
+        return
+    final = records[-1]
+    console.print(Text(
+        f"Sweep {final.axis}: {final.status}; passing={final.lower}, failing={final.upper}; "
+        f"reason={final.reason or '-'}", style="bold cyan",
+    ))
+    table = Table(title="SLO evidence", border_style="cyan")
+    for label in ("Point", "Phase", "Trial", "Metric", "Rule", "Actual", "Result"):
+        table.add_column(label)
+    for record in records:
+        for check in record.checks:
+            rule = check.rule
+            table.add_row(
+                str(record.value), record.phase, check.trial_id,
+                f"{rule.metric}.{rule.statistic}",
+                f"{rule.op} {rule.original} ({rule.threshold:g} {rule.unit})",
+                "-" if check.value is None else f"{check.value:g} {rule.unit}",
+                check.status + (f": {check.reason}" if check.reason else ""),
+            )
+    console.print(table)

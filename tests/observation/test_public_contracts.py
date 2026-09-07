@@ -154,7 +154,7 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
     await sink.write_run_measurement("observation", {"clock": asdict(ClockAnchor.capture())})
     sink.write_results(ComputedResultBatch(attempts=(ComputedAttemptResult(
         "turn", "session", 1, "succeeded", None, None, RequestMeasurements(), {},
-        {"e2e": MetricValue("ms", "available", None, "custom", {"value": 321.0})}, None, None, None, None, {},
+        {"e2e": MetricValue("s", "available", None, "custom", {"value": .321})}, None, None, None, None, {},
     ),)))
     await sink.flush()
     with socket.socket() as reservation:

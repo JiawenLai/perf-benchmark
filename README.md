@@ -210,9 +210,11 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 `examples/gsm8k-openai.yaml`、`examples/sharegpt-recorded-openai.yaml` 和
 `examples/swe-openai-messages.yaml`。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 7 / `standard-window-v4` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 8 / `standard-window-v5` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
 
 完整责任边界见 [docs/architecture.md](docs/architecture.md)。
+
+SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md)，支持 `1s`、`50ms`、`1m` 等阈值。

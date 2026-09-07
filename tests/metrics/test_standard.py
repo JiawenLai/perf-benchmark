@@ -145,9 +145,9 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert tuple(item.window for item in trial.measurements.metric_windows) == WINDOW_ORDER
     assert len(batches) == 1
     computed_turn = batches[0][0]
-    assert computed_turn.metrics["ttft"].statistics["value"] == 100.0
+    assert computed_turn.metrics["ttft"].statistics["value"] == 0.1
     assert computed_turn.metrics["tpot"].statistics["value"] == 50.0
-    assert computed_turn.metrics["e2e"].statistics["value"] == 350.0
+    assert computed_turn.metrics["e2e"].statistics["value"] == 0.35
     assert computed_turn.metrics["time_to_last_output"].statistics["value"] == 300.0
     assert computed_turn.metrics["response_drain"].statistics["value"] == 50.0
     assert len(points) == sum(
@@ -156,17 +156,17 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     overall = {
         (point.metric, point.statistic): point for point in points if point.window == "overall"
     }
-    assert overall[("ttft", "p50")].value == 100.0
+    assert overall[("ttft", "p50")].value == 0.1
     assert overall[("tpot", "p50")].value == 50.0
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v4"
-    assert overall[("e2e", "p50")].value == 350.0
+    assert overall[("itl", "p50")].formula_version == "standard-window-v5"
+    assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
     assert overall[("prefill_throughput", "hm")].value == 200.0
-    assert overall[("ttft", "tm")].value == 100.0
+    assert overall[("ttft", "tm")].value == 0.1
     assert overall[("workload_rps", "value")].value == pytest.approx(1 / 0.350000001)
     assert trial.measurements.diagnostics["itl_contract"] == ("output_event_interval")
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
@@ -280,7 +280,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
     await runtime.close()
 
     metrics = batches[0][0].metrics
-    assert metrics["e2e"].statistics["value"] == 250.0
+    assert metrics["e2e"].statistics["value"] == 0.25
     assert metrics["time_to_last_output"].statistics["value"] == 250.0
     for name in (
         "ttft",
@@ -486,7 +486,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         if point.window == "steady_occupancy"
     }
     assert steady[("e2e", "n")].value == 1
-    assert steady[("e2e", "p50")].value == 18_000.0
+    assert steady[("e2e", "p50")].value == 18.0
     assert steady[("workload_rps", "value")].value == pytest.approx(0.1)
     assert steady[("total_completion_tokens", "value")].value == 4
     assert steady[("mean_output_tokens", "value")].value == 2
@@ -707,3 +707,67 @@ def test_bootstrap_replays_same_samples_and_responds_to_seed():
     assert first == replay
     assert first != changed
     assert all(first[key] == changed[key] for key in first if not key.startswith("bootstrap_"))
+
+
+def test_v5_units_weights_and_repetition_statistics_are_not_double_converted():
+    from dataclasses import asdict
+    from perf_benchmark.pipeline.measurement import TurnFact, AttemptFact, SessionFact
+
+    backend = StandardMetrics({}).create_backend(seed=0)
+    backend.open()
+    try:
+        for repetition in (1, 2):
+            trial_id = f"trial-{repetition}"
+            facts = []
+            for index, tokens in enumerate((3, 9)):
+                start = (1 + index * 10) * 10**9
+                first = start + (index + 1) * repetition * 10**9
+                last = first + (index + 1) * 10**9
+                fact = TurnFact(
+                    trial_id=trial_id, id=f"turn-{repetition}-{index}", session_id=f"session-{repetition}",
+                    ordinal=index, status="succeeded", started_at=None, finished_at=None, error=None,
+                    estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
+                    usage={"prompt_tokens": 10, "completion_tokens": tokens}, metadata={},
+                    response_samples=((1, first, 1), (2, last, 1)), target_ns=start, offered_ns=start,
+                    admitted_ns=start, turn_started_ns=start, turn_completed_ns=last, attempts=1,
+                    response_mode="stream", request_ns=start, first_ns=first, last_ns=last,
+                    response_completed_ns=last, http_status=200, output_event_count=2, output_chars=2,
+                    finish_reason="stop", total_started_ns=start,
+                )
+                facts.extend((AttemptFact(**asdict(fact)), fact))
+            facts.append(SessionFact(f"session-{repetition}", trial_id, 0, "succeeded", None, None,
+                                     None, {}, 2, 10**9, 10**9, 10**9, 10**9, 20*10**9, 2))
+            updates = backend.consume(facts)
+            request_updates = [u for u in updates if u.scope in {"attempt", "turn"}]
+            assert request_updates[0].metrics["ttft"].statistics["value"] == repetition
+            assert request_updates[0].metrics["ttft"].unit == "s"
+            assert request_updates[0].metrics["e2e"].statistics["value"] == repetition + 1
+            assert request_updates[0].metrics["tpot"].statistics["value"] == 500
+            assert request_updates[0].metrics["tpot"].unit == "ms"
+            assert request_updates[0].metrics["prefill_throughput"].unit == "tok/s"
+            report = backend.finalize_trial(TrialFact(
+                trial_id, "succeeded", LoadProfile("test", target_concurrency=1), ResourceLimits(1, 1, 1),
+                ComparisonPoint("point", "max_concurrency", 1, "requests"),
+                RepetitionPlan(repetition, 2), TrialSchedulingFact(),
+            ))
+            points = {(p.metric, p.statistic): p for p in report.points if p.window == "overall"}
+            assert points["ttft", "am"].value == pytest.approx(1.5 * repetition)
+            assert points["ttft", "p50"].value == repetition  # existing discrete percentile
+            assert points["ttft", "n"].value == 2
+            assert points["ttft", "n"].unit == "samples"
+            assert points["session_first_turn_ttft", "am"].value == repetition
+            assert points["session_subsequent_turn_ttft", "am"].value == 2 * repetition
+            assert points["tpot", "am"].value == 375
+            assert points["tpot", "twm"].value == 300
+            assert points["prefill_throughput", "hm"].value == pytest.approx(20 / (3 * repetition))
+            assert points["itl", "am"].value == 1500
+            assert points["itl", "am"].unit == "ms"
+            assert ("tpot", "hm") not in points
+            backend.release_trial(trial_id)
+        aggregate = {(p.metric, p.statistic): p for p in backend.finalize_run("run") if p.window == "overall"}
+        assert aggregate["ttft", "am_median"].value == 2.25
+        assert aggregate["ttft", "am_median"].unit == "s"
+        assert aggregate["ttft", "am_cv"].value == pytest.approx(1 / 3)
+        assert aggregate["ttft", "am_cv"].unit == "ratio"
+    finally:
+        backend.close()

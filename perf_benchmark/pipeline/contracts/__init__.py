@@ -63,6 +63,7 @@ from .scheduler import (
     SessionRunner as SessionRunner,
     StopPlan as StopPlan,
     TrialExecution as TrialExecution,
+    TrialOutcome as TrialOutcome,
     TrialHost as TrialHost,
     TrialPlan as TrialPlan,
     TurnControl as TurnControl,
@@ -78,6 +79,8 @@ from .facts import (
 )
 from .metrics import (
     MetricUpdate as MetricUpdate,
+    MetricCapability as MetricCapability,
+    MetricsCapabilities as MetricsCapabilities,
     MetricsBackend as MetricsBackend,
     MetricsCollector as MetricsCollector,
     MetricsPlugin as MetricsPlugin,
@@ -91,6 +94,7 @@ from .saver import (
     SaverPlugin as SaverPlugin,
 )
 from .results import (
+    MetricPoint as MetricPoint,
     AttemptResultRecord as AttemptResultRecord,
     MeasurementRecord as MeasurementRecord,
     MetricWindowResultRecord as MetricWindowResultRecord,
@@ -118,3 +122,5 @@ from .exporter import (
 )
 from .observation import ClockAnchor as ClockAnchor, ObservationSettings as ObservationSettings, TraceContext as TraceContext
 from .observation import DiagnosticSource as DiagnosticSource, WriterSnapshot as WriterSnapshot
+
+from .sweep import SloRule as SloRule, SloCheck as SloCheck, SweepRecord as SweepRecord

@@ -570,3 +570,59 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
             run_workload(execution, strategy, plan, ctx, expected_turns=1), 1
         )
     assert retained.value is primary
+
+
+@pytest.mark.parametrize("external_cancel", [False, True])
+async def test_sweep_deadline_preserves_cancelled_attempt_and_turn(tmp_path, external_cancel):
+    import asyncio
+    from perf_benchmark.plugins.metrics.standard import StandardMetrics
+    from perf_benchmark.plugins.saver.sqlite import SQLiteSaver, SQLiteResultReader
+
+    coordinator, config, closed, _ = pipeline_resources()
+    executor = coordinator.registry.bind("executor", "test", {}).plugin
+    started = asyncio.Event()
+
+    class SlowExecutor:
+        def __init__(self, settings):
+            pass
+
+        async def create_runtime(self, trial, ctx):
+            runtime = await executor.create_runtime(trial, ctx)
+            async def execute(prepared, signal):
+                started.set()
+                await asyncio.sleep(10)
+            runtime.execute_attempt = execute
+            return runtime
+
+    for stage, factory in (("executor", SlowExecutor), ("metrics", StandardMetrics), ("saver", SQLiteSaver)):
+        coordinator.registry.register(stage=stage, name="test", description="deadline test",
+                                      settings_parser=lambda value: value, replace=True)(factory)
+    config["pipeline"]["saver"]["settings"] = {"path": str(tmp_path / "deadline.db")}
+    config["pipeline"]["scheduler"]["settings"] = {
+        "sweep": {"axis": "max_concurrency", "search": {
+            "min": 1, "max": 2, "initial": 1, "resolution": 1, "max_trials": 6, "timeout_s": 1,
+        }, "slo": {"rules": [{"metric": "ttft", "statistic": "am", "op": "le", "value": "1s"}]}},
+    }
+    async with asyncio.timeout(5):
+        running = asyncio.create_task(coordinator.execute(config, base_dir=tmp_path))
+        if external_cancel:
+            await started.wait()
+            running.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await running
+        else:
+            run = await running
+            assert run.status == "cancelled"
+    assert started.is_set()
+    assert closed["runtime"] == 1
+    reader = SQLiteResultReader(tmp_path / "deadline.db")
+    run_id = reader.run_ids()[0]
+    records = reader.sweep_records(run_id)
+    expected = ("cancelled", "task_cancelled") if external_cancel else ("budget_exhausted", "timeout")
+    assert (records[-1].status, records[-1].reason) == expected
+    assert len(reader.trials(run_id)) == 1
+    assert reader.trials(run_id)[0]["status"] == "cancelled"
+    attempts = reader.attempt_records(run_id)
+    turns = reader.turn_records(run_id)
+    assert len(attempts) == len(turns) == 1
+    assert attempts[0]["status"] == turns[0]["status"] == "cancelled"

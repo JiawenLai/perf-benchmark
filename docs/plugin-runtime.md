@@ -299,8 +299,8 @@ Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` �
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 7，measurement contract 是
-`standard-window-v4`；旧 schema/contract 立即拒绝，不执行 migration。
+Turn，也不重新实现后台队列。当前 artifact 是 schema 8，measurement contract 是
+`standard-window-v5`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
 
@@ -370,3 +370,22 @@ SchedulerContext 和 MetricsContext 暴露该整数；MetricsRuntime 将它传�
 及 comparison point/window/metric/statistic 派生随机流，不以 Run ID 决定抽样。
 TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置不注入 Plugin settings。
 离线生成入口采用相同的顶层字段、默认值和校验规则。
+
+## Sweep 与 SLO 结果反馈
+
+四个 Scheduler 共用 `pipeline.sweep`。具体 Plugin 的 `trial_plan(settings)` 负责将一个扫描值
+变成合法的 TrialPlan；公共层负责重复、预算、选点和比较，不访问 Executor 或 Metrics Backend。
+`SchedulerPlugin.validate_metrics(metrics)` 在 Run、日志和外部资源创建前调用；Metrics Plugin 的
+`describe()` 返回冻结 `MetricsCapabilities`（指标名、正式单位、统计量及窗口），以便校验 SLO。
+
+`TrialExecution.outcome` 在退出 `TrialHost.open()`、完成 Metrics finalize 与 Saver flush 后返回
+冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
+执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
+
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 8 的
+`sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
+以及 `read_changes()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
+样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。
+这些公开数据只描述搜索决策，不改写请求事实；Exporter 必须从 Reader 展示结论。
+
+完整配置、停止状态和单位见 [sweep-slo.md](sweep-slo.md)。

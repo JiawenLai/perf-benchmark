@@ -13,6 +13,7 @@ from perf_benchmark.core.models import (
 )
 
 from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord
 
 
 class RunSummary(TypedDict):
@@ -53,6 +54,7 @@ class MetricWindowRecord(TypedDict):
 
 
 class StatisticMetadata(TypedDict):
+    unit: str
     availability: str
     unavailable_reason: str | None
     source: str | None
@@ -160,6 +162,8 @@ class ComputedResultBatch:
 
 
 class ResultReader(Protocol):
+    def sweep_records(self, run_id: str) -> tuple[SweepRecord, ...]: ...
+
     def read_changes(self, cursor: ResultCursor | None = None, limit: int = 500) -> ResultPage: ...
 
     @property
@@ -323,7 +327,8 @@ class MetricWindowResultRecord:
 
 
 ResultRecord: TypeAlias = (
-    RunRecord
+    SweepRecord
+    | RunRecord
     | TrialResultRecord
     | TrialFactRecord
     | SessionResultRecord

@@ -39,7 +39,9 @@ pipeline:
   scheduler:
     plugin: single-turn-closed-loop
     settings:
-      max_concurrency: [1, 2, 4]
+      sweep:
+        axis: max_concurrency
+        values: [1, 2, 4]
       repetitions: 1
       stop: {session_count: 10}
       on_exhausted: error

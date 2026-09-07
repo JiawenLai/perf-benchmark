@@ -184,7 +184,7 @@ class ExecutionEngine:
             )
         except asyncio.CancelledError:
             if control.cancel_reason is None:
-                raise
+                self.ctx.cancellation.cancel("task_cancelled")
             completed = False
             result = None
         if completed and result is None and control.stop_reason is not None:

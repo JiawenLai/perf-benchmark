@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+
 from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
 from functools import partial
+import asyncio
 import hashlib
 import json
-import logging
 from types import MappingProxyType
 
 from perf_benchmark.core.lifecycle import (
@@ -19,6 +20,7 @@ from perf_benchmark.core.models import Trial, require_metadata, thaw_snapshot
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import (
+    TrialOutcome,
     EffectiveTrial,
     StopPlan,
     TrialExecution,
@@ -29,7 +31,6 @@ from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own
 
-logger = logging.getLogger(__name__)
 
 
 def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
@@ -62,6 +63,10 @@ class TrialController:
         self.ctx = ctx
         self.active = False
 
+    async def record_sweep(self, record):
+        await self.sink.write_sweep(replace(record, run_id=self.run.id))
+        await self.sink.flush()
+
     @asynccontextmanager
     async def open(self, plan: TrialPlan, strategy: TurnStrategy):
         if self.active:
@@ -90,6 +95,7 @@ class TrialController:
         emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         metrics = close_engine = close_metrics = close_stream = engine = None
         error = None
+        execution = None
         try:
             async with AsyncExitStack() as resources:
                 try:
@@ -174,13 +180,14 @@ class TrialController:
                                 ),
                             },
                         )
-                    yield TrialExecution(sessions, engine)
+                    execution = TrialExecution(sessions, engine)
+                    yield execution
                 except BaseException as exc:
                     error = exc
                     raise
                 finally:
                     if trial.run_id is not None:
-                        await self._finish(
+                        outcome = await self._finish(
                             trial,
                             plan,
                             engine,
@@ -189,6 +196,8 @@ class TrialController:
                             close_metrics,
                             error,
                         )
+                        if execution is not None and error is None:
+                            execution._outcome = outcome
         finally:
             self.active = False
 
@@ -203,7 +212,8 @@ class TrialController:
         error,
     ):
         emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
-        failure = error
+        failure = None if isinstance(error, asyncio.CancelledError) else error
+        points = ()
         for close in execution_resources:
             if close is not None:
                 try:
@@ -215,7 +225,7 @@ class TrialController:
             cancellation_reason=(
                 self.ctx.cancellation.reason
                 if failure is None and self.ctx.cancellation.is_cancelled()
-                else None
+                else "task_cancelled" if isinstance(error, asyncio.CancelledError) else None
             ),
         )
         scheduling = (
@@ -271,14 +281,9 @@ class TrialController:
             )
         except BaseException as exc:
             failure = failure or exc
-        if failure is not None and error is None:
+        if failure is not None and (error is None or isinstance(error, asyncio.CancelledError)):
             raise failure
-        if failure is not None:
-            logger.error(
-                "trial failed trial_id=%s error=%s",
-                trial.id,
-                type(failure).__name__,
-            )
+        return TrialOutcome(trial.id, trial.status, scheduling, tuple(points))
 
     @staticmethod
     def _fact(trial, plan, scheduling) -> TrialFact:

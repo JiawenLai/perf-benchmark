@@ -43,7 +43,22 @@ class MetricsBackend(Protocol):
     def close(self) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class MetricCapability:
+    name: str
+    unit: str
+    statistics: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MetricsCapabilities:
+    metrics: tuple[MetricCapability, ...]
+    windows: tuple[str, ...]
+
+
 class MetricsPlugin(Protocol):
+    def describe(self) -> MetricsCapabilities: ...
+
     def create_backend(self, *, seed: int) -> MetricsBackend: ...
 
 

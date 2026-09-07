@@ -97,7 +97,7 @@ class TraceBuilder:
         reason = (
             "error" if row.status in {"failed", "cancelled"} else
             "retry" if request["attempts"] > 1 else "head" if trace.sampled else
-            "slow" if metrics.get("e2e", {}).get("unit") == "ms" and _number(e2e) and e2e >= self.slow_seconds * 1000 else None
+            "slow" if metrics.get("e2e", {}).get("unit") == "s" and _number(e2e) and e2e >= self.slow_seconds else None
         )
         if reason is None:
             return None
@@ -259,9 +259,9 @@ class ResultObserver:
                 for name, histogram in self.telemetry.histograms.items():
                     metric = row.metrics.get(name, {})
                     value = metric.get("statistics", {}).get("value")
-                    unit = "ms/token" if name == "tpot" else "ms"
+                    unit = "s" if name in {"ttft", "e2e"} else "ms"
                     if metric.get("availability") == "available" and metric.get("unit") == unit and _number(value):
-                        histogram.labels(*labels).observe(value / 1000, exemplar=exemplar)
+                        histogram.labels(*labels).observe(value if unit == "s" else value / 1000, exemplar=exemplar)
                     else:
                         self.telemetry.missing.labels(*labels, name).inc()
             elif isinstance(row, MetricPoint) and row.scope in {"run", "trial", "comparison"}:

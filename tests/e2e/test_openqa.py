@@ -15,8 +15,9 @@ from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("search_mode", [False, True])
 @pytest.mark.parametrize("config_name", ["openqa-ollama.yaml", "openqa-non-stream.yaml"])
-async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_name) -> None:
+async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_name, search_mode) -> None:
     requests = []
     sensitive = "SENSITIVE_PROMPT_BODY"
 
@@ -65,10 +66,17 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     config["pipeline"]["scheduler"] = {
         "plugin": "single-turn-closed-loop",
         "settings": {
-            "max_concurrency": [1, 2], "repetitions": 2,
+            "sweep": {"axis": "max_concurrency", "values": [1, 2]}, "repetitions": 2,
             "stop": {"session_count": 10}, "on_exhausted": "error",
         },
     }
+    if search_mode:
+        config["pipeline"]["scheduler"]["settings"]["sweep"] = {
+            "axis": "max_concurrency",
+            "search": {"min": 1, "max": 2, "initial": 1, "resolution": 1,
+                       "max_trials": 10, "timeout_s": 60},
+            "slo": {"rules": [{"metric": "e2e", "statistic": "am", "op": "le", "value": "1h"}]},
+        }
     config["pipeline"]["metrics"]["settings"] = {
         "steady": {"min_ratio": 0.9, "min_duration_s": 0.000001}
     }
@@ -81,11 +89,12 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
     summary = reader.summary(run.id)
-    assert summary["trial_count"] == 4
-    assert summary["session_count"] == 40
-    assert summary["turn_count"] == 40
+    trial_count = 6 if search_mode else 4
+    assert summary["trial_count"] == trial_count
+    assert summary["session_count"] == trial_count * 10
+    assert summary["turn_count"] == trial_count * 10
     assert summary["metric_count"] > 0
-    assert len(requests) == 40
+    assert len(requests) == trial_count * 10
     trials = reader.trials(run.id)
     assert all(
         len(
@@ -107,24 +116,24 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     assert len(overall) == 74
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
-    assert len(reader.comparison_points(run.id)) == 2
+    assert len(reader.comparison_points(run.id)) == (3 if search_mode else 2)
     repeated = reader.metric_points(
         run.id,
         scope="comparison",
-        scope_id="max-concurrency-1",
+        scope_id=reader.comparison_points(run.id)[0]["group_id"],
         window="overall",
         names={"ttft"},
     )
     if config_name == "openqa-ollama.yaml":
         assert "p50_median" in repeated["ttft"]["statistics"]
-        assert run.event_counts["request.first_output"] == 40
+        assert run.event_counts["request.first_output"] == trial_count * 10
     else:
         assert all(
             body["stream"] is False and body["temperature"] == 0.1 and body["think"] is False
             and "stream_options" not in body
             for body in requests
         )
-        assert run.event_counts["trial.before_start"] == 4
+        assert run.event_counts["trial.before_start"] == trial_count
         assert all(trial["parameters"]["request_parameters"] == {
             "stream": False, "temperature": 0.1, "think": False,
         } for trial in trials)
@@ -133,6 +142,15 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
             "non_stream"
         }
+    search_records = reader.sweep_records(run.id)
+    assert search_records[-1].status == ("upper_limit_passed" if search_mode else "completed")
+    if search_mode:
+        evidence = [c for r in search_records for c in r.checks]
+        assert len(evidence) == trial_count
+        assert all(c.rule.threshold == 3600 and c.rule.unit == "s" and c.status == "pass" for c in evidence)
+        for check in evidence:
+            stored = reader.metric_points(run.id, scope="trial", scope_id=check.trial_id, window="overall")
+            assert check.value == stored["e2e"]["statistics"]["am"]
     assert run.event_counts["run.completed"] == 1
     assert not hasattr(run, "events")
     database_bytes = Path(run.artifacts["database"]).read_bytes()

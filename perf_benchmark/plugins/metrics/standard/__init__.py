@@ -3,6 +3,9 @@ import re
 from collections.abc import Mapping
 
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsCapabilities
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 
 
@@ -50,6 +53,12 @@ def parse_settings(settings: dict) -> dict:
 class StandardMetrics:
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
+
+    def describe(self) -> MetricsCapabilities:
+        return MetricsCapabilities(
+            tuple(MetricCapability(d.name, d.unit, d.statistics) for d in METRIC_CATALOG.values()),
+            WINDOW_ORDER,
+        )
 
     def create_backend(self, *, seed: int) -> StandardMetricsBackend:
         return StandardMetricsBackend(self.settings, seed=seed)

@@ -10,9 +10,14 @@ from perf_benchmark.pipeline.scheduling import (
     stop_plan,
 )
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.pipeline.sweep import parse_sweep
 
 
 def validate(settings):
+    return parse_sweep(settings, _validate, ['max_active_sessions', 'max_concurrency'])
+
+
+def _validate(settings):
     settings = parse_common_settings(
         settings, allowed={"max_active_sessions", "max_concurrency"}
     )
@@ -37,11 +42,10 @@ class MultiTurnClosedLoopScheduler(SchedulerBase):
             self.settings, plan, started_ns, seed=seed, reuse_session_arrival=False,
         )
 
-    def trial_plans(self):
-        settings = self.settings
+    def trial_plan(self, settings):
         active = cast(int, settings["max_active_sessions"])
         maximum = cast(int, settings["max_concurrency"])
-        yield TrialPlan(
+        return TrialPlan(
             "multi-turn-closed-loop",
             stop_plan(settings),
             ResourceLimits(maximum, active, active),

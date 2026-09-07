@@ -11,7 +11,7 @@ from perf_benchmark.pipeline.contracts.facts import (
     ResourceLimits,
     TrialSchedulingFact,
 )
-from perf_benchmark.pipeline.contracts.scheduler import StopPlan, TrialExecution, TrialPlan
+from perf_benchmark.pipeline.contracts.scheduler import StopPlan, TrialExecution, TrialPlan, TrialOutcome
 from perf_benchmark.pipeline.payloads import PayloadRef
 from perf_benchmark.pipeline.scheduling import (
     BoundedAttemptGate,
@@ -87,7 +87,12 @@ class _Trials:
             async def worker_stopped(self, index):
                 pass
 
-        yield TrialExecution(_sessions(self.count, self.turns), Runner())
+        execution = TrialExecution(_sessions(self.count, self.turns), Runner())
+        yield execution
+        execution._outcome = TrialOutcome(str(len(self.plans)), "succeeded", self.scheduling[-1], ())
+
+    async def record_sweep(self, record):
+        pass
 
 
 def _ctx():
@@ -102,7 +107,7 @@ def _plugin(name, settings):
 
 async def test_single_turn_closed_loop_merges_serial_sweep():
     settings = {
-        "max_concurrency": [1, 3],
+        "sweep": {"axis": "max_concurrency", "values": [1, 3]},
         "repetitions": 2,
         "stop": {"session_count": 4},
         "on_exhausted": "error",
@@ -110,12 +115,7 @@ async def test_single_turn_closed_loop_merges_serial_sweep():
     trials = _Trials(4)
     await _plugin("single-turn-closed-loop", settings).schedule(trials, _ctx())
 
-    assert [plan.name for plan in trials.plans] == [
-        "max-concurrency-1-repetition-1",
-        "max-concurrency-1-repetition-2",
-        "max-concurrency-3-repetition-1",
-        "max-concurrency-3-repetition-2",
-    ]
+    assert [plan.repetition.index for plan in trials.plans] == [1, 2, 1, 2]
     assert [plan.load_profile.max_concurrency for plan in trials.plans] == [1, 1, 3, 3]
     assert all(fact.completed_sessions == 4 for fact in trials.scheduling)
 

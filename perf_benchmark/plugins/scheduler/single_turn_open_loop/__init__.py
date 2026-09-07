@@ -11,9 +11,14 @@ from perf_benchmark.pipeline.scheduling import (
     stop_plan,
 )
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.pipeline.sweep import parse_sweep
 
 
 def validate(settings):
+    return parse_sweep(settings, _validate, ['max_concurrency', 'request_rate'])
+
+
+def _validate(settings):
     settings = parse_common_settings(
         settings,
         allowed={"request_rate", "max_pending_requests", "max_concurrency"},
@@ -40,11 +45,10 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
             self.settings, plan, started_ns, seed=seed, reuse_session_arrival=True,
         )
 
-    def trial_plans(self):
-        settings = self.settings
+    def trial_plan(self, settings):
         maximum = cast(int | None, settings.get("max_concurrency"))
         pending = cast(int, settings["max_pending_requests"])
-        yield TrialPlan(
+        return TrialPlan(
             "request-rate",
             stop_plan(settings),
             ResourceLimits(

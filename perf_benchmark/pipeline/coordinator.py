@@ -132,6 +132,7 @@ class Coordinator:
         self._validate(config)
         seed = random_seed(config.get("seed", 0))
         bindings = self.registry.bind_pipeline(config["pipeline"])
+        cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {})))
         ObservationRuntime.validate(observation.settings)
         if observation.settings.enabled:

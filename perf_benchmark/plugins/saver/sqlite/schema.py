@@ -5,10 +5,10 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 7
-MEASUREMENT_CONTRACT = "standard-window-v4"
+ARTIFACT_SCHEMA_VERSION = 8
+MEASUREMENT_CONTRACT = "standard-window-v5"
 RESULT_TABLES = (
-    "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
+    "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
     "measurements", "metric_windows", "metric_points",
 )
 
@@ -17,7 +17,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (7, 'standard-window-v4');
+INSERT INTO artifact_meta VALUES (8, 'standard-window-v5');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
 CREATE TABLE result_changes(
@@ -30,6 +30,10 @@ CREATE TABLE runs(
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
   finished_at TEXT, error TEXT,
   counts_json TEXT NOT NULL
+);
+CREATE TABLE sweeps(
+  run_id TEXT NOT NULL REFERENCES runs(run_id), sequence INTEGER NOT NULL,
+  payload_json TEXT NOT NULL, PRIMARY KEY(run_id, sequence)
 );
 CREATE TABLE trials(
   trial_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id),

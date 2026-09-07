@@ -1,0 +1,64 @@
+name: openqa-ollama-debug
+logging:
+  level: DEBUG
+  stream: stderr
+hooks:
+  modules: []
+  manifests: []
+  events: {}
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+        - /Users/zcw/Downloads/sangfor/性能测试工具/open_qa.jsonl
+      split: train
+      cache_dir: ~/.cache/perf-benchmark/datasets
+      batch_rows: 128
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5
+  selector:
+    plugin: token-length
+    settings:
+      input_tokens_gt: 20
+      output_tokens_lt: 50
+      limit: 10
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:11434
+      model: qwen3.5:0.8b
+      stream: true
+      timeout_seconds: 60
+      request_defaults:
+        max_tokens: 50
+        think: false
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      sweep:
+        axis: max_concurrency
+        search: {min: 1, max: 16, initial: 2, resolution: 1, max_trials: 30, timeout_s: 1800}
+        slo:
+          rules:
+            - {metric: ttft, statistic: am, op: le, value: 1s}
+            - {metric: tpot, statistic: am, op: le, value: 50ms}
+            - {metric: e2e, statistic: p99, op: le, value: 1m}
+      repetitions: 1
+      stop: {session_count: 10}
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings:
+      steady:
+        min_ratio: 0.9
+        min_duration_s: 1.0
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/openqa-slo.db
+  exporter:
+    plugin: console

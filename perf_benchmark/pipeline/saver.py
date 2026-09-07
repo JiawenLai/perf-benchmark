@@ -8,7 +8,7 @@ failure propagation.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from itertools import islice
 from functools import cache
 from types import MappingProxyType
@@ -17,6 +17,7 @@ from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord
 from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     MetricPoint,
@@ -121,6 +122,12 @@ class SaverRuntime:
 
     async def write_trial(self, trial: Trial, fact: TrialFact | None = None) -> None:
         self.writer.submit_many(tuple(_trial_records(trial, fact)))
+
+    async def write_sweep(self, record: SweepRecord) -> None:
+        if record.run_id != self.run.id:
+            raise ValueError("sweep record belongs to another Run")
+        self.writer.submit(replace(record, definition=_freeze(record.definition),
+                                   checks=tuple(record.checks), trial_ids=tuple(record.trial_ids)))
 
     async def write_metric_points(self, points: Collection[MetricPoint]) -> None:
         source = iter(points)

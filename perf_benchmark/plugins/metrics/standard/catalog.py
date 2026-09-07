@@ -57,26 +57,26 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("total_completion_tokens", "tokens", scalar),
         MetricDefinition("mean_input_tokens", "tokens/request", scalar),
         MetricDefinition("mean_output_tokens", "tokens/request", scalar),
-        MetricDefinition("workload_prompt", "tokens/s", scalar),
-        MetricDefinition("workload_new_prompt", "tokens/s", scalar),
-        MetricDefinition("workload_cached_prompt", "tokens/s", scalar),
-        MetricDefinition("workload_completion", "tokens/s", scalar),
-        MetricDefinition("workload_total", "tokens/s", scalar),
+        MetricDefinition("workload_prompt", "tok/s", scalar),
+        MetricDefinition("workload_new_prompt", "tok/s", scalar),
+        MetricDefinition("workload_cached_prompt", "tok/s", scalar),
+        MetricDefinition("workload_completion", "tok/s", scalar),
+        MetricDefinition("workload_total", "tok/s", scalar),
         MetricDefinition("input_tokens", "tokens", base),
         MetricDefinition("output_tokens", "tokens", base),
-        MetricDefinition("ttft", "ms", base),
-        MetricDefinition("tpot", "ms/token", TPOT_STATISTICS),
+        MetricDefinition("ttft", "s", base),
+        MetricDefinition("tpot", "ms", TPOT_STATISTICS),
         MetricDefinition("itl", "ms", base),
-        MetricDefinition("e2e", "ms", base),
+        MetricDefinition("e2e", "s", base),
         MetricDefinition("turn_total_duration", "ms", base),
         MetricDefinition("time_to_last_output", "ms", base),
         MetricDefinition("response_drain", "ms", base),
-        MetricDefinition("prefill_throughput", "tokens/s", throughput),
-        MetricDefinition("decode_throughput", "tokens/s", throughput),
+        MetricDefinition("prefill_throughput", "tok/s", throughput),
+        MetricDefinition("decode_throughput", "tok/s", throughput),
         MetricDefinition("session_duration", "ms", base),
         MetricDefinition("session_turns", "turns", base),
-        MetricDefinition("session_first_turn_ttft", "ms", base),
-        MetricDefinition("session_subsequent_turn_ttft", "ms", base),
+        MetricDefinition("session_first_turn_ttft", "s", base),
+        MetricDefinition("session_subsequent_turn_ttft", "s", base),
         MetricDefinition("target_concurrency", "requests", scalar),
         MetricDefinition("target_active_sessions", "sessions", scalar),
         MetricDefinition("attempts", "attempts", scalar),
@@ -116,3 +116,10 @@ def _definitions() -> tuple[MetricDefinition, ...]:
 METRIC_CATALOG = {definition.name: definition for definition in _definitions()}
 
 __all__ = ["METRIC_CATALOG", "MetricDefinition"]
+
+
+def public_value(definition, statistic, value):
+    """Convert internal millisecond samples once at the public metric boundary."""
+    if value is not None and definition.unit == "s" and statistic not in {"n", "eligible_n"}:
+        return value / 1000
+    return value

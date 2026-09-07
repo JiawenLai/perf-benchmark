@@ -83,7 +83,7 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
                 return db.execute("SELECT metrics_json FROM turns").fetchone()[0]
 
         values = json.loads(await asyncio.to_thread(read_result))
-        assert values["e2e"]["statistics"]["value"] == 250.0
+        assert values["e2e"]["statistics"]["value"] == 0.25
         trial.finish()
         trial.status = "succeeded"
         await collector.finalize(trial, _trial_fact(trial))
@@ -383,7 +383,7 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
         SQLiteResultReader(database)
 
 
-@pytest.mark.parametrize("version", [5, 6])
+@pytest.mark.parametrize("version", [5, 6, 7])
 def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -> None:
     database = tmp_path / f"schema-{version}.db"
     ResultDatabase(database)

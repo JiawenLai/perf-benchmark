@@ -13,6 +13,8 @@ from typing import Protocol
 
 from perf_benchmark.core.models import JsonValue, Session, Turn, freeze_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
+from perf_benchmark.pipeline.contracts.results import MetricPoint
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint,
     LoadProfile,
@@ -169,13 +171,30 @@ class SessionRunner(Protocol):
 SessionStream = AsyncIterator[Session]
 
 
+@dataclass(frozen=True, slots=True)
+class TrialOutcome:
+    trial_id: str
+    status: str
+    scheduling: TrialSchedulingFact
+    points: tuple[MetricPoint, ...]
+
+
 @dataclass(slots=True)
 class TrialExecution:
     sessions: SessionStream
     runner: SessionRunner
+    _outcome: TrialOutcome | None = field(default=None, init=False)
+
+    @property
+    def outcome(self) -> TrialOutcome:
+        if self._outcome is None:
+            raise RuntimeError("Trial outcome is unavailable before successful finalization and commit")
+        return self._outcome
 
 
 class TrialHost(Protocol):
+    async def record_sweep(self, record: SweepRecord) -> None: ...
+
     def open(
         self,
         plan: TrialPlan,
@@ -184,5 +203,8 @@ class TrialHost(Protocol):
 
 
 class SchedulerPlugin(ABC):
+    def validate_metrics(self, metrics) -> None:
+        """Validate cross-stage requirements before any Run resources are opened."""
+
     @abstractmethod
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None: ...

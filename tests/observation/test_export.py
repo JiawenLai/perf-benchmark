@@ -24,13 +24,13 @@ def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000) ->
         last_output_ns=3_000_000_000, response_completed_ns=4_000_000_000,
         result_ready_ns=end, trace_context=trace,
     )
-    metric = {"unit": "ms", "statistics": {"value": 3000.0}, "availability": "available",
+    metric = {"unit": "s", "statistics": {"value": 3.0}, "availability": "available",
               "unavailable_reason": None, "source": "transport", "formula_version": "test-contract"}
     return {
         "turn_id": "turn", "session_id": "session", "trial_id": "trial", "attempt": attempt,
         "status": status, "measurements": asdict(request), "usage": {"completion_tokens": 2},
-        "metrics": {"e2e": metric, "ttft": {**metric, "statistics": {"value": 1000.0}},
-                    "tpot": {**metric, "unit": "ms/token", "statistics": {"value": 1000.0}}},
+        "metrics": {"e2e": metric, "ttft": {**metric, "statistics": {"value": 1.0}},
+                    "tpot": {**metric, "unit": "ms", "statistics": {"value": 1000.0}}},
         "metadata": {"private": "SECRET"}, "error": "SECRET", "body": "SECRET",
     }
 
@@ -83,7 +83,7 @@ def test_diagnostic_delay_does_not_change_metrics_or_raw_events():
     delayed = required_span("attempt", record(end=9_000_000_000), "run")[0]
     assert delayed.attributes is not None
     assert delayed.end_time is not None and short.end_time is not None
-    assert delayed.attributes["benchmark.metric.e2e.value"] == 3000
+    assert delayed.attributes["benchmark.metric.e2e.value"] == 3
     assert delayed.attributes["benchmark.metric.e2e.formula_version"] == "test-contract"
     assert delayed.end_time - short.end_time == 4_000_000_000
     assert [(e.name, e.timestamp) for e in delayed.events[:-1]] == [(e.name, e.timestamp) for e in short.events[:-1]]
@@ -116,8 +116,8 @@ def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
     queue = SpanQueue(None, telemetry)
     observer = ResultObserver(telemetry, queue, ObservationSettings())
     row = record()
-    # A different Metrics implementation owns this value; Observer must not derive 3000ms from timestamps.
-    row["metrics"]["e2e"]["statistics"]["value"] = 123.0
+    # A different Metrics implementation owns this value; Observer must not derive 3s from timestamps.
+    row["metrics"]["e2e"]["statistics"]["value"] = .123
     page = ResultPage((ResultChange(1, ("turn", 1), public_record("attempt", row), 1, "run", "trial"),), ResultCursor("db", 1), 1, "test-contract")
     observer.consume(page)
     observer.consume(page)

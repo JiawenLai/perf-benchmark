@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 
-from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 
 from perf_benchmark.core.models import MetricValue
 from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
@@ -32,7 +32,7 @@ def scalar(
         availability="available",
         unavailable_reason=None,
         source=source,
-        statistics={"value": value},
+        statistics={"value": public_value(definition, "value", value)},
     )
 
 

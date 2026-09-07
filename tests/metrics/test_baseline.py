@@ -63,6 +63,13 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
     fixture = json.loads(
         Path(__file__).with_name("fixtures").joinpath("standard-baseline.json").read_text()
     )
+    # Convert the frozen millisecond baseline independently to the v5 public units.
+    for metrics in fixture["metrics"].values():
+        for name, metric in metrics.items():
+            metric["unit"] = {"ms/token": "ms", "tokens/s": "tok/s"}.get(metric["unit"], metric["unit"])
+            if name in {"ttft", "e2e"}:
+                metric["unit"] = "s"
+                metric["statistics"] = {k: v / 1000 if v is not None else None for k, v in metric["statistics"].items()}
     facts = []
     for row in fixture["facts"]:
         values: dict[str, Any] = {
@@ -100,11 +107,17 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v4" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v5" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]
         for row in expected:
+            row[6] = {"ms/token": "ms", "tokens/s": "tok/s"}.get(row[6], row[6])
+            if row[4] in {"n", "eligible_n"}:
+                row[6] = "samples"
+            elif row[3] in {"ttft", "e2e", "session_first_turn_ttft", "session_subsequent_turn_ttft"}:
+                row[6] = "s"
+                row[5] = row[5] / 1000 if row[5] is not None else None
             if row[3] == "target_active_sessions":
                 row[9] = "unbounded_by_scheduler"
         legacy = {(row[2], row[3], row[4]) for row in expected}
