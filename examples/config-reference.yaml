@@ -1,0 +1,519 @@
+# =============================================================================
+# perf-benchmark Run 配置全参数说明（以 2026-09-07 当前代码为准）
+# =============================================================================
+# 范围：perf-benchmark run 的全部内置配置字段、全部 20 个 Stage Plugin、内置 Hook。
+# 不混入独立的 dataset stats/generate/compare 配置或 Docker/Grafana 等外部软件配置。
+# load_kwargs、request_defaults、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
+# 本文件列出工具自身定义的键与常用透传示例，不把外部扩展声称为固定完整枚举。
+#
+# 阅读方式：
+#   未注释部分是一份合法的 OpenQA 单轮闭环 Run 配置；示例值不一定等于默认值。
+#   “必填”表示当前 Plugin 没有可省略的默认值；“默认”表示省略该键时的值。
+#   备选 Plugin/互斥参数用 # 注释，按说明替换相应节点，不能把所有选项同时取消注释。
+#   “无显式上限”仅表示 Python 校验器未设数值上限，不表示机器/协议有无限容量。
+#   布尔值写 true/false；整数/小数不加引号；正数一般还要求有限，不能写 .nan/.inf。
+#   大多数 Plugin settings 拒绝未知键；不要依赖顶层或其他节点忽略拼写错误的行为。
+#
+# 从仓库根目录验证实际运行（两个终端；mock 只做功能演示，usage 是虚构值）：
+#   uv run --extra observation python examples/scenarios/mock_server.py
+#   uv run --extra observation perf-benchmark run examples/config-reference.yaml
+# 这里的 OTLP 地址也指向 mock 接收端，不保存 Trace；接 Alloy 时改为 4318/v1/traces。
+# 真实服务：改 executor.base_url/model、tokenizer 与数据路径；API key 通过环境变量传入。
+# 普通路径相对本 YAML 的目录 examples/，支持绝对路径和 ~；metrics.temp_directory 例外见下文。
+# ${ENV_NAME} 不会自动在 YAML 字符串中展开；api_key_env 是专门的环境变量读取入口。
+#
+# 目录：1 顶层/日志；2 Observation；3 Hooks；4 八阶段 Pipeline；5 SLO 指标目录；6 固定机制。
+# =============================================================================
+
+name: config-reference                 # 可选；Run 显示名称，默认 "run"；请用非空字符串。
+seed: 42                               # 可选；默认 0；任意整数，可为负数，拒绝 bool；无显式整数上限。
+# seed 统一控制开环到达、retry/cancel 抽样、Trace 采样及 Metrics 随机性；不放在 Stage settings。
+# 相同 seed 不保证网络响应时序相同；新 Run 的身份仍不同。
+# 顶层没有可配置的 run_id/status/metadata/并发字段；metadata 如需设置走允许的 Hook。
+
+logging:                               # 可选对象；省略时等价于下面两个默认值；异步后台线程输出。
+  level: INFO                          # 默认 INFO；常用 NOTSET/DEBUG/INFO/WARNING/ERROR/CRITICAL。
+  # 也接受 Python logging 的 WARN/FATAL 别名及小写名称；数字日志级别不是这里的配置接口。
+  stream: stderr                       # 默认 stderr；仅 stdout | stderr；不是日志文件路径。
+
+# =============================================================================
+# 2. Observation：独立观察进程，读取已提交 SQLite，暴露 Prometheus 并导出 OTLP
+# =============================================================================
+observation:                           # 可选对象；即使 enabled=false，其余已填写字段仍接受校验。
+  enabled: true                        # bool；默认 false。true 需安装 observation extra，启动时检查依赖/端口。
+  host: 127.0.0.1                      # 默认 "127.0.0.1"；非空可绑定地址；本机观察用 loopback。
+  # Docker Desktop 的 Alloy 从 host.docker.internal 抓取时，可改为 "0.0.0.0"。
+  port: 9464                           # 默认 9464；整数 [1,65535]；Prometheus HTTP 监听端口，必须未被占用。
+  poll_seconds: 2.0                    # 默认 2.0；有限数 >0，单位秒；追平后等多久再次查询 SQLite。
+  # 有积压时连续分页追赶，不是每页都等待 poll_seconds；不会主动要求 writer flush。
+  page_size: 500                       # 默认 500；整数 [1,5000]；每次增量查询最多返回的变更条数。
+  sample_rate: 0.01                    # 默认 0.01；有限数 [0,1]；正常 Trace 的 head sampling 比例。
+  # 0 不等于完全禁用 Trace：错误、取消、重试和慢概要仍可能导出；1 是正常 Trace 全量采样。
+  # SQLite 请求事实始终可靠全量记录，sample_rate 不会抽样丢弃压测结果。
+  slow_seconds: 10.0                   # 默认 10.0；有限数 >0，秒；额外导出未 head-sample 的慢 Attempt 概要。
+  slow_spans_per_second: 20.0           # 默认 20.0；有限数 >0；未 head-sample 慢概要的 Span/s 预算。
+  # 此预算不是所有 Trace 的总限速；head-selected、错误和重试不受此慢概要预算限制。
+  otlp_endpoint: http://127.0.0.1:18080/v1/traces  # 默认 http://127.0.0.1:4318/v1/traces。
+  # 必须是 http/https URL，含 hostname；禁止内嵌用户名/密码、query、fragment、端口 0。
+  # 本例用 mock；真实平台通常为 Alloy/OTLP HTTP 的 /v1/traces，不是 Grafana 网页地址。
+  # Observer 收尾至少保留最终 endpoint 约 10 秒，Host 总等待最多 15 秒，不计入请求延迟。
+
+# =============================================================================
+# 3. Hooks：启动期拦截 + 后台观察；不是 Stage Plugin
+# =============================================================================
+hooks:                                 # 可选对象；默认没有用户 Hook；Observation 无需在这里重复注册。
+  modules: []                          # 默认 []；Python 模块导入路径字符串列表；模块须有 register(registry)。
+  manifests: []                        # 默认 []；YAML manifest 路径字符串列表，相对本 YAML，支持 ~。
+  # 每个 Hook manifest 的内容为 modules: [your_package.hooks]；这是 Hook 加载，不是 Stage manifest。
+  # 已安装的 perf_benchmark.hooks entry point 也会加载；Stage 仍只用仓内显式注册表。
+  queue_capacity: 1024                 # 默认 1024；每个后台绑定的队列容量，正整数，无显式上限。
+  # 实现会 int() 转换后检查 >0；请直接用整数，不依赖小数截断或布尔值转换。
+  # 队列满可丢 Hook 观察事件并计数；不会丢核心 MeasurementFact，也不改变 Metrics/Saver 容量。
+  events: {}                           # 默认 {}；键是已知事件名，值是 Hook 绑定列表；没有通配符事件。
+  # 需要 Trial 级模型请求参数覆盖时，替换上面的 events: {} 为：
+  # events:
+  #   trial.before_start:              # 仅此事件适用于内置 request-parameters Hook。
+  #     - hook: request-parameters     # 必填；当前唯一内置用户 Hook；自定义名称须先注册。
+  #       mode: inline                 # 仅 inline | background；这两个 before_start 事件必须 inline。
+  #       settings:                    # 默认 {}，但 request-parameters 要求恰好包含 parameters 键。
+  #         parameters:                # 必填 JSON 对象，字符串键；UTF-8 JSON <=64 KiB，禁止 NaN/Infinity。
+  #           max_tokens: 256          # 请求输出上限覆盖；最终仍可能被 Turn.requested_output_tokens 优先选用。
+  #           temperature: 0.7         # 模型参数透传；本工具不校验该值范围，服务端决定接受范围。
+  #           model: mock-model        # 可选非空字符串；覆盖本 Trial 的 executor.model。
+  #           stream: true             # 可选 bool；覆盖本 Trial 的 executor.stream。
+  # parameters 禁止 messages/input/audio/file/headers/api_key/api_key_env/base_url/endpoint。
+  # openai-chat 另外禁止 cache_salt、cache_salt_on_cycle；不要塞入连接或调度参数。
+  # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
+  # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
+  # 内置 request-parameters 不能绑定到 run.before_start 或普通观察事件。
+  # 后台 Hook 失败只记录日志/计数；inline 失败会阻止启动，Hook 不能管理 retry/cancel/持久化。
+  # 所有可绑定事件名见本文件末尾；“允许绑定”不表示每次 Run/每个 Plugin 都会发出全部事件。
+
+# =============================================================================
+# 4. Pipeline：八个节点都必填；每个节点选一个 plugin，并使用该 plugin 自己的 settings
+# =============================================================================
+pipeline:
+  loader:                              # 只加载原始 Arrow 数据并添加 source_order，不负责多轮分组。
+    plugin: hf-datasets                # 必填；当前 loader 唯一值 hf-datasets，无默认选择。
+    settings:                          # 对象；下面是此 Plugin 的全部六个顶层 settings 键。
+      dataset: json                    # 必填非空字符串；文件 builder: json/csv/text/parquet/arrow。
+      # 也可填本地 HF 数据集目录或 HF dataset ID；数据集 ID 不是 normalization 名称。
+      # 本地 JSON 单对象文件（如 SWE）与 JSONL 都可加载；目录仅取第一层匹配后缀的文件。
+      data_files: ../../open_qa.jsonl   # 文件 builder 必填；非空路径字符串或路径字符串列表。
+      # 允许文件/目录；本地路径不做 shell glob 展开，不要写 *.json；目录按文件名自然顺序读取。
+      # URL 交给 datasets 处理；非文件 builder 可省略 data_files，或按 datasets 语义透传。
+      split: train                     # 必填非空字符串；如 train/test；有效 split 由数据集决定。
+      # 本地单对象文件目录路径会生成所指定的 split，不要假设这里支持切片表达式。
+      batch_rows: 128                  # 默认 128；整数 >=1，无显式上限；每次读取一个 batch 的行数。
+      # 不控制请求并发/队列/输出 token；数据加载和规范化发生在准备阶段。
+      cache_dir: ~/.cache/perf-benchmark/datasets  # 可选非空路径；默认平台 user_cache_path("perf-benchmark")/datasets。
+      load_kwargs: {}                  # 默认 {}；透传给 datasets 的开放字典，具体键和值由实际加载方式决定。
+      # 不能在 load_kwargs 重复设置 cache_dir/data_files/keep_in_memory/split/streaming。
+      # HF hub 加载可使用 name（子配置名）、revision（版本）等；本地 from_generator 等分支并非全部透传。
+      # 例如 hub 子配置：load_kwargs: {name: main}，是否存在 main 要看目标数据集。
+
+  normalization:                       # 定义 Session/Turn、顺序、正文、输入估算与参考输出长度。
+    plugin: openqa                     # 必填；当前八个值见下列备选，不存在 longcodebench_v1 别名。
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5  # 可选非空本地目录；没有默认 tokenizer。
+      # 当文本仍需计数时实际上必需；必须存在并能加载 fast Transformers tokenizer。
+      # local_files_only=true，不接受 HF ID 代替本地目录，也不下载/执行远程 tokenizer 代码。
+      # 相对本 YAML；请与真实模型匹配。只有所有需用 token 数都已由数据声明时才可能省略。
+      # tokenizer 的内部 template_options 不是这里可接受的 settings，不要自行增加。
+    # 备选 A：ShareGPT。替换整个 normalization 节点，同时让 loader 指向 ShareGPT。
+    # plugin: sharegpt                  # 输入必须有 id、完整交替的 conversations human/gpt 对。
+    # settings:
+    #   tokenizer_path: ../repository/tokenizer/qwen3-5  # 与上面的公共 tokenizer_path 规则相同。
+    #   multi_turn: true                # bool；默认 false。false 只取第一对问答作为单轮；true 每对生成一个 Turn。
+    #   live_continuation: false        # bool；默认 false；true 必须搭配 multi_turn=true。
+    #   # false 用数据集记录的历史答案；true 用本次实测响应续接历史；同一 Session 仍串行。
+    #
+    # 备选 B：SWE/OpenAI 请求快照。
+    # plugin: openai-messages           # 输入要求 id/token_name/created/messages；保留 tools 等快照字段。
+    # settings:
+    #   tokenizer_path: ../repository/tokenizer/qwen3-5  # 公共规则同上。
+    #   multi_turn: true                # bool；默认 false。true 按 token_name 分组、created 排序；false 每记录独立。
+    #   live_continuation: false        # 当前只允许 false（默认）；true 直接报错，不能把快照改为 live 历史。
+    #
+    # 备选 C：LongBench v1（本项目的 question 行格式，不是任意原始 LongBench schema）。
+    # plugin: longbench_v1              # 输入要求非空 question；id 可选；单轮。
+    # settings:
+    #   tokenizer_path: ../repository/tokenizer/qwen3-5  # 公共规则同上。
+    #   output_tokens: 256              # 必填整数 >=1，无显式上限；生成 requested_output_tokens。
+    #   # 它是请求输出预算，不是数据集参考答案长度；参考输出为空时不要用 token-length 过滤。
+    #
+    # 其余五种 Plugin 的 settings 都只接受 tokenizer_path，没有 multi_turn/live_continuation：
+    # openqa：非空 question + chatgpt_answers[0] 字符串；参考输出来自第一个答案；当前主配置使用它。
+    # gsm8k：非空 question/answer；单轮；会附加逐步推理及 boxed 最终答案提示。
+    # longalpaca：非空 instruction/output，可选 input；拼接 instruction 与 input；单轮。
+    # embedding：非空 input 字符串或非空字符串列表；输入类型 embedding，参考输出数为 0。
+    # rerank：非空 query + 非空字符串 documents 列表；输入类型 rerank，参考输出数为 0。
+    # embedding/rerank 只有 Normalization 支持；当前唯一 Executor openai-chat 拒绝非 chat 输入。
+    # 因而不能仅换 normalization 就声称获得可运行的 embedding/rerank 压测；需相应 Executor 实现。
+
+  selector:                            # 在准备阶段筛选、排序；不会更改模型 max_tokens。
+    plugin: all                        # 必填；仅 all | token-length | created-turns，无默认选择。
+    settings: {}                       # all 不接受任何键；保留全部完整 Session，并按既定 Turn 顺序组织。
+    # 备选 A：按 token 长度筛选完整 Session。用下面内容替换 selector 的 plugin/settings。
+    # plugin: token-length
+    # settings:
+    #   input_tokens_gt: 0              # 必填整数 >=0；每个 Turn 的估算输入 token 数必须严格大于该值。
+    #   output_tokens_lt: 4096          # 必填整数 >=1；Session 的最大非空参考输出 token 数必须严格小于该值。
+    #   limit: 100                      # 必填整数 >=1；选中的 Session 数，不是 Turn 数；不足该数直接报错。
+    #   # 一个 Session 至少有一条非空参考输出计数才可通过；筛选不以 max_tokens/实测输出长度为依据。
+    #
+    # 备选 B：按 created_at 全局选择最早的 N 条 Turn，可能只保留 Session 前缀。
+    # plugin: created-turns
+    # settings:
+    #   limit: 100                      # 必填整数 >=1；全局 Turn 数；不足该数报错；所有行必须有 created_at。
+    #   # 如果要保留完整 SWE/ShareGPT 会话，使用 all；不要把这里的 limit 理解为 Session 数。
+
+  executor:                            # 协议构造与响应解析；本实现通过独立 Go worker 执行 HTTP。
+    plugin: openai-chat                # 必填；当前唯一内置 Executor；只接受 chat 输入。
+    settings:
+      base_url: http://127.0.0.1:18080  # 必填非空 http/https URL，须有 hostname；HTTP/TLS 由 scheme 决定。
+      endpoint: /v1/chat/completions    # 默认此值；非空字符串，直接追加到去掉尾 / 的 base_url 后。
+      # 例如 base_url=http://host:8000 配合 /v1/chat/completions；不要两边都重复 /v1。
+      model: mock-model                # 必填非空字符串；必须是目标服务可接受的模型名，无本地枚举。
+      stream: true                     # bool；默认 true。true=SSE；false=非流式 JSON。
+      # 非流式不提供有效的 TTFT/ITL/TPOT 等流式 token 指标，不会用 0 伪造。
+      timeout_seconds: 300             # 默认 300；数值 >0，秒；每个 Attempt 的客户端请求超时。
+      # 不是 Trial/Run 时长。请填有限数；Python 此处未显式排除 .nan/.inf，但底层不保证接受。
+      connection_scope: session        # 默认 session；只允许 request | session | trial。
+      # request：每 Attempt 新建并关闭连接，retry 也重建；禁用 HTTP/2，适合短连接测试。
+      # session：每 Session 独立连接池，串行 Turn/重试复用，Session 结束释放，不跨会话复用。
+      # trial：整个 Trial 共享池，跨 Session 复用；适合长连接持续压测；不是单一永久 TCP 连接。
+      verify_ssl: false                # bool；默认 false，HTTPS 跳过证书校验；true 使用系统信任链。
+      api_key_env: PERF_TARGET_API_KEY  # 默认此名称；非空字符串；填写“环境变量名”，不是实际 API key。
+      headers: {}                      # 默认 {}；字符串键 -> 字符串值；自定义 HTTP Header。
+      # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；显式 headers.Authorization 优先。
+      # 开启 Observation 时，headers 不得自行设置 traceparent/tracestate（大小写均检查）。
+      cache_salt_on_cycle: false       # bool；默认 true；本例 false 适合不支持 cache_salt 的普通服务。
+      # true：第 2 次及以后重放数据时，每个新 Session 加私有 cache_salt；本 Session 的 Turn/重试共享。
+      # 不更改正文/token 数；服务端须支持该字段。false 保留服务端可能存在的前缀缓存命中。
+      # cache_salt 由 Executor 管理，不能放入 request_defaults 或 Trial request_parameters。
+      request_defaults:                # 默认 {}；开放的模型请求参数对象；不等于 Executor transport settings。
+        max_tokens: 256                # 最终必需正整数 >=1；若 Turn 已有 requested_output_tokens，则 Turn 优先。
+        # 没有默认输出预算：Turn 和此处都没提供会在准备请求时失败；服务端上下文限制另行生效。
+        # 禁止 messages 和 max_completion_tokens；messages 由数据/上下文构造，预算统一用 max_tokens。
+        # model/stream 应放在上面的 Executor settings；同名 request_defaults 会被其覆盖。
+        stream_options:                # 可选对象；只在 stream=true 时发送，非流式时移除。
+          include_usage: true          # 默认补 true；可透传 false，但可能失去服务端 usage/token 指标。
+        # temperature: 0.7             # 可选透传；控制采样温度；本工具无固定默认/范围，按目标服务文档填写。
+        # top_p: 0.9                   # 可选透传；采样参数；本工具无固定默认/范围，具体支持由服务端决定。
+        # stop: ["END"]                # 可选停止字符串/列表；本工具不统一校验其类型/范围；服务端解释。
+        # ignore_eos: true             # 可选服务端扩展；不是每个 OpenAI-compatible 服务都支持。
+        # stop_token_ids: [123]        # 可选服务端扩展；token ID 必须适用于服务端 tokenizer。
+        # think: false                 # 可选服务端扩展；如某些 Ollama 模型；不是通用协议保证。
+        # 更多键照目标服务要求放这里，不要直接加到 executor.settings。
+        # 小参数 JSON（不含消息正文）编码后最多 64 KiB；不能借这个字典嵌入大段正文。
+        # 数据集 dataset_output_policy=fixed 时强制 ignore_eos=true，拒绝显式 stop/stop_token_ids。
+        # dataset_output_policy=natural 时拒绝 ignore_eos=true；它们是数据集 metadata，不是 Run 配置键。
+
+  scheduler:                           # 决定负载模型、到达、并发、retry/cancel；Session 内 Turn 始终串行。
+    plugin: single-turn-closed-loop    # 必填；四个值及其专用参数见下面备选；不是旧 sweep-concurrency 名称。
+    settings:
+      max_concurrency: 8               # 单轮闭环必填；整数 >=1，无显式上限；同时 active 的请求上限。
+      repetitions: 1                   # 默认 1；整数 >=1；重复 Trial 次数；sweep 时为每个比较点重复次数。
+      stop:                            # 可选；省略整个 stop 时默认把选择后的数据集运行一遍。
+        session_count: 100             # 与 duration_s 二选一；整数 >=1；Session 数，不是 Turn/Attempt 数。
+        # duration_s: 1200             # 有限数 >0，秒；20min=1200，7day=604800；不可写 "20min"/"7d"。
+      on_exhausted: cycle              # 有 stop 时必填；只能 cycle | error；无 stop 时必须省略这个键。
+      # cycle：耗尽后从头生成新 Session/Turn 身份；error：显式目标尚未满足就耗尽时失败。
+      # stop 是负载终止条件，准备/资源启动/收尾耗时可能使总墙钟时间更长。
+      # 到时可能留下 cancelled Session；最终 Run 也可能 cancelled，不代表丢弃已完成结果。
+      retry:                           # 可省略；省略时 max_attempts=1，不重试；四个 Scheduler 共用。
+        model: constant                # 默认 constant；当前唯一允许值，固定概率独立抽样。
+        probability: 1.0               # 默认 1.0；有限数 [0,1]；每次满足资格时是否再发一个 Attempt。
+        on_status: [failed]            # 默认 [failed]；非空、去重列表，元素只允许 succeeded/failed。
+        max_attempts: 3                # 默认 1；整数 >=1；包含首次请求，3 表示最多额外重发两次。
+        delay_s: 0.2                   # 默认 0.2；有限数 >=0，秒；两次 Attempt 之间的固定延迟。
+        # 失败还须 retryable/recoverable，成功须 recoverable；fatal error 不重发，cancelled 从不重发。
+        # 成功重发沿用本 Turn 开始前的上下文；最终 Attempt 决定 Turn 状态和主指标，全部 Attempt 都保存。
+      continue_on_cancel: false        # bool；默认 false；true 允许当前 Turn 被取消后继续本 Session 下一 Turn。
+      retain_partial: false            # bool；默认 false；是否保留部分实测响应供后续 live Turn 使用。
+      # retain_partial 不会修改当前请求事实；仅当仍会继续且使用 live 上下文时有实际作用。
+      # cancel:                        # 可选；省略时无概率取消；配置后必须选择一种输出触发条件。
+      #   model: constant              # 默认 constant；当前唯一允许值。
+      #   probability: 0.1             # 默认 1.0；有限数 [0,1]；逐 Attempt 抽样；0 完全不选中。
+      #   after_outputs:               # 可写整数 >=1，或下方闭区间对象；与 after_first_output_ms 互斥。
+      #     min: 3                     # 整数 >=1；范围下界，包含；没有默认值，写范围时必填。
+      #     max: 8                     # 整数 >=min；范围上界，包含；没有默认值，写范围时必填。
+      #   # after_first_output_ms: 200 # 另一种触发：有限数 >=0，毫秒；从首个有效输出开始计时。
+      # 未达到阈值即结束就不取消；一直没有首输出则定时器不启动；实际取消率可低于 probability。
+      # after_outputs 数的是输出事件，不是 token 数，也不是网络 chunk 数。
+      control: {}                      # 可选，默认 {}；固定故障/取消触发及期望结果断言，不用于概率抽样。
+      # 若需固定触发，请用下列内容替换 control: {}；不可与 cancel 同时配置输出触发键。
+      # control:
+      #   after_outputs: 3             # 可选整数 >=1；默认 null；与 after_first_output_ms 互斥。
+      #   # after_first_output_ms: 200 # 可选有限数 >=0，毫秒；默认 null；语义与 cancel 中的计时相同。
+      #   action: cancel               # 默认 cancel；仅 cancel | fail；触发时取消请求或注入失败事实。
+      #   expected_status: cancelled   # 默认 null；null | succeeded | failed | cancelled；每个 Attempt 的断言。
+      #   expected_http_status: 200    # 默认 null；null 或整数 [100,599]；预期 HTTP 状态码，不修改实际响应。
+      # 断言不改写实际状态；无需触发也可单独配置 expected_status/expected_http_status。
+      # 不要给概率取消配置 expected_status=cancelled，却误以为每个 Attempt 都必定取消。
+
+    # ---------- 其余三种 Scheduler：替换 plugin/settings，不把专用键混到当前单轮闭环 ----------
+    # A. 多轮闭环：接受任意非空 Session，真实多轮数据集中的单轮会话也可运行。
+    # plugin: multi-turn-closed-loop
+    # settings:
+    #   max_active_sessions: 16          # 必填整数 >=1，且必须 >=max_concurrency；同时活跃会话数上限。
+    #   max_concurrency: 8               # 必填整数 >=1；同时 active 的 Attempt 数上限。
+    #   stop: {duration_s: 1200}         # 与上面通用 stop 规则相同；每个 Trial 的持续时长，秒。
+    #   on_exhausted: cycle              # 有 stop 时必填；cycle | error。
+    #   # repetitions/retry/cancel/control/continue_on_cancel/retain_partial 同通用说明，均可配置。
+    #
+    # B. 单轮开环：每个 Session 恰好一个 Turn；由请求到达速率驱动。
+    # plugin: single-turn-open-loop
+    # settings:
+    #   request_rate: 5.0                # 必填有限数 >0，requests/s；重试也经过 request admission。
+    #   arrival_distribution: constant   # 默认 constant；仅 constant | poisson；固定间隔或指数间隔到达。
+    #   max_pending_requests: 256        # 必填整数 >=1；有界 pending 容量；排队溢出使 Run 失败。
+    #   max_concurrency: null            # 可选；默认无上限；null 或整数 >=1；设置后仍是带并发上限的开环。
+    #   stop: {duration_s: 60}           # 通用停止条件，单位秒。
+    #   on_exhausted: cycle              # 通用耗尽规则。
+    #   # 其他通用键与上面相同；此 Plugin 不接受 session_rate/max_active_sessions/max_pending_sessions。
+    #
+    # C. 多轮开环：会话到达与请求到达有两个独立时钟；后续 Turn 仍等待前一 Turn 结束。
+    # plugin: multi-turn-open-loop
+    # settings:
+    #   session_rate: 2.0                # 必填有限数 >0，sessions/s；新会话进入负载的目标速率。
+    #   request_rate: 8.0                # 必填有限数 >0，requests/s；所有 Turn/重试的请求目标速率。
+    #   arrival_distribution: constant   # 默认 constant；constant | poisson；全局 seed 控制随机性。
+    #   max_pending_sessions: 256        # 必填整数 >=1；待入场 Session 队列上限；溢出失败。
+    #   max_pending_requests: 256        # 必填整数 >=1；待请求 admission 数上限；溢出失败。
+    #   max_active_sessions: null        # 可选，默认无上限；null 或整数 >=1；并非请求并发数。
+    #   max_concurrency: null            # 可选，默认无上限；null 或整数 >=1；请求并发上限。
+    #   stop: {duration_s: 60}           # 通用停止条件，单位秒。
+    #   on_exhausted: cycle              # 通用耗尽规则。
+    #   # 其他通用键与上面相同；因数据需求/串行依赖/响应时延，实际速率可能达不到目标速率。
+
+    # ---------- Sweep：是四种 Scheduler 的 settings.sweep，不是额外 Plugin ----------
+    # values+slo 可逐点检查指定档位并记录最大达标值；不提前因 SLO 失败停止，也不插入新的并发点。
+    # search+slo 才会自适应选择中间点并复测边界；与 values 互斥。
+    # 可直接运行的固定点 SLO 示例见 scenarios/01–03，自适应搜索见 scenarios/09–11，均开启 Observation。
+    # 以下块放入 scheduler.settings；删除同 settings 中与 axis 同名的固定参数。
+    # 单轮闭环支持轴：max_concurrency。
+    # 多轮闭环支持轴：max_concurrency | max_active_sessions。
+    # 单轮开环支持轴：max_concurrency | request_rate。
+    # 多轮开环支持轴：max_concurrency | max_active_sessions | request_rate | session_rate。
+    # 非扫描轴的必填参数仍须填写；多轮闭环每个点都须 max_active_sessions>=max_concurrency。
+    # sweep:
+    #   axis: max_concurrency             # 必填；必须属于上述对应 Plugin 的枚举，不接受任意字符串。
+    #   values: [1, 2, 4, 8, 16]         # values/search 恰好选一；非空、无重复列表；按给定顺序逐点串行运行。
+    #   # max_* 轴值为整数 >=1；*_rate 为有限数 >0。没有“自动无限扫描”。
+    #   slo:                              # values 模式可省略；search 模式必填；所有规则一起判定。
+    #     window: overall                 # 默认 overall；五个枚举见 metrics.steady 注释。
+    #     min_samples: 10                 # 默认 1；整数 >=1；分布统计有效样本不足时 indeterminate。
+    #     # value/n/eligible_n 不通过此字段判分布有效样本数；指标 unavailable 同样不当作 pass。
+    #     rules:                          # 必填非空列表；每项的 metric/statistic/op/value 四键都必填。
+    #       - metric: ttft                # 当前 Metrics 目录中的名称；全部可选名/单位/统计项见文件末尾。
+    #         statistic: p99              # 必须属于该 metric 的支持列表；不是每个指标都支持 p99。
+    #         op: le                      # 仅 le(<=) | ge(>=)；按比较方向判定是否达标。
+    #         value: 1s                   # 有限非负裸数（指标本单位），或兼容的带单位字符串。
+    #       - metric: tpot                # 这里 tpot 的本单位为 ms，不能把裸数 50 误认为秒。
+    #         statistic: am               # am=算术均值；本指标也支持 p99/twm 等。
+    #         op: le                      # 要求均值不超过阈值。
+    #         value: 50ms                 # 时间可写 ns/us/ms/s/m/h，自动换算为指标单位，不支持 "min"/"day"。
+    # 数量/比例等无时间单位指标一般用裸数；ratio 50% 应写 0.5，不能写 "50%"。
+    # 速率单位字符串仅支持与指标单位相同的 tok/s、req/s、sessions/s；不能任意换算吞吐单位。
+    #
+    # 自适应搜索：将上面的 values 行删掉，换成以下 search（保留 axis 和 slo）：
+    # search:
+    #   min: 1                            # 必填，轴的搜索下界；max_* 用正整数，速率轴用有限正数。
+    #   max: 64                           # 必填，搜索上界；必须 min<=initial<=max。
+    #   initial: 8                        # 必填，首次探测点；与轴相同的数值类型。
+    #   resolution: 1                     # 必填 >0，停止搜索的轴区间精度；max_* 必须整数。
+    #   # 速率轴 resolution 不能小于该 max 的浮点可表示间距；不是时间间隔或速率采样周期。
+    #   max_trials: 30                    # 必填整数 >=1；实际 Trial 数预算，包含 repetitions，不是点数。
+    #   timeout_s: 1800                   # 必填有限数 >0；整次自适应搜索总超时，秒，不是单请求超时。
+    # 扫描到取消 Trial 可能提前结束；定时 stop 和概率 cancel 的影响见 scenarios/README.md。
+
+  metrics:                             # 计算公式/聚合窗口的归属；不从 Scheduler 配置自行重解释语义。
+    plugin: standard                   # 必填；当前唯一值 standard。
+    settings:
+      memory_limit: 512MB              # 默认 512MB；正整数字符串 + KB/MB/GB，大小写不敏感。
+      # 例如 64MB/1GB；不接受 0MB、1.5GB、512MiB；是 DuckDB 内存预算，不是整个进程 RSS 上限。
+      # temp_directory: /tmp/perf-benchmark-metrics  # 可选非空目录；默认 Host 创建的临时目录。
+      # 显式相对 temp_directory 当前相对进程工作目录 CWD，不是 YAML 目录；建议填绝对路径，支持 ~。
+      steady:                          # 可选对象；只影响稳态窗口选取，不改变原始 TTFT/TPOT 计时或发压负载。
+        min_ratio: 0.9                 # 默认 0.9；有限数 (0,1]；占用阈值为 ceil(target_concurrency*min_ratio)。
+        min_duration_s: 1.0            # 默认 1.0；有限数 >0，秒；满足占用阈值的连续段至少要这么长。
+      # 窗口固定产生：overall、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
+      # last30s=最后最多30秒；drop_first_20pct=裁掉整体时间轴前20%；不是删除前20%的请求数。
+      # steady_occupancy=满足阈值的最长连续稳态段；steady_strip_10pct=再裁去其首尾各10%。
+      # Scheduler 没有 target_concurrency 时稳态窗口可 unavailable，不能将无稳态误写为 0。
+      # 不存在 percentile_list/window_seconds/warmup_seconds 等可配置键。
+
+  saver:                               # 每个 Run 一个 SQLite 权威结果；不保存请求/响应正文和凭据。
+    plugin: sqlite                     # 必填；当前唯一值 sqlite。
+    settings:
+      path: debug/results/config-reference.db  # 必填非空路径；相对本 YAML，支持绝对路径和 ~。
+      # 唯一可配置键是 path；不支持 schema_version/migration/queue_capacity/batch_size/flush_interval。
+      # 旧 schema 直接拒绝；不要把同一数据库当作断点续跑配置或合并多个 Run 的配置。
+
+  exporter:                            # 从 ResultReader 读取已持久化结果，生成终端报告。
+    plugin: console                    # 必填；当前唯一值 console。
+    settings: {}                       # 不接受任何字段；输出 stdout 上的 Rich 表格，没有文件导出格式开关。
+
+# =============================================================================
+# 5. 当前 Standard Metrics 的完整 SLO 可选目录（代码生成，见下方追加内容）
+# metric 并非配置字段：在 sweep.slo.rules[].metric 中选择其名称。
+# n=有效样本数；eligible_n=符合条件样本数；am=算术均值；std=标准差；tm=截尾均值；
+# p1/p5/p10/p50/p90/p95/p99=分位数；min/max=极值；hm=调和均值；twm=时间加权均值。
+# 单值类只能用 value。具体指标是否可观测仍取决于协议/服务 usage/样本条件，不因列在目录就保证 available。
+#
+# 支持 statistic: value
+#   offered: 单位 requests
+#   admitted: 单位 requests
+#   succeeded: 单位 requests
+#   failed: 单位 requests
+#   cancelled: 单位 requests
+#   cancellation_rate: 单位 ratio
+#   policy_cancelled: 单位 attempts
+#   policy_cancellation_rate: 单位 ratio
+#   rejected: 单位 requests
+#   expired: 单位 requests
+#   success_rate: 单位 ratio
+#   goodput_qualified: 单位 requests
+#   workload_rps: 单位 req/s
+#   goodput_rate: 单位 req/s
+#   goodput_percentage: 单位 ratio
+#   total_prompt_tokens: 单位 tokens
+#   total_new_prompt_tokens: 单位 tokens
+#   total_cached_tokens: 单位 tokens
+#   total_completion_tokens: 单位 tokens
+#   mean_input_tokens: 单位 tokens/request
+#   mean_output_tokens: 单位 tokens/request
+#   workload_prompt: 单位 tok/s
+#   workload_new_prompt: 单位 tok/s
+#   workload_cached_prompt: 单位 tok/s
+#   workload_completion: 单位 tok/s
+#   workload_total: 单位 tok/s
+#   target_concurrency: 单位 requests
+#   target_active_sessions: 单位 sessions
+#   attempts: 单位 attempts
+#   retries: 单位 attempts
+#   failed_attempts: 单位 attempts
+#   cancelled_attempts: 单位 attempts
+#   token_cache_observable_requests: 单位 requests
+#   token_cache_hit_requests: 单位 requests
+#   token_cache_observation_rate: 单位 ratio
+#   token_cache_request_hit_rate: 单位 ratio
+#   token_cache_token_hit_rate: 单位 ratio
+#   successful_concurrency: 单位 requests
+#   actual_in_flight_concurrency: 单位 requests
+#   actual_active_sessions: 单位 sessions
+#   sessions_started: 单位 sessions
+#   sessions_completed: 单位 sessions
+#   sessions_failed: 单位 sessions
+#   session_completed_turns_total: 单位 turns
+#   session_expected_turns_total: 单位 turns
+#   session_incomplete_count: 单位 sessions
+#   target_session_rate: 单位 sessions/s
+#   actual_session_rate: 单位 sessions/s
+#   target_request_rate: 单位 req/s
+#   actual_request_rate: 单位 req/s
+#   scheduler_lag: 单位 ms
+#   session_queue_delay: 单位 ms
+#   request_queue_delay: 单位 ms
+#   session_pending_depth: 单位 sessions
+#   request_pending_depth: 单位 requests
+#   drain_duration: 单位 ms
+#   partial_sessions: 单位 sessions
+#   demand_limited: 单位 boolean
+#   session_success_rate: 单位 ratio
+#
+# 支持 statistic: n, eligible_n, am, std, tm, p1, p5, p10, p50, p90, p95, p99, min, max
+#   input_tokens: 单位 tokens
+#   output_tokens: 单位 tokens
+#   ttft: 单位 s
+#   itl: 单位 ms
+#   e2e: 单位 s
+#   turn_total_duration: 单位 ms
+#   time_to_last_output: 单位 ms
+#   response_drain: 单位 ms
+#   session_duration: 单位 ms
+#   session_turns: 单位 turns
+#   session_first_turn_ttft: 单位 s
+#   session_subsequent_turn_ttft: 单位 s
+#
+# 支持 statistic: n, eligible_n, am, std, tm, p1, p5, p10, p50, p90, p95, p99, min, max, twm
+#   tpot: 单位 ms
+#
+# 支持 statistic: n, eligible_n, am, std, tm, p1, p5, p10, p50, p90, p95, p99, min, max, hm, twm
+#   prefill_throughput: 单位 tok/s
+#   decode_throughput: 单位 tok/s
+#
+# 可绑定的 Hook 事件完整列表（只有 before_start 是 inline，其余均为 background）：
+#   executor.bound: background
+#   exporter.output.completed: background
+#   handler.failed: background
+#   loader.batch.loaded: background
+#   loader.record.invalid: background
+#   metrics.calculated: background
+#   metrics.unavailable: background
+#   normalization.batch.completed: background
+#   normalization.record.failed: background
+#   request.cancelled: background
+#   request.completed: background
+#   request.failed: background
+#   request.first_output: background
+#   request.queued: background
+#   request.started: background
+#   run.before_start: inline
+#   run.cancelled: background
+#   run.completed: background
+#   run.failed: background
+#   run.preparing: background
+#   run.started: background
+#   runtime.close.completed: background
+#   runtime.close.failed: background
+#   runtime.close.started: background
+#   runtime.created: background
+#   runtime.prepare.completed: background
+#   runtime.prepare.failed: background
+#   runtime.prepare.started: background
+#   saver.artifact.created: background
+#   saver.transaction.committed: background
+#   saver.transaction.rolled_back: background
+#   saver.transaction.started: background
+#   scheduler.concurrency.changed: background
+#   scheduler.queue.changed: background
+#   scheduler.worker.started: background
+#   scheduler.worker.stopped: background
+#   selector.batch.completed: background
+#   selector.completed: background
+#   session.completed: background
+#   session.started: background
+#   trial.before_start: inline
+#   trial.completed: background
+#   trial.started: background
+#   turn.attempt.cancelled: background
+#   turn.attempt.completed: background
+#   turn.attempt.failed: background
+#   turn.attempt.started: background
+#   turn.cancelled: background
+#   turn.completed: background
+#   turn.failed: background
+#   turn.started: background
+#   usage.received: background
+#
+# =============================================================================
+# 6. 以下是固定机制，不是用户配置字段
+# =============================================================================
+# - Metrics 与 Saver 输入队列各 8192 条实际记录，每批最多 100 条，首条后最多等 100ms 组批。
+# - SQLite writer 单线程独占、每批事务提交；flush 等待提交；错误/过载使 Run 失败并保留已提交结果。
+# - Scheduler 的 ready_capacity 由所选 Plugin 根据并发或 pending 请求上限推导，不是独立 settings。
+# - on_exhausted=cycle 控制数据重放，不表示失败后自动重启 Run，也不表示进程崩溃后续跑。
+# - 当前没有用户可配置的 drain_timeout、durations: [20min]、retry exponential/backoff/jitter。
+# - 没有顶层 plugins/streaming 配置，没有配置中 module/class_path 自动注册 Stage 的入口。
+# - 没有返回正文落盘开关，没有并行 JSONL/JSON Run 结果，也没有动态 schema migration。
+# - 非流式/非文本/缺 token usage 等不可观测条件会保留 availability/reason，不接受“用 0 补齐”。
+# - Trace 采样与后台 Hook 是诊断路径；指标公式、请求事实、失败/取消/retry 事实不受其采样率影响。
+# - Grafana/Prometheus 历史保留时间等属于 examples/observation 的独立平台配置，不放在本 YAML。
+# - 7 天持续压测写 stop.duration_s: 604800；长短连接选 executor.connection_scope，不用新建 Scheduler。
+#
+# 校验依据：core/observation.py、core/logging.py、pipeline/hooks.py、runtime/events.py、
+# pipeline/contracts/executor.py、pipeline/scenarios.py、pipeline/sweep.py、各 Plugin 的 settings parser。
+# 更详细的调度/计时语义见 docs/plugin-runtime.md、docs/architecture.md、docs/observation.md。

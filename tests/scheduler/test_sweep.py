@@ -252,7 +252,7 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
                 for index in range(2):
                     session = Session(id=f"s{index}", turns=[
                         Turn(id=f"s{index}t{turn}", ordinal=turn, request_payload_ref=PayloadRef(0, 1))
-                        for turn in range(instance.expected_turns)
+                        for turn in range(3 if name.startswith("multi-turn") else 1)
                     ])
                     session.link()
                     yield session

@@ -205,6 +205,9 @@ Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin
 
 #### 全局概率重发与取消
 
+单轮 Scheduler 严格要求每个 Session 一个 Turn；多轮 Scheduler 接受任意非空 Session，
+包括真实会话集中的单轮会话。同一 Session 的 Turn 仍严格串行，不要求不同 Session 的轮数相同。
+
 四个 Scheduler Plugin 共用全局 `settings.retry` / `settings.cancel`，不解析数据集场景字段、
 不注入 HTTP header，也不通过 Hook 改变请求控制。两者独立选择 `model`，当前只接受
 `constant`：每次以固定概率独立抽样，不保证有限样本的精确比例。实现复用 Python 标准库

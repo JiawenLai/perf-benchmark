@@ -1,0 +1,79 @@
+# 每个并发点执行 100 个 Session；run.py --smoke 缩短为 8 个。
+name: 03-sweep-multiturn-sharegpt
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 9464
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/sharegpt.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: ~/.cache/perf-benchmark/datasets
+  normalization:
+    plugin: sharegpt
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+      multi_turn: true
+      live_continuation: false
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_salt_on_cycle: false
+      request_defaults:
+        max_tokens: 256
+  scheduler:
+    plugin: multi-turn-closed-loop
+    settings:
+      max_active_sessions: 16
+      sweep:
+        axis: max_concurrency
+        values:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        slo:                         # 可与 values 一起使用；每个并发点都检查全部规则。
+          window: overall            # 使用正式整体窗口；不回退到其他窗口。
+          min_samples: 5             # 演示用最低有效样本数；不足为 indeterminate，不算通过。
+          # 正式压测按稳定性要求提高 min_samples，并同步提高 stop.session_count；smoke 不改 SLO。
+          rules:                     # AND：所有规则达标才通过；下面阈值为可修改的演示值。
+            - {metric: ttft, statistic: p99, op: le, value: 1s}
+            - {metric: tpot, statistic: am, op: le, value: 50ms}
+            - {metric: e2e, statistic: p99, op: le, value: 5s}
+            - {metric: success_rate, statistic: value, op: ge, value: 0.99}
+      stop:
+        session_count: 100
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/03-sweep-multiturn-sharegpt.db
+  exporter:
+    plugin: console

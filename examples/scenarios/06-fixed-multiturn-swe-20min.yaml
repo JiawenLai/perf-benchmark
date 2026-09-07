@@ -1,0 +1,63 @@
+# 通过 run.py 一键启动 mock；真实服务请修改 executor 并使用 --real。
+name: 06-fixed-multiturn-swe-20min
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 9464
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../../../swe_bench_openai_new_matched_v6
+      split: train
+      batch_rows: 32
+      cache_dir: ~/.cache/perf-benchmark/datasets
+  normalization:
+    plugin: openai-messages
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+      multi_turn: true
+      live_continuation: false
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_salt_on_cycle: false
+      request_defaults:
+        max_tokens: 256
+  scheduler:
+    plugin: multi-turn-closed-loop
+    settings:
+      max_active_sessions: 16
+      max_concurrency: 16
+      stop:
+        duration_s: 1200
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/06-fixed-multiturn-swe-20min.db
+  exporter:
+    plugin: console

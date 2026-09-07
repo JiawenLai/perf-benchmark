@@ -1,0 +1,3 @@
+{"id": "mock-swe-0", "token_name": "mock-swe-session", "created": "2026-09-07T00:00:00Z", "messages": [{"role": "user", "content": "Inspect example revision 0."}], "response_body_content": "Example recorded response."}
+{"id": "mock-swe-1", "token_name": "mock-swe-session", "created": "2026-09-07T00:00:01Z", "messages": [{"role": "user", "content": "Inspect example revision 1."}], "response_body_content": "Example recorded response."}
+{"id": "mock-swe-2", "token_name": "mock-swe-session", "created": "2026-09-07T00:00:02Z", "messages": [{"role": "user", "content": "Inspect example revision 2."}], "response_body_content": "Example recorded response."}

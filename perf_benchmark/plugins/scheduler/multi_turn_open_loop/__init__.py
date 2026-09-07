@@ -48,7 +48,7 @@ def _validate(settings):
     settings_parser=validate,
 )
 class MultiTurnOpenLoopScheduler(SchedulerBase):
-    expected_turns = 2
+    expected_turns = None
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
         return StandardTurnStrategy(

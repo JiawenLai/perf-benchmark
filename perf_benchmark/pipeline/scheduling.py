@@ -360,7 +360,7 @@ async def run_workload(
     plan: TrialPlan,
     ctx: SchedulerContext,
     *,
-    expected_turns: int,
+    expected_turns: int | None,
 ) -> None:
     active_limit = plan.load_profile.max_active_sessions
     pending_limit = plan.resources.max_pending_sessions
@@ -388,10 +388,12 @@ async def run_workload(
                 if strategy.deadline_ns is not None and perf_counter_ns() >= strategy.deadline_ns:
                     termination_reason = "duration_elapsed"
                     break
-                if len(session.turns) != expected_turns:
+                if not session.turns or (
+                    expected_turns is not None and len(session.turns) != expected_turns
+                ):
                     raise ValueError(
                         f"{plan.load_profile.mode} received a Session with "
-                        f"{len(session.turns)} Turns; expected {expected_turns}"
+                        f"{len(session.turns)} Turns; expected {expected_turns or 'at least 1'}"
                     )
                 admission = await strategy.offer_session()
                 try:
@@ -505,7 +507,7 @@ async def run_workload(
 
 
 class SchedulerBase(SchedulerPlugin):
-    expected_turns: int
+    expected_turns: int | None
 
     def __init__(self, settings: object) -> None:
         if not isinstance(settings, Mapping):

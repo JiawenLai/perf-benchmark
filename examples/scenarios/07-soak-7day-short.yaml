@@ -1,0 +1,73 @@
+# 通过 run.py 一键启动 mock；真实服务请修改 executor 并使用 --real。
+name: 07-soak-7day-short
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 9464
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../../../open_qa.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: ~/.cache/perf-benchmark/datasets
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      connection_scope: request
+      cache_salt_on_cycle: false
+      request_defaults:
+        max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 16
+      stop:
+        duration_s: 604800
+      on_exhausted: cycle
+      repetitions: 1
+      retry:
+        model: constant
+        on_status:
+        - failed
+        probability: 1.0
+        max_attempts: 3
+        delay_s: 0.5
+      cancel:
+        model: constant
+        probability: 0.1
+        after_outputs:
+          min: 3
+          max: 8
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/07-soak-7day-short.db
+  exporter:
+    plugin: console

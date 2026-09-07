@@ -1,0 +1,92 @@
+# 自适应 SLO 并发搜索；search 与 values 互斥。所有 Trial 开启 observation。
+# 每点 100 个 Session；--smoke 改为 8 个；阈值仅为演示，按目标服务要求修改。
+# Mock 上限 16 若全部通过，结果是 upper_limit_passed，不是实际容量上限。
+# 当前 LongBench/ShareGPT 是格式样例；正式压测请替换完整数据。
+name: 10-slo-search-single-longbench
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 9464
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/longbench_v1.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: ~/.cache/perf-benchmark/datasets
+  normalization:
+    plugin: longbench_v1
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+      output_tokens: 256
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_salt_on_cycle: false
+      request_defaults:
+        max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      sweep:
+        axis: max_concurrency
+        search:
+          min: 1              # 最低并发，整数 >=1。
+          max: 16             # 最高并发；多轮时不得超过 max_active_sessions。
+          initial: 1          # 从 1 开始；通过则倍增至 2/4/8/16，失败时缩小区间。
+          resolution: 1       # 通过/失败边界间距达到 1 后复测确认。
+          max_trials: 20      # 总 Trial 预算，包含 repetitions 和最终复测。
+          timeout_s: 1800     # 整次搜索最多 30 分钟，不是每个请求的超时。
+        slo:
+          window: overall
+          min_samples: 5      # 演示值；有效样本不足为 indeterminate；smoke 不改 SLO。
+          rules:
+          - metric: ttft
+            statistic: p99
+            op: le
+            value: 1s
+          - metric: tpot
+            statistic: am
+            op: le
+            value: 50ms
+          - metric: e2e
+            statistic: p99
+            op: le
+            value: 5s
+          - metric: success_rate
+            statistic: value
+            op: ge
+            value: 0.99
+      stop:
+        session_count: 100
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/10-slo-search-single-longbench.db
+  exporter:
+    plugin: console

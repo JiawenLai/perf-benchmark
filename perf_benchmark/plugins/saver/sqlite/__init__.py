@@ -64,7 +64,8 @@ _CHANGE_RECORDS = {
 def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str | None]:
     values = {
         name[:-5] if name.endswith("_json") else name:
-        orjson.loads(row[name]) if name.endswith("_json") else row[name] for name in row.keys()
+        orjson.loads(row[name]) if name.endswith("_json") and row[name] is not None else row[name]
+        for name in row.keys()
     }
     run_id, trial_id = values["run_id"], values.get("trial_id")
     if values.get("scope") == "trial":

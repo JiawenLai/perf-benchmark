@@ -16,6 +16,31 @@ from perf_benchmark.pipeline.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 
 
+async def test_incremental_reader_preserves_absent_trial_comparison(tmp_path, stage_context):
+    from perf_benchmark.pipeline.contracts.facts import (
+        LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
+    )
+    from perf_benchmark.pipeline.contracts.results import TrialFactRecord
+
+    run = Run(id="run", name="no-comparison")
+    path = tmp_path / "result.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    try:
+        trial = Trial(id="trial", run_id=run.id)
+        trial.start()
+        trial.finish()
+        fact = TrialFact(trial.id, trial.status, LoadProfile("single-turn-closed-loop"),
+                         ResourceLimits(1, 1, 1), None, RepetitionPlan(), TrialSchedulingFact())
+        await sink.write_trial(trial, fact)
+        await sink.flush()
+        reader = await asyncio.to_thread(SQLiteResultReader, path)
+        page = await asyncio.to_thread(reader.read_changes)
+        records = [change.record for change in page.changes if isinstance(change.record, TrialFactRecord)]
+        assert records == [TrialFactRecord(fact)]
+    finally:
+        await sink.close()
+
+
 async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, stage_context):
     run = Run(id="run", name="changes")
     path = tmp_path / "result.db"

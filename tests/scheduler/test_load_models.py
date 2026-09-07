@@ -120,14 +120,15 @@ async def test_single_turn_closed_loop_merges_serial_sweep():
     assert all(fact.completed_sessions == 4 for fact in trials.scheduling)
 
 
-async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_limit():
+@pytest.mark.parametrize("turns", [1, 2, 7])
+async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_limit(turns):
     settings = {
         "max_active_sessions": 100,
         "max_concurrency": 10,
         "stop": {"session_count": 100},
         "on_exhausted": "error",
     }
-    trials = _Trials(100, turns=2, delay=0.01)
+    trials = _Trials(100, turns=turns, delay=0.01)
     await _plugin("multi-turn-closed-loop", settings).schedule(trials, _ctx())
 
     assert trials.maximum == 100
@@ -135,7 +136,8 @@ async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_lim
     assert trials.plans[0].load_profile.max_concurrency == 10
 
 
-async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact():
+@pytest.mark.parametrize("turns", [2, 5])
+async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(turns):
     settings = {
         "session_rate": 200,
         "request_rate": 100,
@@ -146,7 +148,7 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
         "stop": {"session_count": 3},
         "on_exhausted": "error",
     }
-    trials = _Trials(3, turns=2, delay=0, execute_attempts=True)
+    trials = _Trials(3, turns=turns, delay=0, execute_attempts=True)
 
     await _plugin("multi-turn-open-loop", settings).schedule(trials, _ctx())
 
@@ -160,7 +162,7 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
     assert [
         second.target_ns - first.target_ns
         for first, second in zip(
-            trials.attempt_admissions[::2], trials.attempt_admissions[1::2]
+            trials.attempt_admissions[::turns], trials.attempt_admissions[1::turns]
         )
     ] == [10_000_000] * 3
 
@@ -175,7 +177,7 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
         fact.offered_attempts,
         fact.admitted_attempts,
         fact.completed_attempts,
-    ) == (6, 6, 6)
+    ) == (3 * turns, 3 * turns, 3 * turns)
     assert fact.demand_exhausted is True
     assert fact.demand_limited is False
     assert fact.termination_reason == "session_count_reached"
@@ -188,6 +190,18 @@ def test_registry_exposes_only_four_explicit_scheduler_plugins():
         "single-turn-closed-loop",
         "single-turn-open-loop",
     )
+
+
+@pytest.mark.parametrize("name,settings,turns", [
+    ("single-turn-closed-loop", {"max_concurrency": 1}, 2),
+    ("single-turn-open-loop", {"request_rate": 10, "max_pending_requests": 2}, 3),
+    ("multi-turn-closed-loop", {"max_active_sessions": 1, "max_concurrency": 1}, 0),
+    ("multi-turn-open-loop", {"session_rate": 10, "request_rate": 10,
+                              "max_pending_sessions": 2, "max_pending_requests": 2}, 0),
+])
+async def test_schedulers_reject_invalid_session_shapes(name, settings, turns):
+    with pytest.raises(ValueError, match="received a Session"):
+        await _plugin(name, settings).schedule(_Trials(1, turns=turns), _ctx())
 
 
 @pytest.mark.parametrize(
