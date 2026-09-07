@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "b8adb33f-b333-42fe-92c0-67e1d90382c9",
+  "name": "perf-benchmark-refactored",
+  "path": "/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/.zvec-grep",
+  "rootPaths": [
+    {
+      "absolutePath": "/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored",
+      "recursive": true
+    }
+  ],
+  "indexPolicy": "enabled",
+  "embedding": {
+    "provider": "local",
+    "model": "potion-code-16m-v2",
+    "dimension": 256,
+    "metric": "cosine"
+  },
+  "indexVersion": 1,
+  "createdTime": 1788532521798,
+  "updatedTime": 1788768375374,
+  "embeddingRuntime": {
+    "device": "auto"
+  }
+}
