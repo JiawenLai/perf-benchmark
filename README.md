@@ -65,6 +65,17 @@ Duplex 扩展已由最小协议适配器契约测试覆盖，正式执行插件�
 Plugin 责任、Hook 边界与重试/取消语义见 [架构说明](docs/architecture.md) 和
 [Plugin runtime 契约](docs/plugin-runtime.md)。
 
+配置顶层 `seed: 42` 是工具随机行为的唯一种子入口，省略时为 `0`，只接受整数（拒绝 bool）。
+它控制开环到达、重试、取消及取消阈值、统计 bootstrap、Trace 采样和离线数据生成；
+Run 的 metadata 会记录实际 seed。各 Stage settings 不再单独配置 seed。
+相同输入与 seed 可以复现随机选择；服务响应和实际运行时序仍受被测系统影响。
+Run/数据库唯一 ID 和缓存隔离密钥继续独立生成，不受 seed 控制。
+
+Scheduler 的 `retry`、`cancel` 可分别选择 `model: constant` 固定概率模型，配置独立的
+`probability`，统一使用配置顶层 `seed`。成功后重发使用 `retry.on_status: [succeeded]`，取消的
+`after_outputs` 支持固定值或 `{min: 3, max: 20}` 均匀整数范围。无需修改数据集，
+参见 [概率重发与取消示例](examples/openqa-probability.yaml)。
+
 Executor settings 配置 model、stream、headers，`request_defaults` 配置 temperature 等请求参数；
 [完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
 覆盖该 Trial 的请求参数并切换为非流式。逐 Turn / Attempt 的动态请求由 Executor Plugin 构造。

@@ -851,7 +851,7 @@ async def client(args, url):
                 strategy = StandardTurnStrategy(
                     scheduler_binding.settings,
                     plan,
-                    perf_counter_ns(), reuse_session_arrival=False,
+                    perf_counter_ns(), seed=ctx.seed, reuse_session_arrival=False,
                 )
                 engine = ExecutionEngine(
                     run,

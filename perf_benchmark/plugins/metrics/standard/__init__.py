@@ -51,8 +51,8 @@ class StandardMetrics:
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
 
-    def create_backend(self) -> StandardMetricsBackend:
-        return StandardMetricsBackend(self.settings)
+    def create_backend(self, *, seed: int) -> StandardMetricsBackend:
+        return StandardMetricsBackend(self.settings, seed=seed)
 
 
 __all__ = ["StandardMetrics", "parse_settings"]

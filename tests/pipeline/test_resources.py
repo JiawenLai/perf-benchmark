@@ -116,7 +116,7 @@ def pipeline_resources(*, fail=None, cancel=None):
         def __init__(self, settings):
             pass
 
-        def create_backend(self):
+        def create_backend(self, *, seed: int):
             return self
 
         def open(self):
@@ -498,7 +498,7 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
     plan = next(iter(plugin.trial_plans()))
     execution = TrialExecution(sessions(), Runner())
     ctx = SchedulerContext(CancellationToken())
-    strategy = plugin.create_strategy(plan, perf_counter_ns())
+    strategy = plugin.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
     running = asyncio.create_task(
         run_workload(execution, strategy, plan, ctx, expected_turns=1)
     )
@@ -563,7 +563,7 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
     plan = next(iter(plugin.trial_plans()))
     execution = TrialExecution(sessions(), Runner())
     ctx = SchedulerContext(CancellationToken())
-    strategy = plugin.create_strategy(plan, perf_counter_ns())
+    strategy = plugin.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
 
     with pytest.raises(ValueError, match="worker failure with full pending queue") as retained:
         await asyncio.wait_for(

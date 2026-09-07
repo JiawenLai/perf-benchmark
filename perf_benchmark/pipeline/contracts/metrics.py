@@ -44,7 +44,7 @@ class MetricsBackend(Protocol):
 
 
 class MetricsPlugin(Protocol):
-    def create_backend(self) -> MetricsBackend: ...
+    def create_backend(self, *, seed: int) -> MetricsBackend: ...
 
 
 class MetricsCollector(MeasurementRecorder, Protocol):

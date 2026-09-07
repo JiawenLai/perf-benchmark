@@ -75,14 +75,16 @@ class TraceContext:
     sampled: bool
 
     @classmethod
-    def create(cls, run_id: str, turn_id: str, attempt: int, rate: float) -> "TraceContext":
+    def create(cls, run_id: str, turn_id: str, attempt: int, rate: float, *,
+               seed: int, session_ordinal: int, turn_ordinal: int) -> "TraceContext":
         # Length-prefixed run identity prevents ambiguous concatenation; IDs are
         # reproducible across replay, but isolated between Runs.
         identity = f"{len(run_id)}:{run_id}{turn_id}".encode()
         trace = blake2b(identity, digest_size=16).hexdigest()
         parent = blake2b(identity + b":turn", digest_size=8).hexdigest()
         span = blake2b(identity + f":attempt:{attempt}".encode(), digest_size=8).hexdigest()
-        return cls(trace, span, parent, int(trace, 16) < int(rate * (1 << 128)))
+        sampling = blake2b(f"{seed}:trace:{session_ordinal}:{turn_ordinal}".encode(), digest_size=16)
+        return cls(trace, span, parent, int.from_bytes(sampling.digest()) < int(rate * (1 << 128)))
 
     @property
     def traceparent(self) -> str:

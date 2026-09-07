@@ -6,6 +6,7 @@ import pyarrow as pa
 
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.core.tokenization import ModelTokenizer
+from perf_benchmark.core.validation import random_seed
 
 from .common import RowsWriter, local_path, positive, publish_directory, read_yaml, write_yaml
 from .compare import compare
@@ -65,6 +66,7 @@ def stats(sessions, tokenizer, destination, baseline, context_tokens):
 async def execute(command, config_path, output=None):
     config_path = Path(config_path).resolve()
     config, base = read_yaml(config_path), config_path.parent
+    config["seed"] = random_seed(config.get("seed", 0))
     if command == "compare":
         return await threaded(compare, config, base)
     model = config["model"]

@@ -27,16 +27,16 @@ def test_defaults_and_frozen_configuration():
 
 
 def test_trace_identity_is_stable_across_retries_and_replay():
-    first = TraceContext.create("run", "turn", 1, .01)
-    retry = TraceContext.create("run", "turn", 2, .01)
-    assert first == TraceContext.create("run", "turn", 1, .01)
+    first = TraceContext.create("run", "turn", 1, .01, seed=0, session_ordinal=0, turn_ordinal=0)
+    retry = TraceContext.create("run", "turn", 2, .01, seed=0, session_ordinal=0, turn_ordinal=0)
+    assert first == TraceContext.create("run", "turn", 1, .01, seed=0, session_ordinal=0, turn_ordinal=0)
     assert (first.trace_id, first.parent_span_id, first.sampled) == (
         retry.trace_id, retry.parent_span_id, retry.sampled,
     )
     assert first.span_id != retry.span_id
-    assert first.trace_id != TraceContext.create("other", "turn", 1, .01).trace_id
-    assert not TraceContext.create("run", "turn", 1, 0).sampled
-    assert TraceContext.create("run", "turn", 1, 1).sampled
+    assert first.trace_id != TraceContext.create("other", "turn", 1, .01, seed=0, session_ordinal=0, turn_ordinal=0).trace_id
+    assert not TraceContext.create("run", "turn", 1, 0, seed=0, session_ordinal=0, turn_ordinal=0).sampled
+    assert TraceContext.create("run", "turn", 1, 1, seed=0, session_ordinal=0, turn_ordinal=0).sampled
     assert first.traceparent == f"00-{first.trace_id}-{first.span_id}-{'01' if first.sampled else '00'}"
 
 
@@ -51,3 +51,15 @@ def test_clock_conversion_does_not_follow_wall_clock_jumps(monkeypatch):
     monkeypatch.setattr(clock, "time_ns", lambda: -100000)
     assert anchor.unix(120) - anchor.unix(110) == 10
     assert anchor.unix(120) == 1015
+
+
+def test_trace_sampling_replays_across_runs_and_uses_global_seed():
+    def traces(run, seed):
+        return [TraceContext.create(run, f"{run}-turn-{i}", 1, .5,
+                                   seed=seed, session_ordinal=i, turn_ordinal=0)
+                for i in range(100)]
+    first, replay, changed = traces("first", 42), traces("replay", 42), traces("first", 43)
+    assert [trace.sampled for trace in first] == [trace.sampled for trace in replay]
+    assert [trace.sampled for trace in first] != [trace.sampled for trace in changed]
+    assert all(a.trace_id != b.trace_id for a, b in zip(first, replay))
+    assert all(a.trace_id == b.trace_id for a, b in zip(first, changed))

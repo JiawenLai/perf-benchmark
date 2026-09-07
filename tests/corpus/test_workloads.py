@@ -370,3 +370,13 @@ def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_
     runs[0]["conditions_verified"] = False
     assert comparison.compare_performance(runs, tmp_path)["status"] == "not_comparable"
     assert comparison.compare_performance(runs[:2], tmp_path)["status"] == "not_comparable"
+
+
+async def test_generation_default_seed_matches_zero_and_changes_content(tmp_path, model, offline):
+    value = recipe(model)
+    del value["seed"]
+    default = await produce(tmp_path, value, "default")
+    zero = await produce(tmp_path, {**value, "seed": 0}, "zero")
+    other = await produce(tmp_path, {**value, "seed": 1}, "other")
+    assert (default / "data.parquet").read_bytes() == (zero / "data.parquet").read_bytes()
+    assert decoded_rows(default) != decoded_rows(other)

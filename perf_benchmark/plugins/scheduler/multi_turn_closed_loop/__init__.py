@@ -32,9 +32,9 @@ def validate(settings):
 class MultiTurnClosedLoopScheduler(SchedulerBase):
     expected_turns = 2
 
-    def create_strategy(self, plan: TrialPlan, started_ns: int) -> StandardTurnStrategy:
+    def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
         return StandardTurnStrategy(
-            self.settings, plan, started_ns, reuse_session_arrival=False,
+            self.settings, plan, started_ns, seed=seed, reuse_session_arrival=False,
         )
 
     def trial_plans(self):

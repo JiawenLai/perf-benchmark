@@ -4,6 +4,12 @@ import math
 from typing import Literal, overload
 
 
+def random_seed(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("seed must be an integer")
+    return value
+
+
 @overload
 def positive_int(value: object, name: str, *, optional: Literal[False] = False) -> int: ...
 @overload

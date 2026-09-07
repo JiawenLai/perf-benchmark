@@ -34,7 +34,7 @@ def assert_same(actual, expected):
 
 
 def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
-    backend = StandardMetrics({}).create_backend()
+    backend = StandardMetrics({}).create_backend(seed=0)
     backend.open()
     appended = []
     original = backend._append
@@ -73,7 +73,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         facts.append(TurnFact(**values))
     backend = StandardMetrics(
         {"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}
-    ).create_backend()
+    ).create_backend(seed=0)
     backend.open()
     try:
         updates = backend.consume(

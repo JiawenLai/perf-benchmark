@@ -127,7 +127,7 @@ class MetricsRuntime:
         *,
         publish_results: ResultPublisher,
     ):
-        runtime = cls(plugin.create_backend(), ctx, publish_results)
+        runtime = cls(plugin.create_backend(seed=ctx.seed), ctx, publish_results)
         await runtime.writer.start()
         return runtime
 

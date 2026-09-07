@@ -204,3 +204,7 @@ PERF_BENCHMARK_OBSERVATION_STACK=trace uv run --extra observation pytest -q test
 完整 Compose 已就绪时把变量设为 `1`，还会验证 Alloy 在 Trial 结束前采集请求指标并送入 Prometheus。
 此测试会临时监听 `0.0.0.0:9464` 供 Docker Desktop 访问；不要与其他 Observer 同时运行。
 `tests/observation/test_stack.py` 另外验证引擎 metrics fixture 动态发现、OTLP 日志到 Loki 和真实 Alloy CPU Profile。
+
+Trace 采样使用配置顶层 `seed`（默认 0）及 Session/Turn ordinal 派生，
+同一输入与 seed 跨 Run 复现采样选择，同一 Turn 的重试共享采样决定。
+Trace/Span ID 仍保留 Run 隔离身份；seed 不改变身份生成规则。

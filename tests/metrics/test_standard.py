@@ -632,7 +632,7 @@ def test_measurement_windows_are_time_windows() -> None:
 
 
 def test_repetition_statistics_cover_all_nine_summaries() -> None:
-    summary = repetition_statistics([1.0, 2.0, 3.0], "point")
+    summary = repetition_statistics([1.0, 2.0, 3.0], "point", seed=0)
     assert set(summary) == {
         "median",
         "mean",
@@ -697,3 +697,13 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
     finally:
         await collector.close()
         await runtime.close()
+
+
+def test_bootstrap_replays_same_samples_and_responds_to_seed():
+    samples = [float(i * i) for i in range(100)]
+    first = repetition_statistics(samples, "point:overall:ttft:p95", seed=42)
+    replay = repetition_statistics(list(reversed(samples)), "point:overall:ttft:p95", seed=42)
+    changed = repetition_statistics(samples, "point:overall:ttft:p95", seed=43)
+    assert first == replay
+    assert first != changed
+    assert all(first[key] == changed[key] for key in first if not key.startswith("bootstrap_"))

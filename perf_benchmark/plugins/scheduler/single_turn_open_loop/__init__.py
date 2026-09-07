@@ -35,9 +35,9 @@ def validate(settings):
 class SingleTurnOpenLoopScheduler(SchedulerBase):
     expected_turns = 1
 
-    def create_strategy(self, plan: TrialPlan, started_ns: int) -> StandardTurnStrategy:
+    def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
         return StandardTurnStrategy(
-            self.settings, plan, started_ns, reuse_session_arrival=True,
+            self.settings, plan, started_ns, seed=seed, reuse_session_arrival=True,
         )
 
     def trial_plans(self):

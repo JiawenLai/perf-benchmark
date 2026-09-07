@@ -203,8 +203,9 @@ def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConn
 
 
 class StandardMetricsBackend:
-    def __init__(self, settings: Mapping) -> None:
+    def __init__(self, settings: Mapping, *, seed: int) -> None:
         self.settings = settings
+        self.seed = seed
         steady = settings.get("steady", {})
         if not isinstance(steady, Mapping):
             raise ValueError("metrics steady settings must be an object")
@@ -543,7 +544,8 @@ class StandardMetricsBackend:
                 summaries = (
                     repetition_statistics(
                         values,
-                        f"{run_id}:{point_id}:{window}:{metric}:{statistic}:2024",
+                        f"{point_id}:{window}:{metric}:{statistic}",
+                        seed=self.seed,
                     )
                     if available
                     else {name: None for name in REPETITION_STATISTICS}

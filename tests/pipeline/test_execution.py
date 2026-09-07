@@ -9,7 +9,7 @@ from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import SessionAdmission, StopPlan, TrialPlan
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.scheduling import StandardTurnStrategy
+from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, parse_common_settings
 
 
 def _strategy(*, concurrency=8, pending=64, settings=None):
@@ -25,15 +25,15 @@ def _strategy(*, concurrency=8, pending=64, settings=None):
         ),
     )
     return StandardTurnStrategy(
-        {
+        parse_common_settings({
             "retry": {"max_attempts": 1, "delay_s": 0.2},
             "control": {},
             "continue_on_cancel": False,
             "retain_partial": False,
             **(settings or {}),
-        },
+        }, allowed=set()),
         plan,
-        perf_counter_ns(), reuse_session_arrival=False,
+        perf_counter_ns(), seed=0, reuse_session_arrival=False,
     )
 
 

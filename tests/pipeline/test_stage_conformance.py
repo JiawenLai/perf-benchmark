@@ -48,7 +48,7 @@ from perf_benchmark.pipeline.contracts import (
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, run_workload
+from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, parse_common_settings, run_workload
 
 
 class _RawSource:
@@ -148,6 +148,7 @@ class _Scheduler(SchedulerPlugin):
 
     async def schedule(self, trials, ctx: SchedulerContext) -> None:
         assert isinstance(ctx, SchedulerContext)
+        assert ctx.seed == 73
         plan = TrialPlan(
             "contract-trial",
             StopPlan(session_count=1),
@@ -159,7 +160,7 @@ class _Scheduler(SchedulerPlugin):
                 max_concurrency=1,
             ),
         )
-        strategy = StandardTurnStrategy(self.settings, plan, perf_counter_ns(), reuse_session_arrival=False)
+        strategy = StandardTurnStrategy(self.settings, plan, perf_counter_ns(), seed=ctx.seed, reuse_session_arrival=False)
         async with trials.open(plan, strategy) as execution:
             await run_workload(execution, strategy, plan, ctx, expected_turns=1)
 
@@ -199,7 +200,8 @@ class _Metrics:
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
 
-    def create_backend(self) -> _MetricsBackend:
+    def create_backend(self, *, seed: int) -> _MetricsBackend:
+        assert seed == 73
         return _MetricsBackend()
 
 
@@ -324,12 +326,12 @@ _PLUGINS = {
 def _runtime_settings(stage: str) -> dict[str, object]:
     if stage != "scheduler":
         return {}
-    return {
+    return parse_common_settings({
         "retry": {"max_attempts": 1, "delay_s": 0},
         "control": {},
         "continue_on_cancel": False,
         "retain_partial": False,
-    }
+    }, allowed=set())
 
 
 @pytest.mark.parametrize("replacement_stage", StageRegistry.STAGES)
@@ -382,6 +384,7 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
     )(factory(replacement_stage, replacement_name))
 
     config: dict[str, Any] = {
+        "seed": 73,
         "logging": {"level": "WARNING"},
         "pipeline": {
             stage: {"plugin": "baseline"}
@@ -396,6 +399,7 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
     run = await Coordinator(registry).execute(config, base_dir=tmp_path)
 
     assert run.status == "succeeded"
+    assert run.metadata["seed"] == 73
     assert all(run.event_counts[f"{stage}.completed"] == 1 for stage in StageRegistry.STAGES)
     selected = [
         settings

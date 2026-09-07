@@ -51,7 +51,7 @@ def _trial_plan() -> TrialPlan:
 class SessionScheduler(StandardTurnStrategy):
     def __init__(self, settings=None):
         parsed = parse_common_settings(settings or {}, allowed=set())
-        super().__init__(parsed, _trial_plan(), perf_counter_ns(), reuse_session_arrival=False)
+        super().__init__(parsed, _trial_plan(), perf_counter_ns(), seed=0, reuse_session_arrival=False)
 
 
 @asynccontextmanager
@@ -63,6 +63,7 @@ async def execution(
     executor=None,
     count=2,
     mode: ContextMode = "live",
+    executor_options=None,
 ):
     run = Run(name="attempts")
     run.prepare()
@@ -106,7 +107,7 @@ async def execution(
         collector = await metrics.open_trial(trial)
         scope.push_async_callback(collector.close)
         await sink.write_trial(trial)
-        executor_settings = validate({"base_url": url, "model": "normal"})
+        executor_settings = validate({"base_url": url, "model": "normal", **(executor_options or {})})
         plugin = (executor or OpenAIChatExecutor)(executor_settings)
         runtime = await plugin.create_runtime(
             ExecutorTrial(trial.id),
@@ -171,6 +172,110 @@ async def send_stream(request, texts, *, disconnect=False):
     return response
 
 
+@pytest.mark.parametrize("last_fails", [False, True])
+async def test_success_resend_keeps_history_and_final_attempt_facts(last_fails, run_context):
+    requests = []
+
+    async def handler(request):
+        requests.append(await request.json())
+        if last_fails and len(requests) == 2:
+            return web.Response(status=503)
+        return await send_stream(request, [f"answer-{len(requests)}"])
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    async with TestServer(app) as server:
+        async with execution(run_context, str(server.make_url("")), {
+            "retry": {"model": "constant", "on_status": ["succeeded"], "probability": 1,
+                      "max_attempts": 2, "delay_s": 0},
+        }) as (engine, session, ctx, sink, collector):
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
+            assert requests[0] == requests[1]
+            assert session.turns[0].status == ("failed" if last_fails else "succeeded")
+            if last_fails:
+                assert len(requests) == 2
+                assert session.turns[1].status == "pending"
+            else:
+                assert len(requests) == 4
+                assert requests[2] == requests[3]
+                assert requests[2]["messages"][1]["content"] == "answer-2"
+                assert "answer-1" not in json.dumps(requests[2])
+            await collector.runtime.writer.flush()
+            await sink.flush()
+            reader = await sink.finalize(engine.domain_run)
+            attempts = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            turns = await asyncio.to_thread(reader.turn_records, engine.domain_run.id)
+            assert len(attempts) == len(requests)
+            assert [(row["attempt"], row["status"]) for row in attempts[:2]] == [
+                (1, "succeeded"), (2, "failed" if last_fails else "succeeded"),
+            ]
+            assert turns[0]["metrics"]["e2e"] == attempts[1]["metrics"]["e2e"]
+            assert turns[0]["measurements"]["request"]["attempts"] == 2
+
+
+@pytest.mark.parametrize("probability,threshold", [(0, 2), (1, 2), (1, {"min": 2, "max": 3})])
+async def test_probability_cancel_reaches_go_transport_and_sqlite(probability, threshold, run_context):
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        await request.read()
+        return await send_stream(request, ["a", "b", "c", "d", "e"])
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    async with TestServer(app) as server:
+        async with execution(run_context, str(server.make_url("")), {
+            "retry": {"model": "constant", "on_status": ["failed"], "max_attempts": 3},
+            "cancel": {"model": "constant", "probability": probability, "after_outputs": threshold},
+        }, count=1) as (engine, session, ctx, sink, collector):
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
+            assert calls == 1
+            assert session.turns[0].status == ("cancelled" if probability else "succeeded")
+            await collector.runtime.writer.flush()
+            await sink.flush()
+            reader = await sink.finalize(engine.domain_run)
+            rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            assert len(rows) == 1 and rows[0]["status"] == session.turns[0].status
+            outputs = rows[0]["measurements"]["output_event_count"]
+            assert outputs in (2, 3) if probability else outputs == 5
+
+
+async def test_timeout_remains_a_failed_retryable_attempt(run_context):
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        await request.read()
+        if calls == 1:
+            await asyncio.sleep(0.3)
+            return web.Response()
+        return await send_stream(request, ["recovered"])
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    async with TestServer(app) as server:
+        async with execution(run_context, str(server.make_url("")), {
+            "retry": {"model": "constant", "on_status": ["failed"], "probability": 1,
+                      "max_attempts": 2, "delay_s": 0},
+        }, count=1, executor_options={"timeout_seconds": 0.1}) as (
+            engine, session, ctx, sink, collector,
+        ):
+            now = perf_counter_ns()
+            await engine.run(session, SessionAdmission(now, now))
+            assert calls == 2 and session.turns[0].status == "succeeded"
+            await collector.runtime.writer.flush()
+            await sink.flush()
+            reader = await sink.finalize(engine.domain_run)
+            rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            assert [row["status"] for row in rows] == ["failed", "succeeded"]
+            assert rows[0]["error"] == "TimeoutError"
+
+
 @pytest.mark.parametrize("final_succeeds", [True, False])
 async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
     final_succeeds, run_context
@@ -178,7 +283,7 @@ async def test_expected_first_failure_does_not_mask_later_unexpected_failure(
     calls = 0
 
     class Policy(SessionScheduler):
-        def plan_attempt(self, turn, attempt):
+        def plan_attempt(self, turn, attempt, *, session_ordinal):
             return AttemptPlan(expected_status="failed") if attempt == 1 else AttemptPlan()
 
     async def handler(request):
@@ -219,7 +324,7 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
             return spec
 
     class Policy(SessionScheduler):
-        def retry_delay(self, result):
+        def retry_delay(self, turn, result, *, session_ordinal):
             if result.status == "failed" and result.attempt == 1:
                 assert result.recoverable
                 return 0.02
@@ -281,7 +386,7 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
     requests, release = [], asyncio.Event()
 
     class Policy(SessionScheduler):
-        def plan_attempt(self, turn, attempt):
+        def plan_attempt(self, turn, attempt, *, session_ordinal):
             if turn.ordinal == 0:
                 return AttemptPlan(
                     after_outputs=2,

@@ -17,7 +17,7 @@ from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue,
 
 
 def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000) -> dict[str, Any]:
-    trace = TraceContext.create("run", "turn", attempt, 1 if sampled else 0)
+    trace = TraceContext.create("run", "turn", attempt, 1 if sampled else 0, seed=0, session_ordinal=0, turn_ordinal=0)
     request = RequestMeasurements(
         attempts=attempt, response_mode="stream", admitted_ns=900_000_000,
         started_ns=1_000_000_000, first_output_ns=2_000_000_000,

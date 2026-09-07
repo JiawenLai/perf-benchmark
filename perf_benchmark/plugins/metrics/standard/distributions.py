@@ -20,6 +20,7 @@ REPETITION_STATISTICS = (
 def repetition_statistics(
     samples: list[float],
     identity: str,
+    *, seed: int,
 ) -> dict[str, float]:
     ordered = sorted(samples)
     center = median(ordered)
@@ -35,7 +36,7 @@ def repetition_statistics(
         "max": ordered[-1],
         "trimmed_mean_10pct": fmean(retained),
     }
-    rng = random.Random(hashlib.sha256(identity.encode()).digest())
+    rng = random.Random(hashlib.sha256(f"{seed}:bootstrap:{identity}".encode()).digest())
     estimates = sorted(
         median(rng.choice(ordered) for _ in ordered)
         for _ in range(2000)

@@ -7,6 +7,7 @@ from functools import lru_cache
 from itertools import accumulate
 import json
 import random
+from perf_benchmark.core.validation import random_seed
 import tempfile
 from pathlib import Path
 
@@ -168,9 +169,7 @@ def generate(recipe, tokenizer, directory, source_profile=None):
     if unknown:
         raise ValueError("unknown recipe fields or conflicting request parameters")
     count = positive(recipe.get("sessions"), "sessions")
-    seed = recipe.get("seed")
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        raise ValueError("seed must be an integer")
+    seed = random_seed(recipe.get("seed", 0))
     policy = recipe.get("output_policy", "fixed")
     if policy not in {"fixed", "natural"}:
         raise ValueError("output_policy must be fixed or natural")

@@ -28,6 +28,7 @@ from perf_benchmark.pipeline.contracts.scheduler import (
 )
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
+from perf_benchmark.pipeline.scenarios import cancellation_trigger, parse_scenarios, selected
 
 
 class SchedulerOverloaded(RuntimeError):
@@ -46,12 +47,13 @@ def parse_common_settings(
         "stop",
         "on_exhausted",
         "retry",
+        "cancel",
         "control",
         "continue_on_cancel",
         "retain_partial",
     }
     if open_loop:
-        common.update({"arrival_distribution", "seed"})
+        common.add("arrival_distribution")
     unknown = set(settings) - common - allowed
     if unknown:
         raise ValueError(f"unknown scheduler settings: {', '.join(sorted(unknown))}")
@@ -69,16 +71,11 @@ def parse_common_settings(
             positive_number(stop["duration_s"], "stop.duration_s")
         if parsed.get("on_exhausted") not in {"cycle", "error"}:
             raise ValueError("on_exhausted must be cycle or error")
-    retry = parsed.setdefault("retry", {})
-    if not isinstance(retry, dict) or set(retry) - {"max_attempts", "delay_s"}:
-        raise ValueError("retry must contain only max_attempts and delay_s")
-    positive_int(retry.setdefault("max_attempts", 1), "retry.max_attempts")
-    delay = retry.setdefault("delay_s", 0.2)
-    positive_number(delay, "retry.delay_s", allow_zero=True)
     control = parsed.setdefault("control", {})
     if not isinstance(control, dict):
         raise ValueError("control must be an object")
     AttemptPlan(**control)
+    parse_scenarios(parsed)
     for name in ("continue_on_cancel", "retain_partial"):
         value = parsed.setdefault(name, False)
         if not isinstance(value, bool):
@@ -87,9 +84,6 @@ def parse_common_settings(
         distribution = parsed.setdefault("arrival_distribution", "constant")
         if distribution not in {"constant", "poisson"}:
             raise ValueError("arrival_distribution must be constant or poisson")
-        seed = parsed.setdefault("seed", 0)
-        if isinstance(seed, bool) or not isinstance(seed, int):
-            raise ValueError("seed must be an integer")
     return parsed
 
 
@@ -243,15 +237,14 @@ class BoundedAttemptGate:
 
 class StandardTurnStrategy:
     def __init__(self, settings: Mapping[str, object], plan: TrialPlan, started_ns: int,
-                 *, reuse_session_arrival: bool):
+                 *, seed: int, reuse_session_arrival: bool):
         self.settings, self.plan = settings, plan
         self.deadline_ns = (
             started_ns + int(plan.stop.duration_s * 1e9)
             if plan.stop.duration_s is not None
             else None
         )
-        seed = settings.get("seed", 0)
-        assert isinstance(seed, int)
+        self.seed = seed
         distribution = str(settings.get("arrival_distribution", "constant"))
         session_rate = plan.load_profile.target_session_rate
         request_rate = plan.load_profile.target_request_rate
@@ -301,26 +294,35 @@ class StandardTurnStrategy:
             return "duration_elapsed"
         return None
 
-    def plan_attempt(self, turn: Turn, attempt: int) -> AttemptPlan:
+    def plan_attempt(self, turn: Turn, attempt: int, *, session_ordinal: int) -> AttemptPlan:
         control = self.settings.get("control", {})
         assert isinstance(control, Mapping)
-        return AttemptPlan(**control)
+        cancel = self.settings.get("cancel")
+        if cancel is None:
+            return AttemptPlan(**control)
+        assert isinstance(cancel, Mapping)
+        trigger = cancellation_trigger(cancel, turn, attempt, session_ordinal, self.seed)
+        return AttemptPlan(**{**control, **trigger})
 
-    def retry_delay(self, result: AttemptResult) -> float | None:
+    def retry_delay(self, turn: Turn, result: AttemptResult, *, session_ordinal: int) -> float | None:
         retry = self.settings["retry"]
         assert isinstance(retry, Mapping)
         return (
             float(retry["delay_s"])
-            if result.status == "failed"
-            and result.retryable
+            if result.status in retry["on_status"]
+            and (result.status == "succeeded" or result.retryable)
             and result.recoverable
+            and result.fatal_error is None
             and result.attempt < retry["max_attempts"]
+            and selected(retry, turn, result.attempt, "retry", session_ordinal, self.seed)
             else None
         )
 
     async def run_turn(self, turn: Turn, control) -> AttemptResult | None:
         result = await control.send()
-        while result is not None and (delay := self.retry_delay(result)) is not None:
+        while result is not None and (delay := self.retry_delay(
+            turn, result, session_ordinal=control.session_ordinal,
+        )) is not None:
             if self.deadline_ns is not None:
                 remaining = max(0.0, (self.deadline_ns - perf_counter_ns()) / 1e9)
                 if delay >= remaining:
@@ -512,14 +514,14 @@ class SchedulerBase(SchedulerPlugin):
     def trial_plans(self) -> Iterable[TrialPlan]:
         raise NotImplementedError
 
-    def create_strategy(self, plan: TrialPlan, started_ns: int) -> StandardTurnStrategy:
+    def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
         raise NotImplementedError
 
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None:
         for plan in self.trial_plans():
             if ctx.cancellation.is_cancelled():
                 return
-            strategy = self.create_strategy(plan, perf_counter_ns())
+            strategy = self.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
             async with trials.open(plan, strategy) as execution:
                 await run_workload(
                     execution,

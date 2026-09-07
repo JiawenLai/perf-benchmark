@@ -191,7 +191,7 @@ parameters 和 metadata。`trial.before_start` 只能生成允许修改 name、m
 Metrics collector 或 Saver。`contracts.scheduler` 声明 `SessionAdmission`、`AttemptGate` 和
 `TurnStrategy`；公共 `pipeline.scheduling` 提供绝对单调时间 `RateClock`、ready/pending queue、
 gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。Plugin 只组合负载模型；Poisson
-seed、arrival distribution 和 retry 细节保持在 Scheduler settings 内，除非它们成为 Metrics
+arrival distribution 和 retry 细节保持在 Scheduler settings 内，除非它们成为 Metrics
 必须解释的新测量事实。
 
 Trial 结束时 Host 生成 `TrialFact`：
@@ -203,11 +203,72 @@ Trial 结束时 Host 生成 `TrialFact`：
 
 Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin settings 或解析 Trial 参数键。
 
+#### 全局概率重发与取消
+
+四个 Scheduler Plugin 共用全局 `settings.retry` / `settings.cancel`，不解析数据集场景字段、
+不注入 HTTP header，也不通过 Hook 改变请求控制。两者独立选择 `model`，当前只接受
+`constant`：每次以固定概率独立抽样，不保证有限样本的精确比例。实现复用 Python 标准库
+`random.Random`，采用与 [k6 seeded randomness](https://grafana.com/docs/k6/latest/javascript-api/k6/)
+相同的可复现随机抽样思路；不新增分布注册框架或依赖。
+
+```yaml
+seed: 42
+pipeline:
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 10
+      retry:
+        model: constant
+        probability: 0.3
+        on_status: [succeeded, failed]
+        max_attempts: 3
+        delay_s: 0.5
+      cancel:
+        model: constant
+        probability: 0.1
+        after_outputs: {min: 3, max: 20}
+```
+
+- `retry.on_status` 默认 `[failed]`，只接受 `succeeded` 和 `failed`，不重复、不为空。
+  每个符合条件的 Attempt 结束后独立抽样；失败还须 `retryable`、`recoverable`，成功须
+  `recoverable`，且都不能有 fatal error。取消不重发。`max_attempts` 包含首次请求，
+  默认 1；`delay_s` 是非负固定间隔，默认 0.2 秒。概率默认 1，省略整个 retry 时不重发。
+- 成功后重发是同一个 Turn 的新 Attempt，使用进入该 Turn 前的上下文，不把前一次输出
+  加入本次输入。所有 Attempt 按实际状态独立保存；最终 Attempt 决定 Turn 状态、主指标
+  和后续 live 上下文。前一次成功、最后一次失败时，Turn 仍为失败，不用成功响应覆盖失败。
+  重发仍经过原有 delay、request rate、prepare、concurrency admission 与 stop/deadline。
+- `cancel` 省略时不启用概率取消。配置后必须选择一个触发条件：`after_outputs` 为正整数，
+  或 `{min: 正整数, max: 正整数}` 的均匀整数范围（包含上下界）；也可使用非负
+  `after_first_output_ms`，从首个输出开始计时。两种触发条件互斥。
+  每个 Attempt 开始前抽样是否取消，选中后才生成阈值，收流期间不再抽样。
+  输出事件不等同于 token 或网络 chunk；未达到阈值就结束的请求保留实际结果，因此实际
+  取消率可能低于配置概率。一直没有首个输出时，首输出定时器不启动。
+- 两个 policy 的 `model` 默认 `constant`，probability 必须是有限的
+  `[0, 1]` 数值（拒绝 bool）。概率 0 表示从不选中，1 表示每次选中。
+  全部调度随机性统一使用配置顶层 `seed`，默认 0，必须是整数且拒绝 bool。
+  所有 Stage settings（包括 Scheduler、retry、cancel）内禁止配置 seed；开环到达、重发、取消及阈值抽样均从这个全局 seed 派生。
+  未知模型、未知字段、非法概率和范围都在 Stage 配置冻结前拒绝。
+- 抽样由全局 seed、运行时 Session ordinal、Turn ordinal、Attempt 编号及决策类型
+  决定，不使用并发完成顺序、新生成的 Run/Trial ID 或数据集 metadata。
+  retry、cancel、取消阈值使用独立随机序列，调整其中一个策略不会扰动另外两个。
+  相同输入顺序在 comparison/repetition 中复用相同抽样；cycle 中每次重放的 Session ordinal
+  不同，因此独立抽样。更换 seed 可换样。自定义执行入口须提供稳定且唯一的 Session ordinal。
+  `TurnControl.session_ordinal` 只读暴露该序号，`plan_attempt` 显式接收该序号，不读取 Engine 内部。
+- `control` 仍用于明确的 Attempt 场景断言或故障注入；它的输出触发条件不能与 `cancel`
+  同时配置。`control.expected_status` 是每次 Attempt 的断言，不能把概率取消理解为必然
+  取消；不满足断言时保留实际请求状态并标记场景失败。取消后是否继续下一 Turn、是否保留
+  部分 live 响应，仍由 `continue_on_cancel` / `retain_partial` 决定，两者默认 false。
+
+仅测试超时重试时，在 Executor 设置 `timeout_seconds`，并使用
+`retry: {model: constant, on_status: [failed], probability: 1, max_attempts: 3}`。
+这会覆盖所有可安全重试的失败，不只超时。超时是客户端观测到的失败，不意味着服务端未执行。
+
 ### Metrics
 
 ```python
 class MetricsPlugin:
-    def create_backend(self) -> MetricsBackend: ...
+    def create_backend(self, *, seed: int) -> MetricsBackend: ...
 ```
 
 解析设置已在 Plugin 构造时注入。Backend 同步实现 `open`、`consume(facts)`、
@@ -302,3 +363,10 @@ Metrics/Saver Host 的 `enable_diagnostics()` 返回 `DiagnosticSource`，调用
 队列、writer 和提交能力保留在所属 Host。快照是低频诊断采样，不用于公式或调度决策，多个计数
 可能跨越一次 writer 状态更新，不表示事务一致的请求事实。关闭 Observation 时不启用诊断计时。
 运行级观察锚点通过 `SaverRuntime.write_run_measurement()` 提交并 flush，不直接操作 writer。
+
+全局随机种子由 Coordinator 从配置顶层 `seed` 校验并传入冻结 Context，默认 0。
+SchedulerContext 和 MetricsContext 暴露该整数；MetricsRuntime 将它传入
+`MetricsPlugin.create_backend(seed=...)`。标准 Metrics 的 bootstrap 使用该 seed
+及 comparison point/window/metric/statistic 派生随机流，不以 Run ID 决定抽样。
+TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置不注入 Plugin settings。
+离线生成入口采用相同的顶层字段、默认值和校验规则。

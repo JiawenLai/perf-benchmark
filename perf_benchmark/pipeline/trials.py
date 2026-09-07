@@ -124,6 +124,7 @@ class TrialController:
                             {
                                 "plugin": scheduler.name,
                                 "settings": thaw_snapshot(scheduler.settings),
+                                "seed": self.ctx.seed,
                             },
                             sort_keys=True,
                             separators=(",", ":"),

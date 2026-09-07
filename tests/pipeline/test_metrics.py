@@ -43,7 +43,7 @@ class Backend:
     def called(self, method):
         self.calls.append((method, get_ident()))
 
-    def create_backend(self):
+    def create_backend(self, *, seed: int):
         return self
 
     def open(self):

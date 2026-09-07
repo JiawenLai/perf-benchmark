@@ -46,11 +46,13 @@ class ExecutorContext:
 @dataclass(frozen=True, slots=True)
 class SchedulerContext:
     cancellation: CancellationToken
+    seed: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class MetricsContext:
     cancellation: CancellationToken
+    seed: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,7 @@ class RunContext:
     cancellation: CancellationToken
     payloads: BlobStore
     observation: ObservationSettings = ObservationSettings()
+    seed: int = 0
 
     def binding(self, stage: str) -> StageBinding:
         try:
@@ -93,10 +96,10 @@ class RunContext:
         return ExecutorContext(self.cancellation)
 
     def scheduler_context(self) -> SchedulerContext:
-        return SchedulerContext(self.cancellation)
+        return SchedulerContext(self.cancellation, self.seed)
 
     def metrics_context(self) -> MetricsContext:
-        return MetricsContext(self.cancellation)
+        return MetricsContext(self.cancellation, self.seed)
 
     def saver_context(self) -> SaverContext:
         return SaverContext(self.base_dir, self.cancellation)
@@ -107,7 +110,7 @@ class RunContext:
     def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
         return TrialContext(
             domain_run, trial, self.events, self.cancellation, self.payloads, measurements,
-            self.observation,
+            self.observation, self.seed,
         )
 
 
@@ -120,3 +123,4 @@ class TrialContext:
     payloads: BlobStore
     measurements: MeasurementRecorder | None = None
     observation: ObservationSettings = ObservationSettings()
+    seed: int = 0

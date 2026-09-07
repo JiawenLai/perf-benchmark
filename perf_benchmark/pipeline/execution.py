@@ -353,6 +353,10 @@ class TurnControl:
             session.measurements.target_ns, session.measurements.offered_ns
         )
 
+    @property
+    def session_ordinal(self) -> int:
+        return self.session.ordinal
+
     async def send(self, plan=None):
         if self.result is not None or self.running or self.turn.status != "running":
             raise RuntimeError("send requires a running Turn without an Attempt")
@@ -363,9 +367,9 @@ class TurnControl:
             self.running
             or self.turn.status != "running"
             or self.result is None
-            or self.result.status != "failed"
+            or self.result.status not in {"succeeded", "failed"}
         ):
-            raise RuntimeError("retry requires a completed failed Attempt in a running Turn")
+            raise RuntimeError("retry requires a completed succeeded or failed Attempt in a running Turn")
         if not self.result.recoverable or self.result.fatal_error is not None:
             raise RuntimeError("runtime cannot safely retry this Attempt")
         if not math.isfinite(delay_s) or delay_s < 0:
@@ -390,7 +394,9 @@ class TurnControl:
         self.running, self.task = True, asyncio.current_task()
         engine, turn = self.engine, self.turn
         ctx = engine.ctx
-        plan = supplied_plan or engine.strategy.plan_attempt(turn, attempt)
+        plan = supplied_plan or engine.strategy.plan_attempt(
+            turn, attempt, session_ordinal=self.session_ordinal,
+        )
         self.signal = AttemptSignal(plan)
         assert self.task is not None
         self.signal.bind(self.task.cancel)
@@ -398,7 +404,10 @@ class TurnControl:
         ticket = lease = None
         occupied = admitted = ready_slot = pending = False
         trace_context = (
-            TraceContext.create(ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate)
+            TraceContext.create(
+                ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate,
+                seed=ctx.seed, session_ordinal=self.session_ordinal, turn_ordinal=turn.ordinal,
+            )
             if ctx.observation.enabled else None
         )
         result_ready_ns = None

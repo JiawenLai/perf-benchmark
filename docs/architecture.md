@@ -143,6 +143,13 @@ ID、load profile、资源限制和 comparison 不可改。Trial 结束时 Host 
 `pipeline.scheduling` 实现绝对单调时间 `RateClock`、有界 gate/worker、retry 和 stop/drain。
 具体 Scheduler 只组合负载模型。
 
+全局 `retry` 和 `cancel` 独立选择概率模型，目前仅支持 `constant` 固定概率，公共
+`pipeline.scenarios` 校验配置并按 Session/Turn 序号抽样；不改变数据集、Normalization 或 Hook 权限。
+重发允许成功或可安全重试的失败 Attempt，使用原 Turn 输入和进入 Turn 前的上下文；取消
+不会触发重发。各 Attempt 的事实独立保留，最终 Attempt 决定 Turn 状态和主指标。
+取消阈值支持固定输出事件数、均匀整数范围或首个输出后的固定时间；抽样在收流前完成。
+完整配置、seed 与重放语义见 [Plugin runtime 的全局概率重发与取消](plugin-runtime.md#全局概率重发与取消)。
+
 Scheduler Plugin 只有四个显式实现：
 
 | Plugin | 核心配置 | 语义 |

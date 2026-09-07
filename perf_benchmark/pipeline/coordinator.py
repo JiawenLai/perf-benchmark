@@ -8,6 +8,7 @@ from typing import cast
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run, require_metadata
 from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin, ExporterPlugin, ExportResult, MetricsPlugin, SaverPlugin, SchedulerPlugin,
@@ -129,6 +130,7 @@ class Coordinator:
     async def execute(self, config: dict, *, base_dir: Path | None = None,
                       cancellation: CancellationToken | None = None) -> Run:
         self._validate(config)
+        seed = random_seed(config.get("seed", 0))
         bindings = self.registry.bind_pipeline(config["pipeline"])
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {})))
         ObservationRuntime.validate(observation.settings)
@@ -154,8 +156,9 @@ class Coordinator:
                 raise TypeError("run.before_start requires a non-empty name")
             run.name = before["name"]
             run.metadata = require_metadata(before["metadata"], event="run.before_start")
+            run.metadata["seed"] = seed
             ctx = RunContext(bindings, root, dispatcher, cancellation or CancellationToken(),
-                             BlobStore(), observation.settings)
+                             BlobStore(), observation.settings, seed)
             corpus = PreparedCorpus(ctx.payloads)
             own(resources, corpus.close)
             stages = _StageLifecycle(ctx)
