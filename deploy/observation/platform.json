@@ -78,36 +78,6 @@
       }
     },
     {
-      "id": 3,
-      "title": "Platform logs",
-      "type": "logs",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "description": "Only containers of this Compose project are collected.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{job=\"observation-platform\"}",
-          "legendFormat": "{{instance}} {{engine}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "No data"
-        },
-        "overrides": []
-      }
-    },
-    {
       "id": 4,
       "title": "Benchmark logs",
       "type": "logs",

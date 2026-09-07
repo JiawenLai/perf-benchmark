@@ -176,19 +176,16 @@ class Turn:
         self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def succeed(self) -> None:
-        self.status = "succeeded"
-        self.finished_at = now()
-        self.measurements.lifecycle.completed_ns = perf_counter_ns()
+        self._finish("succeeded", self.error)
 
     def fail(self, error: str) -> None:
-        self.error = error
-        self.status = "failed"
-        self.finished_at = now()
-        self.measurements.lifecycle.completed_ns = perf_counter_ns()
+        self._finish("failed", error)
 
     def cancel(self, reason: str) -> None:
-        self.error = reason
-        self.status = "cancelled"
+        self._finish("cancelled", reason)
+
+    def _finish(self, status: str, error: str | None) -> None:
+        self.error, self.status = error, status
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
@@ -217,25 +214,15 @@ class Session:
         self.measurements.lifecycle.started_ns = perf_counter_ns()
 
     def finish(self) -> None:
-        cancelled = next(
-            (
-                turn
-                for turn in self.turns
-                if turn.status == "cancelled" and turn.scenario_passed is not True
-            ),
-            None,
-        )
-        failed = next(
-            (
-                turn
-                for turn in self.turns
-                if (turn.status == "failed" and turn.scenario_passed is not True)
-                or turn.scenario_passed is False
-            ),
-            None,
-        )
-        self.status = "failed" if failed else "cancelled" if cancelled else "succeeded"
-        terminal = failed or cancelled
+        terminals = {}
+        for turn in self.turns:
+            if ((turn.status == "failed" and turn.scenario_passed is not True)
+                    or turn.scenario_passed is False):
+                terminals.setdefault("failed", turn)
+            elif turn.status == "cancelled" and turn.scenario_passed is not True:
+                terminals.setdefault("cancelled", turn)
+        self.status = next((status for status in ("failed", "cancelled") if status in terminals), "succeeded")
+        terminal = terminals.get(self.status)
         self.error = (terminal.error or "scenario expectation not met") if terminal else None
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
@@ -294,13 +281,9 @@ class Trial:
             self.status = "failed"
             self.error = failure_reason
         else:
-            self.status = (
-                "failed"
-                if self.failed_sessions
-                else "cancelled"
-                if self.cancelled_sessions
-                else "succeeded"
-            )
+            self.status = next((status for status, count in (
+                ("failed", self.failed_sessions), ("cancelled", self.cancelled_sessions),
+            ) if count), "succeeded")
             if self.status != "succeeded" and self.error is None:
                 self.error = f"one or more turns {self.status}"
         self.finished_at = now()
@@ -351,49 +334,32 @@ class Run:
     def observe_trial(self, trial: Trial) -> None:
         self.trial_outcomes.append((trial.status, trial.error))
         self.counts["trials"] = len(self.trial_outcomes)
-        self.counts["sessions"] = self.counts.get("sessions", 0) + trial.session_count
-        self.counts["turns"] = self.counts.get("turns", 0) + trial.turn_count
-        self.counts["succeeded_turns"] = (
-            self.counts.get("succeeded_turns", 0) + trial.succeeded_turns
-        )
-        self.counts["failed_turns"] = self.counts.get("failed_turns", 0) + trial.failed_turns
-        self.counts["cancelled_turns"] = (
-            self.counts.get("cancelled_turns", 0) + trial.cancelled_turns
-        )
+        for key, value in (
+            ("sessions", trial.session_count), ("turns", trial.turn_count),
+            ("succeeded_turns", trial.succeeded_turns), ("failed_turns", trial.failed_turns),
+            ("cancelled_turns", trial.cancelled_turns),
+        ):
+            self.counts[key] = self.counts.get(key, 0) + value
 
     def finish(self, cancellation_reason: str | None = None) -> None:
-        if (
-            self.measurements.preparation.started_ns is not None
-            and self.measurements.preparation.completed_ns is None
-        ):
-            self.measurements.preparation.completed_ns = perf_counter_ns()
+        timing = self.measurements.preparation
+        if timing.started_ns is not None and timing.completed_ns is None:
+            timing.completed_ns = perf_counter_ns()
         if cancellation_reason is not None:
             self.status = "cancelled"
             self.error = cancellation_reason
         else:
-            cancelled = next(
-                (error for status, error in self.trial_outcomes if status == "cancelled"),
-                None,
-            )
-            failed = next(
-                (error for status, error in self.trial_outcomes if status == "failed"),
-                None,
-            )
+            first_errors = dict(reversed(self.trial_outcomes))
+            failed, cancelled = first_errors.get("failed"), first_errors.get("cancelled")
             self.status = "failed" if failed else "cancelled" if cancelled else "succeeded"
             self.error = failed or cancelled
         self.finished_at = now()
         self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def fail(self, error: str) -> None:
-        if (
-            self.measurements.preparation.started_ns is not None
-            and self.measurements.preparation.completed_ns is None
-        ):
-            self.measurements.preparation.completed_ns = perf_counter_ns()
+        self.finish()
         self.status = "failed"
         self.error = error
-        self.finished_at = now()
-        self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def record_event(self, event: dict[str, Any]) -> None:
         name = str(event["name"])

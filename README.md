@@ -16,8 +16,8 @@ Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现�
 
 可选 [Observation](docs/observation.md) 使用独立进程读取 SQLite 已提交结果，提供运行中指标预览、
 采样客户端 Attempt Trace 和跨进程资源诊断。安装 `uv sync --extra observation` 后，
-在 Run 顶层配置 `observation: {enabled: true}`；[四信号平台](examples/observation/README.md) 使用
-Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，并预留 vLLM/SGLang `/metrics` 目标。
+在 Run 顶层配置 `observation: {enabled: true}`；[跨设备部署方案](deploy/README.md) 使用
+Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定模型、GPU、Profile 目标及并发 Run 自动发现。
 服务端 Span 接入留待后续。关闭 Observation 时不加载可选 SDK，指标与正文计时口径保持不变。
 
 ## Builtin Plugin

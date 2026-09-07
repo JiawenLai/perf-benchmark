@@ -133,7 +133,7 @@ class Coordinator:
         seed = random_seed(config.get("seed", 0))
         bindings = self.registry.bind_pipeline(config["pipeline"])
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
-        observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {})))
+        observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
         ObservationRuntime.validate(observation.settings)
         if observation.settings.enabled:
             cast(ExecutorPlugin, bindings["executor"].plugin).validate_observation()
@@ -148,8 +148,6 @@ class Coordinator:
             )
             own(resources, dispatcher.close)
             own(resources, observation.close)
-            if observation.settings.enabled:
-                dispatcher.add_observer("observation", observation, ("run.completed", "run.failed", "run.cancelled"))
             before = await dispatcher.emit(
                 "run.before_start", {"name": run.name, "metadata": dict(run.metadata)}, stage="coordinator",
             )

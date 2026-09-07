@@ -7,11 +7,6 @@ from typing import AsyncIterator, Mapping
 import aiohttp
 
 
-@dataclass(slots=True)
-class RequestTiming:
-    started_ns: int | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class PreparedBody:
     segments: tuple[bytes | memoryview, ...]
@@ -31,23 +26,36 @@ class ReceivedChunk:
 
 
 class HttpResponse:
-    def __init__(
-        self,
-        response: aiohttp.ClientResponse,
-        timing: RequestTiming,
-    ) -> None:
-        self._response = response
-        self._timing = timing
+    """One owner for the request context, raw response and send timestamp."""
+
+    _response: aiohttp.ClientResponse
+
+    def __init__(self, session, url, body, headers, method) -> None:
+        self._session, self._url = session, url
+        self._body, self._headers, self._method = body, headers, method
+        self.request_started_ns: int | None = None
+        self._request = None
+
+    async def __aenter__(self) -> HttpResponse:
+        self.request_started_ns = perf_counter_ns()
+        self._request = self._session.request(
+            self._method,
+            self._url,
+            data=_PreparedJsonPayload(self._body)
+            if isinstance(self._body, PreparedBody)
+            else self._body,
+            headers=self._headers,
+        )
+        self._response = await self._request.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback) -> None:
+        if self._request is not None:
+            await self._request.__aexit__(exc_type, exc, traceback)
 
     @property
     def status(self) -> int:
         return self._response.status
-
-    @property
-    def request_started_ns(self) -> int:
-        if self._timing.started_ns is None:
-            raise RuntimeError("request body was not started")
-        return self._timing.started_ns
 
     async def chunks(self) -> AsyncIterator[ReceivedChunk]:
         async for data in self._response.content.iter_any():
@@ -55,37 +63,6 @@ class HttpResponse:
 
     def close(self) -> None:
         self._response.close()
-
-
-class _ResponseContext:
-    def __init__(self, session, url, body, headers, timing: RequestTiming, method) -> None:
-        self._session = session
-        self._url = url
-        self._body = body
-        self._headers = headers
-        self.timing = timing
-        self.method = method
-        self.request = None
-
-    @property
-    def request_started_ns(self) -> int | None:
-        return self.timing.started_ns
-
-    async def __aenter__(self) -> HttpResponse:
-        self.timing.started_ns = perf_counter_ns()
-        self.request = self._session.request(
-            self.method,
-            self._url,
-            data=_PreparedJsonPayload(self._body)
-            if isinstance(self._body, PreparedBody)
-            else self._body,
-            headers=self._headers,
-        )
-        return HttpResponse(await self.request.__aenter__(), self.timing)
-
-    async def __aexit__(self, exc_type, exc, traceback) -> None:
-        if self.request is not None:
-            await self.request.__aexit__(exc_type, exc, traceback)
 
 
 class _PreparedJsonPayload(aiohttp.payload.Payload):
@@ -135,15 +112,7 @@ class HttpTransport:
     ):
         if self._session is None:
             raise RuntimeError("HTTP transport is not prepared")
-        timing = RequestTiming()
-        return _ResponseContext(
-            self._session,
-            url,
-            body,
-            dict(headers),
-            timing,
-            method,
-        )
+        return HttpResponse(self._session, url, body, dict(headers), method)
 
     async def close(self) -> None:
         if self._session is not None:

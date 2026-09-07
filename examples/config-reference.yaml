@@ -41,9 +41,12 @@ logging:                               # 可选对象；省略时等价于下面
 # =============================================================================
 observation:                           # 可选对象；即使 enabled=false，其余已填写字段仍接受校验。
   enabled: true                        # bool；默认 false。true 需安装 observation extra，启动时检查依赖/端口。
-  host: 127.0.0.1                      # 默认 "127.0.0.1"；非空可绑定地址；本机观察用 loopback。
+  host: 0.0.0.0                        # 默认 "127.0.0.1"；本例为 Docker Alloy 监听宿主机地址。
   # Docker Desktop 的 Alloy 从 host.docker.internal 抓取时，可改为 "0.0.0.0"。
-  port: 9464                           # 默认 9464；整数 [1,65535]；Prometheus HTTP 监听端口，必须未被占用。
+  port: 0                             # 默认 0；整数 [0,65535]；0 由系统分配，固定端口必须未占用。
+  discovery_dir: ../deploy/observation/targets
+  advertise_host: host.docker.internal # Alloy 访问 Observer 的地址；与绑定地址 host 分开。
+  targets: {engines: [], gpu: [], profiles: []} # 本次 Run 关联目标，见 deploy/run.yaml。
   poll_seconds: 2.0                    # 默认 2.0；有限数 >0，单位秒；追平后等多久再次查询 SQLite。
   # 有积压时连续分页追赶，不是每页都等待 poll_seconds；不会主动要求 writer flush。
   page_size: 500                       # 默认 500；整数 [1,5000]；每次增量查询最多返回的变更条数。

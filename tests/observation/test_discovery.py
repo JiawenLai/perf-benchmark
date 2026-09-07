@@ -1,0 +1,208 @@
+"""Concurrent observers publish isolated, immutable Run associations and clean up."""
+
+import asyncio
+from dataclasses import asdict
+import json
+from pathlib import Path
+
+from aiohttp import ClientSession
+import pytest
+
+from perf_benchmark.core.models import Run
+from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.contracts.results import MeasurementRecord
+from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.runtime.observation import ObservationRuntime
+from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
+
+
+def configuration(directory):
+    return {
+        "enabled": True, "port": 0, "discovery_dir": str(directory),
+        "targets": {
+            "engines": [{"address": "inference.internal:8000", "service_name": "inference",
+                         "engine": "vllm", "model": "model-a"}],
+            "gpu": [{"address": "gpu.internal:9400", "service_name": "dcgm"}],
+            "profiles": [{"address": "profiler.internal:6060", "service_name": "app"}],
+        },
+    }
+
+
+def test_targets_are_frozen_serializable_and_relative_to_run_yaml(tmp_path):
+    raw = configuration("discovery")
+    settings = ObservationSettings.parse(raw, base_dir=tmp_path)
+    raw["targets"]["engines"][0]["model"] = "changed"
+    assert settings.targets.engines[0].model == "model-a"
+    assert settings.discovery_dir == str(tmp_path / "discovery")
+    assert ObservationSettings.parse(asdict(settings)) == settings
+    with pytest.raises(AttributeError):
+        setattr(settings.targets.gpu[0], "address", "other:9400")
+
+
+@pytest.mark.parametrize("change", [
+    {"discovery_dir": ""}, {"advertise_host": "http://host:123"},
+    {"advertise_host": "0.0.0.0"}, {"targets": {"unknown": []}},
+    {"targets": {"gpu": "gpu:9400"}},
+    {"targets": {"gpu": [{"address": "user:secret@host:9400", "service_name": "gpu"}]}},
+    {"targets": {"engines": [{"address": "host:80/metrics?key=secret", "service_name": "engine"}]}},
+    {"targets": {"engines": [{"address": "host:80", "service_name": "engine", "token": "secret"}]}},
+    {"targets": {"profiles": [{"address": "host:0", "service_name": "pprof"}]}},
+    {"targets": {"profiles": [{"address": "host:80", "service_name": "pprof", "metrics_path": "/wrong"}]}},
+    {"targets": {"profiles": [{"address": "host:80", "service_name": ""}]}},
+])
+def test_invalid_targets_fail_before_observer_start(tmp_path, change):
+    with pytest.raises((TypeError, ValueError)):
+        ObservationSettings.parse({**configuration(tmp_path), **change})
+
+
+def test_targets_require_explicit_discovery_directory(tmp_path):
+    raw = configuration(tmp_path)
+    raw.pop("discovery_dir")
+    with pytest.raises(ValueError, match="requires discovery_dir"):
+        ObservationSettings.parse(raw)
+
+
+def test_failed_publication_removes_only_own_files(tmp_path, monkeypatch):
+    first, second = DiscoveryRegistration(str(tmp_path)), DiscoveryRegistration(str(tmp_path))
+    second.publish({"benchmark": []})
+    replace = Path.replace
+
+    def fail_second(path, destination):
+        if "gpu" in path.name:
+            raise OSError("fixture write failure")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_second)
+    with pytest.raises(OSError):
+        first.publish({"benchmark": [], "gpu": []})
+    assert [path.name for path in tmp_path.iterdir()] == [f"{second.identity}.benchmark.json"]
+
+
+async def test_two_live_runs_use_atomic_dynamic_ports_and_isolated_registration(tmp_path, stage_context):
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("psutil")
+    directory = tmp_path / "targets"
+    resources = []
+
+    async def start(name):
+        run = Run(name=name)
+        saver = {"path": str(tmp_path / f"{name}.db")}
+        sink = await SaverRuntime.create(SQLiteSaver(saver), run, stage_context("saver", run=run))
+        runtime = ObservationRuntime(ObservationSettings.parse(configuration(directory)))
+        resources.append((run, sink, runtime))
+        await runtime.start(sink, {"plugin": "sqlite", "settings": saver}, run)
+        return run, sink, runtime
+
+    try:
+        first, second = await asyncio.gather(start("first"), start("second"))
+        assert first[2].port != second[2].port
+        assert len(list(directory.glob("*.json"))) == 8
+        async with ClientSession() as client:
+            for run, sink, runtime in (first, second):
+                prefix = directory / runtime.registration.identity
+                for kind in ("benchmark", "engines", "gpu", "profiles"):
+                    targets = json.loads(Path(f"{prefix}.{kind}.json").read_text())
+                    assert targets[0]["labels"]["benchmark_run_id"] == run.id
+                    assert targets[0]["labels"]["observer_id"] == runtime.registration.identity
+                    if kind == "engines":
+                        assert targets[0]["labels"]["benchmark_model"] == "model-a"
+                        assert targets[0]["labels"]["benchmark_engine"] == "vllm"
+                        assert "model" not in targets[0]["labels"]
+                async with client.get(f"http://127.0.0.1:{runtime.port}/metrics") as response:
+                    assert response.status == 200
+                    assert "perf_benchmark_observer_ready 1.0" in await response.text()
+                reader = await sink.finalize(run)
+                page = await asyncio.to_thread(reader.read_changes)
+                stored = next(c.record.value for c in page.changes if isinstance(c.record, MeasurementRecord) and c.record.name == "observation")
+                from collections.abc import Mapping
+                assert isinstance(stored, Mapping)
+                assert stored["settings"]["targets"]["engines"][0]["model"] == "model-a"
+        assert first[2].process is not None
+        first[2].process.kill()
+        await first[2].process.wait()
+        async with asyncio.timeout(3):
+            while list(directory.glob(f"{first[2].registration.identity}.*")):
+                await asyncio.sleep(.05)
+        assert len(list(directory.glob("*.json"))) == 4
+        await second[2].close()
+        assert not list(directory.glob("*.json"))
+    finally:
+        await asyncio.gather(*(runtime.close() for _, _, runtime in resources))
+        await asyncio.gather(*(sink.close() for _, sink, _ in resources))
+
+
+def test_replay_does_not_register_live_remote_services(tmp_path):
+    from perf_benchmark.app.observe import discovery_targets
+
+    settings = ObservationSettings.parse(configuration(tmp_path))
+    targets = discovery_targets(settings, "historical", 12345, "observer", replay=True)
+    assert targets["benchmark"][0]["labels"]["observer_replay"] == "1"
+    assert all(targets[kind] == [] for kind in ("engines", "gpu", "profiles"))
+
+
+async def test_registration_failure_is_a_startup_failure(tmp_path, stage_context):
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("prometheus_client")
+    directory = tmp_path / "not-a-directory"
+    directory.write_text("preserve existing file")
+    run = Run(name="registration-failure")
+    saver = {"path": str(tmp_path / "run.db")}
+    sink = await SaverRuntime.create(SQLiteSaver(saver), run, stage_context("saver", run=run))
+    runtime = ObservationRuntime(ObservationSettings.parse(configuration(directory)))
+    try:
+        with pytest.raises(RuntimeError, match="Observer startup failed"):
+            await asyncio.wait_for(runtime.start(sink, {"plugin": "sqlite", "settings": saver}, run), 10)
+        assert runtime.process is not None
+        assert runtime.closed and runtime.process.returncode is not None
+        assert directory.read_text() == "preserve existing file"
+    finally:
+        await runtime.close()
+        await sink.close()
+
+
+async def test_concurrent_replay_processes_cleanup_on_sigterm(tmp_path, stage_context):
+    pytest.importorskip("opentelemetry.sdk")
+    pytest.importorskip("prometheus_client")
+    import sys
+
+    directory = tmp_path / "targets"
+    run = Run(name="replay")
+    path = tmp_path / "run.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    await sink.finalize(run)
+    await sink.close()
+    processes = []
+
+    async def start():
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "perf_benchmark.app.observe", str(path),
+            "--settings", json.dumps(configuration(directory)),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        processes.append(process)
+        assert process.stdout is not None
+        async with asyncio.timeout(10):
+            ready = json.loads(await process.stdout.readline())
+        assert ready["status"] == "ready"
+        assert ready["run_id"] == run.id
+        return process, ready["port"]
+
+    try:
+        first, second = await asyncio.gather(start(), start())
+        assert first[1] != second[1]
+        files = list(directory.glob("*.benchmark.json"))
+        assert len(files) == 2
+        assert all(json.loads(path.read_text())[0]["labels"]["observer_replay"] == "1" for path in files)
+        assert all(json.loads(path.read_text()) == [] for path in directory.glob("*.engines.json"))
+        first[0].terminate()
+        assert await asyncio.wait_for(first[0].wait(), 5) == 0
+        assert len(list(directory.glob("*.benchmark.json"))) == 1
+        assert second[0].returncode is None
+    finally:
+        for process in processes:
+            if process.returncode is None:
+                process.terminate()
+        await asyncio.gather(*(asyncio.wait_for(process.wait(), 5) for process in processes))
+    assert not list(directory.glob("*.json"))

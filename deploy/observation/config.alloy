@@ -3,9 +3,15 @@ logging {
   format = "json"
 }
 
+// Per-observer files are atomically published after readiness, removed on shutdown.
+discovery.file "benchmark" {
+  files            = ["/etc/alloy/targets/*.benchmark.json"]
+  refresh_interval = "1s"
+}
+
 // Pull metrics in their native format; preserve each engine's names and labels.
 prometheus.scrape "benchmark" {
-  targets         = [{ "__address__" = "host.docker.internal:9464", "service_name" = "perf-benchmark" }]
+  targets         = discovery.file.benchmark.targets
   job_name        = "perf-benchmark"
   scrape_interval = "2s"
   scrape_timeout  = "1s"
@@ -13,7 +19,7 @@ prometheus.scrape "benchmark" {
 }
 
 discovery.file "engines" {
-  files            = ["/etc/alloy/targets/engines.json"]
+  files            = ["/etc/alloy/targets/*.engines.json"]
   refresh_interval = "5s"
 }
 
@@ -26,7 +32,7 @@ prometheus.scrape "engines" {
 }
 
 discovery.file "gpu" {
-  files            = ["/etc/alloy/targets/gpu.json"]
+  files            = ["/etc/alloy/targets/*.gpu.json"]
   refresh_interval = "5s"
 }
 
@@ -111,31 +117,6 @@ otelcol.exporter.otlphttp "loki" {
   retry_on_failure { max_elapsed_time = "30s" }
 }
 
-// Collect only this Compose project's containers, never unrelated Docker logs.
-discovery.docker "platform" {
-  host             = "unix:///var/run/docker.sock"
-  refresh_interval = "5s"
-  filter {
-    name   = "label"
-    values = ["com.docker.compose.project=perf-benchmark-observation"]
-  }
-}
-
-discovery.relabel "logs" {
-  targets = discovery.docker.platform.targets
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    target_label  = "service_name"
-  }
-}
-
-loki.source.docker "platform" {
-  host          = "unix:///var/run/docker.sock"
-  targets       = discovery.relabel.logs.output
-  labels        = { "job" = "observation-platform" }
-  forward_to    = [loki.write.local.receiver]
-}
-
 local.file_match "benchmark_logs" {
   path_targets = [{ "__path__" = "/var/log/perf-benchmark/*.log", "service_name" = "perf-benchmark" }]
   sync_period  = "5s"
@@ -157,7 +138,7 @@ pyroscope.scrape "platform" {
 }
 
 discovery.file "profiles" {
-  files            = ["/etc/alloy/targets/profiles.json"]
+  files            = ["/etc/alloy/targets/*.profiles.json"]
   refresh_interval = "5s"
 }
 

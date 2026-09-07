@@ -61,19 +61,14 @@ EVENT_NAMES = frozenset(
     value for name, value in tuple(globals().items()) if name.isupper() and isinstance(value, str)
 )
 
-INTERCEPTOR_EVENTS = frozenset(
-    {
-        RUN_BEFORE_START,
-        TRIAL_BEFORE_START,
-    }
-)
-
 INTERCEPTOR_FIELDS = MappingProxyType(
     {
         RUN_BEFORE_START: frozenset({"name", "metadata"}),
         TRIAL_BEFORE_START: frozenset({"name", "metadata", "request_parameters"}),
     }
 )
+
+INTERCEPTOR_EVENTS = frozenset(INTERCEPTOR_FIELDS)
 
 
 @dataclass(frozen=True, slots=True)

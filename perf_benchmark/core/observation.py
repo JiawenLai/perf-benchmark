@@ -3,8 +3,44 @@
 from dataclasses import dataclass, fields
 from hashlib import blake2b
 import math
+from pathlib import Path
+import re
 from time import perf_counter_ns, time_ns
 from urllib.parse import urlsplit
+
+
+@dataclass(frozen=True, slots=True)
+class MonitoringTarget:
+    """A remote scrape endpoint; labels associate a service with this Run."""
+
+    address: str
+    service_name: str
+    scheme: str = "http"
+    metrics_path: str = "/metrics"
+    engine: str = ""
+    model: str = ""
+
+    @classmethod
+    def parse(cls, value):
+        target = cls(**value)
+        if any(not isinstance(getattr(target, f.name), str) for f in fields(cls)):
+            raise ValueError("observation target fields must be strings")
+        address = re.fullmatch(r"(?:[^:/\s?#@]+|\[[0-9A-Fa-f:]+\]):([0-9]+)", target.address)
+        if address is None or not 1 <= int(address[1]) <= 65535:
+            raise ValueError("target address must be host:port without credentials")
+        if target.scheme not in ("http", "https") or not target.service_name:
+            raise ValueError("target requires service_name and HTTP scheme")
+        if not re.fullmatch(r"/[^?#\s]*", target.metrics_path):
+            raise ValueError("target metrics_path must be an absolute path without query")
+        return target
+
+
+@dataclass(frozen=True, slots=True)
+class MonitoringTargets:
+    engines: tuple[MonitoringTarget, ...] = ()
+    gpu: tuple[MonitoringTarget, ...] = ()
+    profiles: tuple[MonitoringTarget, ...] = ()
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,15 +52,36 @@ class ObservationSettings:
     slow_seconds: float = 10.0
     slow_spans_per_second: float = 20.0
     host: str = "127.0.0.1"
-    port: int = 9464
+    port: int = 0
+    discovery_dir: str | None = None
+    advertise_host: str = "127.0.0.1"
+    targets: MonitoringTargets = MonitoringTargets()
     otlp_endpoint: str = "http://127.0.0.1:4318/v1/traces"
 
     @classmethod
-    def parse(cls, value: object) -> "ObservationSettings":
+    def parse(cls, value: object, *, base_dir: Path | None = None) -> "ObservationSettings":
         if not isinstance(value, dict):
             raise TypeError("observation must be an object")
         if unknown := set(value) - {f.name for f in fields(cls)}:
             raise ValueError(f"unknown observation settings: {sorted(unknown)}")
+        value = dict(value)
+        targets = value.get("targets", {})
+        if not isinstance(targets, dict) or set(targets) - {"engines", "gpu", "profiles"}:
+            raise ValueError("invalid observation.targets")
+        if any(not isinstance(group, (list, tuple)) for group in targets.values()):
+            raise ValueError("observation targets must be lists")
+        value["targets"] = MonitoringTargets(**{
+            name: tuple(MonitoringTarget.parse(target) for target in group) for name, group in targets.items()
+        })
+        if any(target.metrics_path != "/metrics" for target in value["targets"].profiles):
+            raise ValueError("Profile targets use standard pprof paths, not metrics_path")
+        directory = value.get("discovery_dir")
+        if directory is not None:
+            if not isinstance(directory, str) or not directory.strip():
+                raise ValueError("observation.discovery_dir must be a nonempty path")
+            value["discovery_dir"] = str(((base_dir or Path.cwd()) / Path(directory).expanduser()).resolve())
+        if any(getattr(value["targets"], f.name) for f in fields(MonitoringTargets)) and directory is None:
+            raise ValueError("observation.targets requires discovery_dir")
         result = cls(**value)
         if type(result.enabled) is not bool:
             raise TypeError("observation.enabled must be boolean")
@@ -37,10 +94,15 @@ class ObservationSettings:
             raise ValueError("invalid observation interval or sample rate")
         for name, maximum in (("page_size", 5000), ("port", 65535)):
             number = getattr(result, name)
-            if type(number) is not int or not 1 <= number <= maximum:
+            if type(number) is not int or not (0 if name == "port" else 1) <= number <= maximum:
                 raise ValueError(f"invalid observation.{name}")
         if not isinstance(result.host, str) or not result.host:
             raise ValueError("observation.host must be nonempty")
+        advertised = result.advertise_host
+        if (not isinstance(advertised, str) or not advertised
+                or not re.fullmatch(r"[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\]", advertised)
+                or advertised in ("0.0.0.0", "[::]")):
+            raise ValueError("observation.advertise_host must be a reachable hostname or IP")
         if not isinstance(result.otlp_endpoint, str):
             raise ValueError("observation.otlp_endpoint must be an HTTP URL")
         endpoint = urlsplit(result.otlp_endpoint)

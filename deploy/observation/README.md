@@ -1,0 +1,72 @@
+# 四信号观测平台运维
+
+跨设备安装、网络与完整 Run 配置见 [部署入口](../README.md)。本目录是唯一平台部署来源；模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
+
+| 入口 | 跳板机地址 |
+| --- | --- |
+| Grafana | http://127.0.0.1:3000 |
+| Alloy 组件状态 | http://127.0.0.1:12345 |
+| Prometheus | http://127.0.0.1:9090 |
+| Tempo / Loki / Pyroscope | 127.0.0.1:3200 / 3100 / 4040 |
+| OTLP HTTP / gRPC | 127.0.0.1:4318 / 4317 |
+| Profile SDK 接收端 | http://127.0.0.1:9999 |
+
+Grafana 提供 Benchmark、Inference engines 和 Observation platform 三个看板。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+
+## 自动发现生命周期
+
+每个 Observer 使用独立随机 ID，写入 `targets/<observer-id>.{benchmark,engines,gpu,profiles}.json`。写临时文件后原子替换，Alloy 通过 glob 发现多个文件。先绑定端口并追赶已提交 SQLite，再发布目标并向父进程报告就绪，最后才允许 Run 发压。注册失败属于启动失败。
+
+Run 正常结束或取消时，Observer 追赶最终结果并保留 endpoint 至少 10 秒，随后撤销自己的目标。Observer 被 kill 时父进程在下一次诊断采样发现退出并撤销文件；父进程退出时存活的 Observer 检测父进程并自行结束。清理不修改其他 Run 的文件。运行中 Observer 故障只影响诊断，不使正式结果失效。
+
+父子进程同时遭遇 SIGKILL、机器掉电或文件系统失效无法执行清理。重启后，**确认该目录对应的全部 Run/observe 已停止**，删除 targets 中残留的 `.json` / `.tmp` 再运行；不在仍有活跃 Run 时清空目录。运行时文件不进入 Git，也不是新的 Run 结果库。
+
+独立重放使用 [observe.yaml](../../examples/observation/observe.yaml)：
+
+```bash
+uv run --extra observation perf-benchmark observe deploy/results/run-a.db \
+  --config examples/observation/observe.yaml
+```
+
+stdout 就绪消息包含 `status`、`run_id`、实际 `port`。重放只注册 benchmark endpoint，并标记 `observer_replay=1`；不会把历史 Run 关联的远端服务重新当成实时负载来采集。Ctrl-C / SIGTERM 撤销注册。在线 Run 的 ready 指标表示是否追赶到已提交进度，并非请求吞吐。
+
+## 目标字段与 Profile
+
+三个目标列表都支持 `address`（必需，host:port）、`service_name`（必需）、`scheme`（http/https，默认 http）、`engine` 和 `model`（可选，转为 benchmark_engine / benchmark_model 关联标签，避免覆盖原始模型标签）。engines/gpu 还使用 `metrics_path`（默认 /metrics）。Profile 使用服务标准 `/debug/pprof/*` 接口，由 pyroscope.scrape 管理 profile 路径；不支持以 metrics_path 自定义 pprof 路径。
+
+```yaml
+targets:
+  engines:
+    - address: inference.internal:8000
+      service_name: inference
+      engine: vllm
+      model: model-a
+  gpu:
+    - address: gpu.internal:9400
+      service_name: dcgm
+  profiles:
+    - address: application.internal:6060
+      service_name: application
+```
+
+配置拒绝 URL 凭据、查询参数及未知字段。TLS/认证属于 Alloy 的标准 scrape 配置与 secret 文件，不把凭据放在 Run YAML 目标里、labels 或 SQLite。地址和模型标签仍会作为诊断元数据保存。
+
+Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口，本 Compose 默认不向远端发布接收端口。
+
+复用标准组件：[Alloy discovery.file](https://grafana.com/docs/alloy/latest/reference/components/discovery/discovery.file/)、[pyroscope.scrape](https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.scrape/)。Alloy 负责采集并 remote_write；Prometheus 不再重复 scrape。
+
+## 日志、存储与排错
+
+将 Benchmark 既有异步 stderr 输出重定向到 `logs/*.log`，每 Run 独立文件；Alloy 文件采集转交 Loki。也可向 Alloy 发送结构化 OTLP logs。此方案不挂载 Docker socket；平台容器日志通过 `docker compose logs` 查看，避免为了采集日志授予宿主机 Docker API 权限。日志没有 Trace ID 时只能按 service/time 关联，不虚构请求级关联。
+
+Prometheus、Tempo 和 Loki 保留诊断数据 24 小时；Pyroscope 使用持久卷和该固定版本的磁盘策略，应监控占用并根据部署容量设置保留策略。targets 会撤销，但后端数据按自身保留策略过期。SQLite 正式结果独立保存，不受平台停机或保留期影响。
+
+排错顺序：
+
+1. Run 启动日志是否有 Observer ready 和实际端口；targets 文件中地址和 Run ID 是否正确。
+2. Alloy `discovery.file.*` 是否发现文件；`prometheus.scrape.*` / `pyroscope.scrape.applications` 是否连通远端服务。
+3. 查询 `up{job="perf-benchmark"}`、`up{job="inference"}`、`up{job="gpu"}`，按 `benchmark_run_id` 筛选。配置了目标但访问失败时 up=0，没配置时没有序列。
+4. 查看 `docker compose -f deploy/observation/compose.yaml logs --tail=100 alloy` 和后端状态；确认卷可写、端口未占用、磁盘有空间。
+5. 检查防火墙和容器路由；Observer 的 0.0.0.0 监听应只放行本机采集网络，不暴露到公网。
+
+真实平台集成需要运行 Docker daemon 和整个 Compose；仅 YAML 解析与单元测试不能证明真实后端可用。已有性能证据见 [Observation 文档](../../docs/observation.md)，新机器需做独立负载对照。

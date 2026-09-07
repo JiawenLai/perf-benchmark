@@ -5,12 +5,12 @@ import yaml
 
 from perf_benchmark.pipeline.contracts import ObservationSettings
 
-ROOT = Path(__file__).resolve().parents[2] / "examples/observation"
+ROOT = Path(__file__).resolve().parents[2] / "deploy/observation"
 
 
 def test_standard_tool_configuration_and_dashboard_references():
     values = {p.name: yaml.safe_load(p.read_text()) for p in ROOT.glob("*.yaml")}
-    ObservationSettings.parse(values["observe.yaml"])
+    ObservationSettings.parse(yaml.safe_load((ROOT.parent.parent / "examples/observation/observe.yaml").read_text()))
     assert values["prometheus.yaml"]["global"]["scrape_interval"] == "2s"
     assert set(values["compose.yaml"]["services"]) == {"alloy", "tempo", "prometheus", "grafana", "loki", "pyroscope"}
     assert values["prometheus.yaml"]["scrape_configs"] == []  # No duplicate scraping alongside Alloy.

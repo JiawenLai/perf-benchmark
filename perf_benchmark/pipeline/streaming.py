@@ -383,33 +383,16 @@ def _selection_ordinals(
     session_ordinals: list[int] = []
     turn_ordinals: list[int] = []
     seen: set[str] = set()
-    current: str | None = None
-    selected_keys: list[int] = []
-
-    def finish(session_id: str) -> None:
-        expected = source_sessions[session_id][: len(selected_keys)]
-        if tuple(selected_keys) != expected:
+    rows = zip(table.column("session_id").to_pylist(), table.column("turn_order_key").to_pylist(), strict=True)
+    for session_id, group in groupby(rows, key=lambda row: row[0]):
+        if session_id in seen:
+            raise ValueError(f"selected session_id is not contiguous: {session_id}")
+        keys = tuple(row[1] for row in group)
+        if keys != source_sessions[session_id][:len(keys)]:
             raise ValueError(f"selected Turns are not a Session prefix: {session_id}")
-
-    for session_value, key_value in zip(
-        table.column("session_id").to_pylist(),
-        table.column("turn_order_key").to_pylist(),
-        strict=True,
-    ):
-        session_id = str(session_value)
-        if session_id != current:
-            if current is not None:
-                finish(current)
-                seen.add(current)
-            if session_id in seen:
-                raise ValueError(f"selected session_id is not contiguous: {session_id}")
-            current = session_id
-            selected_keys = []
-        selected_keys.append(int(key_value))
-        session_ordinals.append(len(seen))
-        turn_ordinals.append(len(selected_keys) - 1)
-    assert current is not None
-    finish(current)
+        session_ordinals.extend([len(seen)] * len(keys))
+        turn_ordinals.extend(range(len(keys)))
+        seen.add(session_id)
     return session_ordinals, turn_ordinals
 
 

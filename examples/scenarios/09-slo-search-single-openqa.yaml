@@ -9,7 +9,9 @@ logging:
 observation:
   enabled: true
   host: 0.0.0.0
-  port: 9464
+  port: 0
+  discovery_dir: ../../deploy/observation/targets
+  advertise_host: host.docker.internal
   poll_seconds: 2
   page_size: 500
   sample_rate: 0.01

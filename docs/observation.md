@@ -7,7 +7,7 @@ Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量
 
 ```bash
 uv sync --extra observation
-docker compose -f examples/observation/compose.yaml up -d
+docker compose -f deploy/observation/compose.yaml up -d
 uv run --extra observation perf-benchmark run examples/openqa-ollama.yaml
 # 对已保存结果重建 Prometheus 聚合并补导符合采样策略的 Trace：
 uv run --extra observation perf-benchmark observe examples/debug/results/openqa.db \
@@ -24,23 +24,25 @@ observation:
   sample_rate: 0.01
   slow_seconds: 10
   slow_spans_per_second: 20
-  host: 127.0.0.1
-  port: 9464
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /absolute/repo/deploy/observation/targets
+  advertise_host: host.docker.internal
   otlp_endpoint: http://127.0.0.1:4318/v1/traces
 ```
 
 默认关闭。自动模式在 Saver 建库后、Scheduler 发压前完成子进程握手；缺依赖、端口冲突、
 无效配置、静态 `traceparent`/`tracestate` 冲突在发压前失败。独立 observe 命令由用户显式启动，
 不要求配置中的 enabled=true。自动模式和独立模式不可同时占用同一个 Prometheus 端口。
-配置拒绝未知字段，正时间间隔、采样率 [0,1]、页大小 1–5000、端口 1–65535；OTLP URL 不接受内嵌凭据。
+配置拒绝未知字段，正时间间隔、采样率 [0,1]、页大小 1–5000、端口 0–65535（0 为系统分配）；OTLP URL 不接受内嵌凭据。
 
-Grafana 默认入口 `http://127.0.0.1:3000`，首次登录为 admin/admin，请立即设置密码。
-示例面向本机诊断，不是生产部署；Alloy 和四信号后端是派生诊断系统，不替代权威结果。
-完整部署和引擎 `/metrics` 目标配置见[四信号平台](../examples/observation/README.md)。
-Compose 中 Alloy 通过 host.docker.internal 抓取本机 Observer，再 remote_write 到 Prometheus。
-Docker Desktop 下使用示例
-observe.yaml 的 `host: 0.0.0.0` 才能被容器访问；这会开放监听地址，应配合主机防火墙。
-Linux 可把 Prometheus 部署在宿主机，保持 Observer 默认 loopback，或显式配置可达的受限地址。
+标准跨设备方案见 [deploy/README.md](../deploy/README.md)：perf-benchmark 在跳板机运行，
+推理服务与 GPU Exporter 在远端机器运行。Run YAML 的 `observation.targets.engines/gpu/profiles`
+指定本次关联的监控目标；`discovery_dir` 相对 YAML 目录解析，并与 Alloy 挂载的目录一致。
+Observer 直接绑定动态端口，就绪后原子发布独立文件；退出时撤销自己的注册，支持多个并发 Run。
+固定端口仍会检查占用，多个 Run 必须使用不同 SQLite 路径。
+`host` 是绑定地址，`advertise_host` 是 Alloy 可达地址；Docker 中访问跳板机不能使用容器 localhost。
+完整字段、重放边界和异常清理见 [平台运维](../deploy/observation/README.md)。
 
 ## 唯一数据路径与所有权
 
@@ -56,7 +58,7 @@ HTTP bytes / Engine → frozen MeasurementFact → Metrics owner thread
 
 主进程没有 OpenTelemetry SpanProcessor、SDK Span 或逐请求 IPC。公共 ObservationRuntime
 持有一个 socketpair datagram 通道和一个显式 subprocess 入口；不 fork 活跃 event loop/数据库连接。
-其内置后台 Hook 只通知 Run 生命周期；请求结果从 ResultReader 获取，Hook 丢包不会丢失请求事实。
+请求结果从 ResultReader 获取；Coordinator 显式管理 Observer 启停，不经过后台 Hook 通知生命周期。
 CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括 Go executor，
 排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
 可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 `WriterSnapshot`。
@@ -202,7 +204,7 @@ PERF_BENCHMARK_OBSERVATION_STACK=trace uv run --extra observation pytest -q test
 ```
 
 完整 Compose 已就绪时把变量设为 `1`，还会验证 Alloy 在 Trial 结束前采集请求指标并送入 Prometheus。
-此测试会临时监听 `0.0.0.0:9464` 供 Docker Desktop 访问；不要与其他 Observer 同时运行。
+此测试会动态分配 Observer 端口并发布独立发现文件，供本机 Alloy 访问。
 `tests/observation/test_stack.py` 另外验证引擎 metrics fixture 动态发现、OTLP 日志到 Loki 和真实 Alloy CPU Profile。
 
 Trace 采样使用配置顶层 `seed`（默认 0）及 Session/Turn ordinal 派生，

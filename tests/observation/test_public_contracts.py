@@ -46,7 +46,8 @@ async def test_observation_host_accepts_only_public_sink_and_snapshot_callbacks(
             return lambda: WriterSnapshot(2, 3, 4, .005)
 
     stdout = asyncio.StreamReader()
-    stdout.feed_data(b"ready\n")
+    run = Run(name="probe")
+    stdout.feed_data(orjson.dumps({"status": "ready", "run_id": run.id, "port": 12345}) + b"\n")
     process = SimpleNamespace(stdout=stdout, returncode=None)
 
     async def spawn(*args, **kwargs):
@@ -59,7 +60,7 @@ async def test_observation_host_accepts_only_public_sink_and_snapshot_callbacks(
     monkeypatch.setattr(runtime, "notify", packets.append)
     runtime.watch("metrics", lambda: WriterSnapshot(5, 6, 7, .008))
     try:
-        await runtime.start(Sink(), {"plugin": "fixture", "settings": {}}, Run(name="probe"))
+        await runtime.start(Sink(), {"plugin": "fixture", "settings": {}}, run)
         async with asyncio.timeout(3):
             while not packets:
                 await asyncio.sleep(.01)
@@ -161,7 +162,7 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     args = SimpleNamespace(database=Path(location), saver_config=orjson.dumps({
-        "plugin": "independent-store", "settings": {}}), parent_pid=None, control_fd=None)
+        "plugin": "independent-store", "settings": {}}), parent_pid=None, control_fd=None, registration_id=None)
     task = asyncio.create_task(serve(args, ObservationSettings(port=port, poll_seconds=.05)))
     try:
         async with asyncio.timeout(5):

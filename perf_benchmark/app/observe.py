@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 import socket
+import signal
 import sys
 from time import monotonic, time
 
@@ -14,6 +15,7 @@ import orjson
 import yaml
 
 from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
 class ProcessSampler:
@@ -63,6 +65,28 @@ class ProcessSampler:
         return samples, alive
 
 
+def discovery_targets(settings, run_id, port, identity, *, replay):
+    labels = {"benchmark_run_id": run_id, "observer_id": identity,
+              "observer_replay": str(int(replay))}
+    groups = {"benchmark": [{
+        "targets": [f"{settings.advertise_host}:{port}"],
+        "labels": {**labels, "service_name": "perf-benchmark"},
+    }]}
+    for kind in ("engines", "gpu", "profiles"):
+        groups[kind] = []
+        # Replay exposes saved benchmark results, not current remote service state.
+        for target in (() if replay else getattr(settings.targets, kind)):
+            target_labels = {**labels, "service_name": target.service_name,
+                             "__scheme__": target.scheme}
+            if kind != "profiles":
+                target_labels["__metrics_path__"] = target.metrics_path
+            for key in ("engine", "model"):
+                if value := getattr(target, key):
+                    target_labels["benchmark_" + key] = value
+            groups[kind].append({"targets": [target.address], "labels": target_labels})
+    return groups
+
+
 async def serve(args, settings):
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from prometheus_client import CollectorRegistry, start_http_server
@@ -91,6 +115,8 @@ async def serve(args, settings):
     last_sample = last_control = monotonic()
     sampler = ProcessSampler(args.parent_pid)
     await asyncio.to_thread(sampler.sample)
+    registration = DiscoveryRegistration(settings.discovery_dir, args.registration_id)
+    run_id = None
     resource_labels = set()
     cursor = None
     next_read = 0.0
@@ -129,6 +155,8 @@ async def serve(args, settings):
                 await asyncio.sleep(min(0.1, next_read - monotonic()))
                 continue
             page = await asyncio.to_thread(reader.read_changes, cursor, settings.page_size)
+            if run_id is None and page.changes:
+                run_id = page.changes[0].run_id
             observer.consume(page)
             cursor = page.cursor
             caught_up = cursor.sequence == page.high_watermark
@@ -139,7 +167,12 @@ async def serve(args, settings):
             telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes)
             telemetry.updated.set(time())
             if caught_up and not ready:
-                print("ready", flush=True)
+                if run_id is None:
+                    raise ValueError("Observer database has no Run identity")
+                await asyncio.to_thread(registration.publish, discovery_targets(
+                    settings, run_id, http.server_port, registration.identity, replay=args.parent_pid is None,
+                ))
+                print(orjson.dumps({"status": "ready", "run_id": run_id, "port": http.server_port}).decode(), flush=True)
                 ready = True
             if deadline is not None and monotonic() >= deadline and caught_up:
                 break
@@ -148,6 +181,7 @@ async def serve(args, settings):
             else:
                 await asyncio.sleep(0)
     finally:
+        await asyncio.to_thread(registration.remove)
         spans.closing = True
         with suppress(TimeoutError):
             async with asyncio.timeout(4):
@@ -171,12 +205,21 @@ def main(argv=None):
     parser.add_argument("--settings", default="{}", help=argparse.SUPPRESS)
     parser.add_argument("--saver-config", help=argparse.SUPPRESS)
     parser.add_argument("--control-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--registration-id", help=argparse.SUPPRESS)
     parser.add_argument("--parent-pid", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         raw = yaml.safe_load(args.config.read_text()) if args.config else orjson.loads(args.settings)
-        settings = ObservationSettings.parse(raw)
-        return asyncio.run(serve(args, settings))
+        settings = ObservationSettings.parse(raw, base_dir=args.config.resolve().parent if args.config else None)
+        async def run():
+            task = asyncio.current_task()
+            assert task is not None
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+            try:
+                return await serve(args, settings)
+            except asyncio.CancelledError:
+                return 0
+        return asyncio.run(run())
     except KeyboardInterrupt:
         return 0
     except Exception as exc:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from time import perf_counter_ns
 from typing import Any, Mapping
@@ -83,14 +83,6 @@ class EventDispatcher:
                     self._workers.append(worker)
             self._inline[event_name] = tuple(inline)
             self._background[event_name] = tuple(background)
-
-    def add_observer(self, name: str, hook: LifecycleHook, events: tuple[str, ...]) -> None:
-        if any(event not in EVENT_NAMES or event in INTERCEPTOR_EVENTS for event in events):
-            raise ValueError("observers may subscribe only to known fact events")
-        worker = _Worker(name, hook, asyncio.Queue(maxsize=16))
-        self._workers.append(worker)
-        for event in events:
-            self._background[event] = (*self._background.get(event, ()), worker)
 
     async def emit(
         self, name: str, payload: object | None = None, *, stage: str | None = None,
@@ -189,10 +181,8 @@ class EventDispatcher:
 
     def _record_failure(self, hook_name: str, source: LifecycleEvent, error: Exception) -> None:
         self._run.handler_failure_count += 1
-        failure = LifecycleEvent(
-            name=HANDLER_FAILED, at=now(), at_ns=perf_counter_ns(),
-            run_id=self._run.id, stage=source.stage, trial_id=source.trial_id,
-            session_id=source.session_id, turn_id=source.turn_id, attempt=source.attempt,
+        failure = replace(
+            source, name=HANDLER_FAILED, at=now(), at_ns=perf_counter_ns(), run_id=self._run.id,
             data=freeze_snapshot({"hook": hook_name, "event": source.name, "error": f"{type(error).__name__}: {error}"}),
         )
         self._run.record_event(failure.to_dict())

@@ -4,7 +4,7 @@ import pytest
 import aiohttp
 from unittest.mock import Mock
 
-from perf_benchmark.runtime.http import HttpResponse, HttpTransport, PreparedBody, RequestTiming
+from perf_benchmark.runtime.http import HttpResponse, HttpTransport, PreparedBody
 
 
 async def test_response_timestamps_each_raw_chunk_before_consumer_work(monkeypatch) -> None:
@@ -19,7 +19,9 @@ async def test_response_timestamps_each_raw_chunk_before_consumer_work(monkeypat
 
     ticks = iter((11, 22))
     monkeypatch.setattr("perf_benchmark.runtime.http.perf_counter_ns", lambda: next(ticks))
-    chunks = HttpResponse(Mock(spec=aiohttp.ClientResponse, status=200, content=Content()), RequestTiming(1)).chunks()
+    response = HttpResponse(None, "", None, {}, "POST")
+    response._response = Mock(spec=aiohttp.ClientResponse, status=200, content=Content())
+    chunks = response.chunks()
 
     first = await anext(chunks)
     assert (first.data, first.received_ns) == (b"first", 11)

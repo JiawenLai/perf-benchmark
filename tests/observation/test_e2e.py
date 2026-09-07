@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import socket
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
@@ -69,9 +68,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     app.router.add_post("/v1/traces", export)
     server = TestServer(app)
     await server.start_server()
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        port = 9464 if stack == "1" else reservation.getsockname()[1]
+    discovery = ROOT / "deploy/observation/targets" if stack == "1" else tmp_path / "targets"
     source = tmp_path / "source.jsonl"
     source.write_text("\n".join(json.dumps({
         "id": str(i), "question": " ".join(["SENSITIVE"] * 21),
@@ -92,7 +89,8 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     path = tmp_path / "run.db"
     stages["saver"]["settings"]["path"] = str(path)
     config["observation"] = {
-        "enabled": True, "port": port, "sample_rate": 1, "host": "0.0.0.0" if stack == "1" else "127.0.0.1",
+        "enabled": True, "port": 0, "discovery_dir": str(discovery),
+        "advertise_host": "host.docker.internal" if stack == "1" else "127.0.0.1", "sample_rate": 1, "host": "0.0.0.0" if stack == "1" else "127.0.0.1",
         "otlp_endpoint": str(server.make_url("/v1/traces")),
     }
     task = asyncio.create_task(Coordinator().execute(config, base_dir=base, cancellation=cancellation))
@@ -102,6 +100,11 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                 if task.done():
                     await task
                 await asyncio.sleep(.05)
+            reader = await asyncio.to_thread(SQLiteResultReader, path)
+            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].run_id
+            target = next(group for file in discovery.glob("*.benchmark.json")
+                          for group in json.loads(file.read_text()) if group["labels"]["benchmark_run_id"] == run_id)
+            port = int(target["targets"][0].rsplit(":", 1)[1])
             async with ClientSession() as client:
                 while True:
                     async with client.get(f"http://127.0.0.1:{port}/metrics") as response:
@@ -112,7 +115,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                 if stack == "1":
                     while True:
                         async with client.get("http://127.0.0.1:9090/api/v1/query", params={
-                            "query": "perf_benchmark_e2e_seconds_count",
+                            "query": f'perf_benchmark_e2e_seconds_count{{benchmark_run_id="{run_id}"}}',
                         }) as response:
                             samples = (await response.json())["data"]["result"]
                         if any(sample["metric"].get("scope") == "turn" for sample in samples):

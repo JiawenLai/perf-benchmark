@@ -2,7 +2,7 @@
 
 在仓库根目录执行以下命令。依赖由 `uv run --extra observation` 安装；需要 Python ≥3.11、Go ≥1.23。
 `run.py` 自动启动并最终关闭本次 mock 子进程，每次创建独立 SQLite 文件，不覆盖上次结果。
-默认监听 mock `127.0.0.1:18080`、Observer `0.0.0.0:9464`，请逐个运行。
+默认监听 mock `127.0.0.1:18080`、Observer `0.0.0.0` 的动态端口，请逐个运行。
 
 | 场景 | 配置 / 命令中的名称 | 默认负载 |
 |---|---|---|
@@ -123,13 +123,13 @@ search:
 不保存 Trace，也不会自动部署 Grafana。实时指标可在运行期间查看：
 
 ```bash
-curl http://127.0.0.1:9464/metrics
+curl http://127.0.0.1:<启动日志中的Observer端口>/metrics
 ```
 
 需要 Grafana/Tempo 历史查询时，复用已有 [Observation 平台](../observation/README.md)：
 
 ```bash
-docker compose -f examples/observation/compose.yaml up -d
+docker compose -f deploy/observation/compose.yaml up -d
 uv run --extra observation python examples/scenarios/run.py 01-sweep-single-openqa --stack
 ```
 

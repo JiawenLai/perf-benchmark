@@ -1,6 +1,7 @@
 name: perf-benchmark-observation
 services:
   alloy:
+    restart: unless-stopped
     image: grafana/alloy:v1.19.0
     command:
       - run
@@ -12,7 +13,6 @@ services:
       - ./config.alloy:/etc/alloy/config.alloy:ro
       - ./targets:/etc/alloy/targets:ro
       - ./logs:/var/log/perf-benchmark:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy:/var/lib/alloy
     ports:
       - "127.0.0.1:4318:4318"
@@ -23,8 +23,9 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on: [tempo, prometheus, loki, pyroscope]
   tempo:
+    restart: unless-stopped
     image: grafana/tempo:2.7.2
-    # Local development only: permits initializing the named volume.
+    # Writable state is confined to a dedicated named volume.
     user: "0:0"
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
@@ -33,6 +34,7 @@ services:
     ports:
       - "127.0.0.1:3200:3200"
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.2.1
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
@@ -45,6 +47,7 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
   loki:
+    restart: unless-stopped
     image: grafana/loki:3.7.2
     user: "0:0"
     command: ["-config.file=/etc/loki.yaml"]
@@ -54,6 +57,7 @@ services:
     ports:
       - "127.0.0.1:3100:3100"
   pyroscope:
+    restart: unless-stopped
     image: grafana/pyroscope:2.2.0
     user: "0:0"
     working_dir: /data
@@ -64,6 +68,11 @@ services:
     ports:
       - "127.0.0.1:4040:4040"
   grafana:
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/observation/.env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    restart: unless-stopped
     image: grafana/grafana:11.6.0
     volumes:
       - ./datasources.yaml:/etc/grafana/provisioning/datasources/perf.yaml:ro

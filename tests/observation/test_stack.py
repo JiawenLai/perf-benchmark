@@ -11,17 +11,14 @@ from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2] / "examples/observation"
+ROOT = Path(__file__).resolve().parents[2] / "deploy/observation"
 pytestmark = pytest.mark.skipif(
     os.getenv("PERF_BENCHMARK_OBSERVATION_STACK") != "1", reason="requires the explicit Alloy four-signal stack",
 )
 
 
 async def test_engine_targets_reload_and_preserve_native_metrics():
-    target_file = ROOT / "targets/engines.json"
-    original = target_file.read_bytes()
-    if json.loads(original):
-        pytest.skip("engine fixture requires an empty target file; existing service targets are preserved")
+    target_file = ROOT / f"targets/{uuid4()}.engines.json"
     servers, targets, addresses = [], [], {}
     try:
         for engine, metric in (("vllm", "num_requests_running"), ("sglang", "num_running_reqs")):
@@ -56,7 +53,7 @@ async def test_engine_targets_reload_and_preserve_native_metrics():
                         break
                     await asyncio.sleep(.2)
     finally:
-        target_file.write_bytes(original)
+        target_file.unlink(missing_ok=True)
         for server in servers:
             await server.close()
 

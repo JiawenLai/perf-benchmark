@@ -14,6 +14,7 @@ import orjson
 
 from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
 from perf_benchmark.pipeline.contracts.observation import DiagnosticSource
+from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ class ObservationRuntime:
 
     def __init__(self, settings: ObservationSettings):
         self.settings = settings
+        self.port: int | None = None
+        self.registration = DiscoveryRegistration(settings.discovery_dir)
         self.process = self.channel = self.task = None
         self.sources: dict[str, DiagnosticSource] = {}
         self.dropped = 0
@@ -60,6 +63,7 @@ class ObservationRuntime:
         try:
             self.process = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "perf_benchmark.app.observe", sink.artifact.location,
+                "--registration-id", self.registration.identity,
                 "--saver-config", orjson.dumps(saver_config).decode(), "--control-fd", str(child.fileno()),
                 "--parent-pid", str(os.getpid()), "--settings", orjson.dumps(asdict(self.settings)).decode(),
                 pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
@@ -68,8 +72,14 @@ class ObservationRuntime:
             assert self.process.stdout is not None
             async with asyncio.timeout(10):
                 response = await self.process.stdout.readline()
-            if response != b"ready\n":
-                raise RuntimeError(f"Observer startup failed: {response.decode().strip()}")
+            try:
+                ready = orjson.loads(response)
+                assert ready["status"] == "ready" and ready["run_id"] == run.id
+                assert type(ready["port"]) is int and 1 <= ready["port"] <= 65535
+            except (ValueError, KeyError, TypeError, AssertionError) as exc:
+                raise RuntimeError(f"Observer startup failed: {response.decode().strip()}") from exc
+            self.port = ready["port"]
+            logger.info("Observer ready: run=%s port=%s discovery=%s", run.id, self.port, self.settings.discovery_dir)
             self.watch("saver", sink.enable_diagnostics())
             self.task = asyncio.create_task(self._sample(run))
         except BaseException:
@@ -93,9 +103,6 @@ class ObservationRuntime:
         except (BlockingIOError, OSError, ValueError):
             self.dropped += 1
 
-    async def handle(self, event, payload, ctx):
-        self.notify({"event": event.name})
-
     async def _sample(self, run):
         assert self.process is not None
         while True:
@@ -103,6 +110,7 @@ class ObservationRuntime:
             await asyncio.sleep(1)
             if self.process.returncode is not None:
                 self.degraded = True
+                await asyncio.to_thread(self.registration.remove)
                 run.diagnostics.append({"observation": "process_exited", "code": self.process.returncode})
                 logger.warning("observation process exited; benchmark measurements remain active")
                 return
@@ -134,4 +142,5 @@ class ObservationRuntime:
         if self.process is not None and self.process.returncode:
             self.degraded = True
             logger.warning("observation incomplete; replay committed results with observe (exit=%s)", self.process.returncode)
+        await asyncio.to_thread(self.registration.remove)
         self.closed = True

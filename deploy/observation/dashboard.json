@@ -67,7 +67,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_observer_ready",
+          "expr": "perf_benchmark_observer_ready{benchmark_run_id=~\"$run\"}",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -98,7 +98,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - perf_benchmark_observer_updated_unixtime",
+          "expr": "time() - perf_benchmark_observer_updated_unixtime{benchmark_run_id=~\"$run\"}",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -129,7 +129,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_ttft_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "expr": "histogram_quantile(0.99, sum by (le,run,trial,scope,observer_id) (perf_benchmark_ttft_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -160,7 +160,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_tpot_seconds_per_token_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "expr": "histogram_quantile(0.99, sum by (le,run,trial,scope,observer_id) (perf_benchmark_tpot_seconds_per_token_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -191,7 +191,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.99, sum by (le,trial,scope) (perf_benchmark_e2e_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
+          "expr": "histogram_quantile(0.99, sum by (le,run,trial,scope,observer_id) (perf_benchmark_e2e_seconds_bucket{run=~\"$run\",scope=\"$scope\",status=\"succeeded\"}))",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -315,7 +315,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{metric=\"cpu_percent\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",metric=\"cpu_percent\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -346,7 +346,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{metric=\"rss_bytes\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",metric=\"rss_bytes\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -377,7 +377,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{metric=\"loop_lag_seconds\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",metric=\"loop_lag_seconds\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -408,7 +408,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=~\"queued|processing\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",process=~\"metrics|saver\",metric=~\"queued|processing\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -439,7 +439,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_observer_backlog",
+          "expr": "perf_benchmark_observer_backlog{benchmark_run_id=~\"$run\"}",
           "legendFormat": "{{trial}} {{scope}} {{metric}} {{statistic}} {{unit}}",
           "instant": false,
           "format": "time_series"
@@ -470,7 +470,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_trace_dropped_total or perf_benchmark_trace_export_failures_total",
+          "expr": "perf_benchmark_trace_dropped_total{benchmark_run_id=~\"$run\"} or perf_benchmark_trace_export_failures_total{benchmark_run_id=~\"$run\"}",
           "legendFormat": "{{__name__}} {{reason}}",
           "instant": false,
           "format": "time_series"
@@ -501,7 +501,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{process=~\"metrics|saver\",metric=\"batch_seconds\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",process=~\"metrics|saver\",metric=\"batch_seconds\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -532,7 +532,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{metric=\"state_age_seconds\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",metric=\"state_age_seconds\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"
@@ -563,7 +563,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{process=\"observer\",metric=\"trace_pending_spans\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=~\"$run\",process=\"observer\",metric=\"trace_pending_spans\"}",
           "legendFormat": "{{process}} {{metric}}",
           "instant": false,
           "format": "time_series"

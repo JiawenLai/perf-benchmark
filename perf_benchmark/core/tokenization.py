@@ -83,11 +83,8 @@ class ModelTokenizer:
         files = {}
         for item in sorted(self.path.rglob("*")):
             if item.is_file() and item.suffix in {".json", ".jinja", ".model", ".txt"}:
-                digest = hashlib.sha256()
                 with item.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                files[str(item.relative_to(self.path))] = digest.hexdigest()
+                    files[str(item.relative_to(self.path))] = hashlib.file_digest(stream, "sha256").hexdigest()
         template = hashlib.sha256(self.template.encode()).hexdigest() if self._tokenizer.chat_template else None
         return {"files": files, "template": template, "template_options": self.options}
 
