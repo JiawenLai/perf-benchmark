@@ -19,7 +19,7 @@ func execute(t *testing.T, stream string, plan host.Plan) host.Outcome {
 	defer server.Close()
 	h := host.NewHTTP()
 	defer h.Close()
-	command := host.Command{URL: server.URL, Method: "POST", Stream: true, Retain: true, Timeout: 2, Plan: plan}
+	command := host.Command{ConnectionScope: "trial", URL: server.URL, Method: "POST", Stream: true, Retain: true, Timeout: 2, Plan: plan}
 	return h.Execute(context.Background(), command, nil, newDecoder(command))
 }
 
@@ -123,7 +123,7 @@ func TestTimerTimeoutAndHTTPFailure(t *testing.T) {
 			defer server.Close()
 			h := host.NewHTTP()
 			defer h.Close()
-			cmd := host.Command{URL: server.URL, Method: "POST", Stream: true, Timeout: test.timeout, Plan: host.Plan{AfterFirstOutputMS: test.delay, Action: "cancel"}}
+			cmd := host.Command{ConnectionScope: "trial", URL: server.URL, Method: "POST", Stream: true, Timeout: test.timeout, Plan: host.Plan{AfterFirstOutputMS: test.delay, Action: "cancel"}}
 			result := h.Execute(context.Background(), cmd, nil, newDecoder(cmd))
 			if result.Status != test.status || result.Origin != test.origin {
 				t.Fatalf("%+v", result)
@@ -142,7 +142,7 @@ func TestExternalCancellation(t *testing.T) {
 	defer server.Close()
 	h := host.NewHTTP()
 	defer h.Close()
-	cmd := host.Command{URL: server.URL, Method: "POST", Timeout: 2, Stream: true}
+	cmd := host.Command{ConnectionScope: "trial", URL: server.URL, Method: "POST", Timeout: 2, Stream: true}
 	result := h.Execute(ctx, cmd, nil, newDecoder(cmd))
 	if result.Status != "cancelled" || result.Origin != "client" || result.Retryable {
 		t.Fatal(result)
@@ -152,7 +152,7 @@ func TestExternalCancellation(t *testing.T) {
 func TestTimeoutBeforeHTTPStartsIsTransportFailure(t *testing.T) {
 	h := host.NewHTTP()
 	defer h.Close()
-	cmd := host.Command{URL: "http://127.0.0.1:1", Method: "POST", Timeout: 1e-12, Stream: true}
+	cmd := host.Command{ConnectionScope: "trial", URL: "http://127.0.0.1:1", Method: "POST", Timeout: 1e-12, Stream: true}
 	result := h.Execute(context.Background(), cmd, nil, newDecoder(cmd))
 	if result.Status != "failed" || result.Error != "TimeoutError" || result.Origin != "transport" || !result.Retryable || result.StartedNS != nil {
 		t.Fatal(result)
@@ -173,7 +173,7 @@ func TestParsingTimeExcluded(t *testing.T) {
 	defer server.Close()
 	h := host.NewHTTP()
 	defer h.Close()
-	cmd := host.Command{URL: server.URL, Method: "POST", Timeout: 2, Stream: true}
+	cmd := host.Command{ConnectionScope: "trial", URL: server.URL, Method: "POST", Timeout: 2, Stream: true}
 	result := h.Execute(context.Background(), cmd, nil, delayed{newDecoder(cmd)})
 	if result.Status != "succeeded" || host.Now()-*result.CompletedNS < 35_000_000 {
 		t.Fatal(result)

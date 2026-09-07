@@ -156,6 +156,20 @@ Go worker 按 Trial 在 prepare 时通过 `go build -mod=readonly -trimpath` 构
 取消独立传送，并由接收循环统一结算 pending Attempt；重复取消不跳过清理。子进程死亡属于工具故障，
 不能报告请求成功或丢弃事实后继续 Run。原 SQLite schema 及指标公式不变。
 
+`openai-chat` Executor settings 使用 `connection_scope` 控制连接生命周期：
+- `session`（默认）：每个 Session 独立连接池，同一目标最多一条连接，串行 Turn 与重试复用；
+  Session 结束后由 Engine 的 `close_session` 经 IPC 确认连接已释放，不跨 Session 复用。
+- `request`：每个 Attempt 新建连接，请求结束即关闭；Turn 重试同样使用新连接。
+  此模式禁用 HTTP/2，确保没有多路复用改变短连接语义。
+- `trial`：整个 Trial 共享连接池，可跨 Session 复用，Trial 收尾时释放。
+
+`base_url` 必须使用 `http://` 或 `https://`，传输由 URL 自动选择。`verify_ssl` 默认为 `false`，
+HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
+不作为模型请求参数。实现复用 Go 标准库 [Transport](https://pkg.go.dev/net/http#Transport)
+和 [TLS Config](https://pkg.go.dev/crypto/tls#Config)，不增加依赖。
+长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
+连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。
+
 成功请求先冻结协议完成状态和原始接收时间戳，再读完 HTTP 响应体并关闭，使连接可复用。
 `[DONE]` 与 HTTP EOF 可以分开发送；EOF 清理不产生响应 samples，也不进入 TTFT / E2E。
 清理最多读取 64 KiB、等待 100 ms，同时受请求 deadline 和父级取消约束；清理取消不改写已冻结事实。

@@ -237,6 +237,9 @@ class GoHttpExecutorRuntime(HttpExecutorRuntime):
                 "body_length": prepared.body.content_length, "stream": spec.streaming,
                 "retain": spec.retain_output, "timeout": self.settings.get("timeout_seconds", 300),
                 "plan": asdict(signal.plan),
+                "session_id": prepared.input.session.id,
+                "connection_scope": self.settings.get("connection_scope", "session"),
+                "verify_ssl": self.settings.get("verify_ssl", False),
             }, prepared.body)
             result = AttemptResult(prepared.input.turn.id, prepared.input.attempt,
                                    request_facts=prepared.request_facts)
@@ -267,6 +270,10 @@ class GoHttpExecutorRuntime(HttpExecutorRuntime):
         finally:
             signal.close()
             await self.release(prepared)
+
+    async def close_session(self, session_id: str):
+        if self.settings.get("connection_scope", "session") == "session":
+            await self.worker.command({"kind": "close_session", "session_id": session_id})
 
     async def _close(self):
         async with AsyncExitStack() as scope:

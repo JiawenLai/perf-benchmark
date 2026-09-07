@@ -3,6 +3,7 @@ from copy import deepcopy
 import hmac
 import secrets
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
@@ -21,6 +22,8 @@ _SETTING_KEYS = {
     "timeout_seconds",
     "request_defaults",
     "cache_salt_on_cycle",
+    "connection_scope",
+    "verify_ssl",
 }
 
 
@@ -34,6 +37,12 @@ def validate(settings):
     for name in ("base_url", "model"):
         if not isinstance(parsed.get(name), str) or not parsed[name]:
             raise ValueError(f"{name} is required")
+    url = urlsplit(parsed["base_url"])
+    if url.scheme not in ("http", "https") or not url.hostname:
+        raise ValueError("base_url must be an absolute http or https URL")
+    scope = parsed.setdefault("connection_scope", "session")
+    if scope not in ("session", "request", "trial"):
+        raise ValueError("connection_scope must be session, request or trial")
     for name, default in (
         ("endpoint", "/v1/chat/completions"),
         ("api_key_env", "PERF_TARGET_API_KEY"),
@@ -41,7 +50,7 @@ def validate(settings):
         value = parsed.setdefault(name, default)
         if not isinstance(value, str) or not value:
             raise TypeError(f"{name} must be a non-empty string")
-    for name, default in (("stream", True), ("cache_salt_on_cycle", True)):
+    for name, default in (("stream", True), ("cache_salt_on_cycle", True), ("verify_ssl", False)):
         value = parsed.setdefault(name, default)
         if not isinstance(value, bool):
             raise TypeError(f"{name} must be a boolean")

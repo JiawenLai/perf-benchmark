@@ -14,16 +14,19 @@ import (
 )
 
 type Command struct {
-	ID         uint64            `json:"id"`
-	Kind       string            `json:"kind"`
-	BodyLength int64             `json:"body_length"`
-	URL        string            `json:"url"`
-	Method     string            `json:"method"`
-	Headers    map[string]string `json:"headers"`
-	Stream     bool              `json:"stream"`
-	Retain     bool              `json:"retain"`
-	Timeout    float64           `json:"timeout"`
-	Plan       Plan              `json:"plan"`
+	SessionID       string            `json:"session_id"`
+	ConnectionScope string            `json:"connection_scope"`
+	VerifySSL       bool              `json:"verify_ssl"`
+	ID              uint64            `json:"id"`
+	Kind            string            `json:"kind"`
+	BodyLength      int64             `json:"body_length"`
+	URL             string            `json:"url"`
+	Method          string            `json:"method"`
+	Headers         map[string]string `json:"headers"`
+	Stream          bool              `json:"stream"`
+	Retain          bool              `json:"retain"`
+	Timeout         float64           `json:"timeout"`
+	Plan            Plan              `json:"plan"`
 }
 
 type Plan struct {
@@ -71,7 +74,7 @@ func ReadFrame(reader io.Reader, value any) error {
 
 // Serve accepts bodies separately from control, so a blocked upload cannot block cancellation.
 // The Python admission window owns the number of outstanding request commands.
-func Serve(execute func(context.Context, Command, []byte) Outcome) error {
+func Serve(execute func(context.Context, Command, []byte) Outcome, closeSession func(string)) error {
 	fd, err := strconv.Atoi(os.Args[1])
 	if err != nil {
 		return err
@@ -141,6 +144,11 @@ func Serve(execute func(context.Context, Command, []byte) Outcome) error {
 		}
 		if command.Kind == "hello" {
 			send(Outcome{ID: command.ID, Kind: "hello", NowNS: Now()})
+			continue
+		}
+		if command.Kind == "close_session" {
+			closeSession(command.SessionID)
+			send(Outcome{ID: command.ID, Kind: "closed"})
 			continue
 		}
 		if command.Kind != "request" || command.BodyLength < 0 {

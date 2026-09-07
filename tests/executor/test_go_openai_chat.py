@@ -170,3 +170,59 @@ async def test_cancel_during_ipc_backpressure_keeps_mmap_owned(trial_context, mo
         await runtime.close()
         ctx.payloads.close()
         await ctx.events.close()
+
+
+@pytest.mark.parametrize("scope,expected", [("session", 2), ("request", 6), ("trial", 1)])
+async def test_connection_scope_across_turns_retries_and_sessions(trial_context, scope, expected):
+    connections = []
+
+    async def complete(request):
+        await request.read()
+        connections.append(request.transport)
+        return web.json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    async with TestServer(app) as server:
+        ctx = trial_context("executor")
+        payload = ctx.payloads.append(b'{"messages":[{"role":"user","content":"hi"}]}')
+        ctx.payloads.seal()
+        plugin = OpenAIChatExecutor(validate({
+            "base_url": str(server.make_url("")), "model": "test",
+            "stream": False, "connection_scope": scope,
+        }))
+        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ctx)
+        try:
+            await runtime.prepare()
+            for session_id in ("one", "two"):
+                turns = [Turn(id=f"{session_id}-{n}", ordinal=n, request_payload_ref=payload, requested_output_tokens=2) for n in range(2)]
+                session = Session(id=session_id, turns=turns)
+                for turn, attempt in ((turns[0], 1), (turns[0], 2), (turns[1], 1)):
+                    prepared = await runtime.prepare_attempt(AttemptInput.capture(
+                        session, turn, {}, attempt=attempt, payloads=ctx.payloads,
+                    ))
+                    result = await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
+                    assert result.status == "succeeded", result
+                await runtime.close_session(session.id)
+            assert len(set(connections)) == expected
+            if scope == "session":
+                assert connections[0] is connections[1] is connections[2]
+                assert connections[3] is connections[4] is connections[5]
+                for _ in range(100):
+                    if all(conn.is_closing() for conn in connections):
+                        break
+                    await asyncio.sleep(.001)
+                assert all(conn.is_closing() for conn in connections)
+        finally:
+            await runtime.close()
+            await ctx.events.close()
+
+
+@pytest.mark.parametrize("settings", [
+    {"connection_scope": "turn"}, {"connection_scope": None},
+    {"verify_ssl": "false"}, {"base_url": "ftp://localhost"},
+    {"base_url": "localhost:8000"},
+])
+def test_invalid_http_settings_fail_at_configuration(settings):
+    with pytest.raises((ValueError, TypeError)):
+        validate({"base_url": "http://localhost", "model": "test", **settings})

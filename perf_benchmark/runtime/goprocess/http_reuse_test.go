@@ -2,6 +2,7 @@ package goprocess
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -46,7 +47,7 @@ func TestProtocolCompletionPreservesHTTPConnectionReuse(t *testing.T) {
 	client := NewHTTP()
 	defer client.Close()
 	for i := 0; i < 2; i++ {
-		result := client.Execute(context.Background(), Command{Method: "POST", URL: server.URL, Stream: true, Timeout: 1}, nil, &completionDecoder{})
+		result := client.Execute(context.Background(), Command{ConnectionScope: "trial", Method: "POST", URL: server.URL, Stream: true, Timeout: 1}, nil, &completionDecoder{})
 		if result.Status != "succeeded" || len(result.Samples) != 1 {
 			t.Fatalf("unexpected request result: %+v", result)
 		}
@@ -80,7 +81,7 @@ func TestHTTPDrainIsBoundedWithoutRewritingCompletedFacts(t *testing.T) {
 				timeout = 5
 			}
 			go func() {
-				results <- client.Execute(ctx, Command{Method: "POST", URL: server.URL, Stream: true, Timeout: timeout}, nil, &completionDecoder{finished: finished})
+				results <- client.Execute(ctx, Command{ConnectionScope: "trial", Method: "POST", URL: server.URL, Stream: true, Timeout: timeout}, nil, &completionDecoder{finished: finished})
 			}()
 			select {
 			case <-finished:
@@ -102,5 +103,68 @@ func TestHTTPDrainIsBoundedWithoutRewritingCompletedFacts(t *testing.T) {
 				t.Fatal("HTTP drain ignored cancellation/deadline")
 			}
 		})
+	}
+}
+
+func TestConnectionScopesOverHTTPAndHTTPS(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		for _, scope := range []string{"session", "request", "trial"} {
+			t.Run(fmt.Sprintf("tls=%v/%s", secure, scope), func(t *testing.T) {
+				var connections atomic.Int64
+				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					_, _ = io.WriteString(w, "data: piece\n\ndata: [DONE]\n\n")
+				}))
+				server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+					if state == http.StateNew {
+						connections.Add(1)
+					}
+				}
+				if secure {
+					server.EnableHTTP2 = true
+					server.StartTLS()
+				} else {
+					server.Start()
+				}
+				defer server.Close()
+				client := NewHTTP()
+				defer client.Close()
+				for _, id := range []string{"one", "two"} {
+					for i := 0; i < 2; i++ {
+						result := client.Execute(context.Background(), Command{
+							ConnectionScope: scope, SessionID: id,
+							Method: "POST", URL: server.URL, Stream: true, Timeout: 2,
+						}, nil, &completionDecoder{})
+						if result.Status != "succeeded" {
+							t.Fatalf("request failed: %+v", result)
+						}
+					}
+					if scope == "session" {
+						client.CloseSession(id)
+					}
+				}
+				expected := map[string]int64{"session": 2, "request": 4, "trial": 1}[scope]
+				if connections.Load() != expected {
+					t.Fatalf("connections=%d, want %d", connections.Load(), expected)
+				}
+				if scope == "session" && len(client.clients) != 0 {
+					t.Fatal("closed sessions retain clients")
+				}
+			})
+		}
+	}
+}
+
+func TestHTTPSCertificateVerificationCanBeEnabled(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+	client := NewHTTP()
+	defer client.Close()
+	result := client.Execute(context.Background(), Command{
+		ConnectionScope: "trial", VerifySSL: true,
+		Method: "POST", URL: server.URL, Timeout: 2,
+	}, nil, &completionDecoder{})
+	if result.Status != "failed" || result.Origin != "transport" {
+		t.Fatalf("untrusted certificate accepted: %+v", result)
 	}
 }

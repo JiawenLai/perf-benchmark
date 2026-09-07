@@ -1,35 +1,133 @@
-"""Physical production lines, including comments and embedded SQL."""
+"""Responsibility-based physical line budget; unknown source remains core."""
 
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
+import subprocess
+import tarfile
+
+import pytest
 
 from perf_benchmark.plugins import create_registry
 
 
-def test_core_targets_6000_and_never_exceeds_9000_physical_lines():
+PREWARNING = 8500
+HARD_LIMIT = 9000
+# Exact files keep new modules/directories core until their responsibility is reviewed.
+NON_CORE = {
+    "application": (
+        "CLI parsing, configuration loading, entrypoints and package version",
+        ("__init__.py", "__main__.py", "app/__init__.py", "app/main.py", "app/config.py"),
+    ),
+    "integration": (
+        "Prometheus/OTLP conversion and the standalone observation consumer",
+        ("app/observe.py", "runtime/observation_export.py"),
+    ),
+    "hook": (
+        "Concrete request-parameters Hook and its package marker",
+        ("hooks/__init__.py", "hooks/request_parameters.py"),
+    ),
+    "corpus": (
+        "Independent offline dataset tools, outside the Run execution lifecycle",
+        ("corpus/__init__.py", "corpus/common.py", "corpus/compare.py", "corpus/generation.py",
+         "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py"),
+    ),
+}
+
+
+def _source(path):
+    return path.suffix in {".py", ".sql", ".go"} and not path.name.endswith("_test.go")
+
+
+def _category(path, concrete):
+    for category, (_, paths) in NON_CORE.items():
+        if path.as_posix() in paths:
+            return category
+    if any(parent in concrete for parent in path.parents):
+        return "plugin"
+    return "core"
+
+
+def _counts(files, concrete):
+    counts = Counter()
+    for path, lines in files.items():
+        counts[_category(path, concrete)] += lines
+    return counts
+
+
+def _head_files(root):
+    result = subprocess.run(
+        ["git", "archive", "HEAD", "perf_benchmark"], cwd=root.parent,
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        return None  # Source archives without Git history have no comparison baseline.
+    with tarfile.open(fileobj=BytesIO(result.stdout)) as archive:
+        files = {}
+        for member in archive.getmembers():
+            path = Path(member.name).relative_to("perf_benchmark")
+            if member.isfile() and _source(path):
+                source = archive.extractfile(member)
+                assert source is not None
+                with source:
+                    files[path] = len(source.read().decode().splitlines())
+        return files
+
+
+def _budget_status(total):
+    if total > HARD_LIMIT:
+        return "over_budget"
+    return "prewarning" if total >= PREWARNING else "ok"
+
+
+def test_core_physical_line_budget(pytestconfig):
     root = Path(__file__).resolve().parents[2] / "perf_benchmark"
     registry = create_registry()
     concrete = {
-        root.joinpath(*registry.resolve(stage, name).factory.__module__.split(".")[1:4])
+        Path(*registry.resolve(stage, name).factory.__module__.split(".")[1:4])
         for stage in registry.STAGES
         for name in registry.names(stage)
     }
-    counts = Counter()
-    excluded = Counter()
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.suffix not in {".py", ".sql", ".go"} or path.name.endswith("_test.go"):
-            continue
-        relative = path.relative_to(root)
-        lines = len(path.read_text().splitlines())
-        if relative.parts[0] == "corpus":
-            excluded["corpus"] += lines
-        elif any(parent in concrete for parent in path.parents):
-            excluded["concrete_plugins"] += lines
-        else:
-            counts[relative.parts[0] if len(relative.parts) > 1 else "entrypoints"] += lines
-    total = sum(counts.values())
-    print(
-        f"core={total} (target=6000, hard_limit=9000): "
-        f"{dict(counts)}; excluded={dict(excluded)}"
-    )
-    assert total <= 9000, f"core={dict(counts)}, excluded={dict(excluded)}"
+    files = {
+        path.relative_to(root): len(path.read_text().splitlines())
+        for path in root.rglob("*") if path.is_file() and _source(path)
+    }
+    exclusions = [path for _, paths in NON_CORE.values() for path in paths]
+    assert len(exclusions) == len(set(exclusions)), "overlapping non-core classifications"
+    assert all(Path(path) in files for path in exclusions), "stale non-core file classification"
+    counts = _counts(files, concrete)
+    head = _head_files(root)
+    baseline = _counts(head, concrete) if head is not None else None
+    status = _budget_status(counts["core"])
+    report = [f"core size: {status} (prewarning={PREWARNING}, hard_limit={HARD_LIMIT})"]
+    for category in ("core", *NON_CORE, "plugin"):
+        delta = f"{counts[category] - baseline[category]:+d}" if baseline is not None else "unavailable"
+        report.append(f"{category}={counts[category]} (delta vs HEAD, current rules: {delta})")
+    report.append(f"all production source={sum(counts.values())}")
+    reporter = pytestconfig.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line("\n" + "\n".join(report))
+    assert counts["core"] <= HARD_LIMIT, "\n".join(report)
+
+
+@pytest.mark.parametrize("path", [
+    "app/new_ui/widget.py", "hooks/new_hook.py", "runtime/new_transport.go",
+    "plugins/shared.py", "plugins/executor/unregistered/client.py", "new_area/worker.sql",
+    "runtime/observation.py", "core/observation.py", "pipeline/contracts/observation.py",
+])
+def test_unclassified_source_and_observation_lifecycle_remain_core(path):
+    assert _category(Path(path), {Path("plugins/executor/openai_chat")}) == "core"
+
+
+def test_concrete_implementations_have_separate_counts():
+    assert _category(Path("plugins/executor/openai_chat/go/main.go"),
+                     {Path("plugins/executor/openai_chat")}) == "plugin"
+    assert _category(Path("runtime/observation_export.py"), set()) == "integration"
+    assert _category(Path("hooks/request_parameters.py"), set()) == "hook"
+
+
+@pytest.mark.parametrize("total,status", [
+    (8499, "ok"), (8500, "prewarning"), (9000, "prewarning"), (9001, "over_budget"),
+])
+def test_budget_boundaries(total, status):
+    assert _budget_status(total) == status

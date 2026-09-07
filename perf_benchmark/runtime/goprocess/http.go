@@ -3,6 +3,7 @@ package goprocess
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -30,18 +31,75 @@ func (IncompleteResponse) Error() string { return "response ended before protoco
 
 // Reading, raw-byte timestamps and transport cancellation belong to this Host.
 // Protocol JSON, output semantics and continuation belong to the supplied Decoder.
-type HTTP struct {
-	client *http.Client
+type clientKey struct {
+	session string
+	verify  bool
 }
 
-func NewHTTP() *HTTP {
+type HTTP struct {
+	sync.Mutex
+	clients map[clientKey]*http.Client
+}
+
+func NewHTTP() *HTTP { return &HTTP{clients: make(map[clientKey]*http.Client)} }
+
+func newClient(scope string, verify bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: !verify}
 	transport.MaxConnsPerHost = 0
 	transport.MaxIdleConns = 0
 	transport.MaxIdleConnsPerHost = 10000
-	return &HTTP{&http.Client{Transport: transport}}
+	if scope == "session" {
+		transport.MaxConnsPerHost = 1
+		transport.MaxIdleConnsPerHost = 1
+		transport.IdleConnTimeout = 0
+	}
+	if scope == "request" {
+		transport.DisableKeepAlives = true
+		// HTTP/2 multiplexing must not turn short requests into shared connections.
+		transport.ForceAttemptHTTP2 = false
+		transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+	}
+	return &http.Client{Transport: transport}
 }
-func (h *HTTP) Close() { h.client.CloseIdleConnections() }
+
+func (h *HTTP) client(cmd Command) *http.Client {
+	if cmd.ConnectionScope == "request" {
+		return newClient("request", cmd.VerifySSL)
+	}
+	key := clientKey{verify: cmd.VerifySSL}
+	if cmd.ConnectionScope == "session" {
+		key.session = cmd.SessionID
+	}
+	h.Lock()
+	defer h.Unlock()
+	if h.clients[key] == nil {
+		h.clients[key] = newClient(cmd.ConnectionScope, cmd.VerifySSL)
+	}
+	return h.clients[key]
+}
+
+// Engine calls this only after all attempts in the Session have settled.
+func (h *HTTP) CloseSession(id string) {
+	h.Lock()
+	defer h.Unlock()
+	for _, verify := range []bool{false, true} {
+		key := clientKey{session: id, verify: verify}
+		if client := h.clients[key]; client != nil {
+			client.CloseIdleConnections()
+			delete(h.clients, key)
+		}
+	}
+}
+
+func (h *HTTP) Close() {
+	h.Lock()
+	defer h.Unlock()
+	for key, client := range h.clients {
+		client.CloseIdleConnections()
+		delete(h.clients, key)
+	}
+}
 
 type timedReader struct {
 	io.Reader
@@ -163,9 +221,17 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 		result.Status, result.Origin, result.Error, result.Retryable = "failed", "transport", "TimeoutError", true
 		return
 	}
+	if (cmd.ConnectionScope != "request" && cmd.ConnectionScope != "session" && cmd.ConnectionScope != "trial") || (cmd.ConnectionScope == "session" && cmd.SessionID == "") {
+		result.Status, result.Origin, result.Error = "failed", "tool", "InvalidConnectionScope"
+		return
+	}
+	client := h.client(cmd)
+	if cmd.ConnectionScope == "request" {
+		defer client.CloseIdleConnections()
+	}
 	start := Now()
 	result.StartedNS = &start
-	response, err = h.client.Do(request)
+	response, err = client.Do(request)
 	if err != nil {
 		end := Now()
 		result.CompletedNS = &end

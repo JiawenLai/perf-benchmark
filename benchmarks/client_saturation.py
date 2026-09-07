@@ -610,6 +610,7 @@ def context(root, run, args, url):
             {
                 "base_url": url,
                 "model": "benchmark",
+                "connection_scope": "trial", # Match the shared-pool raw baseline.
                 "stream": not args.non_stream,
             },
         ),
