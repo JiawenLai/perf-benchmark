@@ -1,17 +1,27 @@
 # 四信号观测平台运维
 
-跨设备安装、网络与完整 Run 配置见 [部署入口](../README.md)。本目录是唯一平台部署来源；模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
+独立 Docker 部署见 [部署入口](../README.md)：`bash deploy/observation/deploy.sh up`。
+本目录是后端配置和看板的唯一来源，构建时复制到 Observation 镜像。
+模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
+
+Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
+平台只有一个容器，一个后端数据卷；六个服务进程使用各自子目录。下表均为宿主机 IP 入口。
 
 | 入口 | 跳板机地址 |
 | --- | --- |
-| Grafana | http://127.0.0.1:3000 |
-| Alloy 组件状态 | http://127.0.0.1:12345 |
-| Prometheus | http://127.0.0.1:9090 |
-| Tempo / Loki / Pyroscope | 127.0.0.1:3200 / 3100 / 4040 |
-| OTLP HTTP / gRPC | 127.0.0.1:4318 / 4317 |
-| Profile SDK 接收端 | http://127.0.0.1:9999 |
+| Grafana | http://<host-ip>:3000 |
+| Alloy 组件状态 | http://<host-ip>:12345 |
+| Prometheus | http://<host-ip>:9090 |
+| Tempo / Loki / Pyroscope | <host-ip>:3200 / 3100 / 4040 |
+| OTLP HTTP / gRPC | <host-ip>:4318 / 4317 |
+| Profile SDK 接收端 | http://<host-ip>:9999 |
 
-Grafana 提供 Benchmark、Inference engines 和 Observation platform 三个看板。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+Grafana 提供 Benchmark、Inference engines、Observation platform 和 Nsight diagnostics 四个看板。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+
+DCGM 与 Nsight Systems 的 Docker/nerdctl 诊断入口见 [GPU 部署](../gpu/README.md)。
+Nsight 摘要通过离线导入器写入现有 Loki，原始报告以外部 artifact 链接展示，不使用 `targets.profiles`。
+Nsight 看板按导入时间查询、按关联 Run/diagnostic ID 前缀筛选；采集时间及版本在记录中显示。
+当前为 Run/host/时间窗关联，尚不提供请求到 kernel 的自动归因。
 
 ## 自动发现生命周期
 
@@ -51,7 +61,7 @@ targets:
 
 配置拒绝 URL 凭据、查询参数及未知字段。TLS/认证属于 Alloy 的标准 scrape 配置与 secret 文件，不把凭据放在 Run YAML 目标里、labels 或 SQLite。地址和模型标签仍会作为诊断元数据保存。
 
-Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口，本 Compose 默认不向远端发布接收端口。
+Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口，本 Compose 通过宿主机 IP 的 9999 端口发布接收端口。
 
 复用标准组件：[Alloy discovery.file](https://grafana.com/docs/alloy/latest/reference/components/discovery/discovery.file/)、[pyroscope.scrape](https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.scrape/)。Alloy 负责采集并 remote_write；Prometheus 不再重复 scrape。
 
@@ -66,7 +76,7 @@ Prometheus、Tempo 和 Loki 保留诊断数据 24 小时；Pyroscope 使用持�
 1. Run 启动日志是否有 Observer ready 和实际端口；targets 文件中地址和 Run ID 是否正确。
 2. Alloy `discovery.file.*` 是否发现文件；`prometheus.scrape.*` / `pyroscope.scrape.applications` 是否连通远端服务。
 3. 查询 `up{job="perf-benchmark"}`、`up{job="inference"}`、`up{job="gpu"}`，按 `benchmark_run_id` 筛选。配置了目标但访问失败时 up=0，没配置时没有序列。
-4. 查看 `docker compose -f deploy/observation/compose.yaml logs --tail=100 alloy` 和后端状态；确认卷可写、端口未占用、磁盘有空间。
+4. 查看 `docker compose -f deploy/observation/compose.yaml logs --tail=100 observation` 和后端状态；确认卷可写、端口未占用、磁盘有空间。
 5. 检查防火墙和容器路由；Observer 的 0.0.0.0 监听应只放行本机采集网络，不暴露到公网。
 
 真实平台集成需要运行 Docker daemon 和整个 Compose；仅 YAML 解析与单元测试不能证明真实后端可用。已有性能证据见 [Observation 文档](../../docs/observation.md)，新机器需做独立负载对照。

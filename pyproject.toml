@@ -34,7 +34,10 @@ observation = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.12", "psutil>=6,<8"]
+dev = [{include-group = "gpu-deploy"}, "pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.12", "psutil>=6,<8"]
+gpu-deploy = [
+    "paramiko>=4,<5",
+]
 
 [tool.uv]
 default-groups = ["dev"]

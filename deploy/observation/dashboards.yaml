@@ -4,4 +4,4 @@ providers:
     folder: Performance
     type: file
     options:
-      path: /var/lib/grafana/dashboards
+      path: /etc/grafana/dashboards

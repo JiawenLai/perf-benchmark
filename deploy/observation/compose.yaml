@@ -1,93 +1,35 @@
 name: perf-benchmark-observation
 services:
-  alloy:
+  observation:
+    image: ${OBSERVATION_IMAGE:-perf-observation:local}
+    build:
+      context: .
     restart: unless-stopped
-    image: grafana/alloy:v1.19.0
-    command:
-      - run
-      - --server.http.listen-addr=0.0.0.0:12345
-      - --storage.path=/var/lib/alloy
-      - --disable-reporting
-      - /etc/alloy/config.alloy
-    volumes:
-      - ./config.alloy:/etc/alloy/config.alloy:ro
-      - ./targets:/etc/alloy/targets:ro
-      - ./logs:/var/log/perf-benchmark:ro
-      - alloy:/var/lib/alloy
-    ports:
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:12345:12345"
-      - "127.0.0.1:9999:9999"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on: [tempo, prometheus, loki, pyroscope]
-  tempo:
-    restart: unless-stopped
-    image: grafana/tempo:2.7.2
-    # Writable state is confined to a dedicated named volume.
-    user: "0:0"
-    command: ["-config.file=/etc/tempo.yaml"]
-    volumes:
-      - ./tempo.yaml:/etc/tempo.yaml:ro
-      - tempo:/var/tempo
-    ports:
-      - "127.0.0.1:3200:3200"
-  prometheus:
-    restart: unless-stopped
-    image: prom/prometheus:v3.2.1
-    command:
-      - --config.file=/etc/prometheus/prometheus.yaml
-      - --enable-feature=exemplar-storage
-      - --web.enable-remote-write-receiver
-      - --storage.tsdb.retention.time=24h
-    volumes:
-      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
-      - prometheus:/prometheus
-    ports:
-      - "127.0.0.1:9090:9090"
-  loki:
-    restart: unless-stopped
-    image: grafana/loki:3.7.2
-    user: "0:0"
-    command: ["-config.file=/etc/loki.yaml"]
-    volumes:
-      - ./loki.yaml:/etc/loki.yaml:ro
-      - loki:/loki
-    ports:
-      - "127.0.0.1:3100:3100"
-  pyroscope:
-    restart: unless-stopped
-    image: grafana/pyroscope:2.2.0
-    user: "0:0"
-    working_dir: /data
-    command: ["-config.file=/etc/pyroscope.yaml"]
-    volumes:
-      - ./pyroscope.yaml:/etc/pyroscope.yaml:ro
-      - pyroscope:/data
-    ports:
-      - "127.0.0.1:4040:4040"
-  grafana:
+    stop_grace_period: 180s
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/observation/.env}
-      GF_USERS_ALLOW_SIGN_UP: "false"
-    restart: unless-stopped
-    image: grafana/grafana:11.6.0
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD
+        in deploy/.env}
     volumes:
-      - ./datasources.yaml:/etc/grafana/provisioning/datasources/perf.yaml:ro
-      - ./dashboards.yaml:/etc/grafana/provisioning/dashboards/perf.yaml:ro
-      - ./dashboard.json:/var/lib/grafana/dashboards/perf.json:ro
-      - ./engines.json:/var/lib/grafana/dashboards/engines.json:ro
-      - ./platform.json:/var/lib/grafana/dashboards/platform.json:ro
-      - grafana:/var/lib/grafana
+    - observation:/data
+    - ./targets:/etc/alloy/targets:ro
+    - ./logs:/var/log/perf-benchmark:ro
     ports:
-      - "127.0.0.1:3000:3000"
-    depends_on: [prometheus, tempo, loki, pyroscope]
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:3000:3000
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:12345:12345
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:4317:4317
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:4318:4318
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:9999:9999
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:9090:9090
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:3200:3200
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:3100:3100
+    - ${OBSERVATION_BIND_IP:-0.0.0.0}:4040:4040
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    container_name: perf-observation
 volumes:
-  alloy: {}
-  tempo: {}
-  prometheus: {}
-  loki: {}
-  pyroscope: {}
-  grafana: {}
+  observation: {}
+networks:
+  default:
+    name: ${OBSERVATION_NETWORK:-perf-observation}
+    external: true

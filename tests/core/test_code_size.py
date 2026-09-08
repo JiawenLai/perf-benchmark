@@ -20,8 +20,8 @@ NON_CORE = {
         ("__init__.py", "__main__.py", "app/__init__.py", "app/main.py", "app/config.py"),
     ),
     "integration": (
-        "Prometheus/OTLP conversion and the standalone observation consumer",
-        ("app/observe.py", "runtime/observation_export.py"),
+        "Prometheus/OTLP conversion, standalone observation consumer and offline Nsight import",
+        ("app/observe.py", "runtime/observation_export.py", "app/nsight.py"),
     ),
     "hook": (
         "Concrete request-parameters Hook and its package marker",

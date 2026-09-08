@@ -24,6 +24,12 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 `runtime/observation_export.py` 的 Prometheus/OTLP 转换和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。
 
+`app/nsight.py` 是 NVIDIA CSV 摘要到 Loki 的离线具体集成，单独计入 integration。
+它不管理 Benchmark 生命周期、不计算正式指标、不读写 Run SQLite。
+`deploy/gpu/capture.py` 是 GPU 端容器部署工具，独立启动诊断进程，不承载公共执行能力。
+`deploy/gpu/remote.py` 只负责 SSH 认证、部署文件传输与远端部署命令，属于部署工具；
+Run、Observer 和 Go worker 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
+
 ## 门槛与报告
 
 - 核心达到 8,500 行时输出 `prewarning`，超过 9,000 行测试失败。预警是规模报告，不产生 Python warning。

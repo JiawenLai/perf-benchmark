@@ -610,6 +610,12 @@
       "title": "Four signals",
       "url": "/d/perf-platform",
       "type": "link"
+    },
+    {
+      "title": "Nsight diagnostics",
+      "type": "link",
+      "url": "/d/perf-nsight?var-run=${run}",
+      "targetBlank": false
     }
   ]
 }

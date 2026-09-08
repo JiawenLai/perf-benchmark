@@ -1,0 +1,29 @@
+name: perf-benchmark-tools
+services:
+  benchmark:
+    container_name: perf-benchmark
+    image: ${PERF_BENCHMARK_IMAGE:-perf-benchmark:local}
+    build:
+      context: ../..
+      dockerfile: deploy/benchmark/Dockerfile
+      args:
+        GO_MODULE_PROXY: ${GO_MODULE_PROXY:-https://proxy.golang.org}
+    user: ${BENCHMARK_UID:-10001}:${BENCHMARK_GID:-10001}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
+    volumes:
+    - workspace:/work
+    - ${BENCHMARK_CONFIG:?Set config directory}:/work/config
+    - ${BENCHMARK_DATA:?Set data directory}:/work/data:ro
+    - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer:ro
+    - ../observation/targets:/work/targets
+    - ../observation/logs:/work/logs
+volumes:
+  workspace: {}
+networks:
+  default:
+    external: true
+    name: ${OBSERVATION_NETWORK:-perf-observation}

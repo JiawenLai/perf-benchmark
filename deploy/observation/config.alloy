@@ -46,11 +46,11 @@ prometheus.scrape "gpu" {
 
 prometheus.scrape "platform" {
   targets = [
-    { "__address__" = "alloy:12345", "service_name" = "alloy" },
-    { "__address__" = "prometheus:9090", "service_name" = "prometheus" },
-    { "__address__" = "tempo:3200", "service_name" = "tempo" },
-    { "__address__" = "loki:3100", "service_name" = "loki" },
-    { "__address__" = "pyroscope:4040", "service_name" = "pyroscope" },
+    { "__address__" = "127.0.0.1:12345", "service_name" = "alloy" },
+    { "__address__" = "127.0.0.1:9090", "service_name" = "prometheus" },
+    { "__address__" = "127.0.0.1:3200", "service_name" = "tempo" },
+    { "__address__" = "127.0.0.1:3100", "service_name" = "loki" },
+    { "__address__" = "127.0.0.1:4040", "service_name" = "pyroscope" },
   ]
   job_name        = "observation-platform"
   scrape_interval = "5s"
@@ -60,7 +60,7 @@ prometheus.scrape "platform" {
 
 prometheus.remote_write "local" {
   endpoint {
-    url            = "http://prometheus:9090/api/v1/write"
+    url            = "http://127.0.0.1:9090/api/v1/write"
     send_exemplars = true
     queue_config {
       batch_send_deadline = "1s"
@@ -101,7 +101,7 @@ otelcol.processor.batch "local" {
 
 otelcol.exporter.otlp "tempo" {
   client {
-    endpoint = "tempo:4317"
+    endpoint = "127.0.0.1:14317"
     tls { insecure = true }
   }
   sending_queue {
@@ -112,7 +112,7 @@ otelcol.exporter.otlp "tempo" {
 }
 
 otelcol.exporter.otlphttp "loki" {
-  client { endpoint = "http://loki:3100/otlp" }
+  client { endpoint = "http://127.0.0.1:3100/otlp" }
   sending_queue { queue_size = 128 }
   retry_on_failure { max_elapsed_time = "30s" }
 }
@@ -128,12 +128,12 @@ loki.source.file "benchmark" {
 }
 
 loki.write "local" {
-  endpoint { url = "http://loki:3100/loki/api/v1/push" }
+  endpoint { url = "http://127.0.0.1:3100/loki/api/v1/push" }
 }
 
 // Self-profiling proves the profile path without instrumenting benchmark execution.
 pyroscope.scrape "platform" {
-  targets    = [{ "__address__" = "alloy:12345", "service_name" = "alloy" }]
+  targets    = [{ "__address__" = "127.0.0.1:12345", "service_name" = "alloy" }]
   forward_to = [pyroscope.write.local.receiver]
 }
 
@@ -156,5 +156,5 @@ pyroscope.receive_http "applications" {
 }
 
 pyroscope.write "local" {
-  endpoint { url = "http://pyroscope:4040" }
+  endpoint { url = "http://127.0.0.1:4040" }
 }

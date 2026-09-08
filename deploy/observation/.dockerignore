@@ -1,0 +1,16 @@
+*
+!Dockerfile
+!config.alloy
+!tempo.yaml
+!prometheus.yaml
+!loki.yaml
+!pyroscope.yaml
+!datasources.yaml
+!dashboards.yaml
+!dashboard.json
+!engines.json
+!platform.json
+!nsight.json
+!supervisord.conf
+!start.sh
+!health.py

@@ -44,6 +44,15 @@ Observer 直接绑定动态端口，就绪后原子发布独立文件；退出�
 `host` 是绑定地址，`advertise_host` 是 Alloy 可达地址；Docker 中访问跳板机不能使用容器 localhost。
 完整字段、重放边界和异常清理见 [平台运维](../deploy/observation/README.md)。
 
+Docker 入口分别为 `deploy/observation/deploy.sh` 和 `deploy/benchmark/deploy.sh`。
+Observation 是一个常驻容器，六个服务进程共用一个后端数据卷；Benchmark 是常驻工具容器，
+通过 `docker exec -it perf-benchmark bash` 进入后手动执行 CLI。
+容器配置使用 `deploy/benchmark/run.yaml`：Observer 监听动态端口，公布 `perf-benchmark:<port>`，
+平台 Alloy 从两容器共享的发现目录读取注册，通过私有 Docker 网络采集；不发布 Observer 动态端口。
+SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立路径，发现目录不是结果卷。
+部署方式不改变 ObservationRuntime、ResultReader 或请求计时契约。
+平台进程不属于 Benchmark 的 Python host/worker 进程树，资源竞争仍须纳入部署容量评估。
+
 ## 唯一数据路径与所有权
 
 ```text
@@ -168,6 +177,12 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 [命名与 Label](https://prometheus.io/docs/practices/naming/)
 
 ## 推理引擎接入与验证界限
+
+DCGM 与独立 Nsight Systems 诊断的 Docker/nerdctl 部署见 [GPU 部署](../deploy/gpu/README.md)。
+`python -m perf_benchmark.app.nsight` 校验采集元数据与官方 stats CSV，向 Loki 写入有界摘要，
+由同一 Grafana 的 Nsight diagnostics 看板展示。它是离线具体集成，不经过 Observer 或写入 Run SQLite。
+原始报告保留为外部 artifact；摘要按 Run/host/时间窗关联，不伪造服务端 Span 或 kernel 因果关系。
+Nsight Compute 报告不在该导入契约内。
 
 当前本地只有 Ollama。vLLM/SGLang 预留 `http://<ip>:<port>/metrics`，默认 targets/engines.json 为 []。
 Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。

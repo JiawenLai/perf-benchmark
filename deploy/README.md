@@ -1,137 +1,140 @@
-# perf-benchmark 标准部署
+# Docker 部署
 
-面向独立 Linux 跳板机压测远端 GPU 推理服务的单节点部署。跳板机运行 perf-benchmark、每 Run 一个 Observer 和 Alloy 四信号平台；GPU 服务器运行推理服务、DCGM Exporter 及按需启用的 profiler。两者通过可路由的内网连接，不共享 localhost、文件系统或 GPU 设备。单节点后端使用持久卷，不提供高可用；正式压测结果始终是跳板机上的每 Run 一个 SQLite 文件。
+Observation 与 perf-benchmark 分别部署，各一个 Docker 容器。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
-```mermaid
-flowchart LR
-  subgraph J[跳板机]
-    B[perf-benchmark 多个 Run] --> S[各自 SQLite]
-    S --> O[各自 Observer / 动态端口]
-    O --> F[各自 Alloy 发现文件]
-    A[Alloy] --> O
-    F --> A
-    O -->|OTLP| A
-    A --> P[Prometheus / Tempo / Loki / Pyroscope]
-    G[Grafana] --> P
-  end
-  subgraph R[远端 GPU / 推理服务器]
-    M[推理 API 与 metrics]
-    D[DCGM Exporter]
-    Q[可选 pprof 服务]
-  end
-  B -->|HTTP 请求| M
-  A -->|拉取原生指标| M
-  A -->|拉取 GPU 指标| D
-  A -->|可选 Profile| Q
-```
+| 组件 | 入口 | 容器 | 生命周期 |
+| --- | --- | --- | --- |
+| Observation | `bash deploy/observation/deploy.sh up` | `perf-observation` | 常驻，六个服务进程共用一个数据卷 |
+| Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
 
-## 1. 跳板机准备
+两个入口支持 `build`、`status`、`stop`；Observation 另有 `logs`。`up` 会构建镜像并启动容器，**不会自动发压**。
+脚本不删除数据卷，不推送镜像。更新配置/镜像前先结束活跃测试。
 
-使用 Linux x86_64/arm64、Python 3.11+、Go 1.23+、uv、Docker Engine 与 Compose v2。macOS 可用于开发验证，Docker Desktop 需允许访问宿主机。部署前由管理员安装这些工具；不在 GPU 服务器安装压测客户端。
+## 一次性配置与启动
 
-将本仓库的确定版本检出到跳板机，在仓库根目录执行：
+前置：Docker Engine、Compose v2；宿主机不需要 Python、uv、Go。首次构建需要访问镜像仓库、PyPI 和 Go 模块代理。
 
 ```bash
-uv sync --locked --extra observation
-uv run perf-benchmark --version
-go version
-cp deploy/observation/.env.example deploy/observation/.env
-# 编辑 .env，将 GRAFANA_ADMIN_PASSWORD 改为随机强密码，再启动。
-docker compose -f deploy/observation/compose.yaml config --quiet
-docker compose -f deploy/observation/compose.yaml up -d
+cp deploy/.env.example deploy/.env
+# 编辑密码及可选的绝对数据集/tokenizer/config 目录
+bash deploy/observation/deploy.sh up
+bash deploy/benchmark/deploy.sh up
+
+docker exec -it perf-benchmark bash
 ```
 
-Go worker 在每个 Trial 发压前编译；预先完成依赖下载与构建缓存填充，避免现场依赖外网：
+两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
+密码不会写入镜像或提交 Git。Go 模块代理可通过 `GO_MODULE_PROXY` 显式指定，构建失败不会自动切换代理。
+镜像安装锁文件中的项目和 Observation 依赖，预热 Go 编译缓存；运行测试时不下载 Go 模块。
+
+首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为
+`deploy/benchmark/config/run.yaml`；已有配置不会覆盖。数据集和 tokenizer 须由你准备，空目录不代表测试已具备条件。
+
+## SSH 部署 GPU 服务
+
+此入口在本机运行，需要 Python 3.11+ 与 uv。填写 SSH IP、端口、用户名、密码，
+以及目标兼容镜像和 Nsight CLI 安装包后，一次部署 DCGM 与 Nsight 诊断镜像：
 
 ```bash
-(cd perf_benchmark && go mod download && go build -mod=readonly -trimpath -o /dev/null ./plugins/executor/openai_chat/go)
+cp deploy/gpu/remote.example.yaml deploy/gpu/remote.local.yaml
+chmod 600 deploy/gpu/remote.local.yaml
+# 编辑配置后运行
+uv run --group gpu-deploy python deploy/gpu/remote.py deploy/gpu/remote.local.yaml
 ```
 
-需要推理 API 鉴权时，使用 `executor.settings.api_key_env: PERF_TARGET_API_KEY`，在启动 Run 的进程环境设置该变量；不要把实际密钥写进 YAML 监控目标。Run YAML 不执行通用 `${VAR}` 字符串替换。
+首次连接核实主机指纹；具体权限、镜像前置条件与采集方式见 [GPU 部署](gpu/README.md)。
 
-数据集和 tokenizer 放在跳板机本地磁盘。提前准备依赖、模型 tokenizer 和数据缓存；SQLite/WAL 也使用本地磁盘，不能用网络共享盘充当运行中的结果存储。
+## 容器内执行测试
 
-## 2. 远端服务与网络
+进入容器后，使用正常的 CLI 命令：
 
-按所用推理引擎的官方部署方式安装模型并启动 API。Run YAML 的 `executor.settings.base_url` 和 `model` 必须与实际服务一致；启用其原生 metrics（如 SGLang 的 `--enable-metrics`），但不要把模型 API 的地址当作所有监控接口的地址。
+```bash
+perf-benchmark --help
+# 先在 /work/config/run.yaml 中填写实际推理地址、模型、数据和新的 saver.path
+perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
+```
 
-| 发起方 → 接收方 | 端口 / 用途 |
+示例读取 `/work/data/requests.jsonl` 和 `/work/tokenizer/`，结果写到 `/work/results/run-001.db`。
+`openai-messages` 数据行须包含 `id`、`token_name`、`created`、`messages`；tokenizer 目录须完整且可由 AutoTokenizer 加载。
+每次测试使用新的 SQLite 路径和日志名。可在宿主机编辑 `deploy/benchmark/config/` 中的 YAML，容器立即可见。
+从另一个终端 `docker exec -it perf-benchmark bash` 可再次进入同一工具容器；并发 Run 仍须独立结果路径。
+
+推理 API 和 `/metrics` 地址应从容器内可达；远端 GPU 服务不能填写 localhost。
+Run YAML 不展开 `${VAR}`。需要 API Key 时设置 `executor.settings.api_key_env: PERF_TARGET_API_KEY`，
+通过部署进程环境传入该变量；不把凭据写入 YAML、标签、SQLite 或日志。
+
+取消测试使用该测试终端的 Ctrl-C，等待收尾完成。退出 shell 不会停止工具容器；重启工具容器不会恢复被中断的 Run。
+**结束所有测试后再 `stop`，停止容器不能代替正常的 Run 取消与 drain。**
+
+## 持久化与文件位置
+
+| 内容 | 容器路径 | 保存位置 |
+| --- | --- | --- |
+| Observation 后端数据 | `/data/<服务名>/` | 一个 Docker named volume，六个独立子目录 |
+| Benchmark 结果、缓存 | `/work/results/`、`/work/cache/` | Benchmark 的独立 named volume |
+| 测试配置 | `/work/config/` | `BENCHMARK_CONFIG`；默认 `deploy/benchmark/config/` |
+| 数据集 | `/work/data/`，只读 | `BENCHMARK_DATA`；默认 `deploy/data/` |
+| tokenizer | `/work/tokenizer/`，只读 | `BENCHMARK_TOKENIZER`；默认 `deploy/tokenizer/` |
+| Benchmark 文件日志 | `/work/logs/` | `deploy/observation/logs/`，Observation 只读挂载 |
+| Observer 发现文件 | `/work/targets/` | `deploy/observation/targets/`，Observation 只读挂载 |
+
+正式 SQLite 放在 Docker 引擎的本地数据卷中，避免 Colima 的宿主目录共享或 NFS/SMB 成为 SQLite/WAL 写入介质。
+默认 Benchmark 使用部署用户的 UID/GID，便于写入宿主配置与日志目录。数据卷内只存该组件自己的数据。
+不要将 Docker data-root 放在网络文件系统。删除容器不会删除 named volume；脚本不执行 `down -v`。
+
+测试完全结束、writer 关闭后再复制结果：
+
+```bash
+mkdir -p deploy/results/run-001
+# 复制整个结果目录，包含可能存在的 WAL 文件；不要复制运行中的数据库
+ docker cp perf-benchmark:/work/results/. deploy/results/run-001/
+```
+
+容器停止后仍可 `docker cp`，也可将保留的卷挂载到专用读取容器。备份、清理和保留期限由使用者管理。
+
+## Observation 网络与运维
+
+两个容器使用同一 Docker 网络 `perf-observation`。平台内部通过 loopback 互联，
+容器之间通过 `observation` / `perf-benchmark` DNS 名通信。此默认组合部署在同一 Docker 主机上。
+Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
+每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
+
+Grafana：`http://<host-ip>:3000`。默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
+
+| 入口 | 宿主机端口 |
 | --- | --- |
-| 跳板机 → 推理服务器 | 实际 API 端口，例如 8000；可能也是 `/metrics` 端口 |
-| 跳板机 Alloy 容器 → GPU 服务器 | DCGM Exporter 端口，例如 9400 |
-| 跳板机 Alloy 容器 → profiler | 应用真实 pprof 端口，例如 6060，仅按需 |
-| Alloy 容器 → 跳板机 Observer | 系统分配端口；只允许本机 Docker 网络访问 |
-| Observer → 本机 Alloy | 127.0.0.1:4318，OTLP HTTP |
-| 运维浏览器 → 本机 Grafana | SSH 隧道到 127.0.0.1:3000 |
+| Grafana | 3000 |
+| Alloy 状态 | 12345 |
+| OTLP gRPC / HTTP | 4317 / 4318 |
+| Profile SDK | 9999 |
+| Prometheus / Tempo / Loki / Pyroscope | 9090 / 3200 / 3100 / 4040 |
 
-GPU 服务器的 NVIDIA 驱动、NVIDIA Container Toolkit、DCGM 必须匹配实际硬件和版本，部署示例见 [gpu/README.md](gpu/README.md)。测试远端 API/metrics 时也要从 Alloy 容器所在网络验证路由和防火墙，不能仅验证跳板机宿主机 curl。
-
-平台发布的端口默认只绑定跳板机 loopback。远程查看可使用：
-
-```bash
-ssh -N -L 3000:127.0.0.1:3000 user@jump-host
-```
-
-浏览器打开 http://127.0.0.1:3000。多台主机同步 NTP；跨机 Trace 时间线不能用来替代客户端单调时钟测量。当前方案只配置客户端 Trace，不自动开启推理引擎服务端 Span 或 detailed tracing。
-
-## 3. Run YAML 与并发运行
-
-复制 [run.yaml](run.yaml)，修改数据集、tokenizer、推理 API、模型名与监控目标。可将 [requests.example.jsonl](requests.example.jsonl) 复制为 `deploy/data/requests.jsonl` 进行两条请求的功能验证；模型 tokenizer 目录按实际服务准备到 `deploy/tokenizer`。`observation.targets` 定义本次 Run 关联的引擎、GPU 和 Profile 服务；没有的目标用 `[]`，不填虚假的 endpoint。
-
-```yaml
-observation:
-  enabled: true
-  host: 0.0.0.0
-  port: 0
-  discovery_dir: observation/targets
-  advertise_host: host.docker.internal
-  otlp_endpoint: http://127.0.0.1:4318/v1/traces
-  targets:
-    engines:
-      - address: gpu-server.internal:8000
-        service_name: inference
-        engine: vllm
-        model: model-a
-    gpu:
-      - address: gpu-server.internal:9400
-        service_name: dcgm
-    profiles: []
-```
-
-`discovery_dir` 相对 **Run YAML 所在目录**解析，必须指向 Compose 挂载的同一个目录。`advertise_host` 是 **Alloy 看见的跳板机地址**；`host` 是 Observer 的绑定地址。两者不相互推断。Compose 已为 Linux 配置 `host.docker.internal:host-gateway`。如果平台部署在另一台观测机，需自行把发现目录可靠共享给 Alloy，并将 advertise_host 改为该机可达的跳板机内网地址；本方案不自动跨机复制文件。
-
-`port: 0` 让 HTTP server 在绑定时原子申请空闲端口；每个 Observer 都独立监听，不做“先探测空闲端口再重绑”。也可指定固定端口，冲突时在发压前失败。只需运行正常的 run 命令即可自动注册，无需手工编辑平台 JSON 或重启 Alloy：
+平台应放在受控网络，只向需要的客户端开放入口。Tempo 的 OTLP 和各服务内部 RPC 端口不发布。
+Docker 使用 [Supervisor](https://supervisord.org/configuration.html) 管理六个非 root 服务进程；
+healthcheck 同时检查六个后端。某个服务退出会重启，持续失败显示 unhealthy，部署命令不会报告成功。
+停止时先关闭 Alloy 再关闭后端，容器有 180 秒清理时间。
 
 ```bash
-# 两份配置使用不同的 saver.settings.path，例如 results/a.db 和 results/b.db。
-uv run --extra observation perf-benchmark run deploy/run-a.yaml 2> deploy/observation/logs/run-a.log &
-uv run --extra observation perf-benchmark run deploy/run-b.yaml 2> deploy/observation/logs/run-b.log &
-wait
+bash deploy/observation/deploy.sh status
+bash deploy/observation/deploy.sh logs
+docker exec perf-observation supervisorctl status
+# 所有测试结束后
+bash deploy/benchmark/deploy.sh stop
+bash deploy/observation/deploy.sh stop
 ```
 
-每个 Run 必须使用独立 SQLite 路径和日志路径；共享库会被 Saver 拒绝。监控目标属于 Run YAML，不从 executor 配置猜测、也不修改远端服务。新增 Run 不覆盖已有 Run 的发现文件。参数与目标的冻结快照保存在该 Run 的 observation measurement 中。
+Grafana 的管理员初始密码仅在新数据目录生效，已有数据卷通过 Grafana 管理功能改密。
+四个看板、日志/Trace 关联与 Nsight 导入见 [Observation 运维](observation/README.md)。
+Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在同一主机仍需评估 CPU、内存与 I/O 竞争。
+服务端父子 Span 和请求到 kernel 的精确关联需要推理引擎真实埋点，不能用诊断摘要虚构链路。
 
-Alloy 在发现文件中附加 `benchmark_run_id`、`observer_id` 和 `observer_replay`；引擎原始标签和指标名继续保留。GPU 和引擎状态可能包含其他客户端产生的负载，这些标签表示关联关系，不能用于声称某个 Run 独占 GPU 或把共享服务指标重复求和。两次 Run 同时关联同一服务时会分别采集；高成本 Profile 应在独立诊断运行中开启。
-
-## 4. 运维与验证
-
-[observation/README.md](observation/README.md) 说明入口、发现文件生命周期、监控字段、日志、保留期和诊断排错。
+## 验证
 
 ```bash
-docker compose -f deploy/observation/compose.yaml ps
-docker compose -f deploy/observation/compose.yaml run --rm --no-deps alloy validate /etc/alloy/config.alloy
 uv lock --check
-uv run --extra observation pytest tests/observation
-# 平台已经启动时，显式验证真实 Alloy/Prometheus/Tempo/Loki/Pyroscope：
-PERF_BENCHMARK_OBSERVATION_STACK=1 uv run --extra observation pytest tests/observation
+uv run pytest
+# 本机 Docker 平台已就绪时，额外验证真实后端的数据路径（使用明确的 fixture 负载）
+PERF_BENCHMARK_OBSERVATION_STACK=1 uv run pytest tests/observation/test_stack.py tests/observation/test_e2e.py
 ```
 
-功能测试使用 mock 推理服务，不能替代真实 GPU、引擎和性能验证。正式验收应把六个后端的 CPU/内存/磁盘竞争纳入跳板机容量评估，或为观测后端提供独立机器；保持原有测试负载与指标定义做 on/off 对照，不能仅凭看板有数据认定测量不受干扰。
-
-停机先让 Run 结束，再停平台：
-
-```bash
-docker compose -f deploy/observation/compose.yaml stop
-```
-
-停止不会删除持久卷。备份已结束 Run 的 SQLite、配置和平台持久卷，定期检查磁盘容量；不要在运行中的 SQLite 仅复制主文件而遗漏 WAL。Grafana 密码只在数据卷首次初始化时用于创建管理员，已有实例通过 Grafana 管理功能改密。`.env` 不提交到 Git。此部署没有公共互联网入口、租户隔离或高可用承诺；需要这些能力时由基础设施提供认证代理、TLS 和受管理后端。
+配置测试不能证明真实 GPU 能力；GPU 镜像、驱动、CUDA 报告和正式性能仍需在目标服务器验证。
