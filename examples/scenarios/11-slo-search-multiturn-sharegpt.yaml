@@ -92,5 +92,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/11-slo-search-multiturn-sharegpt.db
-  exporter:
-    plugin: console
+  exporter: {}

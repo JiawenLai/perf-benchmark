@@ -56,5 +56,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/results/openqa-output-cancel.db
-  exporter:
-    plugin: console
+  exporter: {}

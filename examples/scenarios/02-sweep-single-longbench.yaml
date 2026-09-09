@@ -75,5 +75,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/02-sweep-single-longbench.db
-  exporter:
-    plugin: console
+  exporter: {}

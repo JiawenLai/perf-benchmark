@@ -65,5 +65,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/05-open-loop-multiturn-sharegpt.db
-  exporter:
-    plugin: console
+  exporter: {}

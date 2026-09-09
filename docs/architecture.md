@@ -8,7 +8,8 @@ loader -> normalization -> selector -> PreparedCorpus
                                                    -> metrics -> saver -> exporter
 ```
 
-八个 Stage 都必须显式配置。每个 Stage 是一个深模块：公共 Host 固定该阶段不允许随实现
+八个 Stage 都必须显式配置。其中前七个 Stage 各选一个 Plugin；Exporter Host 固定
+先执行 console，再按配置顺序执行零个或多个附加 Exporter。每个 Stage 是一个深模块：公共 Host 固定该阶段不允许随实现
 变化的生命周期、测量、资源和数据不变量，Plugin 只替换业务策略。
 
 | Stage | Plugin 的变化轴 | Host / 公共 runtime 固定的不变量 |
@@ -20,7 +21,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | scheduler | 组合 `TrialPlan`、负载模型和 Turn 决策 | typed Trial host、绝对时间时钟、ready/pending queue、admission、worker、retry、stop/drain 和 facts |
 | metrics | Backend 计算公式、窗口和 comparison 聚合 | 8,192 队列、单 owner thread、批处理、身份校验、结果发布和失败传播 |
 | saver | 同步消费 immutable records 的存储 Backend | `SaverRuntime` snapshot、8,192 队列、单 writer、事务/flush/finalize/close、过载失败与部分结果 |
-| exporter | 只通过 `ResultReader` 派生展示 | 校验 `ExportResult`、登记 artifact、发送固定生命周期事件 |
+| exporter | 每个实现只通过 `ResultReader` 派生一类展示 | 必选 console、附加列表顺序执行、校验 `ExportResult`、登记 artifact、发送固定生命周期事件 |
 
 正式契约按 Stage 拆在 `perf_benchmark/pipeline/contracts/{loader,normalization,selector,executor,scheduler,metrics,saver,exporter}.py`，
 跨阶段不可变事实在 `facts.py`，结果读取视图在 `results.py`；稳定名称统一由
@@ -38,9 +39,10 @@ Plugin 使用
 
 `plugins.create_registry()` 内的显式导入触发登记，再浅拷贝默认目录供 Coordinator 使用。
 每个副本独立持有 `(stage, name)` 字典并共享不可变定义；修改或替换一个副本不影响其他
-副本或默认目录。导入列表定义可用实现，`pipeline.<stage>.plugin/settings` 决定本次运行
-选择哪个实现及其配置。Coordinator 在创建 Run、Hook dispatcher、BlobStore、数据库和网络资源前，
-先解析、冻结全部八个 Stage，再统一构造八个 binding；任一选择或配置错误都不会留下外部资源。
+副本或默认目录。导入列表定义可用实现，前七个 Stage 由 `pipeline.<stage>.plugin/settings`
+单选；`pipeline.exporter.plugins` 只声明附加导出器，console 由 Host 强制绑定。Coordinator 在创建
+Run、Hook dispatcher、BlobStore、数据库和网络资源前，先解析、冻结全部选择，
+再统一构造 binding；任一选择或配置错误都不会留下外部资源。
 未选中的实现仍被导入，但不会创建 Stage 运行实例。
 
 `StageRegistry.register()` 是同一个装饰器接口，重复键默认报错；测试在独立 Registry 上

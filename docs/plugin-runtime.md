@@ -44,8 +44,9 @@ frozen dataclass。Registry 会递归冻结 mapping、list/tuple、set 和 froze
 原样传给 class/factory。parser 不能只做校验后让 factory 再读取 raw settings。
 
 `PluginSpec` 只保存 `name`、`stage`、`description`、`settings_parser` 和 `factory`。
-`StageBinding` 保存 spec、冻结 settings 和已创建 Plugin。Coordinator 先完成全部八个 Stage 的
-resolve、parse 和 freeze，再创建全部 Plugin；全部 binding 成功后，才创建 Run、Hook dispatcher、
+`StageBinding` 保存 spec、冻结 settings 和已创建 Plugin。Exporter 使用一组 binding：
+console 始终是第一个，其后是 `pipeline.exporter.plugins` 中的附加导出器。Coordinator 先完成
+全部 Stage 选择的 resolve、parse 和 freeze，再创建全部 Plugin；全部 binding 成功后，才创建 Run、Hook dispatcher、
 BlobStore、SQLite 或网络资源。
 
 可用实现只由 `plugins.create_registry()` 的显式 import catalog 决定。配置只选择已登记实现；没有
@@ -66,7 +67,7 @@ Plugin settings 通过构造器注入，不放在 Context。没有通用 `StageC
 | `SaverContext` | `base_dir`、cancellation |
 | `ExporterContext` | `base_dir`、cancellation |
 
-`RunContext` 只保存八个 `StageBinding` 和 Coordinator 组装所需的公共服务，不保存供 Plugin 任意读取
+`RunContext` 只保存七个单选 `StageBinding`、Exporter binding 组和 Coordinator 组装所需的公共服务，不保存供 Plugin 任意读取
 的原始 Run config。跨 Stage 只传公开值对象和冻结 facts。
 
 ## 八个 Stage 的稳定接口
@@ -320,8 +321,10 @@ Exporter 只通过 `ResultReader` 的通用 Run、Trial、Metric 和 Comparison 
 `comparison_points(run_id)` 返回通用轴定义；没有 sweep 或 `max_concurrency` 专用查询。Exporter 可以
 优化标准指标展示，但未知指标必须有通用路径。
 
-Plugin 返回 `ExportResult(outputs=...)`。Host 校验结果、把每个 `ExportOutput` 登记为 Run artifact，
-并发送固定 lifecycle event；Plugin 不伪造 Stage 终态事件，也不读取可变 Run metrics。
+Plugin 返回 `ExportResult(outputs=...)`。Host 始终先执行 console，再按列表顺序执行附加
+Exporter；任一导出失败使 Exporter Stage 和 Run 失败。Host 校验结果、把每个
+`ExportOutput` 登记为 Run artifact，并发送固定 lifecycle event；Plugin 不伪造 Stage 终态事件，
+也不读取可变 Run metrics。
 
 ## Hook 与生命周期边界
 

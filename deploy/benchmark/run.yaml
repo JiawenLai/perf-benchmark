@@ -45,8 +45,7 @@ pipeline:
     plugin: sqlite
     settings:
       path: /work/results/run-001.db
-  exporter:
-    plugin: console
+  exporter: {}
 observation:
   enabled: true
   trace_enabled: false

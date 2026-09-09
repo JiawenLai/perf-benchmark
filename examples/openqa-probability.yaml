@@ -63,5 +63,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/results/openqa-probability.db
-  exporter:
-    plugin: console
+  exporter: {}

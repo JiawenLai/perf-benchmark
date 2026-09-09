@@ -88,5 +88,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/09-slo-search-single-openqa.db
-  exporter:
-    plugin: console
+  exporter: {}

@@ -206,14 +206,18 @@ class Coordinator:
                 await close_metrics()
                 await stages.finish("metrics", status=run.status)
                 reader = await results.finalize_saver(run, run.status)
-                exporter = cast(ExporterPlugin, await stages.start("exporter"))
-                exported = await exporter.export(run.id, reader, ExporterContext(ctx.base_dir, ctx.cancellation))
-                if not isinstance(exported, ExportResult):
-                    raise TypeError("exporter must return ExportResult")
-                for output in exported.outputs:
-                    run.artifacts[output.kind] = output.location
-                    await stages.emit("exporter.output.completed", kind=output.kind,
-                                      location=output.location, format=output.format)
+                exporters = cast(tuple[ExporterPlugin, ...], await stages.start("exporter"))
+                exporter_ctx = ExporterContext(ctx.base_dir, ctx.cancellation)
+                for exporter in exporters:
+                    exported = await exporter.export(run.id, reader, exporter_ctx)
+                    if not isinstance(exported, ExportResult):
+                        raise TypeError("exporter must return ExportResult")
+                    for output in exported.outputs:
+                        if output.kind in run.artifacts and run.artifacts[output.kind] != output.location:
+                            raise ValueError(f"duplicate exporter output kind: {output.kind}")
+                        run.artifacts[output.kind] = output.location
+                        await stages.emit("exporter.output.completed", kind=output.kind,
+                                          location=output.location, format=output.format)
                 await stages.finish("exporter", status=run.status)
                 await close_sink()
                 terminal = "completed" if run.status == "succeeded" else run.status

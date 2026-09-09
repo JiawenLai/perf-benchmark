@@ -202,14 +202,15 @@ def pipeline_resources(*, fail=None, cancel=None):
     for stage, factory, parser in zip(StageRegistry.STAGES, factories, parsers):
         registry.register(
             stage=stage,
-            name="test",
+            name="console" if stage == "exporter" else "test",
             description="test resource boundary",
             settings_parser=parser,
         )(factory)
     config: dict[str, Any] = {
         "logging": {"level": "WARNING"},
-        "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES},
+        "pipeline": {stage: {"plugin": "test"} for stage in StageRegistry.STAGES[:-1]},
     }
+    config["pipeline"]["exporter"] = {}
     config["pipeline"]["scheduler"]["settings"] = {
         "max_concurrency": 1,
         "stop": {"session_count": 1},
@@ -250,7 +251,7 @@ async def test_stage_timings_survive_finalization_and_export_failure(tmp_path, f
     stages = reader.measurements(run_id, scope="run", scope_id=run_id)["stages"]
     assert set(stages) == set(StageRegistry.STAGES) - ({"exporter"} if failure == "collector.finalize" else set())
     for stage, timing in stages.items():
-        assert timing["plugin"] == "test"
+        assert timing["plugin"] == ("console" if stage == "exporter" else "test")
         assert timing["started_at"] and timing["completed_at"]
         assert timing["completed_ns"] >= timing["started_ns"]
         assert timing["duration_s"] == (timing["completed_ns"] - timing["started_ns"]) / 1e9

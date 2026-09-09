@@ -225,7 +225,7 @@ def benchmark_config(dataset, database, endpoint, model_name="mock"):
             "stop": {"session_count": 4}, "on_exhausted": "error",
         }},
         "metrics": {"plugin": "standard"}, "saver": {"plugin": "sqlite", "settings": {"path": str(database)}},
-        "exporter": {"plugin": "console"},
+        "exporter": {},
     }}
 
 

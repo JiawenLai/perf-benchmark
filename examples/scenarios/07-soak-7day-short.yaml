@@ -71,5 +71,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/07-soak-7day-short.db
-  exporter:
-    plugin: console
+  exporter: {}

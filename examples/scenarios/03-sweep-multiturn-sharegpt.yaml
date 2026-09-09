@@ -77,5 +77,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/03-sweep-multiturn-sharegpt.db
-  exporter:
-    plugin: console
+  exporter: {}

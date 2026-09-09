@@ -159,12 +159,13 @@ class RunNameExporter:
 ```
 
 在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入新模块，然后在
-配置中选择 `pipeline.exporter.plugin: run-name`，其余七个 Stage 仍须配置。显式 catalog
+配置中将 `run-name` 放入 `pipeline.exporter.plugins` 附加导出列表；`console` 由
+Exporter Host 固定先执行，不得被替换或重复配置。其余七个 Stage 仍须配置。显式 catalog
 是唯一可用实现目录；没有自动扫描、entry point、class path 或第二套 Args registry。
 
 装饰器只登记包含 `settings_parser + factory` 的不可变 `PluginSpec`，不创建实例。
-`create_registry()` 返回独立的目录副本；Coordinator 先解析并冻结全部八个 Stage 的配置，
-再创建八个 `StageBinding`，之后才创建 Run、Hook 或外部资源。未选中的实现仍会导入，
+`create_registry()` 返回独立的目录副本；Coordinator 先解析并冻结七个单选 Stage、
+必选 console 和所有附加 Exporter，再创建 binding，之后才创建 Run、Hook 或外部资源。未选中的实现仍会导入，
 但不会启动其运行资源。完整规则见
 [Plugin 注册与配置选择](docs/architecture.md#plugin-注册与配置选择)。
 
@@ -225,7 +226,8 @@ SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md
 
 ### 离线请求分析
 
-选择 `exporter: {plugin: html, settings: {output: results/report.html}}` 在运行结束生成全量报告，
+在 `exporter.plugins` 中追加 `{plugin: html, settings: {output: results/report.html}}` 即可在
+保留必选终端表格的同时生成全量报告，
 或执行 `uv run perf-benchmark report results/run.db --output results/report.html` 事后重放。
 报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。

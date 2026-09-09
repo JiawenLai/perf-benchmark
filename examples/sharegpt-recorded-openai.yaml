@@ -33,5 +33,4 @@ pipeline:
   saver:
     plugin: sqlite
     settings: {path: debug/results/sharegpt-recorded.db}
-  exporter:
-    plugin: console
+  exporter: {}

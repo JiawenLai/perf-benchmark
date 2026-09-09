@@ -72,7 +72,7 @@ def _config(
                 "settings": {"memory_limit": "64MB"},
             },
             "saver": {"plugin": "sqlite", "settings": {"path": str(database)}},
-            "exporter": {"plugin": "console", "settings": {}},
+            "exporter": {},
         },
     }
 
@@ -737,7 +737,9 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
                          str(server.make_url('')), database)
         config['pipeline']['executor']['settings'].update(stream=False)
         config['pipeline']['executor']['settings']['request_defaults'].update(temperature=0.2, top_p=0.8)
-        config['pipeline']['exporter'] = {'plugin': 'html', 'settings': {'output': str(report)}}
+        config['pipeline']['exporter'] = {
+            'plugins': [{'plugin': 'html', 'settings': {'output': str(report)}}],
+        }
         run = await Coordinator().execute(config, base_dir=tmp_path)
     assert run.status == 'succeeded'
     assert run.artifacts['report'] == str(report)
@@ -838,7 +840,9 @@ async def test_controlled_request_analysis_changes_one_factor(tmp_path, tokenize
         config["name"] = "MOCK · 单因素请求分析 / 不代表真实模型性能"
         config["pipeline"]["selector"]["settings"]["limit"] = len(cases)
         config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": len(cases)}
-        config["pipeline"]["exporter"] = {"plugin": "html", "settings": {"output": str(report)}}
+        config["pipeline"]["exporter"] = {
+            "plugins": [{"plugin": "html", "settings": {"output": str(report)}}],
+        }
         run = await Coordinator().execute(config, base_dir=tmp_path)
     assert run.status == "succeeded" and len(received) == len(cases)
     assert received[0] == received[15] == received[18]

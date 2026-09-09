@@ -16,4 +16,4 @@ pipeline:
   scheduler: {plugin: multi-turn-closed-loop, settings: {max_active_sessions: 2, max_concurrency: 2, stop: {session_count: 100}, on_exhausted: cycle}}
   metrics: {plugin: standard}
   saver: {plugin: sqlite, settings: {path: results/random-1.db}}
-  exporter: {plugin: console}
+  exporter: {}

@@ -26,5 +26,4 @@ pipeline:
   saver:
     plugin: sqlite
     settings: {path: debug/results/gsm8k.db}
-  exporter:
-    plugin: console
+  exporter: {}

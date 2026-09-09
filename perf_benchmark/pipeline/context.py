@@ -10,7 +10,7 @@ from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
-from perf_benchmark.pipeline.registry import StageBinding
+from perf_benchmark.pipeline.registry import ExporterBindings, StageBinding
 from perf_benchmark.core.observation import ObservationSettings
 
 
@@ -69,7 +69,7 @@ class ExporterContext:
 
 @dataclass(slots=True)
 class RunContext:
-    bindings: Mapping[str, StageBinding]
+    bindings: Mapping[str, StageBinding | ExporterBindings]
     base_dir: Path
     events: EventDispatcher
     cancellation: CancellationToken
@@ -77,7 +77,7 @@ class RunContext:
     observation: ObservationSettings = ObservationSettings()
     seed: int = 0
 
-    def binding(self, stage: str) -> StageBinding:
+    def binding(self, stage: str) -> StageBinding | ExporterBindings:
         try:
             return self.bindings[stage]
         except KeyError as exc:

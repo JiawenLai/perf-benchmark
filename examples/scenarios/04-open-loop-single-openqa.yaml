@@ -60,5 +60,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/04-open-loop-single-openqa.db
-  exporter:
-    plugin: console
+  exporter: {}

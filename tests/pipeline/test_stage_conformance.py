@@ -377,12 +377,13 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
         return create
 
     for stage in StageRegistry.STAGES:
+        name = "console" if stage == "exporter" else "baseline"
         registry.register(
             stage=stage,
-            name="baseline",
+            name=name,
             description=f"minimal {stage} public-contract implementation",
             settings_parser=baseline_parser(stage),
-        )(factory(stage, "baseline"))
+        )(factory(stage, name))
 
     private_key = f"{replacement_stage}_private_contract"
     replacement_name = f"external-{replacement_stage}-probe"
@@ -407,13 +408,15 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
         "logging": {"level": "WARNING"},
         "pipeline": {
             stage: {"plugin": "baseline"}
-            for stage in StageRegistry.STAGES
+            for stage in StageRegistry.STAGES[:-1]
         },
     }
-    config["pipeline"][replacement_stage] = {
-        "plugin": replacement_name,
-        "settings": {private_key: ["accepted"]},
-    }
+    config["pipeline"]["exporter"] = {}
+    replacement = {"plugin": replacement_name, "settings": {private_key: ["accepted"]}}
+    if replacement_stage == "exporter":
+        config["pipeline"]["exporter"] = {"plugins": [replacement]}
+    else:
+        config["pipeline"][replacement_stage] = replacement
 
     run = await Coordinator(registry).execute(config, base_dir=tmp_path)
 
@@ -438,7 +441,11 @@ async def test_each_stage_can_be_replaced_through_only_its_public_contract(
         for stage, _, settings in constructed
         if stage != replacement_stage
     )
-    assert sorted((stage, name) for stage, name, _ in constructed) == sorted(
+    expected = [
         (stage, replacement_name if stage == replacement_stage else "baseline")
-        for stage in StageRegistry.STAGES
-    )
+        for stage in StageRegistry.STAGES[:-1]
+    ]
+    expected.append(("exporter", "console"))
+    if replacement_stage == "exporter":
+        expected.append(("exporter", replacement_name))
+    assert sorted((stage, name) for stage, name, _ in constructed) == sorted(expected)

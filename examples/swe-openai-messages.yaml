@@ -28,5 +28,4 @@ pipeline:
   saver:
     plugin: sqlite
     settings: {path: debug/results/swe-openai-messages.db}
-  exporter:
-    plugin: console
+  exporter: {}

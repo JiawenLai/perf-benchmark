@@ -55,5 +55,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/results/openqa.db
-  exporter:
-    plugin: console
+  exporter: {}

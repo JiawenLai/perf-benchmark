@@ -90,5 +90,4 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/10-slo-search-single-longbench.db
-  exporter:
-    plugin: console
+  exporter: {}

@@ -133,23 +133,58 @@ def test_pipeline_binding_parses_every_stage_before_constructing_any_plugin():
 
     pipeline = {
         stage: {"plugin": "fixture", "settings": {}}
-        for stage in StageRegistry.STAGES
+        for stage in StageRegistry.STAGES[:-1]
     }
-    pipeline["exporter"]["settings"] = {"invalid": True}
+    registry.register(
+        stage="exporter", name="console", description="mandatory console",
+        settings_parser=lambda settings: calls.append(("parse", "console")) or {},
+    )(lambda settings: calls.append(("construct", "console")) or ("console", settings))
+    pipeline["exporter"] = {"plugins": [{"plugin": "fixture", "settings": {"invalid": True}}]}
     with pytest.raises(ValueError, match="invalid exporter"):
         registry.bind_pipeline(pipeline)
-    assert calls == [("parse", stage) for stage in StageRegistry.STAGES]
+    assert calls == [*(('parse', stage) for stage in StageRegistry.STAGES[:-1]), ("parse", "console"), ("parse", "exporter")]
 
     calls.clear()
-    pipeline["exporter"]["settings"] = {}
+    pipeline["exporter"]["plugins"][0]["settings"] = {}
     bindings = registry.bind_pipeline(pipeline)
     assert tuple(bindings) == StageRegistry.STAGES
     assert calls == [
-        *(("parse", stage) for stage in StageRegistry.STAGES),
-        *(("construct", stage) for stage in StageRegistry.STAGES),
+        *(("parse", stage) for stage in StageRegistry.STAGES[:-1]),
+        ("parse", "console"), ("parse", "exporter"),
+        *(("construct", stage) for stage in StageRegistry.STAGES[:-1]),
+        ("construct", "console"), ("construct", "exporter"),
     ]
+    assert bindings["exporter"].name == "console,fixture"
     with pytest.raises(TypeError):
         setitem(cast(dict, bindings), "loader", bindings["loader"])
+
+
+def test_exporter_console_is_implicit_and_additional_exporters_are_unique():
+    registry = StageRegistry()
+    for stage in StageRegistry.STAGES[:-1]:
+        registry.register(
+            stage=stage, name="fixture", description=stage,
+            settings_parser=lambda value: value,
+        )(_empty_plugin)
+    for name in ("console", "html"):
+        registry.register(
+            stage="exporter", name=name, description=name,
+            settings_parser=lambda value: value,
+        )(_empty_plugin)
+    pipeline = {
+        **{stage: {"plugin": "fixture"} for stage in StageRegistry.STAGES[:-1]},
+        "exporter": {},
+    }
+    bindings = registry.bind_pipeline(pipeline)
+    assert bindings["exporter"].name == "console"
+
+    pipeline["exporter"] = {"plugins": [{"plugin": "console"}]}
+    with pytest.raises(ValueError, match="duplicate exporter plugin: console"):
+        registry.bind_pipeline(pipeline)
+
+    pipeline["exporter"] = {"plugins": [{"plugin": "html"}, {"plugin": "html"}]}
+    with pytest.raises(ValueError, match="duplicate exporter plugin: html"):
+        registry.bind_pipeline(pipeline)
 
 
 def test_unknown_stage_and_plugin_fail_without_registration():

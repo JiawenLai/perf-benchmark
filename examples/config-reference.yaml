@@ -361,9 +361,15 @@ pipeline:
       # 唯一可配置键是 path；不支持 schema_version/migration/queue_capacity/batch_size/flush_interval。
       # 旧 schema 直接拒绝；不要把同一数据库当作断点续跑配置或合并多个 Run 的配置。
 
-  exporter:                            # 从 ResultReader 读取已持久化结果，生成终端报告。
-    plugin: console                    # 必填；当前唯一值 console。
-    settings: {}                       # 不接受任何字段；输出 stdout 上的 Rich 表格，没有文件导出格式开关。
+  exporter:                            # Exporter Host 始终先将 console Rich 表格输出到 stdout。
+    plugins: []                        # 可选的附加导出器列表；默认 []，不得重复，不得再填 console。
+    # 需要 HTML 时将上面的 [] 替换为：
+    #   - plugin: html                 # 附加生成离线请求分析 HTML；不替换必选 console。
+    #     settings:
+    #       output: debug/results/config-reference.html # 默认 report.html；相对本 YAML，支持 ~。
+    #       # output 不得覆盖 SQLite 主文件或其 -wal/-shm；父目录会创建，已有报告会原子替换。
+    #       grafana_url: http://127.0.0.1:3000 # 默认 ""；可选 HTTP(S) 基地址。
+    #       # 不允许内嵌用户名/密码、query 或 fragment；末尾 / 会被去掉。
 
 # =============================================================================
 # 5. 当前 Standard Metrics 的完整 SLO 可选目录（代码生成，见下方追加内容）

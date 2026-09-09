@@ -10,10 +10,11 @@
 ```yaml
 pipeline:
   exporter:
-    plugin: html
-    settings:
-      output: results/report.html
-      grafana_url: http://localhost:3000
+    plugins:
+      - plugin: html
+        settings:
+          output: results/report.html
+          grafana_url: http://localhost:3000
 ```
 
 `output` 相对于配置的 base directory；`grafana_url` 可省略。其余七个 Stage 保持原配置。

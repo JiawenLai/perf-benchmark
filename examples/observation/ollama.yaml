@@ -53,8 +53,7 @@ pipeline:
     plugin: sqlite
     settings:
       path: results/ollama.db
-  exporter:
-    plugin: console
+  exporter: {}
 observation:
   enabled: true
   host: 0.0.0.0
