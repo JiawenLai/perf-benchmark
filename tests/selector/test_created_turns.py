@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.context import SelectorContext
 from datetime import datetime, timezone
 
 import pyarrow as pa
@@ -53,7 +55,7 @@ async def test_created_turns_selects_exact_global_limit_as_session_prefixes(
     run_ctx = run_context("selector", {"limit": 4}, run)
     output = await SelectorHost(
         CreatedTurnsSelector(parse_settings({"limit": 4})), events=run_ctx.events
-    ).select(_source(rows), run_ctx.selector_context())
+    ).select(_source(rows), SelectorContext(run_ctx.cancellation))
     selected = []
     for batch in output.batches:
         assert batch.schema.equals(SELECTED_SCHEMA)
@@ -83,13 +85,13 @@ async def test_created_turns_rejects_ambiguous_or_missing_order(
     with pytest.raises(ValueError, match="ambiguous"):
         await host.select(
             _source([_row(0, "a", 10, 10), _row(1, "a", 10, 11)]),
-            run_ctx.selector_context(),
+            SelectorContext(run_ctx.cancellation),
         )
 
     with pytest.raises(ValueError, match="created_at"):
         await host.select(
             _source([_row(0, "a", 10, None)]),
-            run_ctx.selector_context(),
+            SelectorContext(run_ctx.cancellation),
         )
 
 
@@ -102,5 +104,5 @@ async def test_created_turns_fails_when_supply_is_short(run_context) -> None:
     with pytest.raises(ValueError, match="required 2"):
         await host.select(
             _source([_row(0, "a", 10, 10)]),
-            run_ctx.selector_context(),
+            SelectorContext(run_ctx.cancellation),
         )

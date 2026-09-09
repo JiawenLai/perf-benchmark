@@ -149,7 +149,7 @@ async def execution(
                 termination_reason="session_count_reached",
             ),
         )
-        points = await collector.finalize(trial, fact)
+        points = (await collector.finalize(trial, fact)).points
         await sink.write_trial(trial, fact)
         await sink.write_metric_points(points)
         run.observe_trial(trial)

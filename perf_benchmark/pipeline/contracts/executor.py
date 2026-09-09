@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.profiles import Continuation, RequestProfile
+
 from perf_benchmark.core.validation import positive_int, positive_number
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Protocol
 
@@ -82,20 +84,17 @@ class ExecutorTurn:
     status: str
     metadata: Mapping[str, JsonValue]
 
+    profile: RequestProfile | None = None
+    recorded_profile: RequestProfile | None = None
+
     @classmethod
     def capture(cls, turn: Turn) -> "ExecutorTurn":
-        return cls(
-            id=turn.id,
-            ordinal=turn.ordinal,
-            input_kind=turn.input_kind,
-            context_mode=turn.context_mode,
-            request_payload_ref=turn.request_payload_ref,
-            recorded_response_payload_ref=turn.recorded_response_payload_ref,
-            requested_output_tokens=turn.requested_output_tokens,
-            reference_output_tokens=turn.reference_output_tokens,
-            status=turn.status,
-            metadata=freeze_snapshot(turn.metadata),
-        )
+        return cls(**{name: getattr(turn, name) for name in _TURN_FIELDS},
+                   metadata=freeze_snapshot(turn.metadata))
+
+
+_TURN_FIELDS = tuple(f.name for f in fields(ExecutorTurn) if f.name != "metadata")
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +108,7 @@ class AttemptInput:
     session: ExecutorSession
     turn: ExecutorTurn
     previous_turns: tuple[ExecutorTurn, ...]
-    live_history: Mapping[str, bytes]
+    live_history: Mapping[str, Continuation]
     attempt: int
     is_final_turn: bool
     payloads: PayloadReader = field(repr=False, compare=False)
@@ -120,7 +119,7 @@ class AttemptInput:
         cls,
         session: Session,
         turn: Turn,
-        live_history: Mapping[str, bytes],
+        live_history: Mapping[str, Continuation],
         *,
         attempt: int,
         payloads: PayloadReader,
@@ -150,6 +149,8 @@ class TurnRequestFacts:
     requested_output_tokens: int | None
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
 
+    profile: RequestProfile | None = None
+
     def __post_init__(self) -> None:
         positive_int(self.requested_output_tokens, "requested_output_tokens", optional=True)
         object.__setattr__(self, "metadata", freeze_snapshot(self.metadata))
@@ -169,6 +170,7 @@ class AttemptResult:
     retryable: bool = False
     recoverable: bool = True
     continuation_payload: bytes | None = None
+    continuation_profile: RequestProfile | None = None
     continuation_valid: bool = True
     scenario_passed: bool | None = None
     trigger_ns: int | None = None

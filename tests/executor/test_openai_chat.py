@@ -1,3 +1,4 @@
+from perf_benchmark.core.profiles import Continuation
 from typing import Any
 import json
 from copy import deepcopy
@@ -592,7 +593,7 @@ async def test_openai_stream_retains_only_required_multiturn_history(
         live_history = {}
         first_result = await _execute(runtime, session, first, ctx, live_history)
         first.succeed()
-        live_history[first.id] = first_result.continuation_payload
+        live_history[first.id] = Continuation(first_result.continuation_payload, first_result.continuation_profile)
         second_result = await _execute(runtime, session, second, ctx, live_history)
     finally:
         await runtime.close()
@@ -810,7 +811,7 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
     history = {}
     if live:
         first.succeed()
-        history[first.id] = b'{"role":"assistant","content":"retained history"}'
+        history[first.id] = Continuation(b'{"role":"assistant","content":"retained history"}')
         turns.append(await _turn(ctx, "second", "follow up", context_mode=mode))
     ctx.payloads.seal()
     session = Session(turns=turns)

@@ -206,6 +206,25 @@ class _Metrics:
 
 
 class _Reader(ResultReader):
+    def run_record(self, run_id):
+        raise AssertionError("unexpected full Run read")
+
+    def measurements(self, run_id, *, scope, scope_id):
+        raise AssertionError("unexpected measurement read")
+
+    def request_page(self, run_id, **kwargs):
+        raise AssertionError("unexpected request read")
+
+    def grouped_metrics(self, run_id, trial_id):
+        raise AssertionError("unexpected grouped metric read")
+
+    def metric_series(self, run_id, **kwargs):
+        raise AssertionError("unexpected time series read")
+
+    def sweep_records(self, run_id):
+        raise AssertionError("unexpected sweep read")
+
+
     def __init__(self, run) -> None:
         self.run = run
 

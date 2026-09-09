@@ -1,3 +1,4 @@
+
 """Reuse loader/normalization, owning their resources independently of Coordinator."""
 
 import asyncio
@@ -14,7 +15,7 @@ import duckdb
 from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import LoaderContext, NormalizationContext, RunContext
 from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
 from perf_benchmark.pipeline.contracts.normalization import (
     NORMALIZED_SCHEMA,
@@ -112,12 +113,12 @@ async def analyze_source(config, base, consume):
             reader_log.setLevel(logging.CRITICAL)
             scope.callback(reader_log.setLevel, previous_level)
             try:
-                source = await loader.open(ctx.loader_context())
+                source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
             except Exception as exc:
                 raise ValueError(f"offline loader failed ({type(exc).__name__}); check local input format") from None
             own(scope, source.close)
             try:
-                normalized = normalizer.transform(source, ctx.normalization_context())
+                normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation))
                 own(scope, normalized.aclose)
                 batches = [batch async for batch in normalized]
             except Exception as exc:

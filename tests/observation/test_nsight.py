@@ -15,9 +15,9 @@ from perf_benchmark.app.nsight import REPORTS, main, records, summarize
 @pytest.fixture
 def capture(tmp_path):
     meta = {
-        "schema": "nsight-systems-summary-v1", "status": "completed",
+        "schema": "nsight-systems-summary-v2", "status": "completed",
         "nsys_version": "NVIDIA Nsight Systems version fixture",
-        "diagnostic_id": "diagnostic-1", "benchmark_run_id": "run-1",
+        "diagnostic_id": "diagnostic-1", "benchmark_run_id": "run-1", "diagnostic_run_id": "run-diagnostic",
         "host": "gpu-node-1", "gpu_uuids": ["GPU-fixture"],
         "mode": "diagnostic", "association": "run-host-time-window",
         "started_unix_ns": 100, "finished_unix_ns": 200,
@@ -112,6 +112,7 @@ def test_explicit_not_emitted_report_remains_unavailable(capture):
 def capture_module():
     path = Path(__file__).resolve().parents[2] / "deploy/gpu/capture.py"
     spec = importlib.util.spec_from_file_location("nsight_capture", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -153,7 +154,7 @@ def test_import_to_http_receiver_uses_import_time_and_low_cardinality_labels(cap
             self.send_response(204)
             self.end_headers()
 
-        def log_message(self, *args):
+        def log_message(self, format, *args):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

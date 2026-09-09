@@ -80,6 +80,25 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
     location = tmp_path / "test-only-memory-reader"
 
     class Reader(ResultReader):
+        def run_record(self, run_id):
+            raise AssertionError("unexpected full Run read")
+
+        def measurements(self, run_id, *, scope, scope_id):
+            raise AssertionError("unexpected measurement read")
+
+        def request_page(self, run_id, **kwargs):
+            raise AssertionError("unexpected request read")
+
+        def grouped_metrics(self, run_id, trial_id):
+            raise AssertionError("unexpected grouped metric read")
+
+        def metric_series(self, run_id, **kwargs):
+            raise AssertionError("unexpected time series read")
+
+        def sweep_records(self, run_id):
+            raise AssertionError("unexpected sweep read")
+
+
         @property
         def location(self):
             return str(tmp_path / "test-only-memory-reader")
@@ -173,12 +192,13 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
                     try:
                         async with client.get(f"http://127.0.0.1:{port}/metrics") as response:
                             text = await response.text()
-                        if 'perf_benchmark_trace_available 1.0' in text:
+                        if 'perf_benchmark_observer_sequence 2.0' in text:
                             break
                     except OSError:
                         pass
                     await asyncio.sleep(.02)
         assert "perf_benchmark_observer_sequence 2.0" in text
+        assert "perf_benchmark_trace_available 0.0" in text
         assert 'perf_benchmark_e2e_seconds_sum{run="contract-run",scope="attempt",status="succeeded",trial="trial"} 0.321' in text
         assert isinstance(saved[0], MeasurementRecord)
         snapshot = saved[0].value
@@ -192,7 +212,7 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
         await sink.close()
 
 
-def test_request_change_requires_trial_identity_and_uses_envelope_run_identity():
+async def test_request_change_requires_trial_identity_and_uses_envelope_run_identity():
     registry = CollectorRegistry()
     telemetry = Telemetry(registry)
     observer = ResultObserver(telemetry, SpanQueue(None, telemetry), ObservationSettings())
@@ -201,8 +221,8 @@ def test_request_change_requires_trial_identity_and_uses_envelope_run_identity()
     change = ResultChange(1, ("turn", 1), record, 1, "run-from-envelope")
     page = ResultPage((change,), ResultCursor("custom", 1), 1, "custom-contract")
     with pytest.raises(ValueError, match="Trial identity"):
-        observer.consume(page)
+        await observer.consume(page)
     observer = ResultObserver(telemetry, SpanQueue(None, telemetry), ObservationSettings())
-    observer.consume(replace(page, changes=(replace(change, trial_id="trial"),)))
+    await observer.consume(replace(page, changes=(replace(change, trial_id="trial"),)))
     assert registry.get_sample_value("perf_benchmark_completed_total", {
         "run": "run-from-envelope", "trial": "trial", "scope": "attempt", "status": "succeeded"}) == 1

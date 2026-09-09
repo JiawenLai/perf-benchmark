@@ -26,6 +26,12 @@ def guard_errors(record):
         errors.append("in_flight_below_95pct")
     if any(record.get("writer_errors", {}).values()):
         errors.append("writer_errors")
+    if record.get("results_refresh", {}).get("errors"):
+        errors.append("results_refresh_errors")
+    if (record.get("trace_enabled") and record.get("trace_sample_rate") == 1
+            and record.get("results_refresh")
+            and not record["results_refresh"].get("max_timeline_outputs")):
+        errors.append("timeline_without_output_samples")
     if record.get("observation_degraded"):
         errors.append("observation_degraded")
     counts = record.get("server", {}).get("write_count", [])
@@ -37,13 +43,13 @@ def guard_errors(record):
     return errors
 
 
-def compare(rows):
+def compare(rows, pairs_to_compare=(("baseline", "off"), ("baseline", "on"), ("off", "on"))):
     grouped = {}
     for row in rows:
         grouped.setdefault((row["concurrency"], row["chunks"]), {}).setdefault(row["round"], {})[row["variant"]] = row
     output = []
     for (concurrency, chunks), rounds in grouped.items():
-        for reference, candidate in (("baseline", "off"), ("baseline", "on"), ("off", "on")):
+        for reference, candidate in pairs_to_compare:
             pairs = [(value[reference], value[candidate]) for value in rounds.values()]
             deltas = {}
             uncertain = []
@@ -81,7 +87,8 @@ def compare(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--dashboard", action="store_true", help="compare current none/basic/dashboard modes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--concurrency", type=int, nargs="+", default=[32, 256, 1000])
     parser.add_argument("--chunks", type=int, nargs="+", default=[64, 256])
@@ -94,8 +101,10 @@ def main():
     if args.rounds < 5 or args.round_offset < 0:
         parser.error("at least five paired rounds and a nonnegative round offset are required")
     root = Path(__file__).resolve().parents[1]
-    baseline = args.baseline.resolve()
-    if baseline == root or not (baseline / "benchmarks/client_saturation.py").is_file():
+    if not args.dashboard and args.baseline is None:
+        parser.error("--baseline is required unless --dashboard is selected")
+    baseline = root if args.dashboard else args.baseline.resolve()
+    if not args.dashboard and (baseline == root or not (baseline / "benchmarks/client_saturation.py").is_file()):
         parser.error("baseline must be a separate pre-change source tree")
     if args.output.exists():
         parser.error("output already exists; choose a new report path")
@@ -106,7 +115,7 @@ def main():
     for concurrency in args.concurrency:
         for chunks in args.chunks:
             for repetition in range(args.round_offset, args.round_offset + args.rounds):
-                variants = ["baseline", "off", "on"]
+                variants = ["none", "basic", "dashboard"] if args.dashboard else ["baseline", "off", "on"]
                 variants = variants[repetition % 3:] + variants[:repetition % 3]
                 if repetition % 2:
                     variants.reverse()
@@ -117,7 +126,8 @@ def main():
                         "--scenario", "full", "--concurrency", str(concurrency),
                         "--chunks", str(chunks), "--rate", str(args.rate), "--warmup", str(args.warmup),
                         "--duration", str(args.duration), "--repetitions", "1", "--json",
-                        *(["--observation"] if variant == "on" else []),
+                        *(["--observation"] if variant in {"on", "basic", "dashboard"} else []),
+                        *(["--results-refresh"] if variant == "dashboard" else []),
                     ]
                     completed = subprocess.run(
                         command, cwd=source, env={**os.environ, "PYTHONPATH": str(source)},
@@ -131,7 +141,7 @@ def main():
                     report["rounds"].append(record)
                     args.output.write_text(json.dumps(report, indent=2) + "\n")
                     print(f"C={concurrency} chunks={chunks} round={repetition + 1} {variant}: {record['guards'] or 'measured'}", flush=True)
-    report["comparisons"] = compare(report["rounds"])
+    report["comparisons"] = compare(report["rounds"], (("none", "basic"), ("none", "dashboard"), ("basic", "dashboard"))) if args.dashboard else compare(report["rounds"])
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["comparisons"], indent=2))
     return int(any(value["verdict"] != "passed" for value in report["comparisons"]))

@@ -1,5 +1,5 @@
 import json
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pyarrow as pa
 import pytest
@@ -7,7 +7,7 @@ import pytest
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
 from perf_benchmark.pipeline.contracts.normalization import NormalizationPlugin
-from perf_benchmark.pipeline.contracts.selector import SelectorPlugin
+from perf_benchmark.pipeline.contracts.selector import SelectorPlugin, SelectionResult
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.registry import PluginSpec, StageBinding
 from perf_benchmark.pipeline.streaming import (
@@ -15,6 +15,7 @@ from perf_benchmark.pipeline.streaming import (
     PreparedCorpus,
     SELECTED_SCHEMA,
     _decode_session_plans,
+    _select_table,
 )
 
 
@@ -68,11 +69,11 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
     assert [turn.ordinal for turn in first_pass[0].turns] == [0, 1]
     assert first_pass[0].turns[0].request_payload_ref == PayloadRef(0, 2)
     assert second_pass[0].id == "trial-b:session-0"
-    assert bytes(corpus.payload(first)) == b"{}"
+    assert bytes(corpus.payloads.view(first)) == b"{}"
 
     await corpus.close()
     with pytest.raises(RuntimeError, match="closed"):
-        corpus.payload(first)
+        corpus.payloads.view(first)
 
 
 async def test_session_stream_cycles_plans_without_copying_payloads_and_error_preflights() -> None:
@@ -103,7 +104,7 @@ async def test_session_stream_cycles_plans_without_copying_payloads_and_error_pr
     await corpus.close()
 
 
-async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
+async def test_selector_host_rejects_non_contiguous_selection() -> None:
     payloads = BlobStore()
     ref = payloads.append(b"x")
     payloads.seal()
@@ -111,12 +112,16 @@ async def test_prepared_corpus_rejects_non_contiguous_selection() -> None:
         [
             _row("a", "a-0", 0, 0, ref),
             _row("b", "b-0", 1, 0, ref),
-            _row("a", "a-1", 2, 0, ref),
+            _row("a", "a-1", 2, 1, ref),
         ],
         schema=SELECTED_SCHEMA,
     )
     with pytest.raises(ValueError, match="not contiguous"):
-        _decode_session_plans((selected,))
+        class Selector(SelectorPlugin):
+            def select(self, table):
+                return SelectionResult(pa.array([0, 1, 2]))
+        plugin = Selector()
+        _select_table(plugin, pa.Table.from_batches([selected]).drop(["session_ordinal", "turn_ordinal"]))
     payloads.close()
 
 
@@ -170,7 +175,7 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
         async def start(self, stage):
             pass
 
-        async def fail_open(self, error, *, stages):
+        async def finish(self, *stages, **data):
             pass
 
     class Source:
@@ -218,3 +223,19 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
         await corpus.close()
     with pytest.raises(RuntimeError, match="closed"):
         stage.payloads.append(b"late")
+
+
+@pytest.mark.parametrize("chars,expected", [(None, None), (0, 0)])
+def test_partial_request_profile_does_not_turn_unknown_into_zero(tmp_path, chars, expected):
+    from perf_benchmark.core.profiles import RequestProfile
+    from perf_benchmark.pipeline.contracts.normalization import TurnDraft
+    from perf_benchmark.pipeline.streaming import _resolve_draft_tokens, _TokenizerState
+
+    draft = TurnDraft("s", "t", 0, {}, 1, None, profile=RequestProfile(
+        message_count=1, system_chars=chars, developer_chars=chars,
+    ))
+    resolved = _resolve_draft_tokens([draft], _TokenizerState(None, tmp_path))[0]
+    assert resolved.profile is not None
+    assert resolved.profile.system_tokens_estimate is expected
+    assert resolved.profile.developer_tokens_estimate is expected
+    assert resolved.profile.tokenizer_fingerprint is None

@@ -1,6 +1,7 @@
 """Measure local OpenAI-message preparation; reuse --cache-dir to measure a hit."""
 
 from __future__ import annotations
+
 from perf_benchmark.pipeline.contracts import LoaderPlugin, NormalizationPlugin, SelectorPlugin
 from typing import Any
 
@@ -15,7 +16,9 @@ from time import perf_counter
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import (
+    LoaderContext, NormalizationContext, RunContext, SelectorContext,
+)
 from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import (
@@ -64,7 +67,7 @@ async def measure(args):
                     "batch_rows": args.batch_rows,
                 },
             },
-            "normalization": {"plugin": "openai-messages", "settings": {"multi_turn": False}},
+            "normalization": {"plugin": "openai-messages", "settings": {"multi_turn": False, "tokenizer_path": args.tokenizer_path}},
             "selector": {
                 "plugin": "token-length",
                 "settings": {
@@ -109,14 +112,14 @@ async def measure(args):
             events=events,
         )
         selector = SelectorHost(selector_plugin, events=events)
-        source = await loader.open(ctx.loader_context())
+        source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
         opened = perf_counter()
         timed = TimedSource(source)
         batches = [
             batch
             async for batch in normalizer.transform(
                 timed,
-                ctx.normalization_context(),
+                NormalizationContext(ctx.base_dir, ctx.cancellation),
             )
         ]
         normalized = perf_counter()
@@ -126,7 +129,7 @@ async def measure(args):
             for batch in batches:
                 yield batch
 
-        selected = await selector.select(metadata(), ctx.selector_context())
+        selected = await selector.select(metadata(), SelectorContext(ctx.cancellation))
         selected_at = perf_counter()
         batches.clear()
         ctx.payloads.seal()
@@ -160,6 +163,7 @@ async def measure(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tokenizer-path", type=str)
     parser.add_argument("--data", required=True, type=Path)
     parser.add_argument("--cache-dir", required=True, type=Path)
     parser.add_argument("--cache-state", required=True, choices=("miss", "hit"))

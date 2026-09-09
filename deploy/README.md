@@ -1,10 +1,11 @@
 # Docker 部署
 
-Observation 与 perf-benchmark 分别部署，各一个 Docker 容器。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
+Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具与只读结果查询各一个容器。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
 | Observation | `bash deploy/observation/deploy.sh up` | `perf-observation` | 常驻，六个服务进程共用一个数据卷 |
+| 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻，通过 ResultReader 只读共享结果卷 |
 | Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
 
 两个入口支持 `build`、`status`、`stop`；Observation 另有 `logs`。`up` 会构建镜像并启动容器，**不会自动发压**。
@@ -94,12 +95,13 @@ mkdir -p deploy/results/run-001
 
 ## Observation 网络与运维
 
-两个容器使用同一 Docker 网络 `perf-observation`。平台内部通过 loopback 互联，
+三个容器使用同一 Docker 网络 `perf-observation`。平台内部通过 loopback 互联，
 容器之间通过 `observation` / `perf-benchmark` DNS 名通信。此默认组合部署在同一 Docker 主机上。
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-Grafana：`http://<host-ip>:3000`。默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
+Grafana：`http://<host-ip>:3000/d/perf-runs`。Infinity 4.0.0 与 Grafana 11.6.11 固定在镜像中。
+结果查询服务使用 `http://results:8088`，仅对 Docker 网络暴露，结果卷以只读方式挂载，包含 SQLite/WAL；不会启动压测。默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 |
 | --- | --- |
@@ -124,7 +126,7 @@ bash deploy/observation/deploy.sh stop
 ```
 
 Grafana 的管理员初始密码仅在新数据目录生效，已有数据卷通过 Grafana 管理功能改密。
-四个看板、日志/Trace 关联与 Nsight 导入见 [Observation 运维](observation/README.md)。
+Run 列表及总览、请求、客户端、服务与 GPU、诊断页面见 [Run 统一观测](../docs/run-observation.md)。日志/Trace 关联与 Nsight 导入见 [Observation 运维](observation/README.md)。
 Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在同一主机仍需评估 CPU、内存与 I/O 竞争。
 服务端父子 Span 和请求到 kernel 的精确关联需要推理引擎真实埋点，不能用诊断摘要虚构链路。
 

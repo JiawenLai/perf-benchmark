@@ -171,3 +171,8 @@ Grafana 查询及链接可用。真实 GPU、驱动、容器运行时和平台�
 [Nsight CLI](https://docs.nvidia.com/nsight-systems/UserGuide/)、
 [stats 语义](https://docs.nvidia.com/nsight-systems/AnalysisGuide/)、
 [计数器并用限制](https://docs.nvidia.com/datacenter/dcgm/latest/learn/modules/profiling.html)。
+
+采集摘要当前为 `nsight-systems-summary-v2`，旧摘要立即拒绝。
+可在调用 `nsight.sh` 前设置 `DIAGNOSTIC_RUN_ID` 为这次独立诊断压测的 Run ID；不提供时记录 null。
+`BENCHMARK_RUN_ID` 始终是被调查的来源 Run，`diagnostic_id` 始终是采集 ID，三者不得互相替代。
+面板分别显示三种身份；Loki 摘要时间为导入时间，应同时核对摘要中的实际采集时间。

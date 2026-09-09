@@ -19,6 +19,7 @@ class MonitoringTarget:
     metrics_path: str = "/metrics"
     engine: str = ""
     model: str = ""
+    version: str = ""
 
     @classmethod
     def parse(cls, value):
@@ -46,6 +47,7 @@ class MonitoringTargets:
 @dataclass(frozen=True, slots=True)
 class ObservationSettings:
     enabled: bool = False
+    trace_enabled: bool = False
     poll_seconds: float = 2.0
     page_size: int = 500
     sample_rate: float = 0.01
@@ -83,8 +85,8 @@ class ObservationSettings:
         if any(getattr(value["targets"], f.name) for f in fields(MonitoringTargets)) and directory is None:
             raise ValueError("observation.targets requires discovery_dir")
         result = cls(**value)
-        if type(result.enabled) is not bool:
-            raise TypeError("observation.enabled must be boolean")
+        if any(type(getattr(result, name)) is not bool for name in ("enabled", "trace_enabled")):
+            raise TypeError("observation.enabled and trace_enabled must be boolean")
         for name in ("poll_seconds", "sample_rate", "slow_seconds", "slow_spans_per_second"):
             number = getattr(result, name)
             if type(number) not in (int, float) or not math.isfinite(number):

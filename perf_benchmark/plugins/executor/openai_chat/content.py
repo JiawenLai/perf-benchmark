@@ -19,7 +19,7 @@ def attempt_message_segments(value):
             elif value.turn.context_mode == "live":
                 response = value.live_history.get(turn.id)
                 if response is not None:
-                    messages.append(response)
+                    messages.append(response.payload)
                 elif turn.status not in {"failed", "cancelled"}:
                     raise RuntimeError(f"previous Turn payload is unavailable: {turn.id}")
             else:

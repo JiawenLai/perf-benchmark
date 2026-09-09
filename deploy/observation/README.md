@@ -2,6 +2,7 @@
 
 独立 Docker 部署见 [部署入口](../README.md)：`bash deploy/observation/deploy.sh up`。
 本目录是后端配置和看板的唯一来源，构建时复制到 Observation 镜像。
+镜像固定 Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 和 Business Variable 4.1.0；后两者分别提供表内标签/分页和表旁筛选控件。升级时需要重建镜像，保持这些经验证的兼容版本组合。
 模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
 
 Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
@@ -16,7 +17,7 @@ Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录
 | OTLP HTTP / gRPC | <host-ip>:4318 / 4317 |
 | Profile SDK 接收端 | http://<host-ip>:9999 |
 
-Grafana 提供 Benchmark、Inference engines、Observation platform 和 Nsight diagnostics 四个看板。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+Grafana 从 `/d/perf-runs` 提供 Run 总览、请求列表/详情、客户端、服务与 GPU、诊断导航，以及独立平台运维看板。详见 [Run 统一观测](../../docs/run-observation.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
 
 DCGM 与 Nsight Systems 的 Docker/nerdctl 诊断入口见 [GPU 部署](../gpu/README.md)。
 Nsight 摘要通过离线导入器写入现有 Loki，原始报告以外部 artifact 链接展示，不使用 `targets.profiles`。
@@ -80,3 +81,7 @@ Prometheus、Tempo 和 Loki 保留诊断数据 24 小时；Pyroscope 使用持�
 5. 检查防火墙和容器路由；Observer 的 0.0.0.0 监听应只放行本机采集网络，不暴露到公网。
 
 真实平台集成需要运行 Docker daemon 和整个 Compose；仅 YAML 解析与单元测试不能证明真实后端可用。已有性能证据见 [Observation 文档](../../docs/observation.md)，新机器需做独立负载对照。
+
+请求 Trace 默认关闭。诊断时在 Run YAML 明确设置 `observation.trace_enabled: true`；基础指标和 SQLite 查询不依赖此开关。
+
+Grafana 只保留 Run 列表与 Run 单页。五个来源分区、完整统计与均值口径表、10 秒已提交时间桶和统计切换，见 [Run 统一观测](../../docs/run-observation.md#单页五个来源分区与已提交时间桶)。

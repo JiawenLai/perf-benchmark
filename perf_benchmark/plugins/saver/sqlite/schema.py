@@ -5,11 +5,11 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 8
-MEASUREMENT_CONTRACT = "standard-window-v6"
+ARTIFACT_SCHEMA_VERSION = 11
+MEASUREMENT_CONTRACT = "standard-window-v7"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
-    "measurements", "metric_windows", "metric_points",
+    "measurements", "metric_windows", "metric_points", "grouped_metrics",
 )
 
 SCHEMA = """
@@ -17,7 +17,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (8, 'standard-window-v6');
+INSERT INTO artifact_meta VALUES (11, 'standard-window-v7');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
 CREATE TABLE result_changes(
@@ -71,6 +71,7 @@ CREATE TABLE attempts(
   attempt INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, error_origin TEXT,
   measurements_json TEXT NOT NULL, usage_json TEXT NOT NULL, metrics_json TEXT NOT NULL,
   scenario_passed INTEGER, trigger_ns INTEGER, decision_ns INTEGER, applied_ns INTEGER, plan_json TEXT NOT NULL,
+  output_timestamps_ns_json TEXT NOT NULL,
   PRIMARY KEY(turn_id, attempt)
 );
 CREATE TABLE measurements(
@@ -95,6 +96,15 @@ CREATE TABLE metric_points(
 );
 CREATE INDEX metric_points_lookup
   ON metric_points(run_id, scope, scope_id, window, metric, statistic);
+CREATE TABLE grouped_metrics(
+  run_id TEXT NOT NULL REFERENCES runs(run_id),
+  trial_id TEXT NOT NULL REFERENCES trials(trial_id), window TEXT NOT NULL,
+  dimensions_json TEXT NOT NULL, metric TEXT NOT NULL, unit TEXT NOT NULL,
+  formula_version TEXT NOT NULL, sample_count INTEGER NOT NULL,
+  eligible_sample_count INTEGER NOT NULL, valid_sample_count INTEGER NOT NULL,
+  statistics_json TEXT NOT NULL, unavailable_reasons_json TEXT NOT NULL,
+  PRIMARY KEY(run_id, trial_id, window, dimensions_json, metric)
+);
 CREATE INDEX trial_facts_comparison
   ON trial_facts(comparison_group_id, comparison_axis_name);
 """

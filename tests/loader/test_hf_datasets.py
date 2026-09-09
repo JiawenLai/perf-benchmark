@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.context import LoaderContext
 import json
 import os
 from threading import Event, Thread
@@ -15,7 +17,7 @@ from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader, parse_se
 async def _rows(settings, run_context):
     run = Run(name="loader")
     run_ctx = run_context("loader", settings, run)
-    ctx = run_ctx.loader_context()
+    ctx = LoaderContext(run_ctx.base_dir, run_ctx.cancellation)
     source = await LoaderHost(
         HFDatasetsLoader(parse_settings(settings)), events=run_ctx.events
     ).open(ctx)

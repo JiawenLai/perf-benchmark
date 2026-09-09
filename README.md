@@ -18,6 +18,7 @@ Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现�
 采样客户端 Attempt Trace 和跨进程资源诊断。安装 `uv sync --extra observation` 后，
 在 Run 顶层配置 `observation: {enabled: true}`；[跨设备部署方案](deploy/README.md) 使用
 Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定模型、GPU、Profile 目标及并发 Run 自动发现。
+[Run 统一观测](docs/run-observation.md)提供 Grafana Run 列表、统一时间轴和 SQLite 请求分页；请求 Trace 默认关闭，可显式开启。
 服务端 Span 接入留待后续。关闭 Observation 时不加载可选 SDK，指标与正文计时口径保持不变。
 
 ## Builtin Plugin
@@ -213,7 +214,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 8 / `standard-window-v6` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 10 / `standard-window-v7` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
@@ -221,3 +222,10 @@ typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 完整责任边界见 [docs/architecture.md](docs/architecture.md)。
 
 SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md)，支持 `1s`、`50ms`、`1m` 等阈值。
+
+### 离线请求分析
+
+选择 `exporter: {plugin: html, settings: {output: results/report.html}}` 在运行结束生成全量报告，
+或执行 `uv run perf-benchmark report results/run.db --output results/report.html` 事后重放。
+报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
+字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。

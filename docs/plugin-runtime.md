@@ -294,7 +294,9 @@ class SaverPlugin:
 ```
 
 Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[ResultRecord])`、`finalize(RunRecord)` 和
-`close`。输入是 immutable snapshot records；`finalize` 返回 `ResultReader`。
+`close`。输入是 immutable snapshot records；`finalize` 返回 `ResultReader`，不关闭 backend。
+在 `close` 前仍接受低频 Run measurements（例如 Saver/Exporter 自身的终态耗时）；
+Host 在关闭前确认这些补记提交，不重新执行 Exporter。
 `ResultRecord` 在 `contracts/results.py` 定义并由公共目录导出，包含 Run、Trial、TrialFact、Session、
 Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` 复用这些记录，
 `ResultChange` 显式携带 `sequence/key/record/version/run_id/trial_id`，不暴露 SQLite 表名和行字典。
@@ -302,8 +304,8 @@ Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` �
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 8，measurement contract 是
-`standard-window-v6`；旧 schema/contract 立即拒绝，不执行 migration。
+Turn，也不重新实现后台队列。当前 artifact 是 schema 11，measurement contract 是
+`standard-window-v7`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
 
@@ -335,10 +337,12 @@ Hook 不控制 admission、retry、取消、持久化或指标公式。高频观
 
 正式类型从 `perf_benchmark.pipeline.contracts` 导出：ObservationSettings、TraceContext、ClockAnchor、
 ResultCursor、ResultChange、ResultPage。公共目录是唯一显式导出清单，内部 Host 不保留另一套兼容导出。
-HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
-非 HTTP 实现可以保留默认验证。AttemptInput 交接冻结 TraceContext；Engine 独占 result_ready_ns。
+请求 Trace 默认关闭。`observation.trace_enabled=true` 时，HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
+非 HTTP 实现可以保留默认验证。开启 Trace 时 AttemptInput 交接冻结 TraceContext；Engine 独占 result_ready_ns。
+关闭 Trace 不影响 Observation 时钟锚点、基础采集和 SQLite 请求事实。
 Saver Plugin 提供 `open_reader(location)`，自动 Observer 使用同一 catalog 绑定实现后打开只读 Reader；
 仓内新 Saver 的读取实现仍留在自身目录，Observation 不识别私有存储字段或自行选择备选实现。
+只读查询应用使用通用 `run_record`、`measurements`、`request_page` 契约，后者返回 `RecordPage`（items/total），提供稳定排序和区间交集筛选；接口、分页和部署见 [Run 统一观测](run-observation.md)。
 增量版本、短事务、指标来源、单进程所有权和失败语义见 [Observation 契约](observation.md)。
 
 ## Conformance 验收
@@ -385,10 +389,18 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 8 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 11 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_changes()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。
 这些公开数据只描述搜索决策，不改写请求事实；Exporter 必须从 Reader 展示结论。
 
 完整配置、停止状态和单位见 [sweep-slo.md](sweep-slo.md)。
+
+### 请求画像与离线分组
+
+`TurnDraft.profile/recorded_profile` 提供无正文的 `RequestProfile`；角色 token 计划与原 token 计划
+由 Host 一次批量解析。`TurnRequestFacts.profile` 表示实际发送事实，Engine 将其关联到每次 Attempt。
+live continuation 是 Session 私有的 `Continuation(payload, profile)`，不持久化 payload。
+`TrialMetricReport.groups` 返回通用 `GroupedMetricRecord`，公共 Host 与 MetricPoint 一起可靠写入 Saver。
+`ResultReader.grouped_metrics` 和 `read_changes` 是报告读取边界。详见 [请求分析](request-analysis.md)。

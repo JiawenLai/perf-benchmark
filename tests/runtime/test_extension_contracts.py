@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.context import ExecutorContext
 import asyncio
 import json
 from types import SimpleNamespace
@@ -117,7 +119,7 @@ async def test_http_protocols_share_exchange_and_retry_resources(kind, tmp_path,
         settings = {"url": str(server.make_url("/endpoint"))}
         plugin = DataHTTP(kind, settings, file if kind == "multipart" else None)
         runtime = await plugin.create_runtime(
-            ExecutorTrial(trial.id), ctx.executor_context()
+            ExecutorTrial(trial.id), ExecutorContext(ctx.cancellation)
         )
         try:
             await runtime.prepare()
@@ -277,7 +279,7 @@ async def test_duplex_receives_while_sending_and_isolates_late_attempts(
         session = Session(turns=turns)
         plugin = AudioDuplex(settings)
         runtime = await plugin.create_runtime(
-            ExecutorTrial(trial.id), ctx.executor_context()
+            ExecutorTrial(trial.id), ExecutorContext(ctx.cancellation)
         )
         try:
             await runtime.prepare()
@@ -391,7 +393,7 @@ async def test_decoder_implementation_errors_cannot_pass_an_expected_failure(run
         session = Session(turns=[turn])
         settings = {"url": str(server.make_url("/endpoint"))}
         runtime = await Broken("embedding", settings).create_runtime(
-            ExecutorTrial(trial.id), ctx.executor_context()
+            ExecutorTrial(trial.id), ExecutorContext(ctx.cancellation)
         )
         try:
             await runtime.prepare()

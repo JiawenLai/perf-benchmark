@@ -83,30 +83,6 @@ class RunContext:
         except KeyError as exc:
             raise ValueError(f"unbound pipeline stage: {stage}") from exc
 
-    def loader_context(self) -> LoaderContext:
-        return LoaderContext(self.base_dir, self.cancellation)
-
-    def normalization_context(self) -> NormalizationContext:
-        return NormalizationContext(self.base_dir, self.cancellation)
-
-    def selector_context(self) -> SelectorContext:
-        return SelectorContext(self.cancellation)
-
-    def executor_context(self) -> ExecutorContext:
-        return ExecutorContext(self.cancellation)
-
-    def scheduler_context(self) -> SchedulerContext:
-        return SchedulerContext(self.cancellation, self.seed)
-
-    def metrics_context(self) -> MetricsContext:
-        return MetricsContext(self.cancellation, self.seed)
-
-    def saver_context(self) -> SaverContext:
-        return SaverContext(self.base_dir, self.cancellation)
-
-    def exporter_context(self) -> ExporterContext:
-        return ExporterContext(self.base_dir, self.cancellation)
-
     def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
         return TrialContext(
             domain_run, trial, self.events, self.cancellation, self.payloads, measurements,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.context import NormalizationContext
+
 import json
 
 import pyarrow as pa
@@ -49,7 +51,7 @@ async def _normalize(records, run_context, settings=None, *, batches=False):
     run = Run(name="openai-messages")
     values = settings or {}
     ctx = run_context("normalization", values, run)
-    plugin_ctx = ctx.normalization_context()
+    plugin_ctx = NormalizationContext(ctx.base_dir, ctx.cancellation)
     source = _Source(records if batches else [records])
     rows = []
     host = NormalizationHost(

@@ -138,7 +138,10 @@ def main():
             client.connect(hostname=ssh["host"], port=ssh["port"], username=ssh["username"],
                            password=password, allow_agent=False, look_for_keys=False,
                            timeout=30, banner_timeout=30, auth_timeout=30)
-            client.get_transport().set_keepalive(30)
+            transport = client.get_transport()
+            if transport is None:
+                raise RuntimeError("SSH transport unavailable after connecting")
+            transport.set_keepalive(30)
             deploy(client, config)
         return 0
     except (ValueError, RuntimeError) as exc:

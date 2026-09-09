@@ -9,7 +9,7 @@ from itertools import chain
 import math
 from pathlib import Path
 import sqlite3
-from typing import Any
+from typing import Any, cast
 
 import orjson
 
@@ -21,6 +21,7 @@ from perf_benchmark.pipeline.contracts.facts import (
 from perf_benchmark.pipeline.contracts.results import (
     ComparisonRecord,
     MetricPoint,
+    GroupedMetricRecord,
     MetricRecord,
     MetricWindowRecord,
     RunSummary,
@@ -58,6 +59,7 @@ _CHANGE_RECORDS = {
     "measurements": MeasurementRecord,
     "metric_windows": MetricWindowResultRecord,
     "metric_points": MetricPoint,
+    "grouped_metrics": GroupedMetricRecord,
 }
 
 
@@ -188,10 +190,108 @@ class SQLiteResultReader:
             raise ValueError(f"run not found: {run_id}")
         return RunSummary(**dict(rows[0]))
 
+    def run_record(self, run_id: str) -> RunRecord:
+        rows = self._rows("SELECT * FROM runs WHERE run_id=?", (run_id,))
+        if not rows:
+            raise ValueError(f"run not found: {run_id}")
+        row = dict(rows[0])
+        row["id"] = row.pop("run_id")
+        row["counts"] = _json_object(row.pop("counts_json"))
+        return RunRecord(**row)
+
+    def measurements(self, run_id, *, scope, scope_id):
+        return {row["name"]: orjson.loads(row["value_json"]) for row in self._rows(
+            "SELECT name,value_json FROM measurements WHERE run_id=? AND scope=? AND scope_id=?",
+            (run_id, scope, scope_id),
+        )}
+
+    def metric_series(self, run_id, *, trial_id, metric, start_ns, end_ns, limit=10000):
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("metric series limit must be between 1 and 10000")
+        if type(start_ns) is not int or type(end_ns) is not int or start_ns > end_ns:
+            raise ValueError("invalid metric series time bounds")
+        where = "p.run_id=? AND p.scope='trial' AND p.window LIKE 'timeline:%' AND p.metric=? AND w.end_ns>? AND w.start_ns<?"
+        params = [run_id, metric, start_ns, end_ns]
+        if trial_id is not None:
+            where += " AND p.scope_id=?"
+            params.append(trial_id)
+        join = "metric_points p JOIN metric_windows w USING(run_id,scope,scope_id,window)"
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            total = db.execute(f"SELECT count(*) FROM {join} WHERE {where}", params).fetchone()[0]
+            rows = db.execute(
+                f"SELECT p.*,w.start_ns,w.end_ns FROM {join} WHERE {where} "
+                "ORDER BY w.start_ns,p.scope_id,p.statistic LIMIT ?", [*params, limit],
+            ).fetchall()
+        return {"items": tuple(dict(row) for row in rows), "total": total}
+
+    def request_page(self, run_id, *, scope="turn", trial_id=None, turn_id=None, status=None,
+                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False):
+        if scope not in {"turn", "attempt"}:
+            raise ValueError("request scope must be turn or attempt")
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid request page bounds")
+        if any(value is not None and type(value) is not int for value in (from_ms, to_ms)):
+            raise ValueError("request time bounds must be integer Unix milliseconds")
+        if from_ms is not None and to_ms is not None and from_ms > to_ms:
+            raise ValueError("request time range is reversed")
+        table = "turns" if scope == "turn" else "attempts"
+        joins = f"FROM {table} q JOIN sessions s USING(session_id) JOIN trials t USING(trial_id)"
+        turn = "q"
+        if scope == "attempt":
+            joins += " LEFT JOIN turns u ON u.turn_id=q.turn_id"
+            turn = "u"
+        identity = (f",t.ordinal AS trial_ordinal,s.ordinal AS session_ordinal,{turn}.ordinal AS turn_ordinal"
+                    + "," + ",".join(
+                        f"json_extract({turn}.metadata_json,'$.{key}') AS {key}"
+                        for key in ("source_order", "source_session_id", "source_turn_id")))
+        conditions, params = ["t.run_id=?"], [run_id]
+        if type(sampled_only) is not bool:
+            raise ValueError("sampled_only must be boolean")
+        if sampled_only:
+            trace = "$.request.trace_context.sampled" if scope == "turn" else "$.trace_context.sampled"
+            conditions.append(f"json_extract(q.measurements_json,'{trace}')=1")
+        for column, value in (("t.trial_id", trial_id), ("q.turn_id", turn_id), ("q.status", status)):
+            if value is not None:
+                conditions.append(f"{column}=?")
+                params.append(value)
+        observation = self.measurements(run_id, scope="run", scope_id=run_id).get("observation", {})
+        clock = observation.get("clock")
+        if scope == "turn":
+            start = "COALESCE(json_extract(q.measurements_json,'$.total_started_ns'),json_extract(q.measurements_json,'$.lifecycle.started_ns'))"
+            end = "json_extract(q.measurements_json,'$.lifecycle.completed_ns')"
+        else:
+            start = "COALESCE(json_extract(q.measurements_json,'$.admitted_ns'),json_extract(q.measurements_json,'$.started_ns'))"
+            end = "json_extract(q.measurements_json,'$.result_ready_ns')"
+        for expression, operator, value in ((end, ">=", from_ms), (start, "<=", to_ms)):
+            if value is None:
+                continue
+            if clock:
+                conditions.append(f"{expression}{operator}?")
+                params.append(value * 1_000_000 - clock["unix_ns"] + clock["monotonic_ns"])
+            elif scope == "turn":
+                column = "finished_at" if operator == ">=" else "started_at"
+                conditions.append(f"julianday(q.{column}){operator}julianday(?,'unixepoch')")
+                params.append(value / 1000)
+            else:
+                raise ValueError("Attempt time filtering requires a persisted clock anchor")
+        where = " WHERE " + " AND ".join(conditions)
+        order = "t.ordinal,s.ordinal," + ("q.ordinal,q.turn_id" if scope == "turn" else "q.turn_id,q.attempt")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            total = db.execute("SELECT count(*) " + joins + where, params).fetchone()[0]
+            rows = db.execute(
+                "SELECT q.*,s.trial_id" + identity + " " + joins + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return {"total": total, "items": tuple(_decoded_row(row) for row in rows)}
+
     def trials(self, run_id: str) -> tuple[TrialRecord, ...]:
         rows = self._rows(
             """
-            SELECT t.trial_id,t.name,t.ordinal,t.status,t.error,
+            SELECT t.trial_id,t.name,t.ordinal,t.status,t.error,t.started_at,t.finished_at,
                    t.parameters_json AS parameters,t.metadata_json AS metadata,
                    t.session_count,t.turn_count,
                    f.load_profile_json,f.resource_limits_json,
@@ -220,6 +320,8 @@ class SQLiteResultReader:
                     ordinal=row["ordinal"],
                     status=row["status"],
                     error=row["error"],
+                    started_at=row["started_at"],
+                    finished_at=row["finished_at"],
                     parameters=_json_object(row["parameters"]),
                     metadata=_json_object(row["metadata"]),
                     session_count=row["session_count"],
@@ -261,13 +363,7 @@ class SQLiteResultReader:
             "JOIN trials r USING(trial_id) WHERE r.run_id=? ORDER BY r.ordinal,s.ordinal,t.ordinal",
             [run_id],
         )
-        return tuple(
-            {
-                **{k: row[k] for k in row.keys() if not k.endswith("_json")},
-                **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
-            }
-            for row in rows
-        )
+        return tuple(_decoded_row(row) for row in rows)
 
     def attempt_records(self, run_id):
         rows = self._rows(
@@ -278,13 +374,7 @@ class SQLiteResultReader:
         """,
             (run_id,),
         )
-        return tuple(
-            {
-                **{k: row[k] for k in row.keys() if not k.endswith("_json")},
-                **{k[:-5]: _json_object(row[k]) for k in row.keys() if k.endswith("_json")},
-            }
-            for row in rows
-        )
+        return tuple(_decoded_row(row) for row in rows)
 
     def metric_windows(
         self, run_id: str, *, scope: str, scope_id: str
@@ -362,6 +452,12 @@ class SQLiteResultReader:
             "SELECT payload_json FROM sweeps WHERE run_id=? ORDER BY sequence", (run_id,),
         ))
 
+    def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]:
+        return tuple(cast(GroupedMetricRecord, _change_record("grouped_metrics", row)[0]) for row in self._rows(
+            "SELECT * FROM grouped_metrics WHERE run_id=? AND trial_id=? "
+            "ORDER BY window,dimensions_json,metric", (run_id, trial_id),
+        ))
+
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]:
         stored = {
             row[0]
@@ -412,6 +508,7 @@ class _SQLiteBackend:
             ("measurement", "measurements"),
             ("window", "metric_windows"),
             ("point", "metric_points"),
+            ("group", "grouped_metrics"),
         ):
             columns = self.connection.execute(f"PRAGMA table_info({table})").fetchall()
             placeholders = ",".join("?" for _ in columns)
@@ -499,6 +596,8 @@ def _run_row(run: RunRecord) -> tuple:
 
 
 def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
+    if isinstance(item, GroupedMetricRecord):
+        return "group", (run_id, *(getattr(item, name) for name in _field_names(type(item))))
     if isinstance(item, SweepRecord):
         return "sweep", (item.run_id, item.sequence, _json_text(item))
     if isinstance(item, TrialResultRecord):
@@ -589,6 +688,17 @@ _FORBIDDEN_FIELDS = frozenset(
 
 @cache
 def _field_names(kind):
+    # SQL column order is explicit, independent of dataclass inheritance order.
+    if kind is MetricWindowResultRecord:
+        return ("run_id", "scope", "scope_id", "window", "start_ns", "end_ns",
+                "duration_s", "availability", "unavailable_reason")
+    if kind is SessionResultRecord:
+        return ("id", "trial_id", "ordinal", "status", "started_at", "finished_at", "error",
+                "metadata", "measurements", "metrics", "turn_count")
+    if kind is TurnResultRecord:
+        return ("id", "session_id", "ordinal", "status", "started_at", "finished_at", "error",
+                "estimated_input_tokens", "reference_output_tokens", "requested_output_tokens",
+                "usage", "measurements", "metrics", "metadata", "scenario_passed")
     return tuple(item.name for item in fields(kind))
 
 
@@ -619,6 +729,14 @@ def _plain(value):
     if is_dataclass(value):
         return {name: _plain(getattr(value, name)) for name in _field_names(type(value))}
     raise TypeError(f"fact contains unsupported {type(value).__name__}")
+
+
+def _decoded_row(row):
+    return {
+        key[:-5] if key.endswith("_json") else key:
+        orjson.loads(row[key]) if key.endswith("_json") else row[key]
+        for key in row.keys()
+    }
 
 
 def _json_object(value: str) -> dict[str, Any]:

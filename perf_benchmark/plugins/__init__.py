@@ -9,7 +9,7 @@ def create_registry() -> StageRegistry:
     # These imports execute decorators, not plugin constructors. Keep them local
     # so register_plugin is available before an implementation imports it back.
     from perf_benchmark.plugins.executor import openai_chat  # noqa: F401
-    from perf_benchmark.plugins.exporter import console  # noqa: F401
+    from perf_benchmark.plugins.exporter import console, html  # noqa: F401
     from perf_benchmark.plugins.loader import hf_datasets  # noqa: F401
     from perf_benchmark.plugins.metrics import standard  # noqa: F401
     from perf_benchmark.plugins.normalization import (  # noqa: F401

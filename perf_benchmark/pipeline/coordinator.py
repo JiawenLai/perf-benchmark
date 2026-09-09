@@ -3,13 +3,16 @@ from __future__ import annotations
 from contextlib import AsyncExitStack
 import logging
 from pathlib import Path
+from time import perf_counter_ns
 from typing import cast
 
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
-from perf_benchmark.core.models import Run, require_metadata
+from perf_benchmark.core.models import Run, StageMeasurements, now, require_metadata
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.core.validation import random_seed
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import (
+    ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,
+)
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin, ExporterPlugin, ExportResult, MetricsPlugin, SaverPlugin, SchedulerPlugin,
 )
@@ -30,50 +33,49 @@ from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.runtime.observation import ObservationRuntime
 
 logger = logging.getLogger("perf_benchmark.coordinator")
-_DATA_STAGES = ("loader", "normalization", "selector")
 
 
 class _StageLifecycle:
     """Own terminal exclusivity and the common lifecycle event envelope."""
 
-    def __init__(self, ctx: RunContext):
+    def __init__(self, ctx: RunContext, timings):
         self.ctx = ctx
-        self.states: dict[str, str] = {}
+        self.timings = timings
+        self.sink: SaverRuntime | None = None
 
-    async def emit(self, event: str, **data):
+    async def emit(self, event: str, *, at_ns=None, **data):
         stage = event.split(".")[0]
         await self.ctx.events.emit(
-            event, stage="coordinator" if stage == "run" else stage, data=data,
+            event, stage="coordinator" if stage == "run" else stage, data=data, at_ns=at_ns,
         )
 
+    async def publish(self):
+        if self.sink is not None:
+            await self.sink.write_run_measurement("stages", self.timings)
+
     async def start(self, stage: str):
-        self.states[stage] = "started"
         binding = self.ctx.binding(stage)
-        await self.emit(f"{stage}.started", plugin=binding.name)
+        timing = self.timings[stage] = StageMeasurements(
+            plugin=binding.name, started_ns=perf_counter_ns(), started_at=now(),
+        )
+        await self.publish()
+        await self.emit(f"{stage}.started", plugin=binding.name, at_ns=timing.started_ns)
         return binding.plugin
 
-    async def complete(self, stage: str, *, status: str = "succeeded"):
-        await self._terminal(stage, "completed", status=status)
-
-    async def cancel(self, stage: str):
-        await self._terminal(stage, "cancelled", status="cancelled", error=self.ctx.cancellation.reason)
-
-    async def complete_open(self):
-        for stage in _DATA_STAGES:
-            await self.complete(stage)
-
-    async def cancel_open(self):
-        for stage in _DATA_STAGES:
-            await self.cancel(stage)
-
-    async def fail_open(self, error: BaseException, *, stages=None):
-        for stage in stages or StageRegistry.STAGES:
-            await self._terminal(stage, "failed", status="failed", error=f"{type(error).__name__}: {error}")
-
-    async def _terminal(self, stage, outcome, **data):
-        if self.states.get(stage) == "started":
-            self.states[stage] = outcome
-            await self.emit(f"{stage}.{outcome}", plugin=self.ctx.binding(stage).name, **data)
+    async def finish(self, *stages, outcome="completed", **data):
+        data.setdefault("status", "succeeded" if outcome == "completed" else outcome)
+        if outcome == "cancelled":
+            data.setdefault("error", self.ctx.cancellation.reason)
+        for stage in stages:
+            timing = self.timings.get(stage)
+            if timing is not None and timing.status == "started":
+                timing.status = outcome
+                timing.completed_ns, timing.completed_at = perf_counter_ns(), now()
+                assert timing.started_ns is not None
+                timing.duration_s = (timing.completed_ns - timing.started_ns) / 1e9
+                await self.publish()
+                await self.emit(f"{stage}.{outcome}", plugin=timing.plugin, at_ns=timing.completed_ns,
+                                duration_s=timing.duration_s, **data)
 
 
 class _Results:
@@ -99,7 +101,8 @@ class _Results:
         assert self.sink is not None
         reader = await self.sink.finalize(run)
         await self.stages.emit("saver.transaction.committed", location=self.sink.artifact.location)
-        await self.stages.complete("saver", status=status)
+        await self.stages.finish("saver", status=status)
+        await self.sink.flush()
         return reader
 
     async def preserve_partial(self, run):
@@ -113,7 +116,7 @@ class _Results:
                 return
         except BaseException:
             logger.exception("partial result finalization failed")
-        if self.stages.states.get("saver") == "started":
+        if "saver" in self.stages.timings and self.stages.timings["saver"].status == "started":
             try:
                 data = ({"location": self.sink.artifact.location} if self.sink else
                         {"plugin": self.stages.ctx.binding("saver").name})
@@ -135,7 +138,7 @@ class Coordinator:
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
         ObservationRuntime.validate(observation.settings)
-        if observation.settings.enabled:
+        if observation.settings.enabled and observation.settings.trace_enabled:
             cast(ExecutorPlugin, bindings["executor"].plugin).validate_observation()
         configure_logging(config.get("logging"))
         async with AsyncExitStack() as resources:
@@ -160,7 +163,7 @@ class Coordinator:
                              BlobStore(), observation.settings, seed)
             corpus = PreparedCorpus(ctx.payloads)
             own(resources, corpus.close)
-            stages = _StageLifecycle(ctx)
+            stages = _StageLifecycle(ctx, run.measurements.stages)
             results = _Results(stages)
             try:
                 run.prepare()
@@ -176,42 +179,42 @@ class Coordinator:
                 await stages.emit("executor.bound", plugin=type(executor).__name__)
                 saver = cast(SaverPlugin, await stages.start("saver"))
                 await stages.emit("saver.transaction.started", plugin=ctx.binding("saver").name)
-                sink = results.sink = await SaverRuntime.create(saver, run, ctx.saver_context())
+                sink = results.sink = await SaverRuntime.create(saver, run, SaverContext(ctx.base_dir, ctx.cancellation))
                 close_sink = own(resources, sink.close)
+                stages.sink = sink
+                await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run)
 
                 metrics_plugin = cast(MetricsPlugin, await stages.start("metrics"))
                 metrics = results.metrics = await MetricsRuntime.create(
-                    metrics_plugin, ctx.metrics_context(), publish_results=sink.write_results,
+                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed), publish_results=sink.write_results,
                 )
                 close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:
                     observation.watch("metrics", metrics.enable_diagnostics())
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx)
+                observation.watch("load", lambda: trials.diagnostics())
                 if not ctx.cancellation.is_cancelled():
-                    await scheduler.schedule(trials, ctx.scheduler_context())
+                    await scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
                 run.finish(ctx.cancellation.reason if ctx.cancellation.is_cancelled() else None)
-                for stage in ("scheduler", "executor"):
-                    if ctx.cancellation.is_cancelled():
-                        await stages.cancel(stage)
-                    else:
-                        await stages.complete(stage, status=run.status)
+                await stages.finish("scheduler", "executor", status=run.status,
+                                    outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
 
                 await results.finalize_metrics(run)
                 await close_metrics()
-                await stages.complete("metrics", status=run.status)
+                await stages.finish("metrics", status=run.status)
                 reader = await results.finalize_saver(run, run.status)
                 exporter = cast(ExporterPlugin, await stages.start("exporter"))
-                exported = await exporter.export(run.id, reader, ctx.exporter_context())
+                exported = await exporter.export(run.id, reader, ExporterContext(ctx.base_dir, ctx.cancellation))
                 if not isinstance(exported, ExportResult):
                     raise TypeError("exporter must return ExportResult")
                 for output in exported.outputs:
                     run.artifacts[output.kind] = output.location
                     await stages.emit("exporter.output.completed", kind=output.kind,
                                       location=output.location, format=output.format)
-                await stages.complete("exporter", status=run.status)
+                await stages.finish("exporter", status=run.status)
                 await close_sink()
                 terminal = "completed" if run.status == "succeeded" else run.status
                 await stages.emit(f"run.{terminal}", status=run.status)
@@ -220,8 +223,8 @@ class Coordinator:
                 run.fail(f"{type(exc).__name__}: {exc}")
                 logger.exception("run failed run_id=%s", run.id)
                 await results.preserve_partial(run)
-                await stages.fail_open(exc)
                 try:
+                    await stages.finish(*StageRegistry.STAGES, outcome="failed", error=run.error)
                     await stages.emit("run.failed", status=run.status, error=run.error)
                 except Exception:
                     logger.exception("run.failed hook failed")

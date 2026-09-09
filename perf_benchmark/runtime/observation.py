@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, is_dataclass
 from importlib.util import find_spec
 import logging
 import os
@@ -116,7 +116,8 @@ class ObservationRuntime:
                 return
             self.notify({
                 "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
-                "writers": {name: asdict(source()) for name, source in self.sources.items()},
+                "writers": {name: asdict(value) if is_dataclass(value) else dict(value)
+                            for name, source in self.sources.items() for value in (source(),)},
             })
 
     async def close(self):

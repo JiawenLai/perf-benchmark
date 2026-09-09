@@ -26,7 +26,7 @@
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
 - 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
 - 核心按职责统计：领域模型与事实、Stage 契约和注册、公共 Host、执行/调度、测量、资源生命周期、可靠结果交接均计入，主要位于 core/pipeline/runtime；目录位置不改变公共能力归属。具体 Plugin/Hook、CLI 与展示应用、离线 corpus、具体外部集成分别统计，不计入核心。
-- 核心 Python、Go、手写 SQL 合计 8,500 物理行预警、9,000 行 CI 硬门槛，包含空行、注释和 docstring。预警只报告，不产生 Python warning。新增未分类文件/目录默认计入核心；排除项须说明职责。禁止压缩排版或移动公共代码规避检查。调整分类或新增公共能力时阅读 docs/code-size.md；规则、分组总量及相对 HEAD 增量由 tests/core/test_code_size.py 校验。
+- 核心 Python、Go、手写 SQL 合计 8,500 物理行预警、10,000 行 CI 硬门槛，包含空行、注释和 docstring。预警只报告，不产生 Python warning。新增未分类文件/目录默认计入核心；排除项须说明职责。禁止压缩排版或移动公共代码规避检查。调整分类或新增公共能力时阅读 docs/code-size.md；规则、分组总量及相对 HEAD 增量由 tests/core/test_code_size.py 校验。
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
@@ -136,7 +136,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Loader 的批读取粒度只由 `batch_rows` 控制；数据源、split 和 cache 等配置仍由 Loader Plugin 管理。同步 Reader 每次通过一次 `asyncio.to_thread` 拉取一个 batch，不增加预取队列或字节预算拆批。
 - Normalization 每次在线程中处理一个 batch，逐条序列化正文并直接追加到一次性 Run BlobStore。
 - Normalization 定义 `session_id`、`turn_order_key` 和 `created_at`；Selector 执行排序、过滤、limit 和最终 ordinal。
-- Normalized/Selected Arrow schema 只保存类型化 `PayloadRef` 与 metadata，不复制正文。
+- Normalized/Selected Arrow schema 只保存类型化 `PayloadRef`、无正文画像与 metadata，不复制正文。
 - PreparedCorpus 持有 sealed BlobStore 和不可变 plans，并为每个 Trial 重放 Session；不使用 ReplayStore。
 - Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 IPC 与 HTTP socket 反压。openai-chat 的独立 Go 进程持有当前 Attempt 的正文缓冲、收流与解码资源；修改该边界时阅读 docs/plugin-runtime.md 的 Go HTTP 执行契约。
 - ExecutionEngine 独占 Attempt prepare/execute/release、Session/runtime close 和 continuation 生命周期，确保 release/close exactly once。
@@ -160,7 +160,8 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Runtime 和 transport 返回 AttemptResult 事实，不修改 Turn.measurements；Engine 收口状态，Metrics 负责公式和聚合语义。
 - `TrialPlan` 明确保存 `StopPlan`、`ResourceLimits`、`LoadProfile`、`ComparisonPoint` / `RepetitionPlan`、request parameters 和 metadata；`trial.before_start` 只生成允许变更 name、metadata 和 request parameters 的 `EffectiveTrial`。
 - Trial 收尾生成 typed `TrialFact`，显式保存 load profile、resource limits、comparison/repetition、offered/admitted/completed、drain、demand exhaustion 和终止原因；Metrics、Saver、Exporter 不从 Scheduler 参数字典解释这些语义。
-- SQLite schema 7 / standard-window-v4 独立保存 typed Trial facts、Attempt、Turn、场景判定和 observation-v1 诊断事实；旧文件立即拒绝。
+- SQLite 独立保存 typed Trial facts、Attempt、Turn、画像、分组统计及场景/诊断事实；schema 与 measurement contract 版本以 `perf_benchmark/plugins/saver/sqlite/schema.py` 为准，旧文件立即拒绝。
+- 修改请求画像、分组统计或离线 HTML 报告时，阅读 `docs/request-analysis.md`，保持实测/估算/未知和最终 Turn/Attempt 的边界。
 - 修改 Trace 传播、Observation 子进程、增量读取或运行中指标展示时，阅读 `docs/observation.md`。请求事实走 SQLite 可靠路径，Hook/IPC 只转交低频通知；关闭 Observation 时不加载可选 SDK。
 - Attempt/Turn/Session 终态事实由公共 MetricsRuntime 隔离，Backend 返回按身份关联的指标，公共层组装 `ComputedResultBatch` 并发布给 Saver；Engine 只保存 Session 启动状态，不生成终态指标。
 - Saver Plugin 在构造时接收解析设置并实现 `create_backend(RunRecord, SaverContext)`；公共 `SaverRuntime` 统一 snapshot、8192 队列、批处理、单 writer、事务、flush/finalize/close、过载失败和部分结果保留，Backend 只同步处理 immutable record batches。

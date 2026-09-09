@@ -91,7 +91,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
             )
         )
         assert_same(
-            {u.id: {name: asdict(value) for name, value in u.metrics.items()} for u in updates},
+            {u.id: {name: asdict(value) for name, value in u.metrics.items() if name in fixture["metrics"][u.id]} for u in updates},
             fixture["metrics"],
         )
         report = backend.finalize_trial(
@@ -107,7 +107,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v6" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v7" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]
@@ -117,13 +117,13 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
                 row[6] = "samples"
             elif row[3] in {"ttft", "e2e", "session_first_turn_ttft", "session_subsequent_turn_ttft"}:
                 row[6] = "s"
-                row[5] = row[5] / 1000 if row[5] is not None else None
+                row[5] = float(row[5]) / 1000 if row[5] is not None else None
             if row[3] == "target_active_sessions":
                 row[9] = "unbounded_by_scheduler"
         legacy = {(row[2], row[3], row[4]) for row in expected}
         actual = [list(asdict(p).values()) for p in points if (p.window, p.metric, p.statistic) in legacy]
         assert_same(actual, expected)
-        windows = [asdict(w) for w in report.windows]
+        windows = [asdict(w) for w in report.windows if not w.window.startswith("timeline:")]
         assert_same(windows, fixture["windows"])
         assert_same(
             {**report.diagnostics, "metric_windows": windows, "metric_counts": report.counts},

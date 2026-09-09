@@ -73,6 +73,8 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("response_drain", "ms", base),
         MetricDefinition("prefill_throughput", "tok/s", throughput),
         MetricDefinition("decode_throughput", "tok/s", throughput),
+        MetricDefinition("output_tokens_per_event_estimate", "tok/event", base),
+        MetricDefinition("speculative_acceptance_proxy", "ratio", base),
         MetricDefinition("session_duration", "ms", base),
         MetricDefinition("session_turns", "turns", base),
         MetricDefinition("session_first_turn_ttft", "s", base),

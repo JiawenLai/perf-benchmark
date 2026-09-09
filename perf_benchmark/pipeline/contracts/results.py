@@ -6,6 +6,7 @@ from typing import Any, Generic, Protocol, TypedDict, TypeAlias, TypeVar, NotReq
 
 from perf_benchmark.core.models import (
     MetricValue,
+    MetricWindowMeasurement,
     RequestMeasurements,
     SessionMeasurements,
     TurnMeasurements,
@@ -33,6 +34,8 @@ class TrialRecord(TypedDict):
     ordinal: int
     status: str
     error: str | None
+    started_at: str | None
+    finished_at: str | None
     parameters: dict[str, Any]
     metadata: dict[str, Any]
     session_count: int
@@ -103,36 +106,55 @@ MetricT = TypeVar("MetricT")
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedTurnResult(Generic[MeasurementT, MetricT]):
+class MetricSeries:
+    """A replaceable time bucket computed by Metrics, scoped to one Trial."""
+    trial_id: str
+    window: MetricWindowMeasurement
+    points: tuple[MetricPoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GroupedMetricRecord:
+    """Final Turn cohort; values use the same public units as MetricPoint."""
+    trial_id: str
+    window: str
+    dimensions: tuple[tuple[str, str], ...]
+    metric: str
+    unit: str
+    formula_version: str
+    sample_count: int
+    eligible_sample_count: int
+    valid_sample_count: int
+    statistics: Mapping[str, float | None]
+    unavailable_reasons: Mapping[str, int]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ComputedEntityResult(Generic[MeasurementT, MetricT]):
     id: str
-    session_id: str | None
     ordinal: int
     status: str
     started_at: str | None
     finished_at: str | None
     error: str | None
+    measurements: MeasurementT
+    metrics: Mapping[str, MetricT]
+    metadata: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedTurnResult(_ComputedEntityResult[MeasurementT, MetricT]):
+    session_id: str | None
     estimated_input_tokens: int | None
     reference_output_tokens: int | None
     requested_output_tokens: int | None
     usage: Mapping[str, int]
-    measurements: MeasurementT
-    metrics: Mapping[str, MetricT]
-    metadata: Mapping[str, object]
     scenario_passed: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedSessionResult(Generic[MeasurementT, MetricT]):
-    id: str
+class ComputedSessionResult(_ComputedEntityResult[MeasurementT, MetricT]):
     trial_id: str | None
-    ordinal: int
-    status: str
-    started_at: str | None
-    finished_at: str | None
-    error: str | None
-    metadata: Mapping[str, object]
-    measurements: MeasurementT
-    metrics: Mapping[str, MetricT]
     turn_count: int
 
 
@@ -152,6 +174,7 @@ class ComputedAttemptResult(Generic[MeasurementT, MetricT]):
     decision_ns: int | None
     applied_ns: int | None
     plan: Mapping[str, object]
+    output_timestamps_ns: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,9 +182,29 @@ class ComputedResultBatch:
     turns: tuple[ComputedTurnResult[TurnMeasurements, MetricValue], ...] = ()
     sessions: tuple[ComputedSessionResult[SessionMeasurements, MetricValue], ...] = ()
     attempts: tuple[ComputedAttemptResult[RequestMeasurements, MetricValue], ...] = ()
+    series: tuple[MetricSeries, ...] = ()
+
+
+class RecordPage(TypedDict):
+    items: tuple[dict[str, Any], ...]
+    total: int
 
 
 class ResultReader(Protocol):
+    def run_record(self, run_id: str) -> RunRecord: ...
+
+    def measurements(self, run_id: str, *, scope: str, scope_id: str) -> Mapping[str, Any]: ...
+
+    def request_page(self, run_id: str, *, scope: str = "turn", trial_id: str | None = None,
+                     turn_id: str | None = None, status: str | None = None, offset: int = 0,
+                     limit: int = 50, from_ms: int | None = None, to_ms: int | None = None,
+                     sampled_only: bool = False) -> RecordPage: ...
+
+    def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]: ...
+
+    def metric_series(self, run_id: str, *, trial_id: str | None, metric: str,
+                      start_ns: int, end_ns: int, limit: int = 10000) -> RecordPage: ...
+
     def sweep_records(self, run_id: str) -> tuple[SweepRecord, ...]: ...
 
     def read_changes(self, cursor: ResultCursor | None = None, limit: int = 500) -> ResultPage: ...
@@ -229,6 +272,7 @@ class RequestSnapshot(TypedDict):
     output_kind: str
     result_ready_ns: int | None
     trace_context: TraceSnapshot | None
+    profile: Mapping[str, object] | None
 
 
 class TurnSnapshot(TypedDict):
@@ -314,17 +358,10 @@ class MeasurementRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class MetricWindowResultRecord:
+class MetricWindowResultRecord(MetricWindowMeasurement):
     run_id: str
     scope: str
     scope_id: str
-    window: str
-    start_ns: int | None
-    end_ns: int | None
-    duration_s: float | None
-    availability: str
-    unavailable_reason: str | None
-
 
 ResultRecord: TypeAlias = (
     SweepRecord
@@ -337,6 +374,7 @@ ResultRecord: TypeAlias = (
     | MeasurementRecord
     | MetricWindowResultRecord
     | MetricPoint
+    | GroupedMetricRecord
 )
 
 

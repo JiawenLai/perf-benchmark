@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from perf_benchmark.core.profiles import RequestProfile
+
 from collections.abc import Mapping
 from types import MappingProxyType
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import datetime, timezone
 from time import perf_counter_ns
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, overload
@@ -22,8 +24,23 @@ def freeze_snapshot(value: Any) -> Any:
         return MappingProxyType({str(key): freeze_snapshot(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(freeze_snapshot(item) for item in value)
-    if isinstance(value, set):
+    if isinstance(value, (set, frozenset)):
         return frozenset(freeze_snapshot(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        params = getattr(type(value), "__dataclass_params__", None)
+        if params is None or not params.frozen:
+            raise TypeError("parsed dataclass settings must be frozen")
+        updates = {}
+        for item in fields(value):
+            current = getattr(value, item.name)
+            frozen = freeze_snapshot(current)
+            if item.init:
+                updates[item.name] = frozen
+            elif frozen is not current:
+                raise TypeError(
+                    f"parsed dataclass setting {item.name!r} must already be immutable"
+                )
+        return replace(value, **updates)
     return value
 
 
@@ -81,6 +98,15 @@ class LifecycleMeasurements:
 
 
 @dataclass(slots=True)
+class StageMeasurements(LifecycleMeasurements):
+    plugin: str = ""
+    status: str = "started"
+    started_at: str | None = None
+    completed_at: str | None = None
+    duration_s: float | None = None
+
+
+@dataclass(slots=True)
 class RequestMeasurements:
     attempts: int = 0
     response_mode: ResponseMode | None = None
@@ -98,6 +124,7 @@ class RequestMeasurements:
     output_kind: str = "text"
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None
+    profile: RequestProfile | None = None
 
 
 @dataclass(slots=True)
@@ -115,7 +142,7 @@ class SessionMeasurements:
     admitted_ns: int | None = None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class MetricWindowMeasurement:
     window: str
     start_ns: int | None
@@ -137,6 +164,7 @@ class TrialMeasurements:
 class RunMeasurements:
     preparation: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
     lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
+    stages: dict[str, StageMeasurements] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -146,6 +174,12 @@ class MetricValue:
     unavailable_reason: str | None
     source: str | None
     statistics: dict[str, int | float | None]
+
+
+def _start(entity: Turn | Session | Trial | Run) -> None:
+    entity.status = "running"
+    entity.started_at = now()
+    entity.measurements.lifecycle.started_ns = perf_counter_ns()
 
 
 @dataclass(slots=True)
@@ -169,11 +203,10 @@ class Turn:
     measurements: TurnMeasurements = field(default_factory=TurnMeasurements)
     metrics: dict[str, MetricValue] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
+    profile: RequestProfile | None = None
+    recorded_profile: RequestProfile | None = None
 
-    def start(self) -> None:
-        self.status = "running"
-        self.started_at = now()
-        self.measurements.lifecycle.started_ns = perf_counter_ns()
+    start = _start
 
     def succeed(self) -> None:
         self._finish("succeeded", self.error)
@@ -208,10 +241,7 @@ class Session:
         for turn in self.turns:
             turn.session_id = self.id
 
-    def start(self) -> None:
-        self.status = "running"
-        self.started_at = now()
-        self.measurements.lifecycle.started_ns = perf_counter_ns()
+    start = _start
 
     def finish(self) -> None:
         terminals = {}
@@ -250,10 +280,7 @@ class Trial:
     parameters: dict[str, Any] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
 
-    def start(self) -> None:
-        self.status = "running"
-        self.started_at = now()
-        self.measurements.lifecycle.started_ns = perf_counter_ns()
+    start = _start
 
     def observe(self, session: Session) -> None:
         self.session_count += 1
@@ -322,10 +349,8 @@ class Run:
     def start(self) -> None:
         if self.status != "preparing":
             raise RuntimeError("Run can only start from preparing")
-        self.status = "running"
-        self.started_at = now()
         self.measurements.preparation.completed_ns = perf_counter_ns()
-        self.measurements.lifecycle.started_ns = perf_counter_ns()
+        _start(self)
 
     def register_trial(self, trial: Trial) -> None:
         trial.run_id = self.id

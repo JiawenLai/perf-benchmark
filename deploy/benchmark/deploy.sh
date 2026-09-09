@@ -21,9 +21,9 @@ case "${1:-up}" in
     [[ -f "$BENCHMARK_CONFIG/run.yaml" ]] || cp "$base/run.yaml" "$BENCHMARK_CONFIG/run.yaml"
     docker network inspect "$OBSERVATION_NETWORK" >/dev/null 2>&1 \
       || docker network create "$OBSERVATION_NETWORK" >/dev/null
-    "${compose[@]}" up -d --build
+    "${compose[@]}" up -d --build --wait --wait-timeout 180
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
-    echo 'Benchmark toolbox ready: docker exec -it perf-benchmark bash'
+    echo 'Benchmark toolbox and read-only results service ready: docker exec -it perf-benchmark bash'
     ;;
   build) "${compose[@]}" build ;;
   status) "${compose[@]}" ps ;;

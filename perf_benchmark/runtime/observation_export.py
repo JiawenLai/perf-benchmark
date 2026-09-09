@@ -7,10 +7,6 @@ import math
 from time import monotonic
 from typing import TypeGuard
 
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import Event, ReadableSpan
-from opentelemetry.sdk.trace.export import SpanExportResult
-from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
 from prometheus_client import Counter, Gauge, Histogram
 
 from perf_benchmark.core.observation import ClockAnchor, TraceContext
@@ -54,8 +50,19 @@ class Telemetry:
         self.failures = Counter(PREFIX + "trace_export_failures", "OTLP export failures", registry=registry)
         self.sampled_out = Counter(PREFIX + "trace_sampled_out", "Intentional summary sampling", ["reason"], registry=registry)
         self.resources = Gauge(PREFIX + "resource", "Process and writer diagnostic sample", ["process", "metric"], registry=registry)
+        self.load = Gauge(PREFIX + "load", "Latest absolute execution occupancy; not a rate", ["trial", "metric"], registry=registry)
+        self.load_labels = set()
         self.retire = {}
         self.groups = set()
+
+    def update_load(self, snapshot):
+        trial = snapshot.get("trial_id")
+        values = {(trial, key): value for key, value in snapshot.items() if trial and key != "trial_id"}
+        for labels in self.load_labels - values.keys():
+            self.load.remove(*labels)
+        for labels, value in values.items():
+            self.load.labels(*labels).set(value)
+        self.load_labels = set(values)
 
     def retire_trials(self):
         for trial, deadline in tuple(self.retire.items()):
@@ -81,12 +88,17 @@ def _number(value: object) -> TypeGuard[int | float]:
 
 class TraceBuilder:
     def __init__(self, slow_seconds):
+        from opentelemetry.sdk.resources import Resource
+
         self.clock = None
         self.formula_version = None
         self.slow_seconds = slow_seconds
         self.resource = Resource.create({"service.name": "perf-benchmark"})
 
     def build(self, row: TurnResultRecord | AttemptResultRecord, run_id: str, trial_id: str):
+        from opentelemetry.sdk.trace import Event, ReadableSpan
+        from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
+
         scope = "turn" if isinstance(row, TurnResultRecord) else "attempt"
         request = row.measurements["request"] if isinstance(row, TurnResultRecord) else row.measurements
         if self.clock is None or not request.get("trace_context"):
@@ -126,10 +138,21 @@ class TraceBuilder:
         }
         if row.session_id is not None:
             attributes["benchmark.session_id"] = row.session_id
-        for name in ("prompt_tokens", "completion_tokens"):
+        for name in ("prompt_tokens", "completion_tokens", "cached_tokens"):
             value = row.usage.get(name)
             if _number(value):
                 attributes["benchmark.usage." + name] = value
+        profile = request.get("profile") or {}
+        for name in ("message_count", "history_message_count", "tool_count", "text_chars",
+                     "system_chars", "developer_chars", "system_tokens_estimate",
+                     "developer_tokens_estimate", "body_bytes", "model", "stream",
+                     "temperature", "top_p", "max_tokens", "context_mode", "cache_isolation",
+                     "tokenizer_fingerprint"):
+            value = profile.get(name)
+            if type(value) in (str, bool, int, float):
+                attributes["benchmark.request." + name] = value
+        attributes["benchmark.usage.cache_availability"] = (
+            "reported" if "cached_tokens" in row.usage else "unknown")
         # Only numeric metric values and contract descriptions cross this seam;
         # metadata, errors, body, endpoint and arbitrary usage fields do not.
         for name, metric in sorted(metrics.items()):
@@ -166,6 +189,7 @@ class SpanQueue:
         self.count = self.bytes = 0
         self.incomplete = False
         self.closing = False
+        self.wake = asyncio.Event()
         self.slow_rate, self.tokens = slow_rate, max(1, slow_rate)
         self.refilled = monotonic()
 
@@ -194,15 +218,25 @@ class SpanQueue:
         (self.priority if priority else self.normal).append((span, size))
         self.count += 1
         self.bytes += size
+        if self._batch_ready():
+            self.wake.set()
         return True
 
+    def _batch_ready(self):
+        return self.count >= min(256, self.capacity) or self.bytes * 2 >= self.byte_limit
+
     async def run(self):
+        from opentelemetry.sdk.trace.export import SpanExportResult
+
         while not self.closing or self.normal or self.priority:
+            if not self.closing and not self._batch_ready():
+                self.wake.clear()
+                try:
+                    await asyncio.wait_for(self.wake.wait(), timeout=1)
+                except TimeoutError:
+                    pass
             if not self.normal and not self.priority:
-                await asyncio.sleep(0.1)
                 continue
-            if not self.closing and len(self.normal) + len(self.priority) < 256:
-                await asyncio.sleep(1)
             batch = []
             while len(batch) < 256 and (self.normal or self.priority):
                 queue = self.normal if self.normal and (not self.priority or len(batch) % 4 == 3) else self.priority
@@ -223,11 +257,13 @@ class SpanQueue:
 class ResultObserver:
     def __init__(self, telemetry, traces, settings):
         self.telemetry, self.traces = telemetry, traces
-        self.builder = TraceBuilder(settings.slow_seconds)
+        self.builder = TraceBuilder(settings.slow_seconds) if settings.trace_enabled else None
+        self.trace_enabled = settings.trace_enabled
         self.sequence = 0
 
-    def consume(self, page):
-        self.builder.formula_version = page.measurement_contract
+    async def consume(self, page):
+        if self.builder is not None:
+            self.builder.formula_version = page.measurement_contract
         for change in page.changes:
             if change.sequence <= self.sequence:
                 continue
@@ -236,8 +272,9 @@ class ResultObserver:
             if isinstance(row, MeasurementRecord) and row.name == "observation":
                 if not isinstance(row.value, Mapping):
                     raise TypeError("observation measurement must be a mapping")
-                self.builder.clock = ClockAnchor(**row.value["clock"])
-                self.telemetry.available.set(1)
+                if self.builder is not None:
+                    self.builder.clock = ClockAnchor(**row.value["clock"])
+                self.telemetry.available.set(self.trace_enabled and row.value["settings"]["trace_enabled"])
             elif isinstance(row, (RunRecord, TrialResultRecord)):
                 kind = "runs" if isinstance(row, RunRecord) else "trials"
                 trial = change.trial_id or ""
@@ -252,7 +289,7 @@ class ResultObserver:
                 labels = (change.run_id, change.trial_id, scope, row.status)
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
-                trace = self.builder.build(row, change.run_id, change.trial_id)
+                trace = self.builder.build(row, change.run_id, change.trial_id) if self.builder is not None else None
                 accepted = trace and self.traces.offer(*trace)
                 context = trace[0].context if accepted else None
                 exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
@@ -264,7 +301,11 @@ class ResultObserver:
                         histogram.labels(*labels).observe(value if unit == "s" else value / 1000, exemplar=exemplar)
                     else:
                         self.telemetry.missing.labels(*labels, name).inc()
-            elif isinstance(row, MetricPoint) and row.scope in {"run", "trial", "comparison"}:
+                if trace:
+                    # A committed page can contain more spans than the byte budget;
+                    # let the sender run between records without awaiting network I/O.
+                    await asyncio.sleep(0)
+            elif isinstance(row, MetricPoint) and row.scope in {"run", "trial", "comparison"} and not row.window.startswith("timeline:"):
                 labels = (change.run_id, row.scope, row.scope_id, row.window, row.metric, row.statistic, row.unit)
                 valid = row.availability == "available" and _number(row.value)
                 self.telemetry.final_available.labels(*labels).set(valid)

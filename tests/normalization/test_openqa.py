@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.context import NormalizationContext
 import json
 
 import pyarrow as pa
@@ -59,7 +61,7 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
         {"tokenizer_path": str(tokenizer_path)},
         run,
     )
-    plugin_ctx = ctx.normalization_context()
+    plugin_ctx = NormalizationContext(ctx.base_dir, ctx.cancellation)
 
     host = NormalizationHost(
         OpenQANormalization(parse_settings({"tokenizer_path": str(tokenizer_path)})),

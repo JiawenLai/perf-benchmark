@@ -1,6 +1,6 @@
 """Public observation values shared with the domain model."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from perf_benchmark.core.observation import (
@@ -18,4 +18,4 @@ class WriterSnapshot:
     batch_seconds: float
 
 
-DiagnosticSource = Callable[[], WriterSnapshot]
+DiagnosticSource = Callable[[], WriterSnapshot | Mapping[str, int | str]]

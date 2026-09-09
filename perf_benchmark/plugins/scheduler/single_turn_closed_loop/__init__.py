@@ -1,3 +1,4 @@
+from perf_benchmark.core.validation import positive_int
 from typing import cast
 
 from perf_benchmark.pipeline.contracts.facts import (
@@ -10,7 +11,6 @@ from perf_benchmark.pipeline.scheduling import (
     SchedulerBase,
     StandardTurnStrategy,
     parse_common_settings,
-    positive_int,
     stop_plan,
 )
 from perf_benchmark.plugins import register_plugin

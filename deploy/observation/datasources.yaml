@@ -1,5 +1,12 @@
 apiVersion: 1
 datasources:
+  - name: Benchmark results
+    uid: benchmark-results
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    jsonData:
+      allowedHosts:
+        - http://results:8088
   - name: Prometheus
     uid: prometheus
     type: prometheus

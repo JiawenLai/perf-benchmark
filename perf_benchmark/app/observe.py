@@ -80,7 +80,7 @@ def discovery_targets(settings, run_id, port, identity, *, replay):
                              "__scheme__": target.scheme}
             if kind != "profiles":
                 target_labels["__metrics_path__"] = target.metrics_path
-            for key in ("engine", "model"):
+            for key in ("engine", "model", "version"):
                 if value := getattr(target, key):
                     target_labels["benchmark_" + key] = value
             groups[kind].append({"targets": [target.address], "labels": target_labels})
@@ -88,7 +88,6 @@ def discovery_targets(settings, run_id, port, identity, *, replay):
 
 
 async def serve(args, settings):
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from prometheus_client import CollectorRegistry, start_http_server
     from perf_benchmark.plugins import create_registry
     from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry
@@ -104,13 +103,17 @@ async def serve(args, settings):
     telemetry = Telemetry(registry)
     telemetry.replay.set(args.parent_pid is None)
     http, thread = start_http_server(settings.port, addr=settings.host, registry=registry)
-    exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
-    spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
+    exporter = spans = None
+    if settings.trace_enabled:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+        exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
+        spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
     observer = ResultObserver(telemetry, spans, settings)
     channel = socket.socket(fileno=args.control_fd) if args.control_fd is not None else None
     if channel:
         channel.setblocking(False)
-    sender = asyncio.create_task(spans.run())
+    sender = asyncio.create_task(spans.run()) if spans is not None else None
     deadline = None
     last_sample = last_control = monotonic()
     sampler = ProcessSampler(args.parent_pid)
@@ -136,6 +139,9 @@ async def serve(args, settings):
                         telemetry.resources.labels("benchmark", "loop_lag_seconds").set(packet["lag_seconds"])
                         telemetry.resources.labels("benchmark", "notifications_dropped").set(packet["dropped"])
                         for name, values in packet["writers"].items():
+                            if name == "load":
+                                telemetry.update_load(values)
+                                continue
                             for metric, value in values.items():
                                 telemetry.resources.labels(name, metric).set(value)
             if monotonic() - last_sample >= 1:
@@ -157,14 +163,14 @@ async def serve(args, settings):
             page = await asyncio.to_thread(reader.read_changes, cursor, settings.page_size)
             if run_id is None and page.changes:
                 run_id = page.changes[0].run_id
-            observer.consume(page)
+            await observer.consume(page)
             cursor = page.cursor
             caught_up = cursor.sequence == page.high_watermark
             telemetry.ready.set(caught_up)
             telemetry.progress.set(cursor.sequence)
             telemetry.backlog.set(page.high_watermark - cursor.sequence)
-            telemetry.resources.labels("observer", "trace_pending_spans").set(spans.count)
-            telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes)
+            telemetry.resources.labels("observer", "trace_pending_spans").set(spans.count if spans else 0)
+            telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes if spans else 0)
             telemetry.updated.set(time())
             if caught_up and not ready:
                 if run_id is None:
@@ -182,20 +188,22 @@ async def serve(args, settings):
                 await asyncio.sleep(0)
     finally:
         await asyncio.to_thread(registration.remove)
-        spans.closing = True
-        with suppress(TimeoutError):
-            async with asyncio.timeout(4):
-                await asyncio.shield(sender)
-        sender.cancel()
-        with suppress(asyncio.CancelledError):
-            await sender
-        await asyncio.to_thread(exporter.shutdown)
+        if spans is not None and sender is not None:
+            spans.closing = True
+            with suppress(TimeoutError):
+                async with asyncio.timeout(4):
+                    await asyncio.shield(sender)
+            sender.cancel()
+            with suppress(asyncio.CancelledError):
+                await sender
+            assert exporter is not None
+            await asyncio.to_thread(exporter.shutdown)
         await asyncio.to_thread(http.shutdown)
         http.server_close()
         await asyncio.to_thread(thread.join, 1)
         if channel:
             channel.close()
-    return 3 if spans.incomplete or spans.count else 0
+    return 3 if spans is not None and (spans.incomplete or spans.count) else 0
 
 
 def main(argv=None):

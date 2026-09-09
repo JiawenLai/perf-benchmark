@@ -64,20 +64,13 @@ def run_context(tmp_path: Path):
 
 @pytest.fixture
 def stage_context(run_context):
-    methods = {
-        "loader": "loader_context",
-        "normalization": "normalization_context",
-        "selector": "selector_context",
-        "executor": "executor_context",
-        "scheduler": "scheduler_context",
-        "metrics": "metrics_context",
-        "saver": "saver_context",
-        "exporter": "exporter_context",
-    }
 
     def create(stage: str, settings: dict | None = None, run: Run | None = None):
         context = run_context(stage, settings, run)
-        return getattr(context, methods[stage])()
+        from perf_benchmark.pipeline import context as contexts
+        cls = getattr(contexts, stage.title() + "Context")
+        from dataclasses import fields
+        return cls(**{field.name: getattr(context, field.name) for field in fields(cls)})
 
     return create
 

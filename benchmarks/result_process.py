@@ -66,6 +66,7 @@ def _receive(channel):
 class _Budget:
     outstanding: Any
     capacity: int = 8192
+    final_count: int = 0
 
     def reserve(self, count: int) -> None:
         with self.outstanding.get_lock():
@@ -80,7 +81,13 @@ class _Budget:
             self.outstanding.value -= count
 
     def count(self) -> int:
-        return self.outstanding.value
+        return self.outstanding.value if self.outstanding is not None else self.final_count
+
+    def close(self):
+        # Child and writers have joined. Release the shared semaphore now instead
+        # of leaving it in the service/port reference cycle for cyclic GC.
+        self.final_count = self.count()
+        self.outstanding = None
 
 
 class _QueueView:
@@ -220,8 +227,10 @@ class _RemoteSaver(SaverRuntime):
 
     def __init__(self, service, plugin, artifact, run, ctx):
         self.run, self.ctx = run, ctx
+        self.artifact = artifact
         self.backend = _SaverBackend(service, plugin, artifact)
         self.writer = _Port(service, "saver")
+        self.flush = self.writer.flush
         self.close = self.writer.close
 
 
@@ -272,8 +281,8 @@ class ResultProcess:
             service.reader.start()
             artifact = await asyncio.wait_for(asyncio.wrap_future(ready), 15)
             await service.writer.start()
-            service.metrics = _RemoteMetrics(service, ctx.metrics_context())
-            service.saver = _RemoteSaver(service, saver_binding.plugin, artifact, run, ctx.saver_context())
+            service.metrics = _RemoteMetrics(service, MetricsContext(ctx.cancellation, ctx.seed))
+            service.saver = _RemoteSaver(service, saver_binding.plugin, artifact, run, SaverContext(ctx.base_dir, ctx.cancellation))
             run.artifacts[artifact.kind] = artifact.location
             return service
         except BaseException:
@@ -386,6 +395,8 @@ class ResultProcess:
         self.channel.close()
         if self.reader is not None:
             await asyncio.to_thread(self.reader.join, 5)
+        for budget in self.budgets.values():
+            budget.close()
 
 
 class _CommittedBackend:
@@ -430,7 +441,8 @@ async def _serve(channel, metrics_factory, metrics_settings, saver_factory, save
         channel.send_bytes(_encode((token, stage, value)))
 
     def publish(batch):
-        count = len(batch.turns) + len(batch.sessions) + len(batch.attempts)
+        count = (len(batch.turns) + len(batch.sessions) + len(batch.attempts)
+                 + sum(1 + len(series.points) for series in batch.series))
         budgets["saver"].reserve(count)
         try:
             saver.write_results(batch)
@@ -458,7 +470,7 @@ async def _serve(channel, metrics_factory, metrics_settings, saver_factory, save
         metrics = await MetricsRuntime.create(metrics_factory(metrics_settings),
                                               MetricsContext(cancellation), publish_results=publish)
         watcher = asyncio.create_task(watch_failure())
-        reply(0, "ok", saver.artifact)
+        reply(0, "ok", saver.backend.artifact)
 
         def consume(facts):
             samples[0] = len(facts)

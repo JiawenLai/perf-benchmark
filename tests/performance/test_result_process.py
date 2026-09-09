@@ -81,9 +81,7 @@ def setup(root, *, audit=None):
         saver = replace(saver, spec=replace(saver.spec, factory=AuditSaver), settings=audit,
                         plugin=AuditSaver(audit))
     cancellation = CancellationToken()
-    ctx = SimpleNamespace(base_dir=root, cancellation=cancellation,
-                          metrics_context=lambda: MetricsContext(cancellation),
-                          saver_context=lambda: SaverContext(root, cancellation))
+    ctx = SimpleNamespace(base_dir=root, cancellation=cancellation, seed=0)
     run = Run(id="run", name="test")
     return metrics, saver, run, ctx
 
@@ -267,8 +265,8 @@ async def test_sqlite_measurements_and_metrics_match_thread_hosts(tmp_path):
     direct_root = tmp_path / "direct"
     direct_root.mkdir()
     m, s, run, ctx = setup(direct_root)
-    sink = await SaverRuntime.create(cast(SaverPlugin, s.plugin), run, ctx.saver_context())
-    metrics = await MetricsRuntime.create(cast(MetricsPlugin, m.plugin), ctx.metrics_context(),
+    sink = await SaverRuntime.create(cast(SaverPlugin, s.plugin), run, SaverContext(ctx.base_dir, ctx.cancellation))
+    metrics = await MetricsRuntime.create(cast(MetricsPlugin, m.plugin), MetricsContext(ctx.cancellation, ctx.seed),
                                           publish_results=sink.write_results)
     try:
         await populate(service.metrics, service.saver)

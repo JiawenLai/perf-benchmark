@@ -1,10 +1,10 @@
-from typing import Any
+from typing import Any, cast
 from collections import Counter
 
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.pipeline.contracts.executor import AttemptResult, TurnRequestFacts
+from perf_benchmark.pipeline.contracts.executor import AttemptResult, TurnRequestFacts, ExecutorPlugin
 from perf_benchmark.pipeline.contracts.exporter import ExportResult
 from perf_benchmark.pipeline.contracts.loader import LoaderPlugin, SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.coordinator import Coordinator
@@ -228,6 +228,85 @@ async def test_run_and_trial_resources_close_once(tmp_path):
         assert run.event_counts[f"{stage}.completed"] == 1
         assert not run.event_counts.get(f"{stage}.failed", 0)
         assert not run.event_counts.get(f"{stage}.cancelled", 0)
+
+
+@pytest.mark.parametrize("failure", [None, "exporter", "collector.finalize"])
+async def test_stage_timings_survive_finalization_and_export_failure(tmp_path, failure):
+    from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+
+    coordinator, config, _, _ = pipeline_resources(fail=failure)
+    path = tmp_path / "stages.db"
+    coordinator.registry.register(stage="saver", name="test", description="stage timings",
+                                  settings_parser=lambda value: value, replace=True)(SQLiteSaver)
+    config["pipeline"]["saver"]["settings"] = {"path": str(path)}
+    if failure:
+        with pytest.raises(ValueError, match=failure):
+            await coordinator.execute(config, base_dir=tmp_path)
+    else:
+        run = await coordinator.execute(config, base_dir=tmp_path)
+        assert set(run.measurements.stages) == set(StageRegistry.STAGES)
+    reader = SQLiteResultReader(path)
+    run_id = reader.run_ids()[0]
+    stages = reader.measurements(run_id, scope="run", scope_id=run_id)["stages"]
+    assert set(stages) == set(StageRegistry.STAGES) - ({"exporter"} if failure == "collector.finalize" else set())
+    for stage, timing in stages.items():
+        assert timing["plugin"] == "test"
+        assert timing["started_at"] and timing["completed_at"]
+        assert timing["completed_ns"] >= timing["started_ns"]
+        assert timing["duration_s"] == (timing["completed_ns"] - timing["started_ns"]) / 1e9
+        failed_stages = {"exporter"} if failure == "exporter" else {"scheduler", "executor", "metrics"} if failure else set()
+        expected = "failed" if stage in failed_stages else "completed"
+        assert timing["status"] == expected
+    if not failure:
+        # Stream lifetimes overlap; their durations are not exclusive CPU times.
+        assert stages["loader"]["started_ns"] < stages["selector"]["started_ns"] < stages["loader"]["completed_ns"]
+        assert stages["exporter"]["started_ns"] >= stages["saver"]["completed_ns"]
+
+
+async def test_stage_timing_clock_is_monotonic_and_terminal_is_exclusive(tmp_path, monkeypatch, run_context):
+    from dataclasses import asdict
+    from types import SimpleNamespace
+    import perf_benchmark.pipeline.coordinator as module
+    from perf_benchmark.core.models import Run
+    from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
+    from perf_benchmark.runtime.events import EventDispatcher
+
+    run = Run(name="timing")
+    ctx = run_context("scheduler", run=run)
+    events = ctx.events
+    lifecycle = module._StageLifecycle(ctx, run.measurements.stages)
+    records = []
+    class Sink:
+        async def write_run_measurement(self, name, value):
+            records.append({stage: asdict(timing) for stage, timing in value.items()})
+    monkeypatch.setattr(lifecycle, "sink", Sink())
+    samples = iter([1_000_000_000, 3_000_000_000])
+    monkeypatch.setattr(module, "perf_counter_ns", lambda: next(samples))
+    walls = iter(["2026-09-08T12:00:00+00:00", "2026-09-08T11:00:00+00:00"])
+    monkeypatch.setattr(module, "now", lambda: next(walls))
+    await lifecycle.start("scheduler")
+    # High-frequency events neither add stage samples nor invoke either clock.
+    import perf_benchmark.runtime.events as event_module
+    def unexpected_clock():
+        raise AssertionError("unobserved hot event must not read a diagnostic clock")
+    with monkeypatch.context() as hot:
+        hot.setattr(event_module, "perf_counter_ns", unexpected_clock)
+        hot.setattr(event_module, "now", unexpected_clock)
+        for _ in range(10_000):
+            await events.emit("scheduler.concurrency.changed")
+            await events.emit("request.completed")
+    await lifecycle.finish("scheduler", outcome="cancelled")
+    frozen = asdict(run.measurements.stages["scheduler"])
+    await lifecycle.finish("scheduler", "loader", outcome="failed")
+    assert asdict(run.measurements.stages["scheduler"]) == frozen
+    assert frozen["duration_s"] == 2.0
+    assert len(records) == 2
+    assert records[0]["scheduler"]["status"] == "started"
+    assert records[1]["scheduler"]["status"] == "cancelled"
+    assert run.event_counts["scheduler.cancelled"] == 1
+    assert "scheduler.failed" not in run.event_counts
+    assert "loader" not in run.measurements.stages
+    await events.close()
 
 
 @pytest.mark.parametrize("mode", ["closed", "open"])
@@ -579,7 +658,7 @@ async def test_sweep_deadline_preserves_cancelled_attempt_and_turn(tmp_path, ext
     from perf_benchmark.plugins.saver.sqlite import SQLiteSaver, SQLiteResultReader
 
     coordinator, config, closed, _ = pipeline_resources()
-    executor = coordinator.registry.bind("executor", "test", {}).plugin
+    executor = cast(ExecutorPlugin, coordinator.registry.bind("executor", "test", {}).plugin)
     started = asyncio.Event()
 
     class SlowExecutor:
@@ -588,15 +667,20 @@ async def test_sweep_deadline_preserves_cancelled_attempt_and_turn(tmp_path, ext
 
         async def create_runtime(self, trial, ctx):
             runtime = await executor.create_runtime(trial, ctx)
-            async def execute(prepared, signal):
+            async def execute(prepared, signal) -> AttemptResult:
                 started.set()
                 await asyncio.sleep(10)
+                raise AssertionError("test must cancel this attempt")
             runtime.execute_attempt = execute
             return runtime
 
-    for stage, factory in (("executor", SlowExecutor), ("metrics", StandardMetrics), ("saver", SQLiteSaver)):
-        coordinator.registry.register(stage=stage, name="test", description="deadline test",
-                                      settings_parser=lambda value: value, replace=True)(factory)
+    coordinator.registry.register(stage="executor", name="test", description="deadline test",
+                                  settings_parser=lambda value: value, replace=True)(SlowExecutor)
+    coordinator.registry.register(stage="metrics", name="test", description="deadline test",
+                                  settings_parser=lambda value: value, replace=True)(
+                                      lambda settings: StandardMetrics(cast(dict[str, object], settings)))
+    coordinator.registry.register(stage="saver", name="test", description="deadline test",
+                                  settings_parser=lambda value: value, replace=True)(SQLiteSaver)
     config["pipeline"]["saver"]["settings"] = {"path": str(tmp_path / "deadline.db")}
     config["pipeline"]["scheduler"]["settings"] = {
         "sweep": {"axis": "max_concurrency", "search": {

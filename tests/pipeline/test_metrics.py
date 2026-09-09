@@ -23,7 +23,7 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialFact,
     TrialSchedulingFact,
 )
-from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport
+from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport, MetricsCapabilities
 from perf_benchmark.pipeline.measurement import (
     AttemptFact,
     OccupancyFact,
@@ -42,6 +42,9 @@ class Backend:
 
     def called(self, method):
         self.calls.append((method, get_ident()))
+
+    def describe(self):
+        return MetricsCapabilities((), ())
 
     def create_backend(self, *, seed: int):
         return self

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass
 import logging
 from types import MappingProxyType
 from typing import Any, TypeVar
 
 from perf_benchmark.core.errors import PluginNotFound
+from perf_benchmark.core.models import freeze_snapshot
 
 logger = logging.getLogger("perf_benchmark.pipeline.registry")
 FactoryT = TypeVar("FactoryT", bound=Callable[[object], object])
@@ -34,29 +35,6 @@ class StageBinding:
         return self.spec.name
 
 
-def _freeze(value: object) -> object:
-    if isinstance(value, Mapping):
-        return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze(item) for item in value)
-    if isinstance(value, (set, frozenset)):
-        return frozenset(_freeze(item) for item in value)
-    if is_dataclass(value) and not isinstance(value, type):
-        params = getattr(type(value), "__dataclass_params__", None)
-        if params is None or not params.frozen:
-            raise TypeError("parsed dataclass settings must be frozen")
-        updates = {}
-        for item in fields(value):
-            current = getattr(value, item.name)
-            frozen = _freeze(current)
-            if item.init:
-                updates[item.name] = frozen
-            elif frozen is not current:
-                raise TypeError(
-                    f"parsed dataclass setting {item.name!r} must already be immutable"
-                )
-        return replace(value, **updates)
-    return value
 
 
 class StageRegistry:
@@ -106,7 +84,7 @@ class StageRegistry:
 
     def bind(self, stage: str, name: str, settings: dict[str, Any]) -> StageBinding:
         spec = self.resolve(stage, name)
-        parsed = _freeze(spec.settings_parser(deepcopy(settings)))
+        parsed = freeze_snapshot(spec.settings_parser(deepcopy(settings)))
         plugin = spec.factory(parsed)
         logger.debug(
             "bound stage plugin stage=%s plugin=%s implementation=%s",
@@ -135,7 +113,7 @@ class StageRegistry:
             if not isinstance(raw_settings, dict):
                 raise ValueError(f"pipeline.{stage}.settings must be an object")
             spec = self.resolve(stage, name)
-            parsed.append((spec, _freeze(spec.settings_parser(deepcopy(raw_settings)))))
+            parsed.append((spec, freeze_snapshot(spec.settings_parser(deepcopy(raw_settings)))))
         return MappingProxyType({
             spec.stage: StageBinding(spec, settings, spec.factory(settings))
             for spec, settings in parsed

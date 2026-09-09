@@ -49,6 +49,7 @@ pipeline:
     plugin: console
 observation:
   enabled: true
+  trace_enabled: false
   host: 0.0.0.0
   port: 0
   discovery_dir: /work/targets

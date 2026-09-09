@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from perf_benchmark.core.profiles import Continuation
+
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, ExitStack, contextmanager, suppress
@@ -42,7 +44,9 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import (
+    ExecutorContext, MetricsContext, RunContext, SaverContext, SchedulerContext,
+)
 from perf_benchmark.pipeline.contracts.executor import (
     AttemptInput,
     AttemptPlan,
@@ -738,6 +742,7 @@ async def client(args, url):
     result = Result()
     process_probe = None
     observation_metrics = None
+    refresh_stats = {}
     driver = (
         GoDriver(args.go_binary, result)
         if args.transport == "go" and args.scenario != "raw"
@@ -770,6 +775,7 @@ async def client(args, url):
                     port = reservation.getsockname()[1]
                 ctx.observation = ObservationSettings(
                     enabled=True, port=port, otlp_endpoint=args.otlp_endpoint + "/v1/traces",
+                    trace_enabled=args.trace, sample_rate=args.trace_sample_rate,
                 )
                 observation = ObservationRuntime(ctx.observation)
                 resources.push_async_callback(close_resource, observation)
@@ -809,11 +815,11 @@ async def client(args, url):
                     resources.push_async_callback(close_resource, sink)
                 else:
                     sink = await SaverRuntime.create(
-                        cast(SaverPlugin, ctx.binding("saver").plugin), run, ctx.saver_context(),
+                        cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
                     )
                     resources.push_async_callback(close_resource, sink)
                     metrics_runtime = await MetricsRuntime.create(
-                        cast(MetricsPlugin, ctx.binding("metrics").plugin), ctx.metrics_context(),
+                        cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
                         publish_results=sink.write_results,
                     )
                 resources.push_async_callback(close_resource, metrics_runtime)
@@ -839,7 +845,7 @@ async def client(args, url):
                     driver,
                 )
                 if driver
-                else await executor.create_runtime(executor_trial, ctx.executor_context())
+                else await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
             )
             assert isinstance(runtime, HttpExecutorRuntime)
             if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
@@ -926,6 +932,25 @@ async def client(args, url):
                 ) and not ctx.cancellation.is_cancelled():
                     yield make_session(ref, trial.id, args.chunks)
 
+            if args.results_refresh:
+                refresh = await asyncio.create_subprocess_exec(
+                    sys.executable, str(Path(__file__).with_name("results_refresh.py")), str(root), run.id,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+
+                async def close_refresh():
+                    if refresh.returncode is None:
+                        refresh.terminate()
+                    output, errors = await asyncio.wait_for(refresh.communicate(), 15)
+                    if refresh.returncode or not output.strip():
+                        refresh_stats.update(errors=[errors.decode()[-1000:]])
+                    else:
+                        refresh_stats.update(json.loads(output))
+
+                resources.push_async_callback(close_refresh)
+                assert refresh.stdout is not None
+                if await asyncio.wait_for(refresh.stdout.readline(), 30) != b"ready\n":
+                    raise RuntimeError("results refresh process failed to start")
             stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
                 result.rss_initial = resident_mib()
@@ -1071,7 +1096,7 @@ async def client(args, url):
                                     if value.status != "succeeded":
                                         raise RuntimeError(value.error)
                                     if value.continuation_payload is not None:
-                                        history[turn.id] = value.continuation_payload
+                                        history[turn.id] = Continuation(value.continuation_payload, value.continuation_profile)
                                     turn.succeed()
                                     recorder.record_turn(turn, value.trace)
                             except Exception as exc:
@@ -1116,7 +1141,7 @@ async def client(args, url):
                             TrialExecution(stream, Runner(engine)),
                             strategy,
                             plan,
-                            ctx.scheduler_context(),
+                            SchedulerContext(ctx.cancellation, ctx.seed),
                             expected_turns=1,
                         )
                     else:
@@ -1136,8 +1161,9 @@ async def client(args, url):
                                 termination_reason="scheduler_returned_without_facts"
                             ),
                         )
-                        points = await collector.finalize(trial, fact)
-                        await sink.write_metric_points(points)
+                        report = await collector.finalize(trial, fact)
+                        await sink.write_metric_points(report.points)
+                        await sink.write_metric_points(report.groups)
                         await collector.close()
                         await sink.write_trial(trial, fact)
                         run.observe_trial(trial)
@@ -1177,14 +1203,18 @@ async def client(args, url):
                             observation_metrics = await response.text()
                     except Exception as exc:
                         observation_metrics = f"unavailable: {type(exc).__name__}"
+        database_bytes = sum(path.stat().st_size for path in root.glob("results.db*"))
     duration = args.duration
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
     probe_stats = process_probe.stats if process_probe else None
     return {
         "scenario": args.scenario,
         "observation": bool(observation),
+        "trace_enabled": args.trace,
+        "trace_sample_rate": args.trace_sample_rate,
         "observation_degraded": observation.degraded if observation else False,
         "observation_metrics": observation_metrics,
+        "results_refresh": refresh_stats,
         "concurrency": args.concurrency,
         "rate": args.rate,
         "repetition": args.repetition,
@@ -1217,6 +1247,7 @@ async def client(args, url):
         "rss_high_water_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         / (1024**2 if sys.platform == "darwin" else 1024),
         "rss_high_water_samples_mib": result.rss_samples,
+        "result_database_bytes": database_bytes,
         "rss_before_mib": result.rss_initial,
         "rss_after_cleanup_mib": resident_mib(),
         "ttft_p99_ms": percentile(result.ttft),
@@ -1343,7 +1374,10 @@ def main():
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
     parser.add_argument("--decoder-workers", choices=("current", "one"), default="current")
     parser.add_argument("--non-stream", action="store_true")
+    parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
+    parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
+    parser.add_argument("--trace-sample-rate", type=float, default=.01)
     parser.add_argument(
         "--fault",
         choices=(
@@ -1375,6 +1409,12 @@ def main():
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
+    if args.trace and not args.observation:
+        parser.error("--trace requires --observation")
+    if not 0 <= args.trace_sample_rate <= 1:
+        parser.error("--trace-sample-rate must be in [0,1]")
+    if args.results_refresh and not args.observation:
+        parser.error("--results-refresh requires --observation")
     if args.observation and (args.scenario != "full" or args.transport != "native-go"):
         parser.error("--observation requires --scenario full --transport native-go")
     args.profile |= args.cprofile

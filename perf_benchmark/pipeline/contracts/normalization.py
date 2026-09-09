@@ -10,6 +10,7 @@ from typing import Any
 import pyarrow as pa
 
 from perf_benchmark.core.models import ContextMode, InputKind, Metadata
+from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.loader import SOURCE_ORDER_COLUMN
 
 
@@ -30,6 +31,8 @@ NORMALIZED_SCHEMA = pa.schema(
         pa.field("requested_output_tokens", pa.int32()),
         pa.field("created_at", pa.timestamp("us", tz="UTC")),
         pa.field("metadata_json", pa.string(), nullable=False),
+        pa.field("profile_json", pa.string()),
+        pa.field("recorded_profile_json", pa.string()),
     ]
 )
 
@@ -64,6 +67,10 @@ class TurnDraft:
     requested_output_tokens: int | None = None
     source_order: int | None = None
     source_session_id: str | None = None
+    profile: RequestProfile | None = None
+    recorded_profile: RequestProfile | None = None
+    system_tokens: TokenValue | None = None
+    developer_tokens: TokenValue | None = None
 
 
 class RecordNormalizationError(Exception):
@@ -116,7 +123,7 @@ class RecordNormalizationPlugin(NormalizationPlugin):
                         raise ValueError("TurnDraft source_order does not match source row")
                     yield _dataset_tokens(
                         record,
-                        replace(draft, source_order=source_order),
+                        _profile_draft(replace(draft, source_order=source_order)),
                     )
             except BaseException as exc:
                 if isinstance(exc, RecordNormalizationError):
@@ -159,9 +166,6 @@ def _dataset_tokens(record: Mapping[str, Any], draft: TurnDraft) -> TurnDraft:
     requested = record.get("requested_output_tokens")
     if requested is None:
         requested = draft.requested_output_tokens
-    if requested is not None:
-        if _token_integer(requested, "requested_output_tokens") <= 0:
-            raise ValueError("requested_output_tokens must be positive")
     return replace(
         draft,
         requested_output_tokens=requested,
@@ -201,18 +205,18 @@ def _declared_token(
             raise TypeError("usage must be an object")
         value = usage.get(usage_name)
         if value is not None:
-            return _token_integer(value, f"usage.{usage_name}")
+            return token_integer(value, f"usage.{usage_name}")
     value = record.get(top_level_name)
-    return _token_integer(value, top_level_name) if value is not None else None
+    return token_integer(value, top_level_name) if value is not None else None
 
 
 def token_plan(value: TokenValue, name: str) -> int | TokenTexts:
     if isinstance(value, FixedTokens):
-        return _token_integer(value.value, name)
+        return token_integer(value.value, name)
     if isinstance(value, TokenTexts):
-        _token_integer(value.known_tokens, name)
+        token_integer(value.known_tokens, name)
         return value
-    return _token_integer(value, name)
+    return token_integer(value, name)
 
 
 def resolve_token(plan: int | TokenTexts, lengths: Iterator[int]) -> int:
@@ -224,16 +228,16 @@ def resolve_token(plan: int | TokenTexts, lengths: Iterator[int]) -> int:
 def token_texts(*values: str, known_tokens: int = 0) -> TokenTexts:
     if not all(isinstance(value, str) for value in values):
         raise TypeError("tokenizer inputs must be text")
-    return TokenTexts(tuple(values), _token_integer(known_tokens, "known token count"))
+    return TokenTexts(tuple(values), token_integer(known_tokens, "known token count"))
 
 
 def fixed_tokens(value: int) -> FixedTokens:
-    return FixedTokens(_token_integer(value, "fixed token count"))
+    return FixedTokens(token_integer(value, "fixed token count"))
 
 
 def message_tokens(message: Mapping[str, Any], fallback_text: str) -> TokenValue:
     value = message.get("token_count")
-    return token_texts(fallback_text) if value is None else _token_integer(
+    return token_texts(fallback_text) if value is None else token_integer(
         value, "message token_count"
     )
 
@@ -247,7 +251,7 @@ def combine_tokens(*values: TokenValue) -> TokenValue:
             known += value.known_tokens
             texts.extend(value.texts)
         else:
-            known += _token_integer(value, "token count")
+            known += token_integer(value, "token count")
     return TokenTexts(tuple(texts), known) if texts else known
 
 
@@ -290,9 +294,48 @@ def parse_created(value: object) -> datetime:
     raise TypeError("created must be an epoch timestamp or ISO-8601 text")
 
 
-def _token_integer(value: object, name: str) -> int:
+def token_integer(value: object, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{name} must be a non-negative integer")
     if value < 0:
         raise ValueError(f"{name} must be a non-negative integer")
     return value
+
+
+def message_profile(messages):
+    """Count only content strings/text parts; never reasoning or tool arguments."""
+    contents = []
+    for message in messages:
+        content = message.get("content")
+        texts = [content] if isinstance(content, str) else [
+            part["text"] for part in content
+            if isinstance(part, Mapping) and part.get("type") in {"text", "input_text", "output_text"}
+            and isinstance(part.get("text"), str)
+        ] if isinstance(content, (list, tuple)) else []
+        contents.append((message.get("role"), "".join(texts)))
+    system = tuple(text for role, text in contents if role == "system")
+    developer = tuple(text for role, text in contents if role == "developer")
+    last_user = next((i for i in range(len(contents) - 1, -1, -1) if contents[i][0] == "user"), None)
+    return RequestProfile(
+        message_count=len(contents),
+        history_message_count=(sum(role not in {"system", "developer"} for role, _ in contents[:last_user])
+                               if last_user is not None else None),
+        text_chars=sum(len(text) for _, text in contents),
+        system_chars=sum(map(len, system)), developer_chars=sum(map(len, developer)),
+        system_tokens_estimate=0 if not any(system) else None,
+        developer_tokens_estimate=0 if not any(developer) else None,
+    ), token_texts(*system), token_texts(*developer)
+
+
+def _profile_draft(draft):
+    if draft.input_kind != "chat" or draft.profile is not None:
+        return draft
+    request = draft.request
+    messages = request.get("messages") if draft.context_mode == "snapshot" else [request]
+    if not isinstance(messages, (list, tuple)) or not all(isinstance(m, Mapping) for m in messages):
+        return draft
+    profile, system, developer = message_profile(messages)
+    tools = request.get("tools")
+    recorded = message_profile([draft.recorded_response])[0] if draft.recorded_response is not None else None
+    return replace(draft, profile=replace(profile, tool_count=len(tools) if tools is not None else None),
+                   recorded_profile=recorded, system_tokens=system, developer_tokens=developer)

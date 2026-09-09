@@ -223,6 +223,7 @@ async def test_public_diagnostic_source_is_detached_immutable_snapshot():
         writer.submit("fact")
         await writer.flush()
         after = source()
+        assert isinstance(after, WriterSnapshot)
         assert before.processed == 0 and after.processed == 1
         assert after.queued == after.processing == 0
         assert after.batch_seconds >= 0

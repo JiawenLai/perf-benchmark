@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.core.profiles import RequestProfile
+
 from dataclasses import dataclass, field
 from collections.abc import Mapping
 from typing import Any
@@ -56,6 +58,7 @@ class TurnFact:
     output_kind: str = "text"
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None
+    profile: RequestProfile | None = None
 
 
 

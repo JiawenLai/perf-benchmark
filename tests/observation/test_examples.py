@@ -17,13 +17,17 @@ def test_standard_tool_configuration_and_dashboard_references():
     assert values["compose.yaml"]["services"]["observation"]["volumes"][0] == "observation:/data"
     assert values["prometheus.yaml"]["scrape_configs"] == []  # No duplicate scraping alongside Alloy.
     datasources = {d["uid"] for d in values["datasources.yaml"]["datasources"]}
-    assert datasources == {"prometheus", "tempo", "loki", "pyroscope"}
-    for name in ("dashboard.json", "engines.json", "platform.json", "nsight.json"):
-        dashboard = json.loads((ROOT / name).read_text())
+    assert datasources == {"prometheus", "tempo", "loki", "pyroscope", "benchmark-results"}
+    for path in ROOT.glob("*.json"):
+        dashboard = json.loads(path.read_text())
         assert len({p["id"] for p in dashboard["panels"]}) == len(dashboard["panels"])
-        assert all(p["datasource"]["uid"] in datasources for p in dashboard["panels"])
-    dashboard = json.loads((ROOT / "dashboard.json").read_text())
-    assert any("近似值" in p["title"] for p in dashboard["panels"])
-    assert any(p["datasource"]["uid"] == "tempo" for p in dashboard["panels"])
+        assert all(p["datasource"]["uid"] in datasources for p in dashboard["panels"] if "datasource" in p)
+    dashboard = json.loads((ROOT / "overview.json").read_text())
+    assert dashboard["graphTooltip"] == 2
+    panels = [child for panel in dashboard["panels"] for child in [panel, *panel.get("panels", [])]]
+    assert any(p.get("datasource", {}).get("uid") == "tempo" for p in panels)
+    assert all(p["gridPos"]["w"] == 12 for p in dashboard["panels"] if p["type"] == "timeseries")
+    assert {json.loads(p.read_text())["uid"] for p in ROOT.glob("*.json")} == {"perf-run", "perf-runs"}
+    assert len({p["id"] for p in panels}) == len(panels)
     for path in (ROOT / "targets").glob("*.json"):
         assert json.loads(path.read_text()) == []  # No fictitious inference/GPU/profile endpoints.

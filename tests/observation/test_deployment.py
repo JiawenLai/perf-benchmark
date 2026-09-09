@@ -24,8 +24,10 @@ def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     assert value["pipeline"]["saver"]["settings"]["path"].startswith("/work/results/")
     benchmark = yaml.safe_load((DEPLOY / "benchmark/compose.yaml").read_text())
     observation = yaml.safe_load((DEPLOY / "observation/compose.yaml").read_text())
-    assert set(benchmark["services"]) == {"benchmark"}
+    assert set(benchmark["services"]) == {"benchmark", "results"}
     assert "ports" not in benchmark["services"]["benchmark"]
+    assert benchmark["services"]["results"]["volumes"] == ["workspace:/work:ro"]
+    assert "ports" not in benchmark["services"]["results"]
     assert benchmark["networks"] == observation["networks"]
     for service, folder in [(benchmark["services"]["benchmark"], DEPLOY / "benchmark"),
                             (observation["services"]["observation"], DEPLOY / "observation")]:
@@ -80,3 +82,63 @@ def test_gpu_launch_uses_selected_runtime_and_preserves_command_arguments(tmp_pa
     assert f"type=bind,src={models},dst=/models,readonly" in nsight
     assert f"type=bind,src={reports},dst=/reports" in nsight
     assert "--privileged" not in nsight and "--pid" not in nsight
+
+
+def test_packaged_dashboard_controls_preserve_query_boundaries():
+    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+
+    def flatten(panels):
+        for panel in panels:
+            yield panel
+            yield from flatten(panel.get("panels", ()))
+
+    panels = {panel["id"]: panel for panel in flatten(dashboard["panels"])}
+    variables = {item["name"]: item for item in dashboard["templating"]["list"]}
+    for panel_id, prefix in ((75, "request"), (81, "attempt")):
+        panel = panels[panel_id]
+        pagination = panel["options"]["tables"][0]["pagination"]
+        assert pagination["mode"] == "query"
+        assert variables[prefix + "_offset"]["type"] == "custom"
+        assert variables[prefix + "_offset"]["options"][0]["value"] == "0"
+        assert pagination["query"]["offsetVariable"] == prefix + "_offset"
+        assert pagination["query"]["pageSizeVariable"] == prefix + "_size"
+        assert {target["root_selector"] for target in panel["targets"]} == {"$.items", "$.pagination"}
+        for target in panel["targets"]:
+            params = {item["key"]: item["value"] for item in target["url_options"]["params"]}
+            assert params["offset"] == "${" + prefix + "_offset:raw}"
+            assert params["page_size"] == "${" + prefix + "_size:raw}"
+            assert all(name not in str(params) for name in ("result_window", "group_dimension", "mean_scope"))
+    stats = panels[111]
+    assert len(stats["options"]["tables"]) == 6
+    assert all(table["pagination"]["mode"] == "client" for table in stats["options"]["tables"])
+    assert "request_offset" not in str(stats["targets"])
+    assert "attempt_offset" not in str(stats["targets"])
+    assert not {"page", "attempt_page", "result_view"}.intersection(variables)
+    for name in ("result_window", "result_statistic", "group_dimension", "mean_scope"):
+        assert variables[name]["hide"] == 2
+        assert any(panel.get("type") == "volkovlabs-variable-panel"
+                   and panel["options"]["variable"] == name for panel in panels.values())
+    packaged = (DEPLOY / "observation/.dockerignore").read_text().splitlines()
+    for path in (DEPLOY / "observation").glob("*.json"):
+        assert "!" + path.name in packaged
+
+
+def test_final_result_status_and_bucket_details_have_separate_query_scopes():
+    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+    panels = {panel["id"]: panel for top in dashboard["panels"] for panel in [top, *top.get("panels", [])]}
+    status = panels[124]["targets"][0]
+    assert status["root_selector"] == "$.summary"
+    assert not {"from", "to"}.intersection(p["key"] for p in status["url_options"]["params"])
+    details = panels[128]["targets"][0]
+    assert details["url"].endswith("/series")
+    assert {"time", "end_time", "value_text", "valid_sample_count", "expected_sample_count",
+            "missing_sample_count", "unit", "availability", "unavailable_reason", "state"} <= {
+        c["selector"] for c in details["columns"]}
+    params = {p["key"]: p["value"] for p in details["url_options"]["params"]}
+    assert params["metric"] == "${bucket_metric:raw}"
+    assert params["from"] == "${__from}" and params["to"] == "${__to}"
+    assert all(name not in str(params) for name in ("result_window", "request_offset", "attempt_offset"))
+    for panel in panels.values():
+        if panel["type"] == "timeseries" and any(t.get("url", "").endswith("/series") for t in panel["targets"]):
+            assert "10秒" in panel["title"]
+            assert "viewPanel=128" in panel["fieldConfig"]["defaults"]["links"][0]["url"]

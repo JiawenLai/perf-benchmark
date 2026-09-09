@@ -1,3 +1,4 @@
+from perf_benchmark.core.profiles import Continuation
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
@@ -24,7 +25,7 @@ def test_attempt_input_is_an_immutable_snapshot_of_domain_state():
     attempt = AttemptInput.capture(
         session,
         current,
-        {"first": b'{"role":"assistant","content":"answer"}'},
+        {"first": Continuation(b'{"role":"assistant","content":"answer"}')},
         attempt=2,
         payloads=payloads,
     )
@@ -35,7 +36,7 @@ def test_attempt_input_is_an_immutable_snapshot_of_domain_state():
     assert attempt.session.metadata == {"cycle": 2}
     assert attempt.turn.metadata == {"dataset_output_policy": "fixed"}
     assert attempt.previous_turns[0].status == "succeeded"
-    assert attempt.live_history["first"].endswith(b'"answer"}')
+    assert attempt.live_history["first"].payload.endswith(b'"answer"}')
     assert attempt.is_final_turn
     payloads.close()
 

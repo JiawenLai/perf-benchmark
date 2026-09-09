@@ -1,4 +1,5 @@
 from dataclasses import asdict, fields
+from contextlib import AsyncExitStack
 import logging
 
 from perf_benchmark.core.models import (
@@ -14,6 +15,7 @@ from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     ComputedSessionResult,
     ComputedTurnResult,
+    MetricSeries,
 )
 from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
 
@@ -33,8 +35,14 @@ _RESULT_FIELDS = {
     for cls in (ComputedTurnResult, ComputedSessionResult)
 }
 
+_REQUEST_FIELDS = {
+    item.name: {"started_ns": "request_ns", "first_output_ns": "first_ns",
+                "last_output_ns": "last_ns"}.get(item.name, item.name)
+    for item in fields(RequestMeasurements)
+}
 
-def _computed(fact, metrics):
+
+def _computed(fact: TurnFact | SessionFact, metrics):
     if isinstance(fact, SessionFact):
         return ComputedSessionResult(
             **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedSessionResult]},
@@ -44,23 +52,15 @@ def _computed(fact, metrics):
             ),
             metadata=thaw_snapshot(fact.metadata), metrics=metrics,
         )
-    assert isinstance(fact, (AttemptFact, TurnFact))
-    request = RequestMeasurements(
-        attempts=fact.attempts, response_mode=fact.response_mode,
-        target_ns=fact.target_ns, offered_ns=fact.offered_ns, admitted_ns=fact.admitted_ns,
-        started_ns=fact.request_ns,
-        first_output_ns=fact.first_ns, last_output_ns=fact.last_ns,
-        response_completed_ns=fact.response_completed_ns, http_status=fact.http_status,
-        output_event_count=fact.output_event_count, output_chars=fact.output_chars,
-        finish_reason=fact.finish_reason, output_kind=fact.output_kind,
-        result_ready_ns=fact.result_ready_ns, trace_context=fact.trace_context,
-    )
+    request = RequestMeasurements(**{name: getattr(fact, source) for name, source in _REQUEST_FIELDS.items()})
     if isinstance(fact, AttemptFact):
         assert fact.session_id is not None
         return ComputedAttemptResult(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, dict(fact.usage), metrics, fact.scenario_passed, fact.trigger_ns,
             fact.decision_ns, fact.applied_ns, thaw_snapshot(fact.plan),
+            output_timestamps_ns=tuple(sample[1] for sample in fact.response_samples[:512])
+            if fact.trace_context is not None and fact.trace_context.sampled else (),
         )
     return ComputedTurnResult(
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedTurnResult]},
@@ -76,17 +76,24 @@ def _computed(fact, metrics):
 class _MetricProcessor:
     def __init__(self, backend):
         self.backend = backend
-
-    def open(self):
-        self.backend.open()
-
-    def close(self):
-        self.backend.close()
+        self.open = backend.open
+        self.close = backend.close
 
     def write_batch(self, facts):
-        expected = {_key(fact) for fact in facts if not isinstance(fact, OccupancyFact)}
+        keyed = [(key, fact) for fact in facts if (key := _key(fact)) is not None]
+        expected = {key for key, _ in keyed}
         updates = {}
+        series = []
+        trials = {fact.trial_id for fact in facts}
         for update in self.backend.consume(tuple(facts)):
+            if isinstance(update, MetricSeries):
+                if update.trial_id not in trials or any(
+                    p.scope != "trial" or p.scope_id != update.trial_id or p.window != update.window.window
+                    for p in update.points
+                ):
+                    raise ValueError("metric series belongs to another Trial or window")
+                series.append(update)
+                continue
             key = update.scope, update.id, update.attempt
             if key not in expected or key in updates:
                 raise ValueError(f"unknown or duplicate metric result: {key}")
@@ -97,11 +104,9 @@ class _MetricProcessor:
             raise ValueError(f"missing metric results: {expected - updates.keys()}")
         turns, sessions, attempts = [], [], []
         groups = {"turn": turns, "session": sessions, "attempt": attempts}
-        for fact in facts:
-            key = _key(fact)
-            if key is not None:
-                groups[key[0]].append(_computed(fact, updates[key]))
-        return ComputedResultBatch(tuple(turns), tuple(sessions), tuple(attempts)) if expected else None
+        for key, fact in keyed:
+            groups[key[0]].append(_computed(fact, updates[key]))
+        return ComputedResultBatch(tuple(turns), tuple(sessions), tuple(attempts), tuple(series)) if expected or series else None
 
 
 class MetricsRuntime:
@@ -157,41 +162,29 @@ class MetricsCollector:
     def _snapshot(self, turn, trace=None, result=None):
         request = result.request if result is not None else turn.measurements.request
         trace = result.trace if result is not None else trace
-        if trace is not None and (trace.turn_id, trace.attempt) != (turn.id, request.attempts):
-            raise ValueError("response trace belongs to another Turn or Attempt")
+        for source in (trace, result):
+            if source is not None and (source.turn_id, source.attempt) != (turn.id, request.attempts):
+                raise ValueError("response trace or result belongs to another Turn or Attempt")
         extras = {}
         if result is not None:
-            if (result.turn_id, result.attempt) != (turn.id, request.attempts):
-                raise ValueError("result belongs to another Turn or Attempt")
             extras = {name: getattr(result, name) for name in (
                 "error_origin", "trigger_ns", "decision_ns", "applied_ns",
             )}
             extras["plan"] = freeze_snapshot(asdict(result.plan) if result.plan else {})
+        values = {name: getattr(turn, name) for name in _RESULT_FIELDS[ComputedTurnResult]}
+        values.update({name: getattr(result if result is not None else turn, name)
+                       for name in ("status", "error", "scenario_passed")})
         return (AttemptFact if result is not None else TurnFact)(
-            trial_id=self.trial_id, id=turn.id, session_id=turn.session_id, ordinal=turn.ordinal,
-            status=result.status if result is not None else turn.status,
-            started_at=turn.started_at, finished_at=turn.finished_at,
-            error=result.error if result is not None else turn.error,
-            estimated_input_tokens=turn.estimated_input_tokens,
-            reference_output_tokens=turn.reference_output_tokens,
-            requested_output_tokens=turn.requested_output_tokens,
+            **values, **{target: getattr(request, name) for name, target in _REQUEST_FIELDS.items()},
+            trial_id=self.trial_id,
             usage=freeze_snapshot(result.usage if result is not None else turn.usage),
-            metadata=freeze_snapshot(turn.metadata),
-            response_samples=trace.samples if trace is not None else (),
-            target_ns=request.target_ns, offered_ns=request.offered_ns,
-            admitted_ns=request.admitted_ns,
+            metadata=freeze_snapshot(turn.metadata), response_samples=trace.samples if trace else (),
             turn_started_ns=turn.measurements.lifecycle.started_ns,
             turn_completed_ns=(request.response_completed_ns if result is not None
                                else turn.measurements.lifecycle.completed_ns),
-            attempts=request.attempts, response_mode=request.response_mode, request_ns=request.started_ns,
-            first_ns=request.first_output_ns, last_ns=request.last_output_ns,
-            response_completed_ns=request.response_completed_ns, http_status=request.http_status,
-            output_event_count=request.output_event_count, output_chars=request.output_chars,
-            finish_reason=request.finish_reason,
-            scenario_passed=result.scenario_passed if result is not None else turn.scenario_passed,
-            total_started_ns=turn.measurements.total_started_ns, output_kind=request.output_kind,
-            result_ready_ns=request.result_ready_ns, trace_context=request.trace_context, **extras,
+            total_started_ns=turn.measurements.total_started_ns, **extras,
         )
+
 
     def record_turn(self, turn, trace=None):
         self._submit(self._snapshot(turn, trace))
@@ -231,18 +224,15 @@ class MetricsCollector:
             trial.status,
             len(report.points),
         )
-        return report.points
+        return report
 
     async def close(self):
         if not self.closed:
             self.closed = True
-            try:
+            async with AsyncExitStack() as cleanup:
+                cleanup.callback(setattr, self.runtime, "active_trial", None)
+                # Release the Trial even when flush reports a failed consumer or publisher.
+                cleanup.push_async_callback(
+                    self.runtime.writer.call, self.runtime.backend.release_trial, self.trial_id, after_error=True,
+                )
                 await self.runtime.writer.flush()
-            finally:
-                # Cleanup must run even when flush reports a failed consumer or publisher.
-                try:
-                    await self.runtime.writer.call(
-                        self.runtime.backend.release_trial, self.trial_id, after_error=True
-                    )
-                finally:
-                    self.runtime.active_trial = None

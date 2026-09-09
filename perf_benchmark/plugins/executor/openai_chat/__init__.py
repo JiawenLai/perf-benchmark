@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import orjson
 from copy import deepcopy
 import hmac
 import secrets
@@ -10,6 +12,8 @@ from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.runtime.http_executor import HttpRequestPlugin
+from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.pipeline.contracts.normalization import message_profile
 
 
 _SETTING_KEYS = {
@@ -85,8 +89,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         self._cache_salt_key = secrets.token_bytes(32)
 
     async def create_runtime(self, trial, ctx):
-        from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
-        return GoHttpExecutorRuntime(
+        return _ChatRuntime(
             self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("go"),
         )
 
@@ -116,3 +119,18 @@ class OpenAIChatExecutor(HttpRequestPlugin):
 
 
 __all__ = ["OpenAIChatExecutor"]
+
+
+class _ChatRuntime(GoHttpExecutorRuntime):
+    async def execute_attempt(self, prepared, signal):
+        result = await super().execute_attempt(prepared, signal)
+        if result.continuation_payload is not None:
+            # Decode one retained assistant message once, after transport facts
+            # are frozen. SessionRunner owns its body-free summary until close.
+            result.continuation_profile = await asyncio.to_thread(
+                _continuation_profile, result.continuation_payload)
+        return result
+
+
+def _continuation_profile(payload):
+    return message_profile([orjson.loads(payload)])[0]

@@ -19,6 +19,7 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 ```yaml
 observation:
   enabled: true
+  trace_enabled: false  # 诊断时显式开启
   poll_seconds: 2
   page_size: 500
   sample_rate: 0.01
@@ -31,8 +32,10 @@ observation:
   otlp_endpoint: http://127.0.0.1:4318/v1/traces
 ```
 
-默认关闭。自动模式在 Saver 建库后、Scheduler 发压前完成子进程握手；缺依赖、端口冲突、
-无效配置、静态 `traceparent`/`tracestate` 冲突在发压前失败。独立 observe 命令由用户显式启动，
+Observation 默认关闭；启用后请求 Trace 仍默认关闭。Trace 关闭时不创建请求 TraceContext、不传播 Header、不构造或导出 Span，也不加载可选 Trace SDK；时钟锚点、基础采集和 SQLite 请求事实继续工作。
+
+自动模式在 Saver 建库后、Scheduler 发压前完成子进程握手；缺依赖、端口冲突、
+无效配置在发压前失败；开启 Trace 时，静态 `traceparent`/`tracestate` 冲突也在发压前失败。独立 observe 命令由用户显式启动，
 不要求配置中的 enabled=true。自动模式和独立模式不可同时占用同一个 Prometheus 端口。
 配置拒绝未知字段，正时间间隔、采样率 [0,1]、页大小 1–5000、端口 0–65535（0 为系统分配）；OTLP URL 不接受内嵌凭据。
 
@@ -45,13 +48,18 @@ Observer 直接绑定动态端口，就绪后原子发布独立文件；退出�
 完整字段、重放边界和异常清理见 [平台运维](../deploy/observation/README.md)。
 
 Docker 入口分别为 `deploy/observation/deploy.sh` 和 `deploy/benchmark/deploy.sh`。
-Observation 是一个常驻容器，六个服务进程共用一个后端数据卷；Benchmark 是常驻工具容器，
+Observation 是一个常驻容器，六个服务进程共用一个后端数据卷；Benchmark 部署包含工具容器及独立只读 results 查询容器，
 通过 `docker exec -it perf-benchmark bash` 进入后手动执行 CLI。
 容器配置使用 `deploy/benchmark/run.yaml`：Observer 监听动态端口，公布 `perf-benchmark:<port>`，
 平台 Alloy 从两容器共享的发现目录读取注册，通过私有 Docker 网络采集；不发布 Observer 动态端口。
 SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立路径，发现目录不是结果卷。
 部署方式不改变 ObservationRuntime、ResultReader 或请求计时契约。
 平台进程不属于 Benchmark 的 Python host/worker 进程树，资源竞争仍须纳入部署容量评估。
+
+## Run 页面
+
+入口为 `/d/perf-runs`。完整操作、查询接口、分页及时间语义见 [Run 统一观测](run-observation.md)。
+查询服务独立于 Observer，直接通过 ResultReader 读取 SQLite；Observer 退出或诊断数据过期不会阻断正式结果与请求下钻。
 
 ## 唯一数据路径与所有权
 
@@ -70,7 +78,7 @@ HTTP bytes / Engine → frozen MeasurementFact → Metrics owner thread
 请求结果从 ResultReader 获取；Coordinator 显式管理 Observer 启停，不经过后台 Hook 通知生命周期。
 CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括 Go executor，
 排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
-可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 `WriterSnapshot`。
+可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 writer/load 诊断快照。
 Metrics/Saver Host 通过 `enable_diagnostics()` 提供只读回调；Observation 不持有 writer、队列或提交接口。
 时钟锚点通过 `SaverRuntime.write_run_measurement()` 写入，再由 Host 确认提交。
 IPC 非阻塞、每条最多 4096 bytes，满时跳过并计数。每个 writer 的 processing/processed/batch_seconds
@@ -82,9 +90,13 @@ OTLP 失败只影响诊断导出；请求事实、既有 Metrics/Saver 队列过
 Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoint 至少 10 秒，父进程总等待最多 15 秒。
 超时或未完成导出会报告 incomplete；等待均发生在请求测量区间之外。
 
+阶段生命周期耗时独立于 Observation/Trace 开关，记录于 SQLite 的 Run `stages` measurement；
+同页客户端模块显示起止 event 与单调耗时。它只在八个 Stage 的开始/终态记录，
+不在请求/流式事件热路径增加计时。具体区间和重叠含义见 [Stage Event 与阶段耗时](run-observation.md#stage-event-与阶段耗时)。
+
 ## 时间线与指标
 
-每个实际执行 Turn 一个 Trace，Attempt 是独立子 Span。重试共享 Trace ID 和 Turn Parent Span ID，
+显式开启 `trace_enabled` 后，每个实际执行 Turn 一个 Trace，Attempt 是独立子 Span。重试共享 Trace ID 和 Turn Parent Span ID，
 使用不同 Attempt Span ID。身份包含 Run 和 Turn，跨 Trial 不会串联为一条超大 Trace。
 
 | 事件 | 所有者与含义 |
@@ -99,17 +111,19 @@ Attempt Span 到 result.ready 结束；Turn Span 覆盖生命周期和重试等�
 Trace 使用 Metrics 计算值、unit、availability、unavailable_reason、source 和持久化的 measurement contract，
 不重新算 TTFT/TPOT/E2E。TPOT 是首次到最后输出区间与 token 数关联的指标，不创建“TPOT 执行阶段”。
 非流式、非文本、缺 usage、单 token 等继续保留不可观测原因。ITL 仍来自既有 Metrics 统计；
-不持久化逐 chunk 样本，也无法据关键时间点恢复完整 ITL 序列。
+不持久化原始 chunk 或输出正文。Trace 开启且 head-sampled 时，公共 Metrics 后台处理
+为每个 Attempt 保存前 512 个输出时间戳；正式 ITL 仍使用完整原始样本。未采样请求
+不保存该序列，错误/慢概要也不能补造它；截断后不恢复尾部 ITL 细节。
 
 ClockAnchor 保存单调/Unix 时钟配对及配对区间误差。请求 duration 继续使用客户端原始单调时间；
 Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变不改变已有锚点或指标。
 跨主机 Trace 展示要求客户端/服务器同步时钟；不得拿双方单调时间相减，或据未同步时间线推算网络耗时。
 
-## SQLite schema 8 与增量读取
+## SQLite schema 11 与增量读取
 
-旧 schema 直接拒绝，没有 migration。measurement contract 仍为 standard-window-v6；
+旧 schema 直接拒绝，没有 migration。measurement contract 为 standard-window-v7；
 observation-v1 单独标识诊断契约。Run 的 observation measurement 保存 ClockAnchor 和冻结设置快照；
-Attempt/Turn measurements 保存 TraceContext/result_ready_ns。关闭 Observation 的数据库仍能增量查看指标，
+Attempt/Turn measurements 保存 result_ready_ns；开启请求 Trace 时另外保存 TraceContext。关闭 Observation 的数据库仍能增量查看指标，
 但没有完整 Trace 身份/时钟锚点，独立 observe 不会事后伪造它们。
 
 `ResultReader.read_changes(cursor=None, limit=500) -> ResultPage` 为公开读取接口。
@@ -135,7 +149,7 @@ Reader 初始化时读取固定 schema 主键，页内按表批量取行并 JOIN
 
 ## 采样、限制与恢复
 
-正常 Turn 按稳定 Trace ID 进行 1% head sampling；HTTP runtime 注入 W3C traceparent，重试采样一致。
+开启 Trace 后，正常 Turn 按稳定 Trace ID 进行 1% head sampling；HTTP runtime 注入 W3C traceparent，重试采样一致。
 错误/取消、达到固定慢阈值的 Attempt 额外导出客户端概要；重试结束的 Turn 概要也保留，供错误 Attempt 找到父 Span。
 采样标志未开启的请求不能恢复已被服务端丢弃的细节，明确标注 server_details_may_be_missing。
 没有在线 P99 阈值，也没有全量 tail-sampling 缓存。
@@ -144,11 +158,14 @@ Reader 初始化时读取固定 schema 主键，页内按表批量取行并 JOIN
 可能使慢 Trace 概要不完整；head-selected、错误和重试不受该预算限制，但仍受队列总限额约束。
 主动预算采样计入 trace_sampled_out，不记为故障或改变正式结果；普通长输出不会无限抢占优先导出。
 
-OTLP 周期 1 秒，每批最多 256 Span；等待加正在导出总计最多 2048 Span、估计 JSON payload 8 MiB。
+OTLP 不足一批最多等待 1 秒；达到批量阈值或字节预算一半时提前唤醒，不继续固定睡眠。
+每批最多 256 Span；等待加正在导出总计最多 2048 Span、估计 JSON payload 8 MiB。
 估计值由白名单字段长度保守计算，不再为估算完整编码 JSON；它不是 Python RSS 硬限，另外监测 Observer RSS。
 普通/优先两队列共享总预算（含 in-flight），拥塞时 O(1) 淘汰普通样本；取批为普通样本保留机会。
 导出在独立线程执行，SDK 在短超时内管理重试，不叠加应用重试循环；Alloy 管理后端重试。
 网络不阻塞分页，所有淘汰/失败可见。
+单页消费在构造 Trace 后让出 Observer 事件循环，让导出任务及时运行；不等待网络完成，
+不因同步处理一整页而使导出任务饥饿。真实拥塞仍遵守总预算与可见的淘汰规则。
 这里不用 SDK 私有属性，也不承诺 OTLP exactly-once；网络超时重试/补导可能重复，使用持久化稳定身份关联。
 SDK 的公开 ReadableSpan/SpanExporter 允许从已经完成的事实构造和导出 Span。
 [OpenTelemetry Python Trace](https://opentelemetry-python.readthedocs.io/en/latest/sdk/trace.html)
@@ -180,7 +197,7 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 
 DCGM 与独立 Nsight Systems 诊断的 Docker/nerdctl 部署见 [GPU 部署](../deploy/gpu/README.md)。
 `python -m perf_benchmark.app.nsight` 校验采集元数据与官方 stats CSV，向 Loki 写入有界摘要，
-由同一 Grafana 的 Nsight diagnostics 看板展示。它是离线具体集成，不经过 Observer 或写入 Run SQLite。
+由同一 Grafana 的 Run 诊断看板展示。它是离线具体集成，不经过 Observer 或写入 Run SQLite。
 原始报告保留为外部 artifact；摘要按 Run/host/时间窗关联，不伪造服务端 Span 或 kernel 因果关系。
 Nsight Compute 报告不在该导入契约内。
 
@@ -225,3 +242,9 @@ PERF_BENCHMARK_OBSERVATION_STACK=trace uv run --extra observation pytest -q test
 Trace 采样使用配置顶层 `seed`（默认 0）及 Session/Turn ordinal 派生，
 同一输入与 seed 跨 Run 复现采样选择，同一 Turn 的重试共享采样决定。
 Trace/Span ID 仍保留 Run 隔离身份；seed 不改变身份生成规则。
+
+## 请求分析与外部证据
+
+离线 HTML 对全量 SQLite 最终 Turn 和所有 Attempt 提供画像、覆盖率和预计算分组，独立于 Trace
+采样。Trace 追加 `benchmark.request.*`、cached tokens 及其可用性白名单。外部引擎/DCGM dashboard
+展示实例、配置版本、scrape age 与共享服务归属限制。详见 [请求分析](request-analysis.md)。

@@ -215,9 +215,9 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
         sink.write_results(
             ComputedResultBatch(
                 sessions=tuple(ComputedSessionResult(
-                    session.id, session.trial_id, session.ordinal, session.status,
-                    session.started_at, session.finished_at, session.error,
-                    session.metadata, session.measurements, session.metrics, len(session.turns),
+                    id=session.id, trial_id=session.trial_id, ordinal=session.ordinal, status=session.status,
+                    started_at=session.started_at, finished_at=session.finished_at, error=session.error,
+                    metadata=session.metadata, measurements=session.measurements, metrics=session.metrics, turn_count=len(session.turns),
                 ) for session in sessions)
             )
         )

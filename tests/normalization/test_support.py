@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.context import NormalizationContext
+
 import json
 from collections.abc import Iterator
 
@@ -46,7 +48,7 @@ async def test_normalization_emits_metadata_and_appends_bodies(run_context) -> N
 
     run = Run(name="normalization")
     run_ctx = run_context("normalization", {}, run)
-    ctx = run_ctx.normalization_context()
+    ctx = NormalizationContext(run_ctx.base_dir, run_ctx.cancellation)
     source = _Source(
         [
             {"value": "first", SOURCE_ORDER_COLUMN: 0},
@@ -84,7 +86,7 @@ async def test_normalization_reports_bad_source_record(run_context) -> None:
 
     run = Run(name="normalization")
     run_ctx = run_context("normalization", {}, run)
-    ctx = run_ctx.normalization_context()
+    ctx = NormalizationContext(run_ctx.base_dir, run_ctx.cancellation)
     stream = NormalizationHost(
         Normalization({}), run_id=run.id, payloads=run_ctx.payloads, events=run_ctx.events
     ).transform(

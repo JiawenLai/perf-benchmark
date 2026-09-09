@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from perf_benchmark.core.validation import positive_int, positive_number
+from perf_benchmark.core.validation import positive_int
 
 import asyncio
 from collections import deque
@@ -66,12 +66,10 @@ def parse_common_settings(
         stop = parsed["stop"]
         if not isinstance(stop, dict) or set(stop) not in ({"session_count"}, {"duration_s"}):
             raise ValueError("stop must contain exactly one of session_count or duration_s")
-        if "session_count" in stop:
-            positive_int(stop["session_count"], "stop.session_count")
-        else:
-            positive_number(stop["duration_s"], "stop.duration_s")
-        if parsed.get("on_exhausted") not in {"cycle", "error"}:
+        on_exhausted = parsed.get("on_exhausted")
+        if not isinstance(on_exhausted, str):
             raise ValueError("on_exhausted must be cycle or error")
+        StopPlan(**stop, on_exhausted=on_exhausted)
     control = parsed.setdefault("control", {})
     if not isinstance(control, dict):
         raise ValueError("control must be an object")
@@ -93,11 +91,7 @@ def stop_plan(settings: Mapping[str, object]) -> StopPlan:
     if value is None:
         return StopPlan()
     assert isinstance(value, Mapping)
-    return StopPlan(
-        session_count=value.get("session_count"),
-        duration_s=value.get("duration_s"),
-        on_exhausted=str(settings["on_exhausted"]),
-    )
+    return StopPlan(**value, on_exhausted=str(settings["on_exhausted"]))
 
 
 class RateClock:

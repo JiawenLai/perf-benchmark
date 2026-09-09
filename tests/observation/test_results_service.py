@@ -1,0 +1,384 @@
+"""Real SQLite/WAL and HTTP tests; fixture values are not model benchmark evidence."""
+
+import asyncio
+from datetime import datetime, timezone
+import shutil
+import sqlite3
+from threading import Event, get_ident
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+from perf_benchmark.app.results import Catalog, ResultsService, create_app, unix_ms
+from perf_benchmark.core.models import (
+    LifecycleMeasurements, MetricValue, RequestMeasurements, Run, Session, Trial, TurnMeasurements,
+)
+from perf_benchmark.pipeline.contracts.results import (
+    ComputedAttemptResult, ComputedResultBatch, ComputedTurnResult, GroupedMetricRecord, MetricPoint,
+)
+from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+
+
+BASE = unix_ms("2020-01-01T23:59:58+00:00")
+MONO = 100_000_000_000
+
+
+def iso(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat()
+
+
+@pytest.fixture
+async def store(tmp_path, stage_context):
+    root = tmp_path / "results"
+    root.mkdir()
+    run = Run(id="run-test", name="Fixture <script> · 中文", status="running",
+              created_at=iso(BASE), preparing_at=iso(BASE), started_at=iso(BASE))
+    path = root / "test.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    trial = Trial(id="run-test:trial-1", name="C2", run_id=run.id, status="running", started_at=iso(BASE))
+    session = Session(id="session", trial_id=trial.id, turns=[])
+    await sink.write_trial(trial)
+    await sink.write_session(session)
+    await sink.write_run_measurement("observation", {
+        "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
+        "settings": {"enabled": True, "trace_enabled": False, "targets": {
+            "engines": [{"address": "shared:8000", "service_name": "inference", "engine": "vllm"}], "gpu": [],
+        }},
+    })
+    turns = []
+    for i in range(121):
+        start = MONO + i * 2_000_000_000
+        end = start + (10_000_000_000 if i == 0 else 1_000_000_000)
+        status = "cancelled" if i % 3 == 1 else "failed" if i % 3 == 2 else "succeeded"
+        request = RequestMeasurements(attempts=2 if i == 0 else 1, admitted_ns=start, started_ns=start,
+                                      result_ready_ns=end, response_completed_ns=end)
+        turns.append(ComputedTurnResult(
+            id=f"turn-{i:03}", session_id=session.id, ordinal=i, status=status, started_at=iso(BASE + i * 2000),
+            finished_at=iso(BASE + (end - MONO) // 1_000_000), error="SENSITIVE" if status != "succeeded" else None,
+            estimated_input_tokens=100, reference_output_tokens=None, requested_output_tokens=20,
+            usage={"prompt_tokens": 102, "completion_tokens": 20},
+            measurements=TurnMeasurements(LifecycleMeasurements(start, end), request, start),
+            metrics={"ttft": MetricValue("s", "available", None, "transport", {"value": .123})},
+            metadata={"private": "SENSITIVE", "source_order": i // 2,
+                      "source_session_id": f"dataset-session-{i // 2}", "source_turn_id": str(i % 2)},
+        ))
+    attempts = tuple(ComputedAttemptResult(
+        "turn-000", session.id, attempt, "failed" if attempt == 1 else "succeeded", None, None,
+        RequestMeasurements(attempts=attempt, admitted_ns=MONO + attempt, started_ns=MONO + attempt,
+                            result_ready_ns=MONO + attempt + 1_000_000_000),
+        {}, {}, None, None, None, None, {},
+    ) for attempt in (1, 2))
+    sink.write_results(ComputedResultBatch(turns=tuple(turns), attempts=attempts))
+    await sink.write_metric_points((
+        MetricPoint("trial", trial.id, "overall", "ttft", "p99", .987, "s", "fixture", "available", None, "transport"),
+        MetricPoint("trial", trial.id, "overall", "ttft", "n", 121, "samples", "fixture", "available", None, "transport"),
+        GroupedMetricRecord(trial.id, "overall", (("input_tokens", "0-255"),), "ttft", "s", "fixture", 41, 41, 41, {"p99": .765}, {}),
+    ))
+    await sink.flush()
+    try:
+        yield root, path, sink, run, trial
+    finally:
+        await sink.close()
+
+
+async def test_http_run_catalog_paging_interval_overlap_and_attempt_separation(store):
+    root, _, _, run, trial = store
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get("/api/runs?search=中文&status=running")
+        assert response.status == 200
+        catalog = await response.json()
+        assert catalog["total"] == 1
+        assert f"from={BASE}" in catalog["items"][0]["run_url"]
+        assert "to=now" in catalog["items"][0]["run_url"]
+        first = await (await client.get(f"/api/runs/{run.id}/requests")).json()
+        assert first["total"] == 121 and len(first["items"]) == 50
+        assert first["items"][1]["request"] == "Trial 1 / Session 1 / Turn 2"
+        assert first["items"][1]["source_record"] == 1
+        assert first["items"][1]["source_session_id"] == "dataset-session-0"
+        assert first["items"][1]["source_turn_id"] == "1"
+        last = await (await client.get(f"/api/runs/{run.id}/requests?offset=100&page_size=50")).json()
+        assert len(last["items"]) == 21 and last["items"][-1]["turn_id"] == "turn-120"
+        assert last["pagination"] == [{"total": 121, "offset": 100, "page_size": 50}]
+        assert "navigation" not in last
+        filtered = await (await client.get(f"/api/runs/{run.id}/requests?status=cancelled&offset=10&page_size=10")).json()
+        assert filtered["total"] == 40 and len(filtered["items"]) == 10
+        assert filtered["items"][0]["turn_id"] == "turn-031"
+        empty = await (await client.get(f"/api/runs/{run.id}/requests?offset=1000")).json()
+        assert empty["items"] == [] and empty["pagination"][0]["total"] == 121
+        overlap = await (await client.get(f"/api/runs/{run.id}/requests?from={BASE+2000}&to={BASE+4000}")).json()
+        assert [row["turn_id"] for row in overlap["items"]] == ["turn-000", "turn-001", "turn-002"]
+        assert overlap["items"][0]["start_ms"] == BASE
+        assert "SENSITIVE" not in str(overlap)
+        cancelled = await (await client.get(f"/api/runs/{run.id}/requests?status=cancelled")).json()
+        assert cancelled["total"] == 40
+        assert all(row["status"] == "cancelled" for row in cancelled["items"])
+        attempts = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-000")).json()
+        assert [row["attempt"] for row in attempts["items"]] == [1, 2]
+        assert attempts["total"] == 2
+        second = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-000&offset=1&page_size=1")).json()
+        assert [row["attempt"] for row in second["items"]] == [2]
+        assert second["pagination"] == [{"total": 2, "offset": 1, "page_size": 1}]
+        assert (await client.get(f"/api/runs/{run.id}/requests?trial=other")).status == 404
+        assert (await client.get(f"/api/runs/{run.id}/turn?turn_id=missing")).status == 404
+        for bounds in ("offset=-1", "page_size=0", "page_size=1001"):
+            assert (await client.get(f"/api/runs/{run.id}/requests?{bounds}")).status == 400
+        assert (await client.get(f"/api/runs/{run.id}/requests?page_size=1000")).status == 200
+        assert (await client.get(f"/api/runs/{run.id}/requests?from=10&to=9")).status == 400
+        assert (await client.get(f"/api/runs/{run.id}/requests?from=bad")).status == 400
+        assert (await client.post(f"/api/runs/{run.id}", json={"status": "failed"})).status == 405
+        assert (await client.get("/api/runs/not-a-path")).status == 404
+        trials = await (await client.get(f"/api/runs/{run.id}/trials")).json()
+        assert trials["items"][0]["trial_id"] == trial.id
+
+
+async def test_formal_points_and_groups_do_not_recompute_when_time_range_changes(store):
+    root, _, _, run, _ = store
+    async with TestClient(TestServer(create_app(root))) as client:
+        data = await (await client.get(f"/api/runs/{run.id}/metrics?from=1&to=2")).json()
+        values = {row["statistic"]: row for row in data["items"]}
+        assert values["p99"]["value"] == .987 and values["p99"]["unit"] == "s"
+        assert values["n"]["unit"] == "samples"
+        assert all(row["scope"] == "trial" for row in data["items"])
+        groups = await (await client.get(f"/api/runs/{run.id}/groups?from=1&to=2")).json()
+        assert groups["items"][0]["sample_count"] == 41
+        assert '.765' in groups["items"][0]["statistics"]
+
+
+async def test_restart_terminal_run_retention_and_readonly_wal(store):
+    root, path, sink, run, trial = store
+    trial.status, trial.finished_at = "cancelled", iso(BASE + 600000)
+    run.status, run.finished_at = "cancelled", iso(BASE + 600000)
+    await sink.write_trial(trial)
+    await sink.finalize(run)
+    before = await asyncio.to_thread(path.read_bytes)
+    for _ in range(2):
+        service = ResultsService(root)
+        data = await service.read(lambda: service.query(run.id, "run", {}))
+        assert data["items"][0]["status"] == "cancelled"
+        assert "to=" + str(BASE + 600000) in data["items"][0]["run_url"]
+        assert (await service.read(lambda: service.query(run.id, "requests", {})))["total"] == 121
+    assert before == await asyncio.to_thread(path.read_bytes)
+    # An uncommitted Trial must not appear through the read-only API.
+    def uncommitted():
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE trials SET name='not committed' WHERE trial_id=?", (trial.id,))
+            assert SQLiteResultReader(path).trials(run.id)[0]["name"] == "C2"
+            db.rollback()
+    await asyncio.to_thread(uncommitted)
+
+
+async def test_catalog_rejects_duplicate_ids_ignores_external_symlinks_and_reports_invalid_files(store, tmp_path):
+    root, path, sink, run, _ = store
+    await sink.flush()
+    def copy_database():
+        with sqlite3.connect(path) as source, sqlite3.connect(root / "duplicate.db") as destination:
+            source.backup(destination)
+    await asyncio.to_thread(copy_database)
+    (root / "invalid.db").write_text("not a result database")
+    outside = tmp_path / "outside.db"
+    shutil.copyfile(path, outside)
+    (root / "linked.db").symlink_to(outside)
+    catalog = Catalog(root)
+    rows = await asyncio.to_thread(catalog.runs, {})
+    assert rows["total"] == 2 and rows["duplicate_run_ids"] == [run.id]
+    assert rows["errors"] == ({"file": "invalid.db", "error": "DatabaseError"},)
+    with pytest.raises(web.HTTPConflict):
+        await asyncio.to_thread(catalog.reader, run.id)
+
+
+async def test_queries_run_off_loop_and_concurrency_is_bounded(tmp_path):
+    service = ResultsService(tmp_path)
+    main = get_ident()
+    release = Event()
+    started = []
+    def slow():
+        started.append(get_ident())
+        release.wait(3)
+        return 1
+    tasks = [asyncio.create_task(service.read(slow)) for _ in range(32)]
+    try:
+        async with asyncio.timeout(2):
+            while len(started) < 4 or service.pending < 32:
+                await asyncio.sleep(.01)
+        assert len(started) == 4 and main not in started
+        with pytest.raises(web.HTTPServiceUnavailable):
+            await service.read(slow)
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert service.pending == 0
+
+
+async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypatch):
+    root, _, _, run, _ = store
+    import perf_benchmark.app.results_observation as module
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
+    async def prom(request):
+        assert 'benchmark_run_id="run-test"' in request.query["query"]
+        return web.json_response({"data": {"result": [{
+            "metric": {"job": "inference", "instance": "shared:8000"}, "values": [[BASE / 1000, "0"]],
+        }]}})
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(root, prometheus_url=str(server.make_url(""))))) as client:
+        data = await (await client.get(f"/api/runs/{run.id}/coverage?from={BASE}&to={BASE+10000}")).json()
+        states = {row["source"]: row["state"] for row in data["items"]}
+        assert states == {"客户端": "无样本", "推理服务": "采集失败", "DCGM": "未配置", "请求 Trace": "未启用"}
+        old = await (await client.get(f"/api/runs/{run.id}/coverage?from=0&to=100")).json()
+        assert old["items"][1]["state"] == "超出 24 小时保留期"
+
+
+async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monkeypatch):
+    root, _, _, run, _ = store
+    import perf_benchmark.app.results_observation as module
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 50000)
+    import orjson
+    entry = {"diagnostic_id": "capture-1", "benchmark_run_id": run.id, "diagnostic_run_id": "diagnostic-run",
+             "started_unix_ns": (BASE + 100000) * 1_000_000, "finished_unix_ns": (BASE + 110000) * 1_000_000,
+             "kind": "summary", "report": "cuda_gpu_kern_sum", "artifact_url": None}
+    async def loki(request):
+        assert int(request.query["end"]) > (BASE + 110000) * 1_000_000
+        return web.json_response({"data": {"result": [{"values": [[str((BASE + 500000) * 1_000_000), orjson.dumps(entry).decode()]]}]}})
+    backend = web.Application()
+    backend.router.add_get("/loki/api/v1/query_range", loki)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(root, loki_url=str(server.make_url(""))))) as client:
+        data = await (await client.get(f"/api/runs/{run.id}/diagnostics?from={BASE}&to={BASE+1000}")).json()
+        row = data["items"][0]
+        assert row["start_ms"] == BASE + 100000
+        assert row["association"] == "关联诊断 Run（结果库未提供）"
+        assert row["artifact_status"] == "报告链接不可用" and row["diagnostic_url"] is None
+        assert f"from={BASE+100000}" in row["capture_url"]
+
+
+async def test_annotations_keep_only_owned_capture_and_confirmed_trace(store, monkeypatch):
+    root, _, sink, run, _ = store
+    import perf_benchmark.app.results_observation as module
+    import orjson
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 100)
+    await sink.write_run_measurement("observation", {"settings": {"trace_enabled": True}})
+    await sink.flush()
+    backend = web.Application()
+    async def loki(request):
+        rows = [{"diagnostic_id": str(index), "benchmark_run_id": run.id, "diagnostic_run_id": owner,
+                 "started_unix_ns": (BASE + index * 1000) * 1_000_000,
+                 "finished_unix_ns": (BASE + index * 1000 + 500) * 1_000_000,
+                 "kind": "summary", "report": "cuda_gpu_kern_sum"}
+                for index, owner in enumerate((None, "other-run", run.id))]
+        return web.json_response({"data": {"result": [{"values": [[str(BASE), orjson.dumps(row).decode()] for row in rows]}]}})
+    async def tempo(request):
+        assert run.id in request.query["q"]
+        assert request.query["limit"] == "50"
+        return web.json_response({"traces": [{"traceID": "a" * 32, "startTimeUnixNano": str((BASE + 3000) * 1_000_000)}]})
+    backend.router.add_get("/loki/api/v1/query_range", loki)
+    backend.router.add_get("/api/search", tempo)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+        root, loki_url=str(server.make_url("")), tempo_url=str(server.make_url("")),
+    ))) as client:
+        rows = (await (await client.get(f"/api/runs/{run.id}/annotations?diagnostics=true")).json())["items"]
+        assert [(row["time"], row["text"]) for row in rows if row["tags"] == "diagnostic"] == [(BASE + 2000, "Nsight 2")]
+        assert [(row["time"], row["text"]) for row in rows if row["tags"] == "trace"] == [(BASE + 3000, "采样 Trace " + "a" * 32)]
+        rows = (await (await client.get(f"/api/runs/{run.id}/diagnostics")).json())["items"]
+        assert rows[0]["association"] == "诊断 Run 未标识"
+        assert rows[0]["diagnostic_url"] is None
+
+
+def test_basic_observer_does_not_import_trace_sdk():
+    import subprocess
+    import sys
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from prometheus_client import CollectorRegistry
+from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.runtime.observation_export import ResultObserver, Telemetry
+observer = ResultObserver(Telemetry(CollectorRegistry()), None, ObservationSettings(enabled=True))
+assert observer.builder is None
+assert not any(name.startswith('opentelemetry.sdk') or name.startswith('opentelemetry.exporter') for name in sys.modules)
+"""], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+async def test_metric_series_replacement_clock_range_and_empty_detail(store):
+    from dataclasses import replace
+    from perf_benchmark.core.models import MetricWindowMeasurement
+    from perf_benchmark.pipeline.contracts.results import MetricSeries
+    root, path, sink, run, trial = store
+    name = f'timeline:{MONO}'
+    point = MetricPoint('trial', trial.id, name, 'ttft', 'am', .1, 's', 'fixture', 'available', None, 'transport', 1, 1, 0)
+    window = MetricWindowMeasurement(name, MONO, MONO+10_000_000_000, 10, 'available', None)
+    sink.write_results(ComputedResultBatch(series=(MetricSeries(trial.id, window, (point,)),)))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        url = f'/api/runs/{run.id}/series?metric=ttft&statistics=am&from={BASE}&to={BASE+10000}'
+        first = await (await client.get(url)).json()
+        assert first['items'][0]['time'] == BASE
+        assert first['items'][0]['end_time'] == BASE + 10000
+        assert first['items'][0]['start_ns'] == str(MONO)
+        assert first['items'][0]['valid_sample_count'] == 1
+        assert first['items'][0]['expected_sample_count'] == 1
+        assert first['items'][0]['state'] == first['state'] == 'in_progress'
+        assert first['summary'][0]['interval'] == '[开始, 结束)'
+        assert first['summary'][0]['clock_uncertainty_ns'] == '7'
+        assert first['items'][0]['basis'] == '最终 Attempt 开始于桶内的成功 Turn'
+        assert first['items'][0]['series'] == 'ttft · '+trial.id+' · mean'
+        assert first['items'][0]['value'] == .1
+        sink.write_results(ComputedResultBatch(series=(MetricSeries(trial.id, window, (replace(point,value=.2,valid_sample_count=2),)),)))
+        await sink.flush()
+        second = await (await client.get(url)).json()
+        assert second['total'] == 1 and second['items'][0]['value'] == .2
+        assert second['items'][0]['valid_sample_count'] == 2
+        assert second['items'][0]['time'] == first['items'][0]['time']
+        assert second['items'][0]['end_time'] == first['items'][0]['end_time']
+        assert second['items'][0]['value_text'] == '0.2'
+        empty = await (await client.get(url.replace('statistics=am','statistics=p99'))).json()
+        assert empty['items'] == []
+        for operation in ('turn','attempts'):
+            result = await (await client.get(f'/api/runs/{run.id}/{operation}')).json()
+            assert result['state'] == 'select_turn' and result['items'] == []
+        run.status = 'succeeded'
+        await sink.finalize(run)
+        final = await (await client.get(url)).json()
+        assert final['items'][0]['value'] == .2 and final['state'] == 'final'
+        assert final['items'][0]['state'] == 'final'
+    reader = SQLiteResultReader(path)
+    assert reader.metric_series(run.id,trial_id=trial.id,metric='ttft',start_ns=MONO+10_000_000_000,end_ns=MONO+20_000_000_000)['total'] == 0
+    with pytest.raises(ValueError,match='limit'):
+        reader.metric_series(run.id,trial_id=None,metric='ttft',start_ns=0,end_ns=MONO,limit=10001)
+
+
+async def test_stage_timings_are_committed_whole_run_facts_without_trace(store):
+    from perf_benchmark.core.models import StageMeasurements
+    from perf_benchmark.pipeline.registry import StageRegistry
+
+    root, path, sink, run, _ = store
+    service = ResultsService(root)
+    missing = service.query(run.id, "stages", {})
+    assert missing["state"] == "not_recorded"
+    assert len(missing["items"]) == 8
+    assert all(row["status"] == "not_recorded" and row["duration_s"] is None for row in missing["items"])
+    timings = {"loader": StageMeasurements(plugin="fixture", started_ns=MONO, started_at=iso(BASE))}
+    await sink.write_run_measurement("stages", timings)
+    # Saver snapshots on submission, so subsequent owner mutations cannot change this record.
+    timings["loader"].status = "completed"
+    timings["loader"].completed_ns = MONO + 1_000_000_000
+    timings["loader"].completed_at = iso(BASE + 1000)
+    timings["loader"].duration_s = 1.0
+    await sink.flush()
+    running = service.query(run.id, "stages", {})
+    assert running["items"][0]["status"] == "started"
+    assert running["items"][0]["duration_s"] is None
+    assert all(row["status"] == "not_started" for row in running["items"][1:])
+    await sink.write_run_measurement("stages", timings)
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/stages?from={BASE+99999}&to={BASE+100000}&trial=ignored")
+        assert response.status == 200
+        payload = await response.json()
+    assert payload["scope"] == "run_lifecycle" and payload["overlapping"]
+    assert [row["stage"] for row in payload["items"]] == list(StageRegistry.STAGES)
+    assert payload["items"][0] == {"stage": "loader", "plugin": "fixture", "status": "completed",
+                                  "start_ms": BASE, "end_ms": BASE + 1000, "duration_s": 1.0,
+                                  "started_ns": str(MONO), "completed_ns": str(MONO + 1_000_000_000)}
+    assert ResultsService(root).query(run.id, "stages", {}) == payload
+    assert SQLiteResultReader(path).measurements(run.id, scope="run", scope_id=run.id)["stages"]["loader"]["duration_s"] == 1.0

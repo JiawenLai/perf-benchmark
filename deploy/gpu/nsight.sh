@@ -29,6 +29,7 @@ case "$action" in
       --mount "type=bind,src=$MODEL_DIR,dst=/models,readonly" \
       --mount "type=bind,src=$REPORT_DIR,dst=/reports" \
       -e "BENCHMARK_RUN_ID=$BENCHMARK_RUN_ID" -e "DIAGNOSTIC_HOST=$(hostname)" \
+      -e "DIAGNOSTIC_RUN_ID=${DIAGNOSTIC_RUN_ID:-}" \
       -e "CAPTURE_SECONDS=${CAPTURE_SECONDS:-30}" \
       -e "CAPTURE_DELAY_SECONDS=${CAPTURE_DELAY_SECONDS:-60}" \
       "$NSIGHT_IMAGE" "$@"

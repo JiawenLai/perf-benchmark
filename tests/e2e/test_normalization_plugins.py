@@ -699,3 +699,166 @@ async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_pat
     assert calls == 2
     assert runtimes[0].worker.pending == {}
     assert runtimes[0].worker.process.returncode is not None
+
+
+async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, tokenizer_path):
+    from perf_benchmark.app.report import generate
+    from perf_benchmark.core.tokenization import ModelTokenizer
+
+    source, database, report = tmp_path / 'analysis.json', tmp_path / 'analysis.db', tmp_path / 'analysis.html'
+    _write(source, {
+        'id': 'profile', 'token_name': 'session', 'created': '2025-01-01T00:00:00Z',
+        'input_tokens': 20, 'output_tokens': 4,
+        'messages': [
+            {'role': 'system', 'content': [{'type': 'text', 'text': 'a b'}]},
+            {'role': 'developer', 'content': [{'type': 'text', 'text': 'c d'}]},
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'old'}]},
+            {'role': 'assistant', 'content': [{'type': 'text', 'text': 'yes'}], 'reasoning_content': 'PRIVATE_REASONING',
+             'tool_calls': [{'id': 'call', 'type': 'function',
+                             'function': {'name': 'f', 'arguments': '{"secret":"PRIVATE_ARGUMENT"}'}}]},
+            {'role': 'user', 'content': [{'type': 'text', 'text': 'new'},
+                                        {'type': 'image_url', 'image_url': {'url': 'PRIVATE_IMAGE'}}]},
+        ],
+        'tools': [{'type': 'function', 'function': {'name': 'f', 'parameters': {'type': 'object'}}}],
+    })
+    received = []
+
+    async def complete(request):
+        body = await request.read()
+        received.append((body, json.loads(body)))
+        return web.json_response({'choices': [{'message': {'role': 'assistant', 'content': 'answer'}}],
+                                  'usage': {'prompt_tokens': 11, 'completion_tokens': 4,
+                                            'prompt_tokens_details': {'cached_tokens': 0}}})
+
+    app = web.Application()
+    app.router.add_post('/v1/chat/completions', complete)
+    async with TestServer(app) as server:
+        config = _config(source, 'openai-messages', {'tokenizer_path': str(tokenizer_path)},
+                         str(server.make_url('')), database)
+        config['pipeline']['executor']['settings'].update(stream=False)
+        config['pipeline']['executor']['settings']['request_defaults'].update(temperature=0.2, top_p=0.8)
+        config['pipeline']['exporter'] = {'plugin': 'html', 'settings': {'output': str(report)}}
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    assert run.status == 'succeeded'
+    assert run.artifacts['report'] == str(report)
+    reader = SQLiteResultReader(database)
+    turn = (await asyncio.to_thread(reader.turn_records, run.id))[0]
+    profile = turn['measurements']['request']['profile']
+    assert profile['body_bytes'] == len(received[0][0])
+    assert profile['message_count'] == 5 and profile['history_message_count'] == 2
+    assert profile['text_chars'] == 15 and profile['system_chars'] == profile['developer_chars'] == 3
+    assert profile['tool_count'] == 1 and profile['model'] == 'mock' and profile['stream'] is False
+    assert profile['temperature'] == 0.2 and profile['top_p'] == 0.8 and profile['max_tokens'] == 3
+    tokenizer = await asyncio.to_thread(ModelTokenizer, str(tokenizer_path))
+    assert profile['system_tokens_estimate'] == len(tokenizer.encode('a b'))
+    assert profile['tokenizer_fingerprint'] == tokenizer.fingerprint
+    assert turn['usage']['cached_tokens'] == 0
+    trial = (await asyncio.to_thread(reader.trials, run.id))[0]
+    groups = await asyncio.to_thread(reader.grouped_metrics, run.id, trial['trial_id'])
+    assert groups and any(g.dimensions == (('cache', 'reported_miss'),) for g in groups)
+    html = report.read_text()
+    assert all(secret not in html for secret in ('PRIVATE_REASONING', 'PRIVATE_ARGUMENT', 'PRIVATE_IMAGE'))
+    replay = await generate(database, tmp_path / 'replay.html')
+    assert replay.outputs[0].format == 'html'
+    assert (tmp_path / 'replay.html').read_text() == html
+
+
+@pytest.mark.parametrize('mode', ['recorded', 'live'])
+async def test_multiturn_request_profiles_match_wire(tmp_path, tokenizer_path, mode):
+    source, database = tmp_path / 'conversation.jsonl', tmp_path / 'conversation.db'
+    _write(source, {'id': 'conversation', 'conversations': [
+        {'from': 'human', 'value': 'first'}, {'from': 'gpt', 'value': 'recorded-first'},
+        {'from': 'human', 'value': 'second'}, {'from': 'gpt', 'value': 'recorded-second'},
+    ]})
+    requests = []
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, 'sharegpt', {'tokenizer_path': str(tokenizer_path),
+                                            'multi_turn': True, 'live_continuation': mode == 'live'},
+                         str(server.make_url('')), database)
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    finally:
+        await server.close()
+    assert run.status == 'succeeded'
+    reader = SQLiteResultReader(database)
+    rows = await asyncio.to_thread(reader.turn_records, run.id)
+    for row, sent in zip(rows, requests, strict=True):
+        profile = row['measurements']['request']['profile']
+        assert profile['message_count'] == len(sent['messages'])
+        assert profile['text_chars'] == sum(len(m['content']) for m in sent['messages'])
+        assert profile['system_chars'] == profile['system_tokens_estimate'] == 0
+        assert profile['context_mode'] == mode
+    assert rows[1]['measurements']['request']['profile']['history_message_count'] == 2
+
+
+async def test_controlled_request_analysis_changes_one_factor(tmp_path, tokenizer_path):
+    # The cache cases deliberately use identical request bodies. Only the mock
+    # service's reported cache usage differs; no cache speedup is assumed.
+    variants = [(8, 16, 0), (32, 16, 0), (128, 16, 0), (8, 4, 0),
+                (8, 64, 0), (8, 16, 4), (8, 16, None)]
+    cases = [case for case in variants for _ in range(3)]
+    source = tmp_path / "controlled.jsonl"
+    source.write_text("".join(json.dumps({
+        "id": str(index), "token_name": str(index), "created": 0,
+        "messages": [{"role": "system", "content": "a b"},
+                     {"role": "developer", "content": "b a"},
+                     {"role": "user", "content": " ".join(["a"] * (input_tokens - 4))}],
+        "input_tokens": input_tokens, "output_tokens": output_tokens,
+        "requested_output_tokens": output_tokens,
+    }) + "\n" for index, (input_tokens, output_tokens, _) in enumerate(cases)))
+    received = []
+
+    async def complete(request):
+        body = await request.json()
+        input_tokens, output_tokens, cached = cases[len(received)]
+        received.append(body)
+        assert sum(len(message["content"].split()) for message in body["messages"]) == input_tokens
+        assert body["max_tokens"] == output_tokens
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await asyncio.sleep(0.003)
+        for _ in range(output_tokens):
+            await response.write(b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n')
+            await asyncio.sleep(0.002)
+        usage: dict[str, int | dict[str, int]] = {"prompt_tokens": input_tokens, "completion_tokens": output_tokens,
+                 "total_tokens": input_tokens + output_tokens}
+        if cached is not None:
+            usage["prompt_tokens_details"] = {"cached_tokens": cached}
+        final = {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}
+        await response.write(("data: " + json.dumps(final) + "\n\n").encode())
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    database, report = tmp_path / "controlled.db", tmp_path / "controlled.html"
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {"tokenizer_path": str(tokenizer_path)},
+                         str(server.make_url("")), database)
+        config["name"] = "MOCK · 单因素请求分析 / 不代表真实模型性能"
+        config["pipeline"]["selector"]["settings"]["limit"] = len(cases)
+        config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": len(cases)}
+        config["pipeline"]["exporter"] = {"plugin": "html", "settings": {"output": str(report)}}
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    assert run.status == "succeeded" and len(received) == len(cases)
+    assert received[0] == received[15] == received[18]
+    reader = SQLiteResultReader(database)
+    rows = await asyncio.to_thread(reader.turn_records, run.id)
+    for row, (input_tokens, output_tokens, cached) in zip(rows, cases, strict=True):
+        assert row["usage"]["prompt_tokens"] == input_tokens
+        assert row["usage"]["completion_tokens"] == output_tokens
+        assert row["usage"].get("cached_tokens") == cached
+        assert row["measurements"]["request"]["profile"]["system_tokens_estimate"] == 2
+    trial = (await asyncio.to_thread(reader.trials, run.id))[0]
+    groups = await asyncio.to_thread(reader.grouped_metrics, run.id, trial["trial_id"])
+    overall = [g for g in groups if g.window == "overall" and g.metric == "e2e"]
+    outputs = {g.dimensions[0][1]: g for g in overall
+               if len(g.dimensions) == 1 and g.dimensions[0][0] == "output_tokens"}
+    assert set(outputs) == {"[4,8)", "[16,32)", "[64,128)"}
+    assert outputs["[4,8)"].sample_count == outputs["[64,128)"].sample_count == 3
+    high, low = outputs["[64,128)"].statistics["am"], outputs["[4,8)"].statistics["am"]
+    assert high is not None and low is not None and high > low
+    caches = {g.dimensions[0][1]: g.sample_count for g in overall
+              if len(g.dimensions) == 1 and g.dimensions[0][0] == "cache"}
+    assert caches == {"reported_miss": 15, "reported_hit": 3, "unknown": 3}
+    assert report.is_file()

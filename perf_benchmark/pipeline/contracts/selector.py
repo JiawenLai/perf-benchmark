@@ -10,27 +10,12 @@ import duckdb
 import pyarrow as pa
 
 
-SELECTED_SCHEMA = pa.schema(
-    [
-        pa.field("source_order", pa.int64(), nullable=False),
-        pa.field("session_ordinal", pa.int32(), nullable=False),
-        pa.field("session_id", pa.string(), nullable=False),
-        pa.field("turn_id", pa.string(), nullable=False),
-        pa.field("turn_order_key", pa.int64(), nullable=False),
-        pa.field("turn_ordinal", pa.int32(), nullable=False),
-        pa.field("input_kind", pa.string(), nullable=False),
-        pa.field("context_mode", pa.string(), nullable=False),
-        pa.field("request_payload_offset", pa.int64(), nullable=False),
-        pa.field("request_payload_bytes", pa.int64(), nullable=False),
-        pa.field("recorded_response_payload_offset", pa.int64()),
-        pa.field("recorded_response_payload_bytes", pa.int64()),
-        pa.field("estimated_input_tokens", pa.int32(), nullable=False),
-        pa.field("reference_output_tokens", pa.int32()),
-        pa.field("requested_output_tokens", pa.int32()),
-        pa.field("created_at", pa.timestamp("us", tz="UTC")),
-        pa.field("metadata_json", pa.string(), nullable=False),
-    ]
-)
+from perf_benchmark.pipeline.contracts.normalization import NORMALIZED_SCHEMA
+
+# Selection adds identities/order only; all normalized fields retain their types.
+SELECTED_SCHEMA = NORMALIZED_SCHEMA.insert(1, pa.field("session_ordinal", pa.int32(), nullable=False))
+SELECTED_SCHEMA = SELECTED_SCHEMA.insert(5, pa.field("turn_ordinal", pa.int32(), nullable=False))
+
 
 
 @dataclass(frozen=True, slots=True)

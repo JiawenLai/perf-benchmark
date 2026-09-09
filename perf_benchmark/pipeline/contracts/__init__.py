@@ -20,6 +20,7 @@ from .normalization import (
     compact_json_text as compact_json_text,
     fixed_tokens as fixed_tokens,
     message_tokens as message_tokens,
+    message_profile as message_profile,
     optional_text as optional_text,
     parse_created as parse_created,
     parse_record_settings as parse_record_settings,
@@ -94,11 +95,14 @@ from .saver import (
     SaverPlugin as SaverPlugin,
 )
 from .results import (
+    GroupedMetricRecord as GroupedMetricRecord,
     MetricPoint as MetricPoint,
+    MetricSeries as MetricSeries,
     AttemptResultRecord as AttemptResultRecord,
     MeasurementRecord as MeasurementRecord,
     MetricWindowResultRecord as MetricWindowResultRecord,
     RunRecord as RunRecord,
+    RecordPage as RecordPage,
     ResultRecord as ResultRecord,
     SessionResultRecord as SessionResultRecord,
     TrialFactRecord as TrialFactRecord,
@@ -124,3 +128,5 @@ from .observation import ClockAnchor as ClockAnchor, ObservationSettings as Obse
 from .observation import DiagnosticSource as DiagnosticSource, WriterSnapshot as WriterSnapshot
 
 from .sweep import SloRule as SloRule, SloCheck as SloCheck, SweepRecord as SweepRecord
+
+from perf_benchmark.core.profiles import RequestProfile as RequestProfile, Continuation as Continuation

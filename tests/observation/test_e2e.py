@@ -16,7 +16,7 @@ from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.pipeline.contracts.results import (
-    AttemptResultRecord, MeasurementRecord, MetricPoint, MetricWindowResultRecord,
+    AttemptResultRecord, MeasurementRecord, MetricPoint, MetricWindowResultRecord, GroupedMetricRecord,
     RunRecord, SessionResultRecord, TrialFactRecord, TrialResultRecord, TurnResultRecord,
 )
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -25,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("cancel_last", [False, True])
-async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tokenizer_path, cancel_last):
+@pytest.mark.parametrize("trace_enabled", [False, True])
+async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tokenizer_path, cancel_last, trace_enabled):
     headers, spans = [], []
     stack = os.getenv("PERF_BENCHMARK_OBSERVATION_STACK", "")
     second_started = asyncio.Event()
@@ -89,7 +90,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     path = tmp_path / "run.db"
     stages["saver"]["settings"]["path"] = str(path)
     config["observation"] = {
-        "enabled": True, "port": 0, "discovery_dir": str(discovery),
+        "enabled": True, "trace_enabled": trace_enabled, "port": 0, "discovery_dir": str(discovery),
         "advertise_host": "host.docker.internal" if stack == "1" else "127.0.0.1", "sample_rate": 1, "host": "0.0.0.0" if stack == "1" else "127.0.0.1",
         "otlp_endpoint": str(server.make_url("/v1/traces")),
     }
@@ -146,7 +147,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
             break
     assert {type(change.record) for change in changed} == {
         RunRecord, TrialResultRecord, TrialFactRecord, SessionResultRecord, TurnResultRecord,
-        AttemptResultRecord, MeasurementRecord, MetricWindowResultRecord, MetricPoint,
+        AttemptResultRecord, MeasurementRecord, MetricWindowResultRecord, MetricPoint, GroupedMetricRecord,
     }
     assert all(change.run_id == run.id for change in changed)
     assert all(change.trial_id is not None for change in changed
@@ -158,6 +159,13 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     attempts = await asyncio.to_thread(reader.attempt_records, run.id)
     assert len(attempts) == 3
     assert sum(row["status"] == "cancelled" for row in attempts) == int(cancel_last)
+    if not trace_enabled:
+        assert headers == [None, None, None] and spans == []
+        assert all(row["measurements"]["trace_context"] is None for row in attempts)
+        observation = await asyncio.to_thread(reader.measurements, run.id, scope="run", scope_id=run.id)
+        assert observation["observation"]["clock"]["uncertainty_ns"] >= 0
+        assert b"TOP_SECRET" not in path.read_bytes()
+        return
     assert len(headers) == 3 and all(value and value.endswith("-01") for value in headers)
     assert headers[0].split("-")[1] == headers[1].split("-")[1]
     assert headers[0].split("-")[2] != headers[1].split("-")[2]
@@ -168,6 +176,9 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
         identity = measurement["trace_context"]
         span = exported[identity["span_id"]]
         attributes = {a.key: a.value for a in span.attributes}
+        assert attributes["benchmark.request.model"].string_value == measurement["profile"]["model"]
+        assert attributes["benchmark.request.body_bytes"].int_value == measurement["profile"]["body_bytes"]
+        assert attributes["benchmark.usage.cache_availability"].string_value == "unknown"
         assert span.trace_id.hex() == identity["trace_id"]
         assert span.parent_span_id.hex() == identity["parent_span_id"]
         assert identity["parent_span_id"] in exported

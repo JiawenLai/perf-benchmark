@@ -184,7 +184,7 @@ async def test_executor_receives_frozen_live_history_snapshots(trial_context):
     await engine.close()
 
     assert observed[0] == {}
-    assert observed[1] == {"first": b'{"role":"assistant","content":"answer"}'}
+    assert observed[1]["first"].payload == b'{"role":"assistant","content":"answer"}'
 
 
 async def test_execution_engine_skips_prepare_when_already_cancelled(trial_context):
@@ -293,6 +293,9 @@ async def test_execution_engine_bounds_ready_requests_to_concurrency(trial_conte
             break
         await asyncio.sleep(0.001)
     assert maximum == 4
+    # Two executing Attempts plus two ready bodies must not count queued preparation as in-flight.
+    assert engine.diagnostics()["in_flight"] == 2
+    assert engine.diagnostics()["request_pending"] == 3
     release_execution.set()
     await asyncio.gather(*tasks)
     await engine.close()
@@ -369,6 +372,6 @@ async def test_cancellation_closes_each_attempt_phase(phase, trial_context):
     await asyncio.wait_for(task, 1)
 
     assert session.turns[1].status == "pending"
-    assert engine.in_flight == engine.active_sessions == 0
+    assert engine.occupancy["in_flight"] == engine.occupancy["active_sessions"] == 0
     assert metrics.completed == ["turn-0"]
     await engine.close()

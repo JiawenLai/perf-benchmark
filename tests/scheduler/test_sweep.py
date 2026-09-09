@@ -1,5 +1,10 @@
 """Search decisions are tested against controlled measurements, never HTTP timing."""
 import asyncio
+from contextlib import AbstractAsyncContextManager
+from unittest.mock import create_autospec
+
+from perf_benchmark.pipeline.contracts.scheduler import SessionRunner
+from perf_benchmark.pipeline.scheduling import SchedulerBase
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -34,6 +39,7 @@ def plugin(*, search=None, values=None, rules=None, repetitions=1, name="single-
     instance = create_registry().bind("scheduler", name, {
         "sweep": sweep, "repetitions": repetitions, **settings,
     }).plugin
+    assert isinstance(instance, SchedulerBase)
     instance.validate_metrics(StandardMetrics({}))
     return instance
 
@@ -41,6 +47,9 @@ def plugin(*, search=None, values=None, rules=None, repetitions=1, name="single-
 class Trials:
     def __init__(self):
         self.records = []
+
+    def open(self, plan, strategy) -> AbstractAsyncContextManager[TrialExecution]:
+        raise AssertionError("test must supply Trial execution")
 
     async def record_sweep(self, record):
         self.records.append(record)
@@ -50,7 +59,7 @@ def outcome(value, ordinal, *, count=1000):
     identity = f"trial-{ordinal}"
     points = tuple(
         MetricPoint("trial", identity, "overall", metric, stat, amount, unit,
-                    "standard-window-v6", "available", None, "test", count, count, 0)
+                    "standard-window-v7", "available", None, "test", count, count, 0)
         for metric, stat, amount, unit in (
             ("ttft", "am", value / 10, "s"),
             ("tpot", "am", value * 2, "ms"),
@@ -197,7 +206,10 @@ async def test_tool_timeout_is_not_a_search_budget(monkeypatch):
 
 
 def test_trial_outcome_is_inaccessible_until_commit():
-    execution = TrialExecution(None, None)
+    async def sessions():
+        for session in ():
+            yield session
+    execution = TrialExecution(sessions(), create_autospec(SessionRunner, instance=True))
     with pytest.raises(RuntimeError, match="commit"):
         _ = execution.outcome
 
@@ -233,7 +245,7 @@ def test_search_slo_can_consume_derived_goodput_metric():
         "value",
         0.995,
         "ratio",
-        "standard-window-v6",
+        "standard-window-v7",
         "available",
         None,
         "goodput_slo",
@@ -270,6 +282,7 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
     else:
         sweep["values"] = values
     instance = create_registry().bind("scheduler", name, {**settings, "sweep": sweep}).plugin
+    assert isinstance(instance, SchedulerBase)
     instance.validate_metrics(StandardMetrics({}))
     plans, facts = [], []
 
@@ -293,7 +306,7 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
                         lease.release()
                 async def cancel(self, session, reason):
                     pass
-                def record_queue(self, *args):
+                def record_queue(self, kind, value):
                     pass
                 def record_scheduling(self, fact):
                     facts.append(fact)

@@ -40,6 +40,9 @@ def capture(command):
     delay = int(os.environ.get("CAPTURE_DELAY_SECONDS", "60"))
     if not 1 <= duration <= 300 or not 0 <= delay <= 3600:
         raise ValueError("Capture requires 1..300 seconds and delay 0..3600 seconds")
+    diagnostic_run_id = os.environ.get("DIAGNOSTIC_RUN_ID") or None
+    if diagnostic_run_id is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", diagnostic_run_id):
+        raise ValueError("Invalid DIAGNOSTIC_RUN_ID")
     diagnostic_id = str(uuid.uuid4())
     output = Path("/reports") / diagnostic_id
     output.mkdir(parents=True, exist_ok=False)
@@ -48,8 +51,8 @@ def capture(command):
         "nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader",
     ], text=True, timeout=15).splitlines()
     metadata = {
-        "schema": "nsight-systems-summary-v1", "diagnostic_id": diagnostic_id,
-        "benchmark_run_id": run_id, "mode": "diagnostic", "nsys_version": version,
+        "schema": "nsight-systems-summary-v2", "diagnostic_id": diagnostic_id,
+        "benchmark_run_id": run_id, "diagnostic_run_id": diagnostic_run_id, "mode": "diagnostic", "nsys_version": version,
         "host": os.environ["DIAGNOSTIC_HOST"], "gpu_uuids": gpus,
         "association": "run-host-time-window", "started_unix_ns": time.time_ns(),
         "requested_delay_seconds": delay, "requested_duration_seconds": duration,

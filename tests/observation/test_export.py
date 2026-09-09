@@ -48,7 +48,8 @@ def public_record(scope, row):
     record_type = TurnResultRecord if scope == "turn" else AttemptResultRecord
     defaults = dict(id=row["turn_id"], ordinal=0, started_at=None, finished_at=None,
                     estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
-                    error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={})
+                    error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={},
+                    output_timestamps_ns=())
     values = {**defaults, **row}
     return record_type(**freeze_snapshot({field.name: values[field.name] for field in fields(record_type)}))
 
@@ -110,7 +111,7 @@ def test_successful_retry_retains_parent_for_unsampled_error():
     assert span.start_time == CLOCK.unix(500_000_000)
 
 
-def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
+async def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
     registry = CollectorRegistry()
     telemetry = Telemetry(registry)
     queue = SpanQueue(None, telemetry)
@@ -119,14 +120,14 @@ def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculating():
     # A different Metrics implementation owns this value; Observer must not derive 3s from timestamps.
     row["metrics"]["e2e"]["statistics"]["value"] = .123
     page = ResultPage((ResultChange(1, ("turn", 1), public_record("attempt", row), 1, "run", "trial"),), ResultCursor("db", 1), 1, "test-contract")
-    observer.consume(page)
-    observer.consume(page)
+    await observer.consume(page)
+    await observer.consume(page)
     labels = {"run": "run", "trial": "trial", "scope": "attempt", "status": "succeeded"}
     assert registry.get_sample_value("perf_benchmark_completed_total", labels) == 1
     assert registry.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
     rebuilt = CollectorRegistry()
     other = ResultObserver(Telemetry(rebuilt), queue, ObservationSettings())
-    other.consume(page)
+    await other.consume(page)
     assert rebuilt.get_sample_value("perf_benchmark_e2e_seconds_sum", labels) == .123
 
 
@@ -212,6 +213,33 @@ async def test_export_failure_does_not_add_another_retry_loop():
     assert registry.get_sample_value("perf_benchmark_trace_export_failures_total") == 1
 
 
+@pytest.mark.parametrize("pressure", ("count", "bytes"))
+async def test_export_wakes_when_waiting_batch_fills(pressure):
+    entered = ThreadEvent()
+
+    class Exporter:
+        def export(self, spans):
+            entered.set()
+            return SpanExportResult.SUCCESS
+
+    queue = SpanQueue(Exporter(), Telemetry(CollectorRegistry()))
+    span = required_span("attempt", record(), "run")
+    queue.offer(*span)
+    if pressure == "bytes":
+        queue.byte_limit = queue.bytes * 5
+    sender = asyncio.create_task(queue.run())
+    try:
+        await asyncio.sleep(0)  # Sender begins waiting for a partial batch.
+        for _ in range(255 if pressure == "count" else 2):
+            queue.offer(*span)
+        assert await asyncio.to_thread(entered.wait, .5), "full batch slept instead of exporting"
+        assert not queue.incomplete
+    finally:
+        queue.closing = True
+        await sender
+    assert queue.count == queue.bytes == 0
+
+
 async def test_priority_batches_leave_capacity_for_normal_samples(monkeypatch):
     received = []
 
@@ -233,3 +261,37 @@ async def test_priority_batches_leave_capacity_for_normal_samples(monkeypatch):
     assert len(received) == 330
     assert received[3].attributes["sampling.reason"] == "head"
     assert queue.count == queue.bytes == 0
+
+
+async def test_timeline_buckets_do_not_create_prometheus_label_cardinality():
+    from perf_benchmark.pipeline.contracts.results import MetricPoint
+    registry = CollectorRegistry()
+    observer = ResultObserver(Telemetry(registry), None, ObservationSettings())
+    points = [MetricPoint('trial','trial',f'timeline:{i}', 'ttft','p99',.1,'s','test','available',None,'test') for i in range(100)]
+    await observer.consume(ResultPage(tuple(ResultChange(i+1,(p.window,),p,1,'run','trial') for i,p in enumerate(points)),ResultCursor('db',100),100,'test'))
+    assert observer.sequence == 100
+    assert not [sample for metric in registry.collect() for sample in metric.samples if 'window' in sample.labels]
+
+
+async def test_trace_page_allows_sender_to_run_before_page_is_consumed():
+    telemetry = Telemetry(CollectorRegistry())
+    queue = SpanQueue(None, telemetry)
+    observer = ResultObserver(telemetry, queue, ObservationSettings(trace_enabled=True))
+    assert observer.builder is not None
+    observer.builder.clock = CLOCK
+    row = public_record("attempt", record())
+    page = ResultPage(tuple(ResultChange(i, ("turn", i), row, 1, "run", "trial")
+                            for i in range(1, 501)), ResultCursor("db", 500), 500, "test-contract")
+    observed = []
+
+    async def sender():
+        await queue.wake.wait()
+        observed.append(observer.sequence)
+
+    task = asyncio.create_task(sender())
+    try:
+        await observer.consume(page)
+        await task
+        assert 0 < observed[0] < 500, "one synchronous page starved the export task"
+    finally:
+        task.cancel()

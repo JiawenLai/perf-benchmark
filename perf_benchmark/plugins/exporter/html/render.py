@@ -1,0 +1,239 @@
+"""Page committed results and stream a body-free, script-safe projection to disk."""
+
+from collections.abc import Mapping
+from dataclasses import fields, is_dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import orjson
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from perf_benchmark.core.models import thaw_snapshot
+
+from perf_benchmark.pipeline.contracts import (
+    AttemptResultRecord,
+    GroupedMetricRecord,
+    MeasurementRecord,
+    MetricPoint,
+    MetricWindowResultRecord,
+    RunRecord,
+    TrialResultRecord,
+    TurnResultRecord,
+)
+
+
+def plain(value):
+    if is_dataclass(value):
+        return {f.name: plain(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [plain(item) for item in value]
+    return value
+
+
+def projection(record, trial_id):
+    """Explicit allowlists: never embed metadata, request content, headers or errors."""
+    common = {"trial_id": trial_id}
+    if isinstance(record, RunRecord):
+        return {
+            "kind": "run",
+            **{
+                name: getattr(record, name)
+                for name in (
+                    "id",
+                    "name",
+                    "status",
+                    "created_at",
+                    "started_at",
+                    "finished_at",
+                    "counts",
+                )
+            },
+        }
+    if isinstance(record, TrialResultRecord):
+        return {
+            "kind": "trial",
+            **{
+                name: getattr(record, name)
+                for name in (
+                    "id",
+                    "name",
+                    "ordinal",
+                    "status",
+                    "started_at",
+                    "finished_at",
+                    "turn_count",
+                    "succeeded_turns",
+                    "failed_or_cancelled_turns",
+                )
+            },
+        }
+    if isinstance(record, (TurnResultRecord, AttemptResultRecord)):
+        attempt = isinstance(record, AttemptResultRecord)
+        names = (
+            (
+                "turn_id",
+                "attempt",
+                "status",
+                "error_origin",
+                "scenario_passed",
+                "trigger_ns",
+                "decision_ns",
+                "applied_ns",
+            )
+            if attempt
+            else (
+                "id",
+                "session_id",
+                "ordinal",
+                "status",
+                "started_at",
+                "finished_at",
+                "estimated_input_tokens",
+                "reference_output_tokens",
+                "requested_output_tokens",
+                "scenario_passed",
+            )
+        )
+        data = {
+            name: str(value) if name.endswith("_ns") and value is not None else value
+            for name in names
+            for value in (getattr(record, name),)
+        }
+        request = record.measurements if attempt else record.measurements["request"]
+        data["request"] = {
+            key: str(value) if key.endswith("_ns") and value is not None else value
+            for key, value in request.items()
+            if key
+            in {
+                "attempts",
+                "response_mode",
+                "target_ns",
+                "offered_ns",
+                "admitted_ns",
+                "started_ns",
+                "first_output_ns",
+                "last_output_ns",
+                "response_completed_ns",
+                "result_ready_ns",
+                "http_status",
+                "output_event_count",
+                "output_chars",
+                "finish_reason",
+                "output_kind",
+                "trace_context",
+                "profile",
+            }
+        }
+        data["usage"] = {
+            key: value
+            for key, value in record.usage.items()
+            if key in {"prompt_tokens", "completion_tokens", "cached_tokens", "total_tokens"}
+        }
+        data["metrics"] = record.metrics
+        return {"kind": "attempt" if attempt else "turn", **common, **data}
+    if isinstance(record, (MetricPoint, MetricWindowResultRecord)) and record.window.startswith("timeline:"):
+        return None
+    if isinstance(record, (MetricPoint, MetricWindowResultRecord, GroupedMetricRecord)):
+        kind = (
+            "point"
+            if isinstance(record, MetricPoint)
+            else "group"
+            if isinstance(record, GroupedMetricRecord)
+            else "window"
+        )
+        return {"kind": kind, **common, **{f.name: plain(getattr(record, f.name)) for f in fields(record)}}
+    if isinstance(record, MeasurementRecord) and record.name == "observation":
+        assert isinstance(record.value, Mapping)
+        observation = thaw_snapshot(record.value)
+        settings = observation.get("settings", {})
+        assert isinstance(settings, Mapping)
+        targets = settings.get("targets", {})
+        assert isinstance(targets, Mapping)
+        clock = observation.get("clock", {})
+        assert isinstance(clock, Mapping)
+        return {
+            "kind": "observation",
+            "clock": {key: str(value) for key, value in clock.items()},
+            "targets": {
+                kind: [
+                    {
+                        key: value
+                        for key, value in target.items()
+                        if key
+                        in {
+                            "address",
+                            "service_name",
+                            "engine",
+                            "model",
+                            "version",
+                            "scheme",
+                            "metrics_path",
+                        }
+                    }
+                    for target in targets.get(kind, ())
+                ]
+                for kind in ("engines", "gpu", "profiles")
+            },
+        }
+    return None
+
+
+def script_json(value):
+    return (
+        orjson.dumps(plain(value))
+        .decode()
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+
+
+def render_report(run_id, results, path, grafana_url=""):
+    summary = results.summary(run_id)
+    if summary["status"] not in {"succeeded", "failed", "cancelled"}:
+        raise ValueError("offline report requires a terminal Run; retry after execution finishes")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    environment = Environment(
+        loader=FileSystemLoader(Path(__file__).parent), autoescape=select_autoescape(["html"])
+    )
+    template = environment.get_template("report.html")
+    # Keep any existing report intact until a complete reader replay succeeds.
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".report-",
+            suffix=".html",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(
+                template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url)
+            )
+            cursor = None
+            while True:
+                page = results.read_changes(cursor, limit=500)
+                batch = []
+                for change in page.changes:
+                    if change.run_id != run_id or change.sequence != change.version:
+                        continue
+                    record = projection(change.record, change.trial_id)
+                    if record is not None:
+                        batch.append(record)
+                if batch:
+                    stream.write('<script type="application/json" class="result-page">')
+                    stream.write(script_json(batch))
+                    stream.write("</script>\n")
+                cursor = page.cursor
+                if page.cursor.sequence >= page.high_watermark:
+                    break
+            stream.write("<script>initializeReport();</script></body></html>\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

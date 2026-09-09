@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.context import SelectorContext
 import pyarrow as pa
 import pytest
 
@@ -54,7 +56,7 @@ async def test_selector_groups_interleaved_turns_and_keeps_complete_session(
         events=run_ctx.events,
     ).select(
         _source(rows),
-        run_ctx.selector_context(),
+        SelectorContext(run_ctx.cancellation),
     )
     selected = []
     for batch in output.batches:
@@ -87,7 +89,7 @@ async def test_selector_uses_strict_boundaries_and_session_limit(run_context) ->
         events=run_ctx.events,
     ).select(
         _source(rows),
-        run_ctx.selector_context(),
+        SelectorContext(run_ctx.cancellation),
     )
     selected = [
         row
@@ -110,7 +112,7 @@ async def test_selector_rejects_duplicate_turn_order_and_short_supply(
         TokenLengthSelector(parse_settings(dict(run_ctx.binding("selector").settings))),
         events=run_ctx.events,
     )
-    ctx = run_ctx.selector_context()
+    ctx = SelectorContext(run_ctx.cancellation)
     with pytest.raises(ValueError, match="ambiguous"):
         await host.select(
             _source([_row(0, "s", 1, (21, 2)), _row(1, "s", 1, (22, 3))]),

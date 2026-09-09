@@ -1,0 +1,197 @@
+# Run 统一观测
+
+Grafana 从 `/d/perf-runs` 进入。列表来自结果目录的 SQLite，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
+
+## 部署与本地启动
+
+标准 Docker 部署见 [部署说明](../deploy/README.md)。Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 与 Business Variable 4.1.0 固定版本；Infinity 使用后端 JSON 解析，禁用自动翻完全部分页。查询服务与工具分进程，共享只读结果卷，不发布宿主机端口。
+
+本地使用现有结果目录：
+
+```bash
+uv run perf-benchmark results serve --root /absolute/results \
+  --host 127.0.0.1 --port 8088 \
+  --prometheus-url http://127.0.0.1:9090 --loki-url http://127.0.0.1:3100 --tempo-url http://127.0.0.1:3200
+```
+
+Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://results:8088`。非标准部署须同步设置可达地址及 Infinity allowedHosts。目录必须存在；结果只读挂载必须包含 SQLite 与 WAL，不要把运行中的单个 `.db` 复制出来查询。
+
+## 页面和时间语义
+
+- **一个 Run 页面**：按测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端五个来源分区；请求详情与完整统计表在测试结果分区展开。默认 5 秒刷新。
+- **正式结果**：时间曲线来自 SQLite 的已提交固定桶；原五窗口终态统计仍可通过 Metrics API 和离线报告读取，不随框选时段重算。
+- **请求下钻**：列表按执行区间与所选时段求交，每页 50 条，按 Trial / Session / Turn 稳定排序；未完成、未提交请求不冒充已完成结果。点击 Turn 在本页选择详情，所有 Attempt 分开显示。
+
+## Trace 与 Nsight
+
+`observation.enabled: true` 启用基础观测，`observation.trace_enabled` 默认 `false`。关闭 Trace 时不创建请求 TraceContext、不传播请求 Trace Header、不构造或导出 Span；SQLite、时钟锚点与基础指标继续工作。诊断时显式设为 `true`，沿用原采样策略。已有结果无法补造当时没有的服务端 Span。
+
+页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近 24 小时的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
+
+Prometheus、Tempo、Loki 保留 24 小时。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite。超出保留期仍可读取正式结果和请求；不重放趋势来冒充原发生时间。Trace 查询为空不等于请求未执行。
+
+## 只读接口
+
+HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL。查询在线程中执行，最多 4 个并发读取，等待上限 32，超限返回 503。目录索引为内存缓存，每 5 秒刷新，重启可重建；重复 Run ID 返回 409，不能静默选库。
+
+| 路径 | 内容 |
+| --- | --- |
+| `/api/runs` | `search`、`status`、`page`；Run 列表 |
+| `/api/runs/{id}` | Run 时间、状态、恢复时间范围链接 |
+| `/api/runs/{id}/trials` | Trial 时间、状态 |
+| `/api/runs/{id}/stages` | 八个 Stage 的 Run 级起止事件、状态与单调时钟耗时；不受 Trial/时间筛选裁切 |
+| `/api/runs/{id}/metrics` | 原有正式指标，`trial` 可选 |
+| `/api/runs/{id}/requests` | `trial`、`status`、`turn_id`、`from`/`to` Unix 毫秒、`offset`、`page_size` |
+| `/api/runs/{id}/turn` | `turn_id`，Turn 详情 |
+| `/api/runs/{id}/attempts` | `turn_id`、`offset`、`page_size`，所有 Attempt 分页 |
+| `/api/runs/{id}/groups` | 已持久化画像分组，`trial` 可选 |
+| `/api/runs/{id}/targets` | 已声明的关联目标 |
+| `/api/runs/{id}/coverage` | 采集覆盖；按所选时间查询外部 Prometheus |
+| `/api/runs/{id}/diagnostics` | Nsight 关联记录，`capture` 可选 |
+| `/api/runs/{id}/annotations` | Trial/准备阶段，`diagnostics=true` 增加本 Run 采集区间与最多 50 条已导出 Trace 标记 |
+
+Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader 返回原有指标与 unavailable/reason，HTTP 层不复制公式。接口对元数据使用白名单，不返回鉴权 Header、请求/响应正文或原始错误。
+
+## 验证边界
+
+浏览器模拟数据用于界面跳转、筛选、分页和空状态验证；不能证明真实服务、DCGM 或跨机器时钟同步。性能命令 `uv run python benchmarks/observation.py --dashboard --output /tmp/run-observation.json` 对照相同负载的无观测、基础观测、基础观测加每 5 秒页面查询三个状态，保留每轮数据及现有判定门槛。刷新负载调用真实 HTTP 服务/SQLite，浏览器渲染与完整平台资源开销需另外评估。
+
+时间链接使用 Grafana 的 [全局时间变量](https://grafana.com/docs/grafana/latest/visualizations/dashboards/variables/global-variables/)，`__from`/`__to` 为 Unix 毫秒，`__timezone` 保持当前显示时区。
+
+## 单页五个来源分区与已提交时间桶
+
+当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页按顺序包含测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端五个来源分区；桌面双列，小屏由 Grafana 自动堆叠。曲线分布统计默认 mean / p90。所有图表共用 Grafana 时间范围和 tooltip，框选一次作用于全页。页底折叠区包含请求表、画像、所有 Attempt、Trace 和 Nsight；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。
+
+Standard Metrics 新增 `timeline:<start_ns>`：按单调时钟对齐的固定 10 秒桶。请求延迟、token 长度和请求 prefill/decode throughput 按**最终 Attempt 请求开始时间**归桶，仅统计成功 Turn；ITL 分布使用该 cohort 的每个原始输出事件间隔，不能用请求均值的分位数替代。请求 prefill throughput 仍是 prompt tokens / TTFT，包含该请求的客户端等待；不声称是 GPU 纯 prefill 速度。总体 token throughput 按响应完成时间归桶，分母固定 10 秒，首尾不满桶的空闲部分也计入；实际在途并发为桶内时间加权值。运行中尚未覆盖完整桶时并发点标记 `bucket_in_progress`，不把最近占用值外推到未来；终态仅在最后占用为 0 时将桶内剩余时间计为空闲。
+
+每个桶含 mean、P50、P90、P95、P99、min、max，以及原有来源、单位、有效/缺失样本数。它们由 Metrics 的既有 DuckDB 输入派生，经原 Metrics → Saver 队列提交 SQLite；HTTP 层不计算指标。最多每秒发布一次、每次最多四个 dirty 桶，Trial 收尾补齐剩余桶。长请求完成后会回填开始桶，因此运行中曲线是已提交样本，不能当作完整终态统计。没有请求的延迟桶为 unavailable；不补零。旧五窗口及 comparison 公式不变，时间桶不参加它们的平均或比较。
+
+`/api/runs/{id}/series` 接受 `metric`、`statistics`（逗号分隔）、`trial`、`from`/`to`。返回真实桶时间和已持久化点。每次最多读取 10,000 点；超过上限明确要求缩短时间范围或选择一个 Trial，拒绝静默截断图表。缺少持久化时钟锚点时返回 `clock_not_observed`，不伪造墙钟位置。时间桶不会再导出为 Prometheus 标签，避免每桶增加永久时间序列；Console/离线 HTML 汇总也不混入时间桶。
+
+分布统计选择同时作用于客户端分布与服务端 Histogram。服务端仅支持 mean 与近似 P50/P90/P95/P99，无原始 min/max；选择不支持的统计会没有曲线。Gauge、Counter rate 保持原生含义，不转换成请求统计。服务面板保留实例、模型、rank 等标签，不跨实例平均分位数。PD 传输、Speculative、HiCache 和 LMCache 只有目标实际暴露对应指标时才显示。当前 LMCache 面板针对 `lmcache:` 原生指标；MP 模式使用独立的 `lmcache_mp_*` 指标及启用方式，不能将二者当作别名。
+
+## 输出事件估计
+
+客户端新增 `output_tokens_per_event_estimate = (completion_tokens − 1)/(output_event_count − 1)` 与 `speculative_acceptance_proxy = 1 − 1/output_tokens_per_event_estimate`。沿用首事件近似一个 token 的假设；`output_event_count` 是协议非空输出事件数，不是 TCP/HTTP 原始 chunk 数。合包、服务 flush 策略和 speculative decoding 都可能改变这个值，因此只标为 `estimated_protocol_events`，不能推断是否开启投机，也不是服务端 draft token 接受率。
+
+只对流式文本、usage 报告 completion tokens、事件数大于一且 completion tokens 不小于事件数的样本计算。非流式、非文本、usage 缺失、事件不足或事件多于 token 均保留具体 unavailable reason，不夹紧为 0、不伪造成功样本。Turn/Attempt 保留各自估计，Trial 与时间桶提供可用样本分布。schema 11 / `standard-window-v7` 声明这次新增的测量语义；旧库直接拒绝。
+
+指标名称依据 [vLLM Production Metrics](https://docs.vllm.ai/en/latest/usage/metrics/)、[vLLM speculative metrics 源码](https://github.com/vllm-project/vllm/blob/main/vllm/v1/spec_decode/metrics.py)、[SGLang Metrics Collector](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/observability/metrics_collector.py) 和 [LMCache Metrics Reference](https://docs.lmcache.ai/production/observability/metrics.html)。部署版本缺少指标时留空，不用其他名字静默替代。
+
+## Stage Event 与阶段耗时
+
+客户端模块的两张表展示八个 Stage 的 `started` 与唯一终态 `completed/failed/cancelled`。
+`Run.measurements.stages` 由 Coordinator 的生命周期所有者维护，使用既有
+`SaverRuntime.write_run_measurement("stages", ...)` 提交有界快照。无需启用 Observation 或请求 Trace。
+HTTP 从 ResultReader 的 Run measurements 读取，直接展示持久化 `duration_s`，不在查询端重算或
+按当前墙钟推算运行中耗时。开始/结束墙钟用于查看发生时间；持续时间只使用两个单调时间戳之差。
+墙钟回拨可能使显示的 Terminal event 早于 Started event，但不会改变持续时间。
+
+| Stage | 生命周期区间 |
+| --- | --- |
+| loader | Source 打开前到准备完成；包含流式消费期间的等待 |
+| normalization | 创建规范化流前到准备完成；包含上游等待与下游消费 |
+| selector | 消费规范化流前到不可变 plans 解码完成 |
+| executor | 绑定运行执行能力前到全部 Trial 调度返回，包含 runtime 生命周期 |
+| scheduler | 调用 schedule 前到返回，包括 Trial 收尾及调度等待 |
+| metrics | 创建 Metrics runtime 前到最终聚合及 runtime close 完成 |
+| saver | 建库前到正式结果 finalize 完成；不包含后续诊断补记和连接 close |
+| exporter | 调用 export 前到结果校验、artifact 登记与完成事件前 |
+
+这些区间可以重叠，不能相加为 Run 总耗时，也不是线程 CPU 时间或各 Plugin 的独占工作时间。
+尤其 Loader/Normalization/Selector 是流式协作，不能将三者当成三个顺序执行区间。
+每个 Stage 每个 Run 只有一个生命周期样本，因此展示 duration，不制造 P99 或平均值。
+更细的 Metrics/Saver 批处理耗时仍复用既有后台 writer 诊断；不把它们混入生命周期耗时。
+
+每个 Stage 只在开始和终态读单调时钟，成功 Run 共 16 次。阶段快照在已有 writer 队列中提交，
+不会逐请求/逐 Turn/逐 chunk 计时、分配事件或发 IPC，也不增加周期扫描任务。Saver 建立前最多暂存
+八个阶段记录，建库后一次发布当前快照；因此准备阶段的耗时在建库后可查。如果在 Saver 建库前
+失败，仍沿用现有无结果数据库的启动失败边界，不能从之后的 Observer 还原这些记录。
+
+运行中显示 `started`，完成耗时为 null；已有测量但尚未启动的阶段显示 `not_started`；
+未记录阶段测量的 Run 显示 `not_recorded`。这两种情况均不补零或从其他时间字段猜测耗时。
+表格始终展示本 Run 全生命周期，不受请求状态、Trial 或图表框选范围裁切。
+阶段数据新增在现有通用 measurements 中，schema 为 11，请求测量契约仍为 standard-window-v7。
+Exporter 自身的最终耗时在 export 返回后补记；导出过程中的 Reader 自然只能看到其 `started` 状态，
+SQLite 和在线页面在补记提交后可以看到终值。
+
+## Trace 请求时间线
+
+泳道名称使用从 1 开始的 `Trial 1 / Session 23 / Turn 2` 执行序号。悬浮与「时间线请求来源与覆盖」
+表显示来源记录、源 Session/Turn ID 和执行 Turn ID；请求详情链接继续使用完整执行 ID。
+来源记录是 `source_order + 1`，表示 Loader 输入记录顺序，不等于文件物理行号。
+多轮数据可由同一来源记录生成多个 Turn；循环重放同一来源时执行 Session 不同，不合并泳道。
+这些字段从 SQLite 中已有的 Trial、Session 和 Turn metadata 派生，不在收流路径新增命名操作。
+Attempt 已提交但 Turn 终态未提交时，显示 `Turn 未提交（内部 ID）`，来源保持不可用；
+下次查询到 Turn 后显示正式序号与来源，不解析内部 ID 猜测来源。
+
+需要所有请求进入时间线采样范围时，在 Run 配置中设置：
+
+```yaml
+observation:
+  enabled: true
+  trace_enabled: true
+  sample_rate: 1.0
+```
+
+这表示 100% 采样，仍遵守每 Attempt 前 512 个输出事件的保留上限，且仅显示已提交结果。
+命名和来源关联仅增加读取、组装和展示工作；逐事件时间戳的保留、序列化、入库属于新增结果处理量。
+Observation 不参与请求收发计时，但运行中查询与其他活跃请求共享机器资源，常开能力需要配对验证。
+整场 Run 完成后再查询，不会改变已经冻结的正式测量结果。
+
+在 Run 页面展开「请求时间线 · 仅 Trace 开启并采样时采集」。Grafana 原生 State timeline
+复用 Infinity 数据源，每个 request 一条泳道，重试在同一泳道内，悬浮区分 Attempt；共享仪表盘的时间框选、Trial、状态及 Turn ID
+筛选；「时间线页码」控制每页最多 50 个采样 Attempt，面板内再按 20 条泳道分页。若同一请求的重试跨过查询页边界，只显示当前页已加载的 Attempt。
+
+- 橙色 Prefill 采用客户端 TTFT 区间，即 request.start 到 first_output；之后每个绿色色块
+  是一个相邻输出事件间隔，连续组成 first_output 到 last_output 的 Decode 区间。
+  不额外绘制 Decode 泳道或 TPOT 时间段。悬浮显示区间耗时、Attempt 和来自 Metrics 的 TPOT。
+  TPOT 是每输出 token 的平均耗时，只有每个 chunk 恰好一个 token 时才等于 mean(ITL)。
+- 输出间隔展示连续输出事件之间的区间；同一次读取可能得到多个输出事件，零间隔保留
+  在逐次输出表中，不用最小宽度伪造非零持续时间。一次事件可能包含多个 token。
+- 每个已采样 Attempt 最多保存前 512 个时间戳，覆盖表显示保存数、总数和截断状态。
+  截断后的区间以灰色显示，覆盖表的首至末输出总区间仍使用原有 first/last 事实，不把灰色区间画成一条 ITL。
+- 非流式或非文本响应不提供 Prefill/Decode 阶段；不满足正式 ITL 指标条件时，输出事件
+  时间仍只作为原始客户端诊断事实。正式统计不随诊断上限或图表框选重算。
+- 仅展示已提交的终态 Attempt，运行中的请求不会被猜测或外推到现在。Trace 关闭时接口
+  返回 trace_disabled，不读请求分页；未采样的错误/慢请求仍可有概要 Trace，但没有该序列。
+- 所有时间来自同一客户端单调时钟与已持久化 Run 时钟锚点；原始 ns 以字符串展示，避免
+  浏览器整数精度损失。图表使用毫秒时间坐标，不能声称具备纳秒显示精度。
+
+`GET /api/runs/{id}/timeline` 返回 items（区间）、outputs（输出时间点）、coverage（采集完整性）
+与 summary（采样、分页状态），通过 ResultReader.request_page 过滤采样请求并有界读取。
+SQLite schema 11 新增 Attempt 输出时间戳字段；不新增 Run 文件、不新增事件队列、不中转正文。
+
+
+## 完整统计表与均值口径
+
+在「1.1 完整统计表」展开已持久化结果，在表内切换分布统计、均值口径、数量与速率、窗口对比、请求分组、重复测试六个标签页。表旁的 Business Variable 控件选择统计窗口、对比统计量、分组维度和均值指标范围；这些控件不占用全局筛选栏。「统计窗口」独立于图表时段；框选不重算正式指标。所有表从 ResultReader 派生，不在 HTTP 层计算均值、分位数或窗口。
+
+- 分布主表：指标、单位、n、AM、P50/P90/P95/P99、min/max；表头列管理可展开 eligible_n、std、P1/P5/P10。
+- 均值表：AM/TM/HM/TWM；默认仅 TPOT、Prefill/Decode throughput，表旁「均值口径 · 指标范围」可切换为全部分布指标。TPOT 没有 HM，普通分布没有 HM/TWM。TM 按样本值去除两端各10%，不同于 Strip 时间窗口。
+- 标量表：每指标一个 value，不放入分位数列。
+- 五窗口对比：每行指标与统计量，列为五个实际保存的窗口；「窗口对比统计」只选择分布统计量，标量始终使用 value。
+- 请求分组：按「请求分组」选择单维或二维组合；仅展示保存的 TTFT/TPOT/E2E 的 AM/P50/P95/P99，没有 P90。保留 total、eligible、valid 和缺失原因。
+- 重复测试：按 comparison_points 定位比较点，每行是原指标的某个统计量在重复 Trial 间的汇总；CV 无量纲，其余统计使用原指标单位。没有重复结果时为空，不将多个独立 Trial 合成新结果。
+
+单元格显示「不适用」表示没有该统计量；「不可用：原因」表示已声明但无法计算。矩阵使用可还原原始数值的文本，不作有效数字舍入，也不将缺失填零；`/metrics?window=...` 返回原始数值，不受显示格式影响。窗口表显示已保存的起止边界、持续时长、可用性与原因。统计值、窗口不可用时均不回退到 Overall。运行中未提交的最终窗口为空，曲线仍可读取已提交的10秒桶。
+
+`GET /api/runs/{id}/statistics` 接受 trial、window、view、statistic、dimension、search；其中 view 为 distribution / distribution_full / means / means_all / scalar / compare / groups / repetitions。`GET /api/runs/{id}/windows` 返回各 Trial 的正式窗口，排除 timeline 桶。请求和 Attempt 的分页、下钻链接保留统计窗口与表旁控件选择。监控曲线的原始时序可使用 Grafana 面板菜单的 Inspect → Data 查看与下载；它受诊断后端保留期约束，不属于永久保存的正式指标表。
+
+
+### 表内分页与变量作用域
+
+请求列表与所选请求的 Attempt 表采用 Business Table 的 Query 分页，直接更新各自的 offset/page_size 变量；默认每页 50 条，可选 10/20/50/100/1000 条。HTTP 服务与 ResultReader 都限制单页最多 1,000 条。响应中的 pagination 行始终包含 total、offset、page_size，空页也保留真实总数。Infinity 不自动抓取后续页。
+
+请求列表使用 request_offset/request_size，Attempt 使用 attempt_offset/attempt_size；两者互不重置。请求状态或请求 ID 筛选变更重置 request_offset，所选 Turn 变更重置 attempt_offset。输出事件另用 output_page，每页最多 50 个采样 Attempt，与正式 Attempt 表的分页独立。翻页使用插件的局部 URL 更新，保留 Run、Trial、时间范围、统计选择及滚动位置。请求表未启用仅作用于当前页的排序/列过滤，避免将局部结果误认为全局排序。
+
+统计表切换标签在面板内完成。分布与均值表完整展示当前集合；数量与速率、窗口对比、请求分组、重复测试采用已加载汇总结果的 Client 分页，默认每页 20 行，不更改请求 offset。统计窗口、分组维度和均值范围仅参与对应的统计查询；请求列表查询不依赖这些变量。表头的列管理支持选择补充列。
+
+
+## 结果完整性与趋势桶核对
+
+统计表上方的完整性状态以查询开始时已提交的 Run 状态为准。成功 Run 的 Saver finalization 位于 Metrics 最终统计和结果写入完成之后，才标记「最终结果」。Trial 终态记录可能早于最后一批指标提交，因此单个 Trial 结束不会使运行中的 Run 提前显示最终结果。失败和取消统一显示「保留结果」，保留已提交值但不声称完整；当前视图无记录时另标记 `not_recorded`。`/statistics`、`/metrics`、`/series` 使用相同的 `final / in_progress / partial` 完整性语义；完整性与每个指标自身的 availability 是两件事，最终结果仍可能包含不可用指标。
+
+「1.4 趋势桶明细」显示 [开始,结束) 区间、原始值、单位、有效/预期/缺失样本数、来源、公式版本和不可用原因。明细跟随图表时间范围，但不会改变正式统计窗口。曲线标题区分开始时间归桶、完成时间归桶和时间加权并发；点击曲线值可打开对应指标的桶明细。桶明细中 ITL 的 N 是原始输出事件间隔数，不是请求数；未记录的计数显示缺失，不填零。时间轴用持久化时钟锚点转换到 Unix 时间，显示到毫秒，API 另保留字符串形式的单调纳秒边界和锚点不确定度。
+
+迟完成的请求会更新过去的开始桶，时间轴表示该桶 cohort 的统计而非该瞬间所有请求的实时状态。最终测试结论从完整统计表读取，不能平均桶分位数，不能把框选范围内的趋势数据当作重新计算的正式窗口。结果服务仅作读取和显示，不修改 Metrics 公式、测量时间点、统计窗口或持久化事实。

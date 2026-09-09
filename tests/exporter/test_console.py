@@ -29,6 +29,24 @@ def test_console_exporter_rejects_settings():
 class Reader:
     location = "/tmp/results.db"
 
+    def run_record(self, run_id):
+        raise AssertionError("unexpected full Run read")
+
+    def measurements(self, run_id, *, scope, scope_id):
+        raise AssertionError("unexpected measurement read")
+
+    def request_page(self, run_id, **kwargs):
+        raise AssertionError("unexpected request read")
+
+    def grouped_metrics(self, run_id, trial_id):
+        raise AssertionError("unexpected grouped metric read")
+
+    def metric_series(self, run_id, **kwargs):
+        raise AssertionError("unexpected time series read")
+
+    def sweep_records(self, run_id):
+        raise AssertionError("unexpected sweep read")
+
     def run_ids(self):
         return ("run-console",)
 
@@ -60,6 +78,8 @@ class Reader:
                 "name": "batch-128-repetition-1",
                 "ordinal": 0,
                 "status": "succeeded",
+                "started_at": None,
+                "finished_at": None,
                 "error": None,
                 "parameters": {"plugin_private": True},
                 "metadata": {},

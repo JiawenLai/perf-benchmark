@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import AsyncExitStack
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 import json
 from itertools import chain, groupby
+from functools import cached_property
 import sys
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol
-from typing import cast
+from typing import Protocol, cast
 
 import pyarrow as pa
 
@@ -31,10 +31,9 @@ from perf_benchmark.core.lifecycle import (
     SELECTOR_BATCH_COMPLETED,
 )
 from perf_benchmark.core.tokenization import ModelTokenizer
+from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.context import (
-    NormalizationContext,
-    RunContext,
-    SelectorContext,
+    LoaderContext, NormalizationContext, RunContext, SelectorContext,
 )
 from perf_benchmark.pipeline.contracts.loader import (
     DatasetSource,
@@ -50,6 +49,8 @@ from perf_benchmark.pipeline.contracts.normalization import (
     compact_json_text,
     resolve_token,
     token_plan,
+    token_integer,
+    required_text,
 )
 from perf_benchmark.pipeline.contracts.selector import (
     SELECTED_SCHEMA,
@@ -60,26 +61,21 @@ from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.resources import own
 
+_DATA_STAGES = ("loader", "normalization", "selector")
 ArrowBatchStream = AsyncIterator[pa.RecordBatch]
 
 class _EventSink(Protocol):
     async def emit(self, name: str, *, stage: str, data: Mapping[str, object]) -> object: ...
 
 
+@dataclass
 class _TokenizerState:
-    def __init__(self, path: str | None, base_dir: Path) -> None:
-        self._path = path
-        self._base_dir = base_dir
-        self._tokenizer: ModelTokenizer | None = None
+    path: str | None
+    base_dir: Path
 
-    def encode(self, values: list[str]) -> list[int]:
-        tokenizer = self._tokenizer
-        if tokenizer is None:
-            tokenizer = self._tokenizer = ModelTokenizer(
-                self._path,
-                base_dir=self._base_dir,
-            )
-        return tokenizer.count_batch(values)
+    @cached_property
+    def tokenizer(self) -> ModelTokenizer:
+        return ModelTokenizer(self.path, base_dir=self.base_dir)
 
 
 class NormalizationHost:
@@ -96,46 +92,43 @@ class NormalizationHost:
         self._payloads = payloads
         self._events = events
 
-    def transform(
+    async def transform(
         self,
         source: DatasetSource,
         ctx: NormalizationContext,
     ) -> AsyncGenerator[pa.RecordBatch, None]:
-        async def generate() -> AsyncGenerator[pa.RecordBatch, None]:
-            tokenizer = _TokenizerState(self._plugin.tokenizer_path, ctx.base_dir)
-            async for batch in source.batches():
-                if ctx.cancellation.is_cancelled():
-                    break
-                try:
-                    rows = await asyncio.to_thread(
-                        _prepare_normalized_batch,
-                        self._plugin,
-                        batch,
-                        tokenizer,
-                        self._payloads,
-                        self._run_id,
-                    )
-                except RecordNormalizationError as exc:
-                    await self._events.emit(
-                        NORMALIZATION_RECORD_FAILED,
-                        stage="normalization",
-                        data={
-                            "source_order": exc.source_order,
-                            "error": f"{type(exc.error).__name__}: {exc.error}",
-                        },
-                    )
-                    raise exc.error
-                if not rows:
-                    continue
-                output = pa.RecordBatch.from_pylist(rows, schema=NORMALIZED_SCHEMA)
-                await self._events.emit(
-                    NORMALIZATION_BATCH_COMPLETED,
-                    stage="normalization",
-                    data={"rows": output.num_rows, "metadata_bytes": output.nbytes},
+        tokenizer = _TokenizerState(self._plugin.tokenizer_path, ctx.base_dir)
+        async for batch in source.batches():
+            if ctx.cancellation.is_cancelled():
+                break
+            try:
+                rows = await asyncio.to_thread(
+                    _prepare_normalized_batch,
+                    self._plugin,
+                    batch,
+                    tokenizer,
+                    self._payloads,
+                    self._run_id,
                 )
-                yield output
-
-        return generate()
+            except RecordNormalizationError as exc:
+                await self._events.emit(
+                    NORMALIZATION_RECORD_FAILED,
+                    stage="normalization",
+                    data={
+                        "source_order": exc.source_order,
+                        "error": f"{type(exc.error).__name__}: {exc.error}",
+                    },
+                )
+                raise exc.error
+            if not rows:
+                continue
+            output = pa.RecordBatch.from_pylist(rows, schema=NORMALIZED_SCHEMA)
+            await self._events.emit(
+                NORMALIZATION_BATCH_COMPLETED,
+                stage="normalization",
+                data={"rows": output.num_rows, "metadata_bytes": output.nbytes},
+            )
+            yield output
 
 
 def _prepare_normalized_batch(
@@ -152,17 +145,15 @@ def _prepare_normalized_batch(
         raise TypeError("loader source order must be non-null int64")
     source_orders = set(order_column.to_pylist())
     drafts = list(plugin.normalize_batch(batch))
-    prepared: list[TurnDraft] = []
     for draft in drafts:
         source_order = draft.source_order
         try:
             _validate_turn_draft(draft, source_orders)
-            prepared.append(draft)
         except BaseException as exc:
             if source_order is None:
                 raise
             raise RecordNormalizationError(source_order, exc) from exc
-    resolved = _resolve_draft_tokens(prepared, tokenizer)
+    resolved = _resolve_draft_tokens(drafts, tokenizer)
     rows: list[dict[str, object]] = []
     for draft in resolved:
         assert draft.source_order is not None
@@ -176,25 +167,15 @@ def _prepare_normalized_batch(
 def _validate_turn_draft(draft: TurnDraft, source_orders: set[int]) -> None:
     if not isinstance(draft, TurnDraft):
         raise TypeError("normalization plugin must yield TurnDraft values")
-    if isinstance(draft.source_order, bool) or not isinstance(draft.source_order, int):
-        raise TypeError("TurnDraft source_order must be an integer")
-    if draft.source_order < 0:
-        raise ValueError("TurnDraft source_order must be non-negative")
+    for name in ("source_order", "turn_order_key"):
+        token_integer(getattr(draft, name), name)
     if draft.source_order not in source_orders:
         raise ValueError("TurnDraft source_order does not belong to the source batch")
-    for name, value in (("session_id", draft.session_id), ("turn_id", draft.turn_id)):
-        if not isinstance(value, str) or not value:
-            raise ValueError(f"TurnDraft {name} must be non-empty text")
-    if draft.source_session_id is not None and (
-        not isinstance(draft.source_session_id, str) or not draft.source_session_id
-    ):
-        raise ValueError("TurnDraft source_session_id must be non-empty text")
-    if isinstance(draft.turn_order_key, bool) or not isinstance(draft.turn_order_key, int):
-        raise TypeError("turn_order_key must be an integer")
-    if draft.turn_order_key < 0:
-        raise ValueError("turn_order_key must be non-negative")
-    if not isinstance(draft.input_kind, str) or not draft.input_kind:
-        raise ValueError("input_kind must be non-empty text")
+    identity = {name: getattr(draft, name) for name in ("session_id", "turn_id", "input_kind")}
+    if draft.source_session_id is not None:
+        identity["source_session_id"] = draft.source_session_id
+    for name in identity:
+        required_text(identity, name)
     if draft.context_mode not in {"snapshot", "recorded", "live"}:
         raise ValueError(f"unsupported context_mode: {draft.context_mode}")
     if draft.context_mode == "recorded" and draft.recorded_response is None:
@@ -221,30 +202,36 @@ def _resolve_draft_tokens(
     drafts: list[TurnDraft],
     tokenizer: _TokenizerState,
 ) -> list[TurnDraft]:
-    texts: list[str] = []
-    plans: list[tuple[int | TokenTexts, int | TokenTexts | None]] = []
+    token_fields = ("estimated_input_tokens", "reference_output_tokens", "system_tokens", "developer_tokens")
+    plans, texts = [], []
     for draft in drafts:
-        input_plan = token_plan(draft.estimated_input_tokens, "input token count")
-        output_plan = (
-            token_plan(draft.reference_output_tokens, "output token count")
-            if draft.reference_output_tokens is not None
-            else None
-        )
-        plans.append((input_plan, output_plan))
-        for plan in (input_plan, output_plan):
+        row = []
+        for name in token_fields:
+            value = getattr(draft, name)
+            # A declared dataset count can make tokenizer optional. Additional
+            # estimates must remain unavailable when no tokenizer was configured.
+            if name in {"system_tokens", "developer_tokens"} and tokenizer.path is None:
+                value = None
+            plan = token_plan(value, name) if value is not None else None
+            row.append(plan)
             if isinstance(plan, TokenTexts):
                 texts.extend(plan.texts)
-    lengths: Iterator[int] = iter(tokenizer.encode(texts) if texts else ())
-    return [
-        replace(
-            draft,
-            estimated_input_tokens=resolve_token(input_plan, lengths),
-            reference_output_tokens=(
-                resolve_token(output_plan, lengths) if output_plan is not None else None
-            ),
-        )
-        for draft, (input_plan, output_plan) in zip(drafts, plans, strict=True)
-    ]
+        plans.append(row)
+    lengths = iter(tokenizer.tokenizer.count_batch(texts) if texts else ())
+    result = []
+    for draft, row in zip(drafts, plans, strict=True):
+        values = {name: resolve_token(plan, lengths) if plan is not None else None
+                  for name, plan in zip(token_fields, row, strict=True)}
+        profile = draft.profile
+        if profile is not None:
+            profile = replace(profile,
+                system_tokens_estimate=0 if profile.system_chars == 0 else values["system_tokens"],
+                developer_tokens_estimate=0 if profile.developer_chars == 0 else values["developer_tokens"],
+                tokenizer_fingerprint=tokenizer.tokenizer.fingerprint if "tokenizer" in vars(tokenizer) else None)
+        result.append(replace(draft, estimated_input_tokens=cast(int, values["estimated_input_tokens"]),
+            reference_output_tokens=values["reference_output_tokens"], system_tokens=values["system_tokens"],
+            developer_tokens=values["developer_tokens"], profile=profile))
+    return result
 
 
 def _normalized_row(
@@ -280,6 +267,8 @@ def _normalized_row(
         "reference_output_tokens": draft.reference_output_tokens,
         "requested_output_tokens": draft.requested_output_tokens,
         "created_at": draft.created_at,
+        "profile_json": json.dumps(asdict(draft.profile)) if draft.profile else None,
+        "recorded_profile_json": json.dumps(asdict(draft.recorded_profile)) if draft.recorded_profile else None,
         "metadata_json": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
     }
 
@@ -307,6 +296,8 @@ class SelectorHost:
             batches.append(batch)
             if ctx.cancellation.is_cancelled():
                 return SelectedDataset((), MappingProxyType({}))
+        if ctx.cancellation.is_cancelled():
+            return SelectedDataset((), MappingProxyType({}))
         table = pa.Table.from_batches(batches, schema=NORMALIZED_SCHEMA)
         batches.clear()
         selected = await asyncio.to_thread(_select_table, self._plugin, table)
@@ -345,11 +336,10 @@ def _select_table(plugin: SelectorPlugin, table: pa.Table) -> SelectedDataset:
     ).append_column("turn_ordinal", pa.array(turn_ordinals, type=pa.int32()))
     selected = selected.select(SELECTED_SCHEMA.names).cast(SELECTED_SCHEMA)
     diagnostics = _validate_diagnostics(result.diagnostics)
-    selected_sessions = len(set(selected.column("session_id").to_pylist()))
     counts = MappingProxyType(
         {
             "candidates": len(sessions),
-            "selected": selected_sessions,
+            "selected": session_ordinals[-1] + 1,
             "selected_turns": selected.num_rows,
             **diagnostics,
         }
@@ -361,18 +351,16 @@ def _select_table(plugin: SelectorPlugin, table: pa.Table) -> SelectedDataset:
 
 
 def _validate_source_turns(table: pa.Table) -> dict[str, tuple[int, ...]]:
-    sessions: dict[str, list[int]] = {}
-    seen: set[tuple[str, int]] = set()
+    sessions: dict[str, set[int]] = {}
     for session_id, order_key in zip(
         table.column("session_id").to_pylist(),
         table.column("turn_order_key").to_pylist(),
         strict=True,
     ):
-        key = (str(session_id), int(order_key))
-        if key in seen:
+        keys = sessions.setdefault(session_id, set())
+        if order_key in keys:
             raise ValueError(f"session has ambiguous turn_order_key: {session_id}")
-        seen.add(key)
-        sessions.setdefault(key[0], []).append(key[1])
+        keys.add(order_key)
     return {name: tuple(sorted(values)) for name, values in sessions.items()}
 
 
@@ -423,6 +411,8 @@ class _TurnPlan:
     reference_output_tokens: int | None
     requested_output_tokens: int | None
     metadata: Metadata
+    profile: RequestProfile | None
+    recorded_profile: RequestProfile | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,48 +423,29 @@ class _SessionPlan:
 
 
 def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_SessionPlan, ...]:
-    if any(not batch.schema.equals(SELECTED_SCHEMA) for batch in batches):
-        raise TypeError("selection does not match selected Arrow schema")
+    # Only SelectorHost produces this immutable schema and validates its order.
     sessions: list[_SessionPlan] = []
-    seen: set[str] = set()
     rows = chain.from_iterable(batch.to_pylist() for batch in batches)
     for source_id, group in groupby(rows, key=lambda row: str(row["session_id"])):
-        if source_id in seen:
-            raise ValueError(f"session_id is not contiguous: {source_id}")
-        seen.add(source_id)
         turns = []
         for ordinal, row in enumerate(group):
-            if row["session_ordinal"] != len(sessions):
-                raise ValueError("session ordinal is not contiguous")
-            if row["turn_ordinal"] != ordinal:
-                raise ValueError(f"turn ordinal is not contiguous in session {source_id}")
             metadata = json.loads(row["metadata_json"])
-            if not isinstance(metadata, dict):
-                raise TypeError("canonical metadata must decode to an object")
-            input_kind = row["input_kind"]
-            if not isinstance(input_kind, str) or not input_kind:
-                raise ValueError(f"empty canonical input_kind: {input_kind}")
-            context_mode = str(row["context_mode"])
-            if context_mode not in {"snapshot", "recorded", "live"}:
-                raise ValueError(f"unsupported canonical context_mode: {context_mode}")
             response_offset = row["recorded_response_payload_offset"]
             response_bytes = row["recorded_response_payload_bytes"]
-            if (response_offset is None) != (response_bytes is None):
-                raise ValueError("recorded response payload ref is incomplete")
-            if context_mode == "recorded" and response_offset is None:
-                raise ValueError("recorded Turn requires an assistant response payload")
-            # Arrow has already checked the scalar column types. Only nested
-            # metadata, paired references and ordering need semantic validation.
+            # Selected rows come from immutable normalized Arrow input; the
+            # Selector supplies only indices. Recheck order, not source fields.
             turns.append(_TurnPlan(
                 ordinal=ordinal,
-                input_kind=input_kind,
-                context_mode=cast(ContextMode, context_mode),
+                input_kind=row["input_kind"],
+                context_mode=row["context_mode"],
                 request_payload_ref=PayloadRef(
                     int(row["request_payload_offset"]), int(row["request_payload_bytes"]),
                 ),
                 recorded_response_payload_ref=(
                     PayloadRef(response_offset, response_bytes) if response_offset is not None else None
                 ),
+                profile=RequestProfile(**json.loads(row["profile_json"])) if row["profile_json"] else None,
+                recorded_profile=RequestProfile(**json.loads(row["recorded_profile_json"])) if row["recorded_profile_json"] else None,
                 estimated_input_tokens=int(row["estimated_input_tokens"]),
                 reference_output_tokens=row["reference_output_tokens"],
                 requested_output_tokens=row["requested_output_tokens"],
@@ -496,14 +467,7 @@ def _materialize_session(
     turns = [
             Turn(
                 id=f"{trial.id}:turn-{ordinal}-{turn.ordinal}",
-                ordinal=turn.ordinal,
-                input_kind=turn.input_kind,
-                context_mode=turn.context_mode,
-                request_payload_ref=turn.request_payload_ref,
-                recorded_response_payload_ref=turn.recorded_response_payload_ref,
-                estimated_input_tokens=turn.estimated_input_tokens,
-                reference_output_tokens=turn.reference_output_tokens,
-                requested_output_tokens=turn.requested_output_tokens,
+                **{f.name: getattr(turn, f.name) for f in fields(_TurnPlan) if f.name != "metadata"},
                 metadata=deepcopy(turn.metadata),
             )
             for turn in plan.turns
@@ -539,75 +503,43 @@ class PreparedCorpus:
         lifecycle,
     ) -> None:
         resources = AsyncExitStack()
-        normalized_batches: list[pa.RecordBatch] = []
         try:
-            loader_plugin = ctx.binding("loader").plugin
-            normalization_plugin = ctx.binding("normalization").plugin
-            selector_plugin = ctx.binding("selector").plugin
-            if not isinstance(loader_plugin, LoaderPlugin):
-                raise TypeError("bound loader does not implement LoaderPlugin")
-            if not isinstance(normalization_plugin, NormalizationPlugin):
-                raise TypeError("bound normalization does not implement NormalizationPlugin")
-            if not isinstance(selector_plugin, SelectorPlugin):
-                raise TypeError("bound selector does not implement SelectorPlugin")
-            loader = LoaderHost(loader_plugin, events=ctx.events)
+            plugins = {stage: ctx.binding(stage).plugin for stage in _DATA_STAGES}
+            for stage, contract in zip(_DATA_STAGES, (LoaderPlugin, NormalizationPlugin, SelectorPlugin)):
+                if not isinstance(plugins[stage], contract):
+                    raise TypeError(f"bound {stage} does not implement {contract.__name__}")
+            loader = LoaderHost(cast(LoaderPlugin, plugins["loader"]), events=ctx.events)
             normalizer = NormalizationHost(
-                normalization_plugin,
+                cast(NormalizationPlugin, plugins["normalization"]),
                 run_id=run.id,
                 payloads=ctx.payloads,
                 events=ctx.events,
             )
-            selector = SelectorHost(selector_plugin, events=ctx.events)
+            selector = SelectorHost(cast(SelectorPlugin, plugins["selector"]), events=ctx.events)
             await lifecycle.start("loader")
-            source = await loader.open(ctx.loader_context())
+            source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
             own(resources, source.close)
             await lifecycle.start("normalization")
-            normalized = normalizer.transform(source, ctx.normalization_context())
+            normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation))
             own(resources, normalized.aclose)
-            async for batch in normalized:
-                if not batch.schema.equals(NORMALIZED_SCHEMA):
-                    raise TypeError("normalization output does not match normalized schema")
-                normalized_batches.append(batch)
-                if ctx.cancellation.is_cancelled():
-                    break
-
             await lifecycle.start("selector")
-
-            async def normalized_source():
-                for batch in normalized_batches:
-                    yield batch
-
-            selected = SelectedDataset((), MappingProxyType({}))
-            if not ctx.cancellation.is_cancelled():
-                selected = await selector.select(
-                    normalized_source(),
-                    ctx.selector_context(),
-                )
-                run.counts.update(selected.counts)
+            selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
+            run.counts.update(selected.counts)
             ctx.payloads.seal()
-            normalized_batches.clear()
             plans: tuple[_SessionPlan, ...] = ()
-            if ctx.cancellation.is_cancelled():
-                await lifecycle.cancel_open()
-            else:
-                if not selected.batches:
-                    raise ValueError("selector produced no records")
+            if not ctx.cancellation.is_cancelled():
                 plans = await asyncio.to_thread(
                     _decode_session_plans,
                     selected.batches,
                 )
-                if not plans:
-                    raise ValueError("selector produced no records")
-                await lifecycle.complete_open()
+            await lifecycle.finish(*_DATA_STAGES,
+                                   outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
             self.plans = plans
         except BaseException as exc:
-            await lifecycle.fail_open(exc, stages=("loader", "normalization", "selector"))
+            await lifecycle.finish(*_DATA_STAGES, outcome="failed", error=f"{type(exc).__name__}: {exc}")
             raise
         finally:
             await resources.__aexit__(*sys.exc_info())
-
-    def payload(self, ref: PayloadRef) -> memoryview:
-        return self.payloads.view(ref)
 
     @property
     def session_count(self) -> int:

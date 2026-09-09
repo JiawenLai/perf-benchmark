@@ -72,6 +72,9 @@ def request_values(fact):
     decode_tokens = (
         completion - 1 if stream and text and completion is not None and completion > 1 else None
     )
+    events = fact.output_event_count
+    event_yield = ((completion - 1) / (events - 1)
+                   if stream and text and completion is not None and completion >= events > 1 else None)
     return {
         "ttft": ttft,
         "tpot": decode_ns / 1e6 / decode_tokens
@@ -99,6 +102,8 @@ def request_values(fact):
         else None,
         "decode_ns": decode_ns,
         "decode_tokens": decode_tokens,
+        "output_tokens_per_event_estimate": event_yield,
+        "speculative_acceptance_proxy": 1 - 1 / event_yield if event_yield is not None else None,
     }
 
 
@@ -126,6 +131,8 @@ def request_metrics(turn, derived):
         ("response_drain", derived["response_drain"], "client_clock"),
         ("prefill_throughput", derived["prefill_throughput"], "server_usage"),
         ("decode_throughput", derived["decode_throughput"], "protocol_output_event+server_usage"),
+        ("output_tokens_per_event_estimate", derived["output_tokens_per_event_estimate"], "estimated_protocol_events"),
+        ("speculative_acceptance_proxy", derived["speculative_acceptance_proxy"], "estimated_protocol_events"),
     )
     return {
         name: scalar(
@@ -159,6 +166,18 @@ def _turn_unavailable_reason(
     first_ns: object,
     last_ns: object,
 ) -> str:
+    if name in {"output_tokens_per_event_estimate", "speculative_acceptance_proxy"}:
+        if mode != "stream":
+            return "non_streaming_response" if mode == "non_stream" else "response_mode_not_observed"
+        if output_kind != "text":
+            return "non_text_output"
+        if completion is None:
+            return "usage_not_reported"
+        if completion <= 1:
+            return "insufficient_output_tokens"
+        if events <= 1:
+            return "insufficient_output_events"
+        return "output_events_exceed_tokens"
     if (
         name
         in {

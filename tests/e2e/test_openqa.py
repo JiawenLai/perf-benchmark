@@ -63,20 +63,21 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     config["pipeline"]["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
     config["pipeline"]["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
     config["pipeline"]["executor"]["settings"]["model"] = "mock"
-    config["pipeline"]["scheduler"] = {
-        "plugin": "single-turn-closed-loop",
-        "settings": {
-            "sweep": {"axis": "max_concurrency", "values": [1, 2]}, "repetitions": 2,
-            "stop": {"session_count": 10}, "on_exhausted": "error",
-        },
-    }
+    sweep: dict[str, object] = {"axis": "max_concurrency", "values": [1, 2]}
     if search_mode:
-        config["pipeline"]["scheduler"]["settings"]["sweep"] = {
+        sweep = {
             "axis": "max_concurrency",
             "search": {"min": 1, "max": 2, "initial": 1, "resolution": 1,
                        "max_trials": 10, "timeout_s": 60},
             "slo": {"rules": [{"metric": "e2e", "statistic": "am", "op": "le", "value": "1h"}]},
         }
+    config["pipeline"]["scheduler"] = {
+        "plugin": "single-turn-closed-loop",
+        "settings": {
+            "sweep": sweep, "repetitions": 2,
+            "stop": {"session_count": 10}, "on_exhausted": "error",
+        },
+    }
     config["pipeline"]["metrics"]["settings"] = {
         "steady": {"min_ratio": 0.9, "min_duration_s": 0.000001}
     }
@@ -96,24 +97,17 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     assert summary["metric_count"] > 0
     assert len(requests) == trial_count * 10
     trials = reader.trials(run.id)
-    assert all(
-        len(
-            reader.metric_windows(
-                run.id,
-                scope="trial",
-                scope_id=trial["trial_id"],
-            )
-        )
-        == 5
-        for trial in trials
-    )
+    for trial in trials:
+        windows = reader.metric_windows(run.id, scope="trial", scope_id=trial["trial_id"])
+        assert len([w for w in windows if not w["window"].startswith("timeline:")]) == 5
+        assert any(w["window"].startswith("timeline:") for w in windows)
     overall = reader.metric_points(
         run.id,
         scope="trial",
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 74
+    assert len(overall) == 76
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.comparison_points(run.id)) == (3 if search_mode else 2)

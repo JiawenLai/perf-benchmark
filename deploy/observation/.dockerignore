@@ -7,10 +7,8 @@
 !pyroscope.yaml
 !datasources.yaml
 !dashboards.yaml
-!dashboard.json
-!engines.json
-!platform.json
-!nsight.json
+!overview.json
+!runs.json
 !supervisord.conf
 !start.sh
 !health.py

@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from perf_benchmark.core.profiles import Continuation
 from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 import asyncio
@@ -43,8 +45,8 @@ class ExecutionEngine:
         self.strategy = strategy
         self.controls = {}
         self.trial: Trial = ctx.trial
-        self.active_sessions = 0
-        self.in_flight = 0
+        self.occupancy = {"active_sessions": 0, "in_flight": 0, "request_pending": 0}
+        self.diagnostics = partial(dict, self.occupancy, trial_id=ctx.trial.id)
         self.cancellation_watcher: asyncio.Task[None] | None = None
         self.interruptible_tasks: set[asyncio.Task] = set()
         self.ready_slots: asyncio.Semaphore | None = None
@@ -225,7 +227,7 @@ class ExecutionEngine:
             if not result.continuation_valid:
                 raise ValueError("protocol cannot retain this partial response as live history")
             if result.continuation_payload is not None:
-                history[turn.id] = result.continuation_payload
+                history[turn.id] = Continuation(result.continuation_payload, result.continuation_profile)
         result.continuation_payload = None
         self.controls.pop(session.id, None)
         if result.fatal_error is not None:
@@ -267,12 +269,8 @@ class ExecutionEngine:
         self.trial.observe(session)
 
     async def _occupancy(self, kind: str, delta: int) -> None:
-        if kind == "active_sessions":
-            self.active_sessions += delta
-            value = self.active_sessions
-        else:
-            self.in_flight += delta
-            value = self.in_flight
+        self.occupancy[kind] += delta
+        value = self.occupancy[kind]
         at_ns = perf_counter_ns()
         self.metrics.record_occupancy(kind, at_ns, value)
         await self._scheduler_event(
@@ -282,6 +280,7 @@ class ExecutionEngine:
         )
 
     def record_queue(self, kind: str, value: int) -> None:
+        self.occupancy[kind] = value
         self.metrics.record_occupancy(kind, perf_counter_ns(), value)
 
     def record_scheduling(self, fact: TrialSchedulingFact) -> None:
@@ -408,7 +407,7 @@ class TurnControl:
                 ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate,
                 seed=ctx.seed, session_ordinal=self.session_ordinal, turn_ordinal=turn.ordinal,
             )
-            if ctx.observation.enabled else None
+            if ctx.observation.enabled and ctx.observation.trace_enabled else None
         )
         result_ready_ns = None
         fields = dict(
@@ -508,6 +507,7 @@ class TurnControl:
         else:
             result.attempt = result.request.attempts = 0
         if result.request_facts is not None:
+            result.request.profile = result.request_facts.profile
             turn.requested_output_tokens = result.request_facts.requested_output_tokens
             turn.metadata.update(result.request_facts.metadata)
         turn.measurements.request, turn.usage = result.request, dict(result.usage)

@@ -166,12 +166,12 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
             ),
         )
     )
-    points = await collector.finalize(trial, _fact(trial))
+    points = (await collector.finalize(trial, _fact(trial))).points
     await collector.close()
     assert await runtime.finalize(run) == ()
     await runtime.close()
 
-    assert tuple(item.window for item in trial.measurements.metric_windows) == WINDOW_ORDER
+    assert tuple(item.window for item in trial.measurements.metric_windows if not item.window.startswith("timeline:")) == WINDOW_ORDER
     assert len(batches) == 1
     computed_turn = batches[0][0]
     assert computed_turn.metrics["ttft"].statistics["value"] == 0.1
@@ -179,7 +179,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert computed_turn.metrics["e2e"].statistics["value"] == 0.35
     assert computed_turn.metrics["time_to_last_output"].statistics["value"] == 300.0
     assert computed_turn.metrics["response_drain"].statistics["value"] == 50.0
-    assert len(points) == sum(
+    assert len([point for point in points if not point.window.startswith("timeline:")]) == sum(
         len(definition.statistics) for definition in METRIC_CATALOG.values()
     ) * len(WINDOW_ORDER)
     overall = {
@@ -190,7 +190,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v6"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v7"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -256,10 +256,10 @@ async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
         collector.record_turn(turn)
         collector.record_session(session)
 
-    points = await collector.finalize(
+    points = (await collector.finalize(
         trial,
         _fact(trial, target_concurrency=None, target_session_rate=1.0, target_request_rate=2.0),
-    )
+    )).points
     await collector.close()
     await runtime.close()
     overall = {
@@ -357,7 +357,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     )
     trace = ResponseTrace(turn.id, ((1, 2000000, 1), (2, 2000000, 1)))
     collector.record_turn(turn, trace)
-    points = await collector.finalize(trial, _fact(trial))
+    points = (await collector.finalize(trial, _fact(trial))).points
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -571,7 +571,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     collector.record_occupancy("in_flight", 20_000_000_000, 0)
     for turn in turns:
         collector.record_turn(turn)
-    points = await collector.finalize(trial, _fact(trial))
+    points = (await collector.finalize(trial, _fact(trial))).points
     await collector.close()
     await runtime.finalize(run)
     await runtime.close()
@@ -782,7 +782,7 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
     try:
         trace = ResponseTrace(turn.id, ((1, 1100000000, 0), (2, 1300000000, 0)))
         collector.record_turn(turn, trace)
-        points = await collector.finalize(trial, _fact(trial))
+        points = (await collector.finalize(trial, _fact(trial))).points
         measured = batches[0].turns[0]
         for name in ("ttft", "tpot", "prefill_throughput", "decode_throughput"):
             assert measured.metrics[name].availability == "unavailable"

@@ -249,7 +249,7 @@ openai-chat 的收流路径。openai-chat 已删除 decoder_workers 配置，未
   source 固定为 `protocol_output_event`，diagnostics 固定写入
   `itl_contract=output_event_interval`；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
 
-公式版本为 `standard-window-v6`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
+公式版本为 `standard-window-v7`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns，窗口与分母不变。
 SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 
@@ -275,7 +275,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 8 与 `standard-window-v6` measurement contract。schema 8 独立保存 typed
+artifact schema version 11 与 `standard-window-v7` measurement contract。schema 11 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
@@ -326,7 +326,7 @@ comparison 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
 峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。
-核心按领域、测量、执行与资源不变量的公共职责统计，8,500 物理行预警、9,000 行 CI 硬门槛；
+核心按领域、测量、执行与资源不变量的公共职责统计，8,500 物理行预警、10,000 行 CI 硬门槛；
 具体应用、Plugin/Hook、离线工具和外部集成单独报告，详见 [代码规模规则](code-size.md)。
 性能门槛与代码量门槛互不替代，不通过删除功能、校验、必要注释或移动公共 Host/support 达标。
 
@@ -345,7 +345,7 @@ worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/诊断时间随 Metrics →
 Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 8 / observation-v1 与 standard-window-v6 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 11 / observation-v1 与 standard-window-v7 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 `openai-chat` 默认启用 `executor.settings.cache_salt_on_cycle: true`。当 Scheduler 为

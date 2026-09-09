@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from perf_benchmark.pipeline.contracts import LoaderPlugin, NormalizationPlugin, SelectorPlugin
 from typing import Any
 
@@ -13,7 +14,9 @@ from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import (
+    LoaderContext, NormalizationContext, RunContext, SelectorContext,
+)
 from perf_benchmark.pipeline.datasets import LoaderHost
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.pipeline.streaming import NormalizationHost, SelectorHost
@@ -121,8 +124,8 @@ async def _consume(
             payloads=context.payloads,
             events=events,
         )
-        source = await loader.open(context.loader_context())
-        normalized = normalizer.transform(source, context.normalization_context())
+        source = await loader.open(LoaderContext(context.base_dir, context.cancellation))
+        normalized = normalizer.transform(source, NormalizationContext(context.base_dir, context.cancellation))
         batches = [batch async for batch in normalized]
         if select:
             async def metadata():
@@ -130,7 +133,7 @@ async def _consume(
                     yield batch
 
             selector = SelectorHost(selector_plugin, events=events)
-            selected = await selector.select(metadata(), context.selector_context())
+            selected = await selector.select(metadata(), SelectorContext(context.cancellation))
             rows = sum(batch.num_rows for batch in selected.batches)
         else:
             rows = sum(batch.num_rows for batch in batches)

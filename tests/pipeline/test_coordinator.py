@@ -30,7 +30,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "single-turn-closed-loop", "single-turn-open-loop",
         ),
         "metrics": ("standard",),
-        "saver": ("sqlite",), "exporter": ("console",),
+        "saver": ("sqlite",), "exporter": ("console", "html"),
     }
     assert {stage: registry.names(stage) for stage in StageRegistry.STAGES} == expected
 

@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import heapq
 import json
 from pathlib import Path
+from typing import NotRequired, TypedDict
 import sys
 import time
 from urllib.parse import urlsplit
@@ -29,7 +30,22 @@ def number(value):
     return result
 
 
-def summarize(path, report):
+class SummaryEntry(TypedDict):
+    name: str
+    total_ns: str
+    count: int
+    share_percent: float | None
+
+
+class Summary(TypedDict):
+    availability: str
+    reason: str
+    total_ns: NotRequired[str | None]
+    count: NotRequired[int | None]
+    top: list[SummaryEntry]
+
+
+def summarize(path, report) -> Summary:
     """Validate known CSV columns, retaining at most 20 entries by cumulative duration."""
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("Nsight summary exceeds 32 MiB")
@@ -84,8 +100,8 @@ def records(directory, expected_version, artifact_url):
     if manifest.stat().st_size > 65536:
         raise ValueError("Capture metadata exceeds 64 KiB")
     meta = json.loads(manifest.read_text())
-    if meta.get("schema") != "nsight-systems-summary-v1" or meta.get("status") != "completed":
-        raise ValueError("Requires a completed nsight-systems-summary-v1 capture")
+    if meta.get("schema") != "nsight-systems-summary-v2" or meta.get("status") != "completed":
+        raise ValueError("Requires a completed nsight-systems-summary-v2 capture")
     if meta.get("nsys_version") != expected_version:
         raise ValueError("Nsight version does not match the explicitly selected version")
     if meta.get("mode") != "diagnostic" or meta.get("association") != "run-host-time-window":
@@ -104,8 +120,11 @@ def records(directory, expected_version, artifact_url):
             raise ValueError(f"Invalid capture time: {key}")
     if meta["finished_unix_ns"] < meta["started_unix_ns"]:
         raise ValueError("Capture end precedes start")
+    diagnostic_run = meta["diagnostic_run_id"]
+    if diagnostic_run is not None and (not isinstance(diagnostic_run, str) or not 1 <= len(diagnostic_run) <= 128):
+        raise ValueError("Invalid diagnostic_run_id")
     common = {key: meta[key] for key in (
-        "diagnostic_id", "benchmark_run_id", "host", "gpu_uuids", "nsys_version",
+        "diagnostic_id", "benchmark_run_id", "diagnostic_run_id", "host", "gpu_uuids", "nsys_version",
         "mode", "association", "started_unix_ns", "finished_unix_ns",
         "requested_delay_seconds", "requested_duration_seconds",
     )}
@@ -116,7 +135,7 @@ def records(directory, expected_version, artifact_url):
         path = directory / f"summary_{report}.csv"
         availability = meta["reports"][report]
         if availability == "available":
-            summary = summarize(path, report)
+            summary: Summary = summarize(path, report)
         elif availability == "report_not_emitted" and not path.exists():
             summary = {"availability": "unavailable", "reason": availability, "top": []}
         else:

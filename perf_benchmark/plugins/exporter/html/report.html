@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }} · 请求分析</title>
+<style>
+:root{color-scheme:light;--ink:#172d36;--muted:#597079;--line:#d6dfdd;--paper:#f5f6f2;--accent:#146c64}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,sans-serif}header,main{max-width:1440px;margin:auto;padding:28px 40px}header{border-bottom:1px solid var(--line)}h1{font-size:34px;line-height:1.2;margin:12px 0}h2{font-size:25px;margin:0 0 12px}h3{font-size:17px}p{max-width:100ch}small,.muted{color:var(--muted)}nav{display:flex;gap:24px;flex-wrap:wrap}a{color:var(--accent)}section{padding:28px 0 40px;border-bottom:1px solid var(--line)}.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.controls label{display:grid;gap:4px;font-size:13px}select,input,button{font:inherit;padding:8px 12px;border:1px solid #b8c8c4;background:white;color:var(--ink);border-radius:5px}input[type=number]{width:140px}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent);background:#e5efea}button:disabled{opacity:.45;cursor:default}.table-wrap{overflow:auto;max-height:650px;border:1px solid var(--line)}table{border-collapse:collapse;width:100%;background:white;font-size:13px}td,th{padding:10px 14px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{position:sticky;top:0;background:#eaf0ec;font-weight:600;z-index:1}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0;border:1px solid var(--line);background:white}.summary div{padding:20px;border-right:1px solid var(--line)}.summary strong{display:block;font-size:29px;font-weight:550}.note{padding:12px 16px;background:#eaf0ec;border-left:3px solid var(--accent)}.chart{max-height:520px;overflow:auto;background:white;border:1px solid var(--line);padding:20px}.bar-row{display:grid;grid-template-columns:minmax(160px,28%) 1fr 130px;gap:16px;align-items:center;margin-bottom:8px;font-size:12px}.bar{height:18px;background:#3d8b7f}.bar-label{white-space:normal;overflow-wrap:anywhere}dialog{width:min(1100px,95vw);max-height:90vh;border:1px solid var(--line);border-radius:8px;padding:28px}dialog::backdrop{background:#172d3680}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;background:#f2f5f1;padding:16px}#detail-title{overflow-wrap:anywhere}.badge{color:var(--accent);font-size:12px;letter-spacing:.1em}.empty{padding:24px;color:var(--muted)}@media(max-width:700px){header,main{padding:22px 18px}h1{font-size:27px}.bar-row{grid-template-columns:130px 1fr 85px}}
+</style></head><body>
+<header><div class="badge">PERF-BENCHMARK / OFFLINE ANALYSIS</div><h1>{{ title }}</h1><p class="muted">Run {{ run_id }} · 正式结果来自 SQLite · 全量请求离线分析</p><nav><a href="#overview">正式结果与覆盖率</a><a href="#cohorts">负载分组</a><a href="#requests">逐请求查看</a><a href="#evidence">外部证据</a></nav></header>
+<main data-grafana="{{ grafana_url }}" data-run="{{ run_id }}">
+<section id="overview"><h2>正式结果与覆盖情况</h2><div id="summary" class="summary"></div>
+<div class="controls"><label>Trial<select id="trial"></select></label><label>统计窗口<select id="window"></select></label></div>
+<p id="coverage" class="note"></p><p id="window-description" class="muted"></p><div id="formal" class="table-wrap"></div><details><summary>Run / comparison 已持久化指标</summary><div id="run-metrics" class="table-wrap"></div></details>
+</section>
+<section id="cohorts"><h2>负载与性能分组</h2><p class="muted">Metrics 已保存的最终 Turn 分组。成功请求按 request start 纳入所选窗口；总数包含该窗口内失败与取消请求。输入/输出只使用服务端 usage，system 使用本地估算。自由筛选请求表不会改变这里的统计。</p>
+<div class="controls"><label>分组<select id="axis"><option value="input_tokens">输入 tokens</option><option value="output_tokens">输出 tokens</option><option value="system_tokens_estimate">System tokens（估算）</option><option value="cache">缓存状态</option><option value="input_tokens,output_tokens">输入 × 输出</option><option value="input_tokens,cache">输入 × 缓存</option></select></label><label>指标<select id="metric"><option>ttft</option><option>tpot</option><option>e2e</option></select></label><label>统计量<select id="stat"><option>p95</option><option>p50</option><option>p99</option><option>am</option></select></label></div>
+<div id="chart" class="chart"></div><div id="groups" class="table-wrap"></div></section>
+<section id="requests"><h2>逐请求查看</h2><p class="muted">展示完整已持久化数据；表格每页 50 行。筛选仅用于下钻，不重新计算正式指标。Attempt 单独展示，Turn 使用最终 Attempt 的指标。</p>
+<div class="controls"><label>状态<select id="status"><option value="">全部</option><option>succeeded</option><option>failed</option><option>cancelled</option></select></label><label>缓存<select id="cache"><option value="">全部</option><option value="reported_hit">已报告命中</option><option value="reported_miss">已报告未命中</option><option value="unknown">未知</option></select></label><label>输入 usage ≥<input id="input-min" type="number" min="0"></label><label>输入 usage ≤<input id="input-max" type="number" min="0"></label><label>输出 usage ≥<input id="output-min" type="number" min="0"></label><label>输出 usage ≤<input id="output-max" type="number" min="0"></label><button id="reset">重置筛选</button></div>
+<p id="scale" class="muted"></p><div id="request-table" class="table-wrap"></div><div class="controls"><button id="previous">上一页</button><span id="pagination"></span><button id="next">下一页</button></div></section>
+<section id="evidence"><h2>同期服务与 GPU 证据</h2><p id="time-range"></p><div id="targets"></div><div id="external-links"></div><p class="note">服务 /metrics 与 DCGM 属于外部诊断证据。共享服务可能包含其他流量；Run 标签表示关联，不表示独占。未查询外部系统时，版本和数据覆盖情况为未验证。DCGM 基础遥测以 5 秒粒度采集，不能解释单请求的 GPU 内部时间线。</p><p>请求 Trace 保留 W3C 关联，但采样或引擎未开启 tracing 时可能没有 Span。Nsight 原始报告由环境所有者维护，应联合来源 Run、诊断 Run、采集 ID、节点/GPU 与时间窗进行核对。本报告不自动判定根因。</p></section>
+</main><dialog id="detail"><button id="close-detail">关闭</button><h2 id="detail-title"></h2><div id="detail-body"></div></dialog>
+<script>
+'use strict';
+function initializeReport(){
+ const $=id=>document.getElementById(id), records=[];
+ document.querySelectorAll('.result-page').forEach(node=>{records.push(...JSON.parse(node.textContent));node.remove()});
+ const turns=records.filter(r=>r.kind==='turn'), attempts=new Map();
+ records.filter(r=>r.kind==='attempt').forEach(r=>{if(!attempts.has(r.turn_id))attempts.set(r.turn_id,[]);attempts.get(r.turn_id).push(r)});
+ const trials=records.filter(r=>r.kind==='trial').sort((a,b)=>a.ordinal-b.ordinal), run=records.find(r=>r.kind==='run');
+ let page=0, filtered=[];
+ const fmt=v=>v===null||v===undefined?'未知':typeof v==='number'?Number(v.toPrecision(6)).toLocaleString('en-US'):String(v);
+ const metricText=(t,name)=>{const m=t.metrics[name],v=m?.statistics.value;return v==null?'未知':`${fmt(v)} ${m.unit}`};
+ const cache=t=>t.usage.cached_tokens===undefined?'unknown':t.usage.cached_tokens===0?'reported_miss':'reported_hit';
+ const text=(tag,value,parent)=>{const el=document.createElement(tag);el.textContent=value;parent?.append(el);return el};
+ function table(container,heads,rows){const target=$(container);target.replaceChildren();const t=document.createElement('table');const h=t.createTHead().insertRow();heads.forEach(v=>text('th',v,h));const body=t.createTBody();rows.forEach(row=>{const tr=body.insertRow();row.forEach(v=>{const td=tr.insertCell();if(v instanceof Node)td.append(v);else td.textContent=fmt(v)})});target.append(t);if(!rows.length)text('p','此条件下没有可用记录',target).className='empty'}
+ function options(id,values){$(id).replaceChildren();values.forEach(([value,label])=>{const option=text('option',label,$(id));option.value=value})}
+ const selected=()=>turns.filter(r=>r.trial_id===$('trial').value);
+ options('trial',trials.map(r=>[r.id,`${r.ordinal} · ${r.name} · ${r.status}`]));
+ const summary=$('summary');[['Run 状态',run?.status??'未知'],['已持久化 Turn',turns.length],['Attempt',records.filter(r=>r.kind==='attempt').length],['Trial',trials.length]].forEach(([label,value])=>{const d=text('div','',summary);text('small',label,d);text('strong',fmt(value),d)});
+ table('run-metrics',['范围','身份','指标','统计量','值','单位','缺失原因'],records.filter(r=>r.kind==='point'&&r.scope!=='trial').map(p=>[p.scope,p.scope_id,p.metric,p.statistic,p.value,p.unit,p.unavailable_reason]));
+ function windows(){options('window',records.filter(r=>r.kind==='window'&&r.scope==='trial'&&r.scope_id===$('trial').value).map(r=>[r.window,r.window]));refresh()}
+ function refresh(){const ts=selected(), n=ts.length, count=k=>ts.filter(t=>t.usage[k]!==undefined).length;
+ $('coverage').textContent=`当前 Trial：${n} Turn；成功 ${ts.filter(t=>t.status==='succeeded').length}，失败 ${ts.filter(t=>t.status==='failed').length}，取消 ${ts.filter(t=>t.status==='cancelled').length}。服务端输入 usage ${count('prompt_tokens')}/${n}；输出 usage ${count('completion_tokens')}/${n}；缓存 usage ${count('cached_tokens')}/${n}。缺失不填零。`;
+ const win=records.find(r=>r.kind==='window'&&r.scope_id===$('trial').value&&r.window===$('window').value);
+ $('window-description').textContent=win?`${win.window} · ${win.availability} · duration ${fmt(win.duration_s)} s · ${win.unavailable_reason??''}`:'窗口不可用';
+ const points=records.filter(r=>r.kind==='point'&&r.scope==='trial'&&r.scope_id===$('trial').value&&r.window===$('window').value);
+ table('formal',['指标','统计量','值','单位','有效 / 预期样本','数据来源 / 缺失原因'],points.map(p=>[p.metric,p.statistic,p.value,p.unit,`${fmt(p.valid_sample_count)} / ${fmt(p.expected_sample_count)}`,p.unavailable_reason??p.source]));
+ cohorts();page=0;requestTable();}
+ function cohorts(){const groups=records.filter(r=>r.kind==='group'&&r.trial_id===$('trial').value&&r.window===$('window').value&&r.metric===$('metric').value&&r.dimensions.map(d=>d[0]).join(',')===$('axis').value);const stat=$('stat').value;
+ groups.sort((a,b)=>a.dimensions.map(d=>d[1]).join(' / ').localeCompare(b.dimensions.map(d=>d[1]).join(' / '),undefined,{numeric:true}));
+ const chart=$('chart');chart.replaceChildren();const maximum=Math.max(0,...groups.map(g=>g.statistics[stat]??0));
+ groups.forEach(g=>{const row=text('div','',chart);row.className='bar-row';text('span',g.dimensions.map(d=>d[1]).join(' × '),row).className='bar-label';const area=text('div','',row),bar=text('div','',area);bar.className='bar';bar.hidden=g.statistics[stat]==null;bar.style.width=`${maximum&&g.statistics[stat]!==null?Math.max(0,g.statistics[stat]/maximum*100):0}%`;text('span',`${fmt(g.statistics[stat])} ${g.unit}`,row)});
+ if(!groups.length)text('p','该窗口没有分组结果；请检查窗口可用性或 Metrics Plugin 能力。',chart);
+ table('groups',['分组','总数','成功资格','有效样本',stat,'单位','缺失原因（样本数）'],groups.map(g=>[g.dimensions.map(d=>d[1]).join(' × '),g.sample_count,g.eligible_sample_count,g.valid_sample_count,g.statistics[stat],g.unit,Object.entries(g.unavailable_reasons).map(([k,v])=>`${k}: ${v}`).join('; ')]));}
+ function requestTable(){filtered=selected().filter(t=>{
+ if($('status').value&&t.status!==$('status').value)return false;if($('cache').value&&cache(t)!==$('cache').value)return false;
+ for(const [prefix,key] of [['input','prompt_tokens'],['output','completion_tokens']]){const lo=$(prefix+'-min').value,hi=$(prefix+'-max').value,n=t.usage[key];if((lo!==''||hi!=='')&&n===undefined)return false;if(lo!==''&&n<Number(lo)||hi!==''&&n>Number(hi))return false}return true});
+ const pages=Math.max(1,Math.ceil(filtered.length/50));page=Math.min(page,pages-1);
+ $('scale').textContent=`匹配 ${filtered.length} / 当前 Trial ${selected().length}；报告包含 ${turns.length} Turn，全部数据已嵌入，浏览器内存随请求数增长。`;
+ table('request-table',['Turn','状态','输入 usage','输出 usage','输入本地估算','缓存','TTFT','TPOT','E2E','Attempts'],filtered.slice(page*50,page*50+50).map(t=>{const b=text('button',t.id);b.onclick=()=>detail(t);return[b,t.status,t.usage.prompt_tokens,t.usage.completion_tokens,t.estimated_input_tokens,cache(t),metricText(t,'ttft'),metricText(t,'tpot'),metricText(t,'e2e'),attempts.get(t.id)?.length??0]}));
+ $('pagination').textContent=`${page+1} / ${pages}`;$('previous').disabled=page===0;$('next').disabled=page+1>=pages;}
+ function detail(t){$('detail-title').textContent=t.id;const target=$('detail-body');target.replaceChildren();text('p','字段中的 null 表示未知或未观测。system tokens 是本地 tokenizer 估算；时间点为单调时钟纳秒字符串，不等同于 UTC。',target);const trace=t.request.trace_context;const grafana=document.querySelector('main').dataset.grafana;
+ if(trace?.trace_id&&grafana){const link=text('a',`在 Tempo 查找 Trace ${trace.trace_id}（采样 / 服务端 Span 可能缺失）`,target);const url=new URL(grafana+'/explore');url.searchParams.set('left',JSON.stringify({datasource:'tempo',queries:[{refId:'A',queryType:'traceql',query:trace.trace_id}]}));link.href=url.toString();link.target='_blank';link.rel='noopener noreferrer'}
+ text('h3','最终 Turn',target);text('pre',JSON.stringify(t,null,2),target);(attempts.get(t.id)??[]).sort((a,b)=>a.attempt-b.attempt).forEach(a=>{text('h3',`Attempt ${a.attempt} · ${a.status}`,target);text('pre',JSON.stringify(a,null,2),target)});$('detail').showModal()}
+ $('close-detail').onclick=()=>$('detail').close();$('trial').onchange=windows;$('window').onchange=refresh;
+ ['axis','metric','stat'].forEach(id=>$(id).onchange=cohorts);
+ ['status','cache','input-min','input-max','output-min','output-max'].forEach(id=>$(id).oninput=()=>{page=0;requestTable()});
+ $('reset').onclick=()=>{['status','cache','input-min','input-max','output-min','output-max'].forEach(id=>$(id).value='');page=0;requestTable()};
+ $('previous').onclick=()=>{page--;requestTable()};$('next').onclick=()=>{page++;requestTable()};
+ $('time-range').textContent=`Run UTC：${run?.started_at??'未知'} → ${run?.finished_at??'未知'}。外部时钟需同步；请核对采集覆盖和时钟偏差。`;
+ const observation=records.find(r=>r.kind==='observation');
+ if(observation){Object.entries(observation.targets).forEach(([kind,targets])=>{text('h3',kind,$('targets'));targets.forEach(t=>text('p',`${t.service_name} · ${t.address} · engine ${t.engine||'未知'} · model ${t.model||'未知'} · 配置版本 ${t.version||'未知'} / 实际版本和数据覆盖未验证`,$('targets')));if(!targets.length)text('p','未配置目标',$('targets'))})}else text('p','未保存 Observation 目标；离线请求分析可正常使用。',$('targets'));
+ const base=document.querySelector('main').dataset.grafana;
+ if(base){const link=text('a','打开 Grafana：核对同期证据',$('external-links'));const url=new URL(base+'/d/perf-run');url.searchParams.set('var-run',document.querySelector('main').dataset.run);if(run?.started_at)url.searchParams.set('from',String(Date.parse(run.started_at)));if(run?.finished_at)url.searchParams.set('to',String(Date.parse(run.finished_at)));link.href=url.toString();link.target='_blank';link.rel='noopener noreferrer'}else text('p','未配置 Grafana 地址。报告本身无需网络；外部链接需连接相应服务。',$('external-links'));
+ windows();
+}
+</script>

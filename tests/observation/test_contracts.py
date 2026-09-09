@@ -6,7 +6,7 @@ from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, 
 
 
 @pytest.mark.parametrize("values", [
-    {"unknown": 1}, {"enabled": 1}, {"sample_rate": -1}, {"sample_rate": float("nan")},
+    {"unknown": 1}, {"enabled": 1}, {"trace_enabled": 1}, {"sample_rate": -1}, {"sample_rate": float("nan")},
     {"poll_seconds": 0}, {"slow_seconds": float("inf")}, {"page_size": True},
     {"slow_spans_per_second": 0}, {"slow_spans_per_second": float("nan")},
     {"port": -1}, {"host": ""}, {"otlp_endpoint": "https://secret:password@host"},
@@ -20,6 +20,7 @@ def test_strict_settings(values):
 
 def test_defaults_and_frozen_configuration():
     settings = ObservationSettings.parse({})
+    assert settings.trace_enabled is False
     assert not settings.enabled
     assert (settings.poll_seconds, settings.sample_rate, settings.page_size) == (2, .01, 500)
     with pytest.raises(FrozenInstanceError):

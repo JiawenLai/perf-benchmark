@@ -11,7 +11,7 @@ from typing import Protocol
 from perf_benchmark.core.models import Metadata, MetricValue, MetricWindowMeasurement, Run, Trial
 from perf_benchmark.pipeline.context import MeasurementRecorder
 from perf_benchmark.pipeline.contracts.facts import TrialFact
-from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, MetricPoint
+from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, GroupedMetricRecord, MetricPoint, MetricSeries
 from perf_benchmark.pipeline.measurement import MeasurementFact
 
 
@@ -29,6 +29,7 @@ class TrialMetricReport:
     windows: tuple[MetricWindowMeasurement, ...]
     counts: dict[str, int]
     diagnostics: Metadata
+    groups: tuple[GroupedMetricRecord, ...] = ()
 
 
 ResultPublisher = Callable[[ComputedResultBatch], None]
@@ -36,7 +37,7 @@ ResultPublisher = Callable[[ComputedResultBatch], None]
 
 class MetricsBackend(Protocol):
     def open(self) -> None: ...
-    def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate]: ...
+    def consume(self, facts: Sequence[MeasurementFact]) -> Sequence[MetricUpdate | MetricSeries]: ...
     def finalize_trial(self, fact: TrialFact) -> TrialMetricReport: ...
     def release_trial(self, trial_id: str) -> None: ...
     def finalize_run(self, run_id: str) -> tuple[MetricPoint, ...]: ...
@@ -65,7 +66,7 @@ class MetricsPlugin(Protocol):
 class MetricsCollector(MeasurementRecorder, Protocol):
     async def finalize(
         self, trial: Trial, fact: TrialFact
-    ) -> tuple[MetricPoint, ...]: ...
+    ) -> TrialMetricReport: ...
     async def close(self) -> None: ...
 
 

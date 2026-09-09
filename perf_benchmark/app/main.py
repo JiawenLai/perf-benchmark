@@ -20,9 +20,22 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("config", type=Path)
+    report = commands.add_parser("report")
+    report.add_argument("database", type=Path)
+    report.add_argument("--output", type=Path, required=True)
+    report.add_argument("--grafana-url", default="")
     observe = commands.add_parser("observe")
     observe.add_argument("database", type=Path)
     observe.add_argument("--config", type=Path)
+    results = commands.add_parser("results")
+    result_commands = results.add_subparsers(dest="results_command", required=True)
+    serve = result_commands.add_parser("serve")
+    serve.add_argument("--root", type=Path, required=True)
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8088)
+    serve.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
+    serve.add_argument("--loki-url", default="http://127.0.0.1:3100")
+    serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     dataset = commands.add_parser("dataset")
     operations = dataset.add_subparsers(dest="dataset_command", required=True)
     for name in ("stats", "generate", "compare"):
@@ -50,10 +63,21 @@ def console_main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             return uvloop.run(run_config(args.config))
+        if args.command == "report":
+            from perf_benchmark.app.report import generate
+
+            result = uvloop.run(generate(args.database, args.output, args.grafana_url))
+            print(result.outputs[0].location)
+            return 0
         if args.command == "observe":
             from perf_benchmark.app.observe import main
 
             return main([str(args.database), *(["--config", str(args.config)] if args.config else [])])
+        if args.command == "results":
+            from perf_benchmark.app.results import serve
+
+            serve(args.root, args.host, args.port, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url)
+            return 0
         if args.command == "dataset":
             from perf_benchmark.corpus.service import execute
 

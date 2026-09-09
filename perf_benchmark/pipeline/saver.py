@@ -21,6 +21,7 @@ from perf_benchmark.pipeline.contracts.sweep import SweepRecord
 from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     MetricPoint,
+    GroupedMetricRecord,
     AttemptResultRecord,
     MeasurementRecord,
     MetricWindowResultRecord,
@@ -30,7 +31,7 @@ from perf_benchmark.pipeline.contracts.results import (
     TrialResultRecord,
     TurnResultRecord,
 )
-from perf_benchmark.pipeline.contracts.saver import SaverBackend, SaverPlugin
+from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend, SaverPlugin
 
 
 def _freeze(value):
@@ -81,31 +82,25 @@ def _trial_records(trial: Trial, fact: TrialFact | None):
         yield TrialFactRecord(fact)
 
 
-def _session_record(session) -> SessionResultRecord:
-    count = len(session.turns) if isinstance(session, Session) else session.turn_count
-    return _snapshot(SessionResultRecord, session, turn_count=count)
 
 
 class SaverRuntime:
     def __init__(self, backend: SaverBackend, run: Run, ctx: SaverContext) -> None:
+        self.artifact: SaverArtifact
         self.backend = backend
         self.run = run
-        self.ctx = ctx
         self.writer = AsyncBatchWriter(backend, on_error=ctx.cancellation.cancel)
         self.enable_diagnostics = self.writer.enable_diagnostics
         self.close = self.writer.close
+        self.flush = self.writer.flush
 
     @classmethod
     async def create(cls, plugin: SaverPlugin, run: Run, ctx: SaverContext):
         runtime = cls(plugin.create_backend(_snapshot(RunRecord, run), ctx), run, ctx)
         await runtime.writer.start()
-        artifact = runtime.backend.artifact
-        run.artifacts[artifact.kind] = artifact.location
+        runtime.artifact = runtime.backend.artifact
+        run.artifacts[runtime.artifact.kind] = runtime.artifact.location
         return runtime
-
-    @property
-    def artifact(self):
-        return self.backend.artifact
 
     async def write_run_measurement(self, name: str, value: object) -> None:
         self.writer.submit(MeasurementRecord(self.run.id, "run", self.run.id, name, _freeze(value)))
@@ -113,12 +108,17 @@ class SaverRuntime:
     def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
             tuple(_snapshot(TurnResultRecord, turn) for turn in batch.turns)
-            + tuple(_session_record(session) for session in batch.sessions)
+            + tuple(_snapshot(SessionResultRecord, session) for session in batch.sessions)
             + tuple(_snapshot(AttemptResultRecord, attempt) for attempt in batch.attempts)
+            + tuple(record for series in batch.series for record in (
+                _snapshot(MetricWindowResultRecord, series.window, run_id=self.run.id,
+                          scope="trial", scope_id=series.trial_id),
+                *(_snapshot(MetricPoint, point) for point in series.points),
+            ))
         )
 
     async def write_session(self, session: Session) -> None:
-        self.writer.submit(_session_record(session))
+        self.writer.submit(_snapshot(SessionResultRecord, session, turn_count=len(session.turns)))
 
     async def write_trial(self, trial: Trial, fact: TrialFact | None = None) -> None:
         self.writer.submit_many(tuple(_trial_records(trial, fact)))
@@ -129,19 +129,12 @@ class SaverRuntime:
         self.writer.submit(replace(record, definition=_freeze(record.definition),
                                    checks=tuple(record.checks), trial_ids=tuple(record.trial_ids)))
 
-    async def write_metric_points(self, points: Collection[MetricPoint]) -> None:
+    async def write_metric_points(self, points: Collection[MetricPoint | GroupedMetricRecord]) -> None:
         source = iter(points)
         while batch := tuple(islice(source, 100)):
-            self.writer.submit_many(batch)
+            self.writer.submit_many(tuple(_snapshot(type(item), item) for item in batch))
             await self.writer.flush()
 
-    async def flush(self) -> None:
-        await self.writer.flush()
-
     async def finalize(self, run: Run):
-        self.writer.submit(
-            MeasurementRecord(
-                run.id, "run", run.id, "lifecycle", _freeze(run.measurements.lifecycle)
-            )
-        )
+        await self.write_run_measurement("lifecycle", run.measurements.lifecycle)
         return await self.writer.call(self.backend.finalize, _snapshot(RunRecord, run))

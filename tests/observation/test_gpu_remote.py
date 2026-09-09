@@ -3,16 +3,19 @@
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
+from threading import Event
 import shlex
 import socket
 from unittest.mock import MagicMock
 
 import paramiko
+from paramiko.common import AUTH_SUCCESSFUL, AUTH_FAILED, OPEN_SUCCEEDED
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("gpu_remote", ROOT / "deploy/gpu/remote.py")
+assert spec is not None and spec.loader is not None
 remote = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote)
 
@@ -91,17 +94,18 @@ def test_first_host_confirmation_is_persisted_and_noninteractive_rejected(tmp_pa
 
 @pytest.mark.parametrize("exit_code", [0, 7])
 def test_real_ssh_password_transport_drains_output_and_quotes_arguments(capfdbinary, exit_code):
-    password = "p@ss'$(not-a-command)"
+    expected_password = "p@ss'$(not-a-command)"
     captured = []
+    client_finished = Event()
     host_key = paramiko.RSAKey.generate(2048)
 
     class Server(paramiko.ServerInterface):
-        def check_auth_password(self, username, supplied):
-            return (paramiko.AUTH_SUCCESSFUL if (username, supplied) == ("gpu", password)
-                    else paramiko.AUTH_FAILED)
+        def check_auth_password(self, username, password):
+            return (AUTH_SUCCESSFUL if (username, password) == ("gpu", expected_password)
+                    else AUTH_FAILED)
 
         def check_channel_request(self, kind, chanid):
-            return paramiko.OPEN_SUCCEEDED
+            return OPEN_SUCCEEDED
 
         def check_channel_exec_request(self, channel, command):
             captured.append(command.decode())
@@ -125,11 +129,13 @@ def test_real_ssh_password_transport_drains_output_and_quotes_arguments(capfdbin
                 channel.send_exit_status(exit_code)
                 channel.shutdown_write()
                 channel.recv(1)
+                # Client stdin EOF precedes stdout drain; keep transport alive until the client finishes.
+                assert client_finished.wait(10)
 
         future = pool.submit(serve)
         with paramiko.SSHClient() as client:
             client.get_host_keys().add(f"[127.0.0.1]:{port}", "ssh-rsa", host_key)
-            client.connect("127.0.0.1", port=port, username="gpu", password=password,
+            client.connect("127.0.0.1", port=port, username="gpu", password=expected_password,
                            look_for_keys=False, allow_agent=False, timeout=10)
             argv = ["bash", "/dir with spaces/nsight.sh", "docker", "build"]
             env = {"INFERENCE_IMAGE": "image:tag; $(touch /never)"}
@@ -138,7 +144,8 @@ def test_real_ssh_password_transport_drains_output_and_quotes_arguments(capfdbin
                     remote.run(client, argv, env=env, timeout=10)
             else:
                 remote.run(client, argv, env=env, timeout=10)
+        client_finished.set()
         future.result(timeout=10)
     assert shlex.split(captured[0]) == ["env", "INFERENCE_IMAGE=" + env["INFERENCE_IMAGE"], *argv]
-    assert password not in captured[0]
+    assert expected_password not in captured[0]
     assert capfdbinary.readouterr().out == b"x" * 3_000_000

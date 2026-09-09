@@ -67,8 +67,8 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
     await asyncio.to_thread(rollback)
     assert not (await asyncio.to_thread(reader.read_changes, first.cursor)).changes
     turn = ComputedTurnResult(
-        "turn", session.id, 0, "succeeded", None, None, None, None, None, None,
-        {}, TurnMeasurements(), {}, {},
+        id="turn", session_id=session.id, ordinal=0, status="succeeded", started_at=None, finished_at=None, error=None, estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
+        usage={}, measurements=TurnMeasurements(), metrics={}, metadata={},
     )
     batch = ComputedResultBatch((turn,), ())
     sink.write_results(batch)
@@ -134,8 +134,8 @@ async def test_large_pages_batch_keys_with_limited_sql_parameters(tmp_path, stag
         initial = await asyncio.to_thread(reader.read_changes)
         for offset in range(0, 1200, 100):
             turns = tuple(ComputedTurnResult(
-                f"turn-{i}", session.id, i, "succeeded", None, None, None, None, None, None,
-                {}, TurnMeasurements(), {}, {},
+                id=f"turn-{i}", session_id=session.id, ordinal=i, status="succeeded", started_at=None, finished_at=None, error=None, estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
+                usage={}, measurements=TurnMeasurements(), metrics={}, metadata={},
             ) for i in range(offset, offset + 100))
             sink.write_results(ComputedResultBatch(turns, ()))
         await sink.flush()

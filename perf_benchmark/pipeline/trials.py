@@ -17,7 +17,7 @@ from perf_benchmark.core.lifecycle import (
     TRIAL_STARTED,
 )
 from perf_benchmark.core.models import Trial, require_metadata, thaw_snapshot
-from perf_benchmark.pipeline.context import RunContext
+from perf_benchmark.pipeline.context import ExecutorContext, RunContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import (
     TrialOutcome,
@@ -62,6 +62,7 @@ class TrialController:
         self.sink = sink
         self.ctx = ctx
         self.active = False
+        self.diagnostics = lambda: {}
 
     async def record_sweep(self, record):
         await self.sink.write_sweep(replace(record, run_id=self.run.id))
@@ -155,7 +156,7 @@ class TrialController:
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
                     runtime = await self.executor_plugin.create_runtime(
                         effective.executor_trial(),
-                        self.ctx.executor_context(),
+                        ExecutorContext(self.ctx.cancellation),
                     )
                     engine = ExecutionEngine(
                         self.run,
@@ -166,6 +167,7 @@ class TrialController:
                         strategy,
                     )
                     close_engine = own(resources, engine.close)
+                    self.diagnostics = engine.diagnostics
                     ready = await engine.open()
                     if ready:
                         engine.open_ready_window(plan.resources.ready_capacity)
@@ -241,11 +243,16 @@ class TrialController:
                 )
             )
         )
-        fact = self._fact(trial, plan, scheduling)
+        fact = TrialFact(
+            trial.id, trial.status, plan.load_profile, plan.resources,
+            plan.comparison, plan.repetition, scheduling,
+        )
         if metrics is not None:
             try:
-                points = await metrics.finalize(trial, fact)
+                report = await metrics.finalize(trial, fact)
+                points = report.points
                 await self.sink.write_metric_points(points)
+                await self.sink.write_metric_points(report.groups)
                 await emit(
                     METRICS_CALCULATED,
                     stage="metrics",
@@ -264,7 +271,7 @@ class TrialController:
                     failure = failure or exc
         if failure is not None:
             trial.finish(failure_reason=f"{type(failure).__name__}: {failure}")
-            fact = self._fact(trial, plan, scheduling)
+            fact = replace(fact, status=trial.status)
         try:
             await self.sink.write_trial(trial, fact)
             await self.sink.flush()
@@ -284,15 +291,3 @@ class TrialController:
         if failure is not None and (error is None or isinstance(error, asyncio.CancelledError)):
             raise failure
         return TrialOutcome(trial.id, trial.status, scheduling, tuple(points))
-
-    @staticmethod
-    def _fact(trial, plan, scheduling) -> TrialFact:
-        return TrialFact(
-            trial.id,
-            trial.status,
-            plan.load_profile,
-            plan.resources,
-            plan.comparison,
-            plan.repetition,
-            scheduling,
-        )

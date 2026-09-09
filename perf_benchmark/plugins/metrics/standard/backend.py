@@ -28,8 +28,10 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
     itl_values,
 )
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
+from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
+from perf_benchmark.plugins.metrics.standard.timeline import Timeline
 
-FORMULA_VERSION = "standard-window-v6"
+FORMULA_VERSION = "standard-window-v7"
 REPETITION_FORMULA_VERSION = "repetition-v1"
 
 _GOODPUT_COLUMNS = {
@@ -70,6 +72,13 @@ _TURN_COLUMNS = (
     "decode_ns",
     "turn_total_duration",
     "output_kind",
+    "system_tokens",
+    "ttft_reason",
+    "tpot_reason",
+    "e2e_reason",
+    "event_yield",
+    "acceptance_proxy",
+    "event_yield_reason",
 )
 TURN_SCHEMA = pa.schema(
     [
@@ -77,7 +86,8 @@ TURN_SCHEMA = pa.schema(
             name,
             pa.string()
             if name
-            in {"trial_id", "turn_id", "session_id", "status", "response_mode", "output_kind"}
+            in {"trial_id", "turn_id", "session_id", "status", "response_mode", "output_kind",
+                "ttft_reason", "tpot_reason", "e2e_reason", "event_yield_reason"}
             else pa.float64()
             if name
             in {
@@ -89,6 +99,8 @@ TURN_SCHEMA = pa.schema(
                 "prefill",
                 "decode",
                 "turn_total_duration",
+                "event_yield",
+                "acceptance_proxy",
             }
             else pa.int64(),
         )
@@ -113,7 +125,7 @@ ATTEMPT_SCHEMA = pa.schema(
 )
 
 
-def turn_row(fact, values):
+def turn_row(fact, values, metrics):
     return (
         fact.trial_id,
         fact.id,
@@ -145,6 +157,11 @@ def turn_row(fact, values):
         values["decode_ns"],
         values["turn_total_duration"],
         fact.output_kind,
+        fact.profile.system_tokens_estimate if fact.profile else None,
+        *(metrics[name].unavailable_reason for name in ("ttft", "tpot", "e2e")),
+        values["output_tokens_per_event_estimate"],
+        values["speculative_acceptance_proxy"],
+        metrics["output_tokens_per_event_estimate"].unavailable_reason,
     )
 
 
@@ -160,6 +177,8 @@ _DISTRIBUTION_SOURCES = {
     "prefill_throughput": "server_usage",
     "decode_throughput": "server_usage",
     "itl": "protocol_output_event",
+    "output_tokens_per_event_estimate": "estimated_protocol_events",
+    "speculative_acceptance_proxy": "estimated_protocol_events",
     "session_duration": "scheduler",
     "session_turns": "scheduler",
     "session_first_turn_ttft": "protocol_output_event",
@@ -212,6 +231,7 @@ class StandardMetricsBackend:
     def __init__(self, settings: Mapping, *, seed: int) -> None:
         self.settings = settings
         self.seed = seed
+        self.timeline = Timeline()
         steady = settings.get("steady", {})
         if not isinstance(steady, Mapping):
             raise ValueError("metrics steady settings must be an object")
@@ -252,7 +272,9 @@ class StandardMetricsBackend:
               ttft DOUBLE, tpot DOUBLE, e2e DOUBLE,
               time_to_last_output DOUBLE, response_drain DOUBLE,
               prefill DOUBLE, decode DOUBLE,
-              decode_tokens BIGINT, decode_ns BIGINT, turn_total_duration DOUBLE, output_kind VARCHAR
+              decode_tokens BIGINT, decode_ns BIGINT, turn_total_duration DOUBLE, output_kind VARCHAR,
+              system_tokens BIGINT, ttft_reason VARCHAR, tpot_reason VARCHAR, e2e_reason VARCHAR,
+              event_yield DOUBLE, acceptance_proxy DOUBLE, event_yield_reason VARCHAR
             );
             CREATE TEMP TABLE attempts(
               trial_id VARCHAR, turn_id VARCHAR, attempt BIGINT, status VARCHAR,
@@ -340,7 +362,7 @@ class StandardMetricsBackend:
                     )
                     output.append(MetricUpdate("attempt", fact.id, metrics, fact.attempts))
                 else:
-                    turns.append(turn_row(fact, values))
+                    turns.append(turn_row(fact, values, metrics))
                     intervals.extend(
                         (fact.trial_id, fact.id, value) for value in itl_values(fact)
                     )
@@ -354,7 +376,8 @@ class StandardMetricsBackend:
         ):
             self._pending[table].extend(rows)
         self._flush_pending()
-        return output
+        self.timeline.observe(facts)
+        return (*output, *self.timeline.emit(self))
 
     def _flush_pending(self, *, force=False):
         assert self.db is not None
@@ -501,14 +524,17 @@ class StandardMetricsBackend:
             overall.get(("ttft", "p95")),
             overall.get(("tpot", "p95")),
         )
+        series = self.timeline.emit(self, force=True, final_trial=fact.trial_id)
         return TrialMetricReport(
-            tuple(points),
-            tuple(MetricWindowMeasurement(**row) for row in window_rows),
+            (*points, *(point for bucket in series for point in bucket.points)),
+            (*tuple(MetricWindowMeasurement(**row) for row in window_rows), *(bucket.window for bucket in series)),
             counts,
             diagnostics,
+            grouped_metrics(self.db, trial_id, windows, FORMULA_VERSION),
         )
 
     def release_trial(self, trial_id: str) -> None:
+        self.timeline.release(trial_id)
         assert self.db is not None
         for rows in self._pending.values():
             rows[:] = (row for row in rows if row[0] != trial_id)
@@ -907,23 +933,28 @@ class StandardMetricsBackend:
         self._window_diagnostics[window.name] = diagnostics
         return points
 
-    def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started):
+    def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started, *, request_only=False):
         # One ranked aggregate over the latency/usage/session families. Cohorts stay
         # separate: request start for Turn statistics, Session start for Session stats.
         assert self.db is not None
+        source = ("SELECT *, ordinal AS first_ordinal FROM turns WHERE trial_id=? "
+                  "AND request_ns>=? AND request_ns<?" if request_only else
+                  "SELECT *, min(ordinal) OVER (PARTITION BY session_id) AS first_ordinal "
+                  "FROM turns WHERE trial_id=?")
+        parameters = [trial_id, start, end] if request_only else [trial_id]
         rows = self.db.execute(
-            """
+            f"""
             WITH trial AS (
-                SELECT *, min(ordinal) OVER (PARTITION BY session_id) AS first_ordinal
-                FROM turns WHERE trial_id=?
+                {source}
             ), cohort AS (
                 SELECT * FROM trial WHERE request_ns>=? AND request_ns<? AND status='succeeded'
             ), samples AS (
                 SELECT unnest(['input_tokens','output_tokens','ttft','tpot','e2e',
                                'time_to_last_output','response_drain',
-                               'prefill_throughput','decode_throughput','turn_total_duration']) AS metric,
+                               'prefill_throughput','decode_throughput','turn_total_duration',
+                               'output_tokens_per_event_estimate','speculative_acceptance_proxy']) AS metric,
                        unnest([prompt,completion,ttft,tpot,e2e,time_to_last_output,
-                               response_drain,prefill,decode,turn_total_duration]) AS value FROM cohort
+                               response_drain,prefill,decode,turn_total_duration,event_yield,acceptance_proxy]) AS value FROM cohort
                 UNION ALL
                 SELECT 'itl', i.value FROM itl i JOIN cohort t USING(trial_id,turn_id)
                 UNION ALL
@@ -944,7 +975,7 @@ class StandardMetricsBackend:
                    count(*) FILTER (WHERE value>0), sum(1.0/value) FILTER (WHERE value>0)
             FROM ranked GROUP BY metric
         """,
-            [trial_id, start, end, trial_id, start, end],
+            [*parameters, start, end, trial_id, start, end],
         ).fetchall()
         by_name = {row[0]: row[1:] for row in rows}
         facts = self._one(
@@ -1003,6 +1034,12 @@ class StandardMetricsBackend:
                 if "twm" in definition.statistics:
                     stats["twm"] = (weighted[name], "insufficient_weight")
             reason = self._metric_empty_reason(name, facts[:8])
+            if not row and name in {"output_tokens_per_event_estimate", "speculative_acceptance_proxy"}:
+                reason = self._one(
+                    "SELECT CASE WHEN count(DISTINCT event_yield_reason)=1 THEN min(event_yield_reason) "
+                    "ELSE 'no_eligible_samples' END FROM turns WHERE trial_id=? AND request_ns>=? "
+                    "AND request_ns<? AND status='succeeded'", [trial_id, start, end],
+                )[0] if succeeded else "no_samples"
             if (
                 facts[0]
                 and not facts[11]

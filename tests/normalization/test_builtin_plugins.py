@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.context import NormalizationContext
+
 import json
 
 import pyarrow as pa
@@ -73,7 +75,7 @@ async def _normalize(plugin_type, records, run_context, tokenizer_path=None, set
     if tokenizer_path is not None:
         values["tokenizer_path"] = str(tokenizer_path)
     ctx = run_context("normalization", values, run)
-    plugin_ctx = ctx.normalization_context()
+    plugin_ctx = NormalizationContext(ctx.base_dir, ctx.cancellation)
     plugin = plugin_type(_PARSERS[plugin_type](values))
     rows = []
     host = NormalizationHost(
@@ -162,6 +164,7 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
     calls = []
 
     class BatchTokenizer:
+        fingerprint = "test-tokenizer"
         def count_batch(self, values):
             calls.append(list(values))
             return [len(value.split()) for value in values]

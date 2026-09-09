@@ -221,6 +221,7 @@ def _render_trial(
                 scope="trial",
                 scope_id=trial["trial_id"],
             )
+            if not item["window"].startswith("timeline:")
         )
     }
     names = dict.fromkeys(name for points in matrix.values() for name in points)

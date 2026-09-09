@@ -9,6 +9,7 @@ import os
 from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
+from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
 from perf_benchmark.runtime.http import PreparedBody
 from perf_benchmark.runtime.http_executor import HttpRequestSpec
 
@@ -100,8 +101,17 @@ def build_chat_request(value, settings, cache_salt=None):
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        spec.request_facts = TurnRequestFacts(effective, metadata)
-        return _build_body(parameters, value)
+        body = _build_body(parameters, value)
+        try:
+            profile = request_profile(value, parameters, body.content_length,
+                                      "cycle_salt_applied" if cache_salt else
+                                      "cycle_salt_first_cycle" if settings.get("cache_salt_on_cycle", True)
+                                      else "disabled")
+            spec.request_facts = TurnRequestFacts(effective, metadata, profile)
+            return body
+        except BaseException:
+            body.release()
+            raise
 
     return HttpRequestSpec(
         str(settings["base_url"]).rstrip("/")

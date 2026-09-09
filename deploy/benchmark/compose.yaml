@@ -21,6 +21,23 @@ services:
     - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer:ro
     - ../observation/targets:/work/targets
     - ../observation/logs:/work/logs
+  results:
+    image: ${PERF_BENCHMARK_IMAGE:-perf-benchmark:local}
+    user: ${BENCHMARK_UID:-10001}:${BENCHMARK_GID:-10001}
+    init: true
+    restart: unless-stopped
+    command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
+              "--prometheus-url", "http://observation:9090", "--loki-url", "http://observation:3100",
+              "--tempo-url", "http://observation:3200"]
+    volumes:
+    - workspace:/work:ro
+    expose:
+    - "8088"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8088/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
 volumes:
   workspace: {}
 networks:
