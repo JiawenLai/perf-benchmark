@@ -1,0 +1,52 @@
+# 新用户真实服务最小模板。先按 docs/user-guide.md 下载本地 GSM8K。
+# 运行前还要修改 base_url、model、tokenizer_path 和唯一结果路径。
+name: quickstart-openai
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/gsm8k-test.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: gsm8k
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: replace-with-your-model
+      stream: true
+      timeout_seconds: 60
+      connection_scope: session
+      api_key_env: PERF_TARGET_API_KEY
+      cache_salt_on_cycle: false
+      request_defaults:
+        max_tokens: 64
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 2
+      stop:
+        session_count: 4
+      on_exhausted: cycle
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/quickstart-001.db
+  exporter: {}
+observation:
+  enabled: false
+  trace_enabled: false

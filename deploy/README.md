@@ -1,5 +1,7 @@
 # Docker 部署
 
+第一次使用请先按 [部署、使用与操作手册](../docs/user-guide.md) 选择本地首跑或 Docker 路径。本文是 Docker 运维细节，不再承担新用户导航。
+
 Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具与只读结果查询各一个容器。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
 | 组件 | 入口 | 容器 | 生命周期 |

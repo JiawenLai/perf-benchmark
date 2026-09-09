@@ -1,0 +1,514 @@
+# perf-benchmark 部署、使用与操作手册
+
+这是新用户的唯一主入口。从本文开始即可；其他 README 和 `docs/` 文档只在本文明确引用时再阅读。
+
+## 1. 先选你要做的事
+
+| 目标 | 从哪里开始 | 是否需要真实模型 |
+| --- | --- | --- |
+| 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
+| 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
+| 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
+| 用 Grafana 查看运行中和历史结果 | [7. 完整 Docker 部署](#7-完整-docker-部署) | 只有发压时需要 |
+| 连接远程 GPU、DCGM 或 Nsight | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
+
+工具有三个不同的运行部分：
+
+- `perf-benchmark run`：正式发压入口，读取一份 Run YAML。
+- Observation 平台：可选的 Prometheus/Tempo/Loki/Pyroscope/Grafana 诊断平台。
+- `perf-benchmark results serve`：只读取 SQLite 结果并供 Grafana 查询，不发压。
+
+SQLite 是每次 Run 的权威结果。Grafana、Trace 和 GPU 数据是诊断关联，不替代 SQLite 中的请求事实与指标。
+
+## 2. 本地 Mock 首跑
+
+### 2.1 前置条件
+
+支持 macOS 或 Linux。需要：
+
+- Python 3.11 或更高版本；
+- [uv](https://docs.astral.sh/uv/)；
+- Go 1.23 或更高版本（`openai-chat` 使用独立 Go worker）。
+
+在仓库根目录检查：
+
+```bash
+python3 --version
+uv --version
+go version
+```
+
+安装主程序、开发依赖和 Observation 可选依赖：
+
+```bash
+uv sync --extra observation
+cd perf_benchmark
+go mod download
+cd ..
+```
+
+### 2.2 执行唯一推荐首跑命令
+
+```bash
+uv run --extra observation python examples/scenarios/run.py \
+  02-sweep-single-longbench --smoke
+```
+
+这个命令：
+
+1. 使用仓库内置的合成 LongBench 样例和 tokenizer；
+2. 自动启动本地 Mock OpenAI-compatible 服务；
+3. 缩短各并发档位的请求数；
+4. 生成一个独立 SQLite；
+5. 结束时自动关闭 Mock 服务。
+
+开始时终端会输出：
+
+```text
+mode=mock smoke=True database=.../examples/scenarios/debug/<本次目录>/run.db
+```
+
+结束时应看到 JSON 摘要：
+
+```json
+{"run_id": "...", "status": "succeeded", "database": ".../run.db"}
+```
+
+Mock 的 usage、延迟和 SLO 结果是合成值，只证明安装与数据流程可用，不是模型性能结果。
+
+### 2.3 首跑失败时先查什么
+
+```bash
+uv run perf-benchmark --help
+uv run python examples/scenarios/run.py --help
+```
+
+- `go: command not found`：安装 Go 1.23+。
+- Go 模块下载失败：检查网络或显式设置 `GOPROXY`，然后重跑 `go mod download`。
+- `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
+- tokenizer 加载失败：确认 `repository/tokenizer/qwen3-5/` 完整。
+
+## 3. 连接真实模型
+
+### 3.1 服务要求
+
+当前正式 Executor 是 `openai-chat`，目标服务需提供 OpenAI-compatible Chat Completions 接口，通常是：
+
+```text
+POST http://<host>:<port>/v1/chat/completions
+```
+
+先从运行 perf-benchmark 的同一主机或容器检查网络可达。若服务支持 Models 接口，可使用：
+
+```bash
+curl -sS http://127.0.0.1:8000/v1/models
+```
+
+有鉴权时只传环境变量：
+
+```bash
+export PERF_TARGET_API_KEY='<your-api-key>'
+```
+
+不要把真实 Key 写进 YAML、URL、Header 示例、SQLite 或 Git。
+
+### 3.2 从最小配置开始
+
+先把开源数据集下载到本地。不要让正式 Run 在启动阶段临时从 Hub 拉取数据；这会把网络、版本变动和 cache 命中混入测试前置。
+
+例如下载 GSM8K 的 test split 并转成本地 JSONL：
+
+```bash
+mkdir -p data
+uv run python -c 'from datasets import load_dataset; load_dataset("openai/gsm8k", "main", split="test").to_json("data/gsm8k-test.jsonl", force_ascii=False)'
+```
+
+该数据集的官方页面是 [openai/gsm8k](https://huggingface.co/datasets/openai/gsm8k)。正式可复现测试应把页面上选定的 commit/revision、split、下载时间和本地文件校验值与 Run 记录一起保存。首次下载默认使用 Hub 当前版本；要固定版本时，在 `load_dataset(...)` 中增加 `revision="<commit>"`。
+
+检查本地文件而不启动压测：
+
+```bash
+test -s data/gsm8k-test.jsonl
+wc -l data/gsm8k-test.jsonl
+shasum -a 256 data/gsm8k-test.jsonl
+```
+
+然后复制专用的新手模板，不要从 20 分钟、7 天或 Sweep 示例开始：
+
+```bash
+cp examples/quickstart-openai.yaml /tmp/my-benchmark.yaml
+```
+
+至少修改以下值：
+
+- `pipeline.executor.settings.base_url`：模型服务基地址，不含 `/v1/chat/completions`；
+- `pipeline.executor.settings.model`：服务真实模型名；
+- `pipeline.normalization.settings.tokenizer_path`：与被测模型匹配的本地 tokenizer 目录；
+- `pipeline.saver.settings.path`：本次 Run 独立的新 `.db` 路径。
+
+模板使用刚才下载的 `data/gsm8k-test.jsonl`。确认端到端跑通后，再替换 Loader 数据路径、Normalization Plugin 和 Scheduler。
+
+正式执行：
+
+```bash
+uv run perf-benchmark run /tmp/my-benchmark.yaml
+```
+
+YAML 内的相对路径以 YAML 所在目录为基准。因此将模板复制到 `/tmp` 后，应将数据、tokenizer 和结果路径改为绝对路径。`${NAME}` 不会在 YAML 字符串内自动展开。
+
+### 3.3 换成自己的数据
+
+新用户建议先选一种已支持格式：
+
+| 数据 | Normalization | 关键字段 | 用途 |
+| --- | --- | --- | --- |
+| OpenQA | `openqa` | `question`, `chatgpt_answers[0]` | 单轮问答 |
+| GSM8K | `gsm8k` | `question`, `answer` | 单轮数学问答 |
+| ShareGPT | `sharegpt` | `id`, `conversations` | recorded/live 多轮 |
+| OpenAI 消息快照 | `openai-messages` | `id`, `token_name`, `created`, `messages` | 完整请求快照回放 |
+| LongBench 项目格式 | `longbench_v1` | `question` | 指定输出预算的单轮请求 |
+
+Loader 支持 JSON/JSONL、CSV、text、Parquet 和 Arrow。`embedding` 和 `rerank` 目前只有 Normalization，`openai-chat` 拒绝这两种输入；它们还不是可直接运行的压测链路。
+
+对其他开源数据集，使用同一流程：
+
+1. 先阅读数据集卡和 license，确认允许当前用途；
+2. 选定明确 revision 和 split；
+3. 在压测前下载或转换成本地 JSONL/Parquet/Arrow；
+4. 检查文件非空、记录数、schema 和 SHA-256；
+5. 将 `loader.settings.data_files` 指向本地文件；
+6. 设置 `HF_HUB_OFFLINE=1` 运行正式测试，防止未预期的 Hub 访问。
+
+```bash
+HF_HUB_OFFLINE=1 uv run perf-benchmark run /tmp/my-benchmark.yaml
+```
+
+下载到本地不等于 schema 自动兼容。例如 ShareGPT 数据必须确认为 `conversations: [{from: human|gpt, value: ...}]` 且轮次交替；OpenQA 数据必须实际含有本项目适配器需要的 `question` 和 `chatgpt_answers[0]`。名称相似不代表字段相同。
+
+## 4. 读懂一份 Run YAML
+
+每份配置都选择固定的八个 Stage：
+
+```text
+loader -> normalization -> selector -> executor
+       -> scheduler -> metrics -> saver -> exporter
+```
+
+| Stage | 新用户只需理解什么 |
+| --- | --- |
+| loader | 从哪里读数据 |
+| normalization | 数据如何变成 Session/Turn |
+| selector | 选哪些 Session/Turn |
+| executor | 请求发给哪个模型服务 |
+| scheduler | 并发、速率、时长、重试和取消策略 |
+| metrics | 公式和统计窗口 |
+| saver | 权威 SQLite 的路径 |
+| exporter | 必选终端表格，以及可选的 HTML 等附加输出 |
+
+常见 Scheduler 选择：
+
+| 需求 | Plugin | 主要配置 |
+| --- | --- | --- |
+| 单轮固定并发 | `single-turn-closed-loop` | `max_concurrency` |
+| 多轮固定并发 | `multi-turn-closed-loop` | `max_active_sessions`, `max_concurrency` |
+| 单轮固定到达率 | `single-turn-open-loop` | `request_rate` |
+| 多轮会话/请求双速率 | `multi-turn-open-loop` | `session_rate`, `request_rate` |
+
+新用户应先使用固定并发。Sweep、自适应 SLO 搜索、概率重试/取消、开环和多轮都应在基础 Run 成功后再开启。
+
+所有字段、默认值和互斥关系只查 [全参数配置说明](../examples/config-reference.yaml)。不要把该文件整份复制为日常配置；它是字典，不是最小模板。
+
+## 5. 查看结果
+
+### 5.1 终端结果
+
+默认 `console` Exporter 在 Run 结束后输出 Run/Trial 指标表。CLI 最后输出 `run_id`、`status`、`metrics` 和 `artifacts`。
+
+退出码：
+
+- `0`：Run 成功完成；
+- `1`：Run 结束但终态不是 `succeeded`；
+- `2`：配置、文件、依赖或 Pipeline 启动失败。
+
+Run 成功不等于所有 SLO 通过。使用 Sweep 时还要查看每条 SLO 证据和搜索终态。
+
+### 5.2 离线 HTML
+
+对已经完成的 SQLite 生成报告：
+
+```bash
+uv run perf-benchmark report /absolute/results/run-001.db \
+  --output /absolute/results/run-001.html
+```
+
+若已部署 Grafana，可增加跳转入口：
+
+```bash
+uv run perf-benchmark report /absolute/results/run-001.db \
+  --output /absolute/results/run-001.html \
+  --grafana-url http://127.0.0.1:3000
+```
+
+也可在 Run YAML 中把 Exporter 改为 `html`，让报告在 Run 收尾时自动生成。Console 和 HTML 是两个独立 Exporter，每次 Run 只选一个。
+
+### 5.3 启动只读结果服务
+
+```bash
+uv run perf-benchmark results serve \
+  --root /absolute/results \
+  --host 127.0.0.1 \
+  --port 8088
+```
+
+它只扫描 `--root` 下的 SQLite，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。
+
+## 6. Observation 与 Trace
+
+最小开启方式：
+
+```yaml
+observation:
+  enabled: true
+  trace_enabled: false
+```
+
+- `enabled: true`：启动每 Run Observer，读取已提交 SQLite，提供基础采集。
+- `trace_enabled: false`：默认不生成请求 TraceContext、不注入 `traceparent`、不导出 Span。
+- 需要请求 Trace 时才改为 `true`，并配置可达的 `otlp_endpoint`。
+
+`sample_rate: 1.0` 表示普通 Trace 100% head sampling，不表示保存请求/响应正文，也不取消输出时间戳的有界保留上限。
+
+`observation.targets` 只用于把本 Run 与引擎 `/metrics`、DCGM 或 pprof 目标关联。它不是模型请求地址；发压地址始终是 `pipeline.executor.settings.base_url`。
+
+不部署 Grafana 时也可单独对已有数据库启动 Observer：
+
+```bash
+uv run --extra observation perf-benchmark observe /absolute/results/run-001.db \
+  --config examples/observation/observe.yaml
+```
+
+## 7. 完整 Docker 部署
+
+Docker 方案包含三类进程：
+
+| 组件 | 做什么 | 是否常驻 |
+| --- | --- | --- |
+| `perf-observation` | Alloy、Prometheus、Tempo、Loki、Pyroscope、Grafana | 是 |
+| `perf-benchmark` | 进入后手动执行 `perf-benchmark run` 的工具箱 | 是，但不会自动发压 |
+| `results` | 为 Grafana 提供 SQLite 只读查询 | 是 |
+
+### 7.1 宿主机前置
+
+- Docker Engine；
+- Docker Compose v2；
+- 首次构建时可访问镜像仓库、PyPI 和 Go 模块代理。
+
+宿主机不需要安装 Python、uv 或 Go。
+
+### 7.2 初始化
+
+```bash
+cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env
+```
+
+编辑 `deploy/.env`，至少把下面的占位密码换掉：
+
+```text
+GRAFANA_ADMIN_PASSWORD='replace-with-a-long-random-password'
+```
+
+如果数据、tokenizer 或配置不在默认目录，在 `.env` 中填宿主机绝对路径：
+
+```text
+BENCHMARK_CONFIG=/absolute/configs
+BENCHMARK_DATA=/absolute/data
+BENCHMARK_TOKENIZER=/absolute/tokenizer
+```
+
+### 7.3 启动平台和工具箱
+
+```bash
+bash deploy/observation/deploy.sh up
+bash deploy/benchmark/deploy.sh up
+```
+
+检查：
+
+```bash
+bash deploy/observation/deploy.sh status
+bash deploy/benchmark/deploy.sh status
+docker exec perf-observation supervisorctl status
+```
+
+打开：
+
+```text
+http://<Docker宿主机IP>:3000/d/perf-runs
+```
+
+### 7.4 准备容器内的运行文件
+
+默认挂载关系：
+
+| 宿主机 | 容器 | 用途 |
+| --- | --- | --- |
+| `deploy/benchmark/config/` | `/work/config/` | Run YAML |
+| `deploy/data/` | `/work/data/` | 数据，只读 |
+| `deploy/tokenizer/` | `/work/tokenizer/` | tokenizer，只读 |
+| Docker named volume | `/work/results/` | SQLite 和 cache |
+| `deploy/observation/logs/` | `/work/logs/` | Benchmark 文件日志 |
+
+开源数据集也应先在宿主机下载和校验，再放入 `BENCHMARK_DATA` 指定的目录。容器内的正式 Run 只读 `/work/data/`，不应在发压启动阶段临时下载数据。
+
+第一次启动会在宿主机配置目录创建 `run.yaml`。编辑它，至少确认：
+
+```yaml
+pipeline:
+  loader:
+    settings:
+      data_files: [/work/data/requests.jsonl]
+  normalization:
+    settings:
+      tokenizer_path: /work/tokenizer
+  executor:
+    settings:
+      base_url: http://gpu-server.internal:8000
+      model: model-a
+  saver:
+    settings:
+      path: /work/results/run-001.db
+```
+
+`model-a` 只是说明中的占位符，必须换成真实模型名。容器连远程模型时不能填 `localhost`，必须填容器可达的 DNS 名或 IP。
+
+每次 Run 使用新的 SQLite 路径，例如 `run-002.db`。不要用旧数据库做断点续跑。
+
+### 7.5 执行正式测试
+
+```bash
+docker exec -it perf-benchmark bash
+perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
+```
+
+部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。
+
+### 7.6 停止
+
+所有 Run 完全结束后：
+
+```bash
+bash deploy/benchmark/deploy.sh stop
+bash deploy/observation/deploy.sh stop
+```
+
+这两个命令不删除 Docker volume。它们也不负责备份或清理历史结果。
+
+### 7.7 备份结果
+
+只在 Run writer 关闭后复制结果：
+
+```bash
+mkdir -p deploy/results/run-001
+docker cp perf-benchmark:/work/results/. deploy/results/run-001/
+```
+
+不要只复制一个正在写入的 `.db`；SQLite WAL 可能还包含未合并数据。正式 SQLite 应位于 Docker 本地 volume，不要放在 NFS/SMB 等网络文件系统上。
+
+## 8. GPU 和诊断
+
+### 8.1 DCGM 的位置
+
+DCGM Exporter 应部署在 GPU/推理服务器上，而不是 Benchmark 跳板机上。Run YAML 中的 `observation.targets.gpu` 只声明抓取目标，不会安装或启动 DCGM。
+
+### 8.2 SSH 远程部署
+
+在控制机上：
+
+```bash
+cp deploy/gpu/remote.example.yaml deploy/gpu/remote.local.yaml
+chmod 600 deploy/gpu/remote.local.yaml
+```
+
+填写 GPU 服务器的 SSH 地址、端口、用户、鉴权、容器运行时、DCGM 镜像和 Nsight 安装包，然后：
+
+```bash
+uv run --group gpu-deploy python deploy/gpu/remote.py \
+  deploy/gpu/remote.local.yaml
+```
+
+首次连接必须核对主机指纹。密码不应出现在 shell 命令、Run YAML 或 Git 中。
+
+### 8.3 Nsight 的结果边界
+
+Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTFT/TPOT/E2E 验收混用。原始 `.nsys-rep` 保留在外部 artifact；导入的摘要是诊断关联，不证明单请求到 kernel 的精确因果。
+
+完成远程配置或开始采集前，再阅读 [GPU 操作细节](../deploy/gpu/README.md)。
+
+## 9. 日常操作清单
+
+### 每次 Run 之前
+
+- 确认数据格式与 Normalization Plugin 匹配；
+- 确认 tokenizer 与目标模型匹配；
+- 从 Benchmark 实际所在的主机/容器检查 `base_url` 可达；
+- 使用新的 SQLite 路径和日志名；
+- 确认请求的 `max_tokens`、并发/速率、停止条件和 SLO；
+- 确认 API Key 只通过环境变量传入；
+- 要求精确归属服务指标时，确保被测模型实例没有其他流量。
+
+### 运行中
+
+- 不要删除、移动或单独复制 SQLite/WAL；
+- 不要用 `kill -9` 或停容器代替 Ctrl-C 正常取消；
+- 查询页面与 Observation 会消耗机器资源，正式验收需在相同负载下做开/关对照；
+- 运行中页面只显示已提交事实，未完成请求不应被当成终态。
+
+### Run 结束后
+
+- 记录 Run ID、配置副本、数据版本、tokenizer/模型版本和 SQLite 路径；
+- 核对 Run/Trial 终态、失败/取消数、SLO 证据和 unavailable reason；
+- 等 writer 关闭后再备份 SQLite 目录；
+- 不把 Mock、诊断 Run 或共享服务的聚合数据宣称为正式模型性能。
+
+## 10. 常见问题
+
+### 配置报 unknown setting
+
+大多数 Plugin 会拒绝未知字段。查 [全参数说明](../examples/config-reference.yaml)，并确认字段放在正确 Stage 的 `settings` 下。
+
+### 为什么配置了 `targets.engines` 却没有发请求
+
+`targets` 只是 Observation 抓取关联。真正的 HTTP 请求地址是 `pipeline.executor.settings.base_url`。
+
+### 为什么 Trace 为空
+
+确认 `observation.enabled: true`、`trace_enabled: true`、OTLP 地址可达，且该请求被 `sample_rate` 选中。共享服务没有服务端埋点时，客户端 `traceparent` 也不会自动产生引擎内部 Span。
+
+### 为什么 TTFT/TPOT 不可用
+
+非流式响应不会用零值伪造 TTFT/TPOT/ITL。文本 token usage 缺失、非文本输出或样本条件不足时，也会保留明确的 unavailable reason。
+
+### 为什么实际速率低于配置速率
+
+开环速率是目标到达率。数据需求、Session 内串行依赖、服务响应、并发上限、pending 队列和调度滞后都可能使实际速率更低。
+
+### 旧 SQLite 无法打开
+
+当前 schema 为 11，measurement contract 为 `standard-window-v7`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+
+## 11. 进阶能力索引
+
+只在需要对应能力时打开：
+
+- 全部 Run YAML 字段：[config-reference.yaml](../examples/config-reference.yaml)
+- 示例选择：[examples/README.md](../examples/README.md)
+- Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
+- 离线请求分析：[request-analysis.md](request-analysis.md)
+- Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
+- Observation 内部边界：[observation.md](observation.md)
+- Docker 运维细节：[deploy/README.md](../deploy/README.md)
+- GPU/DCGM/Nsight：[deploy/gpu/README.md](../deploy/gpu/README.md)
+- 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)
+- Plugin 开发与执行契约：[plugin-runtime.md](plugin-runtime.md)
+- 系统架构：[architecture.md](architecture.md)

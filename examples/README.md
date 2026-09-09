@@ -1,0 +1,28 @@
+# 示例导航
+
+如果你是第一次使用 perf-benchmark，不要从本目录任选 YAML。先按 [部署、使用与操作手册](../docs/user-guide.md) 完成 Mock 首跑，再按需求选下表。
+
+| 你要做什么 | 推荐文件 | 说明 |
+| --- | --- | --- |
+| 第一次 Mock 首跑 | `scenarios/02-sweep-single-longbench.yaml` + `run.py --smoke` | 数据和 tokenizer 在仓库内；不需要模型服务 |
+| 第一次连真实 OpenAI-compatible 服务 | `quickstart-openai.yaml` | 先按主手册下载本地 GSM8K；最小单轮、固定并发、无 Observation |
+| 查所有参数 | `config-reference.yaml` | 参数字典，不是建议直接运行的最小配置 |
+| OpenQA + Ollama | `openqa-ollama.yaml` | 包含当前开发机的数据/tokenizer 路径，复用前必须修改 |
+| GSM8K | `gsm8k-openai.yaml` | GSM8K normalization |
+| ShareGPT recorded 多轮 | `sharegpt-recorded-openai.yaml` | 用数据集助手答案续接历史 |
+| OpenAI messages/SWE 快照 | `swe-openai-messages.yaml` | 只回放消息快照，不执行 SWE 工具 |
+| 非流式与 Trial 参数覆盖 | `openqa-non-stream.yaml` | 演示 `trial.before_start` Hook |
+| 概率 retry/cancel | `openqa-probability.yaml` | 诊断或场景测试，非新手首跑 |
+| 固定触发取消 | `openqa-output-cancel.yaml` | 取消语义验证 |
+| Goodput/SLO | `openqa-slo.yaml` | 请求级 SLO 资格与聚合 goodput |
+| Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
+| 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
+| 离线数据集工具 | `corpus/` | `dataset stats/generate/compare`，不是 Run Pipeline |
+
+正式命令始终是：
+
+```bash
+uv run perf-benchmark run <config.yaml>
+```
+
+`scenarios/run.py` 是为 Mock/Smoke 演示提供的 wrapper：它会启动 Mock、覆盖部分地址并生成临时结果路径。它不是生产运行入口。

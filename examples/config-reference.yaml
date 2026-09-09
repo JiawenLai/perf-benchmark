@@ -1,7 +1,7 @@
 # =============================================================================
-# perf-benchmark Run 配置全参数说明（以 2026-09-07 当前代码为准）
+# perf-benchmark Run 配置全参数说明（以 2026-09-09 当前代码为准）
 # =============================================================================
-# 范围：perf-benchmark run 的全部内置配置字段、全部 20 个 Stage Plugin、内置 Hook。
+# 范围：perf-benchmark run 的全部内置配置字段、全部 21 个 Stage Plugin、内置 Hook。
 # 不混入独立的 dataset stats/generate/compare 配置或 Docker/Grafana 等外部软件配置。
 # load_kwargs、request_defaults、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
 # 本文件列出工具自身定义的键与常用透传示例，不把外部扩展声称为固定完整枚举。
@@ -17,7 +17,8 @@
 # 从仓库根目录验证实际运行（两个终端；mock 只做功能演示，usage 是虚构值）：
 #   uv run --extra observation python examples/scenarios/mock_server.py
 #   uv run --extra observation perf-benchmark run examples/config-reference.yaml
-# 这里的 OTLP 地址也指向 mock 接收端，不保存 Trace；接 Alloy 时改为 4318/v1/traces。
+# 这里的 OTLP 地址指向 mock 接收端，不保存 Trace；需把 trace_enabled 改为 true 才会导出。
+# 接 Alloy 时改为它的 4318/v1/traces；不要把 Grafana 网页地址填到 otlp_endpoint。
 # 真实服务：改 executor.base_url/model、tokenizer 与数据路径；API key 通过环境变量传入。
 # 普通路径相对本 YAML 的目录 examples/，支持绝对路径和 ~；metrics.temp_directory 例外见下文。
 # ${ENV_NAME} 不会自动在 YAML 字符串中展开；api_key_env 是专门的环境变量读取入口。
@@ -41,12 +42,26 @@ logging:                               # 可选对象；省略时等价于下面
 # =============================================================================
 observation:                           # 可选对象；即使 enabled=false，其余已填写字段仍接受校验。
   enabled: true                        # bool；默认 false。true 需安装 observation extra，启动时检查依赖/端口。
+  trace_enabled: false                 # bool；默认 false。请求 Trace 需单独显式开启，不跟随 enabled 自动开启。
+  # false 时仍保留 SQLite 请求事实、时钟锚点和基础采集，但不创建 TraceContext、不注入 Header/导出 Span。
+  # 只有 true 时 sample_rate/slow_seconds/slow_spans_per_second/otlp_endpoint 才实际控制 Trace 导出。
   host: 0.0.0.0                        # 默认 "127.0.0.1"；本例为 Docker Alloy 监听宿主机地址。
   # Docker Desktop 的 Alloy 从 host.docker.internal 抓取时，可改为 "0.0.0.0"。
   port: 0                             # 默认 0；整数 [0,65535]；0 由系统分配，固定端口必须未占用。
   discovery_dir: ../deploy/observation/targets
   advertise_host: host.docker.internal # Alloy 访问 Observer 的地址；与绑定地址 host 分开。
-  targets: {engines: [], gpu: [], profiles: []} # 本次 Run 关联目标，见 deploy/run.yaml。
+  targets:                             # 默认三组都为 []；非空时必须同时配置 discovery_dir。
+    engines:                           # 引擎 Prometheus 目标；每个元素都接受下列七个字段。
+      - address: 127.0.0.1:28000        # 必填 host:port；端口 [1,65535]，不带 scheme/path/凭据。
+        service_name: mock-engine       # 必填非空字符串；作为服务关联标识。
+        scheme: http                    # 默认 http；仅 http | https。
+        metrics_path: /metrics          # 默认 /metrics；必须为不带 query/fragment 的绝对路径。
+        engine: mock                    # 默认 ""；可选引擎标签，例如 vllm/sglang。
+        model: mock-model               # 默认 ""；可选模型标签，不代替 executor.model。
+        version: ""                     # 默认 ""；可选配置/部署版本标签。
+    gpu: []                            # GPU/DCGM Prometheus 目标；字段和校验与 engines 相同。
+    profiles: []                       # pprof 目标；字段相同，但 metrics_path 必须保持 /metrics。
+  # targets 只注册外部诊断目标，不改变压测请求去向；发压地址仍由 executor.base_url 决定。
   poll_seconds: 2.0                    # 默认 2.0；有限数 >0，单位秒；追平后等多久再次查询 SQLite。
   # 有积压时连续分页追赶，不是每页都等待 poll_seconds；不会主动要求 writer flush。
   page_size: 500                       # 默认 500；整数 [1,5000]；每次增量查询最多返回的变更条数。
@@ -190,7 +205,7 @@ pipeline:
       api_key_env: PERF_TARGET_API_KEY  # 默认此名称；非空字符串；填写“环境变量名”，不是实际 API key。
       headers: {}                      # 默认 {}；字符串键 -> 字符串值；自定义 HTTP Header。
       # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；显式 headers.Authorization 优先。
-      # 开启 Observation 时，headers 不得自行设置 traceparent/tracestate（大小写均检查）。
+      # observation.trace_enabled=true 时，headers 不得自行设置 traceparent/tracestate（大小写均检查）。
       cache_salt_on_cycle: false       # bool；默认 true；本例 false 适合不支持 cache_salt 的普通服务。
       # true：第 2 次及以后重放数据时，每个新 Session 加私有 cache_salt；本 Session 的 Turn/重试共享。
       # 不更改正文/token 数；服务端须支持该字段。false 保留服务端可能存在的前缀缓存命中。
@@ -460,6 +475,10 @@ pipeline:
 #   prefill_throughput: 单位 tok/s
 #   decode_throughput: 单位 tok/s
 #
+# 支持 statistic: n, eligible_n, am, std, tm, p1, p5, p10, p50, p90, p95, p99, min, max
+#   output_tokens_per_event_estimate: 单位 tok/event；以输出 token/协议输出事件估算，不声称每事件就是一个 token。
+#   speculative_acceptance_proxy: 单位 ratio；仅是基于可观测输出事件的代理量，不是服务端接受率。
+#
 # 可绑定的 Hook 事件完整列表（只有 before_start 是 inline，其余均为 background）：
 #   executor.bound: background
 #   exporter.output.completed: background
@@ -525,7 +544,8 @@ pipeline:
 # - 没有顶层 plugins/streaming 配置，没有配置中 module/class_path 自动注册 Stage 的入口。
 # - 没有返回正文落盘开关，没有并行 JSONL/JSON Run 结果，也没有动态 schema migration。
 # - 非流式/非文本/缺 token usage 等不可观测条件会保留 availability/reason，不接受“用 0 补齐”。
-# - Trace 采样与后台 Hook 是诊断路径；指标公式、请求事实、失败/取消/retry 事实不受其采样率影响。
+# - 请求画像、时间序列窗口和分组统计由 Normalization/Executor/Standard Metrics 自动产生，没有额外开关。
+# - Trace 采样与后台 Hook 是诊断路径；指标公式、请求事实、失败/取消/retry 事实不受其开关或采样率影响。
 # - Grafana/Prometheus 历史保留时间等属于 examples/observation 的独立平台配置，不放在本 YAML。
 # - 7 天持续压测写 stop.duration_s: 604800；长短连接选 executor.connection_scope，不用新建 Scheduler。
 #

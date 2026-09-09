@@ -4,6 +4,22 @@ perf-benchmark 是以工具本身高性能、测试结果准确、Stage Plugin +
 LLM 性能测试工具。当前提供压测执行、离线负载构造和结果比较，并通过阶段插件、Hook 与
 应用层逐步扩展数据集、压测模型、协议、统计指标、可观测性、报告及 Web/TUI。
 
+## 第一次使用
+
+**从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite/HTML/Grafana、Docker、GPU 诊断和常见故障。
+
+最短的自检路径：
+
+```bash
+uv sync --extra observation
+cd perf_benchmark && go mod download && cd ..
+uv run --extra observation python examples/scenarios/run.py 02-sweep-single-longbench --smoke
+```
+
+连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
+
+## 架构概览
+
 压测内核固定执行一条八阶段流水线：
 
     loader -> normalization -> selector -> PreparedCorpus
@@ -25,7 +41,7 @@ Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定
 
 离线负载构造使用独立的 `dataset stats`、`dataset generate` 和 `dataset compare` 命令，
 支持 random/seed/profile 三种模式、完整 chat template 定长校验、固定工具历史和 SQLite
-性能对照。它不增加压测 Stage。配置与可执行示例见 [离线负载构造](docs/offline-workloads.md)。
+性能对照。它不增加压测 Stage。配置与可执行示例位于 [`examples/corpus/`](examples/corpus/)。
 
 本次请求目标用 `requested_output_tokens`，缺省时要求显式的
 `executor.settings.request_defaults.max_tokens`；不再将历史参考输出长度自动作为请求目标。
@@ -215,7 +231,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 10 / `standard-window-v7` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 11 / `standard-window-v7` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
