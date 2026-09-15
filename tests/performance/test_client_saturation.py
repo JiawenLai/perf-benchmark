@@ -411,7 +411,7 @@ def test_client_does_not_pollute_server_measurements():
         for name, result in results.items():
             assert result["fatal"] is None, (name, result)
             assert not any(
-                result[k] for k in ("failed", "cancelled", "accuracy_errors", "decoder_overloads")
+                result[k] for k in ("failed", "cancelled", "accuracy_errors")
             ), name
             assert result["loop_lag_p99_ms"] is not None
             assert result["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name

@@ -58,3 +58,25 @@ async def test_cancelled_build_stops_compiler_descendants(tmp_path, monkeypatch)
                 os.killpg(int(pid_file.read_text()), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+@pytest.mark.parametrize('failure', ['missing_cargo', 'build_failure'])
+async def test_build_failure_is_explicit_and_cleans_trial_directory(tmp_path, monkeypatch, failure):
+    from perf_benchmark.runtime.rust_executor import RustWorkerError
+
+    monkeypatch.setenv('PATH', str(tmp_path))
+    if failure == 'build_failure':
+        cargo = tmp_path / 'cargo'
+        cargo.write_text(f'#!{sys.executable}\nimport sys\nsys.stderr.write("compiler failed")\nsys.exit(1)\n')
+        cargo.chmod(0o755)
+    worker = RustProcess(Path(openai_chat.__file__).with_name('rust'), CancellationToken())
+    try:
+        with pytest.raises((RuntimeError, RustWorkerError), match='required|build failed: compiler failed'):
+            await worker.open()
+        with pytest.raises(RuntimeError, match='exactly once'):
+            await worker.open()
+        with pytest.raises(RuntimeError, match='not open'):
+            await worker.command({'kind': 'hello'})
+    finally:
+        await worker.close()
+    assert worker.directory is None or not Path(worker.directory.name).exists()

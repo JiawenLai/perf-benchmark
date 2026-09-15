@@ -11,8 +11,7 @@ from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
-from perf_benchmark.runtime.http import PreparedBody
-from perf_benchmark.runtime.http_executor import HttpRequestSpec
+from perf_benchmark.runtime.request import PreparedBody, HttpRequestSpec
 
 
 def http_settings(settings, *, stream=False):
@@ -82,6 +81,5 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, expectati
         return result
 
     stream = bool(parameters.get("stream", False))
-    return HttpRequestSpec(settings["base_url"].rstrip("/") + path, parameters, body, headers,
-                           mode="sse" if stream else "json", streaming=stream,
+    return HttpRequestSpec(settings["base_url"].rstrip("/") + path, parameters, body, headers, streaming=stream,
                            response_expectations=expectations or {})

@@ -1,0 +1,350 @@
+{
+  "baseline_commit": "c09f0dc6",
+  "platform": "macOS arm64",
+  "rustc": "1.87.0 (LLVM 20.1.4)",
+  "llvm_tools": "20.1.5",
+  "rust": {
+    "coverage_build": "instrument-coverage, opt-level=0, lto=false",
+    "production_files": {
+      "perf_benchmark/plugins/executor/openai_chat/rust/src/decoder.rs": {
+        "count": 161,
+        "covered": 159,
+        "percent": 98.75776397515527,
+        "sha256": "5d00b5f00c1f27df4cced41484140571c9d934f5027b4629e3def88f8f18708f"
+      },
+      "perf_benchmark/plugins/executor/openai_chat/rust/src/main.rs": {
+        "count": 3,
+        "covered": 3,
+        "percent": 100,
+        "sha256": "ed27812e0bff89c347e95bd8426094c26a5eca3c8b6cc4bb83ca9740f74ea043"
+      },
+      "perf_benchmark/plugins/executor/openai_completions/rust/src/decoder.rs": {
+        "count": 85,
+        "covered": 78,
+        "percent": 91.76470588235294,
+        "sha256": "ff09b82014419ed5990b6c2be5812b849df922993a165625ed2fd572cdf15b8c"
+      },
+      "perf_benchmark/plugins/executor/openai_completions/rust/src/main.rs": {
+        "count": 3,
+        "covered": 3,
+        "percent": 100,
+        "sha256": "ed27812e0bff89c347e95bd8426094c26a5eca3c8b6cc4bb83ca9740f74ea043"
+      },
+      "perf_benchmark/plugins/executor/openai_embeddings/rust/src/decoder.rs": {
+        "count": 59,
+        "covered": 53,
+        "percent": 89.83050847457628,
+        "sha256": "61a6207b8a24e7904fac076bdc7e793e6d73e1aa345648a9c5c24f7ed53c04e4"
+      },
+      "perf_benchmark/plugins/executor/openai_embeddings/rust/src/main.rs": {
+        "count": 3,
+        "covered": 3,
+        "percent": 100,
+        "sha256": "ed27812e0bff89c347e95bd8426094c26a5eca3c8b6cc4bb83ca9740f74ea043"
+      },
+      "perf_benchmark/plugins/executor/openai_responses/rust/src/decoder.rs": {
+        "count": 102,
+        "covered": 82,
+        "percent": 80.3921568627451,
+        "sha256": "b7e0eb0d3d5fee0c7a8efc1f2d38096fe48c529dc41e0216a2fafe16b9757b06"
+      },
+      "perf_benchmark/plugins/executor/openai_responses/rust/src/main.rs": {
+        "count": 3,
+        "covered": 3,
+        "percent": 100,
+        "sha256": "ed27812e0bff89c347e95bd8426094c26a5eca3c8b6cc4bb83ca9740f74ea043"
+      },
+      "perf_benchmark/plugins/executor/rerank/rust/src/decoder.rs": {
+        "count": 48,
+        "covered": 45,
+        "percent": 93.75,
+        "sha256": "9b9a5a05d94597df43745c61588ead12e4ee34bcdc381983dc8623f36f865487"
+      },
+      "perf_benchmark/plugins/executor/rerank/rust/src/main.rs": {
+        "count": 3,
+        "covered": 3,
+        "percent": 100,
+        "sha256": "ed27812e0bff89c347e95bd8426094c26a5eca3c8b6cc4bb83ca9740f74ea043"
+      },
+      "perf_benchmark/runtime/rustprocess/src/http.rs": {
+        "count": 280,
+        "covered": 269,
+        "percent": 96.07142857142857,
+        "sha256": "9914cd5531e8a84e5a6352aaffba71bf33401a1dfe265e53cb99e8900958640a"
+      },
+      "perf_benchmark/runtime/rustprocess/src/lib.rs": {
+        "count": 41,
+        "covered": 41,
+        "percent": 100,
+        "sha256": "1dc5497e6505f5de248fbdbfc1f852af7cf4e42b659390a06c2f1a9b69f4d00b"
+      },
+      "perf_benchmark/runtime/rustprocess/src/sse.rs": {
+        "count": 36,
+        "covered": 36,
+        "percent": 100,
+        "sha256": "d59a28ebee7500e51f57481b881bb4782d4b91c64e15e16a58b89653636ee60e"
+      },
+      "perf_benchmark/runtime/rustprocess/src/wire.rs": {
+        "count": 197,
+        "covered": 184,
+        "percent": 93.4010152284264,
+        "sha256": "384b0d680037c4a652fcba08aa786a2f8d4b7ba520fb2ab2809f305bd46e2bec"
+      }
+    },
+    "covered_lines": 962,
+    "executable_lines": 1024,
+    "line_percent": 93.9453125,
+    "cargo_debug_tests": 21,
+    "cargo_release_tests": 21,
+    "python_native_integration_tests": 215
+  },
+  "installed_wheel_executor_tests": 191,
+  "python": {
+    "scope": "Executor plugins and runtime request/snapshot_http/rust_executor/attempt",
+    "totals": {
+      "covered_lines": 901,
+      "num_statements": 938,
+      "percent_covered": 94.44444444444444,
+      "percent_covered_display": "94.44",
+      "missing_lines": 37,
+      "excluded_lines": 9,
+      "percent_statements_covered": 96.05543710021323,
+      "percent_statements_covered_display": "96.06",
+      "num_branches": 340,
+      "num_partial_branches": 34,
+      "covered_branches": 306,
+      "missing_branches": 34,
+      "percent_branches_covered": 90.0,
+      "percent_branches_covered_display": "90.00"
+    },
+    "production_files": {
+      "perf_benchmark/plugins/executor/__init__.py": {
+        "covered_lines": 0,
+        "num_statements": 0,
+        "percent_covered": 100.0,
+        "percent_covered_display": "100.00",
+        "missing_lines": 0,
+        "excluded_lines": 0,
+        "percent_statements_covered": 100.0,
+        "percent_statements_covered_display": "100.00",
+        "num_branches": 0,
+        "num_partial_branches": 0,
+        "covered_branches": 0,
+        "missing_branches": 0,
+        "percent_branches_covered": 100.0,
+        "percent_branches_covered_display": "100.00",
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      },
+      "perf_benchmark/plugins/executor/openai_chat/__init__.py": {
+        "covered_lines": 90,
+        "num_statements": 93,
+        "percent_covered": 95.62043795620438,
+        "percent_covered_display": "95.62",
+        "missing_lines": 3,
+        "excluded_lines": 0,
+        "percent_statements_covered": 96.7741935483871,
+        "percent_statements_covered_display": "96.77",
+        "num_branches": 44,
+        "num_partial_branches": 3,
+        "covered_branches": 41,
+        "missing_branches": 3,
+        "percent_branches_covered": 93.18181818181819,
+        "percent_branches_covered_display": "93.18",
+        "sha256": "d5fdd6600ba487f0df3e654ab86eafc8fbcbeb818417025530709b4ab11a2251"
+      },
+      "perf_benchmark/plugins/executor/openai_chat/content.py": {
+        "covered_lines": 61,
+        "num_statements": 64,
+        "percent_covered": 91.34615384615384,
+        "percent_covered_display": "91.35",
+        "missing_lines": 3,
+        "excluded_lines": 0,
+        "percent_statements_covered": 95.3125,
+        "percent_statements_covered_display": "95.31",
+        "num_branches": 40,
+        "num_partial_branches": 6,
+        "covered_branches": 34,
+        "missing_branches": 6,
+        "percent_branches_covered": 85.0,
+        "percent_branches_covered_display": "85.00",
+        "sha256": "25ecdd765697ff9b90e28bf8c516ea4c9dd8b0f871aca7a17346cf49d6e17bb7"
+      },
+      "perf_benchmark/plugins/executor/openai_chat/profiles.py": {
+        "covered_lines": 23,
+        "num_statements": 24,
+        "percent_covered": 94.11764705882354,
+        "percent_covered_display": "94.12",
+        "missing_lines": 1,
+        "excluded_lines": 0,
+        "percent_statements_covered": 95.83333333333333,
+        "percent_statements_covered_display": "95.83",
+        "num_branches": 10,
+        "num_partial_branches": 1,
+        "covered_branches": 9,
+        "missing_branches": 1,
+        "percent_branches_covered": 90.0,
+        "percent_branches_covered_display": "90.00",
+        "sha256": "034c826f942c2721ce32def0939843878f7263c4ea3457ad07c6695c805c724a"
+      },
+      "perf_benchmark/plugins/executor/openai_chat/request.py": {
+        "covered_lines": 102,
+        "num_statements": 113,
+        "percent_covered": 87.87878787878788,
+        "percent_covered_display": "87.88",
+        "missing_lines": 11,
+        "excluded_lines": 0,
+        "percent_statements_covered": 90.26548672566372,
+        "percent_statements_covered_display": "90.27",
+        "num_branches": 52,
+        "num_partial_branches": 9,
+        "covered_branches": 43,
+        "missing_branches": 9,
+        "percent_branches_covered": 82.6923076923077,
+        "percent_branches_covered_display": "82.69",
+        "sha256": "c0bff257e7230947964fcc2c85f26745b62588ff975f67d1434b1ab7bc01fdea"
+      },
+      "perf_benchmark/plugins/executor/openai_completions/__init__.py": {
+        "covered_lines": 96,
+        "num_statements": 97,
+        "percent_covered": 98.6013986013986,
+        "percent_covered_display": "98.60",
+        "missing_lines": 1,
+        "excluded_lines": 0,
+        "percent_statements_covered": 98.96907216494846,
+        "percent_statements_covered_display": "98.97",
+        "num_branches": 46,
+        "num_partial_branches": 1,
+        "covered_branches": 45,
+        "missing_branches": 1,
+        "percent_branches_covered": 97.82608695652173,
+        "percent_branches_covered_display": "97.83",
+        "sha256": "7efc2439ad2c10aaf7c38da2f3e247a87efa4ecdd302097e3d2a2f7b6c24ac30"
+      },
+      "perf_benchmark/plugins/executor/openai_embeddings/__init__.py": {
+        "covered_lines": 28,
+        "num_statements": 28,
+        "percent_covered": 100.0,
+        "percent_covered_display": "100.00",
+        "missing_lines": 0,
+        "excluded_lines": 0,
+        "percent_statements_covered": 100.0,
+        "percent_statements_covered_display": "100.00",
+        "num_branches": 4,
+        "num_partial_branches": 0,
+        "covered_branches": 4,
+        "missing_branches": 0,
+        "percent_branches_covered": 100.0,
+        "percent_branches_covered_display": "100.00",
+        "sha256": "c625000e8dfe724108f98b1aca3e2ea8f34c3a873332d43c8ec5d1b44978ac56"
+      },
+      "perf_benchmark/plugins/executor/openai_responses/__init__.py": {
+        "covered_lines": 32,
+        "num_statements": 32,
+        "percent_covered": 100.0,
+        "percent_covered_display": "100.00",
+        "missing_lines": 0,
+        "excluded_lines": 0,
+        "percent_statements_covered": 100.0,
+        "percent_statements_covered_display": "100.00",
+        "num_branches": 12,
+        "num_partial_branches": 0,
+        "covered_branches": 12,
+        "missing_branches": 0,
+        "percent_branches_covered": 100.0,
+        "percent_branches_covered_display": "100.00",
+        "sha256": "a48613f3e3987cba9d07fa5c16b429e9694c88253ff117860365613c80583e8f"
+      },
+      "perf_benchmark/plugins/executor/rerank/__init__.py": {
+        "covered_lines": 31,
+        "num_statements": 31,
+        "percent_covered": 100.0,
+        "percent_covered_display": "100.00",
+        "missing_lines": 0,
+        "excluded_lines": 0,
+        "percent_statements_covered": 100.0,
+        "percent_statements_covered_display": "100.00",
+        "num_branches": 6,
+        "num_partial_branches": 0,
+        "covered_branches": 6,
+        "missing_branches": 0,
+        "percent_branches_covered": 100.0,
+        "percent_branches_covered_display": "100.00",
+        "sha256": "5ee1a9a71d9d00dc1be58611fff2e088c0ddc53cb7aab1c6c86b3f6d86c4c0f9"
+      },
+      "perf_benchmark/runtime/attempt.py": {
+        "covered_lines": 45,
+        "num_statements": 46,
+        "percent_covered": 92.85714285714286,
+        "percent_covered_display": "92.86",
+        "missing_lines": 1,
+        "excluded_lines": 0,
+        "percent_statements_covered": 97.82608695652173,
+        "percent_statements_covered_display": "97.83",
+        "num_branches": 10,
+        "num_partial_branches": 3,
+        "covered_branches": 7,
+        "missing_branches": 3,
+        "percent_branches_covered": 70.0,
+        "percent_branches_covered_display": "70.00",
+        "sha256": "868d3e8b1f71668691ce5b9d4848123e29ab0262612c1fd7335120c7816e7bd9"
+      },
+      "perf_benchmark/runtime/request.py": {
+        "covered_lines": 96,
+        "num_statements": 98,
+        "percent_covered": 95.23809523809524,
+        "percent_covered_display": "95.24",
+        "missing_lines": 2,
+        "excluded_lines": 9,
+        "percent_statements_covered": 97.95918367346938,
+        "percent_statements_covered_display": "97.96",
+        "num_branches": 28,
+        "num_partial_branches": 4,
+        "covered_branches": 24,
+        "missing_branches": 4,
+        "percent_branches_covered": 85.71428571428571,
+        "percent_branches_covered_display": "85.71",
+        "sha256": "5f7d159c1374b7870b254b2bed29954c6daccc4ca044cf1cbc90a85cb3564426"
+      },
+      "perf_benchmark/runtime/rust_executor.py": {
+        "covered_lines": 231,
+        "num_statements": 246,
+        "percent_covered": 92.81045751633987,
+        "percent_covered_display": "92.81",
+        "missing_lines": 15,
+        "excluded_lines": 0,
+        "percent_statements_covered": 93.90243902439025,
+        "percent_statements_covered_display": "93.90",
+        "num_branches": 60,
+        "num_partial_branches": 7,
+        "covered_branches": 53,
+        "missing_branches": 7,
+        "percent_branches_covered": 88.33333333333333,
+        "percent_branches_covered_display": "88.33",
+        "sha256": "e97a862f2e3f91034b5de97c6f32eeb5c532d7e3eb6653847dcad809d04efa27"
+      },
+      "perf_benchmark/runtime/snapshot_http.py": {
+        "covered_lines": 66,
+        "num_statements": 66,
+        "percent_covered": 100.0,
+        "percent_covered_display": "100.00",
+        "missing_lines": 0,
+        "excluded_lines": 0,
+        "percent_statements_covered": 100.0,
+        "percent_statements_covered_display": "100.00",
+        "num_branches": 28,
+        "num_partial_branches": 0,
+        "covered_branches": 28,
+        "missing_branches": 0,
+        "percent_branches_covered": 100.0,
+        "percent_branches_covered_display": "100.00",
+        "sha256": "56560621fed64b2de304bb34cbe736699e6617d4c531ef4a7f02ec652b2a2b2c"
+      }
+    },
+    "fail_under_combined_percent": 90
+  },
+  "full_pytest": {
+    "passed": 1032,
+    "skipped": 14,
+    "warnings": 0
+  }
+}

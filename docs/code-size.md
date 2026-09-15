@@ -16,7 +16,7 @@
 | corpus | 独立离线数据集工具 | 单独报告 |
 
 `core/pipeline/runtime` 是主要核心区域。`plugins/__init__.py` 的公共注册与 catalog 也计入核心。
-HTTP、WebSocket、Rust IPC 模板承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
+Rust HTTP/IPC 与 Python 请求准备承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
 
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
@@ -57,7 +57,7 @@ Run、Observer 和 Rust worker 的生命周期仍由现有公共 Host 管理，�
 
 评估事实转换时保留可变领域对象与不可变测量/持久化事实的隔离。相似的冻结函数只有在输入范围、
 不可变保证和错误语义一致时才能合并。Metrics/Saver 已共用 AsyncBatchWriter，不再为计数增加包装。
-HTTP 的 Python/Rust 模板有不同执行和解码责任，只有证明路径已无使用需求后才删除。
+Python 只保留请求准备与生命周期桥接；HTTP 收流、SSE 分帧与协议解码由 Rust 执行，旧 Python 执行模板及其专属测试已删除。
 
 规模门槛通过只表示符合代码规模约束，不代表功能、性能或测量准确性验收通过。
 

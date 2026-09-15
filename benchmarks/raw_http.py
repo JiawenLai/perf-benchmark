@@ -1,22 +1,12 @@
+"""Independent aiohttp reference for the client saturation benchmark only."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from perf_benchmark.runtime.request import PreparedBody
 from time import perf_counter_ns
 from typing import AsyncIterator, Mapping
 
 import aiohttp
-
-
-@dataclass(frozen=True, slots=True)
-class PreparedBody:
-    segments: tuple[bytes | memoryview, ...]
-    content_length: int
-    content_type: str = "application/json"
-
-    def release(self) -> None:
-        for segment in self.segments:
-            if isinstance(segment, memoryview):
-                segment.release()
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +109,3 @@ class HttpTransport:
             await self._session.close()
             self._session = None
 
-    def websocket(self, url, headers):
-        if self._session is None:
-            raise RuntimeError("HTTP transport is not prepared")
-        return self._session.ws_connect(url, headers=headers)

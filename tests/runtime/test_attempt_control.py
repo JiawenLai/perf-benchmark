@@ -215,7 +215,7 @@ async def test_success_resend_keeps_history_and_final_attempt_facts(last_fails, 
 
 
 @pytest.mark.parametrize("probability,threshold", [(0, 2), (1, 2), (1, {"min": 2, "max": 3})])
-async def test_probability_cancel_reaches_go_transport_and_sqlite(probability, threshold, run_context):
+async def test_probability_cancel_reaches_rust_transport_and_sqlite(probability, threshold, run_context):
     calls = 0
 
     async def handler(request):
@@ -446,60 +446,6 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
                 assert first["plan"]["after_outputs"] == 2
         finally:
             release.set()
-
-
-@pytest.mark.parametrize("fragment", [1, 17, 65536])
-async def test_control_uses_business_events_across_network_chunks(fragment, trial_context):
-    from tests.runtime.test_http_response import MockDecoder
-    from perf_benchmark.runtime.attempt import AttemptSignal
-    from perf_benchmark.runtime.http import ReceivedChunk
-    from perf_benchmark.runtime.response import StreamDecoderPool
-
-    signal = AttemptSignal(AttemptPlan(after_outputs=2))
-    applied = asyncio.Event()
-    signal.bind(applied.set)
-    pool = StreamDecoderPool(1)
-    handle = pool.open(
-        "turn",
-        attempt=1,
-        decoder=MockDecoder("sse", True),
-        mode="sse",
-        signal=signal,
-        on_terminal=lambda: None,
-    )
-    data = (
-        b'data: {"usage":{"completion_tokens":100}}\n\n'
-        b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n' * 2
-    )
-    try:
-        for offset in range(0, len(data), fragment):
-            handle.offer(ReceivedChunk(data[offset : offset + fragment], 100))
-        decoded = await handle.finish()
-        await asyncio.wait_for(applied.wait(), 1)
-        assert len(decoded.trace.samples) == 2
-        assert signal.trigger_ns == 100
-        assert signal.decision_ns is not None and signal.applied_ns is not None
-        assert signal.decision_ns <= signal.applied_ns
-    finally:
-        signal.close()
-        await pool.close()
-
-
-async def test_control_timer_starts_at_first_output_not_request(trial_context):
-    from perf_benchmark.runtime.attempt import AttemptSignal
-
-    signal = AttemptSignal(AttemptPlan(after_first_output_ms=20))
-    fired = asyncio.Event()
-    signal.bind(fired.set)
-    await asyncio.sleep(0.03)
-    assert not fired.is_set()
-    first = perf_counter_ns()
-    signal.observe(1, first)
-    await asyncio.wait_for(fired.wait(), 1)
-    assert signal.trigger_ns == first + 20_000_000
-    assert signal.applied_ns is not None and signal.trigger_ns is not None
-    assert signal.applied_ns >= signal.trigger_ns
-    signal.close()
 
 
 @pytest.mark.parametrize(

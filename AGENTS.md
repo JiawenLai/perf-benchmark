@@ -106,7 +106,7 @@ loader
 - Plugin 使用 `from perf_benchmark.plugins import register_plugin` 和 `@register_plugin(stage=..., name=..., description=..., settings_parser=...)` 登记 class/factory。`settings_parser` 必须拒绝未知字段并返回类型化或规范化设置；Registry 深度冻结结果并把它传给 factory。新增实现必须在 `perf_benchmark/plugins/__init__.py` 的 `create_registry()` 中显式导入，不使用自动扫描、entry point、class path、module、manifest 或第二套 Args registry。
 - 默认目录只保存包含 `settings_parser + factory` 的不可变 `PluginSpec`；`create_registry()` 返回独立字典副本，Coordinator 一次性创建八个不可变 `StageBinding`。测试替换使用注入的独立 `StageRegistry`，不修改默认目录。
 - Stage 元数据属于 `PluginSpec`，不要在 Plugin 实例中重复定义名称、版本等属性。
-- 协议请求构造和响应解析保留在 Executor Plugin 内；HTTP/Duplex 公共模板拥有准备任务、传输、计时、解码 worker 和资源释放。
+- 协议请求构造和响应解析保留在 Executor Plugin 内；Python 公共请求层拥有正文准备与释放，Rust 公共 Host 拥有 HTTP 传输、计时、SSE framing、取消和资源释放。
 - 新增或修改协议、调度或 Hook 时阅读 docs/plugin-runtime.md，其中定义必需入口、取消恢复和扩展契约。
 - Scheduler Plugin 定义 retry、并发、速率和 admission 的策略与参数；绝对时间时钟、有界队列、gate、worker 和 drain 的通用执行机制复用 `pipeline.scheduling`，不得在具体 Plugin 之间复制。
 - 不要将内部辅助函数暴露为公共生命周期事件。
@@ -222,6 +222,8 @@ uv run pytest
 ```bash
 PERF_BENCHMARK_REAL_E2E=1 uv run pytest
 ```
+
+修改 Executor 或公共请求准备/IPC 生命周期时，执行 `uv run pytest --cov --cov-config=tests/executor/coverage.ini`；Python 执行链语句与分支综合覆盖率不得低于 90%，不得通过排除生产文件或错误分支达标。
 
 修改 Rust 执行进程时，另外在 `perf_benchmark/` 下执行 `cargo test --workspace --locked`、`cargo test --workspace --release --locked`、`cargo fmt --all --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。
 

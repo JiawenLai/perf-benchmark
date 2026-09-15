@@ -1,4 +1,4 @@
-"""Bounded Attempt controls and result-application support."""
+"""External Attempt cancellation and scenario result assessment."""
 
 from __future__ import annotations
 
@@ -7,12 +7,10 @@ from collections.abc import Callable
 from threading import Lock
 from time import perf_counter_ns
 
-from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.pipeline.contracts.executor import (
     AttemptPlan,
     AttemptResult,
 )
-from perf_benchmark.runtime.response import IncompleteResponse
 
 
 def assess_result(result: AttemptResult, plan: AttemptPlan) -> None:
@@ -25,44 +23,6 @@ def assess_result(result: AttemptResult, plan: AttemptPlan) -> None:
                 plan.expected_http_status is None
                 or result.request.http_status == plan.expected_http_status
             )
-        )
-
-
-def receive_result(result: AttemptResult, decoded) -> None:
-    result.trace, result.usage = decoded.trace, decoded.content.usage
-    result.continuation_payload = decoded.content.continuation_payload
-    result.continuation_valid = decoded.content.continuation_valid
-    result.request.output_chars = decoded.content.output_chars
-    result.request.finish_reason = decoded.content.finish_reason
-    result.request.output_kind = decoded.content.output_kind
-    samples = decoded.trace.samples
-    if samples:
-        result.request.first_output_ns, result.request.last_output_ns = (
-            samples[0][1],
-            samples[-1][1],
-        )
-        result.request.output_event_count = len(samples)
-    if decoded.error is not None:
-        result.status, result.error_origin = "failed", "protocol"
-        result.error = type(decoded.error).__name__
-        result.retryable = isinstance(decoded.error, IncompleteResponse)
-        if not isinstance(decoded.error, ProtocolError):
-            result.fatal_error, result.error_origin = decoded.error, "tool"
-    if result.status == "succeeded" and decoded.completed_ns is not None:
-        result.request.response_completed_ns = decoded.completed_ns
-
-
-def apply_control(result: AttemptResult, signal: AttemptSignal) -> None:
-    if signal.reason is None:
-        return
-    result.trigger_ns, result.decision_ns = signal.trigger_ns, signal.decision_ns
-    result.applied_ns = signal.applied_ns
-    if result.fatal_error is None:
-        result.status = "failed" if signal.action == "fail" else "cancelled"
-        result.error, result.error_origin = signal.reason, signal.origin
-        result.retryable = signal.action == "fail" and result.recoverable
-        result.request.response_completed_ns = (
-            signal.applied_ns or result.request.response_completed_ns
         )
 
 
@@ -81,32 +41,12 @@ class AttemptSignal:
         self.reason: str | None = None
         self.callback = None
         self.started_callback: Callable[[int], None] | None = None
-        self.timer = None
         self.closed = False
-        self.first_output = False
 
     def bind(self, callback) -> None:
         self.callback = callback
         if self.reason is not None:
             self._apply()
-
-    def observe(self, count: int, received_ns: int) -> None:
-        if self.closed or self.reason is not None:
-            return
-        if self.plan.after_outputs is not None and count >= self.plan.after_outputs:
-            self.trigger("output count reached", received_ns)
-        elif not self.first_output and self.plan.after_first_output_ms is not None:
-            self.first_output = True
-            self.loop.call_soon_threadsafe(self._arm_timer, received_ns)
-
-    def _arm_timer(self, received_ns: int) -> None:
-        if not self.closed and self.reason is None:
-            assert self.plan.after_first_output_ms is not None
-            deadline = received_ns + int(self.plan.after_first_output_ms * 1_000_000)
-            delay = max(0, (deadline - perf_counter_ns()) / 1e9)
-            self.timer = self.loop.call_later(
-                delay, self.trigger, "output delay reached", deadline
-            )
 
     def trigger(
         self,
@@ -133,5 +73,3 @@ class AttemptSignal:
     def close(self) -> None:
         with self.lock:
             self.closed = True
-        if self.timer is not None:
-            self.timer.cancel()

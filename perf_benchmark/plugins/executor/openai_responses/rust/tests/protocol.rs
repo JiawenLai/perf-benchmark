@@ -44,3 +44,28 @@ fn explicit_null_usage_does_not_create_zero_tokens() {
     assert!(content.usage.is_empty());
     assert_eq!(content.kind, "non_text");
 }
+
+#[test]
+fn refusal_reasoning_and_unknown_output_types() {
+    for (output, valid) in [
+        (
+            r#"[{"type":"message","content":[{"type":"refusal"}]},{"type":"reasoning"}]"#,
+            true,
+        ),
+        (
+            r#"[{"type":"message","content":[{"type":"unknown"}]}]"#,
+            false,
+        ),
+        (r#"[{"type":"unknown"}]"#, false),
+    ] {
+        let mut decoder = decoder::create(&Command::default());
+        let body = format!(r#"{{"status":"completed","output":{output}}}"#);
+        assert_eq!(decoder.feed(body.as_bytes(), false).is_ok(), valid);
+        if valid {
+            let (content, error) = decoder.finish("succeeded");
+            assert!(error.is_none());
+            assert_eq!(content.kind, "non_text");
+            assert_eq!(content.chars, 0);
+        }
+    }
+}

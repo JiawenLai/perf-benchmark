@@ -10,7 +10,7 @@ from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.runtime.attempt import AttemptSignal
-from perf_benchmark.runtime.http import PreparedBody
+from perf_benchmark.runtime.request import PreparedBody
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -395,3 +395,173 @@ async def test_stdout_backpressure_does_not_block_cancellation(monkeypatch):
             release_server.set()
             await asyncio.gather(held, *tasks, return_exceptions=True)
             await worker.close()
+
+
+@pytest.mark.parametrize('fragment', [1, 17, 65536])
+async def test_control_counts_business_events_across_fragmented_uploads(fragment):
+    await _check_native_control(fragment, {'after_outputs': 2})
+
+
+async def test_control_timer_begins_at_first_output():
+    await _check_native_control(65536, {'after_first_output_ms': 20})
+
+
+async def _check_native_control(fragment, plan):
+    from pathlib import Path
+    from perf_benchmark.plugins.executor import openai_chat
+    from perf_benchmark.runtime.rust_executor import RustProcess
+    from perf_benchmark.runtime.cancellation import CancellationToken
+
+    release = asyncio.Event()
+    async def complete(request):
+        await request.read()
+        response = web.StreamResponse()
+        await response.prepare(request)
+        # Longer than the configured timer: no business output has arrived yet.
+        await response.write(b'data: {"usage":{"completion_tokens":100}}\n\n')
+        await asyncio.sleep(.06)
+        body = b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n' * 2
+        for offset in range(0, len(body), fragment):
+            await response.write(body[offset:offset + fragment])
+            await asyncio.sleep(0)
+        await release.wait()
+        return response
+
+    app = web.Application()
+    app.router.add_post('/', complete)
+    async with TestServer(app) as server:
+        worker = RustProcess(Path(openai_chat.__file__).with_name('rust'), CancellationToken())
+        await worker.open()
+        try:
+            result = await worker.command(dict(kind='request', url=str(server.make_url('/')),
+                method='POST', connection_scope='trial', body_length=0, stream=True,
+                timeout=2, plan=plan))
+            assert result['status'] == 'cancelled'
+            assert result['error_origin'] == 'scenario'
+            assert len(result['samples']) == 2
+            assert result['usage']['completion_tokens'] == 100
+            first = result['samples'][0][1]
+            assert first - result['started_ns'] >= 50_000_000
+            expected = result['samples'][-1][1] if 'after_outputs' in plan else first + 20_000_000
+            assert result['trigger_ns'] == expected
+            assert expected <= result['decision_ns'] <= result['applied_ns']
+        finally:
+            release.set()
+            await worker.close()
+
+
+@pytest.mark.parametrize('action', ['cancel', 'fail'])
+async def test_external_signal_preserves_cause_and_partial_output(trial_context, action):
+    from tests.executor.test_openai_chat import _attempt_input, _runtime, _turn
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    async def complete(request):
+        await request.read()
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+        entered.set()
+        await release.wait()
+        return response
+
+    app = web.Application()
+    app.router.add_post('/v1/chat/completions', complete)
+    async with TestServer(app) as server:
+        ctx = trial_context('executor')
+        turn = await _turn(ctx, 'turn', 'hello')
+        ctx.payloads.seal()
+        runtime = _runtime({'base_url': str(server.make_url('')), 'model': 'test'}, ctx)
+        signal = AttemptSignal(AttemptPlan())
+        try:
+            await runtime.prepare()
+            prepared = await runtime.prepare_attempt(_attempt_input(Session(turns=[turn]), turn, ctx))
+            running = asyncio.create_task(runtime.execute_attempt(prepared, signal))
+            await asyncio.wait_for(entered.wait(), 2)
+            # Allow the first response bytes to arrive before externally stopping.
+            await asyncio.sleep(.03)
+            trigger = perf_counter_ns()
+            await asyncio.to_thread(signal.trigger, 'operator stop', trigger, action=action)
+            signal.trigger('duplicate ignored', action=action)
+            result = await asyncio.wait_for(running, 2)
+            assert result.status == ('failed' if action == 'fail' else 'cancelled')
+            assert result.error == 'operator stop' and result.error_origin == 'client'
+            assert result.retryable == (action == 'fail')
+            assert result.request.output_chars == 7
+            assert result.trigger_ns == trigger
+            assert trigger <= result.decision_ns <= result.applied_ns
+            signal.trigger('closed ignored', action=action)
+            assert signal.reason == 'operator stop'
+        finally:
+            release.set()
+            await runtime.close()
+            await ctx.events.close()
+
+
+async def test_native_started_is_delivered_once_before_result():
+    from pathlib import Path
+    from perf_benchmark.plugins.executor import openai_chat
+    from perf_benchmark.runtime.rust_executor import RustProcess
+    from perf_benchmark.runtime.cancellation import CancellationToken
+
+    async def complete(request):
+        await request.read()
+        return web.json_response({'choices': [{'message': {'content': 'ok'}}]})
+
+    app = web.Application()
+    app.router.add_post('/', complete)
+    async with TestServer(app) as server:
+        worker = RustProcess(Path(openai_chat.__file__).with_name('rust'), CancellationToken())
+        await worker.open()
+        notifications = []
+        try:
+            result = await worker.command(dict(kind='request', url=str(server.make_url('/')),
+                method='POST', connection_scope='trial', body_length=0, timeout=2, notify_start=True), on_started=notifications.append)
+            assert notifications == [result['started_ns']]
+            assert result['status'] == 'succeeded'
+            assert result['started_ns'] <= result['completed_ns']
+            assert not worker.starts and not worker.pending
+        finally:
+            await worker.close()
+
+
+@pytest.mark.parametrize('command', [{'kind': 'unknown'}, {'kind': 'request', 'body_length': -1}])
+async def test_invalid_ipc_stops_run_and_settles_waiters(command):
+    from pathlib import Path
+    from perf_benchmark.plugins.executor import openai_chat
+    from perf_benchmark.runtime.rust_executor import RustProcess, RustWorkerError
+    from perf_benchmark.runtime.cancellation import CancellationToken
+
+    token = CancellationToken()
+    worker = RustProcess(Path(openai_chat.__file__).with_name('rust'), token)
+    await worker.open()
+    with pytest.raises(RustWorkerError):
+        await asyncio.wait_for(worker.command(command), 2)
+    assert token.is_cancelled()
+    assert not worker.pending and not worker.starts
+    with pytest.raises(RustWorkerError):
+        await worker.close()
+    assert worker.process.returncode != 0
+    assert not Path(worker.directory.name).exists()
+
+
+async def test_cancel_arriving_before_request_does_not_emit_started():
+    from pathlib import Path
+    from perf_benchmark.plugins.executor import openai_chat
+    from perf_benchmark.runtime.rust_executor import RustProcess
+    from perf_benchmark.runtime.cancellation import CancellationToken
+
+    worker = RustProcess(Path(openai_chat.__file__).with_name('rust'), CancellationToken())
+    await worker.open()
+    starts = []
+    try:
+        # The independent control socket can run ahead of the request/body pipe.
+        await worker._control({'kind': 'cancel', 'id': worker.sequence + 1})
+        await asyncio.sleep(.02)
+        result = await worker.command(dict(kind='request', url='http://127.0.0.1:1',
+            method='POST', connection_scope='trial', body_length=0, timeout=2,
+            notify_start=True), on_started=starts.append)
+        assert result['status'] == 'cancelled'
+        assert result['started_ns'] is None and not starts
+        assert result['samples'] == []
+    finally:
+        await worker.close()

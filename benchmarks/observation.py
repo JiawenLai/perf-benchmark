@@ -19,7 +19,7 @@ from typing import Any
 
 
 def guard_errors(record):
-    errors = [name for name in ("fatal", "failed", "cancelled", "accuracy_errors", "decoder_overloads") if record.get(name)]
+    errors = [name for name in ("fatal", "failed", "cancelled", "accuracy_errors") if record.get(name)]
     if record.get("loop_lag_p99_ms") is None or record["loop_lag_p99_ms"] > 10:
         errors.append("loop_lag_p99_gt_10ms")
     if record.get("average_in_flight", 0) < record.get("concurrency", 1) * .95:

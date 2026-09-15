@@ -17,7 +17,7 @@ loader -> normalization -> selector -> PreparedCorpus
 | loader | 打开具体数据源并返回 `RawBatchSource` | schema 一致性、保留列冲突、全局 `source_order`、单次消费、逐 batch `to_thread`、取消与关闭 |
 | normalization | 将 raw batch 映射为 `TurnDraft` | Draft/Token 校验、正文序列化、BlobStore、tokenizer、canonical schema、线程边界 |
 | selector | 返回最终顺序的 Arrow row indices 和诊断 | indices 范围/唯一性、Session/Turn 完整性、最终 ordinal、counts、selected schema |
-| executor | 构造协议请求并解释响应、usage、完成标记和 continuation | typed Attempt 交接、prepare/execute/release、session/runtime close；HTTP/Duplex 传输、反压、收包打点与 decoder worker |
+| executor | 构造协议请求并解释响应、usage、完成标记和 continuation | typed Attempt 交接、prepare/execute/release、session/runtime close；Rust HTTP 传输、反压、读取打点与协议解码 |
 | scheduler | 组合 `TrialPlan`、负载模型和 Turn 决策 | typed Trial host、绝对时间时钟、ready/pending queue、admission、worker、retry、stop/drain 和 facts |
 | metrics | Backend 计算公式、窗口和 comparison 聚合 | 8,192 队列、单 owner thread、批处理、身份校验、结果发布和失败传播 |
 | saver | 同步消费 immutable records 的存储 Backend | `SaverRuntime` snapshot、8,192 队列、单 writer、事务/flush/finalize/close、过载失败与部分结果 |
@@ -182,10 +182,10 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 
 ## 请求接收与解析
 
-`openai-chat` 每个 Trial 使用独立 Rust 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
+五个 HTTP 协议每个 Trial 使用当前协议的独立 Rust 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
 Metrics 与 Saver；Rust 公共 Host (`runtime/rustprocess`) 拥有 Reqwest 连接池、请求发送、原始 bytes
 读取打点、SSE 分帧与传输取消；具体协议目录的 Rust decoder 拥有 JSON、usage、工具调用、完成标记和
-continuation。没有 OpenAI Python 解码回退。其他 Python HTTP/Duplex 扩展仍使用公共 Python 模板。
+continuation。Python 的 `runtime/request.py` 只负责分段正文、请求准备、Trace 传播与释放。
 
 Python 将 `PreparedBody.segments` 以 64 KiB 分段写入有反压的二进制 IPC，不拼接或 Base64 编码。
 Rust 为当前 Attempt 接收一份正文缓冲，再由 Reqwest 发送。Scheduler 的 active/ready window 仍是唯一
@@ -194,21 +194,17 @@ Attempt 内解析；完成后仅传回请求事实、trace、usage 及确有后�
 独立控制 socket 发送取消，正文传输不会阻塞取消通知。父进程取消后仍等待响应结算与正在发送的正文
 完成或进程失败，再释放 mmap view；worker 异常退出使 Run 失败，已提交 SQLite 结果保留。
 
-Rust 在 Reqwest Body.Read 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
+Rust 在 `Reqwest Response::chunk()` 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
 CLOCK_MONOTONIC，与 CPython perf_counter_ns 共用纳秒时钟；启动时用三次往返区间验证，失败立即终止，
 不使用近似 IPC 偏移投影。时间表示应用读取 bytes，不表示网卡或内核收包；Rust 的调度、缓冲和前序解析
 仍可能推迟下一次读取。当前事件的 TTFT/ITL/TPOT/E2E 不包含随后发生的解析、IPC、Hook 或数据库处理。
 按输出数和首输出后延迟的 AttemptPlan 在 Rust 内触发、决策和施加；外部取消保留 Python 决策时间及 Rust
 实际施加时间。Engine 继续拥有 result_ready_ns 和最终领域状态。
 
-Rust SSE reader 使用标准库 bufio.Scanner 提供有界缓存，支持 BOM、CR/LF/CRLF、多行 data 和分片，
+Rust SSE framer 使用有界字节缓冲，支持 BOM、CR/LF/CRLF、多行 data 和分片，
 只在空行处分发，EOF 丢弃未完成尾部；字段与注释累计上限为 1 MiB，不计行分隔符。
-验证过的 go-sse v0.11 会在 EOF 补发事件且把分隔符计入额度，不能满足现有测量契约，因此没有采用。
 OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决定。
 
-Python HTTP/Duplex 模板仍在 aiohttp 交出 bytes 时记录 ReceivedChunk，并使用 Trial 私有
-StreamDecoderPool 在后台解析。其 8,192 chunk 上限、过载失败及资源清理契约不变；它不参与
-openai-chat 的收流路径。openai-chat 已删除 decoder_workers 配置，未知配置启动时拒绝。
 协议错误只返回安全类型，不输出原始 data、JSON 摘录或上游 error 对象。
 
 每次 Attempt 的 `ResponseTrace` 与不可变标量快照一起提交 Metrics。Turn 终态复用最终 Attempt
@@ -334,10 +330,9 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 
 ## Plugin 与 Hook 扩展契约
 
-八个阶段分别使用面向各自变化轴的接口，不共享空父类。Python HTTP 适配器实现
-`build_request/create_decoder`；Rust HTTP 适配器在 Python 构造请求，在具体 Rust package 实现 Decoder。
-Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。
-HTTP/Duplex 公共 runtime 拥有连接、POST、反压、原始 bytes 接收时间戳、decoder worker 和资源释放。
+八个阶段分别使用面向各自变化轴的接口，不共享空父类。HTTP 适配器在 Python 实现
+`HttpRequestPlugin.build_request`，在具体 Rust crate 实现 `Decoder`。
+Python 公共 runtime 拥有正文准备与释放，Rust 公共 Host 拥有连接、HTTP、反压、读取时间戳和取消。
 四个 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、
 worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，

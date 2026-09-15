@@ -10,8 +10,7 @@ from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
-from perf_benchmark.runtime.http import PreparedBody
-from perf_benchmark.runtime.http_executor import HttpRequestSpec
+from perf_benchmark.runtime.request import PreparedBody, HttpRequestSpec
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
@@ -75,7 +74,7 @@ def build_chat_request(value, settings, cache_salt=None):
         effective_stream = parameters.get("stream")
         if not isinstance(effective_stream, bool):
             raise TypeError("request stream must be a boolean")
-        spec.mode, spec.streaming = ("sse" if effective_stream else "json"), effective_stream
+        spec.streaming = effective_stream
         if effective_stream:
             stream_options = parameters.get("stream_options", {})
             if not isinstance(stream_options, dict):
@@ -119,7 +118,6 @@ def build_chat_request(value, settings, cache_salt=None):
         parameters,
         body,
         headers,
-        mode="sse" if stream else "json",
         streaming=stream,
     )
 

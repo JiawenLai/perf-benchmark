@@ -22,8 +22,7 @@ import orjson
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
 from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.resources import finish_task, own
-from perf_benchmark.runtime.http import PreparedBody
-from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+from perf_benchmark.runtime.request import RequestRuntime
 
 
 class RustWorkerError(RuntimeError):
@@ -235,7 +234,7 @@ class RustProcess:
                 self.directory.cleanup()
 
 
-class RustHttpExecutorRuntime(HttpExecutorRuntime):
+class RustHttpExecutorRuntime(RequestRuntime):
     def __init__(self, plugin, settings, cancellation, package: Path):
         super().__init__(plugin, settings, cancellation)
         self.worker = RustProcess(package, cancellation)
@@ -243,12 +242,7 @@ class RustHttpExecutorRuntime(HttpExecutorRuntime):
     async def prepare(self):
         await self.worker.open()
 
-    def _create_response_decoder(self, spec):
-        return None  # Response decoding is owned by the execution process.
-
     async def execute_attempt(self, prepared, signal):
-        if not isinstance(prepared.body, PreparedBody):
-            raise TypeError("Rust HTTP execution requires a segmented PreparedBody")
         task = asyncio.current_task()
         assert task is not None
         signal.bind(task.cancel)

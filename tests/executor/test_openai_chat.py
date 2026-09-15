@@ -117,7 +117,7 @@ async def test_trial_request_parameters_are_applied_and_isolated(
         assert body["temperature"] == 0.1 and body["top_p"] == 0.8
         assert body["thinking"] == {"enabled": False}
         assert body["max_tokens"] == 3  # The dataset target still wins over Trial defaults.
-        assert prepared.spec.mode == "json" and prepared.spec.streaming is False
+        assert prepared.spec.streaming is False
         assert "stream_options" not in body
         if policy == "fixed":
             assert body["ignore_eos"] is True
@@ -237,7 +237,6 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
     ctx = stage_context("executor", settings)
     runtime = await _plugin(settings).create_runtime(ExecutorTrial("trial"), ctx)
     assert runtime.settings["model"] == "qwen"
-    assert runtime.decoder is None
     await runtime.close()
 
 
@@ -434,7 +433,7 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
 
 @pytest.mark.parametrize("stream", [True, False])
 @pytest.mark.parametrize("include_usage", [None, False, True])
-async def test_executor_settings_build_body_and_select_matching_decoder(
+async def test_executor_settings_build_body_and_select_response_mode(
     stream, include_usage, trial_context
 ):
     requests = []

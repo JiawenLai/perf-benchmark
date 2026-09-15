@@ -1,5 +1,8 @@
 # Metrics/Saver 独立结果进程原型
 
+> 历史实验记录：该原型未进入生产主线。2026-09-15 已删除原型脚本、专属测试和
+> `--result-process` 入口。下文代码路径与命令仅对应当时版本；原始报告保留作为测量证据。
+
 基线：`04ebe7997eb4c29b992cd12a317bc04cc4345598`。本轮按
 [方案评估](execution-isolation-evaluation-2026-09-05.md)落实第一步架构验证。
 原型只位于 `benchmarks/result_process.py`，通过现有 `client_saturation.py --result-process`

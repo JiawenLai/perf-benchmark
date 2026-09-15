@@ -133,20 +133,20 @@ class ExecutorPlugin:
 retryability、scenario 和可选 continuation，不直接修改 Turn。
 
 `ExecutionEngine` 独占状态收口、Attempt exactly-once release、Session/runtime close、取消和 live
-continuation 生命周期。通用 HTTP/Duplex Plugin 应继承公共模板：底座拥有连接、POST/双向传输、
-socket 反压、原始 bytes 接收时间戳、decoder worker 和资源释放；具体 Plugin 拥有 URL、headers、
-body、JSON、`[DONE]`、usage、continuation 和协议完成语义。
+continuation 生命周期。`runtime/request.py` 只拥有分段正文、异步准备任务、Trace 传播和正文释放。
+具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
+Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接收时间戳和资源释放。
 
-`ReceivedChunk.received_ns` 必须在客户端库交出 raw bytes 时立即使用 `perf_counter_ns()` 记录，早于
-SSE/JSON、Hook、Metrics 和数据库。协议解析不得重新打点。TTFT、ITL、TPOT、E2E 不包含解析、Hook
-或持久化延迟。
+接收时间戳在 Reqwest 交出 raw bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
+协议解析继承该次读取时间。TTFT、ITL、TPOT、E2E 不包含随后发生的解析、Hook 或持久化延迟。
 
 ### Rust HTTP 执行
 
-`openai-chat` 的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
+五个 HTTP 协议的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
 `RustHttpExecutorRuntime`；其 Rust crate 提供 main，调用公共 `perf_rustprocess::run` / `http::Http::execute`，
 实现 `Decoder::feed` 与 `Decoder::finish`。协议策略保留在具体 Plugin，公共进程协议和 HTTP 生命周期
-计入核心。通用 Python `HttpExecutorPlugin` 仍要求 `create_decoder`，两种模板没有互相 fallback。
+计入核心。生产执行仅使用 Rust；Python 不提供 HTTP/SSE 解码或 Duplex 执行模板。
+测试迁移、覆盖率门槛及安装验证见 [Executor 主线清理验证](executor-cleanup-validation.md)。
 
 Rust worker 按 Trial 在 prepare 时通过 `cargo build --release --locked` 构建，复用 Cargo 构建缓存；
 Cargo target 存在用户缓存目录，按源码安装路径、工具链和架构隔离，每个 Trial 复制自己的可执行文件。

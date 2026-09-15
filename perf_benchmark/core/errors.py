@@ -8,7 +8,3 @@ class PluginNotFound(PipelineError):
 
 class HookNotFound(PipelineError):
     pass
-
-
-class ProtocolError(RuntimeError):
-    """An observed protocol failure, distinct from a plugin implementation error."""

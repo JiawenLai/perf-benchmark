@@ -205,8 +205,6 @@ Nsight Compute 报告不在该导入契约内。
 Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。
 SGLang 需按版本启用 --enable-metrics；具体配置见[平台说明](../examples/observation/README.md)。
 客户端已有 Trace Context 传播契约保留，服务端 Span 接入与 detailed tracing 验证留到后续。
-WebSocket 长连接不能通过每次更换握手 Header 标识后续 Attempt：本轮 Duplex 只保存客户端概要，
-如需服务端消息级关联应由具体协议适配器传递上下文。
 
 未来验证父子关系时，先以 sample_rate=1 做少量功能请求：Alloy 同时接收客户端和服务端 Span，
 Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致。

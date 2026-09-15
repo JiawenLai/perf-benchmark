@@ -14,8 +14,7 @@ from perf_benchmark.core.validation import positive_number, positive_int
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
-from perf_benchmark.runtime.http import PreparedBody
-from perf_benchmark.runtime.http_executor import HttpRequestPlugin, HttpRequestSpec
+from perf_benchmark.runtime.request import PreparedBody, HttpRequestPlugin, HttpRequestSpec
 
 
 def validate(settings):
@@ -119,5 +118,5 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             return result
 
         return HttpRequestSpec(settings["base_url"].rstrip("/") + "/v1/completions", parameters, body,
-                               headers, mode="sse" if settings["stream"] else "json", streaming=settings["stream"],
+                               headers, streaming=settings["stream"],
                                response_expectations={"output_tokens": maximum})

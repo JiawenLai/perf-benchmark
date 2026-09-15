@@ -45,3 +45,24 @@ fn null_usage_is_unknown_and_explicit_error_is_failure() {
         .feed(br#"{"choices":[{"text":"x"}],"error":null}"#, false)
         .is_err());
 }
+
+#[test]
+fn cached_usage_and_fixed_length_are_validated() {
+    for (tokens, cached, reason, valid) in [
+        (2, 1, "length", true),
+        (1, 1, "length", false),
+        (2, -1, "length", false),
+        (2, 1, "unknown", false),
+    ] {
+        let mut cmd = Command::default();
+        cmd.expectations.insert("output_tokens".into(), 2);
+        let mut decoder = decoder::create(&cmd);
+        let body = serde_json::to_vec(&serde_json::json!({"choices":[{"text":"好", "finish_reason":reason}], "usage":{"completion_tokens":tokens, "prompt_tokens_details":{"cached_tokens":cached}}})).unwrap();
+        let feed = decoder.feed(&body, false);
+        let (content, error) = decoder.finish("succeeded");
+        assert_eq!(feed.is_ok() && error.is_none(), valid);
+        if valid {
+            assert_eq!(content.usage["cached_tokens"], 1);
+        }
+    }
+}

@@ -44,3 +44,43 @@ fn incomplete_and_invalid_streams() {
     decoder.feed(b"[DONE]", true).unwrap();
     assert!(decoder.finish("succeeded").1.is_some());
 }
+
+#[test]
+fn legacy_function_and_nonstream_tools_retain_only_live_continuation() {
+    for streaming in [true, false] {
+        for retain in [true, false] {
+            let mut decoder = decoder::create(&Command {
+                stream: streaming,
+                retain,
+                ..Default::default()
+            });
+            let message = serde_json::json!({"content":"好", "reasoning":"想", "tool_calls":[null, {"id":"a", "function":{"name":"foo","arguments":"{}"}}], "function_call":{"name":"bar","arguments":"{}"}});
+            let mut choice = serde_json::json!({"finish_reason":"function_call"});
+            choice[if streaming { "delta" } else { "message" }] = message;
+            let body = serde_json::to_vec(&serde_json::json!({"choices":[choice]})).unwrap();
+            decoder.feed(&body, streaming).unwrap();
+            if streaming {
+                decoder.feed(b"[DONE]", true).unwrap();
+            }
+            let (content, error) = decoder.finish("succeeded");
+            assert!(error.is_none());
+            assert_eq!(content.chars, 12);
+            assert_eq!(content.continuation.is_some(), retain);
+            if retain {
+                let message = content.continuation.unwrap();
+                assert_eq!(message["content"], "好");
+                assert_eq!(message["reasoning_content"], "想");
+                assert_eq!(message["function_call"]["arguments"], "{}");
+                assert_eq!(message["tool_calls"][0]["function"]["name"], "foo");
+            }
+        }
+    }
+    for body in [
+        br#"{"choices":[{"message":null}]}"#.as_slice(),
+        br#"{"choices":[]}"#,
+    ] {
+        assert!(decoder::create(&Command::default())
+            .feed(body, false)
+            .is_err());
+    }
+}

@@ -26,11 +26,10 @@ import subprocess
 import sys
 import tempfile
 from time import perf_counter_ns, process_time_ns, thread_time_ns
-from unittest.mock import patch
 from typing import cast
 from collections.abc import Mapping
 from perf_benchmark.pipeline.contracts import MetricsPlugin, SaverPlugin
-from perf_benchmark.runtime.http_executor import HttpRequestPlugin
+from perf_benchmark.runtime.request import HttpRequestPlugin
 from perf_benchmark.pipeline.scheduling import SchedulerBase
 from perf_benchmark.pipeline.registry import StageBinding
 
@@ -39,7 +38,6 @@ import orjson
 import uvloop
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
-from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.core.lifecycle import (
     SCHEDULER_WORKER_STARTED,
 )
@@ -57,8 +55,8 @@ from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFa
 from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.runtime import response as response_decoder
-from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from benchmarks.raw_http import HttpTransport
 from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution import emit_attempt_observations
@@ -145,7 +143,6 @@ class Result:
     failed: int = 0
     cancelled: int = 0
     accuracy_errors: int = 0
-    overloads: int = 0
     committed: int = 0
     committed_after: int = 0
     fatal: str | None = None
@@ -155,7 +152,7 @@ class Result:
     peaks: dict = field(default_factory=dict)
     rss_samples: list = field(default_factory=list)
     profile_samples: dict = field(
-        default_factory=lambda: {"offer_us": [], "decode_cpu_us": [], "decode_lag_us": []}
+        default_factory=dict
     )
     cpu_start: int = 0
     cpu_end: int = 0
@@ -421,7 +418,7 @@ def context(root, run, args, url):
     )
 
 
-def observe(runtime, result, args, stack):
+def observe(runtime, result, args, raw_transport):
     if args.scenario != "raw" and args.transport == "native-rust":
         execute = runtime.execute_attempt
 
@@ -464,7 +461,8 @@ def observe(runtime, result, args, stack):
 
         runtime.execute_attempt = observed_execute
         return
-    original_post = runtime.transport.request
+    assert raw_transport is not None
+    original_post = raw_transport.request
 
     def observed_post(*a, **k):
         result.body_sizes.add(k["body"].content_length)
@@ -475,41 +473,7 @@ def observe(runtime, result, args, stack):
             result.first_body_sha256 = digest.hexdigest()
         return ObservedRequest(original_post(*a, **k), result)
 
-    runtime.transport.request = observed_post
-    if runtime.decoder is None:
-        return
-    offer = runtime.decoder._offer
-
-    def observed_offer(*values):
-        sampled = args.profile and result.reads % 128 == 0
-        before = perf_counter_ns() if sampled else 0
-        try:
-            return offer(*values)
-        except response_decoder.StreamDecoderOverloaded:
-            result.overloads += 1
-            raise
-        finally:
-            if sampled:
-                result.profile_samples["offer_us"].append((perf_counter_ns() - before) / 1000)
-
-    runtime.decoder._offer = observed_offer
-    if args.profile:
-        feed = response_decoder._DecodeState.feed
-
-        def measured_feed(state, chunk):
-            sampled = len(state.samples) % 128 == 0
-            cpu = thread_time_ns() if sampled else 0
-            if sampled:
-                result.profile_samples["decode_lag_us"].append(
-                    (perf_counter_ns() - chunk.received_ns) / 1000
-                )
-            try:
-                return feed(state, chunk)
-            finally:
-                if sampled:
-                    result.profile_samples["decode_cpu_us"].append((thread_time_ns() - cpu) / 1000)
-
-        stack.enter_context(patch.object(response_decoder._DecodeState, "feed", measured_feed))
+    raw_transport.request = observed_post
 
 
 async def monitor(result, queues):
@@ -592,25 +556,16 @@ async def client(args, url):
             resources.push_async_callback(ctx.events.close)
             ref = ctx.payloads.append(payload_bytes(args.payload_bytes, args.scenario == "multi"))
             ctx.payloads.seal()
-            collector = metrics_runtime = sink = engine = result_process = None
+            collector = metrics_runtime = sink = engine = None
             if args.scenario == "full":
-                if args.result_process:
-                    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-                    from benchmarks.result_process import ResultProcess
-                    result_process = await ResultProcess.create(
-                        ctx.binding("metrics"), ctx.binding("saver"), run, ctx,
-                    )
-                    sink, metrics_runtime = result_process.saver, result_process.metrics
-                    resources.push_async_callback(close_resource, sink)
-                else:
-                    sink = await SaverRuntime.create(
-                        cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
-                    )
-                    resources.push_async_callback(close_resource, sink)
-                    metrics_runtime = await MetricsRuntime.create(
-                        cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
-                        publish_results=sink.write_results,
-                    )
+                sink = await SaverRuntime.create(
+                    cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
+                )
+                resources.push_async_callback(close_resource, sink)
+                metrics_runtime = await MetricsRuntime.create(
+                    cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
+                    publish_results=sink.write_results,
+                )
                 resources.push_async_callback(close_resource, metrics_runtime)
                 if observation:
                     await observation.start(sink, {
@@ -627,11 +582,8 @@ async def client(args, url):
             assert isinstance(executor, HttpRequestPlugin)
             executor_trial = ExecutorTrial(trial.id)
             runtime = await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
-            assert isinstance(runtime, HttpExecutorRuntime)
-            if args.decoder_workers == "one" and args.scenario != "raw":
-                resources.enter_context(
-                    patch.object(response_decoder.os, "cpu_count", return_value=1)
-                )
+            assert isinstance(runtime, RustHttpExecutorRuntime)
+            raw_transport = None
             if sink:
                 assert metrics_runtime is not None
                 strategy = StandardTurnStrategy(
@@ -653,11 +605,12 @@ async def client(args, url):
             else:
                 resources.push_async_callback(close_resource, runtime)
                 if args.scenario == "raw":
-                    await runtime.transport.prepare()
+                    raw_transport = HttpTransport(float(runtime.settings["timeout_seconds"]))
+                    resources.push_async_callback(close_resource, raw_transport)
+                    await raw_transport.prepare()
                 else:
                     await runtime.prepare()
-            observe(runtime, result, args, resources)
-            decoder_worker_count = runtime.decoder.worker_count if runtime.decoder else 0
+            observe(runtime, result, args, raw_transport)
             if args.transport == "native-rust" and args.scenario != "raw":
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from benchmarks.process_probe import ProcessProbe
@@ -684,7 +637,7 @@ async def client(args, url):
                 assert metrics_runtime is not None
                 metrics_runtime.writer.batch_size = args.writer_batch_size
                 sink.writer.batch_size = args.writer_batch_size
-            if args.profile and sink and not result_process:
+            if args.profile and sink:
                 assert metrics_runtime is not None
                 for label, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer)):
                     original = writer.backend.write_batch
@@ -740,11 +693,7 @@ async def client(args, url):
                 result.start, result.end = window["start"], window["end"]
                 if process_probe:
                     process_probe.window(result.start, result.end)
-                if result_process:
-                    await result_process.window(result.start, result.end)
                 queues = {}
-                if runtime.decoder:
-                    queues.update({f"decoder-{i}": q for i, q in enumerate(runtime.decoder.queues)})
                 if sink:
                     assert metrics_runtime is not None
                     queues.update(metrics=metrics_runtime.writer.queue, saver=sink.writer.queue)
@@ -794,7 +743,7 @@ async def client(args, url):
                     framer = RawFramer()
                     first_output = None
                     body = bytearray()
-                    request = cast(ObservedRequest, runtime.transport.request(
+                    request = cast(ObservedRequest, raw_transport.request(
                         prepared.spec.url, body=prepared.body, headers=prepared.spec.headers
                     ))
                     async with request as response:
@@ -958,8 +907,6 @@ async def client(args, url):
                         with suppress(Exception):
                             await sink.writer.flush()
                         result.committed_after = await asyncio.to_thread(count_committed)
-                if result_process:
-                    await result_process.collect_stats()
                 if process_probe:
                     await process_probe.collect()
                 async with control.get(url + "/control/stats") as response:
@@ -999,11 +946,9 @@ async def client(args, url):
         "framing": args.framing,
         "request_body_bytes": sorted(result.body_sizes),
         "first_body_sha256": result.first_body_sha256,
-        "decoder_workers": args.decoder_workers,
         "profile": args.profile,
         "transport": "python" if args.scenario == "raw" else "native-rust",
         "writer_batch_size": args.writer_batch_size,
-        "decoder_worker_count": decoder_worker_count,
         "requests_s": result.requests / duration,
         "events_s": result.events / duration,
         "network_reads_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.reads / duration,
@@ -1012,9 +957,6 @@ async def client(args, url):
         "target_pct": result.events / duration / (args.concurrency * args.rate),
         "average_in_flight": result.http_ns / (result.end - result.start),
         "loop_lag_p99_ms": percentile(result.lag),
-        "result_process": {**result_process.stats, "exit_code": result_process.process.exitcode}
-        if result_process else None,
-        "request_host_and_result_cpu_seconds": cpu + (result_process.stats.get("cpu_seconds", 0) if result_process else 0),
         "cpu_seconds": cpu,
         "cpu_cores": cpu / duration,
         "execution_process_measurement": probe_stats,
@@ -1029,7 +971,6 @@ async def client(args, url):
         "e2e_p99_ms": percentile(result.e2e),
         "output_event_gap_p99_ms": percentile(result.profile_samples.get("output_event_gap_ms", [])),
         "queue_peaks": result.peaks,
-        "decoder_overloads": result.overloads,
         "failed": result.failed,
         "cancelled": result.cancelled,
         "succeeded": result.succeeded,
@@ -1055,8 +996,7 @@ async def client(args, url):
         else {},
         "cleanup": {
             "ready_requests": 0,
-            "http_open": runtime.transport._session is not None,
-            "decoder_open": runtime.decoder is not None and not runtime.decoder.closed,
+            "http_open": raw_transport is not None and raw_transport._session is not None,
             "execution_open": hasattr(runtime, "worker") and runtime.worker.process is not None and runtime.worker.process.returncode is None,
             "execution_pending": len(runtime.worker.pending) if hasattr(runtime, "worker") else 0,
             "errors": result.cleanup_errors,
@@ -1136,7 +1076,6 @@ def main():
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--payload-bytes", type=int, default=4096)
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
-    parser.add_argument("--decoder-workers", choices=("current", "one"), default="current")
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
@@ -1156,7 +1095,6 @@ def main():
         ),
         default="none",
     )
-    parser.add_argument("--result-process", action="store_true", help="benchmark-only Metrics/Saver isolation")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument(
         "--cprofile", action="store_true", help="also enable intrusive call profiling"
@@ -1185,8 +1123,6 @@ def main():
     if args.observation and (args.scenario != "full" or args.transport != "native-rust"):
         parser.error("--observation requires --scenario full --transport native-rust")
     args.profile |= args.cprofile
-    if args.result_process and (args.scenario != "full" or args.writer_batch_size != 100):
-        parser.error("--result-process requires full scenario and batch size 100")
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")
     if not 1 <= args.writer_batch_size <= 100:
@@ -1236,7 +1172,6 @@ def main():
                         or record.get("failed")
                         or record.get("cancelled")
                         or record.get("accuracy_errors")
-                        or record.get("decoder_overloads")
                     )
                     print(
                         json.dumps(record, separators=(",", ":") if args.json else None), flush=True
