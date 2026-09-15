@@ -108,4 +108,3 @@ class HttpTransport:
         if self._session is not None:
             await self._session.close()
             self._session = None
-
