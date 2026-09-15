@@ -14,13 +14,14 @@ from typing import Protocol
 from perf_benchmark.core.models import JsonValue, Session, Turn, freeze_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts.results import MetricPoint
-from perf_benchmark.pipeline.contracts.sweep import SweepRecord
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint,
     LoadProfile,
     RepetitionPlan,
     ResourceLimits,
     TrialSchedulingFact,
+    ValidityRequirements,
 )
 from perf_benchmark.pipeline.contracts.executor import (
     AttemptPlan,
@@ -70,6 +71,7 @@ class TrialPlan:
         default_factory=lambda: MappingProxyType({})
     )
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
+    validity_requirements: ValidityRequirements | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
@@ -148,10 +150,19 @@ class TurnControl(Protocol):
         """Resend a safe completed success/failure with the same pre-Turn history."""
         ...
     def cancel(self, reason: str) -> None: ...
+    def observe_started(self, callback) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEligibility:
+    target_ns: int | None = None
+    dependency_ready_ns: int | None = None
+    reason: str | None = None
 
 
 class TurnStrategy(Protocol):
     def begin_turn(self, turn: Turn) -> str | None: ...
+    async def wait_turn(self, turn: Turn) -> TurnEligibility: ...
     async def run_turn(self, turn: Turn, control: TurnControl) -> AttemptResult | None: ...
     def next_turn(self, turn: Turn, result: AttemptResult) -> NextTurn: ...
     def plan_attempt(self, turn: Turn, attempt: int, *, session_ordinal: int) -> AttemptPlan: ...
@@ -177,6 +188,7 @@ class TrialOutcome:
     status: str
     scheduling: TrialSchedulingFact
     points: tuple[MetricPoint, ...]
+    validity: TrialValidity | None = None
 
 
 @dataclass(slots=True)

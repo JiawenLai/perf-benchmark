@@ -7,7 +7,7 @@ from perf_benchmark.core.profiles import Continuation, RequestProfile
 from perf_benchmark.core.validation import positive_int, positive_number
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Callable
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Protocol
@@ -189,6 +189,7 @@ class AttemptControl(Protocol):
     applied_ns: int | None
     reason: str | None
     closed: bool
+    started_callback: Callable[[int], None] | None
 
     def bind(self, callback) -> None: ...
     def observe(self, count: int, received_ns: int) -> None: ...
@@ -215,6 +216,8 @@ class ExecutorRuntime(Protocol):
 
 
 class ExecutorPlugin(ABC):
+    supports_start_notifications = False
+
     def validate_observation(self) -> None:
         """Validate managed tracing before any requests are admitted."""
 

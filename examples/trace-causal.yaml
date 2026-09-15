@@ -1,0 +1,46 @@
+name: agentx-causal
+seed: 7
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+      - data/agentx-small.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: production-trace
+    settings:
+      source: agentx
+      tokenizer_path: /path/to/target-tokenizer
+      max_context_tokens: 4096
+      mode: causal
+      root_interval_s: 1
+  selector:
+    plugin: trace-causal
+    settings: {}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: target-model
+      stream: true
+      connection_scope: trial
+  scheduler:
+    plugin: trace-causal
+    settings:
+      max_active_sessions: 4
+      max_concurrency: 2
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/trace-causal.sqlite
+  exporter:
+    plugins:
+    - plugin: html
+      settings:
+        output: results/trace-causal.html

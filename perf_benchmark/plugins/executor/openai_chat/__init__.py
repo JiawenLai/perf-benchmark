@@ -84,6 +84,8 @@ def validate(settings):
     settings_parser=validate,
 )
 class OpenAIChatExecutor(HttpRequestPlugin):
+    supports_start_notifications = True
+
     def __init__(self, settings):
         super().__init__(settings)
         self._cache_salt_key = secrets.token_bytes(32)

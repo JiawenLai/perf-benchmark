@@ -59,7 +59,7 @@ Plugin settings 通过构造器注入，不放在 Context。没有通用 `StageC
 | Context | 可见服务 |
 | --- | --- |
 | `LoaderContext` | `base_dir`、cancellation |
-| `NormalizationContext` | `base_dir`、cancellation |
+| `NormalizationContext` | `base_dir`、cancellation、seed |
 | `SelectorContext` | cancellation |
 | `ExecutorContext` | cancellation |
 | `SchedulerContext` | cancellation |
@@ -305,8 +305,8 @@ Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` �
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 11，measurement contract 是
-`standard-window-v7`；旧 schema/contract 立即拒绝，不执行 migration。
+Turn，也不重新实现后台队列。当前 artifact 是 schema 14，measurement contract 是
+`standard-window-v8`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
 
@@ -392,7 +392,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 11 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 14 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_changes()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。
@@ -407,3 +407,52 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 live continuation 是 Session 私有的 `Continuation(payload, profile)`，不持久化 payload。
 `TrialMetricReport.groups` 返回通用 `GroupedMetricRecord`，公共 Host 与 MetricPoint 一起可靠写入 Saver。
 `ResultReader.grouped_metrics` 和 `read_changes` 是报告读取边界。详见 [请求分析](request-analysis.md)。
+
+## 原始 token Trace 扩展
+
+Normalization Host 在准备线程调用 `NormalizationPlugin.prepare(ctx)` 一次；具体来源可在此
+用公共 ModelTokenizer 加载目标词表和读取根 seed。无额外初始化需求的插件继承空实现。
+记录转换继续通过 Arrow batch 与 TurnDraft，正文直接进入临时 BlobStore。
+`Turn.source_created_at` 从已选择的 `created_at` 保留来源时间，供 timeline Scheduler 使用；
+来源时间不替换任何实测时间戳。
+
+`openai-completions` 使用 `HttpRequestPlugin` / `GoHttpExecutorRuntime`，输入契约是
+`input_kind=tokens`、`context_mode=snapshot`，正文为 `{"prompt": [整数 token IDs]}`。
+端点固定 `/v1/completions`，只接受单一 completion，固定输出目标使用 `max_tokens` 和
+`ignore_eos=true`。冲突的 stop、echo、n、best_of 配置在执行前拒绝，不回退到 chat。
+JSON/SSE 解码位于该插件的 Go package，公共传输继续拥有原始 bytes 时间戳、取消与清理。
+usage 缺失保留未知；请求中声明固定长度不代表服务端已被验证会遵循该长度。
+
+开环的 absolute target 不因客户端落后而重设。时钟在 Executor prepare 完成、进入实际调度时
+启动；duration 不消耗在 Go 构建和 runtime prepare 中。随机间隔不事后归一化。
+Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于一表示更强突发。
+可附加 `arrival_ramp: {duration_s: 60, end_multiplier: 2}`，在 60 秒内将配置的初始速率
+线性提高到两倍，之后保持两倍；两个开环时钟各按自身初始速率变化。实现按积分速率求解
+下次绝对到达时刻，因此跨 ramp 终点不会丢失间隔面积。上述设置写入 typed LoadProfile。
+
+## causal 与应用准备入口
+
+`Turn.causal` 在 Normalization/Arrow/PreparedCorpus 中保存冻结 `CausalNode`、`Dependency`。
+Selector 按完整根图筛选；执行前检查节点身份、根时间、引用、分支顺序、隐式串行边形成的环，
+以及一条分支恰好映射一个完整 Session。trace-causal 根图原子预留全部分支额度，只有整图收尾后
+释放；`reserved_sessions` 与实际 active_sessions 分别计算。单图超过 max_active_sessions 在执行前失败。
+
+`TurnStrategy.wait_turn` 是异步资格入口，Engine 在 Session 首次实际启动以及各 Turn 生命周期与正文
+准备前等待；普通非 causal 路径不调用它。`eligibility_started_ns/eligibility_finished_ns`、
+`dependency_ready_ns/eligibility_target_ns` 与原请求 target/offered/admitted 时间分别保存，不进入
+TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不变。
+
+启动边通过 `AttemptControl.started_callback` 和 Go 可选可靠 started 帧推进。只有存在启动依赖的
+前驱请求开启通知；Go 当前 Attempt 内的单槽通道交给有界通知协程，通知先于终态帧交付。未开启
+时没有额外通知协程。通知或子进程故障沿可靠执行路径使 Run 失败，不能用后台 Hook 替代。
+未实际启动的前驱不能伪造启动事件；无法满足的后继保持未执行，TrialSchedulingFact.graph_coverage
+保存 selected/started/completed/blocked 和原因。全局取消释放等待与整图额度。
+
+`Coordinator.execute(..., evidence=..., preparation=...)` 仅接收无正文关联事实及窄
+`TrialPreparation`。Host 在冻结 EffectiveTrial、登记 Trial 后，正式测量资源与时钟启动前调用
+prepare；返回 PreparationFact 写入现有 Trial metadata。具体模型检查、预热、缓存操作及 EvalScope
+关联在应用层。prepare 不接收可变调度对象，也不能改变执行参数。
+
+`MetricsPlugin.compare` 是跨 Run 公式入口，输入 ResultReader 与比较规范；结果是派生报告数据，
+不是第二套 Run 事实。公共 HTTP snapshot 模板只负责配置合并与 mmap 分段正文；Completions、Responses、
+Embeddings、Rerank 的请求策略、响应结构和完成条件分别保留在各自 Executor。

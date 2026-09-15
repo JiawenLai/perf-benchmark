@@ -14,6 +14,9 @@ import (
 )
 
 type Command struct {
+	Expectations    map[string]int    `json:"expectations"`
+	NotifyStart     bool              `json:"notify_start"`
+	Started         func(int64)       `json:"-"`
 	SessionID       string            `json:"session_id"`
 	ConnectionScope string            `json:"connection_scope"`
 	VerifySSL       bool              `json:"verify_ssl"`
@@ -36,6 +39,7 @@ type Plan struct {
 }
 
 type Outcome struct {
+	OutputKind        string           `json:"output_kind"`
 	ID                uint64           `json:"id"`
 	Kind              string           `json:"kind"`
 	NowNS             int64            `json:"now_ns,omitempty"`
@@ -172,7 +176,23 @@ func Serve(execute func(context.Context, Command, []byte) Outcome, closeSession 
 		go func() {
 			defer workers.Done()
 			defer cancel()
+			var started chan int64
+			var notified chan struct{}
+			if command.NotifyStart {
+				started, notified = make(chan int64, 1), make(chan struct{})
+				command.Started = func(at int64) { started <- at }
+				go func() {
+					defer close(notified)
+					for at := range started {
+						send(Outcome{ID: command.ID, Kind: "started", NowNS: at})
+					}
+				}()
+			}
 			value := execute(requestContext, command, body)
+			if started != nil {
+				close(started)
+				<-notified
+			}
 			value.ID, value.Kind = command.ID, "result"
 			lock.Lock()
 			delete(cancellations, command.ID)

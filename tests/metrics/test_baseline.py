@@ -107,7 +107,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v7" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v8" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]
@@ -120,6 +120,20 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
                 row[5] = float(row[5]) / 1000 if row[5] is not None else None
             if row[3] == "target_active_sessions":
                 row[9] = "unbounded_by_scheduler"
+        # v8 adds explicit scalar sample eligibility; values/units remain the frozen baseline.
+        for row in expected:
+            window = next(w for w in report.windows if w.window == row[2])
+            if window.start_ns is None or window.end_ns is None:
+                continue
+            if row[3] in {"success_rate", "cancellation_rate"}:
+                n = sum(f.request_ns is not None and window.start_ns <= f.request_ns < window.end_ns for f in facts)
+            elif row[3] == "workload_rps":
+                n = sum(f.status == "succeeded" and f.response_completed_ns is not None and window.start_ns <= f.response_completed_ns < window.end_ns for f in facts)
+            elif row[3] == "session_success_rate":
+                n = 0  # The frozen baseline contains no Session facts.
+            else:
+                continue
+            row[11:14] = [n, n, 0]
         legacy = {(row[2], row[3], row[4]) for row in expected}
         actual = [list(asdict(p).values()) for p in points if (p.window, p.metric, p.statistic) in legacy]
         assert_same(actual, expected)

@@ -13,6 +13,7 @@ from time import perf_counter_ns
 
 from perf_benchmark.core import lifecycle
 from perf_benchmark.runtime.attempt import AttemptSignal, assess_result
+from perf_benchmark.core.models import thaw_snapshot
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.pipeline.context import TrialContext
@@ -102,6 +103,9 @@ class ExecutionEngine:
             return
         if session.status != "pending":
             raise RuntimeError("Session can only run once")
+        if session.turns and session.turns[0].causal is not None:
+            if await self._wait_turn(session.turns[0]) is not None:
+                return
         session.measurements.target_ns = admission.target_ns
         session.measurements.offered_ns = admission.offered_ns
         session.measurements.admitted_ns = perf_counter_ns()
@@ -118,7 +122,7 @@ class ExecutionEngine:
                 if self.ctx.cancellation.is_cancelled():
                     stop_reason = self.ctx.cancellation.reason
                     break
-                proceed, stop_reason = await self._run_turn(session, turn, history)
+                proceed, stop_reason = await self._run_turn(session, turn, history, waited=index == 0)
                 if not proceed:
                     if index == len(session.turns) - 1 and turn.status == "succeeded":
                         stop_reason = None
@@ -166,7 +170,22 @@ class ExecutionEngine:
         await self._runtime_event(
             lifecycle.RUNTIME_CLOSE_COMPLETED,        )
 
-    async def _run_turn(self, session, turn, history):
+    async def _wait_turn(self, turn):
+        turn.measurements.eligibility_started_ns = perf_counter_ns()
+        completed, eligibility = await self._interruptible(lambda: self.strategy.wait_turn(turn))
+        turn.measurements.eligibility_finished_ns = perf_counter_ns()
+        if not completed:
+            return self.ctx.cancellation.reason or "cancelled"
+        assert eligibility is not None
+        turn.measurements.eligibility_target_ns = eligibility.target_ns
+        turn.measurements.dependency_ready_ns = eligibility.dependency_ready_ns
+        return eligibility.reason
+
+    async def _run_turn(self, session, turn, history, *, waited=False):
+        if turn.causal is not None and not waited:
+            reason = await self._wait_turn(turn)
+            if reason is not None:
+                return False, reason
         reason = self.strategy.begin_turn(turn)
         if reason is not None:
             return False, reason
@@ -287,7 +306,7 @@ class ExecutionEngine:
         if self.scheduling_fact is not None:
             raise RuntimeError("Trial scheduling facts may be recorded only once")
         self.scheduling_fact = fact
-        self.trial.measurements.diagnostics.update(asdict(fact))
+        self.trial.measurements.diagnostics.update(thaw_snapshot(asdict(fact)))
 
     async def worker_started(self, index: int) -> None:
         await self._scheduler_event(
@@ -347,6 +366,7 @@ class TurnControl:
         self.cancel_reason = None
         self.stop_reason = None
         self.running = False
+        self.started_callback = None
 
         self.admission = SessionAdmission(
             session.measurements.target_ns, session.measurements.offered_ns
@@ -355,6 +375,11 @@ class TurnControl:
     @property
     def session_ordinal(self) -> int:
         return self.session.ordinal
+
+    def observe_started(self, callback):
+        if self.running or self.result is not None:
+            raise RuntimeError("start observation must be installed before sending")
+        self.started_callback = callback
 
     async def send(self, plan=None):
         if self.result is not None or self.running or self.turn.status != "running":
@@ -397,6 +422,7 @@ class TurnControl:
             turn, attempt, session_ordinal=self.session_ordinal,
         )
         self.signal = AttemptSignal(plan)
+        self.signal.started_callback = self.started_callback
         assert self.task is not None
         self.signal.bind(self.task.cancel)
         prepared = None
@@ -421,6 +447,8 @@ class TurnControl:
             if ctx.cancellation.is_cancelled() or self.cancel_reason:
                 raise asyncio.CancelledError
             preset = self.admission if attempt == 1 and turn.ordinal == 0 else None
+            if turn.causal is not None and attempt == 1:
+                preset = SessionAdmission(turn.measurements.eligibility_target_ns, perf_counter_ns())
             ticket = await engine.strategy.attempts.offer(preset)
             pending = True
             await engine._occupancy("request_pending", 1)

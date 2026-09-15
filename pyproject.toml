@@ -49,7 +49,7 @@ perf-benchmark = "perf_benchmark.app.main:console_main"
 include = ["perf_benchmark*"]
 
 [tool.setuptools.package-data]
-perf_benchmark = ["go.mod", "go.sum", "runtime/goprocess/*.go", "plugins/executor/openai_chat/go/*.go", "plugins/exporter/html/*.html"]
+perf_benchmark = ["go.mod", "go.sum", "runtime/goprocess/*.go", "plugins/executor/openai_chat/go/*.go", "plugins/executor/openai_completions/go/*.go", "plugins/executor/openai_responses/go/*.go", "plugins/executor/openai_embeddings/go/*.go", "plugins/executor/rerank/go/*.go", "app/*.html", "plugins/exporter/html/*.html"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["*_test.go"]

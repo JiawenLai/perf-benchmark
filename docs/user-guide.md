@@ -495,7 +495,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 11，measurement contract 为 `standard-window-v7`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 14，measurement contract 为 `standard-window-v8`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
 
 ## 11. 进阶能力索引
 
@@ -512,3 +512,15 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 - 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)
 - Plugin 开发与执行契约：[plugin-runtime.md](plugin-runtime.md)
 - 系统架构：[architecture.md](architecture.md)
+
+
+## 原始回放、业务协议与实验工作台
+
+- 原始六来源 timeline 和 AgentX causal：见 [生产 Trace](production-traces.md)，示例
+  `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。
+- `openai-completions` 使用 token-ID snapshot 并检查固定输出长度；`openai-responses` 使用同名
+  Normalization 的原生 input/tools 快照，支持文本和函数事件，但不执行工具或维护服务端会话。
+- `openai-embeddings` 配对 embedding Normalization，固定 float 向量；rerank 配对同名 Normalization，
+  固定 `/v1/rerank`。只有请求延迟、输入计数和成功率适用；生成时间指标保留 unavailable。
+- 质量关联、每 Trial 服务准备、串行实验、跨 Run 回归、Web/Rich TUI 的配置和命令见
+  [实验与交互入口](experiments-and-control.md)。

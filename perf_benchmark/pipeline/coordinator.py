@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 import logging
+import asyncio
 from pathlib import Path
 from time import perf_counter_ns
 from typing import cast
@@ -27,6 +28,7 @@ from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.saver import SaverRuntime
 from perf_benchmark.pipeline.streaming import PreparedCorpus
 from perf_benchmark.pipeline.trials import TrialController
+from perf_benchmark.pipeline.contracts.preparation import TrialPreparation
 from perf_benchmark.plugins import create_registry as create_stage_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.runtime.events import EventDispatcher
@@ -131,8 +133,10 @@ class Coordinator:
         self.hook_registry = hook_registry or create_hook_registry()
 
     async def execute(self, config: dict, *, base_dir: Path | None = None,
-                      cancellation: CancellationToken | None = None) -> Run:
+                      cancellation: CancellationToken | None = None,
+                      evidence: dict | None = None, preparation: TrialPreparation | None = None) -> Run:
         self._validate(config)
+        evidence = require_metadata(evidence or {}, event="run.evidence")
         seed = random_seed(config.get("seed", 0))
         bindings = self.registry.bind_pipeline(config["pipeline"])
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
@@ -182,6 +186,13 @@ class Coordinator:
                 sink = results.sink = await SaverRuntime.create(saver, run, SaverContext(ctx.base_dir, ctx.cancellation))
                 close_sink = own(resources, sink.close)
                 stages.sink = sink
+                fingerprints = sorted({t.profile.tokenizer_fingerprint for p in corpus.plans for t in p.turns
+                                       if t.profile is not None and t.profile.tokenizer_fingerprint is not None})
+                conditions = evidence.get("conditions")
+                if isinstance(conditions, dict):
+                    conditions["tokenizer_fingerprint"] = require_metadata({"value": fingerprints or None,
+                        "status": "observed" if fingerprints else "unknown"}, event="run.conditions")
+                await sink.write_run_measurement("evidence", evidence)
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run)
@@ -194,7 +205,7 @@ class Coordinator:
                 if observation.settings.enabled:
                     observation.watch("metrics", metrics.enable_diagnostics())
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
-                trials = TrialController(run, corpus, executor, metrics, sink, ctx)
+                trials = TrialController(run, corpus, executor, metrics, sink, ctx, preparation)
                 observation.watch("load", lambda: trials.diagnostics())
                 if not ctx.cancellation.is_cancelled():
                     await scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
@@ -224,6 +235,12 @@ class Coordinator:
                 await stages.emit(f"run.{terminal}", status=run.status)
                 return run
             except BaseException as exc:
+                if isinstance(exc, asyncio.CancelledError) and ctx.cancellation.is_cancelled():
+                    run.finish(ctx.cancellation.reason)
+                    await results.preserve_partial(run)
+                    await stages.finish(*StageRegistry.STAGES, outcome="cancelled", status=run.status)
+                    await stages.emit("run.cancelled", status=run.status)
+                    return run
                 run.fail(f"{type(exc).__name__}: {exc}")
                 logger.exception("run failed run_id=%s", run.id)
                 await results.preserve_partial(run)

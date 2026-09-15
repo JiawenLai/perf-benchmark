@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.normalization import (
     RecordNormalizationPlugin,
     TurnDraft,
@@ -33,7 +34,7 @@ class RerankNormalization(RecordNormalizationPlugin):
         identifier = str(record.get("id") or f"rerank-{source_order + 1}")
         yield TurnDraft(identifier, f"{identifier}:turn-1", 0,
                         {"query": query, "documents": documents},
-                        token_texts(query, *documents), fixed_tokens(0), input_kind="rerank")
+                        token_texts(query, *documents), fixed_tokens(0), input_kind="rerank", profile=RequestProfile(input_items=len(documents)))
 
 
 __all__ = ["RerankNormalization"]

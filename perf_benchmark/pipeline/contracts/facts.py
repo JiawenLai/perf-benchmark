@@ -7,6 +7,8 @@ from perf_benchmark.core.validation import positive_int, positive_number
 from dataclasses import dataclass
 import math
 
+from .sweep import TrialValidity
+
 
 @dataclass(frozen=True, slots=True)
 class LoadProfile:
@@ -16,6 +18,10 @@ class LoadProfile:
     target_request_rate: float | None = None
     max_active_sessions: int | None = None
     max_concurrency: int | None = None
+    arrival_distribution: str = "constant"
+    gamma_shape: float | None = None
+    ramp_duration_s: float | None = None
+    ramp_end_multiplier: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, str) or not self.mode:
@@ -25,6 +31,15 @@ class LoadProfile:
         positive_number(self.target_request_rate, "target_request_rate", optional=True)
         positive_int(self.max_active_sessions, "max_active_sessions", optional=True)
         positive_int(self.max_concurrency, "max_concurrency", optional=True)
+        if self.arrival_distribution not in {"constant", "poisson", "gamma", "timeline"}:
+            raise ValueError("unsupported arrival distribution")
+        positive_number(self.gamma_shape, "gamma_shape", optional=self.arrival_distribution != "gamma")
+        if self.gamma_shape is not None and self.arrival_distribution != "gamma":
+            raise ValueError("gamma_shape requires gamma arrivals")
+        if (self.ramp_duration_s is None) != (self.ramp_end_multiplier is None):
+            raise ValueError("ramp requires both duration and end multiplier")
+        positive_number(self.ramp_duration_s, "ramp_duration_s", optional=True)
+        positive_number(self.ramp_end_multiplier, "ramp_end_multiplier", optional=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +87,35 @@ class RepetitionPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class ValidityRequirements:
+    window: str = "overall"
+    min_samples: int = 1
+    min_duration_s: float | None = None
+    max_scheduler_lag_ms: float | None = None
+    load_tolerance_ratio: float | None = None
+
+    def __post_init__(self) -> None:
+        if not self.window:
+            raise ValueError("validity window must not be empty")
+        positive_int(self.min_samples, "min_samples")
+        positive_number(self.min_duration_s, "min_duration_s", optional=True)
+        positive_number(self.max_scheduler_lag_ms, "max_scheduler_lag_ms", optional=True, allow_zero=True)
+        positive_number(self.load_tolerance_ratio, "load_tolerance_ratio", optional=True, allow_zero=True)
+        if self.load_tolerance_ratio is not None and self.load_tolerance_ratio >= 1:
+            raise ValueError("load_tolerance_ratio must be less than 1")
+
+
+@dataclass(frozen=True, slots=True)
+class GraphCoverage:
+    graph_id: str
+    selected: int
+    started: int
+    completed: int
+    blocked: int
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TrialSchedulingFact:
     offered_sessions: int = 0
     admitted_sessions: int = 0
@@ -79,10 +123,14 @@ class TrialSchedulingFact:
     offered_attempts: int = 0
     admitted_attempts: int = 0
     completed_attempts: int = 0
+    offering_started_ns: int | None = None
+    session_offering_finished_ns: int | None = None
+    request_offering_finished_ns: int | None = None
     drain_duration_ms: float = 0.0
     demand_limited: bool = False
     demand_exhausted: bool = False
     termination_reason: str | None = None
+    graph_coverage: tuple[GraphCoverage, ...] = ()
 
     def __post_init__(self) -> None:
         for name in (
@@ -108,9 +156,14 @@ class TrialFact:
     comparison: ComparisonPoint | None
     repetition: RepetitionPlan
     scheduling: TrialSchedulingFact
+    validity_requirements: ValidityRequirements | None = None
+    validity: TrialValidity | None = None
+    execution_status: str = "unknown"
 
     def __post_init__(self) -> None:
         if not self.trial_id:
             raise ValueError("trial_id must not be empty")
+        if self.execution_status not in {"unknown", "succeeded", "failed", "cancelled"}:
+            raise ValueError("invalid Trial execution status")
         if self.status not in {"succeeded", "failed", "cancelled"}:
             raise ValueError("TrialFact requires a terminal status")

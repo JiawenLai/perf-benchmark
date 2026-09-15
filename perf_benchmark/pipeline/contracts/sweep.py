@@ -26,6 +26,15 @@ class SloCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class TrialValidity:
+    trial_id: str
+    execution_status: str
+    status: str
+    reasons: tuple[str, ...] = ()
+    observations: tuple[tuple[str, float | None, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class SweepRecord:
     run_id: str
     sequence: int
@@ -39,3 +48,4 @@ class SweepRecord:
     upper: int | float | None = None
     reason: str | None = None
     definition: Mapping[str, object] | None = None
+    validity: tuple[TrialValidity, ...] = ()

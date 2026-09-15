@@ -55,6 +55,10 @@ class TurnFact:
     finish_reason: str | None
     scenario_passed: bool | None = None
     total_started_ns: int | None = None
+    eligibility_started_ns: int | None = None
+    eligibility_finished_ns: int | None = None
+    eligibility_target_ns: int | None = None
+    dependency_ready_ns: int | None = None
     output_kind: str = "text"
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from perf_benchmark.pipeline.contracts.facts import ValidityRequirements, GraphCoverage
+
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
@@ -14,7 +16,7 @@ from typing import Any, cast
 import orjson
 
 from perf_benchmark.core.models import freeze_snapshot
-from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule, TrialValidity
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
 )
@@ -80,11 +82,15 @@ def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
             values["comparison_group_id"], values["comparison_axis_name"],
             values["comparison_axis_value"], values["comparison_axis_unit"],
         )
+        scheduling: dict[str, Any] = dict(values["scheduling"])
+        scheduling["graph_coverage"] = tuple(GraphCoverage(**g) for g in scheduling["graph_coverage"])
         record = TrialFactRecord(TrialFact(
             trial_id, values["status"], LoadProfile(**values["load_profile"]),
             ResourceLimits(**values["resource_limits"]), comparison,
             RepetitionPlan(values["repetition_index"], values["expected_repetitions"]),
-            TrialSchedulingFact(**values["scheduling"]),
+            TrialSchedulingFact(**scheduling),
+            ValidityRequirements(**values["validity_requirements"]) if values["validity_requirements"] is not None else None,
+            _validity(values["validity"]), values["execution_status"],
         ))
     else:
         record_type = _CHANGE_RECORDS[table]
@@ -227,7 +233,7 @@ class SQLiteResultReader:
         return {"items": tuple(dict(row) for row in rows), "total": total}
 
     def request_page(self, run_id, *, scope="turn", trial_id=None, turn_id=None, status=None,
-                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False):
+                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False, session_id=None):
         if scope not in {"turn", "attempt"}:
             raise ValueError("request scope must be turn or attempt")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1000:
@@ -245,14 +251,14 @@ class SQLiteResultReader:
         identity = (f",t.ordinal AS trial_ordinal,s.ordinal AS session_ordinal,{turn}.ordinal AS turn_ordinal"
                     + "," + ",".join(
                         f"json_extract({turn}.metadata_json,'$.{key}') AS {key}"
-                        for key in ("source_order", "source_session_id", "source_turn_id")))
+                        for key in ("source_order", "source_session_id", "source_turn_id", "source_branch_id")))
         conditions, params = ["t.run_id=?"], [run_id]
         if type(sampled_only) is not bool:
             raise ValueError("sampled_only must be boolean")
         if sampled_only:
             trace = "$.request.trace_context.sampled" if scope == "turn" else "$.trace_context.sampled"
             conditions.append(f"json_extract(q.measurements_json,'{trace}')=1")
-        for column, value in (("t.trial_id", trial_id), ("q.turn_id", turn_id), ("q.status", status)):
+        for column, value in (("t.trial_id", trial_id), ("q.turn_id", turn_id), ("q.status", status), ("q.session_id", session_id)):
             if value is not None:
                 conditions.append(f"{column}=?")
                 params.append(value)
@@ -297,7 +303,7 @@ class SQLiteResultReader:
                    f.load_profile_json,f.resource_limits_json,
                    f.comparison_group_id,f.comparison_axis_name,
                    f.comparison_axis_value_json,f.comparison_axis_unit,
-                   f.repetition_index,f.expected_repetitions,f.scheduling_json
+                   f.repetition_index,f.expected_repetitions,f.scheduling_json,f.validity_requirements_json,f.validity_json,f.execution_status
             FROM trials t LEFT JOIN trial_facts f USING(trial_id)
             WHERE t.run_id=? ORDER BY t.ordinal
         """,
@@ -345,6 +351,9 @@ class SQLiteResultReader:
                         if row["repetition_index"] is not None
                         else None
                     ),
+                    validity_requirements=_json_object(row["validity_requirements_json"]) if row["validity_requirements_json"] is not None else None,
+                    validity=_json_object(row["validity_json"]) if row["validity_json"] is not None else None,
+                    execution_status=row["execution_status"],
                     scheduling=(
                         _json_object(row["scheduling_json"])
                         if row["scheduling_json"] is not None
@@ -631,6 +640,9 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
             fact.repetition.index,
             fact.repetition.expected,
             fact.scheduling,
+            fact.validity_requirements,
+            fact.validity,
+            fact.execution_status,
         )
     if isinstance(item, SessionResultRecord):
         return "session", tuple(getattr(item, name) for name in _field_names(type(item)))
@@ -753,6 +765,14 @@ __all__ = [
 ]
 
 
+def _validity(value):
+    if value is None:
+        return None
+    return TrialValidity(value["trial_id"], value["execution_status"], value["status"],
+                         tuple(value["reasons"]),
+                         tuple((name, number, unit) for name, number, unit in value["observations"]))
+
+
 def _sweep_record(value: dict[str, Any]) -> SweepRecord:
     value = dict(value)
     checks = []
@@ -761,6 +781,7 @@ def _sweep_record(value: dict[str, Any]) -> SweepRecord:
         item["rule"] = SloRule(**item["rule"])
         checks.append(SloCheck(**item))
     value["checks"] = tuple(checks)
+    value["validity"] = tuple(_validity(item) for item in value["validity"])
     value["trial_ids"] = tuple(value["trial_ids"])
     value["definition"] = freeze_snapshot(value["definition"])
     return SweepRecord(**value)

@@ -43,6 +43,7 @@ class GoProcess:
         self.control = None
         self.directory = None
         self.pending = {}
+        self.starts = {}
         self.sequence = 0
         self.error = None
         self.send_lock = asyncio.Lock()
@@ -109,6 +110,7 @@ class GoProcess:
                 future.set_exception(self.error)
                 future.exception()
         self.pending.clear()
+        self.starts.clear()
 
     async def _read(self):
         assert self.process is not None and self.process.stdout is not None
@@ -116,6 +118,10 @@ class GoProcess:
         try:
             while True:
                 value = await _frame(reader)
+                if value["kind"] == "started":
+                    self.starts.pop(value["id"])(value["now_ns"])
+                    continue
+                self.starts.pop(value["id"], None)
                 future = self.pending.pop(value["id"])
                 if not future.done():
                     future.set_result(value)
@@ -130,7 +136,7 @@ class GoProcess:
         async with self.control_lock:
             await asyncio.get_running_loop().sock_sendall(self.control, _packet(value))
 
-    async def command(self, value, body=None):
+    async def command(self, value, body=None, *, on_started=None):
         if self.process is None or self.close_task is not None:
             raise RuntimeError("Go execution worker is not open")
         if self.error is not None:
@@ -141,6 +147,8 @@ class GoProcess:
         token = self.sequence
         future = asyncio.get_running_loop().create_future()
         self.pending[token] = future
+        if on_started is not None:
+            self.starts[token] = on_started
 
         async def send():
             async with self.send_lock:
@@ -233,6 +241,8 @@ class GoHttpExecutorRuntime(HttpExecutorRuntime):
             spec = prepared.spec
             value = await self.worker.command({
                 "kind": "request", "url": spec.url, "method": spec.method,
+                "notify_start": signal.started_callback is not None,
+                "expectations": spec.response_expectations,
                 "headers": {"Content-Type": prepared.body.content_type, **spec.headers},
                 "body_length": prepared.body.content_length, "stream": spec.streaming,
                 "retain": spec.retain_output, "timeout": self.settings.get("timeout_seconds", 300),
@@ -240,7 +250,7 @@ class GoHttpExecutorRuntime(HttpExecutorRuntime):
                 "session_id": prepared.input.session.id,
                 "connection_scope": self.settings.get("connection_scope", "session"),
                 "verify_ssl": self.settings.get("verify_ssl", False),
-            }, prepared.body)
+            }, prepared.body, on_started=signal.started_callback)
             result = AttemptResult(prepared.input.turn.id, prepared.input.attempt,
                                    request_facts=prepared.request_facts)
             result.status = value["status"]
@@ -258,6 +268,7 @@ class GoHttpExecutorRuntime(HttpExecutorRuntime):
             request.started_ns, request.response_completed_ns = value["started_ns"], value["completed_ns"]
             request.http_status, request.output_chars = value["http_status"], value["output_chars"]
             request.finish_reason = value.get("finish_reason")
+            request.output_kind = value["output_kind"]
             if result.trace.samples:
                 request.first_output_ns, request.last_output_ns = result.trace.samples[0][1], result.trace.samples[-1][1]
                 request.output_event_count = len(result.trace.samples)

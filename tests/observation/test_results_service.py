@@ -59,7 +59,9 @@ async def store(tmp_path, stage_context):
             finished_at=iso(BASE + (end - MONO) // 1_000_000), error="SENSITIVE" if status != "succeeded" else None,
             estimated_input_tokens=100, reference_output_tokens=None, requested_output_tokens=20,
             usage={"prompt_tokens": 102, "completion_tokens": 20},
-            measurements=TurnMeasurements(LifecycleMeasurements(start, end), request, start),
+            measurements=TurnMeasurements(LifecycleMeasurements(start, end), request, start,
+                                          eligibility_started_ns=start-10, eligibility_finished_ns=start,
+                                          eligibility_target_ns=start-5, dependency_ready_ns=start-2),
             metrics={"ttft": MetricValue("s", "available", None, "transport", {"value": .123})},
             metadata={"private": "SENSITIVE", "source_order": i // 2,
                       "source_session_id": f"dataset-session-{i // 2}", "source_turn_id": str(i % 2)},
@@ -98,6 +100,9 @@ async def test_http_run_catalog_paging_interval_overlap_and_attempt_separation(s
         assert first["items"][1]["source_record"] == 1
         assert first["items"][1]["source_session_id"] == "dataset-session-0"
         assert first["items"][1]["source_turn_id"] == "1"
+        timing = {item["event"]: item["monotonic_ns"] for item in first["items"][0]["timing"]}
+        assert timing["eligibility_started_ns"] == str(MONO-10)
+        assert timing["dependency_ready_ns"] == str(MONO-2)
         last = await (await client.get(f"/api/runs/{run.id}/requests?offset=100&page_size=50")).json()
         assert len(last["items"]) == 21 and last["items"][-1]["turn_id"] == "turn-120"
         assert last["pagination"] == [{"total": 121, "offset": 100, "page_size": 50}]
@@ -382,3 +387,44 @@ async def test_stage_timings_are_committed_whole_run_facts_without_trace(store):
                                   "started_ns": str(MONO), "completed_ns": str(MONO + 1_000_000_000)}
     assert ResultsService(root).query(run.id, "stages", {}) == payload
     assert SQLiteResultReader(path).measurements(run.id, scope="run", scope_id=run.id)["stages"]["loader"]["duration_s"] == 1.0
+
+
+async def test_evidence_serializes_frozen_capacity_definition_and_pages_branches(store):
+    from perf_benchmark.core.models import freeze_snapshot
+    from perf_benchmark.pipeline.contracts.sweep import SweepRecord
+    root, path, sink, run, trial = store
+    await sink.write_sweep(SweepRecord(run.id, 1, 'request_rate', 'definition', 'running',
+                                     definition=freeze_snapshot({'validity': {'min_samples': 2}})))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f'/api/runs/{run.id}/evidence')
+        assert response.status == 200
+        data = await response.json()
+        assert data['capacity'][0]['definition']['validity']['min_samples'] == 2
+        first = await client.get(f'/api/runs/{run.id}/requests?page_size=50')
+        page = await first.json()
+        session_id = page['items'][0]['session_id']
+        identities = []
+        for offset in (0,50,100):
+            response = await client.get(f'/api/runs/{run.id}/requests', params={'page_size':50,'offset':offset,'session_id':session_id})
+            data = await response.json()
+            identities.extend(item['turn_id'] for item in data['items'])
+        assert len(identities) == len(set(identities)) == data['total']
+
+
+async def test_cross_run_http_comparison_uses_committed_trial_metric(store):
+    root, _, _, run, trial = store
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.post('/api/compare', json={
+            'baseline': run.id, 'candidate': run.id, 'specification': {
+                'baseline_trial': trial.id, 'candidate_trial': trial.id,
+                'metrics': [{'metric': 'ttft', 'statistic': 'p99'}],
+            },
+        })
+        assert response.status == 200
+        result = await response.json()
+        row = result['metrics'][0]
+        assert row['baseline'] == row['candidate'] == .987 and row['delta'] == 0
+        assert row['decision'] == 'difference_only'
+        assert result['load_qualified'] == [False, False]
+        assert result['source_content'] == '原始数据内容一致性未验证'

@@ -1,5 +1,7 @@
 """The single explicit public export catalog for Stage and observation contracts."""
 
+from perf_benchmark.core.causal import CausalNode as CausalNode, Dependency as Dependency
+
 from .loader import (
     ArrowBatchStream as ArrowBatchStream,
     DatasetSource as DatasetSource,
@@ -68,14 +70,17 @@ from .scheduler import (
     TrialHost as TrialHost,
     TrialPlan as TrialPlan,
     TurnControl as TurnControl,
+    TurnEligibility as TurnEligibility,
     TurnStrategy as TurnStrategy,
 )
 from .facts import (
     ComparisonPoint as ComparisonPoint,
+    GraphCoverage as GraphCoverage,
     LoadProfile as LoadProfile,
     RepetitionPlan as RepetitionPlan,
     ResourceLimits as ResourceLimits,
     TrialFact as TrialFact,
+    ValidityRequirements as ValidityRequirements,
     TrialSchedulingFact as TrialSchedulingFact,
 )
 from .metrics import (
@@ -128,5 +133,8 @@ from .observation import ClockAnchor as ClockAnchor, ObservationSettings as Obse
 from .observation import DiagnosticSource as DiagnosticSource, WriterSnapshot as WriterSnapshot
 
 from .sweep import SloRule as SloRule, SloCheck as SloCheck, SweepRecord as SweepRecord
+from .sweep import TrialValidity as TrialValidity
 
 from perf_benchmark.core.profiles import RequestProfile as RequestProfile, Continuation as Continuation
+
+from .preparation import PreparationFact as PreparationFact, TrialPreparation as TrialPreparation

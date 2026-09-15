@@ -1,0 +1,67 @@
+import json
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+import pytest
+
+from perf_benchmark.core.models import Session, Turn
+from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
+from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
+from perf_benchmark.runtime.attempt import AttemptSignal
+from perf_benchmark.runtime.http import PreparedBody
+
+
+@pytest.mark.parametrize('stream', [True, False])
+async def test_completions_transmits_token_ids_and_records_transport_facts(trial_context, stage_context, stream):
+    received = []
+    async def complete(request):
+        body = await request.json()
+        received.append(body)
+        response = {'choices': [{'index': 0, 'text': '答案', 'finish_reason': 'length'}],
+                    'usage': {'prompt_tokens': 3, 'completion_tokens': 2}}
+        if not stream:
+            return web.json_response(response)
+        result = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
+        await result.prepare(request)
+        data = ('data: ' + json.dumps(response) + '\n\ndata: [DONE]\n\n').encode()
+        for offset in range(0, len(data), 7):
+            await result.write(data[offset:offset + 7])
+        await result.write_eof()
+        return result
+    app = web.Application()
+    app.router.add_post('/v1/completions', complete)
+    async with TestServer(app) as server:
+        plugin = OpenAICompletionsExecutor(validate({'base_url': str(server.make_url('')).rstrip('/'),
+                                                    'model': 'target', 'stream': stream}))
+        ctx = trial_context('executor')
+        turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":[3,7,11]}'),
+                    input_kind='tokens', requested_output_tokens=2)
+        session = Session(turns=[turn])
+        session.link()
+        ctx.payloads.seal()
+        runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))
+        try:
+            await runtime.prepare()
+            prepared = await runtime.prepare_attempt(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads))
+            assert isinstance(prepared.body, PreparedBody)
+            assert any(isinstance(s, memoryview) for s in prepared.body.segments)
+            result = await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
+            assert result.status == 'succeeded'
+            assert result.usage['completion_tokens'] == 2
+            assert result.request.started_ns is not None
+            assert result.request.response_mode == ('stream' if stream else 'non_stream')
+            assert result.continuation_payload is None
+            await runtime.release(prepared)
+        finally:
+            await runtime.close()
+            ctx.payloads.close()
+    assert received[0]['prompt'] == [3, 7, 11]
+    assert received[0]['max_tokens'] == 2 and received[0]['ignore_eos'] is True
+    assert 'messages' not in received[0]
+
+
+@pytest.mark.parametrize('defaults', [{'ignore_eos': False}, {'stop': ['end']}, {'n': 2},
+                                      {'echo': True}, {'prompt': [1]}, {'stream_options': {'include_usage': False}}])
+def test_completions_rejects_conflicting_output_contract(defaults):
+    with pytest.raises(ValueError):
+        validate({'base_url': 'http://localhost:8000', 'model': 'target', 'request_defaults': defaults})

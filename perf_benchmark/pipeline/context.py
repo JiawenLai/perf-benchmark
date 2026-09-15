@@ -31,6 +31,7 @@ class LoaderContext:
 class NormalizationContext:
     base_dir: Path
     cancellation: CancellationToken
+    seed: int = 0
 
 
 @dataclass(frozen=True, slots=True)

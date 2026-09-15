@@ -43,6 +43,9 @@ class Backend:
     def called(self, method):
         self.calls.append((method, get_ident()))
 
+    def compare(self, baseline, candidate, specification):
+        raise NotImplementedError("test backend does not implement comparison")
+
     def describe(self):
         return MetricsCapabilities((), ())
 

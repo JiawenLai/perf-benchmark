@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from perf_benchmark.core.validation import positive_int
+from perf_benchmark.core.validation import positive_int, positive_number
 
 import asyncio
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 import random
+import math
 from time import perf_counter_ns
 from typing import cast
 
 from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
-from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact, RepetitionPlan
+from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact, RepetitionPlan, ValidityRequirements
 from perf_benchmark.pipeline.contracts.scheduler import (
     AttemptTicket as TicketIdentity,
     NextTurn,
@@ -25,10 +26,12 @@ from perf_benchmark.pipeline.contracts.scheduler import (
     TrialExecution,
     TrialHost,
     TrialPlan,
+    TurnEligibility,
 )
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 from perf_benchmark.pipeline.scenarios import cancellation_trigger, parse_scenarios, selected
+from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 class SchedulerOverloaded(RuntimeError):
@@ -44,7 +47,7 @@ def parse_common_settings(
     if not isinstance(settings, dict):
         raise ValueError("scheduler settings must be an object")
     common = {
-        "stop", "repetitions",
+        "stop", "repetitions", "validity",
         "on_exhausted",
         "retry",
         "cancel",
@@ -53,11 +56,15 @@ def parse_common_settings(
         "retain_partial",
     }
     if open_loop:
-        common.add("arrival_distribution")
+        common.update({"arrival_distribution", "gamma_shape", "arrival_ramp"})
     unknown = set(settings) - common - allowed
     if unknown:
         raise ValueError(f"unknown scheduler settings: {', '.join(sorted(unknown))}")
     parsed = thaw_snapshot(settings)
+    if "validity" in parsed:
+        if not isinstance(parsed["validity"], dict):
+            raise ValueError("validity must be an object")
+        ValidityRequirements(**parsed["validity"])
     positive_int(parsed.setdefault("repetitions", 1), "repetitions")
     if "stop" not in parsed:
         if "on_exhausted" in parsed:
@@ -81,8 +88,18 @@ def parse_common_settings(
             raise ValueError(f"{name} must be a boolean")
     if open_loop:
         distribution = parsed.setdefault("arrival_distribution", "constant")
-        if distribution not in {"constant", "poisson"}:
-            raise ValueError("arrival_distribution must be constant or poisson")
+        if distribution not in {"constant", "poisson", "gamma"}:
+            raise ValueError("arrival_distribution must be constant, poisson or gamma")
+        if "gamma_shape" in parsed and distribution != "gamma":
+            raise ValueError("gamma_shape requires gamma arrivals")
+        if distribution == "gamma":
+            positive_number(parsed.get("gamma_shape"), "gamma_shape")
+        if "arrival_ramp" in parsed:
+            ramp = parsed["arrival_ramp"]
+            if not isinstance(ramp, dict) or set(ramp) != {"duration_s", "end_multiplier"}:
+                raise ValueError("arrival_ramp requires duration_s and end_multiplier")
+            for key, value in ramp.items():
+                positive_number(value, key)
     return parsed
 
 
@@ -95,19 +112,36 @@ def stop_plan(settings: Mapping[str, object]) -> StopPlan:
 
 
 class RateClock:
-    def __init__(self, rate: float, distribution: str, seed: int):
+    def __init__(self, rate: float, distribution: str, seed: int, *,
+                 started_ns: int | None = None, gamma_shape: float = 1.0,
+                 ramp: Mapping[str, float] | None = None):
         self.rate, self.distribution = rate, distribution
         self.random = random.Random(seed)
-        self.next_ns: int | None = None
+        self.next_ns = self.started_ns = started_ns
+        self.gamma_shape, self.ramp = gamma_shape, ramp
         self.lock = asyncio.Lock()
-        self.rebased = 0
+        self.late_arrivals = 0
 
     def interval_ns(self) -> int:
         seconds = (
             1.0 / self.rate
             if self.distribution == "constant"
+            else self.random.gammavariate(self.gamma_shape, 1.0 / (self.rate * self.gamma_shape))
+            if self.distribution == "gamma"
             else self.random.expovariate(self.rate)
         )
+        if self.ramp is not None:
+            duration, end = self.ramp["duration_s"], self.ramp["end_multiplier"]
+            elapsed = ((self.next_ns or 0) - (self.started_ns or 0)) / 1e9
+            slope = (end - 1) / duration
+            remaining = max(0.0, duration - elapsed)
+            current = 1 + slope * min(elapsed, duration)
+            area = current * remaining + slope * remaining * remaining / 2
+            if seconds >= area:
+                seconds = remaining + (seconds - area) / end
+            else:
+                # Solve integrated linear rate; stable also for a decreasing ramp.
+                seconds = 2 * seconds / (current + math.sqrt(current * current + 2 * slope * seconds))
         return max(1, int(seconds * 1e9))
 
     async def arrive(self, deadline_ns: int | None) -> SessionAdmission:
@@ -115,12 +149,11 @@ class RateClock:
             now = perf_counter_ns()
             if deadline_ns is not None and now >= deadline_ns:
                 raise SchedulingStopped("duration_elapsed")
-            if self.next_ns is None or self.next_ns < now:
-                if self.next_ns is not None:
-                    self.rebased += 1
-                target = now
-            else:
-                target = self.next_ns
+            if self.next_ns is None:
+                self.next_ns = self.started_ns = now
+            target = self.next_ns
+            if target < now:
+                self.late_arrivals += 1
             if deadline_ns is not None and target >= deadline_ns:
                 raise SchedulingStopped("duration_elapsed")
             if target > now:
@@ -172,6 +205,7 @@ class BoundedAttemptGate:
         self.failure: SchedulerOverloaded | None = None
         self.failed = asyncio.Event()
         self.offered = self.admitted = self.completed = 0
+        self.last_offered_ns: int | None = None
 
     async def offer(self, preset: SessionAdmission | None = None) -> AttemptTicket:
         if self.failure is not None:
@@ -196,6 +230,7 @@ class BoundedAttemptGate:
             ticket = AttemptTicket(arrival.target_ns, arrival.offered_ns)
             self.queue.append(ticket)
             self.offered += 1
+            self.last_offered_ns = arrival.offered_ns
             self.changed.notify_all()
             return ticket
 
@@ -240,18 +275,21 @@ class StandardTurnStrategy:
             else None
         )
         self.seed = seed
+        self.cancellation: CancellationToken | None = None
         distribution = str(settings.get("arrival_distribution", "constant"))
+        gamma_shape = float(cast(float, settings.get("gamma_shape", 1.0)))
+        ramp = cast(Mapping[str, float] | None, settings.get("arrival_ramp"))
         session_rate = plan.load_profile.target_session_rate
         request_rate = plan.load_profile.target_request_rate
         self.session_clock = (
-            RateClock(session_rate, distribution, seed + 1)
+            RateClock(session_rate, distribution, seed + 1, started_ns=started_ns, gamma_shape=gamma_shape, ramp=ramp)
             if session_rate is not None
             else None
         )
         request_clock = (
             self.session_clock
             if reuse_session_arrival
-            else RateClock(request_rate, distribution, seed + 2)
+            else RateClock(request_rate, distribution, seed + 2, started_ns=started_ns, gamma_shape=gamma_shape, ramp=ramp)
             if request_rate is not None
             else None
         )
@@ -263,26 +301,44 @@ class StandardTurnStrategy:
             reuse_session_arrival=reuse_session_arrival,
         )
 
-    async def offer_session(self) -> SessionAdmission:
+    def start_clock(self, started_ns: int) -> None:
+        self.deadline_ns = started_ns + int(self.plan.stop.duration_s * 1e9) if self.plan.stop.duration_s else None
+        for clock in (self.session_clock, self.attempts.clock):
+            if clock is not None:
+                clock.next_ns = clock.started_ns = started_ns
+        self.attempts.deadline_ns = self.deadline_ns
+
+    async def offer_session(self, session: Session) -> SessionAdmission:
         if self.attempts.failed.is_set():
             raise SchedulingStopped("attempt_pending_overflow")
         if self.session_clock is None:
             now = perf_counter_ns()
             return SessionAdmission(now, now)
-        arrival_task = asyncio.create_task(self.session_clock.arrive(self.deadline_ns))
+        return await self.wait_arrival(self.session_clock.arrive(self.deadline_ns))
+
+    async def wait_arrival(self, arrival):
+        arrival_task = asyncio.create_task(arrival)
         failure_task = asyncio.create_task(self.attempts.failed.wait())
+        cancel_task = asyncio.create_task(self.cancellation.wait()) if self.cancellation is not None else None
+        tasks = [arrival_task, failure_task, *([cancel_task] if cancel_task is not None else [])]
         try:
             done, _ = await asyncio.wait(
-                (arrival_task, failure_task), return_when=asyncio.FIRST_COMPLETED
+                tasks, return_when=asyncio.FIRST_COMPLETED
             )
+            if cancel_task in done:
+                assert self.cancellation is not None
+                raise SchedulingStopped(self.cancellation.reason)
             if failure_task in done:
                 raise SchedulingStopped("attempt_pending_overflow")
             return arrival_task.result()
         finally:
-            for task in (arrival_task, failure_task):
+            for task in tasks:
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(arrival_task, failure_task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def wait_turn(self, turn: Turn) -> TurnEligibility:
+        raise ValueError("causal input requires a causal Scheduler")
 
     def begin_turn(self, turn: Turn) -> str | None:
         if self.deadline_ns is not None and perf_counter_ns() >= self.deadline_ns:
@@ -345,7 +401,7 @@ class StandardTurnStrategy:
             for clock in (self.session_clock, self.attempts.clock)
             if clock is not None
         }
-        return any(clock.rebased for clock in clocks.values())
+        return any(clock.late_arrivals for clock in clocks.values())
 
 
 async def run_workload(
@@ -361,7 +417,11 @@ async def run_workload(
     open_loop = (
         plan.load_profile.target_session_rate is not None
         or plan.load_profile.target_request_rate is not None
+        or plan.load_profile.arrival_distribution == "timeline"
     )
+    offering_started_ns = perf_counter_ns()
+    strategy.start_clock(offering_started_ns)
+    strategy.cancellation = ctx.cancellation
     queue: asyncio.Queue = asyncio.Queue(maxsize=pending_limit)
     stop = object()
     producer_failure: BaseException | None = None
@@ -389,7 +449,7 @@ async def run_workload(
                         f"{plan.load_profile.mode} received a Session with "
                         f"{len(session.turns)} Turns; expected {expected_turns or 'at least 1'}"
                     )
-                admission = await strategy.offer_session()
+                admission = await strategy.offer_session(session)
                 try:
                     queue.put_nowait((session, admission))
                 except asyncio.QueueFull:
@@ -471,6 +531,8 @@ async def run_workload(
         await asyncio.gather(*tasks)
     except BaseException as exc:
         failure = exc
+        if ctx.cancellation.is_cancelled():
+            termination_reason = ctx.cancellation.reason
         aborting = True
 
         async def drain() -> None:
@@ -489,6 +551,10 @@ async def run_workload(
             offered_attempts=strategy.attempts.offered,
             admitted_attempts=strategy.attempts.admitted,
             completed_attempts=strategy.attempts.completed,
+            offering_started_ns=offering_started_ns,
+            session_offering_finished_ns=min(producer_done_ns, strategy.deadline_ns) if producer_done_ns and strategy.deadline_ns else producer_done_ns,
+            request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and termination_reason == "duration_elapsed"
+                                           else strategy.attempts.last_offered_ns + 1 if strategy.attempts.last_offered_ns is not None else None),
             drain_duration_ms=drain_ms,
             demand_limited=strategy.demand_limited(),
             demand_exhausted=demand_exhausted,
@@ -519,6 +585,10 @@ class SchedulerBase(SchedulerPlugin):
 
     def trial_plans(self) -> Iterable[TrialPlan]:
         plan = self.trial_plan(self.settings)
+        if "validity" in self.settings:
+            requirements = self.settings["validity"]
+            assert isinstance(requirements, Mapping)
+            plan = replace(plan, validity_requirements=ValidityRequirements(**requirements))
         count = cast(int, self.settings.get("repetitions", 1))
         for index in range(1, count + 1):
             yield replace(plan, name=plan.name if count == 1 else f"{plan.name}-repetition-{index}",

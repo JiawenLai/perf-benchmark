@@ -1,0 +1,11 @@
+allowed_changes: [deployment]
+metrics:
+  - metric: e2e
+    statistic: p99
+    window: overall
+    direction: lower
+    max_regression_ratio: 0.05
+  - metric: workload_rps
+    statistic: value
+    direction: higher
+    max_regression_ratio: 0.05

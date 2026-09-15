@@ -190,7 +190,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v7"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v8"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -665,7 +665,10 @@ async def test_standard_metrics_rejects_mismatched_response_trace(stage_context,
         await runtime.close()
 
 
-async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(stage_context):
+async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(stage_context, monkeypatch):
+    from perf_benchmark.pipeline.contracts.sweep import TrialValidity
+    monkeypatch.setattr("perf_benchmark.plugins.metrics.standard.backend.assess",
+                        lambda backend, fact, points, windows: TrialValidity(fact.trial_id, fact.status, "pass" if fact.status == "succeeded" else "indeterminate"))
     run = Run(name="failed repetition")
 
     def publish(batch):
@@ -811,7 +814,10 @@ def test_bootstrap_replays_same_samples_and_responds_to_seed():
     assert all(first[key] == changed[key] for key in first if not key.startswith("bootstrap_"))
 
 
-def test_v5_units_weights_and_repetition_statistics_are_not_double_converted():
+def test_v5_units_weights_and_repetition_statistics_are_not_double_converted(monkeypatch):
+    from perf_benchmark.pipeline.contracts.sweep import TrialValidity
+    monkeypatch.setattr("perf_benchmark.plugins.metrics.standard.backend.assess",
+                        lambda backend, fact, points, windows: TrialValidity(fact.trial_id, fact.status, "pass"))
     from dataclasses import asdict
     from perf_benchmark.pipeline.measurement import TurnFact, AttemptFact, SessionFact
 

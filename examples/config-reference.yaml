@@ -552,3 +552,37 @@ pipeline:
 # 校验依据：core/observation.py、core/logging.py、pipeline/hooks.py、runtime/events.py、
 # pipeline/contracts/executor.py、pipeline/scenarios.py、pipeline/sweep.py、各 Plugin 的 settings parser。
 # 更详细的调度/计时语义见 docs/plugin-runtime.md、docs/architecture.md、docs/observation.md。
+
+
+# 应用扩展（CLI execute_config 入口；不是额外 Stage）：
+# application:
+#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: reset-per-trial}
+#   preparation:
+#     adapter: vllm                    # vllm | sglang；独占服务具体适配。
+#     exclusive: true
+#     warmup_requests: 2
+#     timeout_seconds: 60
+#     probe: {prompt: [100, 101], max_tokens: 8} # 示例 token IDs 必须适用于实际目标 tokenizer。
+#   quality:
+#     report: quality/report.json
+#     config: quality/eval-config.yaml
+#     tool_version: "1.5.0"
+#     metric: accuracy
+#     threshold: 0.8
+#     direction: higher
+#     template_id: template-v1
+#
+# 新增 Executor：
+# openai-responses：配对同名 Normalization；base_url/model、stream、HTTP 通用设置；
+#   request_defaults 允许 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice。
+# openai-embeddings：配对 embedding；非流式 float；request_defaults 只允许 dimensions。
+# rerank：配对 rerank；非流式；request_defaults 只允许 top_n。
+# 三者复用 HTTP 通用 headers/api_key_env/timeout_seconds/connection_scope/verify_ssl，拒绝未知参数。
+#
+# causal：production-trace settings.source=agentx、mode=causal、root_interval_s 显式配置；
+# selector trace-causal settings.max_graphs 可选；scheduler trace-causal 要求 max_active_sessions/max_concurrency，
+# 可选 max_pending_requests/time_scale。完整示例见 trace-causal.yaml。
+#
+# 普通 Scheduler.settings.validity 可选：
+# {window: overall, min_samples: 100, min_duration_s: 10, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
+# Sweep 对应使用 sweep.validity 的后三个字段，window/min_samples 放在 sweep.slo。

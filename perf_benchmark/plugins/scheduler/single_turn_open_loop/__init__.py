@@ -57,6 +57,10 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
             ),
             LoadProfile(
                 "single-turn-open-loop",
+                arrival_distribution=settings["arrival_distribution"],
+                gamma_shape=settings.get("gamma_shape"),
+                ramp_duration_s=settings.get("arrival_ramp", {}).get("duration_s"),
+                ramp_end_multiplier=settings.get("arrival_ramp", {}).get("end_multiplier"),
                 target_session_rate=float(cast(int | float, settings["request_rate"])),
                 target_request_rate=float(cast(int | float, settings["request_rate"])),
                 max_active_sessions=maximum,

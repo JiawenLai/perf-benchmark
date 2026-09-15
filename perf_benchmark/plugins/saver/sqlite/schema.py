@@ -5,8 +5,8 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 11
-MEASUREMENT_CONTRACT = "standard-window-v7"
+ARTIFACT_SCHEMA_VERSION = 14
+MEASUREMENT_CONTRACT = "standard-window-v8"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
     "measurements", "metric_windows", "metric_points", "grouped_metrics",
@@ -17,7 +17,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (11, 'standard-window-v7');
+INSERT INTO artifact_meta VALUES (14, 'standard-window-v8');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
 CREATE TABLE result_changes(
@@ -49,7 +49,7 @@ CREATE TABLE trial_facts(
   comparison_group_id TEXT, comparison_axis_name TEXT,
   comparison_axis_value_json TEXT, comparison_axis_unit TEXT,
   repetition_index INTEGER NOT NULL, expected_repetitions INTEGER NOT NULL,
-  scheduling_json TEXT NOT NULL
+  scheduling_json TEXT NOT NULL, validity_requirements_json TEXT, validity_json TEXT, execution_status TEXT NOT NULL
 );
 CREATE TABLE sessions(
   session_id TEXT PRIMARY KEY, trial_id TEXT NOT NULL REFERENCES trials(trial_id),

@@ -119,9 +119,9 @@ ClockAnchor 保存单调/Unix 时钟配对及配对区间误差。请求 duratio
 Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变不改变已有锚点或指标。
 跨主机 Trace 展示要求客户端/服务器同步时钟；不得拿双方单调时间相减，或据未同步时间线推算网络耗时。
 
-## SQLite schema 11 与增量读取
+## SQLite schema 14 与增量读取
 
-旧 schema 直接拒绝，没有 migration。measurement contract 为 standard-window-v7；
+旧 schema 直接拒绝，没有 migration。measurement contract 为 standard-window-v8；
 observation-v1 单独标识诊断契约。Run 的 observation measurement 保存 ClockAnchor 和冻结设置快照；
 Attempt/Turn measurements 保存 result_ready_ns；开启请求 Trace 时另外保存 TraceContext。关闭 Observation 的数据库仍能增量查看指标，
 但没有完整 Trace 身份/时钟锚点，独立 observe 不会事后伪造它们。

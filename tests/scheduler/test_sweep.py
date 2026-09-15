@@ -12,7 +12,7 @@ import pytest
 
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts import (
-    MetricPoint, TrialOutcome, TrialSchedulingFact, TrialExecution,
+    MetricPoint, TrialOutcome, TrialSchedulingFact, TrialExecution, TrialValidity,
 )
 from perf_benchmark.pipeline.sweep import threshold, evaluate
 from perf_benchmark.plugins import create_registry
@@ -59,14 +59,17 @@ def outcome(value, ordinal, *, count=1000):
     identity = f"trial-{ordinal}"
     points = tuple(
         MetricPoint("trial", identity, "overall", metric, stat, amount, unit,
-                    "standard-window-v7", "available", None, "test", count, count, 0)
+                    "standard-window-v8", "available", None, "test", count, count, 0)
         for metric, stat, amount, unit in (
             ("ttft", "am", value / 10, "s"),
             ("tpot", "am", value * 2, "ms"),
             ("e2e", "p99", value / 2, "s"),
         )
     )
-    return TrialOutcome(identity, "succeeded", TrialSchedulingFact(), points)
+    return TrialOutcome(identity, "succeeded", TrialSchedulingFact(
+        offered_sessions=count, admitted_sessions=count, completed_sessions=count,
+        offered_attempts=count, admitted_attempts=count, completed_attempts=count,
+    ), points, TrialValidity(identity, "succeeded", "pass"))
 
 
 async def run(instance, monkeypatch, transform=lambda result, plan, number: result, delay=0):
@@ -245,10 +248,11 @@ def test_search_slo_can_consume_derived_goodput_metric():
         "value",
         0.995,
         "ratio",
-        "standard-window-v7",
+        "standard-window-v8",
         "available",
         None,
         "goodput_slo",
+        100, 100, 0,
     )
     result = TrialOutcome("trial-1", "succeeded", TrialSchedulingFact(), (point,))
 
@@ -281,7 +285,7 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
                            "resolution": 1, "max_trials": 10, "timeout_s": 5}
     else:
         sweep["values"] = values
-    instance = create_registry().bind("scheduler", name, {**settings, "sweep": sweep}).plugin
+    instance = create_registry().bind("scheduler", name, {**settings, "sweep": sweep, "repetitions": 1}).plugin
     assert isinstance(instance, SchedulerBase)
     instance.validate_metrics(StandardMetrics({}))
     plans, facts = [], []
@@ -356,3 +360,51 @@ async def test_search_writer_failure_propagates(monkeypatch):
     with pytest.raises(RuntimeError, match="writer broken"):
         await instance.schedule(host, SchedulerContext(CancellationToken()))
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("value", [2, 32])
+@pytest.mark.parametrize("change,reason", [
+    ({"demand_limited": True}, "scheduler_lag_tolerance_not_configured"),
+    ({"completed_attempts": 999}, "incomplete_attempt_coverage"),
+    ({"completed_attempts": 0}, "no_completed_attempts"),
+    ({"admitted_sessions": 999}, "incomplete_session_coverage"),
+    ({"demand_exhausted": True, "termination_reason": "duration_elapsed"}, "premature_demand_exhaustion"),
+])
+async def test_invalid_load_cannot_establish_either_capacity_boundary(monkeypatch, value, change, reason):
+    records, _ = await run(plugin(search={"initial": value}), monkeypatch,
+                          lambda r, p, n: replace(r, scheduling=replace(r.scheduling, **change),
+                              validity=TrialValidity(r.trial_id, r.status, "indeterminate", (reason,))))
+    assert records[-1].status == "indeterminate"
+    assert records[-1].lower is None and records[-1].upper is None
+    probe = next(r for r in records if r.phase == "probe")
+    assert reason in probe.validity[0].reasons
+    assert probe.checks[0].status == ("pass" if value == 2 else "fail")
+
+
+async def test_failed_execution_cannot_pass_even_with_good_slo(monkeypatch):
+    records, _ = await run(plugin(), monkeypatch, lambda r, p, n: replace(r, status="failed", validity=TrialValidity(r.trial_id, "failed", "indeterminate", ("execution_failed",))))
+    assert records[-1].status == "indeterminate"
+    assert records[2].validity[0].execution_status == "failed"
+    assert "execution_failed" in records[2].validity[0].reasons
+
+
+async def test_missing_rule_evidence_overrides_other_rule_failure(monkeypatch):
+    records, _ = await run(plugin(search={"initial": 32}), monkeypatch,
+                          lambda r, p, n: replace(r, points=r.points[:1]))
+    assert records[-1].status == "indeterminate"
+    assert records[-1].upper is None
+    assert records[2].checks[0].status == "fail"
+
+
+def test_sweep_defaults_to_three_predeclared_repetitions():
+    instance = create_registry().bind("scheduler", "single-turn-closed-loop", {
+        "sweep": {"axis": "max_concurrency", "values": [1, 2]},
+    }).plugin
+    assert isinstance(instance, SchedulerBase)
+    assert instance.settings["repetitions"] == 3
+
+
+async def test_service_failed_trial_can_establish_a_valid_slo_failure(monkeypatch):
+    records, _ = await run(plugin(), monkeypatch, lambda r, p, n: replace(r, status='failed'))
+    assert records[-1].status == 'boundary_confirmed'
+    assert any(row.status == 'fail' and row.validity[0].execution_status == 'succeeded' for row in records if row.validity)

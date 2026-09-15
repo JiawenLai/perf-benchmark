@@ -1,0 +1,43 @@
+from pathlib import Path
+
+from perf_benchmark.core.validation import positive_int, positive_number
+from perf_benchmark.plugins import register_plugin
+from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.runtime.http_executor import HttpRequestPlugin
+from perf_benchmark.runtime.snapshot_http import http_settings, snapshot_request, trial_settings
+
+
+def parameters(value):
+    if unknown := set(value) - {"max_output_tokens", "temperature", "top_p", "parallel_tool_calls", "tool_choice"}:
+        raise ValueError(f"unknown Responses parameters: {sorted(unknown)}")
+    if "max_output_tokens" in value:
+        positive_int(value["max_output_tokens"], "max_output_tokens")
+    for key in ("temperature", "top_p"):
+        if key in value:
+            positive_number(value[key], key, allow_zero=True)
+    if "parallel_tool_calls" in value and not isinstance(value["parallel_tool_calls"], bool):
+        raise ValueError("parallel_tool_calls must be boolean")
+    if value.get("tool_choice", "auto") not in ("auto", "none", "required"):
+        raise ValueError("tool_choice must be auto, none or required")
+
+
+def validate(settings):
+    parsed = http_settings(settings, stream=True)
+    parameters(parsed["request_defaults"])
+    return parsed
+
+
+@register_plugin(stage="executor", name="openai-responses", description="Stateless Responses text and tool events over Go HTTP",
+                 settings_parser=validate)
+class ResponsesExecutor(HttpRequestPlugin):
+    supports_start_notifications = True
+
+    async def create_runtime(self, trial, ctx):
+        return GoHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("go"))
+
+    def settings_for_trial(self, trial):
+        return trial_settings(self.settings, trial, parameters)
+
+    def build_request(self, value, settings):
+        options = dict(settings["request_defaults"], model=settings["model"], stream=settings["stream"], store=False)
+        return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses")

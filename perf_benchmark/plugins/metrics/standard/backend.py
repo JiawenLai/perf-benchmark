@@ -30,9 +30,10 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow, measurement_windows
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
 from perf_benchmark.plugins.metrics.standard.timeline import Timeline
+from perf_benchmark.plugins.metrics.standard.validity import assess
 
-FORMULA_VERSION = "standard-window-v7"
-REPETITION_FORMULA_VERSION = "repetition-v1"
+FORMULA_VERSION = "standard-window-v8"
+REPETITION_FORMULA_VERSION = "repetition-v2"
 
 _GOODPUT_COLUMNS = {
     "ttft": "ttft / 1000.0",
@@ -217,7 +218,7 @@ def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConn
     path.mkdir(parents=True, exist_ok=True)
     # Aggregation state is disposable; only SQLite needs durable transactions.
     # DuckDB temporary tables spill to temp_directory under memory pressure.
-    return duckdb.connect(
+    connection = duckdb.connect(
         config={
             "memory_limit": memory,
             "threads": 1,
@@ -225,6 +226,8 @@ def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConn
             "temp_directory": str(path),
         }
     )
+    connection.execute("SET enable_progress_bar = false")
+    return connection
 
 
 class StandardMetricsBackend:
@@ -295,7 +298,7 @@ class StandardMetricsBackend:
             );
             CREATE TEMP TABLE trial_meta(
               trial_id VARCHAR PRIMARY KEY, comparison_id VARCHAR,
-              repetition BIGINT, status VARCHAR, expected BIGINT
+              repetition BIGINT, status VARCHAR, expected BIGINT, validity VARCHAR
             );
             CREATE TEMP TABLE trial_points(
               trial_id VARCHAR, window_name VARCHAR, metric VARCHAR,
@@ -467,14 +470,16 @@ class StandardMetricsBackend:
                 }
             )
             points.extend(self._window_points(trial_id, window, target, fact))
+        validity = assess(self, fact, points, windows)
         self.db.execute(
-            "INSERT OR REPLACE INTO trial_meta VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO trial_meta VALUES (?, ?, ?, ?, ?, ?)",
             [
                 trial_id,
                 fact.comparison.group_id if fact.comparison is not None else None,
                 fact.repetition.index,
-                fact.status,
+                validity.execution_status,
                 fact.repetition.expected,
+                validity.status,
             ],
         )
         self.db.execute("DELETE FROM trial_points WHERE trial_id=?", [trial_id])
@@ -531,6 +536,7 @@ class StandardMetricsBackend:
             counts,
             diagnostics,
             grouped_metrics(self.db, trial_id, windows, FORMULA_VERSION),
+            validity,
         )
 
     def release_trial(self, trial_id: str) -> None:
@@ -554,7 +560,7 @@ class StandardMetricsBackend:
         assert self.db is not None
         groups = self.db.execute("""
             SELECT comparison_id, max(expected), count(*),
-                   count(*) FILTER (WHERE status='succeeded')
+                   count(*) FILTER (WHERE status='succeeded' AND validity='pass')
             FROM trial_meta WHERE comparison_id IS NOT NULL
             GROUP BY comparison_id ORDER BY min(trial_id)
         """).fetchall()
@@ -566,7 +572,7 @@ class StandardMetricsBackend:
                 """
                 SELECT p.window_name, p.metric, p.statistic, p.unit,
                        list(p.value ORDER BY p.rowid) FILTER (
-                           WHERE m.status='succeeded' AND p.availability='available'
+                           WHERE m.status='succeeded' AND m.validity='pass' AND p.availability='available'
                              AND p.value IS NOT NULL
                        )
                 FROM trial_points p JOIN trial_meta m USING(trial_id)
@@ -599,8 +605,8 @@ class StandardMetricsBackend:
                             summaries[name],
                             "ratio" if name == "cv" else str(unit),
                             REPETITION_FORMULA_VERSION,
-                            "available" if available else "unavailable",
-                            None if available else "insufficient_metric_samples",
+                            "available" if available and summaries[name] is not None else "unavailable",
+                            None if available and summaries[name] is not None else "insufficient_repetitions" if expected < 2 else "insufficient_metric_samples",
                             "repetition",
                             len(values),
                             expected,
@@ -716,6 +722,13 @@ class StandardMetricsBackend:
                     "available" if available else "unavailable",
                     None if available else reason,
                     source if available else None,
+                    valid=(admitted if name in {"success_rate", "cancellation_rate", "goodput_qualified", "goodput_rate", "goodput_percentage"}
+                           else completed_succeeded if name == "workload_rps"
+                           else sessions_started if name == "session_success_rate" else None),
+                    expected=(admitted if name in {"success_rate", "cancellation_rate", "goodput_qualified", "goodput_rate", "goodput_percentage"}
+                              else completed_succeeded if name == "workload_rps"
+                              else sessions_started if name == "session_success_rate" else None),
+                    missing=(0 if name in {"success_rate", "cancellation_rate", "goodput_qualified", "goodput_rate", "goodput_percentage", "workload_rps", "session_success_rate"} else None),
                 )
             )
 
@@ -726,10 +739,11 @@ class StandardMetricsBackend:
             "FROM attempts WHERE trial_id=? AND started_ns>=? AND started_ns<?",
             params,
         )
-        request_rate, scheduler_lag, request_queue_delay = self._one(
+        request_rate, scheduler_lag, scheduler_lag_max, request_queue_delay = self._one(
             "SELECT CASE WHEN count(*)>1 AND max(admitted_ns)>min(admitted_ns) "
             "THEN (count(*)-1)*1000000000.0/(max(admitted_ns)-min(admitted_ns)) END, "
             "avg(offered_ns-target_ns)/1000000.0, "
+            "max(offered_ns-target_ns)/1000000.0, "
             "avg(admitted_ns-offered_ns)/1000000.0 FROM attempts "
             "WHERE trial_id=? AND admitted_ns>=? AND admitted_ns<?",
             params,
@@ -767,6 +781,7 @@ class StandardMetricsBackend:
             "successful_concurrency": self._successful_concurrency(trial_id, start, end),
             "actual_in_flight_concurrency": self._time_weighted(trial_id, "in_flight", start, end),
             "actual_active_sessions": self._time_weighted(trial_id, "active_sessions", start, end),
+            "reserved_sessions": self._time_weighted(trial_id, "reserved_sessions", start, end),
             "sessions_started": sessions_started,
             "sessions_completed": sessions_completed,
             "sessions_failed": sessions_failed,
@@ -778,6 +793,8 @@ class StandardMetricsBackend:
             "target_request_rate": fact.load_profile.target_request_rate,
             "actual_request_rate": request_rate,
             "scheduler_lag": scheduler_lag,
+            "scheduler_lag_max": scheduler_lag_max,
+            "window_duration": duration,
             "session_queue_delay": session_queue_delay,
             "request_queue_delay": request_queue_delay,
             "session_pending_depth": self._time_weighted(

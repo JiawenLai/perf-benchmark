@@ -1,0 +1,3 @@
+{"chat_id":1,"parent_chat_id":-1,"timestamp":0.0,"input_length":32,"output_length":8,"type":"text","turn":0,"hash_ids":[10,20]}
+{"chat_id":1,"parent_chat_id":-1,"timestamp":0.05,"input_length":48,"output_length":8,"type":"text","turn":1,"hash_ids":[10,20,30]}
+{"chat_id":2,"parent_chat_id":-1,"timestamp":0.02,"input_length":32,"output_length":8,"type":"text","turn":0,"hash_ids":[40,20]}

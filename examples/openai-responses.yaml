@@ -1,0 +1,42 @@
+# Set the target endpoint, model and local tokenizer before running.
+name: openai-responses
+seed: 7
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+      - data/openai-responses-small.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openai-responses
+    settings:
+      tokenizer_path: /path/to/target-tokenizer
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-responses
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: target-model
+      connection_scope: trial
+      stream: true
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/openai-responses.sqlite
+  exporter:
+    plugins:
+    - plugin: html
+      settings:
+        output: results/openai-responses.html

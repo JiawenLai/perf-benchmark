@@ -18,11 +18,11 @@ NON_CORE = {
     "application": (
         "CLI parsing, configuration loading, entrypoints, read-only result views and package version",
         ("__init__.py", "__main__.py", "app/__init__.py", "app/main.py", "app/config.py", "app/report.py",
-         "app/results.py", "app/results_statistics.py"),
+         "app/results.py", "app/results_statistics.py", "app/control.py", "app/tui.py", "app/experiments.py"),
     ),
     "integration": (
         "Prometheus/OTLP conversion, standalone observation consumer and offline Nsight import",
-        ("app/observe.py", "runtime/observation_export.py", "app/nsight.py", "app/results_observation.py"),
+        ("app/observe.py", "runtime/observation_export.py", "app/nsight.py", "app/results_observation.py", "app/evidence.py", "app/preparation.py"),
     ),
     "hook": (
         "Concrete request-parameters Hook and its package marker",

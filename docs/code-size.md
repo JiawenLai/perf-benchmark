@@ -82,3 +82,14 @@ Trace 请求时间线的 Attempt 输出时间戳字段、采样截断和 ResultR
 `app/results_statistics.py` 是完整统计表的应用层投影视图：只通过 ResultReader 读取已保存的窗口、指标、分组与重复统计，做字段排列、筛选及显示格式化，不计算指标、不调整窗口、不管理队列或执行资源。按精确路径归入 application；未移动公共代码、修改计数方式或提高 9,000 行门槛。
 
 2026-09-09 起，按用户决定将核心硬门槛改为 **10,000 行**，8,500 行预警与按职责统计规则保持不变。上面的阶段验证数字及 9,000 行门槛描述属于当时记录。当前核心 8,997 行；全量类型修复同时使 Trial 收尾复用已生成的事实，失败时只替换终态，删除重复构造入口。
+
+2026-09-14 综合改进当前增量：有效性证据、来源时间保留、Normalization 准备入口、绝对时钟/
+Gamma/ramp 和取消支持继续计入核心。具体 Trace / Completions 插件通过显式 catalog 登记，
+按现有规则统计；没有新增排除清单、迁移公共代码或提高门槛。当前检查为 9,190 行，较 HEAD
+增加 131 行；具体协议/来源源码另列入 plugin。该规模结果不代表五阶段计划已经全部完成。
+
+剩余功能的新增职责登记：`app/control.py`、`app/tui.py`、`app/experiments.py` 是本地应用进程入口、
+Rich HTTP 客户端和串行 YAML 组合，按 application 统计；`app/evidence.py`、`app/preparation.py` 是
+EvalScope/实验配置关联与具体 vLLM/SGLang 服务适配，按 integration 统计。它们不管理 Attempt、
+测量公式或可靠结果队列。没有重新分类任何已有文件。公共 causal 事实、Engine 资格等待、Go
+启动通知、快照 HTTP 准备、Trial 准备契约及 Host 交接仍全部计入 core，硬门槛仍为 10,000 行。

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
@@ -15,8 +16,10 @@ from typing import Protocol, cast
 
 import pyarrow as pa
 
+from perf_benchmark.core.causal import CausalNode, validate_graph
 from perf_benchmark.core.models import (
     ContextMode,
+    thaw_snapshot,
     InputKind,
     Metadata,
     Run,
@@ -98,6 +101,7 @@ class NormalizationHost:
         ctx: NormalizationContext,
     ) -> AsyncGenerator[pa.RecordBatch, None]:
         tokenizer = _TokenizerState(self._plugin.tokenizer_path, ctx.base_dir)
+        await asyncio.to_thread(self._plugin.prepare, ctx)
         async for batch in source.batches():
             if ctx.cancellation.is_cancelled():
                 break
@@ -227,7 +231,7 @@ def _resolve_draft_tokens(
             profile = replace(profile,
                 system_tokens_estimate=0 if profile.system_chars == 0 else values["system_tokens"],
                 developer_tokens_estimate=0 if profile.developer_chars == 0 else values["developer_tokens"],
-                tokenizer_fingerprint=tokenizer.tokenizer.fingerprint if "tokenizer" in vars(tokenizer) else None)
+                tokenizer_fingerprint=tokenizer.tokenizer.fingerprint if "tokenizer" in vars(tokenizer) else profile.tokenizer_fingerprint)
         result.append(replace(draft, estimated_input_tokens=cast(int, values["estimated_input_tokens"]),
             reference_output_tokens=values["reference_output_tokens"], system_tokens=values["system_tokens"],
             developer_tokens=values["developer_tokens"], profile=profile))
@@ -267,6 +271,7 @@ def _normalized_row(
         "reference_output_tokens": draft.reference_output_tokens,
         "requested_output_tokens": draft.requested_output_tokens,
         "created_at": draft.created_at,
+        "causal": asdict(draft.causal) if draft.causal else None,
         "profile_json": json.dumps(asdict(draft.profile)) if draft.profile else None,
         "recorded_profile_json": json.dumps(asdict(draft.recorded_profile)) if draft.recorded_profile else None,
         "metadata_json": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
@@ -403,6 +408,8 @@ def _validate_diagnostics(values: Mapping[str, int]) -> dict[str, int]:
 @dataclass(frozen=True, slots=True)
 class _TurnPlan:
     ordinal: int
+    source_created_at: datetime | None
+    causal: CausalNode | None
     input_kind: InputKind
     context_mode: ContextMode
     request_payload_ref: PayloadRef
@@ -436,6 +443,8 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
             # Selector supplies only indices. Recheck order, not source fields.
             turns.append(_TurnPlan(
                 ordinal=ordinal,
+                source_created_at=row["created_at"],
+                causal=CausalNode.decode(row["causal"]),
                 input_kind=row["input_kind"],
                 context_mode=row["context_mode"],
                 request_payload_ref=PayloadRef(
@@ -468,7 +477,7 @@ def _materialize_session(
             Turn(
                 id=f"{trial.id}:turn-{ordinal}-{turn.ordinal}",
                 **{f.name: getattr(turn, f.name) for f in fields(_TurnPlan) if f.name != "metadata"},
-                metadata=deepcopy(turn.metadata),
+                metadata={**deepcopy(turn.metadata), **({"causal": thaw_snapshot(asdict(turn.causal))} if turn.causal else {})},
             )
             for turn in plan.turns
     ]
@@ -487,6 +496,18 @@ class DatasetExhausted(RuntimeError):
     pass
 
 
+def _validate_causal_plans(plans):
+    branches = set()
+    for plan in plans:
+        nodes = [t.causal for t in plan.turns if t.causal]
+        if nodes:
+            keys = {(node.graph_id, node.branch_id) for node in nodes}
+            if len(keys) != 1 or len(nodes) != len(plan.turns) or keys & branches:
+                raise ValueError("each causal branch must map to exactly one complete Session")
+            branches.update(keys)
+    return validate_graph(t.causal for p in plans for t in p.turns if t.causal)
+
+
 class PreparedCorpus:
     def __init__(
         self,
@@ -495,6 +516,11 @@ class PreparedCorpus:
     ) -> None:
         self.payloads = payloads
         self.plans = plans
+        self.max_graph_branches = _validate_causal_plans(plans)
+
+    @property
+    def requires_start_notifications(self):
+        return any(edge.event == "started" for p in self.plans for t in p.turns if t.causal for edge in t.causal.dependencies)
 
     async def prepare(
         self,
@@ -520,7 +546,7 @@ class PreparedCorpus:
             source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
             own(resources, source.close)
             await lifecycle.start("normalization")
-            normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation))
+            normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation, ctx.seed))
             own(resources, normalized.aclose)
             await lifecycle.start("selector")
             selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
@@ -535,6 +561,7 @@ class PreparedCorpus:
             await lifecycle.finish(*_DATA_STAGES,
                                    outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
             self.plans = plans
+            self.max_graph_branches = _validate_causal_plans(plans)
         except BaseException as exc:
             await lifecycle.finish(*_DATA_STAGES, outcome="failed", error=f"{type(exc).__name__}: {exc}")
             raise

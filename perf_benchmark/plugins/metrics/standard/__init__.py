@@ -98,6 +98,10 @@ class StandardMetrics:
             WINDOW_ORDER,
         )
 
+    def compare(self, baseline, candidate, specification):
+        from .comparison import compare
+        return compare(baseline, candidate, specification)
+
     def create_backend(self, *, seed: int) -> StandardMetricsBackend:
         return StandardMetricsBackend(self.settings, seed=seed)
 

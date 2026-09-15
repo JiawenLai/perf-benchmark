@@ -8,8 +8,8 @@ from dataclasses import replace, asdict
 
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.core.validation import positive_int, positive_number
-from perf_benchmark.pipeline.contracts.facts import ComparisonPoint, RepetitionPlan
-from perf_benchmark.pipeline.contracts.sweep import SloRule, SloCheck, SweepRecord
+from perf_benchmark.pipeline.contracts.facts import ComparisonPoint, RepetitionPlan, ValidityRequirements
+from perf_benchmark.pipeline.contracts.sweep import SloRule, SloCheck, SweepRecord, TrialValidity
 
 _TIME = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
 
@@ -43,7 +43,16 @@ def parse_sweep(settings, parser, axes):
     sweep = settings.pop("sweep", None)
     if sweep is None:
         return parser(settings)
-    sweep = dict(_object(sweep, {"axis", "values", "search", "slo"}, {"axis"}))
+    if "validity" in settings:
+        raise ValueError("sweep validity must be configured inside sweep")
+    sweep = dict(_object(sweep, {"axis", "values", "search", "slo", "validity"}, {"axis"}))
+    validity = _object(sweep.setdefault("validity", {}), {"max_scheduler_lag_ms", "min_duration_s", "load_tolerance_ratio"})
+    for key, value in validity.items():
+        positive_number(value, key, allow_zero=key != "min_duration_s")
+    ValidityRequirements(**validity)
+    if "search" in sweep and "arrival_ramp" in settings:
+        raise ValueError("capacity search requires stationary arrivals; use sweep.values for ramp")
+    settings.setdefault("repetitions", 3)
     axis = sweep["axis"]
     if axis not in axes or axis in settings or ("values" in sweep) == ("search" in sweep):
         raise ValueError("sweep requires a supported, non-duplicated axis and exactly one of values/search")
@@ -113,7 +122,7 @@ def evaluate(outcome, rules, window, minimum):
                 reason = reason or "metric_unavailable"
             elif point.unit != rule.unit:
                 reason = "unit_mismatch"
-            elif rule.statistic not in {"value", "n", "eligible_n"} and (point.valid_sample_count or 0) < minimum:
+            elif rule.statistic not in {"n", "eligible_n"} and (point.valid_sample_count or 0) < minimum:
                 reason = "insufficient_samples"
         status = "indeterminate" if reason or point is None or point.value is None else "pass" if (
             point.value <= rule.threshold if rule.op == "le" else point.value >= rule.threshold
@@ -129,6 +138,7 @@ def verdict(checks):
     return "fail" if "fail" in statuses else "indeterminate" if "indeterminate" in statuses else "pass"
 
 
+
 class Sweep:
     def __init__(self, scheduler, trials, ctx):
         self.scheduler, self.trials, self.ctx = scheduler, trials, ctx
@@ -141,7 +151,7 @@ class Sweep:
         self.used = self.sequence = 0
         self.lower: int | float | None = None
         self.upper: int | float | None = None
-        self.samples: dict[int | float, tuple[SloCheck, ...]] = {}
+        self.samples: dict[int | float, tuple[str, tuple[SloCheck, ...]]] = {}
 
     async def record(self, phase, status, **kwargs):
         await self.trials.record_sweep(SweepRecord("", self.sequence, self.spec["axis"], phase, status,
@@ -151,14 +161,16 @@ class Sweep:
     async def probe(self, value, phase="probe"):
         if self.search and self.used + self.repetitions > self.search["max_trials"]:
             return "budget_exhausted"
-        checks = []
+        checks, validity = [], []
         group = f"{self.spec['axis']}-{value}-{self.sequence}"
         await self.record("started", "running", value=value, reason=group)
         for index in range(1, self.repetitions + 1):
             if self.ctx.cancellation.is_cancelled():
                 return "cancelled"
             plan = self.scheduler.trial_plan({**self.scheduler.settings, self.spec["axis"]: value})
-            plan = replace(plan, name=f"{group}-repetition-{index}",
+            slo = self.spec.get("slo", {})
+            plan = replace(plan, validity_requirements=ValidityRequirements(
+                               window=slo.get("window", "overall"), min_samples=slo.get("min_samples", 1), **self.spec["validity"]), name=f"{group}-repetition-{index}",
                            comparison=ComparisonPoint(group, self.spec["axis"], value,
                                                       {"max_concurrency": "requests", "max_active_sessions": "sessions",
                                                        "request_rate": "req/s", "session_rate": "sessions/s"}[self.spec["axis"]]),
@@ -167,20 +179,25 @@ class Sweep:
             self.used += 1
             execution = await self.scheduler.execute_plan(plan, self.trials, self.ctx)
             outcome = execution.outcome
-            if outcome.status == "cancelled" or self.ctx.cancellation.is_cancelled():
+            if (outcome.validity is not None and outcome.validity.execution_status == "cancelled") or self.ctx.cancellation.is_cancelled():
                 return "cancelled"
             slo = self.spec.get("slo", {})
             current = evaluate(outcome, self.rules, slo.get("window", "overall"), slo.get("min_samples", 1))
             checks.extend(current)
-            await self.record(phase, verdict(current), value=value, trial_ids=(outcome.trial_id,), checks=current)
-        status = verdict(checks)
+            evidence = outcome.validity or TrialValidity(outcome.trial_id, "unknown", "indeterminate", ("validity_not_reported",))
+            if evidence.execution_status != "succeeded":
+                evidence = replace(evidence, status="indeterminate", reasons=(*evidence.reasons, "execution_" + evidence.execution_status))
+            validity.append(evidence)
+            status = verdict(current) if evidence.status == "pass" and all(c.status != "indeterminate" for c in current) else "indeterminate"
+            await self.record(phase, status, value=value, trial_ids=(outcome.trial_id,), checks=current, validity=(evidence,))
+        status = verdict(checks) if all(item.status == "pass" for item in validity) and all(c.status != "indeterminate" for c in checks) else "indeterminate"
         if self.search and any(
-            (other < value and verdict(old) == "fail" and status == "pass") or
-            (other > value and verdict(old) == "pass" and status == "fail")
+            (other < value and old[0] == "fail" and status == "pass") or
+            (other > value and old[0] == "pass" and status == "fail")
             for other, old in self.samples.items()
         ):
             return "unstable"
-        self.samples[value] = tuple(checks)
+        self.samples[value] = status, tuple(checks)
         return status
 
     async def run(self):
@@ -259,8 +276,8 @@ class Sweep:
         assert low is not None and high is not None
         candidates = []
         for rule in self.rules:
-            a = [c.value for c in self.samples[low] if c.rule == rule and c.status != "indeterminate" and c.value is not None]
-            b = [c.value for c in self.samples[high] if c.rule == rule and c.status != "indeterminate" and c.value is not None]
+            a = [c.value for c in self.samples[low][1] if c.rule == rule and c.status != "indeterminate" and c.value is not None]
+            b = [c.value for c in self.samples[high][1] if c.rule == rule and c.status != "indeterminate" and c.value is not None]
             if not a or not b:
                 continue
             worst = max if rule.op == "le" else min

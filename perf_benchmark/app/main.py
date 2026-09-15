@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import signal
 import json
 import sys
 from pathlib import Path
@@ -20,6 +22,16 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("config", type=Path)
+    run.add_argument("--output-database", type=Path)
+    tui = commands.add_parser("tui")
+    tui.add_argument("--url", default="http://127.0.0.1:8088")
+    experiment = commands.add_parser("experiment")
+    experiment.add_argument("config", type=Path)
+    compare = commands.add_parser("compare")
+    compare.add_argument("baseline", type=Path)
+    compare.add_argument("candidate", type=Path)
+    compare.add_argument("--config", type=Path, required=True)
+    compare.add_argument("--output", type=Path, required=True)
     report = commands.add_parser("report")
     report.add_argument("database", type=Path)
     report.add_argument("--output", type=Path, required=True)
@@ -30,6 +42,7 @@ def parser() -> argparse.ArgumentParser:
     results = commands.add_parser("results")
     result_commands = results.add_subparsers(dest="results_command", required=True)
     serve = result_commands.add_parser("serve")
+    serve.add_argument("--config-root", type=Path)
     serve.add_argument("--root", type=Path, required=True)
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8088)
@@ -46,9 +59,14 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
-async def run_config(path: Path) -> int:
+async def run_config(path: Path, output_database: Path | None = None) -> int:
     config, base_dir = load_config(path)
-    run = await Coordinator().execute(config, base_dir=base_dir)
+    if output_database is not None:
+        config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(output_database.resolve())}}
+        for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
+            if binding.get("plugin") == "html":
+                binding.setdefault("settings", {})["output"] = str(output_database.resolve()) + ".html"
+    run = await execute_config(config, base_dir)
     print(json.dumps({
         "run_id": run.id,
         "status": run.status,
@@ -58,11 +76,49 @@ async def run_config(path: Path) -> int:
     return 0 if run.status == "succeeded" else 1
 
 
+async def execute_config(config, base_dir, cancellation=None):
+    from perf_benchmark.app.evidence import conditions, quality
+    from perf_benchmark.app.preparation import ServicePreparation, ApplicationPreparation
+    from perf_benchmark.runtime.cancellation import CancellationToken
+
+    application = config.get("application", {})
+    if set(application) - {"conditions", "quality", "preparation"}:
+        raise ValueError("unknown application setting")
+    evidence = await asyncio.to_thread(conditions, config, application.get("conditions", {}))
+    evidence["quality"] = await asyncio.to_thread(quality, application.get("quality", {}), config, base_dir)
+    prepare = ServicePreparation(application["preparation"], config["pipeline"]["executor"]) if "preparation" in application else None
+    if prepare is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":
+        prepare = ApplicationPreparation(prepare, evidence["quality"])
+    token = cancellation or CancellationToken()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, token.cancel, "user_cancelled")
+    try:
+        return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence, preparation=prepare)
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+
+
 def console_main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "run":
-            return uvloop.run(run_config(args.config))
+            return uvloop.run(run_config(args.config, args.output_database))
+        if args.command == "tui":
+            from perf_benchmark.app.tui import run
+            return uvloop.run(run(args.url))
+        if args.command == "experiment":
+            from perf_benchmark.app.experiments import execute
+            print(uvloop.run(execute(args.config)))
+            return 0
+        if args.command == "compare":
+            from perf_benchmark.app.experiments import compare_files, comparison_html
+            spec = yaml.safe_load(args.config.read_text())
+            result = compare_files(args.baseline, args.candidate, spec)
+            comparison_html(result, args.output)
+            print(args.output)
+            return 0
         if args.command == "report":
             from perf_benchmark.app.report import generate
 
@@ -76,7 +132,7 @@ def console_main(argv: list[str] | None = None) -> int:
         if args.command == "results":
             from perf_benchmark.app.results import serve
 
-            serve(args.root, args.host, args.port, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url)
+            serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url)
             return 0
         if args.command == "dataset":
             from perf_benchmark.corpus.service import execute

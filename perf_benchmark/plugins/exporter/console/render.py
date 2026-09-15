@@ -128,6 +128,7 @@ def render_report(console: Console, run_id: str, results: ResultReader) -> None:
         _render_trial(console, run_id, trial, results)
     _render_comparison_summary(console, run_id, results)
     _render_sweep(console, results.sweep_records(run_id))
+    _render_evidence(console, run_id, results, trials)
 
 
 def _render_run_summary(
@@ -448,4 +449,40 @@ def _render_sweep(console, records):
                 "-" if check.value is None else f"{check.value:g} {rule.unit}",
                 check.status + (f": {check.reason}" if check.reason else ""),
             )
+    console.print(table)
+
+    validity = Table(title="Load validity (indeterminate points do not establish capacity)")
+    for label in ("Point", "Trial", "Execution", "Validity", "Reasons"):
+        validity.add_column(label)
+    for record in records:
+        for item in record.validity:
+            validity.add_row(str(record.value), item.trial_id, item.execution_status,
+                             item.status, "; ".join(item.reasons) or "-")
+    console.print(validity)
+
+
+def _render_evidence(console, run_id, results, trials):
+    from rich.text import Text
+    evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
+    console.print(Text(evidence.get("source_content", "原始数据内容一致性未验证")))
+    table = Table(title="实验条件与质量关联")
+    table.add_column("条件")
+    table.add_column("状态")
+    table.add_column("值")
+    for key, row in evidence.get("conditions", {}).items():
+        table.add_row(Text(key), Text(row["status"]), Text(str(row["value"])))
+    quality = evidence.get("quality", {"status": "unverified"})
+    table.add_row("质量关联", Text(quality["status"]), Text(str(quality)))
+    console.print(table)
+    table = Table(title="Trial 有效性、准备和图覆盖")
+    table.add_column("Trial")
+    table.add_column("工具执行")
+    table.add_column("负载资格")
+    table.add_column("原因 / 覆盖")
+    for trial in trials:
+        validity = trial.get("validity") or {}
+        coverage = (trial.get("scheduling") or {}).get("graph_coverage", [])
+        table.add_row(Text(trial["trial_id"]), Text(str(trial.get("execution_status") or "unknown")), Text(validity.get("status", "unverified")),
+                      Text(str({"reasons": validity.get("reasons", []), "graph_coverage": coverage,
+                                "preparation": trial["metadata"].get("preparation")})))
     console.print(table)

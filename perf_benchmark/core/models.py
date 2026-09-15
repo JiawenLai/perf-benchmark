@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.core.causal import CausalNode
 
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -132,6 +133,10 @@ class TurnMeasurements:
     lifecycle: LifecycleMeasurements = field(default_factory=LifecycleMeasurements)
     request: RequestMeasurements = field(default_factory=RequestMeasurements)
     total_started_ns: int | None = None
+    eligibility_started_ns: int | None = None
+    eligibility_finished_ns: int | None = None
+    eligibility_target_ns: int | None = None
+    dependency_ready_ns: int | None = None
 
 
 @dataclass(slots=True)
@@ -185,6 +190,8 @@ def _start(entity: Turn | Session | Trial | Run) -> None:
 @dataclass(slots=True)
 class Turn:
     request_payload_ref: PayloadRef
+    source_created_at: datetime | None = None
+    causal: CausalNode | None = None
     input_kind: InputKind = "chat"
     context_mode: ContextMode = "snapshot"
     recorded_response_payload_ref: PayloadRef | None = None

@@ -21,13 +21,13 @@ def repetition_statistics(
     samples: list[float],
     identity: str,
     *, seed: int,
-) -> dict[str, float]:
+) -> dict[str, float | None]:
     ordered = sorted(samples)
     center = median(ordered)
     mean = fmean(ordered)
     cut = int(len(ordered) * 0.1)
     retained = ordered[cut:len(ordered) - cut] or ordered
-    result = {
+    result: dict[str, float | None] = {
         "median": center,
         "mean": mean,
         "mad": median(abs(value - center) for value in ordered),
@@ -36,6 +36,9 @@ def repetition_statistics(
         "max": ordered[-1],
         "trimmed_mean_10pct": fmean(retained),
     }
+    if len(ordered) < 2:
+        result["bootstrap_median_ci_lower"] = result["bootstrap_median_ci_upper"] = None
+        return result
     rng = random.Random(hashlib.sha256(f"{seed}:bootstrap:{identity}".encode()).digest())
     estimates = sorted(
         median(rng.choice(ordered) for _ in ordered)

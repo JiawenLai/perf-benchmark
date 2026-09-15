@@ -17,7 +17,7 @@ from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
-from perf_benchmark.pipeline.contracts.sweep import SweepRecord
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
 from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     MetricPoint,
@@ -127,6 +127,7 @@ class SaverRuntime:
         if record.run_id != self.run.id:
             raise ValueError("sweep record belongs to another Run")
         self.writer.submit(replace(record, definition=_freeze(record.definition),
+                                   validity=tuple(_snapshot(TrialValidity, item) for item in record.validity),
                                    checks=tuple(record.checks), trial_ids=tuple(record.trial_ids)))
 
     async def write_metric_points(self, points: Collection[MetricPoint | GroupedMetricRecord]) -> None:

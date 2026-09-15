@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from operator import setitem
-from typing import cast
+from typing import Any, cast
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -131,7 +131,7 @@ def test_pipeline_binding_parses_every_stage_before_constructing_any_plugin():
             stage=stage, name="fixture", description=stage, settings_parser=parse,
         )(factory)
 
-    pipeline = {
+    pipeline: dict[str, Any] = {
         stage: {"plugin": "fixture", "settings": {}}
         for stage in StageRegistry.STAGES[:-1]
     }
@@ -256,7 +256,7 @@ def test_default_registry_replacement_does_not_change_other_or_future_copies():
     assert first.resolve("executor", "openai-chat").factory is _empty_plugin
     assert second.resolve("executor", "openai-chat") is original
     assert third.resolve("executor", "openai-chat") is original
-    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 21
+    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 31
 
 
 @pytest.mark.parametrize("first_import", [
@@ -274,7 +274,7 @@ def test_import_order_and_repeated_catalog_loading_in_fresh_process(first_import
         first = create_registry()
         specs = [first.resolve(stage, name)
                  for stage in first.STAGES for name in first.names(stage)]
-        assert len(specs) == 21
+        assert len(specs) == 31
         assert first.resolve("executor", "openai-chat").factory is OpenAIChatExecutor
         with ExitStack() as stack:
             for spec in specs:

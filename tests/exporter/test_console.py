@@ -33,7 +33,7 @@ class Reader:
         raise AssertionError("unexpected full Run read")
 
     def measurements(self, run_id, *, scope, scope_id):
-        raise AssertionError("unexpected measurement read")
+        return {}
 
     def request_page(self, run_id, **kwargs):
         raise AssertionError("unexpected request read")

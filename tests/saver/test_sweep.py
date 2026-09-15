@@ -4,7 +4,7 @@ from io import StringIO
 from rich.console import Console
 
 from perf_benchmark.core.models import Run, freeze_snapshot
-from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloRule, SloCheck
+from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloRule, SloCheck, TrialValidity
 from perf_benchmark.pipeline.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.exporter.console import ConsoleExporter
@@ -18,7 +18,8 @@ async def test_search_evidence_roundtrips_through_sqlite_changes_and_report(tmp_
     definition = SweepRecord(run.id, 0, "max_concurrency", "definition", "running",
                              definition=freeze_snapshot({"slo": {"window": "overall"}}))
     probe = SweepRecord(run.id, 1, "max_concurrency", "probe", "pass", value=8,
-                        trial_ids=("trial",), checks=(check,))
+                        trial_ids=("trial",), checks=(check,),
+                        validity=(TrialValidity("trial", "succeeded", "pass"),))
     final = replace(probe, sequence=2, phase="finished", status="boundary_confirmed", lower=8, upper=9,
                     checks=(), trial_ids=(), reason="boundary_confirmed")
     try:
@@ -30,7 +31,7 @@ async def test_search_evidence_roundtrips_through_sqlite_changes_and_report(tmp_
         page = reader.read_changes()
         changes = [c.record for c in page.changes if isinstance(c.record, SweepRecord)]
         assert changes == [definition, probe, final]
-        assert page.measurement_contract == "standard-window-v7"
+        assert page.measurement_contract == "standard-window-v8"
         output = StringIO()
         await ConsoleExporter({}, console=Console(file=output, width=200)).export(run.id, reader, stage_context("exporter"))
         text = output.getvalue()

@@ -23,6 +23,12 @@ from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
 class PagedReader:
     location = "/tmp/results.db"
 
+    def measurements(self, run_id, **kwargs):
+        return {}
+
+    def trials(self, run_id):
+        return ()
+
     def summary(self, run_id):
         assert current_thread() is not main_thread()
         return {"name": "<script>alert(1)</script>", "status": "succeeded"}
@@ -55,7 +61,7 @@ class PagedReader:
             )
             changes.append(ResultChange(index + 1, (str(index),), row, index + 1, "r", "t"))
         return ResultPage(
-            tuple(changes), ResultCursor("db", changes[-1].sequence), 1202, "standard-window-v7"
+            tuple(changes), ResultCursor("db", changes[-1].sequence), 1202, "standard-window-v8"
         )
 
 

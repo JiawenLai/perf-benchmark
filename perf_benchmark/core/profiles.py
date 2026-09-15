@@ -2,9 +2,13 @@
 
 from dataclasses import dataclass
 
+GENERATION_KEYS = frozenset({"temperature", "top_p", "top_k", "seed", "max_tokens", "max_completion_tokens",
+                             "max_output_tokens", "ignore_eos", "repetition_penalty", "presence_penalty", "frequency_penalty", "n"})
+
 
 @dataclass(frozen=True, slots=True)
 class RequestProfile:
+    input_items: int | None = None
     message_count: int | None = None
     history_message_count: int | None = None
     tool_count: int | None = None

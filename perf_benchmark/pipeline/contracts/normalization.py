@@ -12,7 +12,15 @@ import pyarrow as pa
 from perf_benchmark.core.models import ContextMode, InputKind, Metadata
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.loader import SOURCE_ORDER_COLUMN
+from perf_benchmark.core.causal import CausalNode
 
+
+CAUSAL_SCHEMA = pa.struct([
+    pa.field("graph_id", pa.string()), pa.field("node_id", pa.string()), pa.field("branch_id", pa.string()),
+    pa.field("root_ns", pa.int64()), pa.field("not_before_ns", pa.int64()),
+    pa.field("dependencies", pa.list_(pa.struct([pa.field("node_id", pa.string()),
+             pa.field("event", pa.string()), pa.field("delay_ns", pa.int64())]))),
+])
 
 NORMALIZED_SCHEMA = pa.schema(
     [
@@ -30,6 +38,7 @@ NORMALIZED_SCHEMA = pa.schema(
         pa.field("reference_output_tokens", pa.int32()),
         pa.field("requested_output_tokens", pa.int32()),
         pa.field("created_at", pa.timestamp("us", tz="UTC")),
+        pa.field("causal", CAUSAL_SCHEMA),
         pa.field("metadata_json", pa.string(), nullable=False),
         pa.field("profile_json", pa.string()),
         pa.field("recorded_profile_json", pa.string()),
@@ -71,6 +80,7 @@ class TurnDraft:
     recorded_profile: RequestProfile | None = None
     system_tokens: TokenValue | None = None
     developer_tokens: TokenValue | None = None
+    causal: CausalNode | None = None
 
 
 class RecordNormalizationError(Exception):
@@ -81,6 +91,9 @@ class RecordNormalizationError(Exception):
 
 
 class NormalizationPlugin(ABC):
+    def prepare(self, ctx) -> None:
+        """Initialize source-specific preparation on the Host's worker thread."""
+
     @property
     def tokenizer_path(self) -> str | None:
         return None
@@ -106,16 +119,13 @@ class RecordNormalizationPlugin(NormalizationPlugin):
     def normalize_batch(self, batch: pa.RecordBatch) -> Iterable[TurnDraft]:
         if SOURCE_ORDER_COLUMN not in batch.schema.names:
             raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
-        json_columns = {
-            field.name for field in batch.schema
-            if isinstance(field.type, pa.BaseExtensionType) and field.type.extension_name == "arrow.json"
-        }
+        json_columns = {field.name: field.type for field in batch.schema
+                        if pa.types.is_nested(field.type) or isinstance(field.type, pa.BaseExtensionType)}
         for record in batch.to_pylist():
             source_order = int(record.pop(SOURCE_ORDER_COLUMN))
             try:
-                for name in json_columns:
-                    if record[name] is not None:
-                        record[name] = json.loads(record[name])
+                for name, kind in json_columns.items():
+                    record[name] = _decode_arrow_json(record[name], kind)
                 for draft in self.normalize_record(record, source_order):
                     if not isinstance(draft, TurnDraft):
                         raise TypeError("normalization plugin must yield TurnDraft values")
@@ -339,3 +349,17 @@ def _profile_draft(draft):
     recorded = message_profile([draft.recorded_response])[0] if draft.recorded_response is not None else None
     return replace(draft, profile=replace(profile, tool_count=len(tools) if tools is not None else None),
                    recorded_profile=recorded, system_tokens=system, developer_tokens=developer)
+
+
+def _decode_arrow_json(value, kind):
+    if value is None:
+        return None
+    if isinstance(kind, pa.BaseExtensionType) and kind.extension_name == "arrow.json":
+        return json.loads(value)
+    if pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
+        for index, item in enumerate(value):
+            value[index] = _decode_arrow_json(item, kind.value_type)
+    elif pa.types.is_struct(kind):
+        for field in kind:
+            value[field.name] = _decode_arrow_json(value[field.name], field.type)
+    return value

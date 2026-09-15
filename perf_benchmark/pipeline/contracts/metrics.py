@@ -11,6 +11,7 @@ from typing import Protocol
 from perf_benchmark.core.models import Metadata, MetricValue, MetricWindowMeasurement, Run, Trial
 from perf_benchmark.pipeline.context import MeasurementRecorder
 from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.contracts.sweep import TrialValidity
 from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, GroupedMetricRecord, MetricPoint, MetricSeries
 from perf_benchmark.pipeline.measurement import MeasurementFact
 
@@ -30,6 +31,7 @@ class TrialMetricReport:
     counts: dict[str, int]
     diagnostics: Metadata
     groups: tuple[GroupedMetricRecord, ...] = ()
+    validity: TrialValidity | None = None
 
 
 ResultPublisher = Callable[[ComputedResultBatch], None]
@@ -58,6 +60,8 @@ class MetricsCapabilities:
 
 
 class MetricsPlugin(Protocol):
+    def compare(self, baseline, candidate, specification) -> dict: ...
+
     def describe(self) -> MetricsCapabilities: ...
 
     def create_backend(self, *, seed: int) -> MetricsBackend: ...

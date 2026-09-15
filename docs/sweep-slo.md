@@ -22,6 +22,7 @@ pipeline:
           resolution: 1
           max_trials: 60
           timeout_s: 3600
+        validity: {min_duration_s: 10, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
         slo:
           min_samples: 1000
           rules:
@@ -98,7 +99,7 @@ Session 指标沿用各自既有 cohort。overall 的边界遵循正式测量窗
 所有规则采用 AND、包含等号，保存每条规则证据。全部有效且达标为 pass；任意明确违反为 fail；
 没有失败但缺少必要证据为 indeterminate。分布统计 `min_samples` 默认 1，按有效样本检查；
 标量检查既有 availability 和分母有效性。无法观测的指标不填零，不自动剔除规则。
-每点执行 repetitions（默认 1）次；全部通过该点才通过，不平均 P99、不挑最好一次。
+每点执行 repetitions（默认 3）次；全部通过该点才通过，不平均 P99、不挑最好一次。
 
 ## 搜索轴与有限性
 
@@ -140,3 +141,67 @@ Run 沿用已有取消终态，搜索终态记录 budget_exhausted/timeout。普
 
 报告读取 SQLite 中的窗口、原始/规范化阈值、实测值、Trial IDs、通过/失败边界和停止原因。
 未复测确认的最佳已测点不能称为精确容量；精度大于 1 时必须结合剩余区间解释结果。
+
+## 负载有效性与不确定边界
+
+Sweep 的每条 Trial 记录保存独立的 `TrialValidity`：执行终态、负载有效性及原因、质量状态。
+SLO checks 保留各自的规则、观测值和失败原因。任意有效性不足会将该点的容量判定置为
+`indeterminate`，包括部分执行、未完成的准入请求、未提供足够规则证据，以及配置的有效性
+条件不满足。即便另一条 SLO 明确超标，该点也不更新失败边界。
+
+可配置的有效性条件：
+
+```yaml
+sweep:
+  axis: request_rate
+  values: [10, 20, 40]
+  validity:
+    max_scheduler_lag_ms: 20
+    min_duration_s: 30
+  slo:
+    window: overall
+    min_samples: 1000
+    rules:
+      - {metric: ttft, statistic: p99, op: le, value: 1s}
+```
+
+`max_scheduler_lag_ms` 比较 Metrics 已保存的 `scheduler_lag_max.value`，是窗口内
+admitted Attempts 的最大 `(offered_ns - target_ns)`，单位毫秒；既有 `scheduler_lag`
+仍为均值。`min_duration_s` 比较已保存的 `window_duration.value`。条件所需窗口、指标或
+单位不匹配时为不确定，不回退到其他窗口。存在时钟落后但未配置容忍度时，也不能确认容量。
+这些检查尚不能单独证明闭环目标并发覆盖或客户端 CPU/RSS 充足，应结合既有 occupancy
+窗口、目标/实际负载指标和客户端能力验证；完整的目标压力覆盖门槛仍待补齐。
+
+Console/HTML 展示每个重复及边界复测的有效性和 SLO 证据。质量目前为 `unverified`，
+不表示通过质量评测。单次 Trial 不产生重复置信结论。已有重复统计统计的是执行成功且
+指标可用的 Trial，不能将其有效重复数解释为通过全部负载有效性条件的次数；该关联尚待实现。
+
+默认每个 sweep 点预先声明三次重复，`max_trials` 包括边界复测。普通非 sweep 运行的
+默认仍为一次。原始数据内容一致性未验证；目前没有新增来源内容校验、持久化准备包或 manifest。
+
+
+## 负载证据与重复资格
+
+有效性由 Metrics 基于冻结的 ValidityRequirements、TrialSchedulingFact 和同一批请求事实计算，
+结果同时写入 Trial SQLite 并返回 Scheduler；不在 Scheduler 或展示层重算。`min_duration_s`、
+`max_scheduler_lag_ms`、`load_tolerance_ratio` 缺少任一项时容量结论为 indeterminate。测量窗口与
+min_samples 沿用 sweep.slo.window/min_samples；普通运行可以在 Scheduler.settings.validity 中
+直接配置 window/min_samples 及上述三项，不配置则负载资格 not_applicable。
+
+压力分母使用实际发压起止与所选正式窗口的交集，排除准备与 drain。开环比较目标到达数、实际 offered
+及同窗 admitted；不能只因请求最终排空就忽略客户端阻塞。闭环使用实测时间加权在途数或活跃 Session，
+不把配置上限当成实际压力。constant/Poisson/Gamma 的间隔不事后归一化，随机波动由显式容忍度判断。
+线性 ramp 可以做固定点实验，但不能用于单一稳态容量搜索。
+
+SLO 标量也要求对应正式分母，未知或不足时为 indeterminate；`value` 不豁免样本检查。只有负载有效且
+SLO 全部可判定时才更新容量边界。有效负载下 SLO 失败形成失败边界；执行故障、客户端限制、窗口或
+样本不足均不成为服务容量失败点。历史探测与边界复测使用不同 repetition group，保留矛盾证据。
+
+重复汇总纳入执行成功、负载有效、对应指标可用的 Trial，**保留有效但 SLO 失败的结果**。不足预先
+冻结的重复次数时区间不可用，显示有效/预定/缺失计数及 Trial 原因。单次运行不生成重复置信区间；
+bootstrap 中位数区间只是重复 Trial 汇总值的不确定性，不能解释为请求 P99 或 SLO 超标概率的保证。
+
+Trial 的整体 status 继续保留请求/Session 失败影响；新增 execution_status 独立表示工具执行是否完成。
+请求返回服务端错误不等于工具故障，因此在负载有效、SLO 分母充分时，success_rate 等 SLO 仍可明确失败。
+协议契约错误、客户端工具错误另列有效性不足。正式测试应显式配置成功率 SLO，不能把延迟 SLO 理解为
+隐含的成功率要求。质量关联单独存于 Run evidence 与 Trial 准备事实，不混入负载有效性公式。

@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from perf_benchmark.pipeline.contracts import MetricsPlugin, SaverPlugin
 from perf_benchmark.runtime.http_executor import HttpRequestPlugin
 from perf_benchmark.pipeline.scheduling import SchedulerBase
+from perf_benchmark.pipeline.registry import StageBinding
 
 import aiohttp
 import orjson
@@ -167,6 +168,11 @@ class Result:
     body_sizes: set = field(default_factory=set)
     cleanup_errors: list = field(default_factory=list)
     first_body_sha256: str | None = None
+    start_notifications: int = 0
+    notification_lag_max_ns: int = 0
+    notification_phases: dict = field(default_factory=lambda: {
+        phase: {"count": 0, "max_lag_ns": 0} for phase in ("warmup", "measurement", "drain")
+    })
 
     def contains(self, at):
         return self.start <= at < self.end
@@ -646,6 +652,15 @@ def observe(runtime, result, args, stack):
         execute = runtime.execute_attempt
 
         async def observed_execute(prepared, signal):
+            if args.start_notifications:
+                def started(at):
+                    result.start_notifications += 1
+                    lag = perf_counter_ns() - at
+                    result.notification_lag_max_ns = max(result.notification_lag_max_ns, lag)
+                    phase = result.notification_phases["warmup" if at < result.start else "measurement" if at < result.end else "drain"]
+                    phase["count"] += 1
+                    phase["max_lag_ns"] = max(phase["max_lag_ns"], lag)
+                signal.started_callback = started
             result.body_sizes.add(prepared.body.content_length)
             if result.first_body_sha256 is None:
                 digest = sha256()
@@ -780,6 +795,7 @@ async def client(args, url):
                 observation = ObservationRuntime(ctx.observation)
                 resources.push_async_callback(close_resource, observation)
             scheduler_binding = ctx.binding("scheduler")
+            assert isinstance(scheduler_binding, StageBinding)
             scheduler = scheduler_binding.plugin
             assert isinstance(scheduler, SchedulerBase)
             assert isinstance(scheduler_binding.settings, Mapping)
@@ -1210,6 +1226,11 @@ async def client(args, url):
     return {
         "scenario": args.scenario,
         "observation": bool(observation),
+        "start_notifications_enabled": args.start_notifications,
+        "start_notifications": result.start_notifications,
+        "notification_lag_max_ms": result.notification_lag_max_ns / 1e6,
+        "notification_phases": {key: {"count": value["count"], "max_lag_ms": value["max_lag_ns"] / 1e6}
+                                for key, value in result.notification_phases.items()},
         "trace_enabled": args.trace,
         "trace_sample_rate": args.trace_sample_rate,
         "observation_degraded": observation.degraded if observation else False,
@@ -1376,6 +1397,7 @@ def main():
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
+    parser.add_argument("--start-notifications", action="store_true", help="enable reliable Go request-start notifications in production execution scenarios")
     parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
     parser.add_argument("--trace-sample-rate", type=float, default=.01)
     parser.add_argument(
@@ -1409,6 +1431,8 @@ def main():
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
+    if args.start_notifications and (args.transport != "native-go" or args.scenario in {"raw", "all"}):
+        parser.error("--start-notifications requires a native-go execution scenario")
     if args.trace and not args.observation:
         parser.error("--trace requires --observation")
     if not 0 <= args.trace_sample_rate <= 1:

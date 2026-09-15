@@ -179,16 +179,18 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
         fact.completed_attempts,
     ) == (3 * turns, 3 * turns, 3 * turns)
     assert fact.demand_exhausted is True
-    assert fact.demand_limited is False
+    assert fact.demand_limited is True
     assert fact.termination_reason == "session_count_reached"
 
 
-def test_registry_exposes_only_four_explicit_scheduler_plugins():
+def test_registry_exposes_explicit_scheduler_plugins():
     assert create_registry().names("scheduler") == (
         "multi-turn-closed-loop",
         "multi-turn-open-loop",
         "single-turn-closed-loop",
         "single-turn-open-loop",
+        "trace-causal",
+        "trace-timeline",
     )
 
 
@@ -307,15 +309,17 @@ async def test_pending_overflow_stops_arrivals_but_keeps_accepted_ticket():
     lease.release()
 
 
-async def test_rate_clock_uses_absolute_targets_and_rebases_without_catchup():
+async def test_rate_clock_preserves_absolute_targets_when_late():
     clock = RateClock(1000, "constant", 0)
     first = await clock.arrive(None)
     second = await clock.arrive(None)
     assert second.target_ns - first.target_ns == 1_000_000
-    clock.next_ns = perf_counter_ns() - 1
-    rebased = await clock.arrive(None)
-    assert rebased.offered_ns >= rebased.target_ns
-    assert clock.rebased == 1
+    clock.next_ns = target = perf_counter_ns() - 10_000_000
+    late = await clock.arrive(None)
+    assert late.target_ns == target
+    assert late.offered_ns > late.target_ns
+    assert clock.next_ns == target + 1_000_000
+    assert clock.late_arrivals >= 1
 
 
 async def test_poisson_seed_reproduces_intervals():
@@ -369,10 +373,14 @@ async def test_arrival_reuse_is_explicit_policy_independent_of_mode(mode, reuse)
                      LoadProfile(mode, target_session_rate=10, target_request_rate=20, max_concurrency=1))
     strategy = StandardTurnStrategy({}, plan, perf_counter_ns(), seed=0, reuse_session_arrival=reuse)
     assert (strategy.attempts.clock is strategy.session_clock) is reuse
-    arrival = await strategy.offer_session()
+    arrival = await strategy.offer_session(Session(turns=[]))
     ticket = await strategy.attempts.offer(arrival)
     lease = await strategy.attempts.admit(ticket)
-    assert (lease.target_ns == arrival.target_ns) is reuse
+    assert lease.target_ns == arrival.target_ns
+    # Independent clocks share the Trial origin but advance at different rates.
+    assert strategy.attempts.clock is not None and strategy.session_clock is not None
+    assert strategy.attempts.clock.next_ns is not None and strategy.session_clock.next_ns is not None
+    assert strategy.attempts.clock.next_ns - strategy.session_clock.next_ns == (0 if reuse else -50_000_000)
     lease.release()
 
 
@@ -385,9 +393,9 @@ async def test_scheduler_base_uses_plugin_strategy_factory():
     selected = []
 
     class CustomStrategy(StandardTurnStrategy):
-        async def offer_session(self):
+        async def offer_session(self, session):
             selected.append("offered")
-            return await super().offer_session()
+            return await super().offer_session(session)
 
     class CustomScheduler(SchedulerBase):
         expected_turns = 1
@@ -404,3 +412,43 @@ async def test_scheduler_base_uses_plugin_strategy_factory():
     await CustomScheduler(original.settings).schedule(trials, _ctx())
     assert selected == ["created", "offered", "offered"]
     assert trials.scheduling[0].completed_sessions == 2
+
+
+def test_gamma_arrivals_have_seeded_unscaled_intervals():
+    import random
+    generator = random.Random(7)
+    clock = RateClock(100, "gamma", 7, gamma_shape=0.3)
+    assert [clock.interval_ns() for _ in range(20)] == [
+        max(1, int(generator.gammavariate(0.3, 1 / 30) * 1e9)) for _ in range(20)
+    ]
+
+
+@pytest.mark.parametrize("end", [0.2, 1.0, 4.0])
+def test_linear_ramp_follows_elapsed_time_and_integrated_rate(end):
+    clock = RateClock(10, "constant", 0, started_ns=0,
+                      ramp={"duration_s": 2.0, "end_multiplier": end})
+    for _ in range(100):
+        assert clock.next_ns is not None
+        start = clock.next_ns / 1e9
+        interval = clock.interval_ns()
+        finish = start + interval / 1e9
+        def integral(t):
+            ramp_t = min(t, 2.0)
+            return ramp_t + (end - 1) / 4 * ramp_t**2 + max(0, t - 2) * end
+        assert integral(finish) - integral(start) == pytest.approx(0.1, abs=4e-9)
+        clock.next_ns += interval
+
+
+async def test_cancellation_interrupts_long_arrival_wait_without_admission():
+    token = CancellationToken()
+    trial = _Trials(10, delay=0)
+    scheduler = _plugin('single-turn-open-loop', {
+        'request_rate': 0.001, 'max_concurrency': 1, 'max_pending_requests': 1,
+    })
+    task = asyncio.create_task(scheduler.schedule(trial, SchedulerContext(token)))
+    while not trial.session_admissions:
+        await asyncio.sleep(0)
+    token.cancel('user_stop')
+    await asyncio.wait_for(task, 1)
+    assert trial.scheduling[0].offered_sessions == 1
+    assert trial.scheduling[0].termination_reason == 'user_stop'

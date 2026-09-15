@@ -17,6 +17,7 @@ from perf_benchmark.pipeline.contracts import (
     MetricPoint,
     MetricWindowResultRecord,
     RunRecord,
+    SweepRecord,
     TrialResultRecord,
     TurnResultRecord,
 )
@@ -35,6 +36,11 @@ def plain(value):
 def projection(record, trial_id):
     """Explicit allowlists: never embed metadata, request content, headers or errors."""
     common = {"trial_id": trial_id}
+    if isinstance(record, SweepRecord):
+        return {"kind": "sweep", **{name: plain(getattr(record, name)) for name in (
+            "sequence", "axis", "phase", "status", "value", "trial_ids", "checks",
+            "lower", "upper", "reason", "validity",
+        )}}
     if isinstance(record, RunRecord):
         return {
             "kind": "run",
@@ -126,6 +132,10 @@ def projection(record, trial_id):
                 "profile",
             }
         }
+        if not attempt:
+            data["eligibility"] = {key: str(value) if value is not None else None
+                                   for key in ("eligibility_started_ns", "eligibility_finished_ns", "eligibility_target_ns", "dependency_ready_ns")
+                                   for value in (record.measurements.get(key),)}
         data["usage"] = {
             key: value
             for key, value in record.usage.items()
@@ -215,6 +225,17 @@ def render_report(run_id, results, path, grafana_url=""):
             stream.write(
                 template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url)
             )
+            evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
+            trial_evidence = [{"id": trial["trial_id"], "status": trial["status"], "execution_status": trial.get("execution_status"), "validity": trial.get("validity"),
+                               "preparation": trial["metadata"].get("preparation"),
+                               "graph_coverage": (trial.get("scheduling") or {}).get("graph_coverage", [])}
+                              for trial in results.trials(run_id)]
+            evidence_template = environment.from_string(
+                '<section><h2>实验条件、质量与图覆盖</h2><p>原始数据内容一致性未验证</p>'
+                '<h3>实验条件</h3><pre style="white-space:pre-wrap">{{ evidence }}</pre>'
+                '<h3>Trial 资格与准备</h3><pre style="white-space:pre-wrap">{{ trials }}</pre></section>')
+            stream.write(evidence_template.render(evidence=orjson.dumps(evidence, option=orjson.OPT_INDENT_2).decode(),
+                                                 trials=orjson.dumps(trial_evidence, option=orjson.OPT_INDENT_2).decode()))
             cursor = None
             while True:
                 page = results.read_changes(cursor, limit=500)

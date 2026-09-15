@@ -42,15 +42,18 @@ pipeline:
       sweep:
         axis: max_concurrency
         search: {min: 1, max: 16, initial: 2, resolution: 1, max_trials: 30, timeout_s: 1800}
+        validity: {min_duration_s: 1.0, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
         slo:
+          window: steady_occupancy
+          min_samples: 100
           rules:
             - {metric: ttft, statistic: am, op: le, value: 1s}
             - {metric: tpot, statistic: am, op: le, value: 50ms}
             - {metric: e2e, statistic: p99, op: le, value: 1m}
             - {metric: goodput_percentage, statistic: value, op: ge, value: 0.99}
-      repetitions: 1
-      stop: {session_count: 10}
-      on_exhausted: error
+      repetitions: 3
+      stop: {duration_s: 30}
+      on_exhausted: cycle
   metrics:
     plugin: standard
     settings:

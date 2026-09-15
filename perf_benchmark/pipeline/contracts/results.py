@@ -45,6 +45,9 @@ class TrialRecord(TypedDict):
     comparison: ComparisonRecord | None
     repetition: dict[str, int] | None
     scheduling: dict[str, Any] | None
+    validity_requirements: NotRequired[dict[str, Any] | None]
+    validity: NotRequired[dict[str, Any] | None]
+    execution_status: NotRequired[str | None]
 
 
 class MetricWindowRecord(TypedDict):
@@ -198,7 +201,7 @@ class ResultReader(Protocol):
     def request_page(self, run_id: str, *, scope: str = "turn", trial_id: str | None = None,
                      turn_id: str | None = None, status: str | None = None, offset: int = 0,
                      limit: int = 50, from_ms: int | None = None, to_ms: int | None = None,
-                     sampled_only: bool = False) -> RecordPage: ...
+                     sampled_only: bool = False, session_id: str | None = None) -> RecordPage: ...
 
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]: ...
 

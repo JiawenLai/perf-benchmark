@@ -71,6 +71,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
                        "max_trials": 10, "timeout_s": 60},
             "slo": {"rules": [{"metric": "e2e", "statistic": "am", "op": "le", "value": "1h"}]},
         }
+    sweep["validity"] = {"min_duration_s": 0.000001, "max_scheduler_lag_ms": 10000, "load_tolerance_ratio": 0.99}
     config["pipeline"]["scheduler"] = {
         "plugin": "single-turn-closed-loop",
         "settings": {
@@ -107,7 +108,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 76
+    assert len(overall) == 79
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.comparison_points(run.id)) == (3 if search_mode else 2)

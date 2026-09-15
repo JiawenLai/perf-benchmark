@@ -1,0 +1,13 @@
+# Configure model, endpoint, local data/tokenizer and application.preparation in each referenced Run first.
+output: results/experiments
+runs:
+  - name: baseline
+    config: openqa-slo.yaml
+  - name: candidate
+    config: openqa-slo.yaml
+comparisons:
+  - baseline: baseline
+    candidate: candidate
+    allowed_changes: []
+    metrics:
+      - {metric: e2e, statistic: p99, direction: lower, max_regression_ratio: 0.05}

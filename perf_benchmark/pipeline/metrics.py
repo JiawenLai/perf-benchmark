@@ -67,7 +67,8 @@ def _computed(fact: TurnFact | SessionFact, metrics):
         metadata=thaw_snapshot(fact.metadata), usage=dict(fact.usage),
         measurements=TurnMeasurements(
             LifecycleMeasurements(fact.turn_started_ns, fact.turn_completed_ns),
-            request, fact.total_started_ns,
+            request, fact.total_started_ns, fact.eligibility_started_ns, fact.eligibility_finished_ns,
+            fact.eligibility_target_ns, fact.dependency_ready_ns,
         ),
         metrics=metrics,
     )
@@ -182,7 +183,11 @@ class MetricsCollector:
             turn_started_ns=turn.measurements.lifecycle.started_ns,
             turn_completed_ns=(request.response_completed_ns if result is not None
                                else turn.measurements.lifecycle.completed_ns),
-            total_started_ns=turn.measurements.total_started_ns, **extras,
+            total_started_ns=turn.measurements.total_started_ns,
+            eligibility_started_ns=turn.measurements.eligibility_started_ns,
+            eligibility_finished_ns=turn.measurements.eligibility_finished_ns,
+            eligibility_target_ns=turn.measurements.eligibility_target_ns,
+            dependency_ready_ns=turn.measurements.dependency_ready_ns, **extras,
         )
 
 

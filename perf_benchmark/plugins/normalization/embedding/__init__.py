@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.normalization import (
     RecordNormalizationPlugin,
     TurnDraft,
@@ -32,7 +33,7 @@ class EmbeddingNormalization(RecordNormalizationPlugin):
             raise ValueError("input must be non-empty text or a non-empty text array")
         identifier = str(record.get("id") or f"embedding-{source_order + 1}")
         yield TurnDraft(identifier, f"{identifier}:turn-1", 0, {"input": value},
-                        token_texts(*texts), fixed_tokens(0), input_kind="embedding")
+                        token_texts(*texts), fixed_tokens(0), input_kind="embedding", profile=RequestProfile(input_items=len(texts)))
 
 
 __all__ = ["EmbeddingNormalization"]

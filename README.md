@@ -231,7 +231,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 11 / `standard-window-v7` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 14 / `standard-window-v8` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
@@ -247,3 +247,8 @@ SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md
 或执行 `uv run perf-benchmark report results/run.db --output results/report.html` 事后重放。
 报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。
+
+原始生产 Trace 的 token-ID timeline 回放见 [production-traces.md](docs/production-traces.md)，
+配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml)。
+综合改进的已实现范围与待办见 [实施状态](docs/improvement-implementation-status.md)；
+causal DAG、业务协议、质量关联和 Web/TUI 已实现；真实服务与通知长尾等验收限制见实施状态。

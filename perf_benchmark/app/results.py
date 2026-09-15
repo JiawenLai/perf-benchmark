@@ -1,13 +1,14 @@
 """Read-only, bounded ResultReader queries for Grafana. No benchmark execution state."""
 
 import asyncio
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from collections.abc import Mapping
 from typing import cast, overload
 
+from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 from perf_benchmark.pipeline.contracts.results import RunRecord
 from time import monotonic, time
@@ -277,7 +278,7 @@ def request_view(row, clock):
                    "cached_tokens": row["usage"].get("cached_tokens"),
                    "profile": profile, "metrics": metric_rows(row["metrics"])})
     output.update({key: row.get(key) for key in (
-        "source_order", "source_session_id", "source_turn_id",
+        "source_order", "source_session_id", "source_turn_id", "source_branch_id",
     )})
     output["source_record"] = row["source_order"] + 1 if row.get("source_order") is not None else None
     output["request"] = " / ".join(
@@ -300,9 +301,12 @@ def request_view(row, clock):
         output[name] = metric.get("statistics", {}).get("value") if metric.get("availability") == "available" else None
         output[name + "_unit"] = metric.get("unit")
         output[name + "_reason"] = metric.get("unavailable_reason")
+    eligibility = {} if attempt else {key: measurement.get(key) for key in (
+        "eligibility_started_ns", "eligibility_finished_ns", "eligibility_target_ns", "dependency_ready_ns",
+    )}
     output["timing"] = [{"event": key, "monotonic_ns": str(value),
                           "unix_ms": (clock["unix_ns"] + value - clock["monotonic_ns"]) // 1_000_000 if clock else None}
-                         for key, value in {**request, **{key: row.get(key) for key in ("trigger_ns", "decision_ns", "applied_ns")}}.items()
+                         for key, value in {**request, **eligibility, **{key: row.get(key) for key in ("trigger_ns", "decision_ns", "applied_ns")}}.items()
                          if key.endswith("_ns") and value is not None]
     output["trace_url"] = "/explore?" + urlencode({"left": orjson.dumps({
         "datasource": "tempo", "queries": [{"refId": "A", "queryType": "traceql", "query": output["trace_id"]}],
@@ -337,6 +341,13 @@ class ResultsService:
         run = reader.run_record(run_id)
         measurements = reader.measurements(run_id, scope="run", scope_id=run_id)
         observation = measurements.get("observation", {})
+        if operation == "evidence":
+            return {"evidence": measurements.get("evidence", {}), "trials": [
+                {"trial_id": t["trial_id"], "status": t["status"], "execution_status": t.get("execution_status"), "validity": t.get("validity"),
+                 "repetition": t.get("repetition"), "preparation": t["metadata"].get("preparation"),
+                 "graph_coverage": (t.get("scheduling") or {}).get("graph_coverage", [])} for t in reader.trials(run_id)],
+                    "capacity": [asdict(replace(row, definition=cast(Mapping[str, object] | None, thaw_snapshot(row.definition))))
+                                 for row in reader.sweep_records(run_id)]}
         if operation == "stages":
             timings = measurements.get("stages")
             items = []
@@ -363,7 +374,7 @@ class ResultsService:
         trial = choice(query, "trial")
         if trial and trial not in {row["trial_id"] for row in reader.trials(run_id)}:
             raise web.HTTPNotFound(text="Trial not found in Run")
-        if operation in {"statistics", "windows"}:
+        if operation in {"statistics", "windows", "evidence"}:
             trials = [row for row in reader.trials(run_id) if trial is None or row["trial_id"] == trial]
             if operation == "windows":
                 return {"items": window_records(reader, run_id, trials, observation.get("clock"))}
@@ -438,7 +449,7 @@ class ResultsService:
         scope = "attempt" if operation == "attempts" else "turn"
         result = reader.request_page(
             run_id, scope=scope, trial_id=trial, turn_id=turn_id, status=choice(query, "status"),
-            offset=offset, limit=page_size,
+            offset=offset, limit=page_size, session_id=choice(query, "session_id"),
             from_ms=start if operation == "requests" else None, to_ms=end if operation == "requests" else None,
         )
         if operation == "turn" and not result["items"]:
@@ -483,21 +494,40 @@ async def endpoint(request):
         data = await service.read(lambda: service.catalog.runs(query))
     else:
         operation = request.match_info.get("operation", "run")
-        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows"}:
+        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence"}:
             raise web.HTTPNotFound()
         data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
     return web.Response(body=orjson.dumps(data), content_type="application/json")
+
+
+async def comparison_endpoint(request):
+    from perf_benchmark.app.control import same_origin
+    from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings
+    same_origin(request)
+    payload = await request.json()
+    if not isinstance(payload, dict) or set(payload) != {"baseline", "candidate", "specification"}:
+        raise ValueError("comparison requires baseline, candidate and specification")
+    service = request.app[SERVICE]
+    def compare():
+        return StandardMetrics(parse_settings({})).compare(service.catalog.reader(payload["baseline"]),
+            service.catalog.reader(payload["candidate"]), payload["specification"])
+    result = await service.read(compare)
+    return web.Response(body=orjson.dumps(result), content_type="application/json")
 
 
 async def health(request):
     return web.json_response({"status": "ready"})
 
 
-def create_app(root, *, prometheus_url="http://127.0.0.1:9090", loki_url="http://127.0.0.1:3100", tempo_url="http://127.0.0.1:3200"):
+def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", loki_url="http://127.0.0.1:3100", tempo_url="http://127.0.0.1:3200"):
     from perf_benchmark.app.results_observation import add_routes
 
     app = web.Application(middlewares=[errors], client_max_size=1024)
     app[SERVICE] = ResultsService(root)
+    if config_root is not None:
+        from perf_benchmark.app.control import add_routes as add_control
+        add_control(app, config_root, root)
+    app.router.add_post("/api/compare", comparison_endpoint)
     app.router.add_get("/health", health)
     app.router.add_get("/api/runs", endpoint)
     app.router.add_get("/api/runs/{run_id}", endpoint)

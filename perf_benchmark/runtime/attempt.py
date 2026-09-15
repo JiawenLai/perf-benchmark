@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from threading import Lock
 from time import perf_counter_ns
 
@@ -79,6 +80,7 @@ class AttemptSignal:
         self.trigger_ns = self.decision_ns = self.applied_ns = None
         self.reason: str | None = None
         self.callback = None
+        self.started_callback: Callable[[int], None] | None = None
         self.timer = None
         self.closed = False
         self.first_output = False

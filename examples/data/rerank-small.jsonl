@@ -1,0 +1,1 @@
+{"id": "query-1", "query": "How are benchmark results stored?", "documents": ["Results are stored in SQLite.", "A tokenizer counts input tokens."]}

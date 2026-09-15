@@ -13,6 +13,7 @@ import (
 )
 
 type Content struct {
+	Kind         string
 	Chars        int64
 	Usage        map[string]int64
 	FinishReason string
@@ -189,6 +190,10 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 			decodeError = err
 		}
 		result.OutputChars, result.Usage = content.Chars, content.Usage
+		result.OutputKind = content.Kind
+		if result.OutputKind == "" {
+			result.OutputKind = "text"
+		}
 		result.FinishReason, result.Continuation, result.ContinuationValid = content.FinishReason, content.Continuation, content.Valid
 		if decodeError != nil && result.Status != "cancelled" {
 			result.Status, result.Origin, result.Error = "failed", "protocol", "ProtocolError"
@@ -231,6 +236,9 @@ func (h *HTTP) Execute(parent context.Context, cmd Command, body []byte, decoder
 	}
 	start := Now()
 	result.StartedNS = &start
+	if cmd.Started != nil {
+		cmd.Started(start)
+	}
 	response, err = client.Do(request)
 	if err != nil {
 		end := Now()

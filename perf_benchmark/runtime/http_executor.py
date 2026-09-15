@@ -37,6 +37,7 @@ class HttpRequestSpec:
     streaming: bool = False
     playback: Playback = field(default_factory=Playback)
     request_facts: TurnRequestFacts | None = None
+    response_expectations: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

@@ -30,6 +30,7 @@ from perf_benchmark.pipeline.contracts.scheduler import (
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own
+from perf_benchmark.pipeline.registry import StageBinding
 
 
 
@@ -47,14 +48,16 @@ def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
         "resource_limits": asdict(plan.resources),
         "comparison": asdict(plan.comparison) if plan.comparison is not None else None,
         "repetition": asdict(plan.repetition),
+        "validity_requirements": asdict(plan.validity_requirements) if plan.validity_requirements else None,
         "request_parameters": thaw_snapshot(plan.request_parameters),
     }
 
 
 class TrialController:
     def __init__(
-        self, run, streaming_input, executor_plugin, metrics_runtime, sink, ctx: RunContext
+        self, run, streaming_input, executor_plugin, metrics_runtime, sink, ctx: RunContext, preparation=None
     ):
+        self.preparation = preparation
         self.run = run
         self.streaming_input = streaming_input
         self.executor_plugin = executor_plugin
@@ -74,6 +77,13 @@ class TrialController:
             raise RuntimeError("only one Trial may execute at a time")
         if self.ctx.cancellation.is_cancelled():
             raise RuntimeError("cannot open Trial after cancellation")
+        if self.streaming_input.max_graph_branches:
+            if plan.load_profile.mode != "trace-causal":
+                raise ValueError("causal plans require trace-causal Scheduler")
+            if plan.load_profile.max_active_sessions is None or self.streaming_input.max_graph_branches > plan.load_profile.max_active_sessions:
+                raise ValueError("one graph exceeds max_active_sessions")
+            if self.streaming_input.requires_start_notifications and not self.executor_plugin.supports_start_notifications:
+                raise ValueError("causal replay requires reliable execution start notifications")
         self.active = True
         stop_source = "scheduler"
         if plan.stop.session_count is None and plan.stop.duration_s is None:
@@ -125,6 +135,7 @@ class TrialController:
                     )
                     trial.parameters["request_parameters"] = request_parameters
                     scheduler = self.ctx.binding("scheduler")
+                    assert isinstance(scheduler, StageBinding)
                     trial.metadata["scheduler_plugin"] = scheduler.name
                     trial.metadata["scheduler_fingerprint"] = hashlib.sha256(
                         json.dumps(
@@ -145,6 +156,11 @@ class TrialController:
                         trial.metadata,
                     )
                     self.run.register_trial(trial)
+                    if self.preparation is not None:
+                        prepared = await self.preparation.prepare(effective, self.ctx.cancellation)
+                        trial.metadata["preparation"] = asdict(prepared)
+                        if self.ctx.cancellation.is_cancelled():
+                            raise asyncio.CancelledError(self.ctx.cancellation.reason)
                     sessions = self.streaming_input.session_stream(
                         trial,
                         session_count=plan.stop.session_count,
@@ -215,7 +231,7 @@ class TrialController:
     ):
         emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         failure = None if isinstance(error, asyncio.CancelledError) else error
-        points = ()
+        points, validity = (), None
         for close in execution_resources:
             if close is not None:
                 try:
@@ -245,12 +261,14 @@ class TrialController:
         )
         fact = TrialFact(
             trial.id, trial.status, plan.load_profile, plan.resources,
-            plan.comparison, plan.repetition, scheduling,
+            plan.comparison, plan.repetition, scheduling, plan.validity_requirements,
+            execution_status="failed" if failure is not None else "cancelled" if self.ctx.cancellation.is_cancelled() or isinstance(error, asyncio.CancelledError) else "succeeded",
         )
         if metrics is not None:
             try:
                 report = await metrics.finalize(trial, fact)
-                points = report.points
+                points, validity = report.points, report.validity
+                fact = replace(fact, validity=validity)
                 await self.sink.write_metric_points(points)
                 await self.sink.write_metric_points(report.groups)
                 await emit(
@@ -271,7 +289,9 @@ class TrialController:
                     failure = failure or exc
         if failure is not None:
             trial.finish(failure_reason=f"{type(failure).__name__}: {failure}")
-            fact = replace(fact, status=trial.status)
+            if validity is not None:
+                validity = replace(validity, execution_status="failed", status="indeterminate", reasons=(*validity.reasons, "execution_failed"))
+            fact = replace(fact, status=trial.status, execution_status="failed", validity=validity)
         try:
             await self.sink.write_trial(trial, fact)
             await self.sink.flush()
@@ -290,4 +310,4 @@ class TrialController:
             failure = failure or exc
         if failure is not None and (error is None or isinstance(error, asyncio.CancelledError)):
             raise failure
-        return TrialOutcome(trial.id, trial.status, scheduling, tuple(points))
+        return TrialOutcome(trial.id, trial.status, scheduling, tuple(points), validity)
