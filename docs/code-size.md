@@ -1,7 +1,7 @@
 # 代码规模与核心边界
 
 核心是所有 Plugin 必须遵守的领域、测量、执行和资源不变量的公共底座。代码规模按职责分类，
-不按实现语言、是否可选、是否位于请求热路径判断。Python、Go、手写 SQL 统一统计物理行，
+不按实现语言、是否可选、是否位于请求热路径判断。Python、Rust、手写 SQL 统一统计物理行，
 包括空行、注释和 docstring。第三方依赖本身不计入；仓内手写的依赖封装仍按职责分类。
 
 ## 分类
@@ -16,7 +16,7 @@
 | corpus | 独立离线数据集工具 | 单独报告 |
 
 `core/pipeline/runtime` 是主要核心区域。`plugins/__init__.py` 的公共注册与 catalog 也计入核心。
-HTTP、WebSocket、Go IPC 模板承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
+HTTP、WebSocket、Rust IPC 模板承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
 
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
@@ -28,7 +28,7 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 它不管理 Benchmark 生命周期、不计算正式指标、不读写 Run SQLite。
 `deploy/gpu/capture.py` 是 GPU 端容器部署工具，独立启动诊断进程，不承载公共执行能力。
 `deploy/gpu/remote.py` 只负责 SSH 认证、部署文件传输与远端部署命令，属于部署工具；
-Run、Observer 和 Go worker 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
+Run、Observer 和 Rust worker 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
 
 ## 门槛与报告
 
@@ -36,7 +36,7 @@ Run、Observer 和 Go worker 的生命周期仍由现有公共 Host 管理，没
 - 各类别和全部生产源码同时报告；相对 HEAD 的增量使用**当前分类规则重新统计 HEAD**，包含新增与删除的源码。
   没有 Git 历史时基线明确显示 `unavailable`，不将缺失基线当作零行。
 - 统计调整导致的重新归类与实际代码删减分别说明。历史验证报告保留当时的统计口径和结果。
-- 测试、示例、基准脚本不计入生产源码预算；Go 的 `_test.go` 同样排除。
+- 测试、示例、基准脚本不计入生产源码预算；Rust crate 的 `tests/` 和 Cargo `target/` 同样排除。
 
 执行 `uv run pytest tests/core/test_code_size.py -q` 查看分组报告和门槛结果。
 
@@ -57,7 +57,7 @@ Run、Observer 和 Go worker 的生命周期仍由现有公共 Host 管理，没
 
 评估事实转换时保留可变领域对象与不可变测量/持久化事实的隔离。相似的冻结函数只有在输入范围、
 不可变保证和错误语义一致时才能合并。Metrics/Saver 已共用 AsyncBatchWriter，不再为计数增加包装。
-HTTP 的 Python/Go 模板有不同执行和解码责任，只有证明路径已无使用需求后才删除。
+HTTP 的 Python/Rust 模板有不同执行和解码责任，只有证明路径已无使用需求后才删除。
 
 规模门槛通过只表示符合代码规模约束，不代表功能、性能或测量准确性验收通过。
 
@@ -91,5 +91,5 @@ Gamma/ramp 和取消支持继续计入核心。具体 Trace / Completions 插件
 剩余功能的新增职责登记：`app/control.py`、`app/tui.py`、`app/experiments.py` 是本地应用进程入口、
 Rich HTTP 客户端和串行 YAML 组合，按 application 统计；`app/evidence.py`、`app/preparation.py` 是
 EvalScope/实验配置关联与具体 vLLM/SGLang 服务适配，按 integration 统计。它们不管理 Attempt、
-测量公式或可靠结果队列。没有重新分类任何已有文件。公共 causal 事实、Engine 资格等待、Go
+测量公式或可靠结果队列。没有重新分类任何已有文件。公共 causal 事实、Engine 资格等待、Rust
 启动通知、快照 HTTP 准备、Trial 准备契约及 Host 交接仍全部计入 core，硬门槛仍为 10,000 行。

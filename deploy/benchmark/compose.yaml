@@ -6,8 +6,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/benchmark/Dockerfile
-      args:
-        GO_MODULE_PROXY: ${GO_MODULE_PROXY:-https://proxy.golang.org}
     user: ${BENCHMARK_UID:-10001}:${BENCHMARK_GID:-10001}
     init: true
     restart: unless-stopped

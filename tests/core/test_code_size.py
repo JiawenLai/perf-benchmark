@@ -37,7 +37,7 @@ NON_CORE = {
 
 
 def _source(path):
-    return path.suffix in {".py", ".sql", ".go"} and not path.name.endswith("_test.go")
+    return path.suffix in {".py", ".sql", ".go", ".rs"} and not path.name.endswith("_test.go") and "target" not in path.parts and "tests" not in path.parts
 
 
 def _category(path, concrete):
@@ -115,13 +115,14 @@ def test_core_physical_line_budget(pytestconfig):
     "app/new_ui/widget.py", "hooks/new_hook.py", "runtime/new_transport.go",
     "plugins/shared.py", "plugins/executor/unregistered/client.py", "new_area/worker.sql",
     "runtime/observation.py", "core/observation.py", "pipeline/contracts/observation.py",
+    "runtime/rustprocess/src/new.rs", "new_area/worker.rs",
 ])
 def test_unclassified_source_and_observation_lifecycle_remain_core(path):
     assert _category(Path(path), {Path("plugins/executor/openai_chat")}) == "core"
 
 
 def test_concrete_implementations_have_separate_counts():
-    assert _category(Path("plugins/executor/openai_chat/go/main.go"),
+    assert _category(Path("plugins/executor/openai_chat/rust/src/main.rs"),
                      {Path("plugins/executor/openai_chat")}) == "plugin"
     assert _category(Path("runtime/observation_export.py"), set()) == "integration"
     assert _category(Path("hooks/request_parameters.py"), set()) == "hook"
@@ -132,3 +133,10 @@ def test_concrete_implementations_have_separate_counts():
 ])
 def test_budget_boundaries(total, status):
     assert _budget_status(total) == status
+
+
+def test_rust_production_and_test_source_boundaries():
+    assert _source(Path("runtime/rustprocess/src/http.rs"))
+    assert _source(Path("plugins/executor/openai_chat/rust/src/decoder.rs"))
+    assert not _source(Path("runtime/rustprocess/tests/http.rs"))
+    assert not _source(Path("target/debug/build/generated.rs"))

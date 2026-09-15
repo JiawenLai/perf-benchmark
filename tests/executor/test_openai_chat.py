@@ -15,7 +15,7 @@ from perf_benchmark.pipeline.contracts.executor import (
 )
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from pathlib import Path
-from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.plugins.executor import openai_chat
 from perf_benchmark.runtime.attempt import AttemptSignal
 
@@ -26,7 +26,7 @@ def _plugin(settings):
 
 def _runtime(settings, ctx):
     plugin = _plugin(settings)
-    return GoHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, Path(openai_chat.__file__).with_name("go"))
+    return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, Path(openai_chat.__file__).with_name("rust"))
 
 
 def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1):

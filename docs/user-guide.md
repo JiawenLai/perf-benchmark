@@ -28,7 +28,7 @@ SQLite 是每次 Run 的权威结果。Grafana、Trace 和 GPU 数据是诊断�
 
 - Python 3.11 或更高版本；
 - [uv](https://docs.astral.sh/uv/)；
-- Go 1.23 或更高版本（`openai-chat` 使用独立 Go worker）。
+- Rust 1.23 或更高版本（`openai-chat` 使用独立 Rust worker）。
 
 在仓库根目录检查：
 
@@ -43,7 +43,7 @@ go version
 ```bash
 uv sync --extra observation
 cd perf_benchmark
-go mod download
+cargo fetch --locked
 cd ..
 ```
 
@@ -83,8 +83,8 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- `go: command not found`：安装 Go 1.23+。
-- Go 模块下载失败：检查网络或显式设置 `GOPROXY`，然后重跑 `go mod download`。
+- `go: command not found`：安装 Rust 1.23+。
+- Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `cargo fetch --locked`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
 - tokenizer 加载失败：确认 `repository/tokenizer/qwen3-5/` 完整。
 
@@ -301,9 +301,9 @@ Docker 方案包含三类进程：
 
 - Docker Engine；
 - Docker Compose v2；
-- 首次构建时可访问镜像仓库、PyPI 和 Go 模块代理。
+- 首次构建时可访问镜像仓库、PyPI 和 Rust 模块代理。
 
-宿主机不需要安装 Python、uv 或 Go。
+宿主机不需要安装 Python、uv 或 Rust。
 
 ### 7.2 初始化
 

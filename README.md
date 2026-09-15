@@ -12,7 +12,7 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 ```bash
 uv sync --extra observation
-cd perf_benchmark && go mod download && cd ..
+cd perf_benchmark && cargo fetch --locked && cd ..
 uv run --extra observation python examples/scenarios/run.py 02-sweep-single-longbench --smoke
 ```
 
@@ -191,8 +191,8 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
-openai-chat 使用独立 Go 执行进程，需要 macOS/Linux 和 Go >= 1.23。
-首次运行需能下载 Go 模块；可先在 `perf_benchmark/` 下运行 `go mod download`。
+openai-chat 使用独立 Rust 执行进程，需要 macOS/Linux 和 Rust 1.87.0。
+首次运行需能下载 Rust 模块；可先在 `perf_benchmark/` 下运行 `cargo fetch --locked`。
 worker 在 Trial 准备阶段构建，失败即终止，不回退 Python。详见 [执行契约](docs/plugin-runtime.md#go-http-执行)。
 
     uv sync

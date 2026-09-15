@@ -12,7 +12,7 @@ from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.runtime.http_executor import HttpRequestPlugin
-from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
 
 
@@ -92,7 +92,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
 
     async def create_runtime(self, trial, ctx):
         return _ChatRuntime(
-            self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("go"),
+            self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("rust"),
         )
 
     def settings_for_trial(self, trial: ExecutorTrial):
@@ -123,7 +123,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
 __all__ = ["OpenAIChatExecutor"]
 
 
-class _ChatRuntime(GoHttpExecutorRuntime):
+class _ChatRuntime(RustHttpExecutorRuntime):
     async def execute_attempt(self, prepared, signal):
         result = await super().execute_attempt(prepared, signal)
         if result.continuation_payload is not None:

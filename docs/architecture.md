@@ -123,7 +123,7 @@ in-flight body 和 C 个 ready body，因此发送工作集约为 `2 × C × req
 in-flight body 由 rate 和服务时间自然决定。没有更前置的正文预取层。
 
 Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由 HTTP socket 反压发送，
-不会先拼成一个完整 Python `bytes`；openai-chat 的 Go worker 另有一份当前请求正文缓冲。recorded continuation 从 BlobStore 读取；live continuation
+不会先拼成一个完整 Python `bytes`；openai-chat 的 Rust worker 另有一份当前请求正文缓冲。recorded continuation 从 BlobStore 读取；live continuation
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
 `Turn` 不保存 response body 或 response PayloadRef。`AttemptInput` 是 runtime 的冻结输入，
@@ -182,26 +182,26 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 
 ## 请求接收与解析
 
-`openai-chat` 每个 Trial 使用独立 Go 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
-Metrics 与 Saver；Go 公共 Host (`runtime/goprocess`) 拥有 net/http 连接池、请求发送、原始 bytes
-读取打点、SSE 分帧与传输取消；具体协议目录的 Go decoder 拥有 JSON、usage、工具调用、完成标记和
+`openai-chat` 每个 Trial 使用独立 Rust 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
+Metrics 与 Saver；Rust 公共 Host (`runtime/rustprocess`) 拥有 Reqwest 连接池、请求发送、原始 bytes
+读取打点、SSE 分帧与传输取消；具体协议目录的 Rust decoder 拥有 JSON、usage、工具调用、完成标记和
 continuation。没有 OpenAI Python 解码回退。其他 Python HTTP/Duplex 扩展仍使用公共 Python 模板。
 
 Python 将 `PreparedBody.segments` 以 64 KiB 分段写入有反压的二进制 IPC，不拼接或 Base64 编码。
-Go 为当前 Attempt 接收一份正文缓冲，再由 net/http 发送。Scheduler 的 active/ready window 仍是唯一
-请求数量边界；这会额外增加约 active C × request body 的 Go 正文工作集。响应正文只在当前 Go
+Rust 为当前 Attempt 接收一份正文缓冲，再由 Reqwest 发送。Scheduler 的 active/ready window 仍是唯一
+请求数量边界；这会额外增加约 active C × request body 的 Rust 正文工作集。响应正文只在当前 Rust
 Attempt 内解析；完成后仅传回请求事实、trace、usage 及确有后续 live Turn 时的 continuation。
 独立控制 socket 发送取消，正文传输不会阻塞取消通知。父进程取消后仍等待响应结算与正在发送的正文
 完成或进程失败，再释放 mmap view；worker 异常退出使 Run 失败，已提交 SQLite 结果保留。
 
-Go 在 net/http Body.Read 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
+Rust 在 Reqwest Body.Read 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
 CLOCK_MONOTONIC，与 CPython perf_counter_ns 共用纳秒时钟；启动时用三次往返区间验证，失败立即终止，
-不使用近似 IPC 偏移投影。时间表示应用读取 bytes，不表示网卡或内核收包；Go 的调度、缓冲和前序解析
+不使用近似 IPC 偏移投影。时间表示应用读取 bytes，不表示网卡或内核收包；Rust 的调度、缓冲和前序解析
 仍可能推迟下一次读取。当前事件的 TTFT/ITL/TPOT/E2E 不包含随后发生的解析、IPC、Hook 或数据库处理。
-按输出数和首输出后延迟的 AttemptPlan 在 Go 内触发、决策和施加；外部取消保留 Python 决策时间及 Go
+按输出数和首输出后延迟的 AttemptPlan 在 Rust 内触发、决策和施加；外部取消保留 Python 决策时间及 Rust
 实际施加时间。Engine 继续拥有 result_ready_ns 和最终领域状态。
 
-Go SSE reader 使用标准库 bufio.Scanner 提供有界缓存，支持 BOM、CR/LF/CRLF、多行 data 和分片，
+Rust SSE reader 使用标准库 bufio.Scanner 提供有界缓存，支持 BOM、CR/LF/CRLF、多行 data 和分片，
 只在空行处分发，EOF 丢弃未完成尾部；字段与注释累计上限为 1 MiB，不计行分隔符。
 验证过的 go-sse v0.11 会在 EOF 补发事件且把分隔符计入额度，不能满足现有测量契约，因此没有采用。
 OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决定。
@@ -335,7 +335,7 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 ## Plugin 与 Hook 扩展契约
 
 八个阶段分别使用面向各自变化轴的接口，不共享空父类。Python HTTP 适配器实现
-`build_request/create_decoder`；Go HTTP 适配器在 Python 构造请求，在具体 Go package 实现 Decoder。
+`build_request/create_decoder`；Rust HTTP 适配器在 Python 构造请求，在具体 Rust package 实现 Decoder。
 Duplex 适配器定义初始化、双向输入、事件关联、取消与上下文调整。
 HTTP/Duplex 公共 runtime 拥有连接、POST、反压、原始 bytes 接收时间戳、decoder worker 和资源释放。
 四个 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、

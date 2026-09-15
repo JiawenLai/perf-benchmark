@@ -1,4 +1,4 @@
-"""Token-ID completions; snapshots pass through the existing mmap/Go path."""
+"""Token-ID completions; snapshots pass through the existing mmap/Rust path."""
 
 from dataclasses import replace
 from collections.abc import Mapping
@@ -13,7 +13,7 @@ from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, positive_int
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http import PreparedBody
 from perf_benchmark.runtime.http_executor import HttpRequestPlugin, HttpRequestSpec
 
@@ -69,8 +69,8 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
     supports_start_notifications = True
 
     async def create_runtime(self, trial, ctx):
-        return GoHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation,
-                                     Path(__file__).with_name("go"))
+        return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation,
+                                     Path(__file__).with_name("rust"))
 
     def settings_for_trial(self, trial):
         settings = thaw_snapshot(self.settings)

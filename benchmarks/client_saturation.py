@@ -51,17 +51,15 @@ from perf_benchmark.pipeline.context import (
 from perf_benchmark.pipeline.contracts.executor import (
     AttemptInput,
     AttemptPlan,
-    AttemptResult,
     ExecutorTrial,
 )
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
-from perf_benchmark.pipeline.measurement import ResponseTrace
 from perf_benchmark.pipeline.execution import ExecutionEngine
 from perf_benchmark.pipeline.payloads import BlobStore
 from perf_benchmark.runtime import response as response_decoder
 from perf_benchmark.runtime.http_executor import HttpExecutorRuntime
-from perf_benchmark.runtime.go_executor import GoHttpExecutorRuntime
+from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution import emit_attempt_observations
 from perf_benchmark.pipeline.metrics import MetricsRuntime
@@ -238,7 +236,7 @@ class Recorder:
         self._record("record_attempt", turn, result)
 
     def record_turn(self, turn, trace=None):
-        if trace is not None and self.args.transport == "native-go":
+        if trace is not None and self.args.transport == "native-rust":
             for _, at, chars in trace.samples:
                 if self.result.contains(at):
                     self.result.events += 1
@@ -247,7 +245,7 @@ class Recorder:
         request = turn.measurements.request
         if (
             self.args.non_stream
-            and self.args.transport == "native-go"
+            and self.args.transport == "native-rust"
             and turn.status == "succeeded"
             and self.result.contains(request.response_completed_ns or 0)
         ):
@@ -321,230 +319,6 @@ class NoopHook:
 
     async def handle(self, event, payload, ctx):
         return payload
-
-
-class GoDriver:
-    """Private comparison adapter; request preparation and admission stay in Python."""
-
-    process: asyncio.subprocess.Process | None
-    reader: asyncio.Task[None] | None
-
-    def __init__(self, binary, result):
-        self.binary, self.result = binary, result
-        self.process = self.reader = None
-        self.pending = {}
-        self.requests = {}
-        self.error = None
-        self._close_task = None
-        self.sequence = 0
-        self.anchor_ns = 0
-        self.uncertainty_ns = 0
-        self.handoff_ms = []
-        self.stats = {}
-
-    async def open(self):
-        self.process = await asyncio.create_subprocess_exec(
-            self.binary,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            limit=4 * 1024 * 1024,
-        )
-        self.reader = asyncio.create_task(self._read())
-        candidates = []
-        for _ in range(5):
-            before = perf_counter_ns()
-            value = await self.call("hello")
-            after = perf_counter_ns()
-            # Map a Go elapsed duration to a Python-local anchor. Never subtract
-            # clocks from different runtimes to derive TTFT/ITL/E2E.
-            candidates.append((after - before, (before + after) // 2 - value["elapsed_ns"]))
-        roundtrip, self.anchor_ns = min(candidates)
-        self.uncertainty_ns = roundtrip // 2
-
-    async def _read(self):
-        assert self.process is not None and self.process.stdout is not None
-        try:
-            while line := await self.process.stdout.readline():
-                value = orjson.loads(line)
-                self._resolve(value["id"], value=value)
-            if self.pending:
-                raise RuntimeError("Go worker exited with requests pending")
-        except BaseException as exc:
-            self.error = exc
-            for token in tuple(self.pending):
-                self._resolve(token, error=exc)
-
-    def _resolve(self, token, *, value=None, error=None):
-        future = self.pending.pop(token)
-        before = self.requests.pop(token, None)
-        if before is not None:
-            assert value is not None or error is not None
-            outcome = (
-                "failed"
-                if error is not None
-                else "cancelled"
-                if value is not None and value["cancelled"]
-                else "failed"
-                if value is not None and value["error"]
-                else "succeeded"
-            )
-            self.result.transport_outcomes[outcome] += 1
-            if value is not None:
-                self.handoff_ms.append(
-                    max(0, perf_counter_ns() - before - value["duration_ns"]) / 1e6
-                )
-                self.result.http_ns += value["http_ns"]
-                self.result.reads += value["reads"]
-                self.result.bytes += value["bytes"]
-                self.result.events += value["window_events"]
-                self.result.chars += value["window_chars"]
-        if not future.done():
-            if error is None:
-                future.set_result(value)
-            else:
-                future.set_exception(error)
-                # Its caller may already have been cancelled; close also raises it.
-                future.exception()
-
-    def send(self, kind, *, before=None, **fields):
-        if self.error is not None:
-            raise self.error
-        self.sequence += 1
-        token = self.sequence
-        encoded = orjson.dumps({"id": token, "kind": kind, **fields}) + b"\n"
-        future = asyncio.get_running_loop().create_future()
-        self.pending[token] = future
-        if kind == "request":
-            self.requests[token] = before if before is not None else perf_counter_ns()
-            self.result.transport_outcomes["started"] += 1
-        try:
-            assert self.process is not None and self.process.stdin is not None
-            self.process.stdin.write(encoded)
-        except BaseException as exc:
-            self._resolve(token, error=exc)
-            raise
-        return token, future
-
-    async def call(self, kind, **fields):
-        assert self.process is not None and self.process.stdin is not None
-        _, future = self.send(kind, **fields)
-        await self.process.stdin.drain()
-        return await future
-
-    async def execute(self, prepared, streaming, retain):
-        assert self.process is not None and self.process.stdin is not None
-        before = perf_counter_ns()
-        try:
-            body = b"".join(prepared.body.segments)
-            self.result.body_sizes.add(len(body))
-            if self.result.first_body_sha256 is None:
-                self.result.first_body_sha256 = sha256(body).hexdigest()
-            token, future = self.send(
-                "request",
-                before=before,
-                url=prepared.spec.url,
-                headers=prepared.spec.headers,
-                body=orjson.Fragment(body),
-                stream=streaming,
-                retain=retain,
-            )
-        finally:
-            prepared.body.release()
-        try:
-            await self.process.stdin.drain()
-            return await asyncio.shield(future)
-        except asyncio.CancelledError:
-            if not future.done():
-                self.process.stdin.write(orjson.dumps({"kind": "cancel", "target": token}) + b"\n")
-            settlement = asyncio.create_task(asyncio.wait_for(asyncio.shield(future), 5))
-            try:
-                value = await finish_task(settlement)
-            except asyncio.CancelledError:
-                value = settlement.result()
-            return {**value, "cancel_requested": True}
-
-    async def close(self):
-        if self._close_task is None:
-            self._close_task = asyncio.create_task(self._close())
-        await finish_task(self._close_task)
-
-    async def _close(self):
-        if self.process is None:
-            return
-        assert self.process.stdin is not None and self.reader is not None
-        self.process.stdin.close()
-        with suppress(BrokenPipeError, ConnectionResetError):
-            await self.process.stdin.wait_closed()
-        try:
-            await asyncio.wait_for(self.process.wait(), 10)
-        except TimeoutError:
-            self.process.kill()
-            await self.process.wait()
-            await self.reader
-            raise
-        await self.reader
-        if self.error is not None:
-            raise self.error
-        if self.process.returncode != 0:
-            raise RuntimeError(f"Go worker exited with {self.process.returncode}")
-
-
-class GoRuntime(HttpExecutorRuntime):
-    def __init__(self, plugin, settings, cancellation, driver):
-        super().__init__(plugin, settings, cancellation)
-        self.driver = driver
-
-    async def prepare(self):
-        await self.driver.open()
-
-    def _create_response_decoder(self, spec):
-        return None
-
-    async def execute_attempt(self, prepared, signal):
-        value = prepared.input
-        retain = value.turn.context_mode == "live" and not value.is_final_turn
-        task = asyncio.current_task()
-        assert task is not None
-        signal.bind(task.cancel)
-        try:
-            value = await self.driver.execute(prepared, prepared.spec.streaming, retain)
-        finally:
-            await self.release(prepared)
-        outcome = AttemptResult(
-            prepared.input.turn.id,
-            prepared.input.attempt,
-            request_facts=prepared.request_facts,
-        )
-        request = outcome.request
-        request.attempts = prepared.input.attempt
-        request.response_mode = "stream" if prepared.spec.streaming else "non_stream"
-        request.started_ns = self.driver.anchor_ns + value["start_ns"]
-        request.response_completed_ns = request.started_ns + value["duration_ns"]
-        request.http_status = value["status"]
-        samples = tuple(
-            (index, request.started_ns + delta, chars) for index, delta, chars in value["samples"]
-        )
-        request.output_event_count, request.output_chars = len(samples), value["chars"]
-        if samples:
-            request.first_output_ns, request.last_output_ns = samples[0][1], samples[-1][1]
-        outcome.usage = value["usage"] or {}
-        outcome.trace = ResponseTrace(
-            prepared.input.turn.id, samples, prepared.input.attempt
-        )
-        if value.get("cancelled") or value.get("cancel_requested"):
-            outcome.status, outcome.error = "cancelled", "benchmark cancelled"
-        elif value["error"]:
-            outcome.status, outcome.error = "failed", value["error"]
-        elif retain:
-            outcome.continuation_payload = orjson.dumps(
-                {"role": "assistant", "content": value["content"]}
-            )
-        return outcome
-
-    async def _close(self):
-        async with AsyncExitStack() as resources:
-            own(resources, super()._close)
-            await self.driver.close()
 
 
 def stop_process(process):
@@ -648,7 +422,7 @@ def context(root, run, args, url):
 
 
 def observe(runtime, result, args, stack):
-    if args.scenario != "raw" and args.transport == "native-go":
+    if args.scenario != "raw" and args.transport == "native-rust":
         execute = runtime.execute_attempt
 
         async def observed_execute(prepared, signal):
@@ -675,6 +449,11 @@ def observe(runtime, result, args, stack):
                 raise
             result.transport_outcomes[outcome.status] += 1
             request = outcome.request
+            if result.contains(request.started_ns or 0):
+                samples = outcome.trace.samples
+                result.profile_samples.setdefault("output_event_gap_ms", []).extend(
+                    (right[1] - left[1]) / 1e6 for left, right in zip(samples, samples[1:])
+                )
             if request.started_ns is not None:
                 result.http_requests += 1
                 result.http_ns += overlap_ns(
@@ -758,12 +537,6 @@ async def client(args, url):
     process_probe = None
     observation_metrics = None
     refresh_stats = {}
-    driver = (
-        GoDriver(args.go_binary, result)
-        if args.transport == "go" and args.scenario != "raw"
-        else None
-    )
-
     async def close_resource(resource):
         try:
             await resource.close()
@@ -853,18 +626,9 @@ async def client(args, url):
             executor = ctx.binding("executor").plugin
             assert isinstance(executor, HttpRequestPlugin)
             executor_trial = ExecutorTrial(trial.id)
-            runtime = (
-                GoRuntime(
-                    executor,
-                    executor.settings_for_trial(executor_trial),
-                    ctx.cancellation,
-                    driver,
-                )
-                if driver
-                else await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
-            )
+            runtime = await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
             assert isinstance(runtime, HttpExecutorRuntime)
-            if args.decoder_workers == "one" and args.scenario != "raw" and not driver:
+            if args.decoder_workers == "one" and args.scenario != "raw":
                 resources.enter_context(
                     patch.object(response_decoder.os, "cpu_count", return_value=1)
                 )
@@ -892,14 +656,13 @@ async def client(args, url):
                     await runtime.transport.prepare()
                 else:
                     await runtime.prepare()
-            if not driver:
-                observe(runtime, result, args, resources)
+            observe(runtime, result, args, resources)
             decoder_worker_count = runtime.decoder.worker_count if runtime.decoder else 0
-            if args.transport == "native-go" and args.scenario != "raw":
+            if args.transport == "native-rust" and args.scenario != "raw":
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from benchmarks.process_probe import ProcessProbe
 
-                assert isinstance(runtime, GoHttpExecutorRuntime) and runtime.worker.process is not None
+                assert isinstance(runtime, RustHttpExecutorRuntime) and runtime.worker.process is not None
                 process_probe = ProcessProbe(runtime.worker.process.pid)
                 resources.push_async_callback(close_resource, process_probe)
                 await process_probe.ready()
@@ -979,13 +742,6 @@ async def client(args, url):
                     process_probe.window(result.start, result.end)
                 if result_process:
                     await result_process.window(result.start, result.end)
-                if driver:
-                    await driver.call(
-                        "window",
-                        start=result.start - driver.anchor_ns,
-                        end=result.end - driver.anchor_ns,
-                        concurrency=args.concurrency,
-                    )
                 queues = {}
                 if runtime.decoder:
                     queues.update({f"decoder-{i}": q for i, q in enumerate(runtime.decoder.queues)})
@@ -1206,8 +962,6 @@ async def client(args, url):
                     await result_process.collect_stats()
                 if process_probe:
                     await process_probe.collect()
-                if driver:
-                    driver.stats = await driver.call("stats")
                 async with control.get(url + "/control/stats") as response:
                     server_stats = await response.json()
                 scheduler_workers = run.event_counts.get(SCHEDULER_WORKER_STARTED, 0)
@@ -1247,13 +1001,13 @@ async def client(args, url):
         "first_body_sha256": result.first_body_sha256,
         "decoder_workers": args.decoder_workers,
         "profile": args.profile,
-        "transport": "go-prototype" if driver else "python" if args.scenario == "raw" else "native-go",
+        "transport": "python" if args.scenario == "raw" else "native-rust",
         "writer_batch_size": args.writer_batch_size,
         "decoder_worker_count": decoder_worker_count,
         "requests_s": result.requests / duration,
         "events_s": result.events / duration,
-        "network_reads_s": None if args.transport == "native-go" and args.scenario != "raw" else result.reads / duration,
-        "bytes_s": None if args.transport == "native-go" and args.scenario != "raw" else result.bytes / duration,
+        "network_reads_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.reads / duration,
+        "bytes_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.bytes / duration,
         "output_chars": result.chars,
         "target_pct": result.events / duration / (args.concurrency * args.rate),
         "average_in_flight": result.http_ns / (result.end - result.start),
@@ -1273,6 +1027,7 @@ async def client(args, url):
         "rss_after_cleanup_mib": resident_mib(),
         "ttft_p99_ms": percentile(result.ttft),
         "e2e_p99_ms": percentile(result.e2e),
+        "output_event_gap_p99_ms": percentile(result.profile_samples.get("output_event_gap_ms", [])),
         "queue_peaks": result.peaks,
         "decoder_overloads": result.overloads,
         "failed": result.failed,
@@ -1298,18 +1053,6 @@ async def client(args, url):
         }
         if sink and metrics_runtime
         else {},
-        "go": {
-            "cpu_seconds": driver.stats["cpu_seconds"],
-            "cpu_cores": driver.stats["cpu_seconds"] / duration,
-            "rss_high_water_mib": driver.stats["rss_high_water_mib"],
-            "loop_lag_p99_ms": driver.stats["loop_lag_p99_ms"],
-            "clock_uncertainty_ms": driver.uncertainty_ns / 1e6,
-            "http_to_lifecycle_gap_p99_ms": percentile(driver.handoff_ms),
-            "pending_after_cleanup": len(driver.pending),
-            "exit_code": driver.process.returncode if driver.process is not None else None,
-        }
-        if driver
-        else None,
         "cleanup": {
             "ready_requests": 0,
             "http_open": runtime.transport._session is not None,
@@ -1397,7 +1140,7 @@ def main():
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
-    parser.add_argument("--start-notifications", action="store_true", help="enable reliable Go request-start notifications in production execution scenarios")
+    parser.add_argument("--start-notifications", action="store_true", help="enable reliable Rust request-start notifications in production execution scenarios")
     parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
     parser.add_argument("--trace-sample-rate", type=float, default=.01)
     parser.add_argument(
@@ -1423,24 +1166,24 @@ def main():
     )
     parser.add_argument(
         "--transport",
-        choices=("native-go", "go"),
-        default="native-go",
-        help="native-go uses the production executor; go retains the historical prototype comparison",
+        choices=("native-rust",),
+        default="native-rust",
+        help="native-rust uses the production executor",
     )
     parser.add_argument(
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
-    if args.start_notifications and (args.transport != "native-go" or args.scenario in {"raw", "all"}):
-        parser.error("--start-notifications requires a native-go execution scenario")
+    if args.start_notifications and (args.transport != "native-rust" or args.scenario in {"raw", "all"}):
+        parser.error("--start-notifications requires a native-rust execution scenario")
     if args.trace and not args.observation:
         parser.error("--trace requires --observation")
     if not 0 <= args.trace_sample_rate <= 1:
         parser.error("--trace-sample-rate must be in [0,1]")
     if args.results_refresh and not args.observation:
         parser.error("--results-refresh requires --observation")
-    if args.observation and (args.scenario != "full" or args.transport != "native-go"):
-        parser.error("--observation requires --scenario full --transport native-go")
+    if args.observation and (args.scenario != "full" or args.transport != "native-rust"):
+        parser.error("--observation requires --scenario full --transport native-rust")
     args.profile |= args.cprofile
     if args.result_process and (args.scenario != "full" or args.writer_batch_size != 100):
         parser.error("--result-process requires full scenario and batch size 100")
@@ -1472,22 +1215,9 @@ def main():
         subprocess.run(
             ["go", "build", "-mod=readonly", "-trimpath", "-o", args.fixture_binary,
              str(Path(__file__).with_name("client_saturation_server.go"))],
-            cwd=Path(__file__).resolve().parents[1] / "perf_benchmark", check=True,
+            cwd=Path(__file__).resolve().parent, check=True,
         )
         environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()
-        args.go_binary = str(Path(build) / "worker")
-        if args.transport == "go":
-            environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()
-            subprocess.run(
-                [
-                    "go",
-                    "build",
-                    "-o",
-                    args.go_binary,
-                    str(Path(__file__).with_name("client_saturation_go.go")),
-                ],
-                check=True,
-            )
         for concurrency in args.concurrency:
             for repetition in range(1, args.repetitions + 1):
                 for scenario in scenarios:

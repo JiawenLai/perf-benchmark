@@ -41,7 +41,7 @@ def main():
             variants.reverse()
         for variant in variants:
             command = [sys.executable, str(root / "benchmarks/client_saturation.py"),
-                       "--scenario", "full", "--transport", "native-go", "--observation",
+                       "--scenario", "full", "--transport", "native-rust", "--observation",
                        "--concurrency", str(args.concurrency), "--chunks", str(args.chunks),
                        "--rate", str(args.rate), "--warmup", str(args.warmup),
                        "--duration", str(args.duration), "--repetitions", "1", "--json",

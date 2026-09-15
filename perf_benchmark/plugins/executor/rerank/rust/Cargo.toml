@@ -1,0 +1,10 @@
+[package]
+name = "perf-rerank"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+perf-rustprocess = { path = "../../../../runtime/rustprocess" }
+serde.workspace = true
+serde_json.workspace = true

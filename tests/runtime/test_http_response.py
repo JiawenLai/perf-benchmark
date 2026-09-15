@@ -1,4 +1,4 @@
-"""Python HTTP extension Host tests use a small protocol fixture, independent of Go."""
+"""Python HTTP extension Host tests use a small protocol fixture, independent of Rust."""
 
 from unittest.mock import Mock
 import asyncio

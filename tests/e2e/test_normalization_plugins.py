@@ -255,7 +255,7 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
             b'"usage":{"completion_tokens":2}}\n\n'
             b'data: {"test_barrier":true}\n\n'
         )
-        # A real Go reader consumes the prefix while this server keeps the body open.
+        # A real Rust reader consumes the prefix while this server keeps the body open.
         await asyncio.sleep(0.1)
         if stop == "cancel":
             cancellation.cancel("user cancellation")
@@ -637,7 +637,7 @@ async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(
 async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_path):
     from perf_benchmark.plugins import create_registry
     from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
-    from perf_benchmark.runtime.go_executor import GoWorkerError
+    from perf_benchmark.runtime.rust_executor import RustWorkerError
 
     runtimes = []
 
@@ -689,7 +689,7 @@ async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_pat
         config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 2}
         config["pipeline"]["executor"]["plugin"] = "captured"
         try:
-            with pytest.raises(GoWorkerError):
+            with pytest.raises(RustWorkerError):
                 await asyncio.wait_for(Coordinator(registry).execute(config, base_dir=tmp_path), 15)
         finally:
             finished.set()

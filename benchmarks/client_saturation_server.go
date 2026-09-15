@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"perf-benchmark/runtime/goprocess"
+	"perf-benchmark-fixtures/clock"
 )
 
 const text = "你abcdefg"
@@ -73,7 +73,7 @@ func (f *fixture) begin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid window", http.StatusBadRequest)
 		return
 	}
-	start := goprocess.Now() + int64(value.Warmup*1e9)
+	start := clock.Now() + int64(value.Warmup*1e9)
 	end := start + int64(value.Duration*1e9)
 	f.Lock()
 	f.start, f.end = start, end
@@ -123,7 +123,7 @@ func (f *fixture) complete(w http.ResponseWriter, r *http.Request) {
 	if http.NewResponseController(w).Flush() != nil {
 		return
 	}
-	target := goprocess.Now()
+	target := clock.Now()
 	if write(w, emptyEvent) != nil {
 		return
 	}
@@ -133,7 +133,7 @@ func (f *fixture) complete(w http.ResponseWriter, r *http.Request) {
 			count = min(4, f.chunks-sent)
 		}
 		target += int64(float64(count) * 1e9 / f.rate)
-		timer := time.NewTimer(time.Duration(max(0, target-goprocess.Now())))
+		timer := time.NewTimer(time.Duration(max(0, target-clock.Now())))
 		select {
 		case <-timer.C:
 		case <-r.Context().Done():
@@ -144,7 +144,7 @@ func (f *fixture) complete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload := bytes.Repeat(event, count)
-		before := goprocess.Now()
+		before := clock.Now()
 		var err error
 		if f.framing == "split" {
 			cut := bytes.Index(payload, []byte(text)) + 1
@@ -155,7 +155,7 @@ func (f *fixture) complete(w http.ResponseWriter, r *http.Request) {
 		} else {
 			err = write(w, payload)
 		}
-		after := goprocess.Now()
+		after := clock.Now()
 		if err != nil {
 			f.Lock()
 			f.disconnects++

@@ -32,7 +32,7 @@ SERVER_WRITE_GROWTH_TOLERANCE_MS = 0.20
 
 
 def invoke(*args, timeout=120):
-    transport = os.getenv("PERF_BENCHMARK_TRANSPORT", "native-go")
+    transport = os.getenv("PERF_BENCHMARK_TRANSPORT", "native-rust")
     if "--transport" not in args:
         args = (*args, "--transport", transport)
     completed = subprocess.run(
@@ -122,7 +122,7 @@ def test_reference_peer_isolates_otlp_and_closes_both_processes(tmp_path, monkey
     subprocess.run(
         ["go", "build", "-mod=readonly", "-race", "-o", str(binary),
          str(ROOT / "benchmarks/client_saturation_server.go")],
-        cwd=ROOT / "perf_benchmark", check=True, capture_output=True,
+        cwd=ROOT / "benchmarks", check=True, capture_output=True,
     )
     args = SimpleNamespace(
         fixture_binary=str(binary), observation=True, chunks=4, rate=40,
@@ -262,10 +262,8 @@ def test_full_pipeline_failures_are_visible_and_preserve_committed_results(fault
     assert records[0]["committed_turns_after_run"] >= records[0]["failed"]
 
 
-@pytest.mark.parametrize("transport", ["native-go", "go"])
+@pytest.mark.parametrize("transport", ["native-rust"])
 def test_raw_and_full_use_identical_prepared_http_body(transport):
-    if transport == "go" and shutil.which("go") is None:
-        pytest.skip("Go comparison requires the Go toolchain")
     process, records = invoke(
         "--scenario",
         "all",
@@ -290,10 +288,8 @@ def test_raw_and_full_use_identical_prepared_http_body(transport):
     assert by_name["raw"]["request_body_bytes"] == by_name["full"]["request_body_bytes"]
 
 
-@pytest.mark.parametrize("transport", ["native-go", "go"])
+@pytest.mark.parametrize("transport", ["native-rust"])
 def test_cancellation_preserves_partial_results_and_releases_resources(transport):
-    if transport == "go" and shutil.which("go") is None:
-        pytest.skip("Go comparison requires the Go toolchain")
     process, records = invoke(
         "--scenario",
         "full",
@@ -325,9 +321,6 @@ def test_cancellation_preserves_partial_results_and_releases_resources(transport
     assert record["committed_turns_after_run"] == record["succeeded"] + record["cancelled"]
     assert not any(record["cleanup"].values())
     assert not any(record["writer_errors"].values())
-    if transport == "go":
-        assert record["go"]["pending_after_cleanup"] == 0
-        assert record["go"]["exit_code"] == 0
 
 
 @pytest.mark.parametrize(
@@ -342,9 +335,9 @@ def test_cancellation_preserves_partial_results_and_releases_resources(transport
         ("--fault", "stream"),
     ],
 )
-def test_go_comparison_uses_real_pipeline_and_fixture_semantics(extra):
+def test_rust_worker_uses_real_pipeline_and_fixture_semantics(extra):
     if shutil.which("go") is None:
-        pytest.skip("Go comparison requires the Go toolchain")
+        pytest.skip("Reference server requires the Go toolchain")
     process, records = invoke(
         "--scenario",
         "full",
@@ -361,7 +354,7 @@ def test_go_comparison_uses_real_pipeline_and_fixture_semantics(extra):
         "--repetitions",
         "1",
         "--transport",
-        "go",
+        "native-rust",
         *extra,
     )
     record = records[0]
@@ -376,8 +369,6 @@ def test_go_comparison_uses_real_pipeline_and_fixture_semantics(extra):
     assert record["transport_outcomes"]["unresolved"] == 0
     assert not any(record["cleanup"].values())
     assert not any(record["writer_errors"].values())
-    assert record["go"]["pending_after_cleanup"] == 0
-    assert record["go"]["exit_code"] == 0
     if not failed:
         assert record["output_chars"] > 0
 
@@ -425,14 +416,10 @@ def test_client_does_not_pollute_server_measurements():
             assert result["loop_lag_p99_ms"] is not None
             assert result["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name
             assert not any(result["cleanup"].values()), name
-            if result["transport"] == "native-go":
+            if result["transport"] == "native-rust":
                 measured = result["execution_process_measurement"]
                 assert measured["cpu_seconds"]["executor"] > 0, name
                 assert result["host_and_executor_cpu_seconds"] > result["cpu_seconds"], name
-            if result.get("go"):
-                assert result["go"]["loop_lag_p99_ms"] <= LOOP_LAG_P99_MAX_MS, name
-                assert result["go"]["pending_after_cleanup"] == 0, name
-                assert result["go"]["exit_code"] == 0, name
             if name == "full":
                 assert not any(result["writer_errors"].values()), name
             assert result["average_in_flight"] >= concurrency * THROUGHPUT_MIN, name
@@ -448,132 +435,9 @@ def test_client_does_not_pollute_server_measurements():
         assert results["hook"]["events_s"] >= results["single"]["events_s"] * THROUGHPUT_MIN
 
 
-@pytest.mark.parametrize("cancelled", [False, True])
-async def test_go_receiver_counts_terminal_once_despite_repeated_cancellation(cancelled):
-    import asyncio
-    from types import SimpleNamespace
-    from perf_benchmark.runtime.http import PreparedBody
-
-    sent, cancelling = asyncio.Event(), asyncio.Event()
-    commands = []
-
-    class Input:
-        def write(self, data):
-            command = json.loads(data)
-            commands.append(command)
-            (cancelling if command["kind"] == "cancel" else sent).set()
-
-        async def drain(self):
-            pass
-
-    result = BENCH.Result()
-    driver = BENCH.GoDriver("unused", result)
-    output = asyncio.StreamReader()
-    driver.process = SimpleNamespace(stdin=Input(), stdout=output)
-    driver.reader = asyncio.create_task(driver._read())
-    prepared = SimpleNamespace(
-        spec=SimpleNamespace(url="http://unused", headers={}), body=PreparedBody((b"{}",), 2)
-    )
-    request = asyncio.create_task(driver.execute(prepared, True, False))
-    await asyncio.wait_for(sent.wait(), 1)
-    request.cancel()
-    await asyncio.wait_for(cancelling.wait(), 1)
-    request.cancel()
-    await asyncio.sleep(0)
-    reply = {
-        "id": commands[0]["id"],
-        "cancelled": cancelled,
-        "error": "context canceled" if cancelled else "",
-        "duration_ns": 1,
-        "http_ns": 1,
-        "reads": 1,
-        "bytes": 10,
-        "window_events": 1,
-        "window_chars": 2,
-    }
-    output.feed_data(json.dumps(reply).encode() + b"\n")
-    value = await asyncio.wait_for(request, 1)
-    output.feed_eof()
-    await driver.reader
-    assert value["cancel_requested"]
-    assert value["cancelled"] is cancelled
-    assert result.transport_outcomes["started"] == 1
-    assert result.transport_outcomes["cancelled"] == int(cancelled)
-    assert result.transport_outcomes["succeeded"] == int(not cancelled)
-    assert result.transport_outcomes["failed"] == 0
-    assert result.events == 1
-    assert not driver.pending
-    assert not driver.requests
-    assert driver.error is None
-
-
-@pytest.fixture(scope="module")
-def cleanup_go_binary(tmp_path_factory):
-    if shutil.which("go") is None:
-        pytest.skip("Go comparison requires the Go toolchain")
-    binary = tmp_path_factory.mktemp("cleanup-go") / "worker"
-    subprocess.run(
-        ["go", "build", "-o", str(binary), str(ROOT / "benchmarks/client_saturation_go.go")],
-        check=True,
-        capture_output=True,
-    )
-    return str(binary)
-
-
-@pytest.mark.parametrize("kill", [False, True])
-async def test_go_child_exit_resolves_all_pending_requests(cleanup_go_binary, kill):
-    import asyncio
-    from aiohttp import web
-    from aiohttp.test_utils import TestServer
-
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def complete(request):
-        await request.read()
-        entered.set()
-        await release.wait()
-        return web.Response(text="unused")
-
-    app = web.Application()
-    app.router.add_post("/", complete)
-    server = TestServer(app)
-    await server.start_server()
-    result = BENCH.Result()
-    driver = BENCH.GoDriver(cleanup_go_binary, result)
-    try:
-        await driver.open()
-        _, pending = driver.send(
-            "request", url=str(server.make_url("/")), body={}, headers={}, stream=True
-        )
-        await asyncio.wait_for(entered.wait(), 2)
-        if kill:
-            driver.process.kill()
-            with pytest.raises(RuntimeError, match="pending"):
-                await asyncio.wait_for(pending, 2)
-            with pytest.raises(RuntimeError, match="pending"):
-                await driver.close()
-            assert result.transport_outcomes["failed"] == 1
-        else:
-            await driver.close()
-            assert (await pending)["cancelled"]
-            assert result.transport_outcomes["cancelled"] == 1
-            assert driver.process.returncode == 0
-        assert result.transport_outcomes["started"] == 1
-        assert not driver.pending
-        assert not driver.requests
-    finally:
-        release.set()
-        if driver.process is not None and driver.process.returncode is None:
-            driver.process.kill()
-            await driver.process.wait()
-        await server.close()
-
-
-@pytest.mark.parametrize("transport", ["native-go", "go"])
+@pytest.mark.parametrize("transport", ["native-rust"])
 @pytest.mark.parametrize("fault", ["metrics-overload", "saver-overload"])
 def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transport, fault):
-    if transport == "go" and shutil.which("go") is None:
-        pytest.skip("Go comparison requires the Go toolchain")
     completed, records = invoke(
         "--scenario",
         "full",
@@ -606,6 +470,3 @@ def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transpor
     assert not any(value for key, value in record["cleanup"].items() if key != "errors")
     assert not any("BufferError" in error for error in record["cleanup"]["errors"])
     assert record["accuracy_errors"] == 0
-    if transport == "go":
-        assert record["go"]["pending_after_cleanup"] == 0
-        assert record["go"]["exit_code"] == 0

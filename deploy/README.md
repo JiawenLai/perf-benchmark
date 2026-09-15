@@ -15,7 +15,7 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 ## 一次性配置与启动
 
-前置：Docker Engine、Compose v2；宿主机不需要 Python、uv、Go。首次构建需要访问镜像仓库、PyPI 和 Go 模块代理。
+前置：Docker Engine、Compose v2；宿主机不需要 Python、uv、Rust。首次构建需要访问镜像仓库、PyPI 和 Cargo registry。
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -27,8 +27,8 @@ docker exec -it perf-benchmark bash
 ```
 
 两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
-密码不会写入镜像或提交 Git。Go 模块代理可通过 `GO_MODULE_PROXY` 显式指定，构建失败不会自动切换代理。
-镜像安装锁文件中的项目和 Observation 依赖，预热 Go 编译缓存；运行测试时不下载 Go 模块。
+密码不会写入镜像或提交 Git。Rust 依赖在镜像构建时通过 Cargo 下载并预热，运行时使用离线缓存。
+镜像安装锁文件中的项目和 Observation 依赖，预热 Cargo release 编译缓存；运行测试时不下载 Rust 依赖。
 
 首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为
 `deploy/benchmark/config/run.yaml`；已有配置不会覆盖。数据集和 tokenizer 须由你准备，空目录不代表测试已具备条件。

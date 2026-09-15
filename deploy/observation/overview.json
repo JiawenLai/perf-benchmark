@@ -14329,7 +14329,7 @@
     },
     {
       "id": 66,
-      "title": "RSS · Python 与 Go / Observer",
+      "title": "RSS · Python 与 Rust / Observer",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -15361,7 +15361,7 @@
             "w": 24,
             "h": 8
           },
-          "description": "Real profile of the collector. This is not a profile of benchmark Python/Go or a GPU kernel.",
+          "description": "Real profile of the collector. This is not a profile of benchmark Python/Rust or a GPU kernel.",
           "targets": [
             {
               "refId": "A",

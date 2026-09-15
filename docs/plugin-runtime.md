@@ -141,17 +141,18 @@ body、JSON、`[DONE]`、usage、continuation 和协议完成语义。
 SSE/JSON、Hook、Metrics 和数据库。协议解析不得重新打点。TTFT、ITL、TPOT、E2E 不包含解析、Hook
 或持久化延迟。
 
-### Go HTTP 执行
+### Rust HTTP 执行
 
 `openai-chat` 的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
-`GoHttpExecutorRuntime`；其 Go package 提供 main，调用公共 `goprocess.Serve` / `HTTP.Execute`，
-实现 `Decoder.Feed` 与 `Decoder.Finish`。协议策略保留在具体 Plugin，公共进程协议和 HTTP 生命周期
+`RustHttpExecutorRuntime`；其 Rust crate 提供 main，调用公共 `perf_rustprocess::run` / `http::Http::execute`，
+实现 `Decoder::feed` 与 `Decoder::finish`。协议策略保留在具体 Plugin，公共进程协议和 HTTP 生命周期
 计入核心。通用 Python `HttpExecutorPlugin` 仍要求 `create_decoder`，两种模板没有互相 fallback。
 
-Go worker 按 Trial 在 prepare 时通过 `go build -mod=readonly -trimpath` 构建，复用 Go 标准构建缓存；
-编译和时钟验证完成后才进入请求执行。需要 macOS/Linux 与 Go >= 1.23，Go 源码、go.mod 和 go.sum
-随 Python 包发布。首次运行需要 Go 模块下载可达，也可预先执行 `cd perf_benchmark && go mod download`；
-`GOPROXY` 遵循用户的 Go 环境。编译失败直接失败，不退回 Python。
+Rust worker 按 Trial 在 prepare 时通过 `cargo build --release --locked` 构建，复用 Cargo 构建缓存；
+Cargo target 存在用户缓存目录，按源码安装路径、工具链和架构隔离，每个 Trial 复制自己的可执行文件。
+编译和时钟验证完成后才进入请求执行。需要 macOS/Linux 与 Rust 1.87.0，Rust 源码、Cargo.toml、Cargo.lock 和 rust-toolchain.toml
+随 Python 包发布。首次运行需要 Rust 模块下载可达，也可预先执行 `cd perf_benchmark && cargo fetch --locked`；
+Cargo registry 配置遵循用户的 Cargo 环境。编译失败直接失败，不退回 Python。
 
 二进制帧携带命令与事实，正文作为独立长度段传输；仅当前 live Session 所需 continuation 返回 Python。
 取消独立传送，并由接收循环统一结算 pending Attempt；重复取消不跳过清理。子进程死亡属于工具故障，
@@ -166,8 +167,7 @@ Go worker 按 Trial 在 prepare 时通过 `go build -mod=readonly -trimpath` 构
 
 `base_url` 必须使用 `http://` 或 `https://`，传输由 URL 自动选择。`verify_ssl` 默认为 `false`，
 HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
-不作为模型请求参数。实现复用 Go 标准库 [Transport](https://pkg.go.dev/net/http#Transport)
-和 [TLS Config](https://pkg.go.dev/crypto/tls#Config)，不增加依赖。
+不作为模型请求参数。实现复用 Reqwest 连接池与 rustls TLS，使用系统根证书。
 长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
 连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。
 
@@ -416,15 +416,15 @@ Normalization Host 在准备线程调用 `NormalizationPlugin.prepare(ctx)` 一�
 `Turn.source_created_at` 从已选择的 `created_at` 保留来源时间，供 timeline Scheduler 使用；
 来源时间不替换任何实测时间戳。
 
-`openai-completions` 使用 `HttpRequestPlugin` / `GoHttpExecutorRuntime`，输入契约是
+`openai-completions` 使用 `HttpRequestPlugin` / `RustHttpExecutorRuntime`，输入契约是
 `input_kind=tokens`、`context_mode=snapshot`，正文为 `{"prompt": [整数 token IDs]}`。
 端点固定 `/v1/completions`，只接受单一 completion，固定输出目标使用 `max_tokens` 和
 `ignore_eos=true`。冲突的 stop、echo、n、best_of 配置在执行前拒绝，不回退到 chat。
-JSON/SSE 解码位于该插件的 Go package，公共传输继续拥有原始 bytes 时间戳、取消与清理。
+JSON/SSE 解码位于该插件的 Rust crate，公共传输继续拥有原始 bytes 时间戳、取消与清理。
 usage 缺失保留未知；请求中声明固定长度不代表服务端已被验证会遵循该长度。
 
 开环的 absolute target 不因客户端落后而重设。时钟在 Executor prepare 完成、进入实际调度时
-启动；duration 不消耗在 Go 构建和 runtime prepare 中。随机间隔不事后归一化。
+启动；duration 不消耗在 Rust 构建和 runtime prepare 中。随机间隔不事后归一化。
 Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于一表示更强突发。
 可附加 `arrival_ramp: {duration_s: 60, end_multiplier: 2}`，在 60 秒内将配置的初始速率
 线性提高到两倍，之后保持两倍；两个开环时钟各按自身初始速率变化。实现按积分速率求解
@@ -442,8 +442,8 @@ Selector 按完整根图筛选；执行前检查节点身份、根时间、引�
 `dependency_ready_ns/eligibility_target_ns` 与原请求 target/offered/admitted 时间分别保存，不进入
 TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不变。
 
-启动边通过 `AttemptControl.started_callback` 和 Go 可选可靠 started 帧推进。只有存在启动依赖的
-前驱请求开启通知；Go 当前 Attempt 内的单槽通道交给有界通知协程，通知先于终态帧交付。未开启
+启动边通过 `AttemptControl.started_callback` 和 Rust 可选可靠 started 帧推进。只有存在启动依赖的
+前驱请求开启通知；Rust 当前 Attempt 内的单槽通道交给有界通知协程，通知先于终态帧交付。未开启
 时没有额外通知协程。通知或子进程故障沿可靠执行路径使 Run 失败，不能用后台 Hook 替代。
 未实际启动的前驱不能伪造启动事件；无法满足的后继保持未执行，TrialSchedulingFact.graph_coverage
 保存 selected/started/completed/blocked 和原因。全局取消释放等待与整图额度。
