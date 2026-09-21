@@ -64,11 +64,14 @@ def stats(sessions, tokenizer, destination, baseline, context_tokens):
 
 
 async def execute(command, config_path, output=None):
+    if command not in {"stats", "generate", "compare"}:
+        raise ValueError("unknown dataset command")
     config_path = Path(config_path).resolve()
     config, base = read_yaml(config_path), config_path.parent
-    config["seed"] = random_seed(config.get("seed", 0))
     if command == "compare":
         return await threaded(compare, config, base)
+    if command == "generate":
+        config["seed"] = random_seed(config.get("seed", 0))
     model = config["model"]
     context_tokens = positive(model.get("context_tokens"), "context_tokens")
     tokenizer = await threaded(lambda: ModelTokenizer(

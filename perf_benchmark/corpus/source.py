@@ -8,8 +8,10 @@ from itertools import groupby
 import json
 import logging
 import tempfile
+from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import duckdb
 
 from perf_benchmark.core.models import Run, Session, Turn
@@ -30,6 +32,9 @@ from perf_benchmark.plugins.executor.openai_chat.content import read_chat_reques
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 from .common import local_path
+
+
+_METADATA_MEMORY_BYTES = 64 * 1024 * 1024
 
 
 def validate_source(config, base):
@@ -117,49 +122,72 @@ async def analyze_source(config, base, consume):
             except Exception as exc:
                 raise ValueError(f"offline loader failed ({type(exc).__name__}); check local input format") from None
             own(scope, source.close)
+            normalized_path = Path(cache) / "normalized.parquet"
             try:
                 normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation))
                 own(scope, normalized.aclose)
-                batches = [batch async for batch in normalized]
+                batches = []
+                metadata_bytes = 0
+                writer = None
+                try:
+                    async for batch in normalized:
+                        if writer is None and metadata_bytes + batch.nbytes <= _METADATA_MEMORY_BYTES:
+                            batches.append(batch)
+                            metadata_bytes += batch.nbytes
+                            continue
+                        if writer is None:
+                            writer = pq.ParquetWriter(normalized_path, NORMALIZED_SCHEMA, compression=None)
+                            for retained in batches:
+                                await asyncio.to_thread(writer.write_batch, retained)
+                            batches.clear()
+                        await asyncio.to_thread(writer.write_batch, batch)
+                finally:
+                    if writer is not None:
+                        await asyncio.to_thread(writer.close)
             except Exception as exc:
                 raise ValueError(f"offline normalization failed ({type(exc).__name__}); check adapter fields and tokenizer") from None
             payloads.seal()
-            # Only payload references and metadata are materialized, never corpus text.
-            table = pa.Table.from_batches(batches, schema=NORMALIZED_SCHEMA)
-            return await asyncio.to_thread(consume, snapshots(table, payloads))
+            # Spool only oversized metadata; payload text remains in the sealed BlobStore.
+            metadata = normalized_path if writer is not None else pa.Table.from_batches(batches, schema=NORMALIZED_SCHEMA)
+            return await asyncio.to_thread(consume, snapshots(metadata, payloads))
 
     # Do not close mmap/files under a still-running reader/tokenizer thread.
     return await finish_task(asyncio.create_task(work()))
 
 
-def snapshots(table, payloads):
-    with duckdb.connect(config={"threads": 1}) as db:
-        db.register("raw", table)
-        table = db.sql("""WITH ordered AS (SELECT *,row_number() OVER () AS input_ordinal FROM raw)
+def snapshots(metadata, payloads):
+    database = str(metadata.parent / "metadata.duckdb") if isinstance(metadata, Path) else ":memory:"
+    with duckdb.connect(database, config={"threads": 1}) as db:
+        db.execute("SET memory_limit='512MB'")
+        if isinstance(metadata, Path):
+            db.read_parquet(str(metadata)).create_view("raw")
+        else:
+            db.register("raw", metadata)
+        reader = db.sql("""WITH ordered AS (SELECT *,row_number() OVER () AS input_ordinal FROM raw)
             SELECT * EXCLUDE(input_ordinal) FROM ordered
             ORDER BY min(source_order) OVER (PARTITION BY session_id),
-              min(input_ordinal) OVER (PARTITION BY session_id), turn_order_key""").to_arrow_table()
-    rows = (row for batch in table.to_batches(max_chunksize=128) for row in batch.to_pylist())
-    for identifier, group in groupby(rows, lambda row: row["session_id"]):
-        turns = []
-        previous_key = None
-        for index, row in enumerate(group):
-            if row["turn_order_key"] == previous_key:
-                raise ValueError("session has ambiguous turn order")
-            previous_key = row["turn_order_key"]
-            if row["input_kind"] != "chat" or row["context_mode"] == "live":
-                raise ValueError("offline analysis accepts only fixed text chat history")
-            ref = None
-            if row["recorded_response_payload_offset"] is not None:
-                ref = PayloadRef(row["recorded_response_payload_offset"], row["recorded_response_payload_bytes"])
-            turns.append(Turn(
-                id=row["turn_id"], ordinal=index, context_mode=row["context_mode"],
-                request_payload_ref=PayloadRef(row["request_payload_offset"], row["request_payload_bytes"]),
-                recorded_response_payload_ref=ref,
-                estimated_input_tokens=row["estimated_input_tokens"],
-                reference_output_tokens=row["reference_output_tokens"],
-                requested_output_tokens=row["requested_output_tokens"],
-                metadata=json.loads(row["metadata_json"]),
-            ))
-        session = Session(id=identifier, turns=turns)
-        yield turns[0].metadata["source_session_id"], ((turn, read_chat_request(session, turn, payloads)) for turn in turns)
+              min(input_ordinal) OVER (PARTITION BY session_id), turn_order_key""").to_arrow_reader(batch_size=128)
+        rows = (row for batch in reader for row in batch.to_pylist())
+        for identifier, group in groupby(rows, lambda row: row["session_id"]):
+            turns = []
+            previous_key = None
+            for index, row in enumerate(group):
+                if row["turn_order_key"] == previous_key:
+                    raise ValueError("session has ambiguous turn order")
+                previous_key = row["turn_order_key"]
+                if row["input_kind"] != "chat" or row["context_mode"] == "live":
+                    raise ValueError("offline analysis accepts only fixed text chat history")
+                ref = None
+                if row["recorded_response_payload_offset"] is not None:
+                    ref = PayloadRef(row["recorded_response_payload_offset"], row["recorded_response_payload_bytes"])
+                turns.append(Turn(
+                    id=row["turn_id"], ordinal=index, context_mode=row["context_mode"],
+                    request_payload_ref=PayloadRef(row["request_payload_offset"], row["request_payload_bytes"]),
+                    recorded_response_payload_ref=ref,
+                    estimated_input_tokens=row["estimated_input_tokens"],
+                    reference_output_tokens=row["reference_output_tokens"],
+                    requested_output_tokens=row["requested_output_tokens"],
+                    metadata=json.loads(row["metadata_json"]),
+                ))
+            session = Session(id=identifier, turns=turns)
+            yield turns[0].metadata["source_session_id"], ((turn, read_chat_request(session, turn, payloads)) for turn in turns)

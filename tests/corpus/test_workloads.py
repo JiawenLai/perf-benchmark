@@ -104,6 +104,34 @@ async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, mo
     assert [(row["session_id"], row["turn_order_key"]) for row in selected] == [("b", 1), ("b", 2), ("a", 1)]
 
 
+async def test_offline_source_preserves_sessions_across_metadata_batches(tmp_path, model, offline):
+    dataset = await produce(tmp_path, recipe(model, sessions=65), "many-sessions")
+    observed = []
+    await analyze_source(prepared_source(dataset), tmp_path, lambda sessions: observed.extend(
+        (identity, [turn.ordinal for turn, _ in turns]) for identity, turns in sessions
+    ))
+    assert len(observed) == 65
+    assert [ordinals for _, ordinals in observed] == [[0, 1]] * 65
+
+
+async def test_offline_source_spills_metadata_without_changing_sessions(tmp_path, model, offline, monkeypatch):
+    from perf_benchmark.corpus import source as corpus_source
+
+    dataset = await produce(tmp_path, recipe(model), "spilled-source")
+    monkeypatch.setattr(corpus_source, "_METADATA_MEMORY_BYTES", 1)
+    observed = []
+    await analyze_source(prepared_source(dataset), tmp_path, lambda sessions: observed.extend(
+        (identity, [turn.ordinal for turn, _ in turns]) for identity, turns in sessions
+    ))
+    assert len(observed) == 4
+    assert [ordinals for _, ordinals in observed] == [[0, 1]] * 4
+
+
+async def test_unknown_corpus_command_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="unknown dataset command"):
+        await execute("unknown", tmp_path / "missing.yaml", tmp_path / "output")
+
+
 async def test_baseline_seed_and_profile_preserve_joint_structure(tmp_path, model, offline):
     source = await produce(tmp_path, recipe(model), "source")
     config = tmp_path / "baseline.yaml"
