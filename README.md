@@ -191,9 +191,9 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
-openai-chat 使用独立 Rust 执行进程，需要 macOS/Linux 和 Rust 1.87.0。
-首次运行需能下载 Rust 模块；可先在 `perf_benchmark/` 下运行 `cargo fetch --locked`。
-worker 在 Trial 准备阶段构建，失败即终止，不回退 Python。详见 [执行契约](docs/plugin-runtime.md#go-http-执行)。
+五个 HTTP 协议通过 PyO3 调用进程内 Rust 扩展。安装预编译 wheel 不需要 Rust/Cargo；
+源码安装使用 Rust 1.87.0 和 maturin 构建 release 扩展，Trial prepare 不再编译。
+支持目标和原生验收范围见 [执行契约](docs/plugin-runtime.md#rust-http-执行)。
 
     uv sync
     uv run pyrefly check --min-severity warn

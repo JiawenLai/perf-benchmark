@@ -6,6 +6,10 @@ from abc import abstractmethod
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from perf_benchmark._native import PreparedBody as NativeBody
 
 from perf_benchmark.pipeline.contracts.executor import (
     AttemptInput,
@@ -48,8 +52,16 @@ class PreparedRequest:
     body: PreparedBody
     request_facts: TurnRequestFacts
 
+    native_body: NativeBody | None = None
+    native_attempt: object | None = None
+    release_task: asyncio.Task | None = None
+    release_done: bool = False
+
     async def close(self):
+        if self.native_body is not None:
+            self.native_body.release()
         self.body.release()
+        self.native_attempt = None
 
 
 class HttpRequestPlugin(ExecutorPlugin):

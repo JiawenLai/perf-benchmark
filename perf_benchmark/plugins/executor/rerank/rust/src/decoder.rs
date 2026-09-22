@@ -1,4 +1,4 @@
-use perf_rustprocess::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, Decoder};
 use serde::Deserialize;
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
     Box::new(Rerank {
@@ -20,7 +20,7 @@ struct Row {
 #[derive(Deserialize)]
 struct Response {
     results: Vec<Row>,
-    #[serde(default, deserialize_with = "perf_rustprocess::error_present")]
+    #[serde(default, deserialize_with = "perf_rusthttp::error_present")]
     error: bool,
 }
 impl Decoder for Rerank {

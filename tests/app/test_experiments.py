@@ -77,7 +77,7 @@ async def test_service_prepare_order_cache_confirmation_and_repetition(adapter):
         executor = config()['pipeline']['executor']
         executor['settings']['base_url'] = str(server.make_url('')).rstrip('/')
         prepare = ServicePreparation({'adapter': adapter, 'exclusive': True, 'warmup_requests': 2,
-                                      'probe': {'prompt': [1,2], 'max_tokens': 2}}, executor)
+                                      'probe': {'prompt': 'test prompt', 'max_tokens': 2}}, executor)
         trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': .2}))
         for _ in range(2):
             fact = await prepare.prepare(trial, CancellationToken())

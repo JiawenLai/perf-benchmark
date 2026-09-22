@@ -1,34 +1,46 @@
+use crate::transport::Pool;
 use crate::{
     now,
     sse::Framer,
-    wire::{Command, Outcome},
+    types::{Command, Outcome},
     DecodeError, Decoder,
 };
-use futures_util::TryStreamExt;
-use reqwest::{Client, Response};
+use base64::Engine;
+use bytes::Bytes;
+use http::{header, HeaderMap, Method};
+use std::sync::Arc;
 use std::{collections::HashMap, time::Duration};
-use tokio::io::AsyncReadExt;
 use tokio::{
     sync::{oneshot, Mutex},
     time::{sleep_until, Instant},
 };
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 #[derive(Default)]
 pub struct Http {
-    clients: Mutex<HashMap<(String, bool), Client>>,
+    clients: Mutex<HashMap<(String, bool), Arc<Pool>>>,
 }
 impl Http {
     pub async fn close_session(&self, id: &str) {
-        self.clients
-            .lock()
-            .await
-            .retain(|(session, _), _| session != id);
+        let closing = {
+            let mut clients = self.clients.lock().await;
+            [false, true]
+                .into_iter()
+                .filter_map(|verify| clients.remove(&(id.to_owned(), verify)))
+                .collect::<Vec<_>>()
+        };
+        for client in closing {
+            client.close().await;
+        }
     }
     pub async fn close(&self) {
-        self.clients.lock().await.clear();
+        let clients = std::mem::take(&mut *self.clients.lock().await);
+        for (_, client) in clients {
+            client.close().await;
+        }
     }
-    async fn client(&self, cmd: &Command) -> Result<Client, reqwest::Error> {
+    async fn client(&self, cmd: &Command) -> std::io::Result<Arc<Pool>> {
         let key = (
             if cmd.connection_scope == "session" {
                 cmd.session_id.clone()
@@ -43,21 +55,7 @@ impl Http {
                 return Ok(client.clone());
             }
         }
-        let mut builder = Client::builder()
-            .danger_accept_invalid_certs(!cmd.verify_ssl)
-            .tls_built_in_root_certs(cmd.verify_ssl)
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .connect_timeout(Duration::from_secs(30))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(10000)
-            .gzip(true);
-        if cmd.connection_scope == "session" {
-            builder = builder.pool_max_idle_per_host(1).pool_idle_timeout(None);
-        }
-        if cmd.connection_scope == "request" {
-            builder = builder.http1_only().pool_max_idle_per_host(0);
-        }
-        let client = builder.build()?;
+        let client = Arc::new(Pool::new(cmd.verify_ssl, &cmd.connection_scope)?);
         if cmd.connection_scope != "request" {
             clients.insert(key, client.clone());
         }
@@ -66,11 +64,12 @@ impl Http {
     pub async fn execute(
         &self,
         cmd: &Command,
-        body: Vec<u8>,
+        body: Vec<Bytes>,
         mut decoder: Box<dyn Decoder>,
         cancel: CancellationToken,
         started: Option<oneshot::Sender<i64>>,
-    ) -> Outcome {
+        result: oneshot::Sender<Outcome>,
+    ) {
         let mut out = Outcome {
             status: "succeeded",
             continuation_valid: true,
@@ -80,10 +79,13 @@ impl Http {
         if !cmd.timeout.is_finite() || cmd.timeout <= 0.0 {
             fail(&mut out, "transport", "TimeoutError", true);
             out.completed_ns = Some(now());
-            return out;
+            let _ = result.send(out);
+            return;
         }
         let deadline = Instant::now() + Duration::from_secs_f64(cmd.timeout);
         let mut response = None;
+        let mut connection = None;
+        let mut pool = None;
         let mut decode_error = None;
         let mut scenario_at = None;
         let mut scenario_deadline = None;
@@ -103,26 +105,62 @@ impl Http {
                     return;
                 }
             };
-            let method = match reqwest::Method::from_bytes(cmd.method.as_bytes()) {
+            let parsed = (|| {
+                let mut url = Url::parse(&cmd.url).map_err(std::io::Error::other)?;
+                if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                    return Err(std::io::Error::other("invalid URL"));
+                }
+                url.set_fragment(None);
+                let method =
+                    Method::from_bytes(cmd.method.as_bytes()).map_err(std::io::Error::other)?;
+                let mut headers = HeaderMap::new();
+                for (key, value) in &cmd.headers {
+                    headers.insert(
+                        header::HeaderName::from_bytes(key.as_bytes())
+                            .map_err(std::io::Error::other)?,
+                        value.parse().map_err(std::io::Error::other)?,
+                    );
+                }
+                if !url.username().is_empty() || url.password().is_some() {
+                    let user =
+                        percent_encoding::percent_decode_str(url.username()).decode_utf8_lossy();
+                    let password =
+                        percent_encoding::percent_decode_str(url.password().unwrap_or(""))
+                            .decode_utf8_lossy();
+                    let credentials = base64::engine::general_purpose::STANDARD
+                        .encode(format!("{user}:{password}"));
+                    headers.entry(header::AUTHORIZATION).or_insert(
+                        format!("Basic {credentials}")
+                            .parse()
+                            .map_err(std::io::Error::other)?,
+                    );
+                    let _ = url.set_username("");
+                    let _ = url.set_password(None);
+                }
+                if !headers.contains_key(header::RANGE) {
+                    headers
+                        .entry(header::ACCEPT_ENCODING)
+                        .or_insert(http::HeaderValue::from_static("gzip"));
+                }
+                headers
+                    .entry(header::ACCEPT)
+                    .or_insert(http::HeaderValue::from_static("*/*"));
+                headers.entry(header::CONTENT_LENGTH).or_insert(
+                    cmd.body_length
+                        .to_string()
+                        .parse()
+                        .map_err(std::io::Error::other)?,
+                );
+                Ok::<_, std::io::Error>((url, method, headers))
+            })();
+            let (mut url, mut method, mut headers) = match parsed {
                 Ok(v) => v,
                 Err(_) => {
                     fail(&mut out, "transport", "InvalidRequest", false);
                     return;
                 }
             };
-            let mut request = client
-                .request(method, &cmd.url)
-                .body(bytes::Bytes::from(body));
-            for (key, value) in &cmd.headers {
-                request = request.header(key, value);
-            }
-            let request = match request.build() {
-                Ok(v) => v,
-                Err(_) => {
-                    fail(&mut out, "transport", "InvalidRequest", false);
-                    return;
-                }
-            };
+            pool = Some(client.clone());
             if cancel.is_cancelled() || Instant::now() >= deadline {
                 return;
             }
@@ -131,13 +169,98 @@ impl Http {
             if let Some(sender) = started {
                 let _ = sender.send(at);
             }
-            let received = match client.execute(request).await {
-                Ok(v) => v,
-                Err(_) => {
+            let mut request_body = body;
+            let mut redirects = 0;
+            let received = loop {
+                let sent = async {
+                    connection = Some(client.acquire(&url).await?);
+                    connection
+                        .as_mut()
+                        .unwrap()
+                        .send(&url, method.clone(), headers.clone(), &request_body)
+                        .await
+                }
+                .await;
+                let mut received = match sent {
+                    Ok(v) => v,
+                    Err(_) => {
+                        fail(&mut out, "transport", "TransportError", true);
+                        out.completed_ns = Some(now());
+                        return;
+                    }
+                };
+                let status = received.status().as_u16();
+                if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    break received;
+                }
+                let next = received
+                    .headers
+                    .get(header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| url.join(v).ok());
+                let Some(mut next) = next else {
+                    break received;
+                };
+                redirects += 1;
+                if redirects >= 10 || !matches!(next.scheme(), "http" | "https") {
                     fail(&mut out, "transport", "TransportError", true);
                     out.completed_ns = Some(now());
                     return;
                 }
+                next.set_fragment(None);
+                if next.host_str() != url.host_str()
+                    || next.port_or_known_default() != url.port_or_known_default()
+                {
+                    for name in [
+                        header::AUTHORIZATION,
+                        header::COOKIE,
+                        header::PROXY_AUTHORIZATION,
+                        header::WWW_AUTHENTICATE,
+                    ] {
+                        headers.remove(name);
+                    }
+                }
+                headers.remove(header::HOST);
+                if !(url.scheme() == "https" && next.scheme() == "http") {
+                    let mut referer = url.clone();
+                    let _ = referer.set_username("");
+                    let _ = referer.set_password(None);
+                    if let Ok(value) = referer.as_str().parse() {
+                        headers.insert(header::REFERER, value);
+                    }
+                } else {
+                    headers.remove(header::REFERER);
+                }
+                if ((status == 301 || status == 302) && method == Method::POST)
+                    || (status == 303 && method != Method::GET && method != Method::HEAD)
+                {
+                    method = Method::GET;
+                    request_body.clear();
+                    for name in [
+                        header::CONTENT_TYPE,
+                        header::CONTENT_LENGTH,
+                        header::TRANSFER_ENCODING,
+                        header::CONTENT_ENCODING,
+                    ] {
+                        headers.remove(name);
+                    }
+                }
+                let reusable = tokio::time::timeout(Duration::from_millis(100), async {
+                    if !received.drain().await {
+                        return false;
+                    }
+                    connection.as_ref().unwrap().upload_finished().await;
+                    true
+                })
+                .await
+                .unwrap_or(false);
+                let previous = connection.take().unwrap();
+                if reusable {
+                    client.put(previous).await;
+                } else {
+                    previous.close().await;
+                }
+                url = next;
             };
             let status = received.status().as_u16();
             out.http_status = Some(status);
@@ -300,25 +423,35 @@ impl Http {
                 );
             }
         }
-        // Facts are frozen before bounded connection-reuse cleanup.
-        if out.status == "succeeded" {
-            if let Some(response) = response.take() {
+        // Facts are frozen before bounded reuse cleanup or connection task shutdown.
+        let succeeded = out.status == "succeeded";
+        let _ = result.send(out);
+        let mut reusable = false;
+        if succeeded {
+            if let Some(response) = response.as_mut() {
                 let cleanup_deadline = deadline.min(Instant::now() + Duration::from_millis(100));
-                tokio::select! {
-                    _ = cancel.cancelled() => {},
-                    _ = sleep_until(cleanup_deadline) => {},
-                    _ = drain(response) => {},
-                }
+                reusable = tokio::select! {
+                    _ = cancel.cancelled() => false,
+                    _ = sleep_until(cleanup_deadline) => false,
+                    value = async {
+                        if !response.drain().await { return false; }
+                        if let Some(connection) = connection.as_ref() { connection.upload_finished().await; }
+                        true
+                    } => value,
+                };
             }
         }
-        out
+        drop(response);
+        if let Some(connection) = connection {
+            if reusable {
+                pool.unwrap().put(connection).await;
+            } else {
+                connection.close().await;
+            }
+        }
     }
 }
-async fn drain(response: Response) {
-    let stream = response.bytes_stream().map_err(std::io::Error::other);
-    let mut reader = tokio_util::io::StreamReader::new(stream).take(65536);
-    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
-}
+
 fn fail(out: &mut Outcome, origin: &'static str, error: &str, retryable: bool) {
     out.status = "failed";
     out.error_origin = Some(origin);

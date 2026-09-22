@@ -1,6 +1,6 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rustprocess::Command;
+use perf_rusthttp::Command;
 #[test]
 fn rejects_invalid_protocol_inputs() {
     let mut command = Command::default();

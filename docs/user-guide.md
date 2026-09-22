@@ -28,23 +28,20 @@ SQLite 是每次 Run 的权威结果。Grafana、Trace 和 GPU 数据是诊断�
 
 - Python 3.11 或更高版本；
 - [uv](https://docs.astral.sh/uv/)；
-- Rust 1.23 或更高版本（`openai-chat` 使用独立 Rust worker）。
+- 源码安装需要 Rust 1.87.0（见固定 toolchain）；安装预编译 wheel 后运行五协议不需要 Rust/Cargo。
 
 在仓库根目录检查：
 
 ```bash
 python3 --version
 uv --version
-go version
+rustc --version
 ```
 
 安装主程序、开发依赖和 Observation 可选依赖：
 
 ```bash
 uv sync --extra observation
-cd perf_benchmark
-cargo fetch --locked
-cd ..
 ```
 
 ### 2.2 执行唯一推荐首跑命令
@@ -83,8 +80,8 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- `go: command not found`：安装 Rust 1.23+。
-- Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `cargo fetch --locked`。
+- 源码构建报告找不到 Cargo：安装固定的 Rust 1.87.0 工具链；预编译 wheel 运行无需 Cargo。
+- Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `uv sync --extra observation`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
 - tokenizer 加载失败：确认 `repository/tokenizer/qwen3-5/` 完整。
 

@@ -70,6 +70,19 @@ def test_raw_framer_rejects_truncation_and_error():
         framer.feed(b'data: {"error":{"message":"bad"}}\n\n')
 
 
+def test_raw_framer_handles_complete_events_between_fragmented_records():
+    framer = BENCH.RawFramer()
+    assert framer.feed(BENCH.EMPTY_EVENT[:9]) == 0
+    assert framer.feed(BENCH.EMPTY_EVENT[9:] + BENCH.EVENT[:7]) == 0
+    assert framer.feed(BENCH.EVENT[7:]) == 1
+    assert framer.feed(BENCH.EVENT) == 1
+    assert framer.feed(BENCH.EVENT * 2) == 2
+    assert framer.feed(b'data: {"usage":{"completion_tokens":4}}\n\n') == 0
+    assert framer.feed(b'data: [DONE]\n\n') == 0
+    assert framer.feed(BENCH.EVENT) == 0
+    framer.finish(4)
+
+
 def test_http_occupancy_uses_clipped_request_intervals():
     assert BENCH.overlap_ns(0, 30, 10, 20) == 10
     assert BENCH.overlap_ns(0, 15, 10, 20) == 5
@@ -192,10 +205,13 @@ def test_all_scenarios_use_real_components_and_exact_counts():
         assert record["fatal"] is None
         assert record["succeeded"] > 0
         assert record["failed"] == record["cancelled"] == record["accuracy_errors"] == 0
+        assert record["request_errors"] == {}
         assert record["output_chars"] == int(round(record["events_s"] * 0.5)) * len(BENCH.TEXT)
         if record["scenario"] == "raw":
+            assert record["request_preparation"] == "trial-fixture"
             assert record["network_reads_s"] > 0
         else:
+            assert record["request_preparation"] == "per-attempt"
             assert record["network_reads_s"] is None
         assert 0 <= record["average_in_flight"] <= 2
     assert by_name["full"]["scheduler_workers"] == 2
@@ -213,10 +229,11 @@ def test_all_scenarios_use_real_components_and_exact_counts():
         ("--payload-bytes", "1048576"),
     ],
 )
-def test_protocol_and_large_body_smoke(extra):
+@pytest.mark.parametrize("scenario", ["single", "raw"])
+def test_protocol_and_large_body_smoke(extra, scenario):
     completed, records = invoke(
         "--scenario",
-        "single",
+        scenario,
         "--concurrency",
         "1",
         "--repetitions",
@@ -335,7 +352,7 @@ def test_cancellation_preserves_partial_results_and_releases_resources(transport
         ("--fault", "stream"),
     ],
 )
-def test_rust_worker_uses_real_pipeline_and_fixture_semantics(extra):
+def test_native_executor_uses_real_pipeline_and_fixture_semantics(extra):
     if shutil.which("go") is None:
         pytest.skip("Reference server requires the Go toolchain")
     process, records = invoke(
@@ -418,8 +435,8 @@ def test_client_does_not_pollute_server_measurements():
             assert not any(result["cleanup"].values()), name
             if result["transport"] == "native-rust":
                 measured = result["execution_process_measurement"]
-                assert measured["cpu_seconds"]["executor"] > 0, name
-                assert result["host_and_executor_cpu_seconds"] > result["cpu_seconds"], name
+                assert measured["cpu_seconds"]["client"] > 0, name
+                assert result["client_cpu_seconds"] == measured["cpu_seconds"]["client"], name
             if name == "full":
                 assert not any(result["writer_errors"].values()), name
             assert result["average_in_flight"] >= concurrency * THROUGHPUT_MIN, name
@@ -470,3 +487,78 @@ def test_writer_overload_releases_bodies_and_preserves_committed_sqlite(transpor
     assert not any(value for key, value in record["cleanup"].items() if key != "errors")
     assert not any("BufferError" in error for error in record["cleanup"]["errors"])
     assert record["accuracy_errors"] == 0
+
+async def test_raw_observation_releases_response_without_cycle_collection():
+    import gc
+    import weakref
+    from benchmarks.raw_http import HttpTransport
+    from perf_benchmark.runtime.request import PreparedBody
+
+    async def serve(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        await reader.readexactly(2)
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    transport = HttpTransport(5)
+    await transport.prepare()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        async def request():
+            response = transport.request(
+                f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/",
+                body=PreparedBody((b"{}",), 2), headers={},
+            )
+            reference = weakref.ref(response)
+            result = BENCH.Result(end=BENCH.perf_counter_ns() + 1_000_000_000)
+            async with BENCH.ObservedRequest(response, result) as observed:
+                assert observed.status == 200
+                assert await observed.content.readany() == b"ok"
+            assert result.transport_outcomes["succeeded"] == 1
+            return reference
+
+        reference = await request()
+        assert reference() is None, "completed raw response requires cyclic GC"
+    finally:
+        if enabled:
+            gc.enable()
+        await transport.close()
+        server.close()
+        await server.wait_closed()
+
+async def test_raw_upload_leaves_body_release_to_request_owner():
+    from benchmarks.raw_http import _PreparedJsonPayload
+    from perf_benchmark.runtime.request import PreparedBody
+
+    # An async writer may still own queued buffers when write() returns.
+    class Writer:
+        def __init__(self):
+            self.pending = []
+
+        async def write(self, segment):
+            self.pending.append(segment)
+
+    view = memoryview(b"request body")
+    body = PreparedBody((view,), len(view))
+    writer = Writer()
+    try:
+        await _PreparedJsonPayload(body).write(writer)
+        assert b"".join(writer.pending) == b"request body"
+    finally:
+        body.release()
+
+
+def test_raw_failure_records_error_type_without_response_content():
+    completed, records = invoke(
+        "--scenario", "raw", "--concurrency", "1", "--repetitions", "1",
+        "--warmup", "0.05", "--duration", "0.3", "--chunks", "4",
+        "--rate", "40", "--fault", "disconnect",
+    )
+    assert completed.returncode == 1
+    assert records[0]["request_errors"] == {"ClientPayloadError": 1}
+    assert records[0]["failed"] == 1
+    assert not any(records[0]["cleanup"].values())

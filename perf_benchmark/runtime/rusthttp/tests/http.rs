@@ -1,4 +1,4 @@
-use perf_rustprocess::{http::Http, now, Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{http::Http, now, Command, Content, DecodeError, Decoder};
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -59,9 +59,17 @@ async fn parsing_and_http_cleanup_do_not_shift_measurements() {
             stream: true,
             ..Default::default()
         };
-        let result = http
-            .execute(&cmd, vec![], Box::new(Slow), CancellationToken::new(), None)
-            .await;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        http.execute(
+            &cmd,
+            vec![],
+            Box::new(Slow),
+            CancellationToken::new(),
+            None,
+            tx,
+        )
+        .await;
+        let result = rx.await.unwrap();
         assert_eq!(result.status, "succeeded");
         assert_eq!(result.samples.len(), 1);
         assert_eq!(result.completed_ns, Some(result.samples[0][1]));
@@ -80,15 +88,18 @@ async fn expired_request_has_no_start_notification() {
         timeout: 1e-12,
         ..Default::default()
     };
-    let result = Http::default()
+    let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+    Http::default()
         .execute(
             &cmd,
             vec![],
             Box::new(Slow),
             CancellationToken::new(),
             Some(tx),
+            result_tx,
         )
         .await;
+    let result = result_rx.await.unwrap();
     assert_eq!(result.error.as_deref(), Some("TimeoutError"));
     assert!(result.started_ns.is_none());
     assert!(rx.await.is_err());

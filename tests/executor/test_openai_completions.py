@@ -12,7 +12,7 @@ from perf_benchmark.runtime.request import PreparedBody
 
 
 @pytest.mark.parametrize('stream', [True, False])
-async def test_completions_transmits_token_ids_and_records_transport_facts(trial_context, stage_context, stream):
+async def test_completions_transmits_text_and_records_transport_facts(trial_context, stage_context, stream):
     received = []
     async def complete(request):
         body = await request.json()
@@ -34,8 +34,8 @@ async def test_completions_transmits_token_ids_and_records_transport_facts(trial
         plugin = OpenAICompletionsExecutor(validate({'base_url': str(server.make_url('')).rstrip('/'),
                                                     'model': 'target', 'stream': stream}))
         ctx = trial_context('executor')
-        turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":[3,7,11]}'),
-                    input_kind='tokens', requested_output_tokens=2)
+        turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":"sample text"}'),
+                    input_kind='completion', requested_output_tokens=2)
         session = Session(turns=[turn])
         session.link()
         ctx.payloads.seal()
@@ -55,7 +55,7 @@ async def test_completions_transmits_token_ids_and_records_transport_facts(trial
         finally:
             await runtime.close()
             ctx.payloads.close()
-    assert received[0]['prompt'] == [3, 7, 11]
+    assert received[0]['prompt'] == 'sample text'
     assert received[0]['max_tokens'] == 2 and received[0]['ignore_eos'] is True
     assert 'messages' not in received[0]
 

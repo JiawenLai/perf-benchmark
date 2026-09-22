@@ -7,7 +7,7 @@ from perf_benchmark.core.profiles import Continuation, RequestProfile
 from perf_benchmark.core.validation import positive_int, positive_number
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Callable
+from collections.abc import Mapping, Callable, Awaitable
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Protocol
@@ -210,7 +210,7 @@ class ExecutorRuntime(Protocol):
     async def execute_attempt(
         self, prepared: PreparedAttempt, signal: AttemptControl
     ) -> AttemptResult: ...
-    async def release(self, prepared: PreparedAttempt) -> None: ...
+    async def release(self, prepared: PreparedAttempt) -> Awaitable[None] | None: ...
     async def close_session(self, session_id: str) -> None: ...
     async def close(self) -> None: ...
 

@@ -3,6 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import mmap
 import tempfile
+import weakref
+
+
+_sealed_mappings = weakref.WeakSet()
+
+
+def _is_sealed_mapping(value):
+    return isinstance(value, mmap.mmap) and value in _sealed_mappings
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +51,8 @@ class BlobStore:
             self._mapping = mmap.mmap(
                 self._stream.fileno(), self._size, access=mmap.ACCESS_READ
             )
+        if self._mapping is not None:
+            _sealed_mappings.add(self._mapping)
         self._sealed = True
 
     def view(self, ref: PayloadRef) -> memoryview:

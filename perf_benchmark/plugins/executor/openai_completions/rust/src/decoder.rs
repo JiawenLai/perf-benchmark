@@ -1,4 +1,4 @@
-use perf_rustprocess::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, Decoder};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -21,18 +21,18 @@ struct Completion {
 }
 #[derive(Deserialize)]
 struct Choice {
-    #[serde(default, deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(default, deserialize_with = "perf_rusthttp::null_default")]
     index: i64,
     text: Option<String>,
     finish_reason: Option<String>,
 }
 #[derive(Deserialize)]
 struct Response {
-    #[serde(default, deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(default, deserialize_with = "perf_rusthttp::null_default")]
     choices: Vec<Choice>,
-    #[serde(default, deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(default, deserialize_with = "perf_rusthttp::null_default")]
     usage: BTreeMap<String, Value>,
-    #[serde(default, deserialize_with = "perf_rustprocess::error_present")]
+    #[serde(default, deserialize_with = "perf_rusthttp::error_present")]
     error: bool,
 }
 impl Decoder for Completion {

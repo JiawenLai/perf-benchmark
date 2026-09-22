@@ -58,6 +58,9 @@ class Metrics:
     def record_occupancy(self, kind, at_ns, value):
         pass
 
+    async def wait_for_headroom(self):
+        pass
+
 
 class Sink:
     def __init__(self):
@@ -139,6 +142,102 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context)
     assert request.response_completed_ns == timestamps["response_completed"]
     assert request.response_completed_ns < timestamps["executor_return"] <= request.result_ready_ns
     assert request.result_ready_ns <= timestamps["release_started"] < timestamps["release_finished"]
+
+
+async def test_result_releases_concurrency_before_body_budget(trial_context):
+    settled = []
+    started = asyncio.Queue()
+
+    class Runtime:
+        async def prepare(self):
+            pass
+
+        async def prepare_attempt(self, value):
+            return value
+
+        async def execute_attempt(self, prepared, signal):
+            started.put_nowait(prepared.session.id)
+            return AttemptResult(prepared.turn.id, prepared.attempt)
+
+        async def release(self, prepared):
+            future = asyncio.get_running_loop().create_future()
+            settled.append(future)
+            return future
+
+        async def close_session(self, session_id):
+            pass
+
+        async def close(self):
+            pass
+
+    ctx = trial_context("scheduler")
+    ctx.trial.start()
+    engine = ExecutionEngine(
+        ctx.domain_run, Runtime(), Metrics(), Sink(), ctx,
+        _strategy(concurrency=1), resource_concurrency=1,
+    )
+    await engine.open()
+    engine.open_ready_window(1)
+    sessions = [_session(f"turn-{n}") for n in range(3)]
+    for index, session in enumerate(sessions):
+        session.id = f"session-{index}"
+        session.link()
+    try:
+        first = asyncio.create_task(engine.run(sessions[0], _admission()))
+        assert await asyncio.wait_for(started.get(), 2) == "session-0"
+        await first
+        second = asyncio.create_task(engine.run(sessions[1], _admission()))
+        assert await asyncio.wait_for(started.get(), 2) == "session-1"
+        await second
+        third = asyncio.create_task(engine.run(sessions[2], _admission()))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(started.get(), .02)
+        settled[0].set_result(None)
+        assert await asyncio.wait_for(started.get(), 2) == "session-2"
+        await third
+    finally:
+        for future in settled:
+            if not future.done():
+                future.set_result(None)
+        await engine.close()
+
+
+async def test_background_body_cleanup_failure_fails_trial(trial_context):
+    settled = asyncio.get_running_loop().create_future()
+
+    class Runtime:
+        async def prepare(self):
+            pass
+
+        async def prepare_attempt(self, value):
+            return value
+
+        async def execute_attempt(self, prepared, signal):
+            return AttemptResult(prepared.turn.id, prepared.attempt)
+
+        async def release(self, prepared):
+            return settled
+
+        async def close_session(self, session_id):
+            pass
+
+        async def close(self):
+            pass
+
+    ctx = trial_context("scheduler")
+    ctx.trial.start()
+    engine = ExecutionEngine(
+        ctx.domain_run, Runtime(), Metrics(), Sink(), ctx,
+        _strategy(concurrency=1), resource_concurrency=1,
+    )
+    await engine.open()
+    engine.open_ready_window(1)
+    await engine.run(_session("turn"), _admission())
+    settled.set_exception(RuntimeError("body cleanup failed"))
+    await asyncio.sleep(0)
+    assert ctx.cancellation.is_cancelled()
+    with pytest.raises(RuntimeError, match="body cleanup failed"):
+        await engine.close()
 
 
 async def test_executor_receives_frozen_live_history_snapshots(trial_context):

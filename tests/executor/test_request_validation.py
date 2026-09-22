@@ -1,4 +1,4 @@
-"""Reject invalid configuration and payloads before starting the Rust worker."""
+"""Reject invalid configuration and payloads before creating native execution resources."""
 import json
 
 import pytest
@@ -12,7 +12,7 @@ from perf_benchmark.plugins.executor import (
 
 PROTOCOLS = [
     (openai_chat, openai_chat.OpenAIChatExecutor, 'chat'),
-    (openai_completions, openai_completions.OpenAICompletionsExecutor, 'tokens'),
+    (openai_completions, openai_completions.OpenAICompletionsExecutor, 'completion'),
     (openai_embeddings, openai_embeddings.EmbeddingsExecutor, 'embedding'),
     (openai_responses, openai_responses.ResponsesExecutor, 'responses'),
     (rerank, rerank.RerankExecutor, 'rerank'),
@@ -65,7 +65,7 @@ def test_protocol_parameters_keep_their_owned_fields_and_types(protocol, change)
 @pytest.mark.parametrize('fault', ['wrong_kind', 'non_object', 'oversized_parameters', 'auth'])
 async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, fault, trial_context, monkeypatch):
     ctx = trial_context('executor')
-    payload = b'[]' if fault == 'non_object' else b'{"input":"x","prompt":[1]}'
+    payload = b'[]' if fault == 'non_object' else b'{"input":"x","prompt":"sample"}'
     turn = Turn(id='turn', input_kind='chat' if fault == 'wrong_kind' else kind,
                 request_payload_ref=ctx.payloads.append(payload), requested_output_tokens=2,
                 profile=RequestProfile(input_items=2))
@@ -90,7 +90,7 @@ async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, faul
         else:
             with pytest.raises(ValueError, match='snapshot|JSON object|64 KiB'):
                 await runtime.prepare_attempt(value)
-        assert runtime.worker.process is None
+        assert runtime.native is None
     finally:
         await runtime.close()
         await ctx.events.close()

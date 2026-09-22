@@ -1,6 +1,6 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rustprocess::Command;
+use perf_rusthttp::Command;
 #[test]
 fn tools_reasoning_usage_and_partial_continuation() {
     let cmd = Command {

@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.plugins import register_plugin
@@ -33,7 +32,7 @@ class ResponsesExecutor(HttpRequestPlugin):
     supports_start_notifications = True
 
     async def create_runtime(self, trial, ctx):
-        return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("rust"))
+        return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation, 'openai-responses')
 
     def settings_for_trial(self, trial):
         return trial_settings(self.settings, trial, parameters)

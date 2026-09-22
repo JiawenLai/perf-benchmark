@@ -99,6 +99,22 @@ async def test_batch_writer_never_waits_when_queue_is_full() -> None:
         await writer.close()
 
 
+async def test_headroom_wait_only_delays_new_admission_and_reports_failure() -> None:
+    writer = AsyncBatchWriter(object(), capacity=8)
+    writer.queue.put_nowait("first")
+    writer.queue.put_nowait("second")
+    waiting = asyncio.create_task(writer.wait_for_headroom())
+    await asyncio.sleep(0.005)
+    assert not waiting.done()
+    assert writer.queue.get_nowait() == "first"
+    writer.queue.task_done()
+    await asyncio.wait_for(waiting, 1)
+    writer.rejection = BatchWriterOverloaded("measurement is invalid")
+    with pytest.raises(BatchWriterOverloaded):
+        await writer.wait_for_headroom()
+    writer.executor.shutdown(wait=True)
+
+
 async def test_batch_writer_closes_while_worker_is_idle() -> None:
     class Backend:
         def open(self):

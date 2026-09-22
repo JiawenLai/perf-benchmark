@@ -1,18 +1,11 @@
 """Independent aiohttp reference for the client saturation benchmark only."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from perf_benchmark.runtime.request import PreparedBody
 from time import perf_counter_ns
-from typing import AsyncIterator, Mapping
+from typing import Mapping
 
 import aiohttp
-
-
-@dataclass(frozen=True, slots=True)
-class ReceivedChunk:
-    data: bytes
-    received_ns: int
 
 
 class HttpResponse:
@@ -47,9 +40,9 @@ class HttpResponse:
     def status(self) -> int:
         return self._response.status
 
-    async def chunks(self) -> AsyncIterator[ReceivedChunk]:
-        async for data in self._response.content.iter_any():
-            yield ReceivedChunk(data, perf_counter_ns())
+    @property
+    def content(self) -> aiohttp.StreamReader:
+        return self._response.content
 
     def close(self) -> None:
         self._response.close()
@@ -62,12 +55,10 @@ class _PreparedJsonPayload(aiohttp.payload.Payload):
         self._size = body.content_length
 
     async def write(self, writer) -> None:
-        try:
-            for segment in self._segments:
-                await writer.write(segment)
-        finally:
-            self._value.release()
-            self._segments = ()
+        # write() can return with buffers still queued in the transport. The
+        # request owner releases PreparedBody after the response context closes.
+        for segment in self._segments:
+            await writer.write(segment)
 
     def decode(
         self,

@@ -14,9 +14,7 @@ from perf_benchmark.pipeline.contracts.executor import (
     ExecutorTrial,
 )
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
-from pathlib import Path
 from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
-from perf_benchmark.plugins.executor import openai_chat
 from perf_benchmark.runtime.attempt import AttemptSignal
 
 
@@ -26,7 +24,7 @@ def _plugin(settings):
 
 def _runtime(settings, ctx):
     plugin = _plugin(settings)
-    return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, Path(openai_chat.__file__).with_name("rust"))
+    return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, "openai-chat")
 
 
 def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1):
@@ -349,7 +347,9 @@ async def test_prepared_body_uses_read_only_mmap_segment(trial_context) -> None:
     assert isinstance(mmap_segment, memoryview)
     assert mmap_segment.readonly
     assert b"question" in bytes(mmap_segment)
-    mmap_segment.release()
+    with pytest.raises(BufferError):
+        mmap_segment.release()
+    await runtime.release(prepared)
 
 
 async def test_openai_stream_records_usage_without_retaining_final_body(

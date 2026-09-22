@@ -129,6 +129,9 @@ class ExecutorPlugin:
 
 正式交接对象是冻结的 `ExecutorTrial` 和 `AttemptInput`；runtime 的每个 Attempt 必须经过
 `prepare_attempt -> execute_attempt -> release`，并提供 `prepare`、`close_session` 和 `close`。
+`execute_attempt` 在协议响应事实冻结后交付结果，不等待成功请求的连接复用清理；`release`
+立即移交正文资源所有权，并可返回清理完成的 awaitable。Engine 用它归还单独的正文资源名额，
+Trial `close` 必须等待所有清理完成。取消的 Attempt 仍等待自身连接和 buffer lease 释放。
 `PreparedAttempt` 携带对应 input 与 `TurnRequestFacts`，`AttemptResult` 返回测量事实、usage、错误、
 retryability、scenario 和可选 continuation，不直接修改 Turn。
 
@@ -137,41 +140,57 @@ continuation 生命周期。`runtime/request.py` 只拥有分段正文、异步�
 具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
 Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接收时间戳和资源释放。
 
-接收时间戳在 Reqwest 交出 raw bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
+接收时间戳在 Hyper 响应层交出 bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
 协议解析继承该次读取时间。TTFT、ITL、TPOT、E2E 不包含随后发生的解析、Hook 或持久化延迟。
 
 ### Rust HTTP 执行
 
 五个 HTTP 协议的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
-`RustHttpExecutorRuntime`；其 Rust crate 提供 main，调用公共 `perf_rustprocess::run` / `http::Http::execute`，
-实现 `Decoder::feed` 与 `Decoder::finish`。协议策略保留在具体 Plugin，公共进程协议和 HTTP 生命周期
-计入核心。生产执行仅使用 Rust；Python 不提供 HTTP/SSE 解码或 Duplex 执行模板。
-测试迁移、覆盖率门槛及安装验证见 [Executor 主线清理验证](executor-cleanup-validation.md)。
+`RustHttpExecutorRuntime`。五个 Rust 协议库各自提供 Decoder；一个显式组装 crate 生成
+`perf_benchmark._native` 扩展。公共 `runtime/rusthttp` 拥有 PyO3 桥接、连接、计时和任务生命周期，全部计入核心。
+Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
-Rust worker 按 Trial 在 prepare 时通过 `cargo build --release --locked` 构建，复用 Cargo 构建缓存；
-Cargo target 存在用户缓存目录，按源码安装路径、工具链和架构隔离，每个 Trial 复制自己的可执行文件。
-编译和时钟验证完成后才进入请求执行。需要 macOS/Linux 与 Rust 1.87.0，Rust 源码、Cargo.toml、Cargo.lock 和 rust-toolchain.toml
-随 Python 包发布。首次运行需要 Rust 模块下载可达，也可预先执行 `cd perf_benchmark && cargo fetch --locked`；
-Cargo registry 配置遵循用户的 Cargo 环境。编译失败直接失败，不退回 Python。
+PyO3 暴露同步 submit/cancel、PreparedBody，以及每个 Attempt 独立的 started/result/settled
+异步通知。实际 HTTP 任务由共享 Tokio 运行时执行，每个 Trial 独立持有任务和连接池。
+协议结果冻结后立即通过该 Attempt 的 result 通知交付；started 在请求开始时单独通知。
+Python 等待被取消不会取消结果通知本身；取消 handle 后只等待该 Attempt 的资源释放。
+成功请求的连接清理和 buffer lease 释放在结果交付后继续进行，settled 通知资源可回收。
+Session 关闭启动后台清理，Trial 关闭汇合所有 HTTP 任务、正文导出和 Python 清理任务。
+终态一次性转换为 Python `NativeResult` 值对象；转换或清理失败属于工具故障，停止 Run
+并保留已提交结果。
 
-二进制帧携带命令与事实，正文作为独立长度段传输；仅当前 live Session 所需 continuation 返回 Python。
-取消独立传送，并由接收循环统一结算 pending Attempt；重复取消不跳过清理。子进程死亡属于工具故障，
-不能报告请求成功或丢弃事实后继续 Run。原 SQLite schema 及指标公式不变。
+正文通过 PyO3 buffer protocol 和 Bytes::from_owner 持有，不拼接、不做跨语言正文复制。
+仅允许不可变 bytes 或来自 sealed BlobStore 的只读连续 mmap 分段；只读 memoryview 包装 bytearray
+仍被拒绝。HTTP 按不超过 64 KiB 的共享切片发送。导出缓冲存活至网络层释放最后一个引用，
+之后才能释放 Python memoryview。无共享内存 IPC，不承诺 TLS 或内核发送零拷贝。
+
+HTTP 使用 Hyper 和显式连接任务；失败、取消或清理超限时 abort 并等待连接任务退出，
+避免未完成上传继续持有 mmap。一次连接租约属于一个 Attempt，HTTP/2 通过 TLS ALPN 协商，
+同一连接不隐式承载其他并发 Attempt；并发使用 Trial 池内的多条连接。
+可捕获的 Rust task panic 或桥接失败属于工具故障，停止 Run 并保留已提交结果。
+进程级 abort 无法保证收尾，不再提供 Worker 故障隔离。
+
+安装预编译 wheel 不需要 Cargo；源码安装由 maturin 构建 release 扩展，sdist 包含完整 workspace、
+Cargo.lock 和固定 toolchain。Trial prepare 只创建执行资源和验证时钟，不编译或下载。
+时钟仍通过 nix（macOS/Linux）与 windows-sys（Windows）访问同源计数器，三次直接调用检查
+Rust 时间是否落在 Python perf_counter_ns 的前后区间，不做偏移校准。
+CI 覆盖 Linux x86_64/aarch64、macOS x86_64/arm64、Windows x86_64 及 CPython 3.11–3.14 常规构建；
+未执行的原生平台验证必须单独声明，配置 CI 不等于已验收。
 
 `openai-chat` Executor settings 使用 `connection_scope` 控制连接生命周期：
 - `session`（默认）：每个 Session 独立连接池，同一目标最多一条连接，串行 Turn 与重试复用；
-  Session 结束后由 Engine 的 `close_session` 经 IPC 确认连接已释放，不跨 Session 复用。
+  Session 结束后由 Engine 的 `close_session` 启动后台清理，Trial `close` 汇合连接任务；不跨 Session 复用。
 - `request`：每个 Attempt 新建连接，请求结束即关闭；Turn 重试同样使用新连接。
   此模式禁用 HTTP/2，确保没有多路复用改变短连接语义。
 - `trial`：整个 Trial 共享连接池，可跨 Session 复用，Trial 收尾时释放。
 
 `base_url` 必须使用 `http://` 或 `https://`，传输由 URL 自动选择。`verify_ssl` 默认为 `false`，
 HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
-不作为模型请求参数。实现复用 Reqwest 连接池与 rustls TLS，使用系统根证书。
+不作为模型请求参数。实现使用 Hyper 连接租约与 rustls TLS，使用系统根证书。
 长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
 连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。
 
-成功请求先冻结协议完成状态和原始接收时间戳，再读完 HTTP 响应体并关闭，使连接可复用。
+成功请求先冻结协议完成状态和原始接收时间戳并独立交付结果，再在后台读完 HTTP 响应体并关闭，使连接可复用。
 `[DONE]` 与 HTTP EOF 可以分开发送；EOF 清理不产生响应 samples，也不进入 TTFT / E2E。
 清理最多读取 64 KiB、等待 100 ms，同时受请求 deadline 和父级取消约束；清理取消不改写已冻结事实。
 失败或取消的请求直接关闭响应体。达到清理上限时关闭连接，不等待服务端结束 HTTP 消息。

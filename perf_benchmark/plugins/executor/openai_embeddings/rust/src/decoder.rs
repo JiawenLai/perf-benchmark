@@ -1,4 +1,4 @@
-use perf_rustprocess::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, Decoder};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
@@ -23,9 +23,9 @@ struct Row {
 #[derive(Deserialize)]
 struct Response {
     data: Vec<Row>,
-    #[serde(default, deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(default, deserialize_with = "perf_rusthttp::null_default")]
     usage: BTreeMap<String, Option<i64>>,
-    #[serde(default, deserialize_with = "perf_rustprocess::error_present")]
+    #[serde(default, deserialize_with = "perf_rusthttp::error_present")]
     error: bool,
 }
 impl Decoder for Embedding {

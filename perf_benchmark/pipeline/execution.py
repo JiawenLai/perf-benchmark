@@ -35,6 +35,7 @@ class ExecutionEngine:
         sink,
         ctx: TrialContext,
         strategy: TurnStrategy,
+        resource_concurrency: int | None = None,
     ) -> None:
         self.domain_run = run
         self.runtime = runtime
@@ -51,6 +52,12 @@ class ExecutionEngine:
         self.cancellation_watcher: asyncio.Task[None] | None = None
         self.interruptible_tasks: set[asyncio.Task] = set()
         self.ready_slots: asyncio.Semaphore | None = None
+        self.resource_slots = (
+            asyncio.Semaphore(2 * resource_concurrency)
+            if resource_concurrency is not None else None
+        )
+        self.resource_tasks: set[asyncio.Future] = set()
+        self.resource_errors: list[BaseException] = []
         self.scheduling_fact: TrialSchedulingFact | None = None
 
     def open_ready_window(self, capacity: int) -> None:
@@ -59,6 +66,22 @@ class ExecutionEngine:
         if self.ready_slots is not None:
             raise RuntimeError("request-ready window is already open")
         self.ready_slots = asyncio.Semaphore(capacity)
+
+    def release_resource(self, settlement):
+        if self.resource_slots is None:
+            return
+        if settlement is None:
+            self.resource_slots.release()
+            return
+        task = asyncio.ensure_future(settlement)
+        self.resource_tasks.add(task)
+        def finished(value):
+            self.resource_tasks.discard(value)
+            self.resource_slots.release()
+            if not value.cancelled() and (error := value.exception()) is not None:
+                self.resource_errors.append(error)
+                self.ctx.cancellation.cancel("executor cleanup failure")
+        task.add_done_callback(finished)
 
     async def open(self) -> bool:
         self.cancellation_watcher = asyncio.create_task(self._cancel_active_tasks())
@@ -153,6 +176,10 @@ class ExecutionEngine:
         finally:
             try:
                 await self.runtime.close()
+                if self.resource_tasks:
+                    await finish_task(asyncio.gather(*tuple(self.resource_tasks), return_exceptions=True))
+                if self.resource_errors:
+                    raise self.resource_errors[0]
             except BaseException as exc:
                 await self._runtime_event(
                     lifecycle.RUNTIME_CLOSE_FAILED,
@@ -258,7 +285,6 @@ class ExecutionEngine:
 
     async def _finish_turn(self, turn: Turn, trace=None) -> None:
         self.metrics.record_turn(turn, trace)
-        await asyncio.sleep(0)
         event_name = (
             lifecycle.TURN_COMPLETED
             if turn.status == "succeeded"
@@ -427,7 +453,7 @@ class TurnControl:
         self.signal.bind(self.task.cancel)
         prepared = None
         ticket = lease = None
-        occupied = admitted = ready_slot = pending = False
+        occupied = admitted = ready_slot = pending = resource_slot = False
         trace_context = (
             TraceContext.create(
                 ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate,
@@ -466,6 +492,10 @@ class TurnControl:
                     trace_context=trace_context,
                 )
             )
+            if engine.resource_slots is not None:
+                await engine.resource_slots.acquire()
+                resource_slot = True
+                await engine.metrics.wait_for_headroom()
             lease = await engine.strategy.attempts.admit(ticket)
             admitted = True
             if pending:
@@ -501,12 +531,19 @@ class TurnControl:
                 await engine._occupancy("request_pending", -1)
             if ready_slot:
                 engine.ready_slots.release()
-            if prepared is not None:
-                await engine.runtime.release(prepared)
-            if occupied:
-                await engine._occupancy("in_flight", -1)
-            if lease is not None:
-                lease.release()
+            settlement = None
+            try:
+                if prepared is not None:
+                    settlement = await engine.runtime.release(prepared)
+            finally:
+                if resource_slot:
+                    engine.release_resource(settlement)
+                try:
+                    if occupied:
+                        await engine._occupancy("in_flight", -1)
+                finally:
+                    if lease is not None:
+                        lease.release()
         if result is None:
             return None
         if not isinstance(result, AttemptResult) or (result.turn_id, result.attempt) != (

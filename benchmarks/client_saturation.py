@@ -99,6 +99,9 @@ class RawFramer:
         self.done = False
 
     def feed(self, data):
+        if not self.tail and not self.done and data == EVENT:
+            self.events += 1
+            return 1
         parts = (self.tail + data).split(b"\n")
         self.tail = parts.pop()
         count = 0
@@ -162,6 +165,7 @@ class Result:
     )
     body_sizes: set = field(default_factory=set)
     cleanup_errors: list = field(default_factory=list)
+    request_errors: dict = field(default_factory=dict)
     first_body_sha256: str | None = None
     start_notifications: int = 0
     notification_lag_max_ns: int = 0
@@ -255,6 +259,10 @@ class Recorder:
     def record_occupancy(self, *args):
         self._record("record_occupancy", *args)
 
+    async def wait_for_headroom(self):
+        if self.delegate is not None:
+            await self.delegate.wait_for_headroom()
+
 
 class ObservedRequest:
     def __init__(self, request, result):
@@ -268,24 +276,21 @@ class ObservedRequest:
     async def __aenter__(self):
         self.result.transport_outcomes["started"] += 1
         try:
-            response = await self.request.__aenter__()
+            await self.request.__aenter__()
         except BaseException as exc:
             self.result.transport_outcomes[
                 "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
             ] += 1
             raise
-        original_chunks = response.chunks
+        return self
 
-        async def chunks():
-            async for chunk in original_chunks():
-                self.last = chunk.received_ns
-                if self.result.contains(chunk.received_ns):
-                    self.result.reads += 1
-                    self.result.bytes += len(chunk.data)
-                yield chunk
+    @property
+    def status(self):
+        return self.request.status
 
-        response.chunks = chunks
-        return response
+    @property
+    def content(self):
+        return self.request.content
 
     async def __aexit__(self, *exc):
         outcome = (
@@ -583,6 +588,9 @@ async def client(args, url):
             executor_trial = ExecutorTrial(trial.id)
             runtime = await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
             assert isinstance(runtime, RustHttpExecutorRuntime)
+            if args.scenario == "raw":
+                from perf_benchmark.runtime.request import RequestRuntime
+                runtime = RequestRuntime(executor, runtime.settings, ctx.cancellation)
             raw_transport = None
             if sink:
                 assert metrics_runtime is not None
@@ -598,6 +606,7 @@ async def client(args, url):
                     sink,
                     trial_ctx,
                     strategy,
+                    resource_concurrency=plan.load_profile.max_concurrency,
                 )
                 await engine.open()
                 engine.open_ready_window(plan.resources.ready_capacity)
@@ -615,8 +624,8 @@ async def client(args, url):
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from benchmarks.process_probe import ProcessProbe
 
-                assert isinstance(runtime, RustHttpExecutorRuntime) and runtime.worker.process is not None
-                process_probe = ProcessProbe(runtime.worker.process.pid)
+                assert isinstance(runtime, RustHttpExecutorRuntime) and runtime.native is not None
+                process_probe = ProcessProbe()
                 resources.push_async_callback(close_resource, process_probe)
                 await process_probe.ready()
             if args.profile:
@@ -627,9 +636,14 @@ async def client(args, url):
                     if phase == "start":
                         gc_starts[generation] = perf_counter_ns()
                     elif generation in gc_starts:
+                        start, end = gc_starts.pop(generation), perf_counter_ns()
                         result.profile_samples.setdefault(f"gc_{generation}_us", []).append(
-                            (perf_counter_ns() - gc_starts.pop(generation)) / 1000
+                            (end - start) / 1000
                         )
+                        if result.contains(start):
+                            result.profile_samples.setdefault(f"measurement_gc_{generation}_us", []).append(
+                                (end - start) / 1000
+                            )
 
                 gc.callbacks.append(measured_gc)
                 resources.callback(gc.callbacks.remove, measured_gc)
@@ -683,6 +697,16 @@ async def client(args, url):
                 assert refresh.stdout is not None
                 if await asyncio.wait_for(refresh.stdout.readline(), 30) != b"ready\n":
                     raise RuntimeError("results refresh process failed to start")
+            raw_template = None
+            if args.scenario == "raw":
+                # The independent HTTP reference sends one immutable fixture.
+                # Prepare it before the load clock; production scenarios still
+                # prepare and release every Attempt through their real runtime.
+                session = make_session(ref, trial.id, args.chunks)
+                session.turns[0].start()
+                raw_template = await runtime.prepare_attempt(AttemptInput.capture(
+                    session, session.turns[0], {}, attempt=1, payloads=ctx.payloads,
+                ))
             stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
                 result.rss_initial = resident_mib()
@@ -739,7 +763,7 @@ async def client(args, url):
                     else None
                 )
 
-                async def raw_turn(session, turn, prepared):
+                async def raw_turn(prepared):
                     framer = RawFramer()
                     first_output = None
                     body = bytearray()
@@ -749,14 +773,20 @@ async def client(args, url):
                     async with request as response:
                         if response.status != 200:
                             raise RuntimeError(f"HTTP {response.status}")
-                        async for chunk in response.chunks():
+                        while data := await response.content.readany():
+                            received_ns = perf_counter_ns()
+                            request.last = received_ns
+                            in_window = result.contains(received_ns)
+                            if in_window:
+                                result.reads += 1
+                                result.bytes += len(data)
                             if args.non_stream:
-                                body.extend(chunk.data)
+                                body.extend(data)
                             else:
-                                count = framer.feed(chunk.data)
+                                count = framer.feed(data)
                                 if count and first_output is None:
-                                    first_output = chunk.received_ns
-                                if result.contains(chunk.received_ns):
+                                    first_output = received_ns
+                                if in_window:
                                     result.events += count
                                     result.chars += count * len(TEXT)
                         if args.non_stream:
@@ -785,6 +815,18 @@ async def client(args, url):
                         if first_output is not None:
                             result.ttft.append((first_output - request.request_started_ns) / 1e6)
 
+                async def raw_worker():
+                    assert raw_template is not None
+                    while perf_counter_ns() < result.end and not ctx.cancellation.is_cancelled():
+                        try:
+                            await raw_turn(raw_template)
+                        except Exception as exc:
+                            kind = type(exc).__name__
+                            result.request_errors[kind] = result.request_errors.get(kind, 0) + 1
+                            result.failed += 1
+                            ctx.cancellation.cancel("client benchmark request failed")
+                            break
+
                 async def worker():
                     while perf_counter_ns() < result.end and not ctx.cancellation.is_cancelled():
                         session = make_session(ref, trial.id, args.chunks, args.scenario == "multi")
@@ -802,30 +844,26 @@ async def client(args, url):
                                         payloads=ctx.payloads,
                                     )
                                 )
-                                if args.scenario == "raw":
-                                    await raw_turn(session, turn, prepared)
-                                else:
-                                    value = await runtime.execute_attempt(
-                                        prepared,
-                                        AttemptSignal(AttemptPlan()),
-                                    )
-                                    turn.measurements.request, turn.usage = (
-                                        value.request,
-                                        value.usage,
-                                    )
-                                    await emit_attempt_observations(trial_ctx, session, value)
-                                    if value.status != "succeeded":
-                                        raise RuntimeError(value.error)
-                                    if value.continuation_payload is not None:
-                                        history[turn.id] = Continuation(value.continuation_payload, value.continuation_profile)
-                                    turn.succeed()
-                                    recorder.record_turn(turn, value.trace)
+                                value = await runtime.execute_attempt(
+                                    prepared,
+                                    AttemptSignal(AttemptPlan()),
+                                )
+                                turn.measurements.request, turn.usage = (
+                                    value.request,
+                                    value.usage,
+                                )
+                                await emit_attempt_observations(trial_ctx, session, value)
+                                if value.status != "succeeded":
+                                    raise RuntimeError(value.error)
+                                if value.continuation_payload is not None:
+                                    history[turn.id] = Continuation(value.continuation_payload, value.continuation_profile)
+                                turn.succeed()
+                                recorder.record_turn(turn, value.trace)
                             except Exception as exc:
-                                turn.fail(type(exc).__name__)
-                                if args.scenario == "raw":
-                                    result.failed += 1
-                                else:
-                                    recorder.record_turn(turn)
+                                kind = type(exc).__name__
+                                result.request_errors[kind] = result.request_errors.get(kind, 0) + 1
+                                turn.fail(kind)
+                                recorder.record_turn(turn)
                                 ctx.cancellation.cancel("client benchmark request failed")
                                 break
                             finally:
@@ -866,7 +904,8 @@ async def client(args, url):
                             expected_turns=1,
                         )
                     else:
-                        await asyncio.gather(*(worker() for _ in range(args.concurrency)))
+                        work = raw_worker if args.scenario == "raw" else worker
+                        await asyncio.gather(*(work() for _ in range(args.concurrency)))
                     if sink:
                         assert engine is not None and collector is not None and metrics_runtime is not None
                         trial.finish()
@@ -926,6 +965,8 @@ async def client(args, url):
     probe_stats = process_probe.stats if process_probe else None
     return {
         "scenario": args.scenario,
+        "request_errors": result.request_errors,
+        "request_preparation": "trial-fixture" if args.scenario == "raw" else "per-attempt",
         "observation": bool(observation),
         "start_notifications_enabled": args.start_notifications,
         "start_notifications": result.start_notifications,
@@ -948,6 +989,7 @@ async def client(args, url):
         "first_body_sha256": result.first_body_sha256,
         "profile": args.profile,
         "transport": "python" if args.scenario == "raw" else "native-rust",
+        "execution_architecture": "python" if args.scenario == "raw" else "pyo3-in-process",
         "writer_batch_size": args.writer_batch_size,
         "requests_s": result.requests / duration,
         "events_s": result.events / duration,
@@ -960,7 +1002,7 @@ async def client(args, url):
         "cpu_seconds": cpu,
         "cpu_cores": cpu / duration,
         "execution_process_measurement": probe_stats,
-        "host_and_executor_cpu_seconds": sum(probe_stats["cpu_seconds"].values()) if probe_stats is not None else None,
+        "client_cpu_seconds": sum(probe_stats["cpu_seconds"].values()) if probe_stats is not None else None,
         "rss_high_water_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         / (1024**2 if sys.platform == "darwin" else 1024),
         "rss_high_water_samples_mib": result.rss_samples,
@@ -997,8 +1039,8 @@ async def client(args, url):
         "cleanup": {
             "ready_requests": 0,
             "http_open": raw_transport is not None and raw_transport._session is not None,
-            "execution_open": hasattr(runtime, "worker") and runtime.worker.process is not None and runtime.worker.process.returncode is None,
-            "execution_pending": len(runtime.worker.pending) if hasattr(runtime, "worker") else 0,
+            "execution_open": isinstance(runtime, RustHttpExecutorRuntime) and runtime.native is not None and not runtime.native.closed,
+            "execution_pending": runtime.native.active_count if isinstance(runtime, RustHttpExecutorRuntime) and runtime.native is not None else 0,
             "errors": result.cleanup_errors,
         },
         "profile_samples_p99": {k: percentile(v) for k, v in result.profile_samples.items()},

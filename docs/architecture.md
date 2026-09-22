@@ -117,13 +117,17 @@ Context 不携带 settings；`RunContext` 只保存已绑定 Stage 和公共运�
 
 ## 执行内存与多轮历史
 
-Scheduler 配置 `max_concurrency=C` 时，ready window 容量为 C；最多同时存在 C 个
-in-flight body 和 C 个 ready body，因此发送工作集约为 `2 × C × request body`。
+Scheduler 配置 `max_concurrency=C` 时，ready window 容量为 C；Executor 的执行中与
+后台清理中正文共用 `2 × C` 个资源名额，另有最多 C 个 ready body，因此峰值发送工作集约为
+`3 × C × request body`。响应结果交付后立即释放调度并发名额；正文资源名额仅在原生 buffer
+lease 释放后归还。资源额度耗尽时，新 Attempt 在开始前异步等待，不延迟已完成结果。
+有并发上限的负载还在新 Attempt 准入前检查 Metrics writer 的容量余量；该检查仅在队列
+积压时异步等待，已完成 Attempt 的事实提交继续使用原有满队列即失败的可靠路径。
 无 Scheduler 并发上限时不创建隐式 semaphore，ready 容量为 `max_pending_requests`，实际
-in-flight body 由 rate 和服务时间自然决定。没有更前置的正文预取层。
+in-flight 与后台清理正文由 rate 和服务时间自然决定，没有严格内存峰值保证。没有更前置的正文预取层。
 
 Executor 将 BlobStore 的 mmap slice 直接放入 `PreparedBody.segments`，由 HTTP socket 反压发送，
-不会先拼成一个完整 Python `bytes`；openai-chat 的 Rust worker 另有一份当前请求正文缓冲。recorded continuation 从 BlobStore 读取；live continuation
+不会先拼成一个完整 Python `bytes`；Rust 通过导出缓冲租约共享当前请求正文，不额外复制完整正文。recorded continuation 从 BlobStore 读取；live continuation
 只保存在当前 Session 执行的私有字典中，Session 成功、失败或取消后立即清空。
 
 `Turn` 不保存 response body 或 response PayloadRef。`AttemptInput` 是 runtime 的冻结输入，
@@ -183,21 +187,19 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 ## 请求接收与解析
 
 五个 HTTP 协议每个 Trial 使用当前协议的独立 Rust 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
-Metrics 与 Saver；Rust 公共 Host (`runtime/rustprocess`) 拥有 Reqwest 连接池、请求发送、原始 bytes
-读取打点、SSE 分帧与传输取消；具体协议目录的 Rust decoder 拥有 JSON、usage、工具调用、完成标记和
-continuation。Python 的 `runtime/request.py` 只负责分段正文、请求准备、Trace 传播与释放。
+Metrics 与 Saver；Rust 公共 Host (`runtime/rusthttp`) 拥有 Hyper 连接池、请求发送、原始 bytes
+时间戳、SSE framing、取消和清理，具体协议 crate 拥有 Decoder。PyO3 扩展与 Python 运行在同一进程。
 
-Python 将 `PreparedBody.segments` 以 64 KiB 分段写入有反压的二进制 IPC，不拼接或 Base64 编码。
-Rust 为当前 Attempt 接收一份正文缓冲，再由 Reqwest 发送。Scheduler 的 active/ready window 仍是唯一
-请求数量边界；这会额外增加约 active C × request body 的 Rust 正文工作集。响应正文只在当前 Rust
-Attempt 内解析；完成后仅传回请求事实、trace、usage 及确有后续 live Turn 时的 continuation。
-独立控制 socket 发送取消，正文传输不会阻塞取消通知。父进程取消后仍等待响应结算与正在发送的正文
-完成或进程失败，再释放 mmap view；worker 异常退出使 Run 失败，已提交 SQLite 结果保留。
+Python 的 PreparedBody 分段通过只读 buffer export 交给 Rust，Bytes owner 保持导出对象及 mmap 存活。
+仅接收不可变 bytes 与 sealed BlobStore 分段，不建立 IPC 正文副本；admission 与 ready window 保持不变。
+取消时 Rust 终止并等待对应连接任务，释放全部正文引用后返回结果。SessionRunner 继续独占 continuation；
+SQLite 和日志不保存响应正文。可捕获的任务失败使 Run 失败，进程级崩溃不具备隔离保证。
 
-Rust 在 `Reqwest Response::chunk()` 返回原始 bytes 后立即打点。macOS 使用 CLOCK_UPTIME_RAW，Linux 使用
-CLOCK_MONOTONIC，与 CPython perf_counter_ns 共用纳秒时钟；启动时用三次往返区间验证，失败立即终止，
-不使用近似 IPC 偏移投影。时间表示应用读取 bytes，不表示网卡或内核收包；Rust 的调度、缓冲和前序解析
-仍可能推迟下一次读取。当前事件的 TTFT/ITL/TPOT/E2E 不包含随后发生的解析、IPC、Hook 或数据库处理。
+Rust 在取得 HTTP body bytes 后立即打点，再解析 SSE/JSON；gzip 在传输库解码。
+macOS 使用 CLOCK_UPTIME_RAW，Linux 使用 CLOCK_MONOTONIC（nix）；Windows 使用 windows-sys QPC。
+与 Python perf_counter_ns 共用时钟，prepare 时三次直接调用验证同源，不校准偏移。
+时间表示应用读取 bytes，不是网卡或内核收包；Rust 的调度、缓冲和前序解析仍可能推迟下一次读取。
+当前事件的 TTFT/ITL/TPOT/E2E 不包含随后发生的解析、Python 结果转换、Hook 或数据库处理。
 按输出数和首输出后延迟的 AttemptPlan 在 Rust 内触发、决策和施加；外部取消保留 Python 决策时间及 Rust
 实际施加时间。Engine 继续拥有 result_ready_ns 和最终领域状态。
 

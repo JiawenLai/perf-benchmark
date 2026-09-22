@@ -71,6 +71,17 @@ class AsyncBatchWriter(Generic[_Published]):
     def submit(self, item: object) -> None:
         self.submit_many((item,))
 
+    async def wait_for_headroom(self) -> None:
+        # Leave room for a wave of terminal facts before admitting more work.
+        limit = max(1, self.queue.maxsize // 4)
+        while True:
+            self._raise_error()
+            if self.closed:
+                raise RuntimeError("batch writer is closed")
+            if self.queue.qsize() < limit:
+                return
+            await asyncio.sleep(0.001)
+
     def submit_many(self, items: Collection[object]) -> None:
         if self.closed:
             raise RuntimeError("batch writer is closed")

@@ -634,25 +634,33 @@ async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(
         assert connection.execute("SELECT count(*) FROM turns").fetchone() == (0,)
 
 
-async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_path):
+async def test_native_execution_failure_fails_run_and_keeps_committed_turn(tmp_path):
     from perf_benchmark.plugins import create_registry
     from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor
-    from perf_benchmark.runtime.rust_executor import RustWorkerError
 
     runtimes = []
+    native_failure = asyncio.Event()
 
     class Captured(OpenAIChatExecutor):
         async def create_runtime(self, trial, ctx):
             runtime = await super().create_runtime(trial, ctx)
+            execute = runtime.execute_attempt
+            async def injected_failure(prepared, signal):
+                result = await execute(prepared, signal)
+                if native_failure.is_set():
+                    ctx.cancellation.cancel("native task failure")
+                    raise RuntimeError("native task failure")
+                return result
+            runtime.execute_attempt = injected_failure
             runtimes.append(runtime)
             return runtime
 
     registry = create_registry()
     registry.register(
-        stage="executor", name="captured", description="capture managed worker",
+        stage="executor", name="captured", description="capture native execution",
         settings_parser=registry.resolve("executor", "openai-chat").settings_parser,
     )(Captured)
-    source, database = tmp_path / "worker.jsonl", tmp_path / "worker.db"
+    source, database = tmp_path / "native.jsonl", tmp_path / "native.db"
     source.write_text("".join(json.dumps({
         "id": f"request-{index}", "token_name": f"session-{index}",
         "created": "2026-09-03T00:00:00Z", "messages": [{"role": "user", "content": "question"}],
@@ -675,9 +683,8 @@ async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_pat
         async with asyncio.timeout(5):
             while not await asyncio.to_thread(committed):
                 await asyncio.sleep(.01)
-        process = runtimes[0].worker.process
-        assert process is not None
-        process.kill()
+        native_failure.set()
+        await runtimes[0].native.close()
         await finished.wait()
         return web.Response()
 
@@ -689,7 +696,7 @@ async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_pat
         config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 2}
         config["pipeline"]["executor"]["plugin"] = "captured"
         try:
-            with pytest.raises(RustWorkerError):
+            with pytest.raises(RuntimeError, match="native task failure"):
                 await asyncio.wait_for(Coordinator(registry).execute(config, base_dir=tmp_path), 15)
         finally:
             finished.set()
@@ -697,8 +704,8 @@ async def test_execution_worker_death_fails_run_and_keeps_committed_turn(tmp_pat
         assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
         assert connection.execute("SELECT count(*) FROM turns WHERE status='succeeded'").fetchone() == (1,)
     assert calls == 2
-    assert runtimes[0].worker.pending == {}
-    assert runtimes[0].worker.process.returncode is not None
+    assert runtimes[0].native.active_count == 0
+    assert runtimes[0].native.closed
 
 
 async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, tokenizer_path):

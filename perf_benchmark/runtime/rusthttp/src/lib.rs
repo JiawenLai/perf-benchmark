@@ -1,8 +1,11 @@
+pub mod binding;
+mod body;
 pub mod http;
 pub mod sse;
-pub mod wire;
+mod transport;
+pub mod types;
 use std::collections::BTreeMap;
-pub use wire::Command;
+pub use types::Command;
 
 #[derive(Default)]
 pub struct Content {
@@ -27,33 +30,38 @@ pub trait Decoder: Send {
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<(i64, bool), DecodeError>;
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>);
 }
+#[cfg(unix)]
 pub fn now() -> i64 {
+    use nix::time::{clock_gettime, ClockId};
     #[cfg(target_os = "macos")]
-    let clock = libc::CLOCK_UPTIME_RAW;
-    #[cfg(target_os = "linux")]
-    let clock = libc::CLOCK_MONOTONIC;
-    let mut value = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // The selected OS clock is the same one used by CPython perf_counter_ns.
-    assert_eq!(unsafe { libc::clock_gettime(clock, &mut value) }, 0);
-    value.tv_sec * 1_000_000_000 + value.tv_nsec
-}
-pub fn run(factory: fn(&Command) -> Box<dyn Decoder>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    // Keep IPC on a scheduler worker so each body read need not wake the
-    // separate block_on thread through its condition variable.
-    let result = runtime.block_on(async { tokio::spawn(wire::serve(factory)).await });
-    if !matches!(result, Ok(Ok(()))) {
-        eprintln!("execution worker failed");
-        std::process::exit(1);
-    }
+    let clock = ClockId::from_raw(nix::libc::CLOCK_UPTIME_RAW);
+    #[cfg(not(target_os = "macos"))]
+    let clock = ClockId::CLOCK_MONOTONIC;
+    let value = clock_gettime(clock).expect("monotonic clock unavailable");
+    value.tv_sec() * 1_000_000_000 + value.tv_nsec()
 }
 
+#[cfg(windows)]
+pub fn now() -> i64 {
+    use std::sync::LazyLock;
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
+    static FREQUENCY: LazyLock<i64> = LazyLock::new(|| {
+        let mut frequency = 0;
+        // SAFETY: the API writes one i64 to this live local variable.
+        assert_ne!(unsafe { QueryPerformanceFrequency(&mut frequency) }, 0);
+        assert!(frequency > 0);
+        frequency
+    });
+    let frequency = *FREQUENCY;
+    let mut ticks = 0;
+    // SAFETY: the API writes one i64 to this live local variable.
+    assert_ne!(unsafe { QueryPerformanceCounter(&mut ticks) }, 0);
+    // CPython uses this same counter and integer conversion, without an IPC offset.
+    i64::try_from(i128::from(ticks) * 1_000_000_000 / i128::from(frequency))
+        .expect("performance clock overflow")
+}
 // Optional JSON containers treat null as absent, without making missing usage
 // look like a measured zero.
 pub fn null_default<'de, T, D>(deserializer: D) -> Result<T, D::Error>

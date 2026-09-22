@@ -1,8 +1,7 @@
-"""Token-ID completions; snapshots pass through the existing mmap/Rust path."""
+"""Text completions; snapshots pass through the existing mmap/Rust path."""
 
 from dataclasses import replace
 from collections.abc import Mapping
-from pathlib import Path
 from urllib.parse import urlsplit
 import os
 
@@ -63,13 +62,13 @@ def _parameters(parameters):
 
 
 @register_plugin(stage="executor", name="openai-completions",
-                 description="OpenAI token-ID completions with fixed output targets", settings_parser=validate)
+                 description="OpenAI text completions with fixed output targets", settings_parser=validate)
 class OpenAICompletionsExecutor(HttpRequestPlugin):
     supports_start_notifications = True
 
     async def create_runtime(self, trial, ctx):
         return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation,
-                                     Path(__file__).with_name("rust"))
+                                     'openai-completions')
 
     def settings_for_trial(self, trial):
         settings = thaw_snapshot(self.settings)
@@ -82,8 +81,8 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
 
     def build_request(self, value, settings):
         turn = value.turn
-        if turn.input_kind != "tokens" or turn.context_mode != "snapshot":
-            raise ValueError("openai-completions requires a token-ID snapshot")
+        if turn.input_kind != "completion" or turn.context_mode != "snapshot":
+            raise ValueError("openai-completions requires a text completion snapshot")
         parameters = dict(settings["request_defaults"])
         maximum = turn.requested_output_tokens
         if maximum is None:
@@ -105,7 +104,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             payload = value.payloads.view(turn.request_payload_ref)
             try:
                 if len(payload) < 2 or payload[0] != 123 or payload[-1] != 125:
-                    raise ValueError("token snapshot must be a JSON object containing prompt")
+                    raise ValueError("completion snapshot must be a JSON object containing prompt")
                 prefix, inner = encoded[:-1] + b",", payload[1:-1]
                 result = PreparedBody((prefix, inner, b"}"), len(prefix) + len(inner) + 1)
             finally:

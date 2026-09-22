@@ -4,7 +4,6 @@ import orjson
 from copy import deepcopy
 import hmac
 import secrets
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import thaw_snapshot
@@ -92,7 +91,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
 
     async def create_runtime(self, trial, ctx):
         return _ChatRuntime(
-            self, self.settings_for_trial(trial), ctx.cancellation, Path(__file__).with_name("rust"),
+            self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat',
         )
 
     def settings_for_trial(self, trial: ExecutorTrial):

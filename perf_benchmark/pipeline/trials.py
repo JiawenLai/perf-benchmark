@@ -181,6 +181,7 @@ class TrialController:
                         self.sink,
                         trial_ctx,
                         strategy,
+                        resource_concurrency=plan.load_profile.max_concurrency,
                     )
                     close_engine = own(resources, engine.close)
                     self.diagnostics = engine.diagnostics

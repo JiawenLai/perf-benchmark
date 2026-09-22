@@ -1,4 +1,4 @@
-use perf_rustprocess::sse::Framer;
+use perf_rusthttp::sse::Framer;
 #[test]
 fn every_boundary_and_partial_eof() {
     let input =

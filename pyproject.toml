@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=69"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
 
 [project]
 name = "perf-benchmark"
@@ -21,7 +21,7 @@ dependencies = [
     "rich>=13.9",
     "transformers>=4.57,<5",
     "jinja2>=3.1.6",
-    "uvloop>=0.21",
+    "uvloop>=0.21; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -40,19 +40,20 @@ gpu-deploy = [
 ]
 
 [tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "perf_benchmark/**/*.rs" }, { file = "perf_benchmark/**/Cargo.toml" }, { file = "perf_benchmark/Cargo.lock" }, { file = "perf_benchmark/rust-toolchain.toml" }]
 default-groups = ["dev"]
 
 [project.scripts]
 perf-benchmark = "perf_benchmark.app.main:console_main"
 
-[tool.setuptools.packages.find]
-include = ["perf_benchmark*"]
-
-[tool.setuptools.package-data]
-perf_benchmark = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "runtime/rustprocess/Cargo.toml", "runtime/rustprocess/src/*.rs", "plugins/executor/*/rust/Cargo.toml", "plugins/executor/*/rust/src/*.rs", "app/*.html", "plugins/exporter/html/*.html"]
-
-[tool.setuptools.exclude-package-data]
-"*" = ["*_test.go"]
+[tool.maturin]
+manifest-path = "perf_benchmark/plugins/executor/rust_bindings/Cargo.toml"
+python-source = "."
+module-name = "perf_benchmark._native"
+features = ["extension-module"]
+locked = true
+exclude = [{ path = "perf_benchmark/**/*.rs", format = "wheel" }, { path = "perf_benchmark/**/Cargo.toml", format = "wheel" }, { path = "perf_benchmark/Cargo.lock", format = "wheel" }, { path = "perf_benchmark/rust-toolchain.toml", format = "wheel" }, { path = "perf_benchmark/target/**", format = "wheel" }]
+include = ["perf_benchmark/app/*.html", "perf_benchmark/plugins/exporter/html/*.html", { path = "perf_benchmark/rust-toolchain.toml", format = "sdist" }]
 
 [tool.pytest.ini_options]
 addopts = "-ra --import-mode=importlib"

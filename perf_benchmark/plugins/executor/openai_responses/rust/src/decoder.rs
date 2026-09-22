@@ -1,4 +1,4 @@
-use perf_rustprocess::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, Decoder};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 pub fn create(_: &Command) -> Box<dyn Decoder> {
@@ -17,24 +17,24 @@ struct Responses {
 #[serde(default)]
 struct Part {
     #[serde(rename = "type")]
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     kind: String,
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     text: String,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Item {
     #[serde(rename = "type")]
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     kind: String,
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     content: Vec<Part>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Details {
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     cached_tokens: Option<i64>,
 }
 #[derive(Default, Deserialize)]
@@ -43,27 +43,27 @@ struct Usage {
     input_tokens: Option<i64>,
     output_tokens: Option<i64>,
     total_tokens: Option<i64>,
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     input_tokens_details: Details,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Response {
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     status: String,
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     output: Vec<Item>,
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     usage: Usage,
 }
 #[derive(Deserialize)]
 struct Event {
     #[serde(rename = "type")]
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     kind: String,
     delta: Option<String>,
     #[serde(default)]
-    #[serde(deserialize_with = "perf_rustprocess::null_default")]
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     response: Response,
 }
 impl Responses {

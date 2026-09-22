@@ -103,15 +103,16 @@ async def test_observed_preparation_error_does_not_poison_close(trial_context, i
         await ctx.events.close()
 
 
-async def test_worker_close_failure_still_releases_prepared_body(trial_context):
+async def test_native_close_failure_still_releases_prepared_body(trial_context):
     ctx, runtime, value = await setup_request(trial_context)
     prepared = await runtime.prepare_attempt(value)
-    runtime.worker.close = AsyncMock(side_effect=RuntimeError("worker close failed"))
+    from types import SimpleNamespace
+    runtime.native = SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("native close failed")))
     try:
         for _ in range(2):
-            with pytest.raises(RuntimeError, match="worker close failed"):
+            with pytest.raises(RuntimeError, match="native close failed"):
                 await runtime.close()
-        runtime.worker.close.assert_awaited_once()
+        runtime.native.close.assert_awaited_once()
         assert not runtime._prepared
         for part in prepared.body.segments:
             if isinstance(part, memoryview):

@@ -160,6 +160,11 @@ class MetricsCollector:
             raise RuntimeError("metrics Trial is closed")
         self.runtime.writer.submit(fact)
 
+    async def wait_for_headroom(self):
+        if self.closed or self.finalized:
+            raise RuntimeError("metrics Trial is closed")
+        await self.runtime.writer.wait_for_headroom()
+
     def _snapshot(self, turn, trace=None, result=None):
         request = result.request if result is not None else turn.measurements.request
         trace = result.trace if result is not None else trace
