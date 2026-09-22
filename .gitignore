@@ -19,6 +19,7 @@ archify/
 .agents/**/*.html
 .agents/**/*.json
 /.zvec-grep/
+/.codex/environments/
 
 # Rust build outputs
 /perf_benchmark/target/
