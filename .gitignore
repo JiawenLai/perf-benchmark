@@ -18,6 +18,11 @@ build/
 archify/
 .agents/**/*.html
 .agents/**/*.json
+/.zvec-grep/
 
 # Rust build outputs
 /perf_benchmark/target/
+
+# Native Python extension built by maturin
+/perf_benchmark/_native*.so
+/perf_benchmark/_native*.pyd
