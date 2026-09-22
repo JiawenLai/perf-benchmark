@@ -1,5 +1,7 @@
 # Rust Executor 主线清理与覆盖率
 
+> 历史 Worker 清理记录；当前执行架构见 [PyO3 验证](executor-pyo3-validation.md)。
+
 本轮以 `c09f0dc6` 的 Rust Executor 为基线，删除已经没有生产调用者的 Python 执行模板。
 这次清理不改变协议、配置、AttemptResult、SQLite schema、测量公式或性能验收门槛。
 

@@ -27,8 +27,8 @@ docker exec -it perf-benchmark bash
 ```
 
 两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
-密码不会写入镜像或提交 Git。Rust 依赖在镜像构建时通过 Cargo 下载并预热，运行时使用离线缓存。
-镜像安装锁文件中的项目和 Observation 依赖，预热 Cargo release 编译缓存；运行测试时不下载 Rust 依赖。
+密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
+镜像安装锁文件中的项目和 Observation 依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
 
 首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为
 `deploy/benchmark/config/run.yaml`；已有配置不会覆盖。数据集和 tokenizer 须由你准备，空目录不代表测试已具备条件。

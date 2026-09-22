@@ -1,5 +1,7 @@
 # Rust Executor replacement validation
 
+> 历史 Worker 实现验证记录。当前实现与验收见 [PyO3 验证](executor-pyo3-validation.md)。
+
 ## Scope and measurement boundary
 
 The production execution workers for Chat, Completions, Responses, Embeddings and
