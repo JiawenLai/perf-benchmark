@@ -110,6 +110,9 @@ Attempt Span 到 result.ready 结束；Turn Span 覆盖生命周期和重试等�
 失败 Attempt 可以拥有生命周期 Span，却没有 request.start 事件。未 admitted 对象不虚构发送事实。
 Trace 使用 Metrics 计算值、unit、availability、unavailable_reason、source 和持久化的 measurement contract，
 不重新算 TTFT/TPOT/E2E。TPOT 是首次到最后输出区间与 token 数关联的指标，不创建“TPOT 执行阶段”。
+Observer 只在 Attempt Span 上把已提交的 model、实际报告的 prompt/completion/cached token 数
+映射为适用的 `gen_ai.request.model`、`gen_ai.usage.*` 属性。请求画像没有协议及真实提供商身份，
+因此不猜测 `gen_ai.operation.name` 或 `gen_ai.provider.name`；不导出正文。
 非流式、非文本、缺 usage、单 token 等继续保留不可观测原因。ITL 仍来自既有 Metrics 统计；
 不持久化原始 chunk 或输出正文。Trace 开启且 head-sampled 时，公共 Metrics 后台处理
 为每个 Attempt 保存前 512 个输出时间戳；正式 ITL 仍使用完整原始样本。未采样请求
@@ -187,6 +190,7 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
   state_age_seconds 标记主进程状态过期；未知 CPU/RSS 删除 sample，不填零。
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
+- Run 结束后查询的 Span 丢弃与导出失败是聚合诊断计数，不能分配给某个请求；无样本不填零。
 - 本地 Prometheus 保留 24 小时；Run/Trial labels 限于诊断部署。进程释放 sample 不删除 Prometheus 历史。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
 

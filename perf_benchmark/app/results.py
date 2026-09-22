@@ -185,14 +185,17 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     page = integer(query, "timeline_page", 1, minimum=1)
     result = reader.request_page(
         run_id, scope="attempt", trial_id=trial, turn_id=selected if detail else choice(query, "turn_id"),
-        status=choice(query, "status"), from_ms=start, to_ms=end,
-        offset=(page - 1) * PAGE_SIZE, limit=PAGE_SIZE, sampled_only=True,
+        status=None if detail else choice(query, "status"),
+        from_ms=None if detail else start, to_ms=None if detail else end,
+        offset=(page - 1) * PAGE_SIZE, limit=PAGE_SIZE, sampled_only=not detail,
     )
     offset = clock["unix_ns"] - clock["monotonic_ns"]
     items, outputs, coverage = [], [], []
     for row in result["items"]:
         request = row["measurements"]
         stamps = row["output_timestamps_ns"]
+        trace = request.get("trace_context")
+        sampled = bool(trace and trace["sampled"])
         turn_label = (str(row["turn_ordinal"] + 1) if row["turn_ordinal"] is not None
                       else f'未提交（{row["turn_id"]}）')
         lane = f'Trial {row["trial_ordinal"] + 1} / Session {row["session_ordinal"] + 1} / Turn {turn_label}'
@@ -202,12 +205,12 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
             if row[key] is not None:
                 source_text += f' · {key}={row[key]}'
         captured = len(stamps)
-        truncated = captured < request["output_event_count"]
+        truncated = sampled and captured < request["output_event_count"]
         common = {"request": lane, "turn_id": row["turn_id"], "attempt": row["attempt"],
                   "trial_id": row["trial_id"], "session_id": row["session_id"], "status": row["status"],
                   "source_record": source_record, "source_order": row["source_order"],
                   "source_session_id": row["source_session_id"], "source_turn_id": row["source_turn_id"],
-                  "trace_id": request["trace_context"]["trace_id"],
+                  "trace_id": trace["trace_id"] if trace else None,
                   "detail_url": dashboard("perf-run", run_id, start, end, trial=trial or "$__all",
                                           selected_turn=row["turn_id"], timeline_page=page)}
         tpot = row["metrics"].get("tpot", {})
@@ -227,7 +230,7 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
 
         streaming_text = request["response_mode"] == "stream" and request["output_kind"] == "text"
         if streaming_text:
-            interval(request["started_ns"], request["first_output_ns"], "Prefill（客户端 TTFT）")
+            interval(request["started_ns"], request["first_output_ns"], "客户端等待首输出")
         else:
             interval(request["started_ns"], request["response_completed_ns"], "非流式或非文本响应")
         previous = None
@@ -248,23 +251,27 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
         first, last, sent = request["first_output_ns"], request["last_output_ns"], request["started_ns"]
         coverage.append({**common, "captured_outputs": captured,
                          "total_outputs": request["output_event_count"], "truncated": truncated,
+                         "output_evidence": ("未创建 Trace" if trace is None else
+                                             "未采样：无逐输出细节" if not sampled else
+                                             "已采样：细节截断" if truncated else "已采样：细节完整"),
                          "tpot": tpot_value if tpot.get("availability") == "available" else None,
                          "tpot_unit": tpot.get("unit"), "tpot_reason": tpot.get("unavailable_reason"),
-                         "prefill_ms": (first - sent) / 1_000_000
+                         "first_output_wait_ms": (first - sent) / 1_000_000
                          if streaming_text and first is not None and sent is not None else None,
-                         "decode_ms": (last - first) / 1_000_000
+                         "output_receive_span_ms": (last - first) / 1_000_000
                          if streaming_text and first is not None and last is not None else None,
                          "phase_source": "client_observed" if streaming_text else "non_streaming_or_non_text",
                          "clock_uncertainty_ns": str(clock["uncertainty_ns"])})
     pages = max(1, (result["total"] + PAGE_SIZE - 1) // PAGE_SIZE)
     return {"items": sorted(items, key=lambda item: item["start"]),
             "outputs": outputs, "coverage": coverage,
-            "state": "sampled_committed_attempts", "sample_rate": settings.get("sample_rate"),
+            "state": "committed_turn_attempts" if detail else "sampled_committed_attempts",
+            "sample_rate": settings.get("sample_rate"),
             "total": result["total"], "page": page,
-            "pages": pages}
+            "pages": pages, "remaining_attempts": detail and page * PAGE_SIZE < result["total"]}
 
 
-def request_view(row, clock):
+def request_view(row, clock, slow_seconds=10):
     attempt = "attempt" in row
     measurement = row["measurements"]
     request = measurement if attempt else measurement["request"]
@@ -301,6 +308,11 @@ def request_view(row, clock):
         output[name] = metric.get("statistics", {}).get("value") if metric.get("availability") == "available" else None
         output[name + "_unit"] = metric.get("unit")
         output[name + "_reason"] = metric.get("unavailable_reason")
+    if attempt:
+        output["diagnostic_focus"] = (
+            "失败或取消" if row["status"] in {"failed", "cancelled"} else
+            "慢请求" if output["e2e"] is not None and output["e2e"] >= slow_seconds else "上下文"
+        )
     eligibility = {} if attempt else {key: measurement.get(key) for key in (
         "eligibility_started_ns", "eligibility_finished_ns", "eligibility_target_ns", "dependency_ready_ns",
     )}
@@ -464,8 +476,28 @@ class ResultsService:
         else:
             variables["turn_id"] = ""
         items = []
+        previous_ready_ns = None
+        previous_attempt = None
         for row in result["items"]:
-            item = request_view(row, observation.get("clock"))
+            item = request_view(row, observation.get("clock"),
+                                observation.get("settings", {}).get("slow_seconds", 10))
+            if operation == "attempts":
+                admitted_ns = row["measurements"].get("admitted_ns")
+                gap_ns = (admitted_ns - previous_ready_ns
+                          if admitted_ns is not None and previous_ready_ns is not None
+                          and previous_attempt == row["attempt"] - 1 else None)
+                item["retry_wait_ms"] = gap_ns / 1_000_000 if gap_ns is not None and gap_ns >= 0 else None
+                item["retry_wait_state"] = (
+                    "已观测" if item["retry_wait_ms"] is not None else
+                    "首个 Attempt" if row["attempt"] == 1 else
+                    "前一 Attempt 不在本页" if previous_attempt != row["attempt"] - 1 else "时间事实不足"
+                )
+                item["context_page_state"] = (
+                    "仍有 Attempt 未加载" if offset > 0 or offset + len(result["items"]) < result["total"]
+                    else "本 Turn 已提交 Attempt 均已加载"
+                )
+                previous_ready_ns = row["measurements"].get("result_ready_ns")
+                previous_attempt = row["attempt"]
             item["detail_url"] = dashboard("perf-run", run_id, start, end, **{
                 **variables, "selected_turn": row["turn_id"], "attempt_offset": 0, "output_page": 1,
             })

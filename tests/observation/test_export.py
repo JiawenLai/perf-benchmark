@@ -11,6 +11,7 @@ from opentelemetry.sdk.trace.export import SpanExportResult
 from prometheus_client import CollectorRegistry
 
 from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
+from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
 from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord
 from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
@@ -23,12 +24,13 @@ def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000) ->
         started_ns=1_000_000_000, first_output_ns=2_000_000_000,
         last_output_ns=3_000_000_000, response_completed_ns=4_000_000_000,
         result_ready_ns=end, trace_context=trace,
+        profile=RequestProfile(model="fixture-model"),
     )
     metric = {"unit": "s", "statistics": {"value": 3.0}, "availability": "available",
               "unavailable_reason": None, "source": "transport", "formula_version": "test-contract"}
     return {
         "turn_id": "turn", "session_id": "session", "trial_id": "trial", "attempt": attempt,
-        "status": status, "measurements": asdict(request), "usage": {"completion_tokens": 2},
+        "status": status, "measurements": asdict(request), "usage": {"prompt_tokens": 3, "completion_tokens": 2, "cached_tokens": 1},
         "metrics": {"e2e": metric, "ttft": {**metric, "statistics": {"value": 1.0}},
                     "tpot": {**metric, "unit": "ms", "statistics": {"value": 1000.0}}},
         "metadata": {"private": "SECRET"}, "error": "SECRET", "body": "SECRET",
@@ -89,6 +91,20 @@ def test_diagnostic_delay_does_not_change_metrics_or_raw_events():
     assert delayed.end_time - short.end_time == 4_000_000_000
     assert [(e.name, e.timestamp) for e in delayed.events[:-1]] == [(e.name, e.timestamp) for e in short.events[:-1]]
     assert {e.name for e in delayed.events} == {"request.start", "first_output", "last_output", "response.complete", "result.ready"}
+
+
+def test_gen_ai_attributes_only_map_reported_attempt_facts():
+    span = required_span("attempt", record(), "run")[0]
+    assert span.attributes["gen_ai.request.model"] == "fixture-model"
+    assert span.attributes["gen_ai.usage.input_tokens"] == 3
+    assert span.attributes["gen_ai.usage.output_tokens"] == 2
+    assert span.attributes["gen_ai.usage.cache_read.input_tokens"] == 1
+    assert "gen_ai.provider.name" not in span.attributes
+    unknown = record()
+    unknown["usage"] = {"prompt_tokens": None, "completion_tokens": True}
+    unknown["measurements"]["profile"] = {}
+    sparse = required_span("attempt", unknown, "run")[0]
+    assert not any(key.startswith("gen_ai.") for key in sparse.attributes)
 
 
 def test_unsent_admitted_failure_never_invents_request_start():

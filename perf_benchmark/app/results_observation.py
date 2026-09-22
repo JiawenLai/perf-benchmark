@@ -1,9 +1,10 @@
 """Read external diagnostic backends for Grafana; never derive formal results."""
 
 import asyncio
+import base64
 from time import time
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, web
 import orjson
 
 from perf_benchmark.app.results import SERVICE, choice, dashboard, time_range, unix_ms
@@ -39,6 +40,7 @@ async def coverage(request):
     items = []
     query = f'up{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0"}}'
     samples, error = [], None
+    export_series, export_error = [], None
     if observation and end >= int((time() - 86400) * 1000):
         try:
             async with ClientSession(timeout=ClientTimeout(total=4)) as client:
@@ -47,6 +49,19 @@ async def coverage(request):
                     "step": max(2, (end - start) / 200_000),
                 })
                 samples = payload["data"]["result"]
+                if settings.get("trace_enabled") and run.status in {"succeeded", "failed", "cancelled"}:
+                    export_query = '{__name__=~"perf_benchmark_trace_(dropped|export_failures)_total",benchmark_run_id=' + orjson.dumps(run_id).decode() + '}'
+                    finished = unix_ms(run.finished_at) or end
+                    export_end = min(int(time() * 1000), finished + 15_000)
+                    export_start = unix_ms(run.started_at or run.created_at) or start
+                    try:
+                        exported = await get_json(client, request.app[BACKENDS]["prometheus"] + "/api/v1/query_range", {
+                            "query": export_query, "start": export_start / 1000, "end": export_end / 1000,
+                            "step": max(2, (export_end - export_start) / 200_000),
+                        })
+                        export_series = exported["data"]["result"]
+                    except (ClientError, TimeoutError, ValueError, KeyError):
+                        export_error = "导出聚合计数不可用"
         except (ClientError, TimeoutError, ValueError, KeyError):
             error = "无可用数据：诊断后端不可达或响应无效"
     for kind, job, label in (("benchmark", "perf-benchmark", "客户端"), ("engines", "inference", "推理服务"), ("gpu", "gpu", "DCGM")):
@@ -65,8 +80,113 @@ async def coverage(request):
             "部分采集失败" if any(value == 0 for value in values) else "采集正常"
         )
         items.append({"source": label, "state": state, "observed_targets": len(series)})
-    items.append({"source": "请求 Trace", "state": "已启用（采样）" if settings.get("trace_enabled") else "未启用", "observed_targets": None})
+    try:
+        drops = sum(float(series["values"][-1][1]) for series in export_series
+                    if series["metric"].get("__name__") == "perf_benchmark_trace_dropped_total" and series.get("values"))
+        failures = sum(float(series["values"][-1][1]) for series in export_series
+                       if series["metric"].get("__name__") == "perf_benchmark_trace_export_failures_total" and series.get("values"))
+    except (KeyError, IndexError, TypeError, ValueError):
+        export_series, drops, failures = [], 0.0, 0.0
+        export_error = "导出计数响应无效"
+    trace_enabled = settings.get("trace_enabled")
+    export_state = (
+        "未启用" if not trace_enabled else
+        "运行中：未查询聚合计数" if run.status not in {"succeeded", "failed", "cancelled"} else
+        "超出保留期" if end < int((time() - 86400) * 1000) else
+        export_error or error or ("已取得聚合计数" if export_series else "未取得导出计数样本")
+    )
+    items.append({"source": "请求 Trace", "state": "已启用（采样）" if trace_enabled else "未启用",
+                  "observed_targets": None, "export_scope": "Run 聚合，不能归因单个请求",
+                  "export_state": export_state, "dropped_spans": drops if export_series else None,
+                  "export_failures": failures if export_series else None})
     return web.json_response({"items": items})
+
+
+def _span_id(value):
+    if not value:
+        return None
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (ValueError, base64.binascii.Error):
+        return None
+    return raw.hex() if len(raw) == 8 else None
+
+
+async def server_trace_evidence(request):
+    run_id = request.match_info["run_id"]
+    turn_id = choice(request.query, "turn_id")
+    if not turn_id:
+        return web.json_response({"items": [{"state": "请选择 Turn"}]})
+    service = request.app[SERVICE]
+    def read():
+        reader = service.catalog.reader(run_id)
+        run = reader.run_record(run_id)
+        observation = reader.measurements(run_id, scope="run", scope_id=run_id).get("observation", {})
+        page = reader.request_page(run_id, scope="attempt", turn_id=turn_id, limit=1000)
+        return run, observation, page
+    run, observation, page = await service.read(read)
+    state = {"turn_id": turn_id, "trace_id": None, "server_spans": None,
+             "services": None, "scope": "Tempo 诊断，不改变 SQLite 正式结果"}
+    if page["total"] == 0:
+        state["state"] = "未找到已提交 Attempt"
+        return web.json_response({"items": [state]})
+    if not observation.get("settings", {}).get("trace_enabled"):
+        state["state"] = "Trace 未启用"
+        return web.json_response({"items": [state]})
+    contexts = [row["measurements"].get("trace_context") for row in page["items"]]
+    contexts = [value for value in contexts if value]
+    if not contexts:
+        state["state"] = "未取得客户端 Trace 身份"
+        return web.json_response({"items": [state]})
+    trace_ids = {value["trace_id"] for value in contexts}
+    if len(trace_ids) != 1:
+        state["state"] = "同一 Turn 的 Trace 身份不一致"
+        return web.json_response({"items": [state]})
+    state["trace_id"] = trace_id = next(iter(trace_ids))
+    if page["total"] > len(page["items"]):
+        state["state"] = "Attempt 超出单次查询上限，父子关系未验证"
+        return web.json_response({"items": [state]})
+    if run.status not in {"succeeded", "failed", "cancelled"}:
+        state["state"] = "运行中：未查询服务端证据"
+        return web.json_response({"items": [state]})
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+            payload = await get_json(client, request.app[BACKENDS]["tempo"] + "/api/v2/traces/" + trace_id, {})
+    except ClientResponseError as exc:
+        state["state"] = "未取得服务端证据" if exc.status == 404 else "Tempo 查询失败"
+        return web.json_response({"items": [state]})
+    except (ClientError, TimeoutError, ValueError):
+        state["state"] = "Tempo 不可达或响应无效"
+        return web.json_response({"items": [state]})
+    try:
+        spans = []
+        for resource in payload["trace"]["resourceSpans"]:
+            attributes = {item["key"]: item["value"].get("stringValue") for item in resource["resource"]["attributes"]}
+            for scope in resource["scopeSpans"]:
+                for span in scope["spans"]:
+                    spans.append((_span_id(span["spanId"]), _span_id(span.get("parentSpanId")),
+                                  attributes.get("service.name"), span.get("kind")))
+        linked = {value["span_id"] for value in contexts}
+        remaining = spans
+        found = []
+        while remaining:
+            next_remaining = []
+            for span_id, parent_id, name, kind in remaining:
+                if span_id is not None and parent_id is not None and parent_id in linked:
+                    linked.add(span_id)
+                    if name != "perf-benchmark" and kind in {"SPAN_KIND_SERVER", 2}:
+                        found.append(name or "未命名服务")
+                else:
+                    next_remaining.append((span_id, parent_id, name, kind))
+            if len(next_remaining) == len(remaining):
+                break
+            remaining = next_remaining
+    except (KeyError, TypeError, ValueError, IndexError):
+        state["state"] = "Tempo Trace 响应无效"
+        return web.json_response({"items": [state]})
+    state.update(state="已取得服务端 Span" if found else "未取得服务端证据",
+                 server_spans=len(found), services=", ".join(sorted(set(found))) if found else None)
+    return web.json_response({"items": [state]})
 
 
 async def diagnostics(request):
@@ -159,5 +279,6 @@ async def annotations(request):
 def add_routes(app, prometheus_url, loki_url, tempo_url):
     app[BACKENDS] = {"prometheus": prometheus_url.rstrip("/"), "loki": loki_url.rstrip("/"), "tempo": tempo_url.rstrip("/")}
     app.router.add_get("/api/runs/{run_id}/coverage", coverage)
+    app.router.add_get("/api/runs/{run_id}/server-evidence", server_trace_evidence)
     app.router.add_get("/api/runs/{run_id}/diagnostics", diagnostics)
     app.router.add_get("/api/runs/{run_id}/annotations", annotations)

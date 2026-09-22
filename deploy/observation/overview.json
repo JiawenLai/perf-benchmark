@@ -537,7 +537,7 @@
         "w": 24,
         "h": 5
       },
-      "description": "",
+      "description": "请求 Trace 的导出失败与丢弃是 Run 聚合诊断计数，仅在 Run 结束后查询；不可归因于单个请求。无样本、后端不可达或超出保留期均保留未知状态，不填零。",
       "fieldConfig": {
         "defaults": {
           "noValue": "无可用数据"
@@ -593,6 +593,26 @@
               "selector": "observed_targets",
               "text": "观测目标数",
               "type": "number"
+            },
+            {
+              "selector": "export_state",
+              "text": "Trace 导出状态",
+              "type": "string"
+            },
+            {
+              "selector": "dropped_spans",
+              "text": "Span 丢弃总数",
+              "type": "number"
+            },
+            {
+              "selector": "export_failures",
+              "text": "导出失败总数",
+              "type": "number"
+            },
+            {
+              "selector": "export_scope",
+              "text": "证据范围",
+              "type": "string"
             }
           ],
           "pagination_mode": "none"
@@ -612,7 +632,11 @@
             "indexByName": {
               "来源": 0,
               "状态": 1,
-              "观测目标数": 2
+              "观测目标数": 2,
+              "Trace 导出状态": 3,
+              "Span 丢弃总数": 4,
+              "导出失败总数": 5,
+              "证据范围": 6
             }
           }
         }
@@ -1664,7 +1688,7 @@
       "id": 117,
       "type": "volkovlabs-variable-panel",
       "pluginVersion": "4.1.0",
-      "title": "Trace 时间线页 · 每页50个采样 Attempt",
+      "title": "Trace 时间线页 · 每页50个 Attempt（总览仅采样）",
       "transparent": true,
       "gridPos": {
         "x": 18,
@@ -1799,7 +1823,7 @@
     {
       "id": 102,
       "type": "state-timeline",
-      "title": "请求时间线 · Prefill + ITL（客户端）",
+      "title": "请求时间线 · 首输出等待 + ITL（客户端）",
       "gridPos": {
         "x": 0,
         "y": 48,
@@ -1896,7 +1920,7 @@
             {
               "type": "regex",
               "options": {
-                "pattern": "^(Prefill[\\s\\S]*)$",
+                "pattern": "^(客户端等待首输出[\\s\\S]*)$",
                 "result": {
                   "text": "$1",
                   "color": "#FF9830"
@@ -1961,7 +1985,7 @@
         },
         "perPage": 20
       },
-      "description": "一个 request 一个泳道，重试仍在同一泳道内，悬浮区分 Attempt。橙色 Prefill = 客户端 TTFT；绿色每块 = 相邻输出事件间隔，各块连续组成 Decode 区间。TPOT 直接取 Metrics 的每 token 平均值，只在悬浮显示，不另画时长。仅当每 chunk 恰好一个 token 时 TPOT 才等于 mean(ITL)。灰色表示细节未保留或协议收尾，不伪造 ITL。仅已提交的采样 Attempt；每页最多 50 个 Attempt，较多重试可能跨查询页。\n泳道按 Trial / Session / Turn 的执行序号显示（从 1 开始）。悬浮与来源表关联 Loader 输入记录及源 ID；来源记录不是文件物理行号。Turn 终态未提交时明确显示未提交与内部 ID。",
+      "description": "一个 request 一个泳道，重试仍在同一泳道内，悬浮区分 Attempt。橙色为客户端首输出等待（TTFT）；绿色每块为相邻输出事件间隔，各块连续组成客户端输出接收区间。TPOT 直接取 Metrics 的每 token 平均值，只在悬浮显示，不另画时长。仅当每 chunk 恰好一个 token 时 TPOT 才等于 mean(ITL)。灰色表示细节未保留或协议收尾，不伪造 ITL。总览仅显示已提交的采样 Attempt；选中 Turn 后读取其全部已提交 Attempt 概要，逐输出间隔仅来自已保存时间戳的 Attempt。每页最多 50 个 Attempt，跨页明确标记上下文不完整。\n泳道按 Trial / Session / Turn 的执行序号显示（从 1 开始）。悬浮与来源表关联 Loader 输入记录及源 ID；来源记录不是文件物理行号。Turn 终态未提交时明确显示未提交与内部 ID。",
       "transformations": [
         {
           "id": "organize",
@@ -6752,7 +6776,7 @@
           "id": 123,
           "type": "volkovlabs-variable-panel",
           "pluginVersion": "4.1.0",
-          "title": "输出采样页 · 每页50个采样 Attempt",
+          "title": "详情页 · 每页50个 Attempt",
           "transparent": true,
           "gridPos": {
             "x": 18,
@@ -7183,7 +7207,7 @@
             "w": 24,
             "h": 10
           },
-          "description": "分页只读取所选请求当前页的 Attempt。页大小与请求列表互相独立，指标和时间事实跟随本页。",
+          "description": "按 Attempt 顺序显示所选 Turn 的已提交结果；失败或慢请求标为诊断命中，其余提供重试上下文。间隔从前次结果就绪到本次准入计算。分页时明确提示还有未加载的 Attempt。",
           "fieldConfig": {
             "defaults": {
               "noValue": "无可用数据"
@@ -7214,6 +7238,36 @@
                         "title": "打开",
                         "url": "${__data.fields.trace_url:raw}&timezone=${__timezone}",
                         "targetBlank": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "诊断定位"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "失败或取消": {
+                            "text": "● 失败或取消",
+                            "color": "red"
+                          },
+                          "慢请求": {
+                            "text": "● 慢请求",
+                            "color": "orange"
+                          },
+                          "上下文": {
+                            "text": "上下文",
+                            "color": "gray"
+                          }
+                        }
                       }
                     ]
                   }
@@ -7276,6 +7330,26 @@
                 {
                   "selector": "status",
                   "text": "状态",
+                  "type": "string"
+                },
+                {
+                  "selector": "diagnostic_focus",
+                  "text": "诊断定位",
+                  "type": "string"
+                },
+                {
+                  "selector": "retry_wait_ms",
+                  "text": "上次结果就绪至本次准入 ms",
+                  "type": "number"
+                },
+                {
+                  "selector": "retry_wait_state",
+                  "text": "间隔证据",
+                  "type": "string"
+                },
+                {
+                  "selector": "context_page_state",
+                  "text": "上下文完整性",
                   "type": "string"
                 },
                 {
@@ -7437,6 +7511,178 @@
                       "source": "A"
                     },
                     "label": "状态",
+                    "enabled": true,
+                    "type": "auto",
+                    "aggregation": "none",
+                    "group": false,
+                    "pin": "",
+                    "footer": [],
+                    "filter": {
+                      "enabled": false,
+                      "mode": "client"
+                    },
+                    "sort": {
+                      "enabled": false,
+                      "descFirst": false
+                    },
+                    "edit": {
+                      "enabled": false
+                    },
+                    "newRowEdit": {
+                      "enabled": false
+                    },
+                    "appearance": {
+                      "wrap": false,
+                      "alignment": "start",
+                      "width": {
+                        "auto": false,
+                        "min": 40,
+                        "value": 105
+                      },
+                      "header": {
+                        "fontSize": "md"
+                      },
+                      "colors": {},
+                      "background": {
+                        "applyToRow": false
+                      }
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "诊断定位",
+                      "source": "A"
+                    },
+                    "label": "诊断定位",
+                    "enabled": true,
+                    "type": "auto",
+                    "aggregation": "none",
+                    "group": false,
+                    "pin": "",
+                    "footer": [],
+                    "filter": {
+                      "enabled": false,
+                      "mode": "client"
+                    },
+                    "sort": {
+                      "enabled": false,
+                      "descFirst": false
+                    },
+                    "edit": {
+                      "enabled": false
+                    },
+                    "newRowEdit": {
+                      "enabled": false
+                    },
+                    "appearance": {
+                      "wrap": false,
+                      "alignment": "start",
+                      "width": {
+                        "auto": false,
+                        "min": 40,
+                        "value": 105
+                      },
+                      "header": {
+                        "fontSize": "md"
+                      },
+                      "colors": {},
+                      "background": {
+                        "applyToRow": false
+                      }
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "上次结果就绪至本次准入 ms",
+                      "source": "A"
+                    },
+                    "label": "上次结果就绪至本次准入 ms",
+                    "enabled": true,
+                    "type": "auto",
+                    "aggregation": "none",
+                    "group": false,
+                    "pin": "",
+                    "footer": [],
+                    "filter": {
+                      "enabled": false,
+                      "mode": "client"
+                    },
+                    "sort": {
+                      "enabled": false,
+                      "descFirst": false
+                    },
+                    "edit": {
+                      "enabled": false
+                    },
+                    "newRowEdit": {
+                      "enabled": false
+                    },
+                    "appearance": {
+                      "wrap": false,
+                      "alignment": "start",
+                      "width": {
+                        "auto": false,
+                        "min": 40,
+                        "value": 105
+                      },
+                      "header": {
+                        "fontSize": "md"
+                      },
+                      "colors": {},
+                      "background": {
+                        "applyToRow": false
+                      }
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "间隔证据",
+                      "source": "A"
+                    },
+                    "label": "间隔证据",
+                    "enabled": true,
+                    "type": "auto",
+                    "aggregation": "none",
+                    "group": false,
+                    "pin": "",
+                    "footer": [],
+                    "filter": {
+                      "enabled": false,
+                      "mode": "client"
+                    },
+                    "sort": {
+                      "enabled": false,
+                      "descFirst": false
+                    },
+                    "edit": {
+                      "enabled": false
+                    },
+                    "newRowEdit": {
+                      "enabled": false
+                    },
+                    "appearance": {
+                      "wrap": false,
+                      "alignment": "start",
+                      "width": {
+                        "auto": false,
+                        "min": 40,
+                        "value": 105
+                      },
+                      "header": {
+                        "fontSize": "md"
+                      },
+                      "colors": {},
+                      "background": {
+                        "applyToRow": false
+                      }
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "上下文完整性",
+                      "source": "A"
+                    },
+                    "label": "上下文完整性",
                     "enabled": true,
                     "type": "auto",
                     "aggregation": "none",
@@ -8311,12 +8557,12 @@
                   "type": "string"
                 },
                 {
-                  "selector": "prefill_ms",
-                  "text": "Prefill / TTFT ms",
+                  "selector": "first_output_wait_ms",
+                  "text": "客户端首输出等待 ms",
                   "type": "number"
                 },
                 {
-                  "selector": "decode_ms",
+                  "selector": "output_receive_span_ms",
                   "text": "首至末输出区间 ms",
                   "type": "number"
                 },
@@ -8339,6 +8585,11 @@
                   "selector": "truncated",
                   "text": "细节截断",
                   "type": "boolean"
+                },
+                {
+                  "selector": "output_evidence",
+                  "text": "输出证据状态",
+                  "type": "string"
                 },
                 {
                   "selector": "clock_uncertainty_ns",
@@ -8490,19 +8741,20 @@
                   "TPOT": 7,
                   "TPOT 单位": 8,
                   "TPOT 不可用原因": 9,
-                  "Prefill / TTFT ms": 10,
+                  "客户端首输出等待 ms": 10,
                   "首至末输出区间 ms": 11,
                   "时间来源": 12,
                   "已保存输出事件": 13,
                   "输出事件总数": 14,
                   "细节截断": 15,
-                  "时钟锚点误差 ns": 16,
-                  "请求详情": 17
+                  "时钟锚点误差 ns": 17,
+                  "请求详情": 18,
+                  "输出证据状态": 16
                 }
               }
             }
           ],
-          "description": "只显示所选请求的采样输出；未选请求时为空。每页最多 50 个采样 Attempt。"
+          "description": "所选 Turn 的全部已提交 Attempt 概要；只有 head-sampled Attempt 保留逐输出时间戳。未采样与已采样后截断分别展示。每页最多 50 个 Attempt，跨页时以全部 Attempt 表的上下文完整性为准。"
         },
         {
           "id": 104,
@@ -8664,6 +8916,107 @@
               "query": "{ resource.service.name = \"perf-benchmark\" && span.benchmark.run_id = \"$run\" && span.benchmark.trial_id =~ \"${trial:regex}\" }",
               "limit": 50,
               "tableType": "traces"
+            }
+          ]
+        },
+        {
+          "id": 191,
+          "title": "所选请求 · 服务端 Trace 证据",
+          "type": "table",
+          "gridPos": {
+            "x": 0,
+            "y": 149,
+            "w": 24,
+            "h": 5
+          },
+          "description": "Run 结束后按已保存的 Trace ID 查询 Tempo。只把父子链连接到客户端 Attempt 的 SERVER Span 记为服务端证据；查询为空表示未取得证据，不表示服务端没有耗时。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据"
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "benchmark-results"
+              },
+              "type": "json",
+              "source": "url",
+              "parser": "backend",
+              "format": "table",
+              "url": "http://results:8088/api/runs/${run:percentencode}/server-evidence",
+              "url_options": {
+                "method": "GET",
+                "params": [
+                  {
+                    "key": "turn_id",
+                    "value": "${selected_turn:raw}"
+                  }
+                ]
+              },
+              "root_selector": "$.items",
+              "columns": [
+                {
+                  "selector": "state",
+                  "text": "服务端证据",
+                  "type": "string"
+                },
+                {
+                  "selector": "turn_id",
+                  "text": "Turn ID",
+                  "type": "string"
+                },
+                {
+                  "selector": "trace_id",
+                  "text": "Trace ID",
+                  "type": "string"
+                },
+                {
+                  "selector": "server_spans",
+                  "text": "已关联服务端 Span",
+                  "type": "number"
+                },
+                {
+                  "selector": "services",
+                  "text": "服务",
+                  "type": "string"
+                },
+                {
+                  "selector": "scope",
+                  "text": "范围",
+                  "type": "string"
+                }
+              ],
+              "pagination_mode": "none"
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false
+            }
+          },
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "服务端证据": 0,
+                  "Turn ID": 1,
+                  "Trace ID": 2,
+                  "已关联服务端 Span": 3,
+                  "服务": 4,
+                  "范围": 5
+                }
+              }
             }
           ]
         }

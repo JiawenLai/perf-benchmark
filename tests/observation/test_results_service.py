@@ -235,6 +235,42 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
         assert old["items"][1]["state"] == "超出 24 小时保留期"
 
 
+async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(store, monkeypatch):
+    root, _, sink, run, _ = store
+    import perf_benchmark.app.results_observation as module
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "trace_enabled": True, "targets": {}},
+    })
+    await sink.flush()
+    queries = []
+    async def prom(request):
+        queries.append(request.query["query"])
+        if "trace_(dropped|export_failures)" in request.query["query"]:
+            return web.json_response({"data": {"result": [
+                {"metric": {"__name__": "perf_benchmark_trace_dropped_total", "reason": "queue_full"},
+                 "values": [[BASE / 1000, "3"]]},
+                {"metric": {"__name__": "perf_benchmark_trace_export_failures_total"},
+                 "values": [[BASE / 1000, "1"]]},
+            ]}})
+        return web.json_response({"data": {"result": []}})
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(root, prometheus_url=str(server.make_url(""))))) as client:
+        url = f"/api/runs/{run.id}/coverage?from={BASE}&to={BASE+10000}"
+        active = await (await client.get(url)).json()
+        trace = next(item for item in active["items"] if item["source"] == "请求 Trace")
+        assert trace["export_state"] == "运行中：未查询聚合计数"
+        assert len(queries) == 1
+        run.status, run.finished_at = "succeeded", iso(BASE + 10000)
+        await sink.finalize(run)
+        final = await (await client.get(url)).json()
+        trace = next(item for item in final["items"] if item["source"] == "请求 Trace")
+        assert trace["export_state"] == "已取得聚合计数"
+        assert trace["dropped_spans"] == 3 and trace["export_failures"] == 1
+        assert trace["export_scope"] == "Run 聚合，不能归因单个请求"
+
+
 async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monkeypatch):
     root, _, _, run, _ = store
     import perf_benchmark.app.results_observation as module

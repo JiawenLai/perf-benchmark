@@ -143,6 +143,16 @@ class TraceBuilder:
             if _number(value):
                 attributes["benchmark.usage." + name] = value
         profile = request.get("profile") or {}
+        if scope == "attempt":
+            model = profile.get("model")
+            if isinstance(model, str) and model:
+                attributes["gen_ai.request.model"] = model[:256]
+            for source, target in (("prompt_tokens", "gen_ai.usage.input_tokens"),
+                                   ("completion_tokens", "gen_ai.usage.output_tokens"),
+                                   ("cached_tokens", "gen_ai.usage.cache_read.input_tokens")):
+                tokens = row.usage.get(source)
+                if type(tokens) is int and tokens >= 0:
+                    attributes[target] = tokens
         for name in ("message_count", "history_message_count", "tool_count", "text_chars",
                      "system_chars", "developer_chars", "system_tokens_estimate",
                      "developer_tokens_estimate", "body_bytes", "model", "stream",

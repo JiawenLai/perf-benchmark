@@ -1,7 +1,9 @@
 """Trace diagnostics preserve formal samples and round-trip through real SQLite/HTTP."""
+import base64
 from dataclasses import fields, replace
 
 from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import web
 import pytest
 
 from perf_benchmark.app.results import create_app
@@ -12,7 +14,9 @@ from perf_benchmark.pipeline.measurement import AttemptFact, TurnFact
 from perf_benchmark.pipeline.metrics import _MetricProcessor
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from tests.metrics.test_groups import fact
-from tests.observation.test_results_service import BASE, MONO, store
+from tests.observation.test_results_service import BASE, MONO
+
+pytest_plugins = ("tests.observation.test_results_service",)
 
 
 def attempt(sampled, *, identity="turn-001", count=600, number=1, status="succeeded"):
@@ -71,12 +75,23 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert unselected["state"] == "select_turn" and unselected["outputs"] == []
         selected = await (await client.get(url + "&detail=1&selected_turn=turn-002")).json()
         assert selected["outputs"] == []
+        assert selected["state"] == "committed_turn_attempts"
+        assert len(selected["coverage"]) == 1
+        assert selected["coverage"][0]["output_evidence"] == "未采样：无逐输出细节"
+        assert selected["coverage"][0]["truncated"] is False
         selected = await (await client.get(url + "&detail=1&selected_turn=turn-001")).json()
         assert {row["turn_id"] for row in selected["outputs"]} == {"turn-001"}
+        complete_context = await (await client.get(
+            url + "&detail=1&selected_turn=turn-001&status=cancelled"
+        )).json()
+        assert {row["attempt"] for row in complete_context["coverage"]} == {1, 2}
+        assert selected["remaining_attempts"] is False
         assert len(data["outputs"]) == 515
         assert {row["attempt"] for row in data["coverage"]} == {1, 2}
         assert data["coverage"][0]["truncated"] is True
         assert data["coverage"][1]["truncated"] is False
+        assert data["coverage"][0]["output_evidence"] == "已采样：细节截断"
+        assert data["coverage"][1]["output_evidence"] == "已采样：细节完整"
         assert data["outputs"][0]["interval_ms"] is None
         assert data["outputs"][1]["interval_ms"] == 1
         assert data["outputs"][0]["time"] == BASE + 1
@@ -90,13 +105,79 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert data["coverage"][0]["source_turn_id"] == "1"
         assert "selected_turn=turn-001" in data["coverage"][0]["detail_url"]
         assert all("来源记录 #1" in row["state"] for row in data["items"])
-        assert data["coverage"][0]["prefill_ms"] == 1
-        assert data["coverage"][0]["decode_ms"] == 599
+        attempts = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-001")).json()
+        assert [item["attempt"] for item in attempts["items"]] == [1, 2]
+        assert attempts["items"][0]["diagnostic_focus"] == "失败或取消"
+        assert attempts["items"][1]["diagnostic_focus"] == "上下文"
+        assert all(item["context_page_state"] == "本 Turn 已提交 Attempt 均已加载" for item in attempts["items"])
+        filtered_attempts = await (await client.get(
+            f"/api/runs/{run.id}/attempts?turn_id=turn-001&status=succeeded"
+        )).json()
+        assert filtered_attempts["items"][0]["retry_wait_ms"] is None
+        assert filtered_attempts["items"][0]["retry_wait_state"] == "前一 Attempt 不在本页"
+        assert data["coverage"][0]["first_output_wait_ms"] == 1
+        assert data["coverage"][0]["output_receive_span_ms"] == 599
         filtered = await (await client.get(url + "&status=cancelled")).json()
         assert filtered["total"] == 1
         assert (await client.get(url + "&timeline_page=0")).status == 400
         assert "SENSITIVE" not in str(data)
         assert all("sample" not in row for row in data["outputs"])
+
+
+async def test_selected_turn_keeps_unsampled_retry_context_across_pages(store):
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {
+        "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
+        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": .01},
+    })
+    sink.write_results(ComputedResultBatch(attempts=tuple(
+        compute(attempt(number=number, sampled=number == 51, count=3))
+        for number in range(1, 52)
+    )))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        base = f"/api/runs/{run.id}/timeline?detail=1&selected_turn=turn-001&from={BASE}&to={BASE+1000}"
+        first = await (await client.get(base)).json()
+        last = await (await client.get(base + "&timeline_page=2")).json()
+        assert first["total"] == 51 and len(first["coverage"]) == 50
+        assert first["remaining_attempts"] is True and first["outputs"] == []
+        assert last["remaining_attempts"] is False
+        assert [row["attempt"] for row in last["coverage"]] == [51]
+        assert len(last["outputs"]) == 3
+        attempts = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-001&page_size=50")).json()
+        assert all(row["context_page_state"] == "仍有 Attempt 未加载" for row in attempts["items"])
+
+
+async def test_server_evidence_requires_actual_parent_link(store):
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {
+        "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
+        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": 1},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True, count=3)),)))
+    run.status = "succeeded"
+    await sink.finalize(run)
+    linked = True
+    def encoded(value):
+        return base64.b64encode(bytes.fromhex(value)).decode()
+    async def tempo(request):
+        assert request.match_info["trace_id"] == "1" * 32
+        return web.json_response({"trace": {"resourceSpans": [{
+            "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "vllm"}}]},
+            "scopeSpans": [{"spans": [{"spanId": encoded("2" * 16),
+                                        "parentSpanId": encoded("0000000000000001" if linked else "3" * 16),
+                                        "kind": "SPAN_KIND_SERVER"}]}],
+        }]}})
+    backend = web.Application()
+    backend.router.add_get("/api/v2/traces/{trace_id}", tempo)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(root, tempo_url=str(server.make_url(""))))) as client:
+        url = f"/api/runs/{run.id}/server-evidence?turn_id=turn-001"
+        connected = await (await client.get(url)).json()
+        assert connected["items"][0]["state"] == "已取得服务端 Span"
+        assert connected["items"][0]["services"] == "vllm"
+        linked = False
+        missing = await (await client.get(url)).json()
+        assert missing["items"][0]["state"] == "未取得服务端证据"
 
 
 def test_tpot_is_per_token_and_not_mean_chunk_interval():
@@ -125,7 +206,7 @@ async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
         assert [row["interval_ms"] for row in outputs] == [None, 0, 2]
         assert all(row["end"] > row["start"] for row in data["items"])
         assert not any("输出 #1 → #2" in row["state"] for row in data["items"] if row["request"] == "Trial 1 / Session 1 / Turn 2")
-        assert not any(row["state"].startswith(("Prefill", "ITL"))
+        assert not any(row["state"].startswith(("客户端等待首输出", "ITL"))
                        for row in data["items"] if row["request"] == "Trial 1 / Session 1 / Turn 3")
         assert next(row for row in data["coverage"] if row["turn_id"] == "turn-002")["tpot"] is None
 

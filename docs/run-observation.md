@@ -143,15 +143,15 @@ Observation 不参与请求收发计时，但运行中查询与其他活跃请�
 复用 Infinity 数据源，每个 request 一条泳道，重试在同一泳道内，悬浮区分 Attempt；共享仪表盘的时间框选、Trial、状态及 Turn ID
 筛选；「时间线页码」控制每页最多 50 个采样 Attempt，面板内再按 20 条泳道分页。若同一请求的重试跨过查询页边界，只显示当前页已加载的 Attempt。
 
-- 橙色 Prefill 采用客户端 TTFT 区间，即 request.start 到 first_output；之后每个绿色色块
-  是一个相邻输出事件间隔，连续组成 first_output 到 last_output 的 Decode 区间。
-  不额外绘制 Decode 泳道或 TPOT 时间段。悬浮显示区间耗时、Attempt 和来自 Metrics 的 TPOT。
+- 橙色“客户端等待首输出”采用客户端 TTFT 区间，即 request.start 到 first_output；之后每个绿色色块
+  是一个相邻输出事件间隔，连续组成 first_output 到 last_output 的客户端输出接收区间。
+  不额外绘制输出接收泳道或 TPOT 时间段。悬浮显示区间耗时、Attempt 和来自 Metrics 的 TPOT。
   TPOT 是每输出 token 的平均耗时，只有每个 chunk 恰好一个 token 时才等于 mean(ITL)。
 - 输出间隔展示连续输出事件之间的区间；同一次读取可能得到多个输出事件，零间隔保留
   在逐次输出表中，不用最小宽度伪造非零持续时间。一次事件可能包含多个 token。
 - 每个已采样 Attempt 最多保存前 512 个时间戳，覆盖表显示保存数、总数和截断状态。
   截断后的区间以灰色显示，覆盖表的首至末输出总区间仍使用原有 first/last 事实，不把灰色区间画成一条 ITL。
-- 非流式或非文本响应不提供 Prefill/Decode 阶段；不满足正式 ITL 指标条件时，输出事件
+- 非流式或非文本响应不提供客户端首输出等待和输出接收区间；不满足正式 ITL 指标条件时，输出事件
   时间仍只作为原始客户端诊断事实。正式统计不随诊断上限或图表框选重算。
 - 仅展示已提交的终态 Attempt，运行中的请求不会被猜测或外推到现在。Trace 关闭时接口
   返回 trace_disabled，不读请求分页；未采样的错误/慢请求仍可有概要 Trace，但没有该序列。
@@ -160,6 +160,14 @@ Observation 不参与请求收发计时，但运行中查询与其他活跃请�
 
 `GET /api/runs/{id}/timeline` 返回 items（区间）、outputs（输出时间点）、coverage（采集完整性）
 与 summary（采样、分页状态），通过 ResultReader.request_page 过滤采样请求并有界读取。
+选中 Turn 的详情改为按 Attempt 顺序分页读取全部已提交概要；只有 head-sampled Attempt
+拥有逐输出时间戳。未采样的重试保留在上下文中，输出证据状态区分未采样与已采样后截断。
+详情超过 50 个 Attempt 时返回 `remaining_attempts`，全部 Attempt 表同时提示仍有未加载页；
+前一 Attempt 不在本页时不估算重试间隔。失败、取消与达到配置慢阈值的 Attempt 在表中高亮，
+间隔只表示前次结果就绪到本次准入，不冒充 Scheduler 的纯 retry delay。
+所选 Turn 的服务端证据仅在 Run 结束后从 Tempo 查询；只有父子链连接到客户端 Attempt 的
+SERVER Span 才计为“已取得服务端 Span”。未取得时保留未知语义，不据此断言服务端没有耗时。
+该查询最多读取 1,000 个已提交 Attempt，超限时明确返回“父子关系未验证”，不展示部分链路为完整链路。
 SQLite schema 11 新增 Attempt 输出时间戳字段；不新增 Run 文件、不新增事件队列、不中转正文。
 
 

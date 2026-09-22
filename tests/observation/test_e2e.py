@@ -167,6 +167,11 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
         assert b"TOP_SECRET" not in path.read_bytes()
         return
     assert len(headers) == 3 and all(value and value.endswith("-01") for value in headers)
+    assert sorted(headers) == sorted(
+        "00-" + row["measurements"]["trace_context"]["trace_id"] + "-"
+        + row["measurements"]["trace_context"]["span_id"] + "-01"
+        for row in attempts
+    )
     assert headers[0].split("-")[1] == headers[1].split("-")[1]
     assert headers[0].split("-")[2] != headers[1].split("-")[2]
     exported = {span.span_id.hex(): span for span in spans}
@@ -177,6 +182,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
         span = exported[identity["span_id"]]
         attributes = {a.key: a.value for a in span.attributes}
         assert attributes["benchmark.request.model"].string_value == measurement["profile"]["model"]
+        assert attributes["gen_ai.request.model"].string_value == measurement["profile"]["model"]
         assert attributes["benchmark.request.body_bytes"].int_value == measurement["profile"]["body_bytes"]
         assert attributes["benchmark.usage.cache_availability"].string_value == "unknown"
         assert span.trace_id.hex() == identity["trace_id"]
