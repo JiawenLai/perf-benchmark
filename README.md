@@ -248,7 +248,7 @@ SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md
 报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。
 
-原始生产 Trace 的 token-ID timeline 回放见 [production-traces.md](docs/production-traces.md)，
+生产 Trace 的离线文本准备与 timeline 回放见 [production-traces.md](docs/production-traces.md)，
 配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml)。
 综合改进的已实现范围与待办见 [实施状态](docs/improvement-implementation-status.md)；
 causal DAG、业务协议、质量关联和 Web/TUI 已实现；真实服务与通知长尾等验收限制见实施状态。

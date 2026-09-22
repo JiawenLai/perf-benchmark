@@ -8,7 +8,10 @@ import sys
 from pathlib import Path
 
 import yaml
-import uvloop
+if sys.platform == "win32":
+    from asyncio import run as run_async
+else:
+    from uvloop import run as run_async
 
 from perf_benchmark import __version__
 from perf_benchmark.app.config import load_config
@@ -51,7 +54,7 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     dataset = commands.add_parser("dataset")
     operations = dataset.add_subparsers(dest="dataset_command", required=True)
-    for name in ("stats", "generate", "compare"):
+    for name in ("stats", "generate", "compare", "prepare-trace"):
         operation = operations.add_parser(name)
         operation.add_argument("config", type=Path)
         if name != "compare":
@@ -91,26 +94,34 @@ async def execute_config(config, base_dir, cancellation=None):
         prepare = ApplicationPreparation(prepare, evidence["quality"])
     token = cancellation or CancellationToken()
     loop = asyncio.get_running_loop()
+    previous = {}
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, token.cancel, "user_cancelled")
+        if sys.platform == "win32":
+            previous[sig] = signal.signal(
+                sig, lambda *_: loop.call_soon_threadsafe(token.cancel, "user_cancelled"))
+        else:
+            loop.add_signal_handler(sig, token.cancel, "user_cancelled")
     try:
         return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence, preparation=prepare)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(sig)
+            if sys.platform == "win32":
+                signal.signal(sig, previous[sig])
+            else:
+                loop.remove_signal_handler(sig)
 
 
 def console_main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "run":
-            return uvloop.run(run_config(args.config, args.output_database))
+            return run_async(run_config(args.config, args.output_database))
         if args.command == "tui":
             from perf_benchmark.app.tui import run
-            return uvloop.run(run(args.url))
+            return run_async(run(args.url))
         if args.command == "experiment":
             from perf_benchmark.app.experiments import execute
-            print(uvloop.run(execute(args.config)))
+            print(run_async(execute(args.config)))
             return 0
         if args.command == "compare":
             from perf_benchmark.app.experiments import compare_files, comparison_html
@@ -122,7 +133,7 @@ def console_main(argv: list[str] | None = None) -> int:
         if args.command == "report":
             from perf_benchmark.app.report import generate
 
-            result = uvloop.run(generate(args.database, args.output, args.grafana_url))
+            result = run_async(generate(args.database, args.output, args.grafana_url))
             print(result.outputs[0].location)
             return 0
         if args.command == "observe":
@@ -137,7 +148,7 @@ def console_main(argv: list[str] | None = None) -> int:
         if args.command == "dataset":
             from perf_benchmark.corpus.service import execute
 
-            result = uvloop.run(execute(args.dataset_command, args.config, getattr(args, "output", None)))
+            result = run_async(execute(args.dataset_command, args.config, getattr(args, "output", None)))
             print(yaml.safe_dump(result, allow_unicode=True, sort_keys=True))
             return 0
     except (OSError, TypeError, ValueError, PipelineError, yaml.YAMLError) as exc:

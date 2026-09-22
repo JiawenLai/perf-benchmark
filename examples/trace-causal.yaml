@@ -4,19 +4,14 @@ pipeline:
   loader:
     plugin: hf-datasets
     settings:
-      dataset: json
+      dataset: parquet
       data_files:
-      - data/agentx-small.jsonl
+      - /absolute/path/to/prepared/data.parquet
       split: train
       batch_rows: 128
   normalization:
-    plugin: production-trace
-    settings:
-      source: agentx
-      tokenizer_path: /path/to/target-tokenizer
-      max_context_tokens: 4096
-      mode: causal
-      root_interval_s: 1
+    plugin: agentx
+    settings: {}
   selector:
     plugin: trace-causal
     settings: {}

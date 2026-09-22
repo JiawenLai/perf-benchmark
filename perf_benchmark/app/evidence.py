@@ -71,9 +71,11 @@ def conditions(config, declarations):
 
 
 def quality(settings, config, base) -> dict:
+    anonymous_trace = config["pipeline"]["normalization"]["plugin"] in {
+        "agentx", "qwen-bailian", "mooncake", "burstgpt", "azure-2024", "servegen"}
     if not settings:
-        return {"status": "not_applicable" if config["pipeline"]["normalization"]["plugin"] == "production-trace" else "unverified",
-                "reason": "anonymous_trace" if config["pipeline"]["normalization"]["plugin"] == "production-trace" else "quality_not_imported"}
+        return {"status": "not_applicable" if anonymous_trace else "unverified",
+                "reason": "anonymous_trace" if anonymous_trace else "quality_not_imported"}
     if set(settings) - {"report", "config", "tool_version", "metric", "threshold", "direction", "template_id"}:
         raise ValueError("unknown EvalScope association setting")
     for key in ("report", "config", "tool_version", "metric", "threshold"):
@@ -103,7 +105,7 @@ def quality(settings, config, base) -> dict:
         checks["report_model"] = "mismatch" if report.get("model_name") and actual["model"] else "unverified"
     passed = score >= threshold if direction == "higher" else score <= threshold
     status = "fail" if "mismatch" in checks.values() else "unverified" if "unverified" in checks.values() else "pass" if passed else "fail"
-    if config["pipeline"]["normalization"]["plugin"] == "production-trace":
+    if anonymous_trace:
         status = "not_applicable"
     return {"status": status, "identity": expected, "identity_checks": checks, "score": score, "threshold": threshold, "direction": direction,
             "metric": settings["metric"], "score_passed": passed, "tool": "EvalScope", "tool_version": settings["tool_version"],

@@ -2,7 +2,7 @@
 
 核心是所有 Plugin 必须遵守的领域、测量、执行和资源不变量的公共底座。代码规模按职责分类，
 不按实现语言、是否可选、是否位于请求热路径判断。Python、Rust、手写 SQL 统一统计物理行，
-包括空行、注释和 docstring。第三方依赖本身不计入；仓内手写的依赖封装仍按职责分类。
+包括手写 `.pyi` 契约、空行、注释和 docstring。第三方依赖本身不计入；仓内手写的依赖封装仍按职责分类。
 
 ## 分类
 
@@ -16,7 +16,9 @@
 | corpus | 独立离线数据集工具 | 单独报告 |
 
 `core/pipeline/runtime` 是主要核心区域。`plugins/__init__.py` 的公共注册与 catalog 也计入核心。
-Rust HTTP/IPC 与 Python 请求准备承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
+Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
+`corpus/rust/src/lib.rs` 只负责 Run 外的生产 Trace hash 正文生成，按离线 corpus 职责计入 corpus；
+`_native` 中的注册代码仍按其公共扩展边界计入核心。
 
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
@@ -28,7 +30,7 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 它不管理 Benchmark 生命周期、不计算正式指标、不读写 Run SQLite。
 `deploy/gpu/capture.py` 是 GPU 端容器部署工具，独立启动诊断进程，不承载公共执行能力。
 `deploy/gpu/remote.py` 只负责 SSH 认证、部署文件传输与远端部署命令，属于部署工具；
-Run、Observer 和 Rust worker 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
+Run、Observer 和 Rust Trial 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
 
 ## 门槛与报告
 
@@ -93,3 +95,5 @@ Rich HTTP 客户端和串行 YAML 组合，按 application 统计；`app/evidenc
 EvalScope/实验配置关联与具体 vLLM/SGLang 服务适配，按 integration 统计。它们不管理 Attempt、
 测量公式或可靠结果队列。没有重新分类任何已有文件。公共 causal 事实、Engine 资格等待、Rust
 启动通知、快照 HTTP 准备、Trial 准备契约及 Host 交接仍全部计入 core，硬门槛仍为 10,000 行。
+
+PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定代码及 runtime/rusthttp 均计入核心。

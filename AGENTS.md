@@ -138,10 +138,10 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - Normalization 定义 `session_id`、`turn_order_key` 和 `created_at`；Selector 执行排序、过滤、limit 和最终 ordinal。
 - Normalized/Selected Arrow schema 只保存类型化 `PayloadRef`、无正文画像与 metadata，不复制正文。
 - PreparedCorpus 持有 sealed BlobStore 和不可变 plans，并为每个 Trial 重放 Session；不使用 ReplayStore。
-- Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，请求发送服从 IPC 与 HTTP socket 反压。openai-chat 的独立 Rust 进程持有当前 Attempt 的正文缓冲、收流与解码资源；修改该边界时阅读 docs/plugin-runtime.md 的 Rust HTTP 执行契约。
+- Executor 将 BlobStore 的 read-only mmap slice 直接放入 `PreparedBody.segments`，PyO3 导出缓冲与 Bytes owner 保持只读正文存活，HTTP 发送服从 socket 反压。五协议由进程内 Rust 扩展执行；取消时等待连接任务及正文引用释放后再释放 Python view；修改该边界时阅读 docs/plugin-runtime.md 的 Rust HTTP 执行契约。
 - ExecutionEngine 独占 Attempt prepare/execute/release、Session/runtime close 和 continuation 生命周期，确保 release/close exactly once。
 - Scheduler 只保留 `TrialPlan.resources.ready_capacity` 指定的有界 ready window；内置有并发上限的模式令其等于并发数，无并发上限的 open-loop 令其等于 pending request 上限。不得增加更前置的正文预取层或每请求读取队列。
-- 接受 metadata 内存随 Turn 数线性增长，以及 active C 加 ready C 的约 `2 × C × request body` 发送工作集。
+- 接受 metadata 内存随 Turn 数线性增长；有并发上限 C 时，执行中及清理中最多 2C 个正文，加上最多 C 个 ready 正文，发送工作集约 `3 × C × request body`。
 - Live continuation 只保存在当前 SessionRunner 私有内存，Session 结束立即释放；Turn 不保存实测 response PayloadRef，数据集提供的 recorded response 可通过 `recorded_response_payload_ref` 引用。
 - 取消时只持久化已 admitted/active 的部分结果，不把预建但未执行的对象写成失败记录。
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
@@ -223,8 +223,8 @@ uv run pytest
 PERF_BENCHMARK_REAL_E2E=1 uv run pytest
 ```
 
-修改 Executor 或公共请求准备/IPC 生命周期时，执行 `uv run pytest --cov --cov-config=tests/executor/coverage.ini`；Python 执行链语句与分支综合覆盖率不得低于 90%，不得通过排除生产文件或错误分支达标。
+修改 Executor 或公共请求准备/原生扩展生命周期时，执行 `uv run pytest --cov --cov-config=tests/executor/coverage.ini`；Python 执行链语句与分支综合覆盖率不得低于 90%，不得通过排除生产文件或错误分支达标。
 
-修改 Rust 执行进程时，另外在 `perf_benchmark/` 下执行 `cargo test --workspace --locked`、`cargo test --workspace --release --locked`、`cargo fmt --all --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。
+修改 Rust 执行扩展时，另外在 `perf_benchmark/` 下执行 `cargo test --workspace --locked`、`cargo test --workspace --release --locked`、`cargo fmt --all --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。
 
 只有相关行为测试通过、没有 warning，并且不存在废弃接口或路径残留时，修改才算完成。

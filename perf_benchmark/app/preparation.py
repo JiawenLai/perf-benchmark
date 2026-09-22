@@ -58,8 +58,8 @@ class ServicePreparation:
         if protocol == "openai-responses":
             body["store"] = False
         if protocol == "openai-completions":
-            if not isinstance(body.get("prompt"), list) or not body["prompt"] or any(type(t) is not int or t < 0 for t in body["prompt"]):
-                raise ValueError("Completions capability probe requires legal target token IDs")
+            if not isinstance(body.get("prompt"), str) or not body["prompt"]:
+                raise ValueError("Completions capability probe requires nonempty text")
             positive_int(body.get("max_tokens"), "probe.max_tokens")
             body["ignore_eos"] = True
         count = settings.get("warmup_requests", 1)

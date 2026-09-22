@@ -427,16 +427,15 @@ live continuation 是 Session 私有的 `Continuation(payload, profile)`，不�
 `TrialMetricReport.groups` 返回通用 `GroupedMetricRecord`，公共 Host 与 MetricPoint 一起可靠写入 Saver。
 `ResultReader.grouped_metrics` 和 `read_changes` 是报告读取边界。详见 [请求分析](request-analysis.md)。
 
-## 原始 token Trace 扩展
+## 准备后的生产 Trace 扩展
 
-Normalization Host 在准备线程调用 `NormalizationPlugin.prepare(ctx)` 一次；具体来源可在此
-用公共 ModelTokenizer 加载目标词表和读取根 seed。无额外初始化需求的插件继承空实现。
-记录转换继续通过 Arrow batch 与 TurnDraft，正文直接进入临时 BlobStore。
+生产来源的 tokenizer 加载和正文生成在 corpus 离线命令完成；各来源 Normalization 只校验
+准备产物并将其映射为 TurnDraft。记录转换继续通过 Arrow batch，正文进入临时 BlobStore。
 `Turn.source_created_at` 从已选择的 `created_at` 保留来源时间，供 timeline Scheduler 使用；
 来源时间不替换任何实测时间戳。
 
 `openai-completions` 使用 `HttpRequestPlugin` / `RustHttpExecutorRuntime`，输入契约是
-`input_kind=tokens`、`context_mode=snapshot`，正文为 `{"prompt": [整数 token IDs]}`。
+`input_kind=completion`、`context_mode=snapshot`，正文为 `{"prompt": "文本"}`。
 端点固定 `/v1/completions`，只接受单一 completion，固定输出目标使用 `max_tokens` 和
 `ignore_eos=true`。冲突的 stop、echo、n、best_of 配置在执行前拒绝，不回退到 chat。
 JSON/SSE 解码位于该插件的 Rust crate，公共传输继续拥有原始 bytes 时间戳、取消与清理。
@@ -475,3 +474,5 @@ prepare；返回 PreparationFact 写入现有 Trial metadata。具体模型检�
 `MetricsPlugin.compare` 是跨 Run 公式入口，输入 ResultReader 与比较规范；结果是派生报告数据，
 不是第二套 Run 事实。公共 HTTP snapshot 模板只负责配置合并与 mmap 分段正文；Completions、Responses、
 Embeddings、Rerank 的请求策略、响应结构和完成条件分别保留在各自 Executor。
+
+当前 PyO3 验证见 [Executor 批量交接验证](executor-batch-validation.md)；[首次进程内迁移与旧 Worker 数据](executor-pyo3-validation.md)保留为历史对照。

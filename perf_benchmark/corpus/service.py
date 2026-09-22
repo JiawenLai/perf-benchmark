@@ -64,10 +64,13 @@ def stats(sessions, tokenizer, destination, baseline, context_tokens):
 
 
 async def execute(command, config_path, output=None):
-    if command not in {"stats", "generate", "compare"}:
+    if command not in {"stats", "generate", "compare", "prepare-trace"}:
         raise ValueError("unknown dataset command")
     config_path = Path(config_path).resolve()
     config, base = read_yaml(config_path), config_path.parent
+    if command == "prepare-trace":
+        from .trace_prepare import prepare_trace
+        return await threaded(prepare_trace, config, base, output)
     if command == "compare":
         return await threaded(compare, config, base)
     if command == "generate":

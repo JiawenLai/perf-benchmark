@@ -513,9 +513,9 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ## 原始回放、业务协议与实验工作台
 
-- 原始六来源 timeline 和 AgentX causal：见 [生产 Trace](production-traces.md)，示例
+- 六来源先离线准备、再运行 timeline 或 AgentX causal：见 [生产 Trace](production-traces.md)，示例
   `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。
-- `openai-completions` 使用 token-ID snapshot 并检查固定输出长度；`openai-responses` 使用同名
+- `openai-completions` 使用文本 snapshot 并检查固定输出长度；`openai-responses` 使用同名
   Normalization 的原生 input/tools 快照，支持文本和函数事件，但不执行工具或维护服务端会话。
 - `openai-embeddings` 配对 embedding Normalization，固定 float 向量；rerank 配对同名 Normalization，
   固定 `/v1/rerank`。只有请求延迟、输入计数和成功率适用；生成时间指标保留 unavailable。

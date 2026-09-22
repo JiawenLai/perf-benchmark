@@ -1,19 +1,16 @@
-name: trace-timeline-fixture
+name: qwen-bailian-prepared
 seed: 7
 pipeline:
   loader:
     plugin: hf-datasets
     settings:
-      dataset: json
-      data_files: [data/bailian-small.jsonl]
+      dataset: parquet
+      data_files: [/absolute/path/to/prepared/data.parquet]
       split: train
       batch_rows: 128
   normalization:
-    plugin: production-trace
-    settings:
-      source: qwen-bailian
-      tokenizer_path: /path/to/target-tokenizer
-      max_context_tokens: 4096
+    plugin: qwen-bailian
+    settings: {}
   selector:
     plugin: trace-timeline
     settings: {}

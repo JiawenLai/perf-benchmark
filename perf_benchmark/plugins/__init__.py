@@ -24,7 +24,12 @@ def create_registry() -> StageRegistry:
         openqa,
         rerank,
         sharegpt,
-        production_trace,
+        agentx,
+        azure_2024,
+        burstgpt,
+        mooncake,
+        qwen_bailian,
+        servegen,
     )
     from perf_benchmark.plugins.saver import sqlite  # noqa: F401
     from perf_benchmark.plugins.scheduler import (  # noqa: F401

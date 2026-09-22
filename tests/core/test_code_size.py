@@ -31,7 +31,10 @@ NON_CORE = {
     "corpus": (
         "Independent offline dataset tools, outside the Run execution lifecycle",
         ("corpus/__init__.py", "corpus/common.py", "corpus/compare.py", "corpus/generation.py",
-         "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py"),
+         "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py",
+         "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",
+         "corpus/trace_text.py",
+         "corpus/rust/src/lib.rs"),
     ),
 }
 
