@@ -15,17 +15,24 @@ ENV PATH="/opt/venv/bin:/usr/local/cargo/bin:$PATH" \
 WORKDIR /opt/perf-benchmark
 COPY pyproject.toml uv.lock README.md ./
 COPY perf_benchmark ./perf_benchmark
-RUN uv sync --locked --no-dev --extra observation --no-editable
+RUN uv sync --locked --no-dev --extra observation --extra production-traces \
+    --group gpu-deploy --no-editable
 
 FROM ${PYTHON_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /opt/venv /opt/venv
+COPY examples /opt/perf-benchmark/examples
+COPY repository /opt/perf-benchmark/repository
+COPY deploy/gpu /opt/perf-benchmark/deploy/gpu
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
-    HOME=/tmp HF_HOME=/work/cache/huggingface
-RUN python -c 'from perf_benchmark import _native; assert _native.now() > 0' \
+    HOME=/work XDG_CACHE_HOME=/work/cache HF_HOME=/work/cache/huggingface
+RUN python -c 'from perf_benchmark import _native; import paramiko, scipy, PIL; assert _native.now() > 0' \
     && mkdir -p /work/cache /work/targets /work/results /work/logs /work/config /work/data /work/tokenizer \
-    && chmod -R a+rwX /work
+    && mkdir -p /opt/perf-benchmark/deploy/observation \
+    && ln -s /work/targets /opt/perf-benchmark/deploy/observation/targets \
+    && mkdir -p /opt/perf-benchmark/examples/scenarios/debug \
+    && chmod -R a+rwX /work /opt/perf-benchmark/examples/scenarios/debug
 WORKDIR /work
 USER 10001:10001
 CMD ["sleep", "infinity"]

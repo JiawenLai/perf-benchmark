@@ -28,14 +28,16 @@ docker exec -it perf-benchmark bash
 
 两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
-镜像安装锁文件中的项目和 Observation 依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
+镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
+示例、示例数据和 tokenizer 位于 `/opt/perf-benchmark/examples`、`/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
+已有示例运行结果、私有远程配置和 Nsight `.deb` 不会打进镜像。正式数据集、匹配模型的 tokenizer 和 Nsight 安装包仍需自行准备并挂载。
 
 首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为
 `deploy/benchmark/config/run.yaml`；已有配置不会覆盖。数据集和 tokenizer 须由你准备，空目录不代表测试已具备条件。
 
 ## SSH 部署 GPU 服务
 
-此入口在本机运行，需要 Python 3.11+ 与 uv。填写 SSH IP、端口、用户名、密码，
+此入口可在宿主机运行（需要 Python 3.11+ 与 uv），也可使用 Benchmark 镜像内的脚本和 Paramiko。填写 SSH IP、端口、用户名、密码，
 以及目标兼容镜像和 Nsight CLI 安装包后，一次部署 DCGM 与 Nsight 诊断镜像：
 
 ```bash
@@ -43,6 +45,13 @@ cp deploy/gpu/remote.example.yaml deploy/gpu/remote.local.yaml
 chmod 600 deploy/gpu/remote.local.yaml
 # 编辑配置后运行
 uv run --group gpu-deploy python deploy/gpu/remote.py deploy/gpu/remote.local.yaml
+```
+
+在容器内运行时，将私有 YAML 放入 `/work/config/`，将 Nsight `.deb` 挂载为容器可读路径，
+并把 YAML 的 `nsight_deb` 指向该路径，然后执行：
+
+```bash
+python /opt/perf-benchmark/deploy/gpu/remote.py /work/config/remote.yaml
 ```
 
 首次连接核实主机指纹；具体权限、镜像前置条件与采集方式见 [GPU 部署](gpu/README.md)。
@@ -55,6 +64,20 @@ uv run --group gpu-deploy python deploy/gpu/remote.py deploy/gpu/remote.local.ya
 perf-benchmark --help
 # 先在 /work/config/run.yaml 中填写实际推理地址、模型、数据和新的 saver.path
 perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
+```
+
+镜像内支持 `run`、`tui`、`experiment`、`compare`、`report`、`observe`、`results`、`dataset` 全部 CLI 入口。
+不连接外部模型的自检可运行：
+
+```bash
+python /opt/perf-benchmark/examples/scenarios/run.py 02-sweep-single-longbench --smoke
+```
+
+也可只构建工具镜像，用已有模型与服务运行，不启动本仓库的 Observation 平台：
+
+```bash
+docker build -f deploy/benchmark/Dockerfile -t perf-benchmark:local .
+docker run --rm -it -v perf-benchmark-work:/work perf-benchmark:local perf-benchmark --help
 ```
 
 示例读取 `/work/data/requests.jsonl` 和 `/work/tokenizer/`，结果写到 `/work/results/run-001.db`。
