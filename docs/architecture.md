@@ -275,7 +275,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 14 与 `standard-window-v8` measurement contract。schema 14 独立保存 typed
+artifact schema version 15 与 `standard-window-v8` measurement contract。schema 15 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
@@ -344,12 +344,12 @@ worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/诊断时间随 Metrics →
 Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 14 / observation-v1 与 standard-window-v8 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 15 / observation-v1 与 standard-window-v8 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
-`openai-chat` 默认启用 `executor.settings.cache_salt_on_cycle: true`。当 Scheduler 为
-Session 记录 `metadata.cycle >= 1` 时，Executor 会在请求顶层加入工具生成的
-`cache_salt`；同一 Session 的 Turn 和 retry 共用一个 salt，不同重放 Session 不同。
-salt 不改写 messages、PayloadRef 或 token 计数，也不进入持久化、日志或 Hook；
-Turn metadata 只记录 `cache_salt_applied=true`。不支持该 vLLM 扩展的服务必须显式设为
-`false`。用户通过 `request_defaults` 或 `request_parameters` 手写 `cache_salt` 会立即被拒绝。
+五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。
+预热与正式请求使用不同的顶层 `cache_salt`；每个 Trial 的正式首轮与后续各 cycle 分盐，
+同一 cycle 的 Session 共享，Session 中的 Turn 和 retry 保持相同。salt 不改写正文、
+PayloadRef 或 token 计数，也不进入持久化、日志或 Hook；Turn metadata 只记录客户端
+已发送盐、阶段和 cycle。服务端是否按盐隔离缓存需要针对实际部署验证。用户不能通过
+`request_defaults` 或 `request_parameters` 手工指定 `cache_salt`。

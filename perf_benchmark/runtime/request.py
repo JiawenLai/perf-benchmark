@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from abc import abstractmethod
 import asyncio
+import base64
+import hmac
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -67,6 +70,16 @@ class PreparedRequest:
 class HttpRequestPlugin(ExecutorPlugin):
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
+        self._cache_salt_key = secrets.token_bytes(32)
+
+    def cache_salt(self, value: AttemptInput, settings: Mapping[str, object]) -> str | None:
+        if not settings.get("cache_salt_enabled", False):
+            return None
+        phase = "warmup" if value.session.metadata.get("warmup") is True else "formal"
+        cycle = value.session.metadata.get("cycle", 0) if phase == "formal" else 0
+        identity = f"{settings['_trial_id']}:{phase}:{cycle}".encode()
+        digest = hmac.digest(self._cache_salt_key, identity, "sha256")
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def validate_observation(self):
         headers = self.settings.get("headers", {})

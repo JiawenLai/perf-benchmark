@@ -5,7 +5,7 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 14
+ARTIFACT_SCHEMA_VERSION = 15
 MEASUREMENT_CONTRACT = "standard-window-v8"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
@@ -17,7 +17,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (14, 'standard-window-v8');
+INSERT INTO artifact_meta VALUES (15, 'standard-window-v8');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
 CREATE TABLE result_changes(

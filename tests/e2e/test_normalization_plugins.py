@@ -11,6 +11,8 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.app.main import execute_config
+from perf_benchmark.app.preparation import PreparationFailed
 from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -93,7 +95,11 @@ async def _mock_server(requests):
         await response.write(b"data: [DONE]\n\n")
         return response
 
+    async def models(request):
+        return web.json_response({"data": [{"id": "mock"}]})
+
     app = web.Application()
+    app.router.add_get("/v1/models", models)
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
@@ -129,15 +135,15 @@ async def test_cycle_replays_receive_distinct_tool_generated_cache_salts(tmp_pat
         config["pipeline"]["scheduler"]["settings"].update(
             stop={"session_count": 3}, on_exhausted="cycle"
         )
+        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
         run = await Coordinator().execute(config, base_dir=tmp_path)
     finally:
         await server.close()
 
     assert run.status == "succeeded"
     assert len(requests) == 3
-    assert "cache_salt" not in requests[0]
-    replay_salts = [request["cache_salt"] for request in requests[1:]]
-    assert len(set(replay_salts)) == 2
+    replay_salts = [request["cache_salt"] for request in requests]
+    assert len(set(replay_salts)) == 3
     assert all(
         request["messages"] == [{"role": "user", "content": "same prompt"}] for request in requests
     )
@@ -153,8 +159,110 @@ async def test_cycle_replays_receive_distinct_tool_generated_cache_salts(tmp_pat
             ]
 
     metadata = await asyncio.to_thread(turn_metadata)
-    assert "cache_salt_applied" not in metadata[0]
-    assert [item["cache_salt_applied"] for item in metadata[1:]] == [True, True]
+    assert [item["cache_salt_applied"] for item in metadata] == [True, True, True]
+
+
+async def test_selected_single_turn_warmup_is_separate_from_formal_cycles(tmp_path):
+    requests = []
+    source, database = tmp_path / "warmup.jsonl", tmp_path / "warmup.db"
+    _write(source, {"id": "request", "token_name": "session", "created": "2026-09-04T00:00:00Z",
+                    "messages": [{"role": "user", "content": "same prompt"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 2}})
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
+        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["scheduler"]["settings"].update(stop={"session_count": 2}, on_exhausted="cycle")
+        config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 1}}
+        run = await execute_config(config, tmp_path)
+    finally:
+        await server.close()
+    assert run.status == "succeeded"
+    assert len(requests) == 3
+    assert len({request["cache_salt"] for request in requests}) == 3
+    assert all(request["cache_salt"].encode() not in database.read_bytes() for request in requests)
+    reader = SQLiteResultReader(database)
+    assert len(reader.turn_records(run.id)) == 2
+    fact = reader.trials(run.id)[0]["metadata"]["preparation"]
+    assert (fact["planned_requests"], fact["succeeded_requests"]) == (1, 1)
+
+
+async def test_warmup_fails_when_selected_turns_are_insufficient(tmp_path):
+    requests = []
+    source, database = tmp_path / "one.jsonl", tmp_path / "one.db"
+    _write(source, {"id": "request", "token_name": "session", "created": "2026-09-04T00:00:00Z",
+                    "messages": [{"role": "user", "content": "only one"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 2}})
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
+        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 2}}
+        with pytest.raises(PreparationFailed, match="fewer Turns"):
+            await execute_config(config, tmp_path)
+    finally:
+        await server.close()
+    assert requests == []
+    reader = SQLiteResultReader(database)
+    run_id, = reader.run_ids()
+    assert reader.turn_records(run_id) == ()
+    assert reader.trials(run_id)[0]["metadata"]["preparation"]["succeeded_requests"] == 0
+
+
+async def test_warmup_rejects_service_that_rejects_cache_salt(tmp_path):
+    source, database = tmp_path / "one.jsonl", tmp_path / "unsupported.db"
+    _write(source, {"id": "request", "token_name": "session", "created": "2026-09-04T00:00:00Z",
+                    "messages": [{"role": "user", "content": "prompt"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 2}})
+    async def models(request):
+        return web.json_response({"data": [{"id": "mock"}]})
+    async def unsupported(request):
+        body = await request.json()
+        assert "cache_salt" in body
+        return web.json_response({"error": "unsupported cache_salt"}, status=400)
+    app = web.Application()
+    app.router.add_get("/v1/models", models)
+    app.router.add_post("/v1/chat/completions", unsupported)
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
+        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 1}}
+        with pytest.raises(PreparationFailed, match="HTTP 400"):
+            await execute_config(config, tmp_path)
+    reader = SQLiteResultReader(database)
+    run_id, = reader.run_ids()
+    assert reader.turn_records(run_id) == ()
+    assert reader.trials(run_id)[0]["metadata"]["preparation"]["cache_state"] == "salt_attempted_backend_unverified"
+
+
+@pytest.mark.parametrize("mode", ["recorded", "live"])
+async def test_multiturn_warmup_stops_mid_session_and_replays_formal(tmp_path, tokenizer_path, mode):
+    requests = []
+    source, database = tmp_path / "conversation.jsonl", tmp_path / "conversation.db"
+    _write(source, {"id": "conversation", "conversations": [
+        {"from": "human", "value": "first"}, {"from": "gpt", "value": "recorded-first"},
+        {"from": "human", "value": "second"}, {"from": "gpt", "value": "recorded-second"},
+        {"from": "human", "value": "third"}, {"from": "gpt", "value": "recorded-third"},
+    ]})
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, "sharegpt", {"tokenizer_path": str(tokenizer_path),
+                         "multi_turn": True, "live_continuation": mode == "live"},
+                         str(server.make_url("")).rstrip("/"), database)
+        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 2}}
+        run = await execute_config(config, tmp_path)
+    finally:
+        await server.close()
+    assert run.status == "succeeded"
+    assert len(requests) == 5
+    assert requests[0]["cache_salt"] == requests[1]["cache_salt"]
+    assert len({request["cache_salt"] for request in requests[2:]}) == 1
+    assert requests[0]["cache_salt"] != requests[2]["cache_salt"]
+    assert requests[1]["messages"][1]["content"] == ("recorded-first" if mode == "recorded" else "measured-1")
+    assert requests[3]["messages"][1]["content"] == ("recorded-first" if mode == "recorded" else "measured-3")
+    reader = SQLiteResultReader(database)
+    assert len(reader.turn_records(run.id)) == 3
 
 
 @pytest.mark.parametrize(

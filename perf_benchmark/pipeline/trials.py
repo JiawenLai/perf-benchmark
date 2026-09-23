@@ -157,7 +157,14 @@ class TrialController:
                     )
                     self.run.register_trial(trial)
                     if self.preparation is not None:
-                        prepared = await self.preparation.prepare(effective, self.ctx.cancellation)
+                        try:
+                            prepared = await self.preparation.prepare(
+                                effective, self.ctx.cancellation, self.streaming_input, self.executor_plugin
+                            )
+                        except BaseException as exc:
+                            if hasattr(exc, "fact"):
+                                trial.metadata["preparation"] = asdict(exc.fact)
+                            raise
                         trial.metadata["preparation"] = asdict(prepared)
                         if self.ctx.cancellation.is_cancelled():
                             raise asyncio.CancelledError(self.ctx.cancellation.reason)

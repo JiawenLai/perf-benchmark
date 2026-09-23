@@ -35,5 +35,7 @@ class EmbeddingsExecutor(HttpRequestPlugin):
         positive_int(count, "embedding input_items")
         assert isinstance(count, int)
         options = dict(settings["request_defaults"], model=settings["model"], encoding_format="float")
+        if salt := self.cache_salt(value, settings):
+            options["cache_salt"] = salt
         return snapshot_request(value, settings, path="/v1/embeddings", parameters=options, input_kind="embedding",
                                 expectations={"count": count, "dimensions": options.get("dimensions", 0)})

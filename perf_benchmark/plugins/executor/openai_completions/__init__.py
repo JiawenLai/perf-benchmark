@@ -19,7 +19,7 @@ from perf_benchmark.runtime.request import PreparedBody, HttpRequestPlugin, Http
 def validate(settings):
     parsed = dict(settings)
     if unknown := set(parsed) - {"base_url", "model", "headers", "api_key_env", "stream",
-                                "timeout_seconds", "request_defaults", "connection_scope", "verify_ssl"}:
+                                "timeout_seconds", "request_defaults", "connection_scope", "verify_ssl", "cache_salt_enabled"}:
         raise ValueError(f"unknown openai-completions settings: {sorted(unknown)}")
     for key in ("base_url", "model"):
         if not isinstance(parsed.get(key), str) or not parsed[key]:
@@ -29,7 +29,7 @@ def validate(settings):
         raise ValueError("base_url must be an HTTP URL without credentials, query or fragment")
     if parsed.setdefault("connection_scope", "session") not in {"session", "request", "trial"}:
         raise ValueError("invalid connection_scope")
-    for key, default in (("stream", True), ("verify_ssl", False)):
+    for key, default in (("stream", True), ("verify_ssl", False), ("cache_salt_enabled", False)):
         if not isinstance(parsed.setdefault(key, default), bool):
             raise ValueError(f"{key} must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
@@ -47,6 +47,8 @@ def _parameters(parameters):
         raise ValueError("request parameters must be an object")
     if set(parameters) & {"prompt", "messages", "model", "stream", "max_completion_tokens"}:
         raise ValueError("prompt/model/stream are owned by the completions input/settings")
+    if set(parameters) & {"cache_salt", "cache_salt_enabled"}:
+        raise ValueError("cache_salt is managed by the Executor")
     if any(type(parameters.get(key, 1)) is not int or parameters.get(key, 1) != 1 for key in ("n", "best_of")) or parameters.get("echo", False) is not False:
         raise ValueError("completions requires n=best_of=1 and echo=false")
     if parameters.get("ignore_eos", True) is not True or any(parameters.get(k) for k in ("stop", "stop_token_ids")):
@@ -77,6 +79,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
         parameters = {**settings["request_defaults"], **overrides}
         _parameters(parameters)
         settings["request_defaults"] = parameters
+        settings["_trial_id"] = trial.id
         return settings
 
     def build_request(self, value, settings):
@@ -89,6 +92,8 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             maximum = parameters.get("max_tokens")
         positive_int(maximum, "requested_output_tokens")
         parameters.update(model=settings["model"], stream=settings["stream"], max_tokens=maximum, ignore_eos=True)
+        if salt := self.cache_salt(value, settings):
+            parameters["cache_salt"] = salt
         if settings["stream"]:
             parameters["stream_options"] = {**parameters.get("stream_options", {}), "include_usage": True}
         else:
@@ -112,8 +117,10 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             profile = replace(turn.profile or RequestProfile(), model=settings["model"],
                               stream=settings["stream"], max_tokens=maximum, context_mode="snapshot",
                               temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
-                              body_bytes=result.content_length, cache_isolation="disabled")
-            spec.request_facts = TurnRequestFacts(maximum, {}, profile)
+                              body_bytes=result.content_length, cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
+            metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+                         "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+            spec.request_facts = TurnRequestFacts(maximum, metadata, profile)
             return result
 
         return HttpRequestSpec(settings["base_url"].rstrip("/") + "/v1/completions", parameters, body,

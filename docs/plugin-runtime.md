@@ -324,7 +324,7 @@ Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` �
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 14，measurement contract 是
+Turn，也不重新实现后台队列。当前 artifact 是 schema 15，measurement contract 是
 `standard-window-v8`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
@@ -411,7 +411,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 14 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 15 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_changes()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。
@@ -468,8 +468,9 @@ TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不�
 
 `Coordinator.execute(..., evidence=..., preparation=...)` 仅接收无正文关联事实及窄
 `TrialPreparation`。Host 在冻结 EffectiveTrial、登记 Trial 后，正式测量资源与时钟启动前调用
-prepare；返回 PreparationFact 写入现有 Trial metadata。具体模型检查、预热、缓存操作及 EvalScope
-关联在应用层。prepare 不接收可变调度对象，也不能改变执行参数。
+prepare，并提供已选 PreparedCorpus 与 Executor Plugin；返回 PreparationFact 写入现有 Trial metadata。
+应用层按 Session/Turn 顺序执行指定数量的预热请求，不写正式请求事实。prepare 不接收可变调度对象，
+也不能改变执行参数。实际请求由 Executor 构造和解析；缓存盐仅作为请求扩展字段，不作为命中证据。
 
 `MetricsPlugin.compare` 是跨 Run 公式入口，输入 ResultReader 与比较规范；结果是派生报告数据，
 不是第二套 Run 事实。公共 HTTP snapshot 模板只负责配置合并与 mmap 分段正文；Completions、Responses、

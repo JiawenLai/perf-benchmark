@@ -35,6 +35,8 @@ class RerankExecutor(HttpRequestPlugin):
         positive_int(count, "rerank input_items")
         assert isinstance(count, int)
         options = dict(settings["request_defaults"], model=settings["model"], return_documents=False)
+        if salt := self.cache_salt(value, settings):
+            options["cache_salt"] = salt
         top_n = options.get("top_n", count)
         if top_n > count:
             raise ValueError("top_n exceeds document count")

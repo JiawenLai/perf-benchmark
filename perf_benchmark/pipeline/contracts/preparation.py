@@ -9,11 +9,13 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 @dataclass(frozen=True, slots=True)
 class PreparationFact:
     adapter: str
-    capability: str
-    warmup_requests: int
+    planned_requests: int
+    succeeded_requests: int
     cache_state: str
     quality_status: str = "unverified"
+    failure_reason: str | None = None
 
 
 class TrialPreparation(Protocol):
-    async def prepare(self, trial: EffectiveTrial, cancellation: CancellationToken) -> PreparationFact: ...
+    async def prepare(self, trial: EffectiveTrial, cancellation: CancellationToken,
+                      corpus: object, executor: object) -> PreparationFact: ...

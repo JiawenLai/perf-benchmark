@@ -29,7 +29,7 @@ pipeline:
       timeout_seconds: 60
       connection_scope: session
       api_key_env: PERF_TARGET_API_KEY
-      cache_salt_on_cycle: false
+      cache_salt_enabled: false
       request_defaults:
         max_tokens: 64
   scheduler:

@@ -516,6 +516,7 @@ class PreparedCorpus:
     ) -> None:
         self.payloads = payloads
         self.plans = plans
+        self.turn_count = sum(len(plan.turns) for plan in plans)
         self.max_graph_branches = _validate_causal_plans(plans)
 
     @property
@@ -561,6 +562,7 @@ class PreparedCorpus:
             await lifecycle.finish(*_DATA_STAGES,
                                    outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
             self.plans = plans
+            self.turn_count = sum(len(plan.turns) for plan in plans)
             self.max_graph_branches = _validate_causal_plans(plans)
         except BaseException as exc:
             await lifecycle.finish(*_DATA_STAGES, outcome="failed", error=f"{type(exc).__name__}: {exc}")
@@ -574,6 +576,23 @@ class PreparedCorpus:
 
     def materialize_sessions(self, trial: Trial) -> tuple[Session, ...]:
         return tuple(_materialize_session(plan, trial, index) for index, plan in enumerate(self.plans))
+
+    def warmup_sessions(self, trial: Trial, request_count: int):
+        if self.turn_count < request_count:
+            raise DatasetExhausted("selected dataset has fewer Turns than warmup_requests")
+        remaining = request_count
+        for ordinal, plan in enumerate(self.plans):
+            if remaining == 0:
+                break
+            session = _materialize_session(plan, trial, ordinal)
+            session.id = f"{trial.id}:warmup-session-{ordinal}"
+            session.metadata["warmup"] = True
+            session.turns = session.turns[:remaining]
+            for turn in session.turns:
+                turn.id = f"{trial.id}:warmup-turn-{ordinal}-{turn.ordinal}"
+            session.link()
+            remaining -= len(session.turns)
+            yield session
 
     def session_stream(self, trial: Trial, *, session_count: int | None, on_exhausted: str):
         if not self.plans and (session_count is None or session_count > 0):
@@ -602,4 +621,5 @@ class PreparedCorpus:
 
     async def close(self) -> None:
         self.plans = ()
+        self.turn_count = 0
         self.payloads.close()

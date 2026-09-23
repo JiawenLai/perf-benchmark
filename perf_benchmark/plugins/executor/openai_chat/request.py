@@ -85,6 +85,8 @@ def build_chat_request(value, settings, cache_salt=None):
         metadata = {}
         if cache_salt is not None:
             metadata["cache_salt_applied"] = True
+            metadata["cache_phase"] = "warmup" if value.session.metadata.get("warmup") else "formal"
+            metadata["cache_cycle"] = value.session.metadata.get("cycle", 0)
         metadata["execution_fingerprint"] = hashlib.sha256(
             json.dumps(
                 [
@@ -94,7 +96,7 @@ def build_chat_request(value, settings, cache_salt=None):
                         for key, value in parameters.items()
                         if key not in {"cache_salt", "max_tokens"}
                     },
-                    {"cache_salt_on_cycle": settings.get("cache_salt_on_cycle", True)},
+                    {"cache_salt_enabled": settings.get("cache_salt_enabled", False)},
                 ],
                 sort_keys=True,
                 separators=(",", ":"),
@@ -103,9 +105,7 @@ def build_chat_request(value, settings, cache_salt=None):
         body = _build_body(parameters, value)
         try:
             profile = request_profile(value, parameters, body.content_length,
-                                      "cycle_salt_applied" if cache_salt else
-                                      "cycle_salt_first_cycle" if settings.get("cache_salt_on_cycle", True)
-                                      else "disabled")
+                                      "salt_sent" if cache_salt else "disabled")
             spec.request_facts = TurnRequestFacts(effective, metadata, profile)
             return body
         except BaseException:

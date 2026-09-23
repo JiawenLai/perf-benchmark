@@ -28,7 +28,7 @@ uv run perf-benchmark report results/run.db --output results/report.html --grafa
 
 直接用浏览器打开 HTML。页面内嵌样式、逻辑和全量数据，不加载 CDN；外部证据链接才需要网络。
 输出先写临时文件，读取和渲染全部成功后原子替换。禁止输出路径覆盖数据库。
-运行中的 Run 不能生成此离线终态报告。schema 14 之外的数据库立即拒绝，没有 migration。
+运行中的 Run 不能生成此离线终态报告。schema 15 之外的数据库立即拒绝，没有 migration。
 
 ## 数据来源与口径
 
@@ -47,7 +47,7 @@ uv run perf-benchmark report results/run.db --output results/report.html --grafa
 | body_bytes | PreparedBody 实际发送长度，含 JSON 包装和参数，不是网络包或 TLS 字节数 |
 | model、stream、temperature、top_p、max_tokens | Executor 合并 Trial 参数后实际发出的值；未显式指定的温度/top_p 为未知，不猜服务端默认值 |
 | context_mode | snapshot / recorded / live |
-| cache_isolation | disabled / cycle_salt_first_cycle / cycle_salt_applied；隔离策略不证明缓存命中 |
+| cache_isolation | disabled / salt_sent；仅表示客户端发出盐，不证明服务端缓存键隔离或命中 |
 
 画像只保存类型化、无正文摘要。静态画像在 Normalization 的准备线程计算，角色 tokens 与既有
 输入/输出 token 计划共用一次批量调用。recorded 历史使用准备摘要；live 仅对新产生的 continuation

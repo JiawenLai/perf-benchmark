@@ -24,8 +24,9 @@ def compare(baseline, candidate, specification):
     for side, group, trial_id in zip(conditions, trials, selected):
         selected_group = [t for t in group if t["trial_id"] == trial_id] if trial_id else group
         preparations = [t.get("metadata", {}).get("preparation", {}) for t in selected_group]
-        if preparations and all(p.get("cache_state") == "reset_confirmed" for p in preparations):
-            side["cache"] = {"status": "observed", "value": "reset_confirmed"}
+        if preparations and all(p.get("cache_state") == "salt_sent_backend_unverified" for p in preparations):
+            side["cache_salt"] = {"status": "observed", "value": "sent"}
+            side["backend_cache_isolation"] = {"status": "unknown", "value": None}
         overrides = [t["parameters"].get("request_parameters", {}) for t in selected_group]
         side["effective_generation"] = {"status": "observed" if all(not set(row)-GENERATION_KEYS for row in overrides) else "unknown",
             "value": [{k: v for k, v in row.items() if k in GENERATION_KEYS} for row in overrides]}

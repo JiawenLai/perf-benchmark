@@ -39,4 +39,6 @@ class ResponsesExecutor(HttpRequestPlugin):
 
     def build_request(self, value, settings):
         options = dict(settings["request_defaults"], model=settings["model"], stream=settings["stream"], store=False)
+        if salt := self.cache_salt(value, settings):
+            options["cache_salt"] = salt
         return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses")

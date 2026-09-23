@@ -19,6 +19,7 @@ async def test_real_serving_run_preserves_preparation_and_committed_facts(tmp_pa
     preparation = config.get("application", {}).get("preparation", {})
     assert preparation.get("adapter") in {"vllm", "sglang"}
     assert preparation.get("exclusive") is True
+    assert config["pipeline"]["executor"]["settings"].get("cache_salt_enabled") is True
     config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(tmp_path / "serving.sqlite")}}
     for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
         if binding.get("plugin") == "html":
@@ -28,7 +29,7 @@ async def test_real_serving_run_preserves_preparation_and_committed_facts(tmp_pa
     assert run.status in {"succeeded", "failed"}  # Request/SLO failures remain measured results.
     trials = reader.trials(run.id)
     assert trials and all(trial["execution_status"] == "succeeded" for trial in trials)
-    assert all(trial["metadata"]["preparation"]["cache_state"] == "reset_confirmed" for trial in trials)
+    assert all(trial["metadata"]["preparation"]["cache_state"] == "salt_sent_backend_unverified" for trial in trials)
     total = reader.summary(run.id)["turn_count"]
     assert total > 0
     offset, succeeded = 0, 0

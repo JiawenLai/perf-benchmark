@@ -1,9 +1,6 @@
 import asyncio
-import base64
 import orjson
 from copy import deepcopy
-import hmac
-import secrets
 from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import thaw_snapshot
@@ -24,7 +21,7 @@ _SETTING_KEYS = {
     "stream",
     "timeout_seconds",
     "request_defaults",
-    "cache_salt_on_cycle",
+    "cache_salt_enabled",
     "connection_scope",
     "verify_ssl",
 }
@@ -53,7 +50,7 @@ def validate(settings):
         value = parsed.setdefault(name, default)
         if not isinstance(value, str) or not value:
             raise TypeError(f"{name} must be a non-empty string")
-    for name, default in (("stream", True), ("cache_salt_on_cycle", True), ("verify_ssl", False)):
+    for name, default in (("stream", True), ("cache_salt_enabled", False), ("verify_ssl", False)):
         value = parsed.setdefault(name, default)
         if not isinstance(value, bool):
             raise TypeError(f"{name} must be a boolean")
@@ -71,8 +68,8 @@ def validate(settings):
         raise TypeError("request_defaults must be an object")
     if "messages" in defaults or "max_completion_tokens" in defaults:
         raise ValueError("request_defaults must use max_tokens and must not contain messages")
-    if "cache_salt" in defaults:
-        raise ValueError("cache_salt is managed by cache_salt_on_cycle")
+    if "cache_salt" in defaults or "cache_salt_enabled" in defaults:
+        raise ValueError("cache_salt is managed by cache_salt_enabled")
     return parsed
 
 
@@ -85,10 +82,6 @@ def validate(settings):
 class OpenAIChatExecutor(HttpRequestPlugin):
     supports_start_notifications = True
 
-    def __init__(self, settings):
-        super().__init__(settings)
-        self._cache_salt_key = secrets.token_bytes(32)
-
     async def create_runtime(self, trial, ctx):
         return _ChatRuntime(
             self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat',
@@ -97,26 +90,21 @@ class OpenAIChatExecutor(HttpRequestPlugin):
     def settings_for_trial(self, trial: ExecutorTrial):
         settings = thaw_snapshot(self.settings)
         parameters = thaw_snapshot(trial.request_parameters)
-        if "cache_salt_on_cycle" in parameters:
-            raise ValueError("cache_salt_on_cycle is an Executor setting")
+        if "cache_salt_enabled" in parameters:
+            raise ValueError("cache_salt_enabled is an Executor setting")
         if "cache_salt" in settings.get("request_defaults", {}) or "cache_salt" in parameters:
-            raise ValueError("cache_salt is managed by cache_salt_on_cycle")
+            raise ValueError("cache_salt is managed by cache_salt_enabled")
         for name in ("model", "stream"):
             if name in parameters:
                 settings[name] = parameters.pop(name)
         if not isinstance(settings.get("stream", True), bool):
             raise TypeError("request stream must be a boolean")
         settings["request_defaults"] = {**settings.get("request_defaults", {}), **parameters}
+        settings["_trial_id"] = trial.id
         return settings
 
     def build_request(self, value, settings):
-        cycle = value.session.metadata.get("cycle", 0)
-        cache_salt = None
-        if settings.get("cache_salt_on_cycle", True) and cycle >= 1:
-            identity = str(value.session.id).encode()
-            digest = hmac.digest(self._cache_salt_key, identity, "sha256")
-            cache_salt = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-        return build_chat_request(value, settings, cache_salt)
+        return build_chat_request(value, settings, self.cache_salt(value, settings))
 
 
 __all__ = ["OpenAIChatExecutor"]

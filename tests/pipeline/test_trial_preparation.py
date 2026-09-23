@@ -22,18 +22,18 @@ async def test_trial_preparation_failure_or_cancel_prevents_formal_requests(tmp_
     }}
     token = CancellationToken()
     class Preparation:
-        async def prepare(self, trial, cancellation):
+        async def prepare(self, trial, cancellation, corpus, executor):
             with pytest.raises(TypeError):
                 trial.request_parameters['max_tokens'] = 1
             if cancelled:
                 cancellation.cancel('user_cancelled')
-                return PreparationFact('test', 'unverified', 0, 'unknown')
-            raise RuntimeError('cache reset failed')
+                return PreparationFact('test', 0, 0, 'unknown')
+            raise RuntimeError('preparation failed')
     if cancelled:
         run = await Coordinator().execute(config, base_dir=tmp_path, cancellation=token, preparation=Preparation())
         assert run.status == 'cancelled'
     else:
-        with pytest.raises(RuntimeError, match='cache reset failed'):
+        with pytest.raises(RuntimeError, match='preparation failed'):
             await Coordinator().execute(config, base_dir=tmp_path, cancellation=token, preparation=Preparation())
     reader = SQLiteResultReader(database)
     run_id, = reader.run_ids()

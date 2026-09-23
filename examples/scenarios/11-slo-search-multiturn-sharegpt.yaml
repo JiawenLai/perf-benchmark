@@ -44,7 +44,7 @@ pipeline:
       stream: true
       timeout_seconds: 120
       connection_scope: session
-      cache_salt_on_cycle: false
+      cache_salt_enabled: false
       request_defaults:
         max_tokens: 256
   scheduler:

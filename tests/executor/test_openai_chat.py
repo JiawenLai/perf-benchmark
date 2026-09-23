@@ -241,8 +241,9 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
 @pytest.mark.parametrize(
     "settings,parameters,match",
     [
-        ({"cache_salt_on_cycle": "yes"}, {}, "must be a boolean"),
-        ({}, {"request_parameters": {"cache_salt_on_cycle": False}}, "Executor setting"),
+        ({"cache_salt_enabled": "yes"}, {}, "must be a boolean"),
+        ({}, {"request_parameters": {"cache_salt_enabled": False}}, "Executor setting"),
+        ({"cache_salt_on_cycle": True}, {}, "unknown"),
         ({"request_defaults": {"cache_salt": "fixed"}}, {}, "managed"),
         ({}, {"request_parameters": {"cache_salt": "fixed"}}, "managed"),
     ],
@@ -266,17 +267,19 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
     second_turn = await _turn(ctx, "first-2", "same prompt")
     peer_turn = await _turn(ctx, "peer", "same prompt")
     disabled_turn = await _turn(ctx, "disabled", "same prompt")
+    warmup_turn = await _turn(ctx, "warmup", "same prompt")
     ctx.payloads.seal()
 
     original = Session(id="original-session", turns=[original_turn])
     replay = Session(id="replay-session", turns=[first_turn, second_turn], metadata={"cycle": 1})
     peer = Session(id="peer-session", turns=[peer_turn], metadata={"cycle": 1})
     disabled = Session(id="disabled-session", turns=[disabled_turn], metadata={"cycle": 1})
-    for session in (original, replay, peer, disabled):
+    warmup = Session(id="warmup-session", turns=[warmup_turn], metadata={"warmup": True})
+    for session in (original, replay, peer, disabled, warmup):
         session.link()
 
-    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
-    disabled_settings = {**settings, "cache_salt_on_cycle": False}
+    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test", "cache_salt_enabled": True}
+    disabled_settings = {**settings, "cache_salt_enabled": False}
     runtime = await _plugin(settings).create_runtime(
         ExecutorTrial("trial"), stage_context("executor", settings)
     )
@@ -291,6 +294,7 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
             (replay, first_turn, 2),
             (replay, second_turn, 1),
             (peer, peer_turn, 1),
+            (warmup, warmup_turn, 1),
         ):
             prepared.append(await _prepare(runtime, session, turn, ctx, attempt=attempt))
         disabled_prepared = await _prepare(
@@ -299,18 +303,19 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
         bodies = [json.loads(b"".join(value.body.segments)) for value in prepared]
         disabled_body = json.loads(b"".join(disabled_prepared.body.segments))
 
-        assert "cache_salt" not in bodies[0]
+        assert "cache_salt" in bodies[0]
         assert "cache_salt" not in disabled_body
         replay_salt = bodies[1]["cache_salt"]
         assert len(replay_salt) == 43
         assert bodies[2]["cache_salt"] == bodies[3]["cache_salt"] == replay_salt
-        assert bodies[4]["cache_salt"] != replay_salt
+        assert bodies[4]["cache_salt"] == replay_salt
+        assert bodies[0]["cache_salt"] != replay_salt
+        assert bodies[5]["cache_salt"] not in {bodies[0]["cache_salt"], replay_salt}
         assert all(
             body["messages"] == [{"role": "user", "content": "same prompt"}] for body in bodies
         )
-        assert "cache_salt_applied" not in prepared[0].request_facts.metadata
         assert "cache_salt_applied" not in disabled_prepared.request_facts.metadata
-        assert all(value.request_facts.metadata["cache_salt_applied"] for value in prepared[1:])
+        assert all(value.request_facts.metadata["cache_salt_applied"] for value in prepared)
         fingerprints = {
             value.request_facts.metadata["execution_fingerprint"] for value in prepared
         }

@@ -100,7 +100,7 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   #           model: mock-model        # 可选非空字符串；覆盖本 Trial 的 executor.model。
   #           stream: true             # 可选 bool；覆盖本 Trial 的 executor.stream。
   # parameters 禁止 messages/input/audio/file/headers/api_key/api_key_env/base_url/endpoint。
-  # openai-chat 另外禁止 cache_salt、cache_salt_on_cycle；不要塞入连接或调度参数。
+  # 五种 Executor 均禁止用户直接设置 cache_salt；cache_salt_enabled 是 Executor 设置。
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
   # 内置 request-parameters 不能绑定到 run.before_start 或普通观察事件。
@@ -206,10 +206,10 @@ pipeline:
       headers: {}                      # 默认 {}；字符串键 -> 字符串值；自定义 HTTP Header。
       # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；显式 headers.Authorization 优先。
       # observation.trace_enabled=true 时，headers 不得自行设置 traceparent/tracestate（大小写均检查）。
-      cache_salt_on_cycle: false       # bool；默认 true；本例 false 适合不支持 cache_salt 的普通服务。
-      # true：第 2 次及以后重放数据时，每个新 Session 加私有 cache_salt；本 Session 的 Turn/重试共享。
-      # 不更改正文/token 数；服务端须支持该字段。false 保留服务端可能存在的前缀缓存命中。
-      # cache_salt 由 Executor 管理，不能放入 request_defaults 或 Trial request_parameters。
+      cache_salt_enabled: false        # bool；默认 false；本例适合不支持 cache_salt 的普通服务。
+      # true：Trial 正式首轮及每次 cycle 各有独立 cache_salt；同 cycle 的 Session 共享，Turn/重试不换盐。
+      # 启用 application.preparation 时必须为 true；预热使用另一个盐，结束后不清空服务缓存。
+      # 只证明客户端已发送字段，不证明部署服务确实按盐隔离；不得手工放入 request_defaults 或 Trial 参数。
       request_defaults:                # 默认 {}；开放的模型请求参数对象；不等于 Executor transport settings。
         max_tokens: 256                # 最终必需正整数 >=1；若 Turn 已有 requested_output_tokens，则 Turn 优先。
         # 没有默认输出预算：Turn 和此处都没提供会在准备请求时失败；服务端上下文限制另行生效。
@@ -556,13 +556,12 @@ pipeline:
 
 # 应用扩展（CLI execute_config 入口；不是额外 Stage）：
 # application:
-#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: reset-per-trial}
+#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: salt-requested}
 #   preparation:
 #     adapter: vllm                    # vllm | sglang；独占服务具体适配。
 #     exclusive: true
-#     warmup_requests: 2
+#     warmup_requests: 2             # 从已选数据集按 Session/Turn 顺序执行恰好 2 个 Turn；正式仍从头运行。
 #     timeout_seconds: 60
-#     probe: {prompt: "test prompt", max_tokens: 8}
 #   quality:
 #     report: quality/report.json
 #     config: quality/eval-config.yaml

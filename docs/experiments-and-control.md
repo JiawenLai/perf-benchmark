@@ -13,15 +13,12 @@ application:
     deployment: vllm-model-config-A
     quantization: none
     template: model-template-v1
-    cache: reset-before-each-trial
+    cache: salt-requested
   preparation:
     adapter: vllm              # vllm 或 sglang
     exclusive: true           # 用户明确声明独占服务
-    warmup_requests: 2         # 另有 1 次独立能力探针
+    warmup_requests: 2         # 从已选数据集按 Session/Turn 顺序执行恰好 2 个请求
     timeout_seconds: 60
-    probe:                    # 独立于测量数据；这些 ID 必须适用于目标 tokenizer
-      prompt: [100, 101, 102]
-      max_tokens: 8
   quality:
     report: quality/report.json
     config: quality/eval-config.yaml
@@ -38,15 +35,15 @@ not_applicable。模板 ID 与工具版本是用户声明，未做模板正文�
 改变了评测身份中的生成参数，Trial 准备事实的 `quality_status` 为 unverified；不能用旧评分背书。
 完整质量正文留在外部报告，SQLite 只保存身份、选定指标/分数/门槛和文件位置。
 
-每次 Trial，包括扫描与独立重复，均按以下顺序执行：查询模型能力、独立协议探针、预热、清空缓存、
-确认成功。随后 Host 才创建测量执行资源并启动 Trial。准备失败保留已提交结果并停止实验；准备取消
-保留 cancelled Trial，不生成请求。准备入口只能读取冻结的有效 Trial 和取消信号，不能修改负载参数。
+每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
+`warmup_requests` 个 Turn。多 Turn 保留 recorded/live 上下文，允许在 Session 中途停止；不足指定
+Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行，预热请求不写正式 Attempt/Turn 结果。
+预热与正式请求使用不同的顶层 `cache_salt`，正式每个 cycle 再分盐；必须启用
+`executor.settings.cache_salt_enabled: true`。不主动清空服务缓存，准备失败保留已提交结果并停止实验。
 
-vLLM 使用 `/v1/models` 和 POST `/reset_prefix_cache`，要求响应 `success: true`。SGLang 使用
-POST `/flush_cache`，要求成功状态及确认文本；协议依据 [SGLang HTTP 服务实现](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/entrypoints/http_server.py)。
-不兼容的服务版本直接失败，不进行旧接口回退。Completions 探针校验实测 completion_tokens 与指定
-max_tokens 一致；正式请求也校验固定长度。缺少 usage 无法证明遵循，按协议失败保留已有事实。
-这些准备动作会清理缓存，只应配置在已声明独占的服务上；不自动部署或停止模型服务。
+预热使用与正式请求相同的 Executor 协议构造和响应校验，包括 Completions 固定输出长度。
+预热成功只证明客户端已发送盐，不证明后端缓存键已隔离；服务端不支持字段时直接失败。
+未清空的预热缓存仍占服务容量。这些准备动作只应配置在已声明独占的服务上；不自动部署或停止模型服务。
 
 ## 串行实验与比较
 

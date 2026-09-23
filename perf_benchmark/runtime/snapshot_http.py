@@ -17,7 +17,7 @@ from perf_benchmark.runtime.request import PreparedBody, HttpRequestSpec
 def http_settings(settings, *, stream=False):
     parsed = dict(settings)
     allowed = {"base_url", "model", "headers", "api_key_env", "timeout_seconds", "request_defaults",
-               "connection_scope", "verify_ssl"} | ({"stream"} if stream else set())
+               "connection_scope", "verify_ssl", "cache_salt_enabled"} | ({"stream"} if stream else set())
     if unknown := set(parsed) - allowed:
         raise ValueError(f"unknown HTTP settings: {sorted(unknown)}")
     for key in ("base_url", "model"):
@@ -30,6 +30,8 @@ def http_settings(settings, *, stream=False):
         raise ValueError("invalid connection_scope")
     if not isinstance(parsed.setdefault("verify_ssl", False), bool):
         raise ValueError("verify_ssl must be boolean")
+    if not isinstance(parsed.setdefault("cache_salt_enabled", False), bool):
+        raise ValueError("cache_salt_enabled must be boolean")
     if stream and not isinstance(parsed.setdefault("stream", True), bool):
         raise ValueError("stream must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
@@ -49,6 +51,7 @@ def trial_settings(settings, trial, validate):
     assert isinstance(result, dict) and isinstance(overrides, Mapping)
     result["request_defaults"] = {**result["request_defaults"], **overrides}
     validate(result["request_defaults"])
+    result["_trial_id"] = trial.id
     return result
 
 
@@ -76,8 +79,10 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, expectati
                           stream=bool(parameters.get("stream", False)), context_mode="snapshot",
                           temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
                           max_tokens=parameters.get("max_output_tokens"), body_bytes=result.content_length,
-                          cache_isolation="disabled")
-        spec.request_facts = TurnRequestFacts(profile.max_tokens, {}, profile)
+                          cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
+        metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+                     "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+        spec.request_facts = TurnRequestFacts(profile.max_tokens, metadata, profile)
         return result
 
     stream = bool(parameters.get("stream", False))

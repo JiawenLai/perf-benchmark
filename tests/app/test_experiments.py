@@ -1,16 +1,19 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
-from aiohttp import web, ClientResponseError
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 import yaml
 
 from perf_benchmark.app.evidence import conditions, quality
-from perf_benchmark.app.preparation import ServicePreparation
+from perf_benchmark.app.preparation import ServicePreparation, PreparationCancelled
 from perf_benchmark.app import experiments
 from perf_benchmark.app.results import create_app
-from perf_benchmark.core.models import freeze_snapshot
+from perf_benchmark.core.models import freeze_snapshot, Session, Turn
+from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.contracts.executor import AttemptResult, ExecutorTrial
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -55,37 +58,84 @@ def test_evalscope_selects_metric_and_rejects_identity_mismatch(tmp_path):
 @pytest.mark.parametrize('adapter', ['vllm', 'sglang'])
 async def test_service_prepare_order_cache_confirmation_and_repetition(adapter):
     calls = []
-    fail_cache = False
     async def models(request):
         calls.append('models')
         return web.json_response({'data': [{'id': 'model'}]})
-    async def probe(request):
-        body = await request.json()
-        calls.append('probe')
-        assert body['temperature'] == .2 and body['ignore_eos'] is True
-        return web.json_response({'usage': {'completion_tokens': 2}})
-    async def reset(request):
-        calls.append('reset')
-        if adapter == 'vllm':
-            return web.json_response({'success': not fail_cache})
-        return web.Response(text='Cache flushed.' if not fail_cache else 'failed', status=200 if not fail_cache else 400)
     app = web.Application()
     app.router.add_get('/v1/models', models)
-    app.router.add_post('/v1/completions', probe)
-    app.router.add_post('/reset_prefix_cache' if adapter == 'vllm' else '/flush_cache', reset)
+    class Corpus:
+        payloads = object()
+        def warmup_sessions(self, trial, count):
+            turns = [Turn(PayloadRef(0, 1), id=f'turn-{index}') for index in range(count)]
+            session = Session(turns=turns, id='warmup', metadata={'warmup': True})
+            session.link()
+            yield session
+    class Runtime:
+        async def prepare(self): calls.append('prepare')
+        async def prepare_attempt(self, value):
+            calls.append(value.turn.id)
+            return value
+        async def execute_attempt(self, prepared, signal):
+            return AttemptResult(prepared.turn.id, 1)
+        async def release(self, prepared): return None
+        async def close_session(self, session_id): calls.append('close_session')
+        async def close(self): calls.append('close')
+    class Executor:
+        async def create_runtime(self, trial, ctx): return Runtime()
     async with TestServer(app) as server:
         executor = config()['pipeline']['executor']
         executor['settings']['base_url'] = str(server.make_url('')).rstrip('/')
+        executor['settings']['cache_salt_enabled'] = True
         prepare = ServicePreparation({'adapter': adapter, 'exclusive': True, 'warmup_requests': 2,
-                                      'probe': {'prompt': 'test prompt', 'max_tokens': 2}}, executor)
-        trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': .2}))
+                                      }, executor)
+        trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': .2}),
+                                id='trial', executor_trial=lambda: ExecutorTrial('trial'))
         for _ in range(2):
-            fact = await prepare.prepare(trial, CancellationToken())
-            assert fact.cache_state == 'reset_confirmed' and fact.warmup_requests == 2
-        assert calls == ['models','probe','probe','probe','reset']*2
-        fail_cache = True
-        with pytest.raises((ValueError, ClientResponseError)):
-            await prepare.prepare(trial, CancellationToken())
+            fact = await prepare.prepare(trial, CancellationToken(), Corpus(), Executor())
+            assert fact.cache_state == 'salt_sent_backend_unverified' and fact.succeeded_requests == 2
+        assert calls == ['models', 'prepare', 'turn-0', 'turn-1', 'close_session', 'close'] * 2
+
+
+async def test_service_prepare_cancellation_closes_runtime_and_session():
+    started = asyncio.Event()
+    closed = []
+    class Corpus:
+        payloads = object()
+        def warmup_sessions(self, trial, count):
+            session = Session(turns=[Turn(PayloadRef(0, 1))], metadata={'warmup': True})
+            session.link()
+            yield session
+    class Runtime:
+        async def prepare(self): pass
+        async def prepare_attempt(self, value): return value
+        async def execute_attempt(self, prepared, signal):
+            started.set()
+            await asyncio.Event().wait()
+        async def release(self, prepared):
+            closed.append('release')
+            return None
+        async def close_session(self, session_id): closed.append('session')
+        async def close(self): closed.append('runtime')
+    class Executor:
+        async def create_runtime(self, trial, ctx): return Runtime()
+    async def models(request):
+        return web.json_response({'data': [{'id': 'model'}]})
+    app = web.Application()
+    app.router.add_get('/v1/models', models)
+    async with TestServer(app) as server:
+        settings = {'plugin': 'openai-chat', 'settings': {'base_url': str(server.make_url('')).rstrip('/'),
+                    'model': 'model', 'cache_salt_enabled': True}}
+        preparation = ServicePreparation({'adapter': 'vllm', 'exclusive': True, 'warmup_requests': 1}, settings)
+        trial = SimpleNamespace(id='trial', executor_trial=lambda: ExecutorTrial('trial'))
+        token = CancellationToken()
+        task = asyncio.create_task(preparation.prepare(trial, token, Corpus(), Executor()))
+        await asyncio.wait_for(started.wait(), 5)
+        token.cancel('user_cancelled')
+        with pytest.raises(PreparationCancelled) as stopped:
+            await asyncio.wait_for(task, 5)
+    assert closed == ['release', 'session', 'runtime']
+    assert stopped.value.fact.succeeded_requests == 0
+    assert stopped.value.fact.failure_reason == 'user_cancelled'
 
 
 async def test_experiment_failure_preserves_locations_and_rerun_is_new(tmp_path, monkeypatch):
@@ -160,10 +210,10 @@ async def test_changed_effective_trial_generation_cannot_reuse_quality_pass():
     from perf_benchmark.app.preparation import ApplicationPreparation
     prepare = ApplicationPreparation(None, {'status': 'pass', 'identity': {'generation': {'temperature': 0}}})
     trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': .8}))
-    result = await prepare.prepare(trial, CancellationToken())
+    result = await prepare.prepare(trial, CancellationToken(), None, None)
     assert result.quality_status == 'unverified'
     trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': 0}))
-    assert (await prepare.prepare(trial, CancellationToken())).quality_status == 'pass'
+    assert (await prepare.prepare(trial, CancellationToken(), None, None)).quality_status == 'pass'
 
 
 def test_source_urls_do_not_persist_authentication_or_signed_queries():
