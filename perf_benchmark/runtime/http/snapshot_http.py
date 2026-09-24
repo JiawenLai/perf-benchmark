@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-import os
 from urllib.parse import urlsplit
 
 import orjson
@@ -11,12 +10,15 @@ from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
-from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
+from perf_benchmark.runtime.http.request import (
+    PreparedBody, HttpRequestSpec, request_headers, validate_extra_body,
+    validate_extra_headers,
+)
 
 
-def http_settings(settings, *, stream=False):
+def http_settings(settings, *, stream=False, owned_body=None):
     parsed = dict(settings)
-    allowed = {"base_url", "model", "headers", "api_key_env", "timeout_seconds", "request_defaults",
+    allowed = {"base_url", "model", "extra_headers", "api_key_env", "timeout_seconds", "extra_body",
                "connection_scope", "verify_ssl", "cache_salt_enabled"} | ({"stream"} if stream else set())
     if unknown := set(parsed) - allowed:
         raise ValueError(f"unknown HTTP settings: {sorted(unknown)}")
@@ -35,13 +37,10 @@ def http_settings(settings, *, stream=False):
     if stream and not isinstance(parsed.setdefault("stream", True), bool):
         raise ValueError("stream must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
-    headers = parsed.setdefault("headers", {})
-    if not isinstance(headers, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in headers.items()):
-        raise ValueError("headers must contain strings")
+    validate_extra_headers(parsed.setdefault("extra_headers", {}))
     if not isinstance(parsed.setdefault("api_key_env", "PERF_TARGET_API_KEY"), str) or not parsed["api_key_env"]:
         raise ValueError("api_key_env must be a nonempty string")
-    if not isinstance(parsed.setdefault("request_defaults", {}), dict):
-        raise ValueError("request_defaults must be an object")
+    validate_extra_body(parsed.setdefault("extra_body", {}), owned=owned_body or set())
     return parsed
 
 
@@ -49,8 +48,8 @@ def trial_settings(settings, trial, validate):
     result = thaw_snapshot(settings)
     overrides = thaw_snapshot(trial.request_parameters)
     assert isinstance(result, dict) and isinstance(overrides, Mapping)
-    result["request_defaults"] = {**result["request_defaults"], **overrides}
-    validate(result["request_defaults"])
+    result["extra_body"] = {**result["extra_body"], **overrides}
+    validate(result["extra_body"])
     result["_trial_id"] = trial.id
     return result
 
@@ -59,9 +58,7 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, expectati
     turn = value.turn
     if turn.input_kind != input_kind or turn.context_mode != "snapshot":
         raise ValueError(f"{path} requires a {input_kind} snapshot")
-    headers = dict(settings["headers"])
-    if key := os.getenv(settings["api_key_env"]):
-        headers.setdefault("Authorization", f"Bearer {key}")
+    headers = request_headers(settings)
 
     def body(spec):
         encoded = orjson.dumps(spec.parameters)
@@ -71,8 +68,12 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, expectati
         try:
             if len(payload) < 2 or payload[0] != 123 or payload[-1] != 125:
                 raise ValueError("snapshot must be a JSON object")
-            prefix, inner = encoded[:-1] + b",", payload[1:-1]
-            result = PreparedBody((prefix, inner, b"}"), len(prefix) + len(inner) + 1)
+            snapshot = orjson.loads(payload) if settings.get("extra_body") else None
+            if snapshot is not None and (conflict := snapshot.keys() & spec.parameters.keys()):
+                raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(conflict))}")
+            prefix = payload[:-1]
+            suffix = (b"," if len(payload) > 2 else b"") + encoded[1:] if encoded != b"{}" else b"}"
+            result = PreparedBody((prefix, suffix), len(prefix) + len(suffix))
         finally:
             payload.release()
         profile = replace(turn.profile or RequestProfile(), model=settings["model"],

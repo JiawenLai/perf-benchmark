@@ -65,7 +65,7 @@ def _config(
                 "settings": {
                     "base_url": base_url,
                     "model": "mock",
-                    "request_defaults": {"max_tokens": 3},
+                    "max_tokens": 3, "extra_body": {},
                 },
             },
             "scheduler": scheduler,
@@ -851,7 +851,7 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
         config = _config(source, 'openai-messages', {'tokenizer_path': str(tokenizer_path)},
                          str(server.make_url('')), database)
         config['pipeline']['executor']['settings'].update(stream=False)
-        config['pipeline']['executor']['settings']['request_defaults'].update(temperature=0.2, top_p=0.8)
+        config['pipeline']['executor']['settings']['extra_body'].update(temperature=0.2, top_p=0.8)
         config['pipeline']['exporter'] = {
             'plugins': [{'plugin': 'html', 'settings': {'output': str(report)}}],
         }

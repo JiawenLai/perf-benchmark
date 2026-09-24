@@ -8,6 +8,8 @@ from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.runtime.http.request import HttpRequestPlugin
+from perf_benchmark.runtime.http.request import validate_extra_body, validate_extra_headers
+from perf_benchmark.core.validation import positive_int
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
 
@@ -16,11 +18,12 @@ _SETTING_KEYS = {
     "base_url",
     "model",
     "endpoint",
-    "headers",
+    "extra_headers",
     "api_key_env",
     "stream",
     "timeout_seconds",
-    "request_defaults",
+    "extra_body",
+    "max_tokens",
     "cache_salt_enabled",
     "connection_scope",
     "verify_ssl",
@@ -57,19 +60,12 @@ def validate(settings):
     timeout = parsed.setdefault("timeout_seconds", 300.0)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         raise ValueError("timeout_seconds must be positive")
-    headers = parsed.setdefault("headers", {})
-    if not isinstance(headers, dict) or any(
-        not isinstance(key, str) or not isinstance(value, str)
-        for key, value in headers.items()
-    ):
-        raise TypeError("headers must contain string keys and values")
-    defaults = parsed.setdefault("request_defaults", {})
-    if not isinstance(defaults, dict):
-        raise TypeError("request_defaults must be an object")
-    if "messages" in defaults or "max_completion_tokens" in defaults:
-        raise ValueError("request_defaults must use max_tokens and must not contain messages")
-    if "cache_salt" in defaults or "cache_salt_enabled" in defaults:
-        raise ValueError("cache_salt is managed by cache_salt_enabled")
+    validate_extra_headers(parsed.setdefault("extra_headers", {}))
+    validate_extra_body(parsed.setdefault("extra_body", {}), owned={
+        "messages", "model", "stream", "max_tokens", "max_completion_tokens",
+        "cache_salt", "cache_salt_enabled", "stream_options",
+    })
+    positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     return parsed
 
 
@@ -90,16 +86,11 @@ class OpenAIChatExecutor(HttpRequestPlugin):
     def settings_for_trial(self, trial: ExecutorTrial):
         settings = thaw_snapshot(self.settings)
         parameters = thaw_snapshot(trial.request_parameters)
-        if "cache_salt_enabled" in parameters:
-            raise ValueError("cache_salt_enabled is an Executor setting")
-        if "cache_salt" in settings.get("request_defaults", {}) or "cache_salt" in parameters:
-            raise ValueError("cache_salt is managed by cache_salt_enabled")
-        for name in ("model", "stream"):
-            if name in parameters:
-                settings[name] = parameters.pop(name)
-        if not isinstance(settings.get("stream", True), bool):
-            raise TypeError("request stream must be a boolean")
-        settings["request_defaults"] = {**settings.get("request_defaults", {}), **parameters}
+        validate_extra_body(parameters, owned={
+            "messages", "model", "stream", "max_tokens", "max_completion_tokens",
+            "cache_salt", "cache_salt_enabled", "stream_options",
+        })
+        settings["extra_body"] = {**settings["extra_body"], **parameters}
         settings["_trial_id"] = trial.id
         return settings
 

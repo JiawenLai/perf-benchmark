@@ -9,6 +9,14 @@ import yaml
 from perf_benchmark.core.profiles import GENERATION_KEYS
 
 
+def _generation(settings):
+    result = {key: value for key, value in settings.get("extra_body", {}).items()
+              if key in GENERATION_KEYS}
+    if "max_tokens" in settings:
+        result["max_tokens"] = settings["max_tokens"]
+    return result
+
+
 def _location(value):
     if isinstance(value, list):
         return [_location(item) for item in value]
@@ -48,7 +56,7 @@ def conditions(config, declarations):
     add("protocol", executor.get("plugin"))
     add("model", settings.get("model"))
     add("seed", config.get("seed", 0))
-    add("generation", {k: v for k, v in settings.get("request_defaults", {}).items() if k in GENERATION_KEYS})
+    add("generation", _generation(settings))
     add("stream", settings.get("stream"))
     scheduler = pipeline.get("scheduler", {})
     add("scheduler.plugin", scheduler.get("plugin"))
@@ -97,7 +105,7 @@ def quality(settings, config, base) -> dict:
     executor = config["pipeline"]["executor"]["settings"]
     identity = config.get("application", {}).get("conditions", {})
     expected = {"model": executor.get("model"), "quantization": identity.get("quantization"),
-                "template": identity.get("template"), "generation": {k: v for k, v in executor.get("request_defaults", {}).items() if k in GENERATION_KEYS}}
+                "template": identity.get("template"), "generation": _generation(executor)}
     actual = {"model": evaluated.get("model"), "quantization": evaluated.get("model_args", {}).get("quantization"),
               "template": settings.get("template_id"), "generation": {k: v for k, v in evaluated.get("generation_config", {}).items() if k in GENERATION_KEYS}}
     checks = {k: "unverified" if actual[k] is None or expected[k] is None else "match" if actual[k] == expected[k] else "mismatch" for k in expected}

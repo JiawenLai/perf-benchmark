@@ -2,13 +2,12 @@
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
-from perf_benchmark.runtime.http.request import HttpRequestPlugin
+from perf_benchmark.runtime.http.request import HttpRequestPlugin, merge_extra_body, validate_extra_body
 from perf_benchmark.runtime.http.snapshot_http import http_settings, snapshot_request, trial_settings
 
 
 def parameters(value):
-    if unknown := set(value) - {"max_output_tokens", "temperature", "top_p", "parallel_tool_calls", "tool_choice"}:
-        raise ValueError(f"unknown Responses parameters: {sorted(unknown)}")
+    validate_extra_body(value, owned={"input", "model", "stream", "store", "cache_salt", "cache_salt_enabled"})
     if "max_output_tokens" in value:
         positive_int(value["max_output_tokens"], "max_output_tokens")
     for key in ("temperature", "top_p"):
@@ -21,8 +20,8 @@ def parameters(value):
 
 
 def validate(settings):
-    parsed = http_settings(settings, stream=True)
-    parameters(parsed["request_defaults"])
+    parsed = http_settings(settings, stream=True, owned_body={"input", "model", "stream", "store", "cache_salt", "cache_salt_enabled"})
+    parameters(parsed["extra_body"])
     return parsed
 
 
@@ -38,7 +37,8 @@ class ResponsesExecutor(HttpRequestPlugin):
         return trial_settings(self.settings, trial, parameters)
 
     def build_request(self, value, settings):
-        options = dict(settings["request_defaults"], model=settings["model"], stream=settings["stream"], store=False)
+        options = dict(model=settings["model"], stream=settings["stream"], store=False)
         if salt := self.cache_salt(value, settings):
             options["cache_salt"] = salt
+        options = merge_extra_body(options, settings["extra_body"])
         return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses")

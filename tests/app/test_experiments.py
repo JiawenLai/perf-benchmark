@@ -21,7 +21,7 @@ def config():
     return {'pipeline': {'loader': {'plugin': 'hf-datasets', 'settings': {'dataset': 'json', 'data_files': ['local.jsonl'], 'token': 'PRIVATE'}},
         'normalization': {'plugin': 'openqa', 'settings': {}}, 'selector': {'plugin': 'all', 'settings': {}},
         'executor': {'plugin': 'openai-completions', 'settings': {'model': 'model', 'base_url': 'http://localhost',
-                    'headers': {'Authorization': 'PRIVATE'}, 'request_defaults': {'temperature': 0}}}},
+                    'extra_headers': {'X-Private': 'PRIVATE'}, 'extra_body': {'temperature': 0}}}},
         'application': {'conditions': {'quantization': 'none', 'template': 'template-v1'}}}
 
 

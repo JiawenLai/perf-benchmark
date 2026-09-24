@@ -30,8 +30,7 @@ pipeline:
       connection_scope: session
       api_key_env: PERF_TARGET_API_KEY
       cache_salt_enabled: false
-      request_defaults:
-        max_tokens: 64
+      max_tokens: 64
   scheduler:
     plugin: single-turn-closed-loop
     settings:

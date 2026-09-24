@@ -91,10 +91,9 @@ async def test_trial_request_parameters_are_applied_and_isolated(
 ):
     settings = {
         "base_url": "http://127.0.0.1:1", "model": "default", "stream": True,
-        "request_defaults": {"temperature": 0.9, "max_tokens": 50, "top_p": 0.8},
+        "max_tokens": 50, "extra_body": {"temperature": 0.9, "top_p": 0.8},
     }
-    overrides = {"model": "trial-model", "stream": False, "temperature": 0.1,
-                 "thinking": {"enabled": False}, "max_tokens": 100}
+    overrides = {"temperature": 0.1, "thinking": {"enabled": False}}
     original = deepcopy(overrides)
     trial = ExecutorTrial("trial", overrides)
     executor_ctx = stage_context("executor", settings)
@@ -110,18 +109,18 @@ async def test_trial_request_parameters_are_applied_and_isolated(
         overrides["thinking"]["enabled"] = True
         prepared = await _prepare(runtime, Session(turns=[turn]), turn, ctx)
         body = json.loads(b"".join(prepared.body.segments))
-        assert body["model"] == "trial-model"
-        assert body["stream"] is False
+        assert body["model"] == "default"
+        assert body["stream"] is True
         assert body["temperature"] == 0.1 and body["top_p"] == 0.8
         assert body["thinking"] == {"enabled": False}
-        assert body["max_tokens"] == 3  # The dataset target still wins over Trial defaults.
-        assert prepared.spec.streaming is False
-        assert "stream_options" not in body
+        assert body["max_tokens"] == 3  # The dataset target still wins over Executor default.
+        assert prepared.spec.streaming is True
+        assert body["stream_options"]["include_usage"] is True
         if policy == "fixed":
             assert body["ignore_eos"] is True
         assert following.settings["base_url"] == settings["base_url"]
         assert following.settings["model"] == settings["model"]
-        assert runtime.settings["request_defaults"]["thinking"] == original["thinking"]
+        assert runtime.settings["extra_body"]["thinking"] == original["thinking"]
     finally:
         await runtime.close()
         await following.close()
@@ -132,7 +131,6 @@ async def test_trial_request_parameters_are_applied_and_isolated(
     ("fixed", {"ignore_eos": False}, "fixed output conflicts"),
     ("fixed", {"stop": ["done"]}, "fixed output conflicts"),
     ("natural", {"ignore_eos": True}, "natural output conflicts"),
-    (None, {"max_completion_tokens": 10}, "request_defaults must use max_tokens"),
 ])
 async def test_trial_request_parameters_preserve_output_contract(
     trial_context, stage_context, policy, overrides, match,
@@ -168,7 +166,7 @@ async def test_request_target_is_independent_of_reference(
     session = Session(turns=[turn])
     defaults = {"max_tokens": default} if default is not None else {}
     runtime = _runtime(
-        {"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults},
+        {"base_url": "http://127.0.0.1:1", "model": "test", **defaults},
         ctx,
     )
     try:
@@ -195,7 +193,7 @@ async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
     turn.metadata["dataset_output_policy"] = "fixed"
     ctx.payloads.seal()
     runtime = _runtime(
-        {"base_url": "http://127.0.0.1:1", "model": "test", "request_defaults": defaults},
+        {"base_url": "http://127.0.0.1:1", "model": "test", "extra_body": defaults},
         ctx,
     )
     try:
@@ -242,10 +240,10 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
     "settings,parameters,match",
     [
         ({"cache_salt_enabled": "yes"}, {}, "must be a boolean"),
-        ({}, {"request_parameters": {"cache_salt_enabled": False}}, "Executor setting"),
+        ({}, {"request_parameters": {"cache_salt_enabled": False}}, "generated fields"),
         ({"cache_salt_on_cycle": True}, {}, "unknown"),
-        ({"request_defaults": {"cache_salt": "fixed"}}, {}, "managed"),
-        ({}, {"request_parameters": {"cache_salt": "fixed"}}, "managed"),
+        ({"extra_body": {"cache_salt": "fixed"}}, {}, "generated fields"),
+        ({}, {"request_parameters": {"cache_salt": "fixed"}}, "generated fields"),
     ],
 )
 async def test_cycle_cache_salt_configuration_is_strict(stage_context, settings, parameters, match):
@@ -437,19 +435,15 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
 
 
 @pytest.mark.parametrize("stream", [True, False])
-@pytest.mark.parametrize("include_usage", [None, False, True])
 async def test_executor_settings_build_body_and_select_response_mode(
-    stream, include_usage, trial_context
+    stream, trial_context
 ):
     requests = []
     parameters: dict[str, Any] = {
         "ignore_eos": True,
         "thinking": True,
         "temperature": 0.1,
-        "max_tokens": 5,
     }
-    if include_usage is not None:
-        parameters["stream_options"] = {"include_usage": include_usage}
 
     async def complete(request):
         body = await request.json()
@@ -478,7 +472,8 @@ async def test_executor_settings_build_body_and_select_response_mode(
                 "base_url": str(server.make_url("")),
                 "model": "configured-model",
                 "stream": stream,
-                "request_defaults": parameters,
+                "max_tokens": 5,
+                "extra_body": parameters,
             },
             ctx,
         )
@@ -496,16 +491,14 @@ async def test_executor_settings_build_body_and_select_response_mode(
     assert body["temperature"] == 0.1 and body["stream"] is stream
     assert result.status == "succeeded"
     assert result.request.response_mode == ("stream" if stream else "non_stream")
-    assert parameters.get("stream_options") == (
-        None if include_usage is None else {"include_usage": include_usage}
-    )
+    assert parameters.get("stream_options") is None
     if not stream:
         assert "stream_options" not in body
         assert result.request.first_output_ns is None and result.trace.samples == ()
     else:
-        assert body["stream_options"] == {"include_usage": include_usage is not False}
+        assert body["stream_options"] == {"include_usage": True}
         assert result.request.first_output_ns is not None
-        assert result.usage == ({} if include_usage is False else {"completion_tokens": 1})
+        assert result.usage == {"completion_tokens": 1}
 
 
 async def test_openai_stream_submits_one_terminal_trace(
@@ -793,7 +786,7 @@ async def test_body_construction_failure_releases_partial_views(trial_context, f
     session.link()
     settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
     if failure == "parameters":
-        settings["request_defaults"] = {"extra": "x" * 65536}
+        settings["extra_body"] = {"extra": "x" * 65500}
     runtime = _runtime(settings, ctx)
     with pytest.raises((ValueError, RuntimeError)) as retained:
         await _prepare(runtime, session, turns[-1], ctx)

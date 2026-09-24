@@ -4,13 +4,14 @@ from collections.abc import Mapping
 from copy import deepcopy
 import hashlib
 import json
-import os
+import orjson
 
 from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
+from perf_benchmark.runtime.http.request import merge_extra_body, request_headers
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
@@ -21,19 +22,16 @@ def build_chat_request(value, settings, cache_salt=None):
         raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
     if not settings.get("base_url") or not settings.get("model"):
         raise ValueError("base_url and model are required")
-    defaults = deepcopy(settings.get("request_defaults", {}))
-    if "messages" in defaults or "max_completion_tokens" in defaults:
-        raise ValueError("request_defaults must use max_tokens and must not contain messages")
+    extra = deepcopy(settings.get("extra_body", {}))
     max_tokens = turn.requested_output_tokens
     if max_tokens is None:
-        max_tokens = defaults.get("max_tokens")
+        max_tokens = settings.get("max_tokens")
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
         raise ValueError(
-            f"{turn.id}: requested_output_tokens or request_defaults.max_tokens required"
+            f"{turn.id}: requested_output_tokens or executor.max_tokens required"
         )
     stream = bool(settings.get("stream", True))
     parameters = {
-        **defaults,
         "model": settings["model"],
         "max_tokens": max_tokens,
         "stream": stream,
@@ -42,19 +40,17 @@ def build_chat_request(value, settings, cache_salt=None):
         parameters["cache_salt"] = cache_salt
     fixed = turn.metadata.get("dataset_output_policy") == "fixed"
     natural = turn.metadata.get("dataset_output_policy") == "natural"
-    if natural and parameters.get("ignore_eos") is True:
+    if natural and extra.get("ignore_eos") is True:
         raise ValueError("natural output conflicts with ignore_eos")
     if fixed:
         if (
-            any(parameters.get(key) for key in ("stop", "stop_token_ids"))
-            or parameters.get("ignore_eos") is False
+            any(extra.get(key) for key in ("stop", "stop_token_ids"))
+            or extra.get("ignore_eos") is False
         ):
             raise ValueError("fixed output conflicts with explicit stop conditions")
         parameters["ignore_eos"] = True
-    headers = dict(settings.get("headers", {}))
-    key = os.getenv(str(settings.get("api_key_env", "PERF_TARGET_API_KEY")))
-    if key:
-        headers.setdefault("Authorization", f"Bearer {key}")
+    parameters = merge_extra_body(parameters, extra)
+    headers = request_headers(settings)
 
     def body(spec):
         parameters = spec.parameters
@@ -63,11 +59,7 @@ def build_chat_request(value, settings, cache_salt=None):
             raise ValueError("request parameters must use max_tokens for the output target")
         if isinstance(effective, bool) or not isinstance(effective, int) or effective <= 0:
             raise ValueError("request max_tokens must be a positive integer")
-        if fixed and (
-            effective != max_tokens
-            or parameters.get("ignore_eos") is not True
-            or any(parameters.get(key) for key in ("stop", "stop_token_ids"))
-        ):
+        if fixed and (effective != max_tokens or parameters.get("ignore_eos") is not True):
             raise ValueError("request parameters violate the fixed output contract")
         if natural and parameters.get("ignore_eos") is True:
             raise ValueError("request parameters violate the natural output contract")
@@ -76,12 +68,7 @@ def build_chat_request(value, settings, cache_salt=None):
             raise TypeError("request stream must be a boolean")
         spec.streaming = effective_stream
         if effective_stream:
-            stream_options = parameters.get("stream_options", {})
-            if not isinstance(stream_options, dict):
-                raise TypeError("request stream_options must be an object")
-            parameters["stream_options"] = {"include_usage": True, **stream_options}
-        else:
-            parameters.pop("stream_options", None)
+            parameters["stream_options"] = {"include_usage": True}
         metadata = {}
         if cache_salt is not None:
             metadata["cache_salt_applied"] = True
@@ -102,7 +89,7 @@ def build_chat_request(value, settings, cache_salt=None):
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        body = _build_body(parameters, value)
+        body = _build_body(parameters, value, bool(extra))
         try:
             profile = request_profile(value, parameters, body.content_length,
                                       "salt_sent" if cache_salt else "disabled")
@@ -126,6 +113,7 @@ def _snapshot_body(
     parameters: Mapping[str, object],
     snapshot: PayloadRef,
     payloads: BlobStore,
+    check_collision: bool = False,
 ) -> PreparedBody:
     encoded = json.dumps(dict(parameters), ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
@@ -137,6 +125,8 @@ def _snapshot_body(
     try:
         if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
             raise ValueError("snapshot payload must be a JSON object")
+        if check_collision and (collision := orjson.loads(value).keys() & parameters.keys()):
+            raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(collision))}")
         inner = value[1:-1]
         return PreparedBody(
             (prefix, inner, b"}"),
@@ -146,10 +136,10 @@ def _snapshot_body(
         value.release()
 
 
-def _build_body(parameters, value) -> PreparedBody:
+def _build_body(parameters, value, check_collision=False) -> PreparedBody:
     turn = value.turn
     if turn.context_mode == "snapshot":
-        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads)
+        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads, check_collision)
     messages = attempt_message_segments(value)
     try:
         return _request_body(parameters, messages)

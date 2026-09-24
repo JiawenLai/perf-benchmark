@@ -64,4 +64,4 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
                                       {'echo': True}, {'prompt': [1]}, {'stream_options': {'include_usage': False}}])
 def test_completions_rejects_conflicting_output_contract(defaults):
     with pytest.raises(ValueError):
-        validate({'base_url': 'http://localhost:8000', 'model': 'target', 'request_defaults': defaults})
+        validate({'base_url': 'http://localhost:8000', 'model': 'target', 'extra_body': defaults})

@@ -82,7 +82,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     stages["loader"]["settings"]["data_files"] = [str(source)]
     stages["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
     stages["executor"]["settings"]["base_url"] = str(server.make_url("")).rstrip("/")
-    stages["executor"]["settings"]["headers"] = {"Authorization": "Bearer TOP_SECRET"}
+    stages["executor"]["settings"]["extra_headers"] = {"Authorization": "Bearer TOP_SECRET"}
     stages["scheduler"]["settings"] = {
         "max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error",
         "retry": {"max_attempts": 2, "delay_s": .01},

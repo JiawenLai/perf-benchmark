@@ -352,4 +352,4 @@ Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Promethe
 同一 cycle 的 Session 共享，Session 中的 Turn 和 retry 保持相同。salt 不改写正文、
 PayloadRef 或 token 计数，也不进入持久化、日志或 Hook；Turn metadata 只记录客户端
 已发送盐、阶段和 cycle。服务端是否按盐隔离缓存需要针对实际部署验证。用户不能通过
-`request_defaults` 或 `request_parameters` 手工指定 `cache_salt`。
+`extra_body` 或 `request_parameters` 手工指定 `cache_salt`。

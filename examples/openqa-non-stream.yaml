@@ -8,7 +8,6 @@ hooks:
     - hook: request-parameters
       settings:
         parameters:
-          stream: false
           temperature: 0.1
           think: false
 pipeline:
@@ -36,10 +35,9 @@ pipeline:
     settings:
       base_url: http://127.0.0.1:11434
       model: qwen3.5:0.8b
-      stream: true
+      stream: false
       timeout_seconds: 60
-      request_defaults:
-        max_tokens: 50
+      max_tokens: 50
   scheduler:
     plugin: single-turn-closed-loop
     settings:

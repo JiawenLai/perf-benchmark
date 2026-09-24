@@ -6,6 +6,8 @@ from abc import abstractmethod
 import asyncio
 import base64
 import hmac
+import json
+import os
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -21,6 +23,51 @@ from perf_benchmark.pipeline.contracts.executor import (
     TurnRequestFacts,
 )
 from perf_benchmark.pipeline.resources import finish_task
+
+
+def validate_extra_headers(value: object) -> dict[str, str]:
+    if not isinstance(value, dict) or any(
+        not isinstance(key, str) or not isinstance(item, str)
+        for key, item in value.items()
+    ):
+        raise ValueError("extra_headers must contain string keys and values")
+    names = [key.lower() for key in value]
+    if len(names) != len(set(names)):
+        raise ValueError("extra_headers contains duplicate header names")
+    reserved = set(names) & {"host", "content-type", "content-length"}
+    if reserved:
+        raise ValueError(f"extra_headers conflicts with managed headers: {', '.join(sorted(reserved))}")
+    return value
+
+
+def request_headers(settings: Mapping[str, object]) -> dict[str, str]:
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if key := os.getenv(str(settings.get("api_key_env", "PERF_TARGET_API_KEY"))):
+        headers["Authorization"] = f"Bearer {key}"
+    extra = settings.get("extra_headers", {})
+    if any(name.lower() in {key.lower() for key in headers} for name in extra):
+        raise ValueError("extra_headers conflicts with generated Authorization header")
+    return {**headers, **extra}
+
+
+def validate_extra_body(value: object, *, owned: set[str]) -> dict[str, object]:
+    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
+        raise ValueError("extra_body must be a JSON object with string keys")
+    if conflict := set(value) & owned:
+        raise ValueError(f"extra_body conflicts with generated fields: {', '.join(sorted(conflict))}")
+    try:
+        encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("extra_body must contain finite JSON values") from exc
+    if len(encoded) > 64 * 1024:
+        raise ValueError("extra_body must not exceed 64 KiB")
+    return value
+
+
+def merge_extra_body(base: dict, extra: Mapping[str, object]) -> dict:
+    if conflict := base.keys() & extra.keys():
+        raise ValueError(f"extra_body conflicts with generated fields: {', '.join(sorted(conflict))}")
+    return {**base, **extra}
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +129,7 @@ class HttpRequestPlugin(ExecutorPlugin):
         return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def validate_observation(self):
-        headers = self.settings.get("headers", {})
+        headers = self.settings.get("extra_headers", {})
         if not isinstance(headers, Mapping):
             raise TypeError("Executor headers must be a mapping")
         if any(key.lower() in {"traceparent", "tracestate"} for key in headers):

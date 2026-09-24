@@ -40,8 +40,7 @@ pipeline:
       timeout_seconds: 120
       connection_scope: trial
       cache_salt_enabled: false
-      request_defaults:
-        max_tokens: 256
+      max_tokens: 256
   scheduler:
     plugin: single-turn-closed-loop
     settings:

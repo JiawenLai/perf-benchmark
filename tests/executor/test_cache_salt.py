@@ -23,8 +23,9 @@ CASES = (
 
 @pytest.mark.parametrize("module,cls,kind,payload", CASES)
 def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
-    options = {"base_url": "http://127.0.0.1:1", "model": "model", "cache_salt_enabled": True,
-               "request_defaults": {"max_tokens": 2} if kind == "chat" else {}}
+    options = {"base_url": "http://127.0.0.1:1", "model": "model", "cache_salt_enabled": True}
+    if kind == "chat":
+        options["max_tokens"] = 2
     plugin = cls(module.validate(options))
     payloads = BlobStore()
     ref = payloads.append(json.dumps(payload).encode())
@@ -66,7 +67,7 @@ def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
 @pytest.mark.parametrize("field", ["cache_salt", "cache_salt_enabled"])
 def test_cache_salt_cannot_be_supplied_as_request_parameter(module, cls, kind, payload, field):
     settings = {"base_url": "http://127.0.0.1:1", "model": "model",
-                "request_defaults": {field: "manual"}}
+                "extra_body": {field: "manual"}}
     with pytest.raises((ValueError, TypeError)):
         module.validate(settings)
     clean = {"base_url": "http://127.0.0.1:1", "model": "model"}

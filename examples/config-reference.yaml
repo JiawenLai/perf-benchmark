@@ -3,7 +3,7 @@
 # =============================================================================
 # 范围：perf-benchmark run 的全部内置配置字段、全部 21 个 Stage Plugin、内置 Hook。
 # 不混入独立的 dataset stats/generate/compare 配置或 Docker/Grafana 等外部软件配置。
-# load_kwargs、request_defaults、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
+# load_kwargs、extra_body、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
 # 本文件列出工具自身定义的键与常用透传示例，不把外部扩展声称为固定完整枚举。
 #
 # 阅读方式：
@@ -95,11 +95,9 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   #       mode: inline                 # 仅 inline | background；这两个 before_start 事件必须 inline。
   #       settings:                    # 默认 {}，但 request-parameters 要求恰好包含 parameters 键。
   #         parameters:                # 必填 JSON 对象，字符串键；UTF-8 JSON <=64 KiB，禁止 NaN/Infinity。
-  #           max_tokens: 256          # 请求输出上限覆盖；最终仍可能被 Turn.requested_output_tokens 优先选用。
   #           temperature: 0.7         # 模型参数透传；本工具不校验该值范围，服务端决定接受范围。
-  #           model: mock-model        # 可选非空字符串；覆盖本 Trial 的 executor.model。
-  #           stream: true             # 可选 bool；覆盖本 Trial 的 executor.stream。
-  # parameters 禁止 messages/input/audio/file/headers/api_key/api_key_env/base_url/endpoint。
+  #           think: false             # 服务端自定义请求字段；覆盖 extra_body 中的同名键。
+  # parameters 禁止消息/输入、请求头、鉴权、地址、model/stream/max_tokens 等 Executor 字段。
   # 五种 Executor 均禁止用户直接设置 cache_salt；cache_salt_enabled 是 Executor 设置。
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
@@ -203,20 +201,16 @@ pipeline:
       # trial：整个 Trial 共享池，跨 Session 复用；适合长连接持续压测；不是单一永久 TCP 连接。
       verify_ssl: false                # bool；默认 false，HTTPS 跳过证书校验；true 使用系统信任链。
       api_key_env: PERF_TARGET_API_KEY  # 默认此名称；非空字符串；填写“环境变量名”，不是实际 API key。
-      headers: {}                      # 默认 {}；字符串键 -> 字符串值；自定义 HTTP Header。
-      # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；显式 headers.Authorization 优先。
-      # observation.trace_enabled=true 时，headers 不得自行设置 traceparent/tracestate（大小写均检查）。
+      extra_headers: {}                # 默认 {}；字符串键 -> 字符串值；增量 HTTP Header，名称大小写不敏感。
+      # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；extra_headers 不可与生成的 Header 冲突。
+      # observation.trace_enabled=true 时，extra_headers 不得自行设置 traceparent/tracestate。
       cache_salt_enabled: false        # bool；默认 false；本例适合不支持 cache_salt 的普通服务。
       # true：Trial 正式首轮及每次 cycle 各有独立 cache_salt；同 cycle 的 Session 共享，Turn/重试不换盐。
       # 启用 application.preparation 时必须为 true；预热使用另一个盐，结束后不清空服务缓存。
-      # 只证明客户端已发送字段，不证明部署服务确实按盐隔离；不得手工放入 request_defaults 或 Trial 参数。
-      request_defaults:                # 默认 {}；开放的模型请求参数对象；不等于 Executor transport settings。
-        max_tokens: 256                # 最终必需正整数 >=1；若 Turn 已有 requested_output_tokens，则 Turn 优先。
-        # 没有默认输出预算：Turn 和此处都没提供会在准备请求时失败；服务端上下文限制另行生效。
-        # 禁止 messages 和 max_completion_tokens；messages 由数据/上下文构造，预算统一用 max_tokens。
-        # model/stream 应放在上面的 Executor settings；同名 request_defaults 会被其覆盖。
-        stream_options:                # 可选对象；只在 stream=true 时发送，非流式时移除。
-          include_usage: true          # 默认补 true；可透传 false，但可能失去服务端 usage/token 指标。
+      # 只证明客户端已发送字段，不证明部署服务确实按盐隔离；不得手工放入 extra_body 或 Trial 参数。
+      max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；两者皆无则请求失败。
+      extra_body: {}                   # 默认 {}；增量 JSON 顶层字段，支持服务端自定义键；冲突时报错。
+        # model/stream/max_tokens/messages/stream_options 由 Executor 或数据集生成，不能在这里覆盖。
         # temperature: 0.7             # 可选透传；控制采样温度；本工具无固定默认/范围，按目标服务文档填写。
         # top_p: 0.9                   # 可选透传；采样参数；本工具无固定默认/范围，具体支持由服务端决定。
         # stop: ["END"]                # 可选停止字符串/列表；本工具不统一校验其类型/范围；服务端解释。
@@ -573,10 +567,10 @@ pipeline:
 #
 # 新增 Executor：
 # openai-responses：配对同名 Normalization；base_url/model、stream、HTTP 通用设置；
-#   request_defaults 允许 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice。
-# openai-embeddings：配对 embedding；非流式 float；request_defaults 只允许 dimensions。
-# rerank：配对 rerank；非流式；request_defaults 只允许 top_n。
-# 三者复用 HTTP 通用 headers/api_key_env/timeout_seconds/connection_scope/verify_ssl，拒绝未知参数。
+#   extra_body 可增量添加 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice 及自定义字段。
+# openai-embeddings：配对 embedding；非流式 float；extra_body 可添加 dimensions 及自定义字段。
+# rerank：配对 rerank；非流式；extra_body 可添加 top_n 及自定义字段。
+# 三者复用 HTTP 通用 extra_headers/api_key_env/timeout_seconds/connection_scope/verify_ssl。
 #
 # causal：先用 dataset prepare-trace 将官方 AgentX 转为 Parquet，Run 选择 agentx Normalization；
 # selector trace-causal settings.max_graphs 可选；scheduler trace-causal 要求 max_active_sessions/max_concurrency，

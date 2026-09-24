@@ -61,7 +61,7 @@ def test_full_notification_socket_is_lossy_and_nonblocking():
 def test_managed_http_trace_header_conflicts_fail_at_binding_validation(header):
     from perf_benchmark.plugins import create_registry
     binding = create_registry().bind("executor", "openai-chat", {
-        "base_url": "http://127.0.0.1:9", "model": "unused", "headers": {header: "unrelated"},
+        "base_url": "http://127.0.0.1:9", "model": "unused", "extra_headers": {header: "unrelated"},
     })
     from perf_benchmark.pipeline.contracts.executor import ExecutorPlugin
     assert isinstance(binding.plugin, ExecutorPlugin)

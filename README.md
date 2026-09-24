@@ -44,7 +44,7 @@ Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定
 性能对照。它不增加压测 Stage。配置与可执行示例位于 [`examples/corpus/`](examples/corpus/)。
 
 本次请求目标用 `requested_output_tokens`，缺省时要求显式的
-`executor.settings.request_defaults.max_tokens`；不再将历史参考输出长度自动作为请求目标。
+`executor.settings.max_tokens`；不再将历史参考输出长度自动作为请求目标。
 预构造数据可选择 `all` Selector，保留完整 Session 和轮次顺序。
 
 Normalization 当前显式注册：
@@ -93,9 +93,9 @@ Scheduler 的 `retry`、`cancel` 可分别选择 `model: constant` 固定概率�
 `after_outputs` 支持固定值或 `{min: 3, max: 20}` 均匀整数范围。无需修改数据集，
 参见 [概率重发与取消示例](examples/openqa-probability.yaml)。
 
-Executor settings 配置 model、stream、headers，`request_defaults` 配置 temperature 等请求参数；
-[完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
-覆盖该 Trial 的请求参数并切换为非流式。逐 Turn / Attempt 的动态请求由 Executor Plugin 构造。
+Executor settings 配置 model、stream、max_tokens；`extra_headers` 和 `extra_body` 增量添加请求头与 JSON 顶层字段，
+与生成字段冲突时报错。[完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
+覆盖该 Trial 的可扩展请求参数；非流式由 Executor `stream: false` 配置。逐 Turn / Attempt 的动态请求由 Executor Plugin 构造。
 `run.before_start` 支持 inline 修改 name、metadata；`trial.before_start` 还允许修改
 request_parameters，并发与重试仍由 Scheduler 管理。其余事件通过后台 Hook 观察不可变快照。
 

@@ -130,9 +130,9 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         )
         assert run.event_counts["trial.before_start"] == trial_count
         assert all(trial["parameters"]["request_parameters"] == {
-            "stream": False, "temperature": 0.1, "think": False,
+            "temperature": 0.1, "think": False,
         } for trial in trials)
-        assert config["pipeline"]["executor"]["settings"]["stream"] is True
+        assert config["pipeline"]["executor"]["settings"]["stream"] is False
         assert "request.first_output" not in run.event_counts
         assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
             "non_stream"

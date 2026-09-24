@@ -87,8 +87,11 @@ def require_request_parameters(value: object) -> dict:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise TypeError("request_parameters must be an object with string keys")
     forbidden = set(value) & {
-        "messages", "input", "audio", "file", "headers", "api_key", "api_key_env",
-        "base_url", "endpoint",
+        "messages", "input", "prompt", "query", "documents", "audio", "file",
+        "headers", "extra_headers", "extra_body", "api_key", "api_key_env",
+        "base_url", "endpoint", "model", "stream", "max_tokens", "max_completion_tokens",
+        "cache_salt", "cache_salt_enabled", "stream_options", "encoding_format",
+        "return_documents", "store",
     }
     if forbidden:
         raise ValueError(f"request_parameters cannot contain: {', '.join(sorted(forbidden))}")

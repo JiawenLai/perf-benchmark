@@ -12,7 +12,7 @@ pipeline:
     settings:
       base_url: http://127.0.0.1:8000
       model: benchmark-model
-      request_defaults: {temperature: 0}
+      extra_body: {temperature: 0}
   scheduler: {plugin: multi-turn-closed-loop, settings: {max_active_sessions: 2, max_concurrency: 2, stop: {session_count: 100}, on_exhausted: cycle}}
   metrics: {plugin: standard}
   saver: {plugin: sqlite, settings: {path: results/random-1.db}}

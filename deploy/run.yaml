@@ -25,8 +25,7 @@ pipeline:
       model: model-a
       stream: true
       timeout_seconds: 60
-      request_defaults:
-        max_tokens: 50
+      max_tokens: 50
   scheduler:
     plugin: single-turn-closed-loop
     settings:
