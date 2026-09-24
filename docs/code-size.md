@@ -18,6 +18,8 @@
 `core/pipeline/runtime` 是主要核心区域。`plugins/__init__.py` 的公共注册与 catalog 也计入核心。
 Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均计入核心，不因具体 Executor 使用而排除。
 `corpus/rust/src/lib.rs` 只负责 Run 外的生产 Trace hash 正文生成，按离线 corpus 职责计入 corpus；
+`corpus/cache.py` 只复用 `dataset generate` 离线产物，不管理 Run 的结果或请求执行生命周期，按 corpus 计入；
+`corpus/synthetic.py` 实现 Run 外的 string/tokenid 合成算法与长度分布，按 corpus 计入。
 `_native` 中的注册代码仍按其公共扩展边界计入核心。
 
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、

@@ -1,0 +1,12 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: tokenid
+sessions: 100
+seed: 42
+output_policy: fixed
+input: 2048
+output_tokens: 256
+# Same role as AISBench PrefixLen: shared sampled IDs before decoding/template.
+shared_prefix_tokens: 1024

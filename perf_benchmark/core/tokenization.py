@@ -54,6 +54,24 @@ class ModelTokenizer:
     def decode(self, tokens):
         return self._tokenizer.decode(tokens, skip_special_tokens=False, clean_up_tokenization_spaces=False)
 
+    def decode_batch(self, sequences):
+        # Fast tokenizers perform this bounded batch in Rust, including parallel work.
+        # No cleanup: preserve the same bytes as decode().
+        return self._tokenizer.backend_tokenizer.decode_batch(sequences, skip_special_tokens=False)
+
+    def count_chat_batch(self, conversations):
+        if not conversations:
+            return []
+        template = self.template
+        try:
+            encoded = self._tokenizer.apply_chat_template(
+                conversations, chat_template=template, tokenize=True,
+                tokenizer_kwargs={"verbose": False}, **self.options,
+            )
+        except Exception:
+            raise ValueError("local chat template rejected the snapshot") from None
+        return [len(ids) for ids in encoded]
+
     @cached_property
     def template(self):
         if not self._tokenizer.chat_template:

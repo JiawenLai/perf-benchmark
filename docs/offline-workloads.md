@@ -1,9 +1,56 @@
 # 离线负载
 
-`perf-benchmark dataset stats` 分析本地来源，`dataset generate` 从 random、seed 或 profile
+`perf-benchmark dataset stats` 分析本地来源，`dataset generate` 从 random、seed、profile、string 或 tokenid
 模式生成请求，`dataset compare` 对比离线画像及服务结果。这三条命令的配置和样例在
 [`examples/corpus/`](../examples/corpus/)；发布采用临时目录与原子 rename，产出 Parquet、画像和
 manifest，不写入 Run 的 SQLite。
+
+`dataset generate` 的全部五种模式使用默认系统缓存目录
+`perf-benchmark/corpus/v1`（由 `platformdirs` 定位）。缓存键包含完整生成配置、tokenizer
+内容指纹，以及 seed/profile 来源文件的路径、大小和修改时间。首次生成完成并通过离线画像
+分析后才发布缓存；相同输入再次执行直接复用完整的 Parquet、画像和 manifest，也可复制到
+另一个 `--output`。若配置或来源变化，会生成新缓存并替换原 `--output`；旧缓存保留，可供
+旧配置复用。若缓存文件缺失或内容损坏，会重新生成。输出目录中的
+`.generation-cache.yaml` 记录缓存键与文件校验值，不属于 Run 结果。缓存命中仍需读取
+tokenizer 并校验文件，因此不会完全消除准备耗时。请不要修改已发布的生成包；修改后重跑
+会从缓存恢复。
+CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析；它不写入生成包 manifest。
+
+首次合成采用有界批处理、fast tokenizer 批量解码/计数和公共前缀复用；相同 string
+长度的模板 token 数会在本次生成内缓存。算法依据、工作量边界和实测结果见
+[Corpus 生成性能](corpus-generation-performance.md)。
+
+`mode: string` 和 `mode: tokenid` 对齐本地 AISBench `SyntheticDataset` 的合成能力，
+每个 Session 生成一个 user 请求，两种模式均支持缓存与固定 seed：
+
+| AISBench 配置 | 本工具配置 | 含义 |
+| --- | --- | --- |
+| Type | mode: string / tokenid | 合成方式 |
+| RequestCount | sessions | 单轮请求数量 |
+| TokenIdConfig.RequestSize | input（整数） | 解码前采样 ID 总数 |
+| TokenIdConfig.PrefixLen | shared_prefix_tokens | 所有请求共用的采样 ID 数量，默认 0 |
+| StringConfig.Input | input（整数或分布对象） | 以空格分隔的 A 的重复次数 |
+| StringConfig.Output / 模型输出上限 | output_tokens（整数或分布对象） | 每个请求的输出 token 目标 |
+
+分布对象使用 `method`、`min`、`max`；`gaussian` 还需 `mean`、`variance`，`zipf` 还需
+`alpha`。uniform 按连续均匀分布采样后取整（上下界相等时固定，其他情况上界不包含）；
+gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取整。这与 AISBench 源码
+算法一致，随机数流不保证与它逐条相同。输入、输出可独立选择分布。
+
+`tokenid` 先解码一次公共前缀，每个请求独立采样并解码剩余 ID 后直接拼接。
+`shared_prefix_tokens` 可从 0 到 input，不提供百分比字段。`string` 生成重复的 A 文本。
+两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
+当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
+记录 input_length_unit，exact_input_lengths=false。原有 random 模式继续按完整模板
+精确定长。实际服务端输出长度和前缀缓存命中仍需服务端事实验证。
+
+可执行示例为 [string.yaml](../examples/corpus/string.yaml) 和
+[tokenid.yaml](../examples/corpus/tokenid.yaml)：
+
+```bash
+uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml --output /tmp/tokenid-corpus
+uv run perf-benchmark dataset generate examples/corpus/string.yaml --output /tmp/string-corpus
+```
 
 `dataset prepare-trace` 负责六个生产 Trace 的本地来源读取、来源专属请求正文合成、验证与原子
 发布。它输出 Parquet、`manifest.yaml` 与可编辑的 `input.yaml`；用法、下载来源与限制见

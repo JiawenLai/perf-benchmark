@@ -67,3 +67,20 @@ def test_template_error_does_not_expose_private_content(tokenizer_path):
     with pytest.raises(ValueError, match="template rejected") as error:
         tokenizer.encode_chat([{"role": "user", "content": "private-prompt-marker"}])
     assert "private-prompt-marker" not in str(error.value)
+    with pytest.raises(ValueError, match="template rejected") as error:
+        tokenizer.count_chat_batch([[{"role": "user", "content": "private-prompt-marker"}]])
+    assert "private-prompt-marker" not in str(error.value)
+
+
+def test_native_batch_equivalence(tokenizer_path):
+    (tokenizer_path / "chat_template.jinja").write_text(
+        "{% for message in messages %}{{ message.role }} {{ message.content }} {% endfor %}"
+        "{% if add_generation_prompt %}assistant{% endif %}"
+    )
+    tokenizer = ModelTokenizer(tokenizer_path)
+    sequences = [[], tokenizer.encode("one two three"), tokenizer._tokenizer.all_special_ids]
+    assert tokenizer.decode_batch(sequences) == [tokenizer.decode(ids) for ids in sequences]
+    assert tokenizer.decode_batch([]) == []
+    conversations = [[{"role": "user", "content": text}] for text in ("", "one two", "中文 🙂\n")]
+    assert tokenizer.count_chat_batch(conversations) == [len(tokenizer.encode_chat(messages)) for messages in conversations]
+    assert tokenizer.count_chat_batch([]) == []

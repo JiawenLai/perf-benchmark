@@ -161,6 +161,9 @@ def _compose(request, scenario, variant):
 
 
 def generate(recipe, tokenizer, directory, source_profile=None):
+    if recipe.get("mode") in {"string", "tokenid"}:
+        from .synthetic import generate_synthetic
+        return generate_synthetic(recipe, tokenizer, directory)
     context_tokens = positive(recipe["model"].get("context_tokens"), "context_tokens")
     mode = recipe.get("mode")
     if mode not in {"random", "seed", "profile"}:
@@ -187,6 +190,11 @@ def generate(recipe, tokenizer, directory, source_profile=None):
             if manifest.get("version") != 1 or manifest["tokenizer_fingerprint"] != tokenizer.fingerprint:
                 raise ValueError("source profile tokenizer/version does not match the recipe")
             content = SeedContent(db, source_profile) if mode == "seed" else ProfileContent(db, source_profile, recipe.get("unigram_mix", 0.05))
+        def shared_prefix(category, prefix_group, size):
+            shared_rng = random.Random(fingerprint([seed, category, prefix_group]))
+            return tokenizer.decode(content.sample(shared_rng, size, category + ":user")) + "\n"
+
+        cached_prefix = lru_cache(maxsize=32)(shared_prefix)
         structure_count = 0
         if mode == "profile":
             assert source_profile is not None
@@ -239,8 +247,9 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                 if shared_tokens:
                     positive(shared_tokens, "shared_prefix_tokens")
                     groups = positive(scenario.get("prefix_groups", 1), "prefix_groups")
-                    shared_rng = random.Random(fingerprint([seed, category, session_index % groups]))
-                    prefix += tokenizer.decode(content.sample(shared_rng, shared_tokens, group)) + "\n"
+                    # Bound retained work to 32 prefixes of at most 4096 sampled IDs.
+                    make_prefix = cached_prefix if shared_tokens <= 4096 else shared_prefix
+                    prefix += make_prefix(category, session_index % groups, shared_tokens)
                 output = spec.get("output_tokens")
                 if recipe.get("output_tokens") is not None:
                     output = recipe["output_tokens"]

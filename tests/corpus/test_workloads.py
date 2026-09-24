@@ -24,6 +24,98 @@ from perf_benchmark.corpus.requests import fit_input, request_token_ids, validat
 from perf_benchmark.plugins.selector.all import AllSelector
 
 
+@pytest.mark.parametrize("spec", [
+    {"method": "uniform", "min": 4, "max": 12},
+    {"method": "gaussian", "min": 4, "max": 12, "mean": 8, "variance": 16},
+    {"method": "zipf", "min": 4, "max": 12, "alpha": 1.5},
+])
+def test_synthetic_distributions_match_aisbench_formulas(spec):
+    import numpy as np
+    from perf_benchmark.corpus.synthetic import length_sampler
+
+    sample = length_sampler(spec, np.random.default_rng(91))
+    reference = np.random.default_rng(91)
+    expected = []
+    for _ in range(100):
+        if spec["method"] == "uniform":
+            value = reference.uniform(4, 12)
+        elif spec["method"] == "gaussian":
+            value = reference.normal(8, 4)
+        else:
+            value = reference.zipf(1.5)
+        expected.append(int(np.clip(value, 4, 12)))
+    assert [sample() for _ in range(100)] == expected
+
+
+@pytest.mark.parametrize("mode,input_spec", [
+    ("string", 100), ("tokenid", 100),
+    ("string", {"method": "uniform", "min": 50, "max": 100}),
+    ("string", {"method": "gaussian", "min": 50, "max": 100, "mean": 75, "variance": 100}),
+    ("string", {"method": "zipf", "min": 50, "max": 100, "alpha": 1.5}),
+])
+async def test_synthetic_modes_roundtrip_and_cache(tmp_path, model, offline, monkeypatch, mode, input_spec):
+    from perf_benchmark.corpus import cache, service
+
+    monkeypatch.setattr(cache, "cache_root", lambda: tmp_path / "cache")
+    value = {"model": model, "mode": mode, "sessions": 8, "seed": 42, "input": input_spec,
+             "output_tokens": {"method": "uniform", "min": 8, "max": 16}}
+    if mode == "tokenid":
+        value["shared_prefix_tokens"] = 90
+    output = await produce(tmp_path, value, mode)
+    tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
+    rows = decoded_rows(output)
+    assert len(rows) == 8
+    assert all(len(request_token_ids(tokenizer, row)) == row["input_tokens"] for row in rows)
+    assert all(8 <= row["requested_output_tokens"] < 16 for row in rows)
+    texts = [row["messages"][0]["content"] for row in rows]
+    if mode == "string":
+        if isinstance(input_spec, int):
+            assert set(texts) == {" ".join(["A"] * input_spec)}
+        else:
+            assert all(set(text.split()) == {"A"} and 50 <= len(text.split()) <= 100 for text in texts)
+    else:
+        import random
+        prefix = tokenizer.decode(random.Random(42).choices(tokenizer.ordinary, k=90))
+        assert all(text.startswith(prefix) for text in texts)
+        assert len(set(texts)) == 8
+    manifest = read_yaml(output / "manifest.yaml")
+    assert manifest["validation"]["exact_input_lengths"] is False
+
+    def unexpected(*args):
+        raise AssertionError("synthetic corpus was regenerated")
+
+    monkeypatch.setattr(service, "generate", unexpected)
+    result = await service.execute("generate", tmp_path / (mode + ".yaml"), tmp_path / "copy")
+    assert result["cache_hit"] is True
+    assert (output / "data.parquet").read_bytes() == (tmp_path / "copy" / "data.parquet").read_bytes()
+
+
+@pytest.mark.parametrize("prefix", [0, 100])
+async def test_synthetic_prefix_boundaries(tmp_path, model, offline, prefix):
+    value = {"model": model, "mode": "tokenid", "sessions": 3, "seed": 1,
+             "input": 100, "output_tokens": 8, "shared_prefix_tokens": prefix}
+    output = await produce(tmp_path, value, "boundary")
+    texts = [row["messages"][0]["content"] for row in decoded_rows(output)]
+    assert len(set(texts)) == (1 if prefix == 100 else 3)
+
+
+@pytest.mark.parametrize("changes", [
+    {"shared_prefix_tokens": -1}, {"shared_prefix_tokens": 101},
+    {"input": 0}, {"input": True}, {"input": {"method": "uniform", "min": 1, "max": 2}},
+    {"output_tokens": {"method": "gaussian", "min": 1, "max": 10, "mean": 5, "variance": -1}},
+    {"output_tokens": {"method": "zipf", "min": 1, "max": 10, "alpha": 1}},
+    {"output_tokens": {"method": "uniform", "min": 10, "max": 1}},
+    {"output_tokens": {"method": "uniform", "min": 1, "max": 10, "extra": 2}},
+    {"lengths": []}, {"model": {"context_tokens": 1}},
+])
+def test_synthetic_rejects_invalid_configuration(tmp_path, model, changes):
+    from perf_benchmark.corpus.generation import generate
+
+    value = {"model": model, "mode": "tokenid", "sessions": 1, "input": 100, "output_tokens": 8, **changes}
+    with pytest.raises(ValueError):
+        generate(value, ModelTokenizer(model["path"]), tmp_path)
+
+
 @pytest.fixture
 def model(tmp_path):
     path = tmp_path / "model"
@@ -102,6 +194,81 @@ async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, mo
     result = AllSelector({}).select(table)
     selected = table.take(result.indices).to_pylist()
     assert [(row["session_id"], row["turn_order_key"]) for row in selected] == [("b", 1), ("b", 2), ("a", 1)]
+
+
+async def test_generate_reuses_cache_and_rebuilds_when_recipe_changes(tmp_path, model, offline, monkeypatch):
+    from perf_benchmark.corpus import cache, service
+
+    monkeypatch.setattr(cache, "cache_root", lambda: tmp_path / "cache")
+    value = recipe(model)
+    first = await produce(tmp_path, value, "first")
+    original = (first / "data.parquet").read_bytes()
+    generator = service.generate
+
+    def unexpected(*args):
+        raise AssertionError("unchanged corpus was regenerated")
+
+    monkeypatch.setattr(service, "generate", unexpected)
+    await produce(tmp_path, value, "second")
+    config = tmp_path / "first.yaml"
+    hit = await service.execute("generate", config, first)
+    assert hit["cache_hit"] is True
+    assert (first / "data.parquet").read_bytes() == original
+    assert (tmp_path / "second" / "data.parquet").read_bytes() == original
+
+    monkeypatch.setattr(service, "generate", generator)
+    changed = recipe(model, seed=13)
+    config.write_text(yaml.safe_dump(changed))
+    miss = await service.execute("generate", config, first)
+    assert miss["cache_hit"] is False
+    assert (first / "data.parquet").read_bytes() != original
+    assert len([path for path in (tmp_path / "cache").iterdir() if path.is_dir()]) == 2
+    current_key = read_yaml(first / ".generation-cache.yaml")["key"]
+    (tmp_path / "cache" / current_key / "data.parquet").write_bytes(b"broken")
+    rebuilt = await service.execute("generate", config, first)
+    assert rebuilt["cache_hit"] is False
+    assert (tmp_path / "cache" / current_key / "data.parquet").read_bytes() == (first / "data.parquet").read_bytes()
+
+
+async def test_seed_generation_cache_tracks_source_changes(tmp_path, model, offline, monkeypatch):
+    from perf_benchmark.corpus import cache, service
+
+    monkeypatch.setattr(cache, "cache_root", lambda: tmp_path / "cache")
+    source = await produce(tmp_path, recipe(model), "source")
+    config = tmp_path / "seed.yaml"
+    config.write_text(yaml.safe_dump(recipe(model, mode="seed", source=prepared_source(source))))
+    output = tmp_path / "seed"
+    await service.execute("generate", config, output)
+    before = (output / ".generation-cache.yaml").read_bytes()
+    parquet = source / "data.parquet"
+    import os
+    stat = parquet.stat()
+    os.utime(parquet, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    await service.execute("generate", config, output)
+    assert (output / ".generation-cache.yaml").read_bytes() != before
+
+
+async def test_profile_cache_repairs_missing_file_and_tracks_profile_change(tmp_path, model, offline, monkeypatch):
+    from perf_benchmark.corpus import cache, service
+
+    monkeypatch.setattr(cache, "cache_root", lambda: tmp_path / "cache")
+    source = await produce(tmp_path, recipe(model), "source")
+    config = tmp_path / "profile.yaml"
+    config.write_text(yaml.safe_dump({"model": model, "mode": "profile", "profile": str(source / "profile"),
+                                      "sessions": 2, "seed": 42}))
+    output = tmp_path / "profile-result"
+    await service.execute("generate", config, output)
+    before = (output / ".generation-cache.yaml").read_bytes()
+    (output / "data.parquet").unlink()
+    await service.execute("generate", config, output)
+    assert (output / "data.parquet").is_file()
+    assert (output / ".generation-cache.yaml").read_bytes() == before
+    source_manifest = source / "profile" / "profile.yaml"
+    import os
+    stat = source_manifest.stat()
+    os.utime(source_manifest, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    await service.execute("generate", config, output)
+    assert (output / ".generation-cache.yaml").read_bytes() != before
 
 
 async def test_offline_source_preserves_sessions_across_metadata_batches(tmp_path, model, offline):
@@ -214,7 +381,9 @@ def test_exact_repair_reencodes_and_is_bounded(tmp_path, model, monkeypatch):
     monkeypatch.setattr(tokenizer, "decode", lambda tokens: calls.append(len(tokens)) or "")
     with pytest.raises(ValueError, match="32 correction"):
         fit_input(tokenizer, request, 0, "", "", 10, 2, lambda n: [7] * n, context_tokens=4096)
-    assert len(calls) == 32
+    # The initial empty body has already been counted before the correction loop.
+    assert len(calls) == 31
+    assert all(calls)
     with pytest.raises(ValueError, match="context"):
         fit_input(tokenizer, request, 0, "", "", 4090, 10, lambda n: [], context_tokens=4096)
 
@@ -257,13 +426,18 @@ def benchmark_config(dataset, database, endpoint, model_name="mock"):
     }}
 
 
-async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, model, capsys):
+@pytest.mark.parametrize("mode", ["random", "string", "tokenid"])
+async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, model, capsys, mode):
     from aiohttp import web
     from aiohttp.test_utils import TestServer
     from perf_benchmark.pipeline.coordinator import Coordinator
     from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
-    dataset = await produce(tmp_path, recipe(model), "http-input")
+    value = recipe(model) if mode == "random" else {
+        "model": model, "mode": mode, "sessions": 8, "input": 48, "output_tokens": 8,
+        **({"shared_prefix_tokens": 24} if mode == "tokenid" else {}),
+    }
+    dataset = await produce(tmp_path, value, "http-input")
     tokenizer = ModelTokenizer(model["path"], base_dir=tmp_path)
     requests = []
 
@@ -282,7 +456,9 @@ async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, mode
     app.router.add_post("/v1/chat/completions", complete)
     database = tmp_path / "result.db"
     async with TestServer(app) as server:
-        run = await Coordinator().execute(benchmark_config(dataset, database, str(server.make_url(""))), base_dir=tmp_path)
+        config = benchmark_config(dataset, database, str(server.make_url("")))
+        config["pipeline"]["scheduler"]["settings"]["stop"]["session_count"] = value["sessions"]
+        run = await Coordinator().execute(config, base_dir=tmp_path)
     assert run.status == "succeeded"
     reader = SQLiteResultReader(database)
     records = reader.turn_records(run.id)
@@ -408,3 +584,71 @@ async def test_generation_default_seed_matches_zero_and_changes_content(tmp_path
     other = await produce(tmp_path, {**value, "seed": 1}, "other")
     assert (default / "data.parquet").read_bytes() == (zero / "data.parquet").read_bytes()
     assert decoded_rows(default) != decoded_rows(other)
+
+
+@pytest.mark.parametrize("mode,prefix", [("string", 0), ("tokenid", 0), ("tokenid", 24), ("tokenid", 48)])
+def test_batched_synthesis_matches_serial_sampling(tmp_path, model, monkeypatch, mode, prefix):
+    import random
+    import numpy as np
+    from perf_benchmark.corpus import synthetic
+    from perf_benchmark.corpus.common import fingerprint
+
+    tokenizer = ModelTokenizer(model["path"])
+    value = {"model": model, "mode": mode, "sessions": 17, "seed": -42,
+             "input": 48, "output_tokens": {"method": "uniform", "min": 8, "max": 16}}
+    if mode == "tokenid":
+        value["shared_prefix_tokens"] = prefix
+    rng = random.Random(-42)
+    shared = tokenizer.decode(rng.choices(tokenizer.ordinary, k=prefix)) if mode == "tokenid" else ""
+    lengths = np.random.default_rng(int(fingerprint([-42, "lengths"]), 16))
+    expected = []
+    for _ in range(17):
+        output = int(lengths.uniform(8, 16))
+        text = " ".join(["A"] * 48) if mode == "string" else shared + tokenizer.decode(rng.choices(tokenizer.ordinary, k=48-prefix))
+        expected.append((text, output, len(request_token_ids(tokenizer, {"messages": [{"role": "user", "content": text}]}))))
+    for batch_rows, batch_tokens in ((1, 1), (5, 100), (128, 65536)):
+        monkeypatch.setattr(synthetic, "_BATCH_ROWS", batch_rows)
+        monkeypatch.setattr(synthetic, "_BATCH_TOKENS", batch_tokens)
+        path = tmp_path / f"batch-{batch_rows}"
+        path.mkdir()
+        synthetic.generate_synthetic(value, tokenizer, path)
+        actual = [(row["messages"][0]["content"], row["requested_output_tokens"], row["input_tokens"]) for row in decoded_rows(path)]
+        assert actual == expected
+
+
+def test_string_counts_reused_across_batches(tmp_path, model, monkeypatch):
+    from perf_benchmark.corpus import synthetic
+    tokenizer = ModelTokenizer(model["path"])
+    original = tokenizer.count_chat_batch
+    calls = []
+    def count(conversations):
+        calls.append(len(conversations))
+        return original(conversations)
+    monkeypatch.setattr(tokenizer, "count_chat_batch", count)
+    monkeypatch.setattr(synthetic, "_BATCH_ROWS", 2)
+    synthetic.generate_synthetic({"model": model, "mode": "string", "sessions": 9,
+                                  "input": 48, "output_tokens": 8}, tokenizer, tmp_path)
+    assert calls == [1]
+
+
+def test_shared_prefix_decoded_once_per_group(tmp_path, model, monkeypatch):
+    import random
+    from perf_benchmark.corpus.common import fingerprint
+    from perf_benchmark.corpus.generation import generate
+    tokenizer = ModelTokenizer(model["path"])
+    expected = [tuple(random.Random(fingerprint([12, "coding", group])).choices(tokenizer.ordinary, k=12)) for group in range(2)]
+    counts = dict.fromkeys(expected, 0)
+    original = tokenizer.decode
+    def decode(ids):
+        key = tuple(ids)
+        if key in counts:
+            counts[key] += 1
+        return original(ids)
+    monkeypatch.setattr(tokenizer, "decode", decode)
+    generate(recipe(model, sessions=8, lengths=[{"turns": [{"input_tokens": 48, "output_tokens": 8}]}],
+                    scenarios=[{"name": "coding", "shared_prefix_tokens": 12, "prefix_groups": 2}]), tokenizer, tmp_path)
+    assert list(counts.values()) == [1, 1]
+    rows = decoded_rows(tmp_path)
+    for i, row in enumerate(rows):
+        assert row["messages"][0]["content"].startswith(original(expected[i % 2]) + "\n")
+        assert len(request_token_ids(tokenizer, row)) == 48

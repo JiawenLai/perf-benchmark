@@ -1,7 +1,9 @@
 import asyncio
 from copy import deepcopy
 from pathlib import Path
+import shutil
 import tempfile
+from filelock import AsyncFileLock
 import pyarrow as pa
 
 from perf_benchmark.pipeline.resources import finish_task
@@ -9,6 +11,7 @@ from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.core.validation import random_seed
 
 from .common import RowsWriter, local_path, positive, publish_directory, read_yaml, write_yaml
+from .cache import cache_directory, generation_key, mark, materialize, valid
 from .compare import compare
 from .generation import DATASET_SCHEMA, dataset_row, generate
 from .profile import analyze
@@ -80,22 +83,36 @@ async def execute(command, config_path, output=None):
     tokenizer = await threaded(lambda: ModelTokenizer(
         model.get("path"), base_dir=base, template_options=model.get("template_options"),
     ))
+    if command == "generate":
+        key = await threaded(generation_key, config, tokenizer, base)
+        cached = cache_directory(key)
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        async with AsyncFileLock(str(cached) + ".lock"):
+            cache_hit = await threaded(valid, cached, key)
+            if not cache_hit:
+                if cached.is_symlink():
+                    raise ValueError("generation cache path must not be a symlink")
+                if cached.exists():
+                    await threaded(shutil.rmtree, cached)
+                with publish_directory(cached) as destination:
+                    with tempfile.TemporaryDirectory(prefix="dataset-seeds-") as temporary:
+                        profile = None
+                        if config.get("mode") == "seed":
+                            profile = Path(temporary)
+                            source = source_config(config["source"], config["model"], base)
+                            await analyze_source(source, base, lambda sessions: analyze(sessions, tokenizer, profile, keep_seeds=True))
+                        elif config.get("mode") == "profile":
+                            profile = local_path(base, config["profile"])
+                        await threaded(generate, config, tokenizer, destination, profile)
+                        await analyze_source(prepared_source(destination), base, lambda sessions: analyze(sessions, tokenizer, destination / "profile"))
+                        binding = prepared_source(Path("."))
+                        binding["selector"] = {"plugin": "all", "settings": {}}
+                        write_yaml(destination / "input.yaml", binding)
+                        if await threaded(generation_key, config, tokenizer, base) != key:
+                            raise ValueError("generation source changed while preparing the corpus")
+                        await threaded(mark, destination, key)
+        await threaded(materialize, cached, output, key)
+        return {**read_yaml(cached / "manifest.yaml"), "cache_hit": cache_hit}
     with publish_directory(output) as destination:
-        if command == "stats":
-            source = source_config(config["source"], config["model"], base)
-            return await analyze_source(source, base, lambda sessions: stats(sessions, tokenizer, destination, config.get("baseline"), context_tokens))
-        with tempfile.TemporaryDirectory(prefix="dataset-seeds-") as temporary:
-            profile = None
-            if config.get("mode") == "seed":
-                profile = Path(temporary)
-                source = source_config(config["source"], config["model"], base)
-                await analyze_source(source, base, lambda sessions: analyze(sessions, tokenizer, profile, keep_seeds=True))
-            elif config.get("mode") == "profile":
-                profile = local_path(base, config["profile"])
-            result = await threaded(generate, config, tokenizer, destination, profile)
-            await analyze_source(prepared_source(destination), base, lambda sessions: analyze(sessions, tokenizer, destination / "profile"))
-            # Portable benchmark input binding, resolved relative to the published dataset directory.
-            binding = prepared_source(Path("."))
-            binding["selector"] = {"plugin": "all", "settings": {}}
-            write_yaml(destination / "input.yaml", binding)
-            return result
+        source = source_config(config["source"], config["model"], base)
+        return await analyze_source(source, base, lambda sessions: stats(sessions, tokenizer, destination, config.get("baseline"), context_tokens))

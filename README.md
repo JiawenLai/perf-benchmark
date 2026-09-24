@@ -40,8 +40,10 @@ Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定
 ## Builtin Plugin
 
 离线负载构造使用独立的 `dataset stats`、`dataset generate` 和 `dataset compare` 命令，
-支持 random/seed/profile 三种模式、完整 chat template 定长校验、固定工具历史和 SQLite
+支持 random/seed/profile 及 AISBench 风格的 string/tokenid 合成、完整 chat template 计数、固定工具历史和 SQLite
 性能对照。它不增加压测 Stage。配置与可执行示例位于 [`examples/corpus/`](examples/corpus/)。
+`dataset generate` 的完整生成包按配置、tokenizer 和本地来源复用系统缓存；细节见
+[`docs/offline-workloads.md`](docs/offline-workloads.md)。
 
 本次请求目标用 `requested_output_tokens`，缺省时要求显式的
 `executor.settings.max_tokens`；不再将历史参考输出长度自动作为请求目标。

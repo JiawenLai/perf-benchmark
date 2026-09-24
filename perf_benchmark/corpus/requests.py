@@ -96,8 +96,11 @@ def fit_input(tokenizer, request, index, prefix, suffix, target, output, content
         raise ValueError("fixed prompts/history/tools exceed target input length")
     tokens = []
     for attempt in range(32):
-        message["content"] = prefix + tokenizer.decode(tokens) + suffix
-        actual = len(request_token_ids(tokenizer, request))
+        if attempt == 0:
+            actual = fixed
+        else:
+            message["content"] = prefix + tokenizer.decode(tokens) + suffix
+            actual = len(request_token_ids(tokenizer, request))
         if actual == target:
             return actual
         delta = target - actual

@@ -1,0 +1,13 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: string
+sessions: 100
+seed: 42
+output_policy: fixed
+# Input is the number of A repetitions separated by spaces, as in AISBench.
+input: {method: gaussian, min: 64, max: 512, mean: 256, variance: 100}
+output_tokens: {method: uniform, min: 32, max: 128}
+# Either length also accepts a fixed integer or:
+# {method: zipf, min: 16, max: 512, alpha: 1.5}
