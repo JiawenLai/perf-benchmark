@@ -13,7 +13,7 @@
 - 关闭确认任务和队列均已结束。消费/转换失败先关闭 HTTP，再释放剩余导出并结算等待者；重复取消和关闭保持幂等。
 - HTTP、SSE、五协议 Decoder、同源时钟、计时边界、连接策略、AttemptResult 和 SQLite schema 保持原有契约。
 
-实现：[Python 桥接](../perf_benchmark/runtime/rust_executor.py)、[Rust 交接](../perf_benchmark/runtime/rusthttp/src/binding.rs)、[正文所有权](../perf_benchmark/runtime/rusthttp/src/body.rs)。
+实现：[Python 桥接](../perf_benchmark/runtime/rust_executor.py)、[Rust 交接](../perf_benchmark/runtime/http/rusthttp/src/binding.rs)、[正文所有权](../perf_benchmark/runtime/http/rusthttp/src/body.rs)。
 
 ## 正确性与交付
 

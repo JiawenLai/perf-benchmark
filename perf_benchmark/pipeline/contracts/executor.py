@@ -22,8 +22,8 @@ from perf_benchmark.core.models import (
     freeze_snapshot,
 )
 from perf_benchmark.pipeline.context import ExecutorContext
-from perf_benchmark.pipeline.measurement import ResponseTrace
-from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.results.measurement import ResponseTrace
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 

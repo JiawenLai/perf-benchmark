@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from perf_benchmark.core.models import Session
-from perf_benchmark.runtime.request import PreparedBody
+from perf_benchmark.runtime.http.request import PreparedBody
 from tests.executor.test_openai_chat import _attempt_input, _runtime, _turn
 
 

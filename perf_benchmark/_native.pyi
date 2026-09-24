@@ -1,7 +1,7 @@
 """Internal native execution API; Python owns scheduling and result publication."""
 from collections.abc import Awaitable, Mapping, Sequence
 from typing import Any
-from perf_benchmark.runtime.native_result import NativeResult as NativeResult
+from perf_benchmark.runtime.http.native_result import NativeResult as NativeResult
 
 class PreparedBody:
     def __init__(self, segments: Sequence[bytes | memoryview], length: int) -> None: ...

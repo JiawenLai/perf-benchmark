@@ -6,7 +6,7 @@ import pytest
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.plugins.executor import (
     openai_chat, openai_completions, openai_responses, openai_embeddings, rerank,
 )

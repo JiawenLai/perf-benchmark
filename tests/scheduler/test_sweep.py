@@ -4,7 +4,7 @@ from contextlib import AbstractAsyncContextManager
 from unittest.mock import create_autospec
 
 from perf_benchmark.pipeline.contracts.scheduler import SessionRunner
-from perf_benchmark.pipeline.scheduling import SchedulerBase
+from perf_benchmark.pipeline.scheduling.mechanics import SchedulerBase
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts import (
     MetricPoint, TrialOutcome, TrialSchedulingFact, TrialExecution, TrialValidity,
 )
-from perf_benchmark.pipeline.sweep import threshold, evaluate
+from perf_benchmark.pipeline.scheduling.sweep import threshold, evaluate
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -278,7 +278,7 @@ def test_search_slo_can_consume_derived_goodput_metric():
 async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings, axis, values, adaptive):
     from contextlib import asynccontextmanager
     from perf_benchmark.core.models import Session, Turn
-    from perf_benchmark.pipeline.payloads import PayloadRef
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
     sweep = {"axis": axis, "slo": {"rules": [{"metric": "ttft", "statistic": "am", "op": "le", "value": "1h"}]}}
     if adaptive:
         sweep["search"] = {"min": values[0], "max": values[-1], "initial": values[0],

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from perf_benchmark.core.models import Session, Turn
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.plugins.executor.openai_chat.content import read_chat_request
 
 

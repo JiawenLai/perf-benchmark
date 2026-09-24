@@ -67,7 +67,7 @@ def test_result_stages_do_not_decode_scheduler_private_settings() -> None:
     }
     violations = []
     for area in (
-        PACKAGE / "pipeline" / "metrics.py",
+        PACKAGE / "pipeline" / "results" / "metrics.py",
         PACKAGE / "plugins" / "metrics",
         PACKAGE / "plugins" / "saver",
         PACKAGE / "plugins" / "exporter",

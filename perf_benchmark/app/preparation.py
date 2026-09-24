@@ -12,7 +12,7 @@ from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan
 from perf_benchmark.pipeline.contracts.preparation import PreparationFact
-from perf_benchmark.pipeline.streaming import DatasetExhausted
+from perf_benchmark.pipeline.preparation.streaming import DatasetExhausted
 from perf_benchmark.runtime.attempt import AttemptSignal
 
 

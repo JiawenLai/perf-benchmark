@@ -374,7 +374,7 @@ fn deliver_settled(loop_ref: &Py<PyAny>, future: &Py<PyAny>) -> Result<(), Strin
 fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
     static TYPE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     let class = TYPE.get_or_try_init(py, || {
-        py.import("perf_benchmark.runtime.native_result")?
+        py.import("perf_benchmark.runtime.http.native_result")?
             .getattr("NativeResult")
             .map(|class| class.unbind())
     })?;

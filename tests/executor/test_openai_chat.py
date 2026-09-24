@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.contracts.executor import (
     ExecutorTrial,
 )
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
-from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
+from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 
 

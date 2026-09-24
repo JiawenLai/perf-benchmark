@@ -24,9 +24,9 @@ from perf_benchmark.pipeline.contracts import (
 )
 from perf_benchmark.pipeline.contracts.results import ComputedAttemptResult, ComputedResultBatch
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.runtime.observation import ObservationRuntime
-from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry
+from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry
 from prometheus_client import CollectorRegistry
 
 

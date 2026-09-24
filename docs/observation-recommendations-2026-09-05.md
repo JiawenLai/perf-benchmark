@@ -8,7 +8,7 @@
 
 - `runtime/observation.py`：Observer 使用独立子进程；主进程低频发送非阻塞状态，关闭时不加载 SDK。故障不取消 Benchmark。
 - `app/observe.py`：通过 ResultReader 分页读取已提交结果；CPU/RSS 只采样父 Python 进程与 Observer，尚未覆盖正式 Go executor。
-- `runtime/observation_export.py`：已有稳定 Trace 身份、head sampling、错误/慢请求概要、Histogram、exemplar、有界导出队列与重建消费。
+- `integrations/observation_export.py`：已有稳定 Trace 身份、head sampling、错误/慢请求概要、Histogram、exemplar、有界导出队列与重建消费。
 - `examples/observation/`：已经提供 Collector、Tempo、Prometheus、Grafana；Prometheus 同时配置抓取 vLLM。尚不能因此断言真实服务全链路验证完成。
 - [旧 Observation 验收](observation-acceptance.md)记录未通过及 inconclusive；其中 Python full 路径的旧结果不能代表当前 Go 路径。
 - [最新 Go 验证](go-execution-2026-09-05.md)记录正式执行路径的五场景、各三轮基础门槛通过，且总 CPU 存在取舍；不是新的 Observation off/on 五轮配对验收。
@@ -60,7 +60,7 @@ Alloy 官方将其定义为带 Prometheus pipeline 和 Loki/Pyroscope 支持的 
 
 ### P1：简化 Trace 编码、淘汰和重试
 
-`runtime/observation_export.py:154` 在 offer 时 `span.to_json().encode()` 完整序列化以估算容量，实际出口又编码 OTLP protobuf。队列拥塞时在一个 deque 中线性查找并 remove 普通样本。
+`integrations/observation_export.py:154` 在 offer 时 `span.to_json().encode()` 完整序列化以估算容量，实际出口又编码 OTLP protobuf。队列拥塞时在一个 deque 中线性查找并 remove 普通样本。
 
 建议由白名单字段长度计算保守容量估计，保持 Span 个数和估计字节双限额；明确估计不等于 RSS 硬上限。普通与异常使用两个有界 deque，总预算包含 in-flight，淘汰普通样本为 O(1)，使用简单公平取批防止长期饿死。
 

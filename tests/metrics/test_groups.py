@@ -4,7 +4,7 @@ import pytest
 
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.models import ResponseMode
-from perf_benchmark.pipeline.measurement import AttemptFact, TurnFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, TurnFact
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend, FORMULA_VERSION
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow

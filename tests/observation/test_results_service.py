@@ -17,7 +17,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.pipeline.contracts.results import (
     ComputedAttemptResult, ComputedResultBatch, ComputedTurnResult, GroupedMetricRecord, MetricPoint,
 )
-from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 
 
@@ -218,7 +218,7 @@ async def test_queries_run_off_loop_and_concurrency_is_bounded(tmp_path):
 
 async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypatch):
     root, _, _, run, _ = store
-    import perf_benchmark.app.results_observation as module
+    import perf_benchmark.app.results.observation as module
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
     async def prom(request):
         assert 'benchmark_run_id="run-test"' in request.query["query"]
@@ -237,7 +237,7 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
 
 async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(store, monkeypatch):
     root, _, sink, run, _ = store
-    import perf_benchmark.app.results_observation as module
+    import perf_benchmark.app.results.observation as module
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
     await sink.write_run_measurement("observation", {
         "settings": {"enabled": True, "trace_enabled": True, "targets": {}},
@@ -273,7 +273,7 @@ async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(stor
 
 async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monkeypatch):
     root, _, _, run, _ = store
-    import perf_benchmark.app.results_observation as module
+    import perf_benchmark.app.results.observation as module
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 50000)
     import orjson
     entry = {"diagnostic_id": "capture-1", "benchmark_run_id": run.id, "diagnostic_run_id": "diagnostic-run",
@@ -295,7 +295,7 @@ async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monk
 
 async def test_annotations_keep_only_owned_capture_and_confirmed_trace(store, monkeypatch):
     root, _, sink, run, _ = store
-    import perf_benchmark.app.results_observation as module
+    import perf_benchmark.app.results.observation as module
     import orjson
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 100)
     await sink.write_run_measurement("observation", {"settings": {"trace_enabled": True}})
@@ -332,7 +332,7 @@ def test_basic_observer_does_not_import_trace_sdk():
 import sys
 from prometheus_client import CollectorRegistry
 from perf_benchmark.core.observation import ObservationSettings
-from perf_benchmark.runtime.observation_export import ResultObserver, Telemetry
+from perf_benchmark.integrations.observation_export import ResultObserver, Telemetry
 observer = ResultObserver(Telemetry(CollectorRegistry()), None, ObservationSettings(enabled=True))
 assert observer.builder is None
 assert not any(name.startswith('opentelemetry.sdk') or name.startswith('opentelemetry.exporter') for name in sys.modules)

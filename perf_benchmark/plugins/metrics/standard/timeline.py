@@ -8,7 +8,7 @@ from time import monotonic
 
 from perf_benchmark.core.models import MetricWindowMeasurement
 from perf_benchmark.pipeline.contracts.results import MetricSeries
-from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, TurnFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, TurnFact
 
 BUCKET_NS = 10_000_000_000
 STATISTICS = frozenset(("am", "p50", "p90", "p95", "p99", "min", "max"))

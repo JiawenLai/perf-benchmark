@@ -3,14 +3,14 @@ from typing import cast
 
 from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
-from perf_benchmark.pipeline.scheduling import (
+from perf_benchmark.pipeline.scheduling.mechanics import (
     SchedulerBase,
     StandardTurnStrategy,
     parse_common_settings,
     stop_plan,
 )
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.pipeline.sweep import parse_sweep
+from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
 
 
 def validate(settings):

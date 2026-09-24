@@ -23,10 +23,10 @@ from perf_benchmark.pipeline.contracts.normalization import (
     NORMALIZED_SCHEMA,
     NormalizationPlugin,
 )
-from perf_benchmark.pipeline.datasets import LoaderHost
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.resources import finish_task, own
-from perf_benchmark.pipeline.streaming import NormalizationHost
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.plugins.executor.openai_chat.content import read_chat_request
 from perf_benchmark.runtime.cancellation import CancellationToken

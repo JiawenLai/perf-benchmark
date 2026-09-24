@@ -146,7 +146,7 @@ def discovery_targets(settings, run_id, port, identity, *, replay):
 async def serve(args, settings):
     from prometheus_client import CollectorRegistry, start_http_server
     from perf_benchmark.plugins import create_registry
-    from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry
+    from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry
 
     source = orjson.loads(args.saver_config) if args.saver_config else {
         "plugin": "sqlite", "settings": {"path": str(args.database)},

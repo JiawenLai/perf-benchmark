@@ -14,7 +14,7 @@ from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, Li
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
 from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord
-from perf_benchmark.runtime.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
+from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
 
 
 def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000) -> dict[str, Any]:
@@ -191,7 +191,7 @@ async def test_blocked_network_does_not_block_reading_or_defeat_inflight_bound()
 
 
 def test_slow_budget_does_not_limit_head_samples_or_errors(monkeypatch):
-    import perf_benchmark.runtime.observation_export as module
+    import perf_benchmark.integrations.observation_export as module
 
     now = [0.0]
     monkeypatch.setattr(module, "monotonic", lambda: now[0])

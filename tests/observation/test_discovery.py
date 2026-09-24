@@ -10,7 +10,7 @@ import pytest
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.core.observation import ObservationSettings
-from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.contracts.results import MeasurementRecord
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.runtime.observation import ObservationRuntime

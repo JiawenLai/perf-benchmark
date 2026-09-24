@@ -13,7 +13,7 @@ from perf_benchmark.pipeline.context import MeasurementRecorder
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.sweep import TrialValidity
 from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, GroupedMetricRecord, MetricPoint, MetricSeries
-from perf_benchmark.pipeline.measurement import MeasurementFact
+from perf_benchmark.pipeline.results.measurement import MeasurementFact
 
 
 @dataclass(frozen=True, slots=True)

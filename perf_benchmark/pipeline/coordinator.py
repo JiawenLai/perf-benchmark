@@ -21,13 +21,13 @@ from perf_benchmark.pipeline.hooks import (
     HookContext, HookRegistry, create_registry as create_hook_registry,
     load_configured as load_configured_hooks,
 )
-from perf_benchmark.pipeline.metrics import MetricsRuntime
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.resources import own
-from perf_benchmark.pipeline.saver import SaverRuntime
-from perf_benchmark.pipeline.streaming import PreparedCorpus
-from perf_benchmark.pipeline.trials import TrialController
+from perf_benchmark.pipeline.results.saver import SaverRuntime
+from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
+from perf_benchmark.pipeline.execution.trials import TrialController
 from perf_benchmark.pipeline.contracts.preparation import TrialPreparation
 from perf_benchmark.plugins import create_registry as create_stage_registry
 from perf_benchmark.runtime.cancellation import CancellationToken

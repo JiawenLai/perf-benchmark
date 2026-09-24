@@ -8,7 +8,7 @@ import pytest
 
 from perf_benchmark import _native
 from tests.runtime.native_support import request
-from perf_benchmark.runtime.request import PreparedBody
+from perf_benchmark.runtime.http.request import PreparedBody
 
 
 @pytest.mark.parametrize('status', [301, 302, 303, 307, 308])

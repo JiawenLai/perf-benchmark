@@ -19,8 +19,8 @@ Go 生产化。没有理由先投入全面原生重写，也不预建同时支�
 当前 `AsyncBatchWriter` 使用单 owner thread；Metrics 的发布回调直接调用 Saver 快照构造。
 `_computed()` 构造 Python 结果对象，Saver 再冻结为持久化记录，SQLite Backend 校验和编码。
 请求收发、Metrics 和 Saver 仍共享一个 CPython 进程。实现依据：
-[writer](../perf_benchmark/pipeline/async_writer.py)、
-[Metrics](../perf_benchmark/pipeline/metrics.py)、[Saver](../perf_benchmark/pipeline/saver.py)。
+[writer](../perf_benchmark/pipeline/results/async_writer.py)、
+[Metrics](../perf_benchmark/pipeline/results/metrics.py)、[Saver](../perf_benchmark/pipeline/results/saver.py)。
 
 [上一轮验收](observation-acceptance.md)已证明局部优化有效，但 off/on 均未稳定低于 10ms。
 这说明现有实现仍有干扰，不证明 GIL 是唯一原因，也不能把不同路径的 P99 相减当作某模块耗时。

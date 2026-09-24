@@ -1,5 +1,5 @@
 from perf_benchmark.pipeline.contracts.normalization import RecordNormalizationPlugin
-from perf_benchmark.pipeline.prepared_trace import prepared_turn
+from perf_benchmark.pipeline.preparation.prepared_trace import prepared_turn
 from perf_benchmark.plugins import register_plugin
 
 

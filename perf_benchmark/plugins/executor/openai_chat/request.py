@@ -6,11 +6,11 @@ import hashlib
 import json
 import os
 
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
-from perf_benchmark.runtime.request import PreparedBody, HttpRequestSpec
+from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 

@@ -1,7 +1,7 @@
 """Independent aiohttp reference for the client saturation benchmark only."""
 from __future__ import annotations
 
-from perf_benchmark.runtime.request import PreparedBody
+from perf_benchmark.runtime.http.request import PreparedBody
 from time import perf_counter_ns
 from typing import Mapping
 

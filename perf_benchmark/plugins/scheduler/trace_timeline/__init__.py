@@ -5,7 +5,7 @@ from time import perf_counter_ns
 
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.contracts import LoadProfile, ResourceLimits, SessionAdmission, StopPlan, TrialPlan, SchedulingStopped
-from perf_benchmark.pipeline.scheduling import SchedulerBase, StandardTurnStrategy, parse_common_settings
+from perf_benchmark.pipeline.scheduling.mechanics import SchedulerBase, StandardTurnStrategy, parse_common_settings
 from perf_benchmark.plugins import register_plugin
 
 

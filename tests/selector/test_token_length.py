@@ -6,7 +6,7 @@ import pytest
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.contracts.normalization import NORMALIZED_SCHEMA
 from perf_benchmark.pipeline.contracts.selector import SELECTED_SCHEMA
-from perf_benchmark.pipeline.streaming import SelectorHost
+from perf_benchmark.pipeline.preparation.streaming import SelectorHost
 from perf_benchmark.plugins.selector.token_length import (
     TokenLengthSelector,
     parse_settings,

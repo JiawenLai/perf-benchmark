@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialFact,
     TrialSchedulingFact,
 )
-from perf_benchmark.pipeline.measurement import OccupancyFact, TurnFact
+from perf_benchmark.pipeline.results.measurement import OccupancyFact, TurnFact
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 
 

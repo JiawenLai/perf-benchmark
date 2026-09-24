@@ -136,7 +136,7 @@ Trial `close` 必须等待所有清理完成。取消的 Attempt 仍等待自身
 retryability、scenario 和可选 continuation，不直接修改 Turn。
 
 `ExecutionEngine` 独占状态收口、Attempt exactly-once release、Session/runtime close、取消和 live
-continuation 生命周期。`runtime/request.py` 只拥有分段正文、异步准备任务、Trace 传播和正文释放。
+continuation 生命周期。`runtime/http/request.py` 只拥有分段正文、异步准备任务、Trace 传播和正文释放。
 具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
 Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接收时间戳和资源释放。
 
@@ -147,7 +147,7 @@ Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接�
 
 五个 HTTP 协议的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
 `RustHttpExecutorRuntime`。五个 Rust 协议库各自提供 Decoder；一个显式组装 crate 生成
-`perf_benchmark._native` 扩展。公共 `runtime/rusthttp` 拥有 PyO3 桥接、连接、计时和任务生命周期，全部计入核心。
+`perf_benchmark._native` 扩展。公共 `runtime/http/rusthttp` 拥有 PyO3 桥接、连接、计时和任务生命周期，全部计入核心。
 Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
 PyO3 暴露同步 submit/cancel、PreparedBody，以及每个 Attempt 独立的 started/result/settled

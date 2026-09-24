@@ -30,7 +30,7 @@ from perf_benchmark.pipeline.contracts.scheduler import (
 )
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
-from perf_benchmark.pipeline.scenarios import cancellation_trigger, parse_scenarios, selected
+from perf_benchmark.pipeline.scheduling.scenarios import cancellation_trigger, parse_scenarios, selected
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -576,7 +576,7 @@ class SchedulerBase(SchedulerPlugin):
         self.slo_rules = ()
 
     def validate_metrics(self, metrics) -> None:
-        from perf_benchmark.pipeline.sweep import resolve_rules
+        from perf_benchmark.pipeline.scheduling.sweep import resolve_rules
         sweep = cast(Mapping[str, object], self.settings.get("sweep", {}))
         self.slo_rules = resolve_rules(sweep, metrics.describe()) if "slo" in sweep else ()
 
@@ -605,7 +605,7 @@ class SchedulerBase(SchedulerPlugin):
 
     async def schedule(self, trials: TrialHost, ctx: SchedulerContext) -> None:
         if "sweep" in self.settings:
-            from perf_benchmark.pipeline.sweep import Sweep
+            from perf_benchmark.pipeline.scheduling.sweep import Sweep
             await Sweep(self, trials, ctx).run()
             return
         for plan in self.trial_plans():

@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.datasets import LoaderHost, SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost, SOURCE_ORDER_COLUMN
 from perf_benchmark.plugins.loader.hf_datasets import HFDatasetsLoader, parse_settings
 
 

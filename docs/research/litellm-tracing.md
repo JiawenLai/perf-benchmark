@@ -48,7 +48,7 @@ v2 把日志 payload 解析成类型化 span data，再经 mapper 转成 `gen_ai
 
 ## 与 perf-benchmark 的对照和建议
 
-本项目已有 Turn trace、Attempt child、稳定 ID、HTTP `traceparent` 注入，以及从 SQLite 事实向独立 Observer 派生 OTLP spans 的路径。正文白名单、有界诊断队列及错误/慢请求摘要已有各自约束；正式统计保持 SQLite 权威。这些责任边界应保留。[observation.md](../observation.md)、[observation_export.py](../../perf_benchmark/runtime/observation_export.py)
+本项目已有 Turn trace、Attempt child、稳定 ID、HTTP `traceparent` 注入，以及从 SQLite 事实向独立 Observer 派生 OTLP spans 的路径。正文白名单、有界诊断队列及错误/慢请求摘要已有各自约束；正式统计保持 SQLite 权威。这些责任边界应保留。[observation.md](../observation.md)、[observation_export.py](../../perf_benchmark/integrations/observation_export.py)
 
 建议按下面顺序借鉴，均是后续设计建议，本次未修改实现：
 

@@ -24,14 +24,14 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialSchedulingFact,
 )
 from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricReport, MetricsCapabilities
-from perf_benchmark.pipeline.measurement import (
+from perf_benchmark.pipeline.results.measurement import (
     AttemptFact,
     OccupancyFact,
     ResponseTrace,
     SessionFact,
 )
-from perf_benchmark.pipeline.metrics import MetricsRuntime
-from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 
 

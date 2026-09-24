@@ -18,11 +18,14 @@ NON_CORE = {
     "application": (
         "CLI parsing, configuration loading, entrypoints, read-only result views and package version",
         ("__init__.py", "__main__.py", "app/__init__.py", "app/main.py", "app/config.py", "app/report.py",
-         "app/results.py", "app/results_statistics.py", "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
+         "app/results/__init__.py", "app/results/http.py", "app/results/service.py",
+         "app/results/queries.py", "app/results/projections.py", "app/results/statistics.py",
+         "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (
         "Prometheus/OTLP conversion, standalone observation consumer and offline Nsight import",
-        ("app/observe.py", "runtime/observation_export.py", "app/nsight.py", "app/results_observation.py", "app/evidence.py", "app/preparation.py"),
+        ("app/observe.py", "integrations/__init__.py", "integrations/observation_export.py",
+         "app/nsight.py", "app/results/observation.py", "app/evidence.py", "app/preparation.py"),
     ),
     "hook": (
         "Concrete request-parameters Hook and its package marker",
@@ -36,6 +39,15 @@ NON_CORE = {
          "corpus/trace_text.py",
          "corpus/rust/src/lib.rs"),
     ),
+}
+
+# HEAD may still use the previous paths. Classify their original responsibilities
+# when reporting a move, without accepting those paths in the current tree.
+HEAD_PATHS = {
+    "app/results.py": "application",
+    "app/results_statistics.py": "application",
+    "app/results_observation.py": "integration",
+    "runtime/observation_export.py": "integration",
 }
 
 
@@ -102,6 +114,11 @@ def test_core_physical_line_budget(pytestconfig):
     counts = _counts(files, concrete)
     head = _head_files(root)
     baseline = _counts(head, concrete) if head is not None else None
+    if head is not None:
+        for path, category in HEAD_PATHS.items():
+            lines = head.get(Path(path), 0)
+            baseline["core"] -= lines
+            baseline[category] += lines
     status = _budget_status(counts["core"])
     report = [f"core size: {status} (prewarning={PREWARNING}, hard_limit={HARD_LIMIT})"]
     for category in ("core", *NON_CORE, "plugin"):
@@ -118,7 +135,7 @@ def test_core_physical_line_budget(pytestconfig):
     "app/new_ui/widget.py", "hooks/new_hook.py", "runtime/new_transport.go",
     "plugins/shared.py", "plugins/executor/unregistered/client.py", "new_area/worker.sql",
     "runtime/observation.py", "core/observation.py", "pipeline/contracts/observation.py",
-    "runtime/rusthttp/src/new.rs", "new_area/worker.rs", "_native.pyi",
+    "runtime/http/rusthttp/src/new.rs", "new_area/worker.rs", "_native.pyi",
 ])
 def test_unclassified_source_and_observation_lifecycle_remain_core(path):
     assert _category(Path(path), {Path("plugins/executor/openai_chat")}) == "core"
@@ -127,7 +144,7 @@ def test_unclassified_source_and_observation_lifecycle_remain_core(path):
 def test_concrete_implementations_have_separate_counts():
     assert _category(Path("plugins/executor/openai_chat/rust/src/lib.rs"),
                      {Path("plugins/executor/openai_chat")}) == "plugin"
-    assert _category(Path("runtime/observation_export.py"), set()) == "integration"
+    assert _category(Path("integrations/observation_export.py"), set()) == "integration"
     assert _category(Path("hooks/request_parameters.py"), set()) == "hook"
 
 
@@ -139,7 +156,7 @@ def test_budget_boundaries(total, status):
 
 
 def test_rust_production_and_test_source_boundaries():
-    assert _source(Path("runtime/rusthttp/src/http.rs"))
+    assert _source(Path("runtime/http/rusthttp/src/http.rs"))
     assert _source(Path("plugins/executor/openai_chat/rust/src/decoder.rs"))
-    assert not _source(Path("runtime/rusthttp/tests/http.rs"))
+    assert not _source(Path("runtime/http/rusthttp/tests/http.rs"))
     assert not _source(Path("target/debug/build/generated.rs"))

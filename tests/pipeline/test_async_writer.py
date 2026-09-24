@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from perf_benchmark.pipeline.async_writer import (
+from perf_benchmark.pipeline.results.async_writer import (
     AsyncBatchWriter,
     BatchWriterOverloaded,
 )

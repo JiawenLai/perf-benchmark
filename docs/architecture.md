@@ -187,7 +187,7 @@ Open-loop 的 constant/Poisson 都使用单调时钟的绝对累计目标点，�
 ## 请求接收与解析
 
 五个 HTTP 协议每个 Trial 使用当前协议的独立 Rust 执行进程。Python 保留请求构造、Scheduler、ExecutionEngine、
-Metrics 与 Saver；Rust 公共 Host (`runtime/rusthttp`) 拥有 Hyper 连接池、请求发送、原始 bytes
+Metrics 与 Saver；Rust 公共 Host (`runtime/http/rusthttp`) 拥有 Hyper 连接池、请求发送、原始 bytes
 时间戳、SSE framing、取消和清理，具体协议 crate 拥有 Decoder。PyO3 扩展与 Python 运行在同一进程。
 
 Python 的 PreparedBody 分段通过只读 buffer export 交给 Rust，Bytes owner 保持导出对象及 mmap 存活。

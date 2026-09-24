@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.contracts.metrics import MetricUpdate, TrialMetricR
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact
 from perf_benchmark.pipeline.contracts.results import TrialResultRecord
 from perf_benchmark.pipeline.contracts.selector import SelectionResult, SelectorPlugin
-from perf_benchmark.pipeline.measurement import AttemptFact, OccupancyFact, SessionFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, SessionFact
 from perf_benchmark.plugins.scheduler.single_turn_closed_loop import (
     SingleTurnClosedLoopScheduler,
     validate as parse_closed_loop,
@@ -533,8 +533,8 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
     from perf_benchmark.core.models import Session, Turn
     from perf_benchmark.pipeline.context import SchedulerContext
     from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
-    from perf_benchmark.pipeline.payloads import PayloadRef
-    from perf_benchmark.pipeline.scheduling import (
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+    from perf_benchmark.pipeline.scheduling.mechanics import (
         run_workload,
     )
 
@@ -597,8 +597,8 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
     from perf_benchmark.core.models import Session, Turn
     from perf_benchmark.pipeline.context import SchedulerContext
     from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
-    from perf_benchmark.pipeline.payloads import PayloadRef
-    from perf_benchmark.pipeline.scheduling import (
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+    from perf_benchmark.pipeline.scheduling.mechanics import (
         run_workload,
     )
 

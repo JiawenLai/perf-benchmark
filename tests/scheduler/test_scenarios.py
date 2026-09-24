@@ -9,8 +9,8 @@ import pytest
 from perf_benchmark.core.models import Turn
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.scheduling import SchedulerBase
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.scheduling.mechanics import SchedulerBase
 from perf_benchmark.plugins import create_registry
 
 

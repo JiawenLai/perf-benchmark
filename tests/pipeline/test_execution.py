@@ -7,9 +7,9 @@ from perf_benchmark.core.models import Run, Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptResult, TurnRequestFacts
 from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import SessionAdmission, StopPlan, TrialPlan
-from perf_benchmark.pipeline.execution import ExecutionEngine
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, parse_common_settings
+from perf_benchmark.pipeline.execution.engine import ExecutionEngine
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, parse_common_settings
 
 
 def _strategy(*, concurrency=8, pending=64, settings=None):
@@ -320,9 +320,9 @@ async def test_execution_engine_suspends_gc_only_for_the_execution_window(
         async def close(self):
             calls.append("close")
 
-    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.isenabled", lambda: initially_enabled)
-    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.disable", lambda: calls.append("disable"))
-    monkeypatch.setattr("perf_benchmark.pipeline.execution.gc.enable", lambda: calls.append("enable"))
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.engine.gc.isenabled", lambda: initially_enabled)
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.engine.gc.disable", lambda: calls.append("disable"))
+    monkeypatch.setattr("perf_benchmark.pipeline.execution.engine.gc.enable", lambda: calls.append("enable"))
     ctx = trial_context("scheduler")
     engine = ExecutionEngine(
         ctx.domain_run, Runtime(), Metrics(), Sink(), ctx, _strategy(concurrency=1)

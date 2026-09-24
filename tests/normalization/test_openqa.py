@@ -6,9 +6,9 @@ import pyarrow as pa
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.contracts.normalization import NORMALIZED_SCHEMA
-from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import NormalizationHost
+from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
 from perf_benchmark.plugins.normalization.openqa import (
     OpenQANormalization,
     parse_settings,

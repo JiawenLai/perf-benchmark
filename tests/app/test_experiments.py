@@ -12,7 +12,7 @@ from perf_benchmark.app.preparation import ServicePreparation, PreparationCancel
 from perf_benchmark.app import experiments
 from perf_benchmark.app.results import create_app
 from perf_benchmark.core.models import freeze_snapshot, Session, Turn
-from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.contracts.executor import AttemptResult, ExecutorTrial
 from perf_benchmark.runtime.cancellation import CancellationToken
 

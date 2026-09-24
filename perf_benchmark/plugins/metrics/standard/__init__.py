@@ -7,7 +7,7 @@ from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsC
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
-from perf_benchmark.pipeline.sweep import threshold
+from perf_benchmark.pipeline.scheduling.sweep import threshold
 
 
 _GOODPUT_METRICS = frozenset({"ttft", "tpot", "e2e"})

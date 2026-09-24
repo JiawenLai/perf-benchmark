@@ -1,7 +1,7 @@
 from perf_benchmark.core.profiles import Continuation
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 
 
 def test_attempt_input_is_an_immutable_snapshot_of_domain_state():

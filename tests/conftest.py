@@ -11,7 +11,7 @@ from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
 from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import RunContext
 from perf_benchmark.pipeline.registry import PluginSpec, StageBinding
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 

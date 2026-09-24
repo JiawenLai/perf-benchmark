@@ -13,7 +13,7 @@ pytest.importorskip("opentelemetry.sdk")
 from perf_benchmark.app.observe import _gpu_samples
 from perf_benchmark.pipeline.contracts import ObservationSettings, ResultChange, ResultCursor, ResultPage
 from perf_benchmark.pipeline.contracts.results import MetricPoint, RunRecord, TrialResultRecord
-from perf_benchmark.runtime.observation_export import LiveSnapshot, ResultObserver, Telemetry
+from perf_benchmark.integrations.observation_export import LiveSnapshot, ResultObserver, Telemetry
 from tests.observation.test_export import public_record, record
 
 

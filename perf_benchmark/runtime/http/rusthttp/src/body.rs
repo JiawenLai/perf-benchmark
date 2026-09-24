@@ -72,7 +72,7 @@ impl Body {
             };
             if !root.is_exact_instance_of::<PyBytes>() {
                 let trusted: bool = py
-                    .import("perf_benchmark.pipeline.payloads")?
+                    .import("perf_benchmark.pipeline.preparation.payloads")?
                     .getattr("_is_sealed_mapping")?
                     .call1((&root,))?
                     .extract()?;

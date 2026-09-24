@@ -8,9 +8,9 @@ import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import NormalizationHost
+from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
 from perf_benchmark.plugins.normalization.embedding import (
     EmbeddingNormalization,
     parse_settings as parse_embedding_settings,
@@ -97,7 +97,7 @@ async def test_declared_tokens_take_precedence_and_skip_tokenizer(
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.pipeline.streaming.ModelTokenizer",
+        "perf_benchmark.pipeline.preparation.streaming.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(
@@ -170,7 +170,7 @@ async def test_mixed_batch_uses_one_batch_tokenizer_call_for_missing_counts(
             return [len(value.split()) for value in values]
 
     monkeypatch.setattr(
-        "perf_benchmark.pipeline.streaming.ModelTokenizer",
+        "perf_benchmark.pipeline.preparation.streaming.ModelTokenizer",
         lambda _path, **kwargs: BatchTokenizer(),
     )
     rows, _ = await _normalize(
@@ -440,7 +440,7 @@ async def test_sharegpt_uses_message_token_counts_without_tokenizer(
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.pipeline.streaming.ModelTokenizer",
+        "perf_benchmark.pipeline.preparation.streaming.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize(

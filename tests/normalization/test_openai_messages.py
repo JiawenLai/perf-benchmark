@@ -8,9 +8,9 @@ import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run
-from perf_benchmark.pipeline.datasets import SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.streaming import NormalizationHost
+from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
     parse_settings,
@@ -136,7 +136,7 @@ async def test_declared_top_level_and_message_counts_skip_tokenizer(
         raise AssertionError("tokenizer must not be loaded")
 
     monkeypatch.setattr(
-        "perf_benchmark.pipeline.streaming.ModelTokenizer",
+        "perf_benchmark.pipeline.preparation.streaming.ModelTokenizer",
         unexpected_load,
     )
     rows, _ = await _normalize([record, message_counted], run_context)

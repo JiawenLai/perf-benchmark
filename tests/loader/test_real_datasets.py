@@ -13,9 +13,9 @@ from perf_benchmark.pipeline.context import (
     LoaderContext,
     NormalizationContext,
 )
-from perf_benchmark.pipeline.datasets import LoaderHost, SOURCE_ORDER_COLUMN
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
-from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA, NormalizationHost
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost, SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.streaming import NORMALIZED_SCHEMA, NormalizationHost
 from perf_benchmark.plugins.loader.hf_datasets import (
     HFDatasetsLoader,
     parse_settings as parse_loader_settings,

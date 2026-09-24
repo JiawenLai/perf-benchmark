@@ -13,7 +13,7 @@ extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 pyo3.workspace = true
-perf-rusthttp = { path = "../../../runtime/rusthttp" }
+perf-rusthttp = { path = "../../../runtime/http/rusthttp" }
 perf-openai-chat = { path = "../openai_chat/rust" }
 perf-openai-completions = { path = "../openai_completions/rust" }
 perf-openai-responses = { path = "../openai_responses/rust" }

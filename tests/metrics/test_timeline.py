@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from perf_benchmark.pipeline.measurement import OccupancyFact
+from perf_benchmark.pipeline.results.measurement import OccupancyFact
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from perf_benchmark.plugins.metrics.standard.formulas import request_metrics, request_values
 from tests.metrics.test_groups import fact

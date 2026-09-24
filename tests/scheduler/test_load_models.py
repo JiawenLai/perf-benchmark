@@ -12,8 +12,8 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialSchedulingFact,
 )
 from perf_benchmark.pipeline.contracts.scheduler import StopPlan, TrialExecution, TrialPlan, TrialOutcome
-from perf_benchmark.pipeline.payloads import PayloadRef
-from perf_benchmark.pipeline.scheduling import (
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+from perf_benchmark.pipeline.scheduling.mechanics import (
     BoundedAttemptGate,
     RateClock,
     SchedulerOverloaded,

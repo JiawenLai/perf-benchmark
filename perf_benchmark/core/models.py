@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, overload
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from perf_benchmark.pipeline.payloads import PayloadRef
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
     from perf_benchmark.pipeline.contracts.observation import TraceContext
 
 

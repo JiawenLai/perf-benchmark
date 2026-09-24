@@ -7,8 +7,8 @@ from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
-from perf_benchmark.runtime.request import HttpRequestPlugin
-from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
+from perf_benchmark.runtime.http.request import HttpRequestPlugin
+from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
 
 

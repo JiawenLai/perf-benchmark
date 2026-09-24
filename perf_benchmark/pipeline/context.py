@@ -7,8 +7,8 @@ from typing import Protocol
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.runtime.events import EventDispatcher
-from perf_benchmark.pipeline.measurement import ResponseTrace
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.results.measurement import ResponseTrace
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.pipeline.registry import ExporterBindings, StageBinding
 from perf_benchmark.core.observation import ObservationSettings

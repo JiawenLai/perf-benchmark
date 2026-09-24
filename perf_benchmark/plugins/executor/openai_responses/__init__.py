@@ -1,9 +1,9 @@
 
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
-from perf_benchmark.runtime.request import HttpRequestPlugin
-from perf_benchmark.runtime.snapshot_http import http_settings, snapshot_request, trial_settings
+from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
+from perf_benchmark.runtime.http.request import HttpRequestPlugin
+from perf_benchmark.runtime.http.snapshot_http import http_settings, snapshot_request, trial_settings
 
 
 def parameters(value):

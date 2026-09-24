@@ -10,8 +10,8 @@ from perf_benchmark.app.results import create_app
 from perf_benchmark.core.models import Session
 from perf_benchmark.core.observation import TraceContext
 from perf_benchmark.pipeline.contracts.results import ComputedResultBatch
-from perf_benchmark.pipeline.measurement import AttemptFact, TurnFact
-from perf_benchmark.pipeline.metrics import _MetricProcessor
+from perf_benchmark.pipeline.results.measurement import AttemptFact, TurnFact
+from perf_benchmark.pipeline.results.metrics import _MetricProcessor
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from tests.metrics.test_groups import fact
 from tests.observation.test_results_service import BASE, MONO

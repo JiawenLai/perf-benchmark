@@ -91,7 +91,7 @@ async def test_random_exact_reproducible_roundtrip_and_all_selector(tmp_path, mo
     assert read_yaml(first / "profile" / "profile.yaml")["turns"] == 8
     assert read_yaml(first / "manifest.yaml")["validation"]["service_output_lengths"] == "not_run"
     # Independently exercise the new selector on normalized mock batches.
-    from perf_benchmark.pipeline.streaming import NORMALIZED_SCHEMA
+    from perf_benchmark.pipeline.preparation.streaming import NORMALIZED_SCHEMA
     records = []
     for source_order, (session, turn) in enumerate((("b", 2), ("a", 1), ("b", 1))):
         records.append({"source_order": source_order, "session_id": session, "turn_id": str(source_order),

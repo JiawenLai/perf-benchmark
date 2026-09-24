@@ -550,7 +550,7 @@ pipeline:
 # - 7 天持续压测写 stop.duration_s: 604800；长短连接选 executor.connection_scope，不用新建 Scheduler。
 #
 # 校验依据：core/observation.py、core/logging.py、pipeline/hooks.py、runtime/events.py、
-# pipeline/contracts/executor.py、pipeline/scenarios.py、pipeline/sweep.py、各 Plugin 的 settings parser。
+# pipeline/contracts/executor.py、pipeline/scheduling/scenarios.py、pipeline/scheduling/sweep.py、各 Plugin 的 settings parser。
 # 更详细的调度/计时语义见 docs/plugin-runtime.md、docs/architecture.md、docs/observation.md。
 
 

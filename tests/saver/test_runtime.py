@@ -4,7 +4,7 @@ from threading import get_ident
 import pytest
 
 from perf_benchmark.core.models import Run, Session
-from perf_benchmark.pipeline.saver import SaverRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 
 
 class Backend:

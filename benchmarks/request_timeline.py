@@ -27,9 +27,11 @@ def main():
         parser.error("requires at least five paired rounds and a new output file")
     root = Path(__file__).resolve().parents[1]
     measured = ("benchmarks/client_saturation.py", "benchmarks/client_saturation_server.go", "benchmarks/observation.py",
-                "benchmarks/results_refresh.py", "perf_benchmark/app/results.py",
-                "perf_benchmark/pipeline/metrics.py", "perf_benchmark/plugins/saver/sqlite/__init__.py",
-                "perf_benchmark/runtime/observation_export.py", "perf_benchmark/app/observe.py",
+                "benchmarks/results_refresh.py", "perf_benchmark/app/results/http.py",
+                "perf_benchmark/app/results/service.py", "perf_benchmark/app/results/queries.py",
+                "perf_benchmark/app/results/projections.py",
+                "perf_benchmark/pipeline/results/metrics.py", "perf_benchmark/plugins/saver/sqlite/__init__.py",
+                "perf_benchmark/integrations/observation_export.py", "perf_benchmark/app/observe.py",
                 "perf_benchmark/plugins/saver/sqlite/schema.py", "benchmarks/request_timeline.py")
     report = {"command": sys.argv, "rounds": [], "comparisons": [],
               "measured_source_sha256": {path: sha256((root / path).read_bytes()).hexdigest() for path in measured}}

@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-perf-rusthttp = { path = "../../../../runtime/rusthttp" }
+perf-rusthttp = { path = "../../../../runtime/http/rusthttp" }
 serde.workspace = true
 serde_json.workspace = true

@@ -17,9 +17,9 @@ from perf_benchmark.runtime.events import EventDispatcher
 from perf_benchmark.pipeline.context import (
     LoaderContext, NormalizationContext, RunContext, SelectorContext,
 )
-from perf_benchmark.pipeline.datasets import LoaderHost
-from perf_benchmark.pipeline.payloads import BlobStore
-from perf_benchmark.pipeline.streaming import NormalizationHost, SelectorHost
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost, SelectorHost
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 

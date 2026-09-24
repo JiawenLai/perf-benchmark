@@ -5,7 +5,7 @@ import pytest
 
 from perf_benchmark.pipeline.context import LoaderContext
 from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
-from perf_benchmark.pipeline.datasets import LoaderHost, SOURCE_ORDER_COLUMN
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost, SOURCE_ORDER_COLUMN
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -53,7 +53,7 @@ def _context() -> LoaderContext:
 async def test_loader_host_adds_global_source_order_and_consumes_once(
     monkeypatch,
 ) -> None:
-    import perf_benchmark.pipeline.datasets as datasets
+    import perf_benchmark.pipeline.preparation.datasets as datasets
 
     calls = 0
 

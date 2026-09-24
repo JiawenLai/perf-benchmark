@@ -32,7 +32,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "NativeResult",
         m.py()
-            .import("perf_benchmark.runtime.native_result")?
+            .import("perf_benchmark.runtime.http.native_result")?
             .getattr("NativeResult")?,
     )?;
     Ok(())

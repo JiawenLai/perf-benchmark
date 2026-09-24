@@ -8,9 +8,9 @@ from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.contracts.loader import LoaderPlugin
 from perf_benchmark.pipeline.contracts.normalization import NormalizationPlugin
 from perf_benchmark.pipeline.contracts.selector import SelectorPlugin, SelectionResult
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.registry import PluginSpec, StageBinding
-from perf_benchmark.pipeline.streaming import (
+from perf_benchmark.pipeline.preparation.streaming import (
     DatasetExhausted,
     PreparedCorpus,
     SELECTED_SCHEMA,
@@ -149,7 +149,7 @@ def test_materialized_trials_deep_copy_nested_metadata(monkeypatch) -> None:
         raise AssertionError(f"metadata reparsed during Trial execution: {value!r}")
 
     monkeypatch.setattr(
-        "perf_benchmark.pipeline.streaming.json.loads",
+        "perf_benchmark.pipeline.preparation.streaming.json.loads",
         unexpected_parse,
     )
     first = corpus.materialize_sessions(Trial(id="trial-a"))
@@ -229,7 +229,7 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
 def test_partial_request_profile_does_not_turn_unknown_into_zero(tmp_path, chars, expected):
     from perf_benchmark.core.profiles import RequestProfile
     from perf_benchmark.pipeline.contracts.normalization import TurnDraft
-    from perf_benchmark.pipeline.streaming import _resolve_draft_tokens, _TokenizerState
+    from perf_benchmark.pipeline.preparation.streaming import _resolve_draft_tokens, _TokenizerState
 
     draft = TurnDraft("s", "t", 0, {}, 1, None, profile=RequestProfile(
         message_count=1, system_chars=chars, developer_chars=chars,

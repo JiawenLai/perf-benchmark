@@ -14,7 +14,7 @@ from functools import cache
 from types import MappingProxyType
 
 from perf_benchmark.core.models import Run, Session, Trial
-from perf_benchmark.pipeline.async_writer import AsyncBatchWriter
+from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity

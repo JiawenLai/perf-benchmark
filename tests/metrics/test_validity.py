@@ -6,7 +6,7 @@ from perf_benchmark.pipeline.contracts import (
     ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact,
     TrialSchedulingFact, ValidityRequirements,
 )
-from perf_benchmark.pipeline.measurement import AttemptFact, SessionFact, OccupancyFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, SessionFact, OccupancyFact
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from tests.metrics.test_groups import fact as turn_fact
 

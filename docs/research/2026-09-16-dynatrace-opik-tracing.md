@@ -37,7 +37,7 @@ vLLM 官方指标设计列出 queue/prefill/decode 等服务端性能证据；�
 
 ## 对本项目的最小建议
 
-现有路线是 SQLite 冻结事实经独立 Observation 导出，Alloy 发往 Tempo；当前导出使用 `benchmark.*`，缺少 `gen_ai.*` 适配。该事实由本次主任务检查 `runtime/observation_export.py`、`app/observe.py` 和 Alloy 配置确认；本文没有调整实现。正式事实仍以 SQLite 为准。[Observation 契约](../observation.md)、[已有 LiteLLM 对照](litellm-tracing.md)
+现有路线是 SQLite 冻结事实经独立 Observation 导出，Alloy 发往 Tempo；当前导出使用 `benchmark.*`，缺少 `gen_ai.*` 适配。该事实由本次主任务检查 `integrations/observation_export.py`、`app/observe.py` 和 Alloy 配置确认；本文没有调整实现。正式事实仍以 SQLite 为准。[Observation 契约](../observation.md)、[已有 LiteLLM 对照](litellm-tracing.md)
 
 1. 先保留当前后端，验证同一 Attempt 的 `traceparent` 能贯通网关和实际模型端，并验证错误、重试、取消时身份和父子关系。
 2. 在 Observer/导出边界从现有事实增加适用的标准 GenAI/resource 字段；保留 benchmark 身份、计量单位与 unavailable 原因。属性预算验证整个 exporter/provider，不把 240 项软预算误认为 SDK 一定允许。

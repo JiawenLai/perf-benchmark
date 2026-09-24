@@ -29,8 +29,8 @@ from time import perf_counter_ns, process_time_ns, thread_time_ns
 from typing import cast
 from collections.abc import Mapping
 from perf_benchmark.pipeline.contracts import MetricsPlugin, SaverPlugin
-from perf_benchmark.runtime.request import HttpRequestPlugin
-from perf_benchmark.pipeline.scheduling import SchedulerBase
+from perf_benchmark.runtime.http.request import HttpRequestPlugin
+from perf_benchmark.pipeline.scheduling.mechanics import SchedulerBase
 from perf_benchmark.pipeline.registry import StageBinding
 
 import aiohttp
@@ -53,16 +53,16 @@ from perf_benchmark.pipeline.contracts.executor import (
 )
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
 from perf_benchmark.pipeline.contracts.scheduler import TrialExecution
-from perf_benchmark.pipeline.execution import ExecutionEngine
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.execution.engine import ExecutionEngine
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmarks.raw_http import HttpTransport
-from perf_benchmark.runtime.rust_executor import RustHttpExecutorRuntime
+from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
-from perf_benchmark.pipeline.execution import emit_attempt_observations
-from perf_benchmark.pipeline.metrics import MetricsRuntime
-from perf_benchmark.pipeline.saver import SaverRuntime
-from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, run_workload
+from perf_benchmark.pipeline.execution.engine import emit_attempt_observations
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
+from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, run_workload
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -634,7 +634,7 @@ async def client(args, url):
             runtime = await executor.create_runtime(executor_trial, ExecutorContext(ctx.cancellation))
             assert isinstance(runtime, RustHttpExecutorRuntime)
             if args.scenario == "raw":
-                from perf_benchmark.runtime.request import RequestRuntime
+                from perf_benchmark.runtime.http.request import RequestRuntime
                 runtime = RequestRuntime(executor, runtime.settings, ctx.cancellation)
             raw_transport = None
             if sink:

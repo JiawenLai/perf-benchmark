@@ -10,7 +10,7 @@ from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.runtime.attempt import AttemptSignal
-from perf_benchmark.runtime.request import PreparedBody
+from perf_benchmark.runtime.http.request import PreparedBody
 from perf_benchmark import _native
 from tests.runtime.native_support import request as _request
 

@@ -115,7 +115,7 @@ worker。worker 仅调用 `SessionRunner.run`，不直接接触 HTTP、metrics �
 Session，随后逐个交付；没有无界 request task 集合或正文预取队列。
 
 源码：`perf_benchmark/plugins/scheduler/_closed_loop.py:14-80`、
-`perf_benchmark/pipeline/streaming.py:216-276`。
+`perf_benchmark/pipeline/preparation/streaming.py:216-276`。
 
 ## 四个参考实现的对比
 

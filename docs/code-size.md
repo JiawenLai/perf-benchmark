@@ -23,7 +23,7 @@ Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
 `runtime/observation_discovery.py` 的注册文件发布与清理生命周期计入核心。
-`runtime/observation_export.py` 的 Prometheus/OTLP 转换和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。
+`integrations/observation_export.py` 的 Prometheus/OTLP 转换和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。
 `app/live_tui.py` 只管理终端显示子进程、只读快照拉取和 Rich 布局，按应用层计入；
 `runtime/observation.py` 与 Coordinator 新增的进程交接仍按公共生命周期计入核心。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。
@@ -70,7 +70,7 @@ Python 只保留请求准备与生命周期桥接；HTTP 收流、SSE 分帧与�
 Host 交接仍计入核心。实现通过共用实体结果字段、复用冻结与事实转换、只由 SelectorHost 校验
 其生成的不可变顺序和 schema 消除重复；没有将公共能力搬到排除目录或提高门槛。
 
-`app/results.py` 是应用层只读 HTTP 查询入口；`app/results_observation.py` 是 Prometheus/Loki 具体外部集成。二者均不管理执行生命周期、测量公式或可靠结果交接。ResultReader 分页契约仍按公共核心职责计入。
+`app/results/http.py` 是应用层只读 HTTP 查询入口；`app/results/observation.py` 是 Prometheus/Loki 具体外部集成。二者均不管理执行生命周期、测量公式或可靠结果交接。ResultReader 分页契约仍按公共核心职责计入。
 
 单页趋势增加的 MetricSeries、窗口时间字段和可靠交接继续计入公共核心。Stage Context 直接构造各自的冻结窄类型，删除重复的逐字段转发工厂；未移动公共职责或调整 9,000 行门槛。本次验证核心合计 8,997 行。
 
@@ -83,7 +83,7 @@ Trace 请求时间线的 Attempt 输出时间戳字段、采样截断和 ResultR
 解码器；没有调整责任分类或放宽门槛。当前核心 9,000 行。图表、只读 HTTP 视图与基准脚本
 不承担执行或测量生命周期职责。
 
-`app/results_statistics.py` 是完整统计表的应用层投影视图：只通过 ResultReader 读取已保存的窗口、指标、分组与重复统计，做字段排列、筛选及显示格式化，不计算指标、不调整窗口、不管理队列或执行资源。按精确路径归入 application；未移动公共代码、修改计数方式或提高 9,000 行门槛。
+`app/results/statistics.py` 是完整统计表的应用层投影视图：只通过 ResultReader 读取已保存的窗口、指标、分组与重复统计，做字段排列、筛选及显示格式化，不计算指标、不调整窗口、不管理队列或执行资源。按精确路径归入 application；未移动公共代码、修改计数方式或提高 9,000 行门槛。
 
 2026-09-09 起，按用户决定将核心硬门槛改为 **10,000 行**，8,500 行预警与按职责统计规则保持不变。上面的阶段验证数字及 9,000 行门槛描述属于当时记录。当前核心 8,997 行；全量类型修复同时使 Trial 收尾复用已生成的事实，失败时只替换终态，删除重复构造入口。
 
@@ -98,4 +98,16 @@ EvalScope/实验配置关联与具体 vLLM/SGLang 服务适配，按 integration
 测量公式或可靠结果队列。没有重新分类任何已有文件。公共 causal 事实、Engine 资格等待、Rust
 启动通知、快照 HTTP 准备、Trial 准备契约及 Host 交接仍全部计入 core，硬门槛仍为 10,000 行。
 
-PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定代码及 runtime/rusthttp 均计入核心。
+PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定代码及 runtime/http/rusthttp 均计入核心。
+
+## 2026-09-24 职责目录整理
+
+公共准备、调度、执行、结果交接分别位于 `pipeline/preparation/`、`pipeline/scheduling/`、
+`pipeline/execution/`、`pipeline/results/`；HTTP 请求准备及原生传输位于 `runtime/http/`。
+这些移动没有改变公共代码的计数归属。Standard Metrics 的事实存储与窗口、分布计算仍属于
+具体 Metrics Plugin；`app/results/` 的只读投影属于 application，其中外部诊断查询
+`app/results/observation.py` 属于 integration。Prometheus/OTLP 转换移至
+`integrations/observation_export.py`，继续按具体集成计数。
+
+代码规模测试仅在与 HEAD 比较时按旧文件的原职责归类，以免纯路径移动显示为核心代码大幅缩减。
+当前完整工作区核心为 9,828 行，硬门槛仍为 10,000 行。

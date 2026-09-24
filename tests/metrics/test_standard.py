@@ -10,7 +10,7 @@ from perf_benchmark.core.models import (
     Trial,
     TurnMeasurements,
 )
-from perf_benchmark.pipeline.measurement import ResponseTrace
+from perf_benchmark.pipeline.results.measurement import ResponseTrace
 from perf_benchmark.pipeline.contracts.facts import (
     ComparisonPoint,
     LoadProfile,
@@ -19,9 +19,9 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialFact,
     TrialSchedulingFact,
 )
-from perf_benchmark.pipeline.payloads import PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings
-from perf_benchmark.pipeline.metrics import MetricsRuntime
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     repetition_statistics,
@@ -819,7 +819,7 @@ def test_v5_units_weights_and_repetition_statistics_are_not_double_converted(mon
     monkeypatch.setattr("perf_benchmark.plugins.metrics.standard.backend.assess",
                         lambda backend, fact, points, windows: TrialValidity(fact.trial_id, fact.status, "pass"))
     from dataclasses import asdict
-    from perf_benchmark.pipeline.measurement import TurnFact, AttemptFact, SessionFact
+    from perf_benchmark.pipeline.results.measurement import TurnFact, AttemptFact, SessionFact
 
     backend = StandardMetrics({}).create_backend(seed=0)
     backend.open()

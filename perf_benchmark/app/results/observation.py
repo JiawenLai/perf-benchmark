@@ -7,7 +7,8 @@ from time import time
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, web
 import orjson
 
-from perf_benchmark.app.results import SERVICE, choice, dashboard, time_range, unix_ms
+from .service import SERVICE
+from .projections import choice, dashboard, time_range, unix_ms
 
 
 BACKENDS = web.AppKey("diagnostic_backends", dict)

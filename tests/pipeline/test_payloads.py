@@ -1,6 +1,6 @@
 import pytest
 
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 
 
 def test_blob_store_appends_seals_and_views_payloads() -> None:

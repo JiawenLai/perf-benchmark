@@ -7,7 +7,7 @@ from perf_benchmark.pipeline.contracts import (
     GraphCoverage, LoadProfile, NextTurn, ResourceLimits, SessionAdmission,
     StopPlan, TrialPlan, TrialSchedulingFact, TurnEligibility,
 )
-from perf_benchmark.pipeline.scheduling import StandardTurnStrategy, parse_common_settings
+from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, parse_common_settings
 from perf_benchmark.pipeline.contracts.scheduler import SchedulerPlugin
 from perf_benchmark.plugins import register_plugin
 

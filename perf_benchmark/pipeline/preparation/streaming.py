@@ -60,8 +60,8 @@ from perf_benchmark.pipeline.contracts.selector import (
     SelectionResult,
     SelectorPlugin,
 )
-from perf_benchmark.pipeline.datasets import LoaderHost
-from perf_benchmark.pipeline.payloads import BlobStore, PayloadRef
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost
+from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.resources import own
 
 _DATA_STAGES = ("loader", "normalization", "selector")

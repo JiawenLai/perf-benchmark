@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark import _native
-from perf_benchmark.pipeline.payloads import BlobStore
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from tests.runtime.native_support import Events, command
 
 
@@ -194,7 +194,7 @@ async def test_runtime_clock_check_and_prepare_once(trial_context, monkeypatch):
 
 async def test_bad_native_body_releases_python_preparation(trial_context):
     from tests.runtime.test_request import setup_request
-    from perf_benchmark.runtime.request import PreparedBody
+    from perf_benchmark.runtime.http.request import PreparedBody
     ctx, runtime, value = await setup_request(trial_context)
     original = runtime.plugin.build_request
     view = memoryview(bytearray(b'x')).toreadonly()
@@ -365,7 +365,7 @@ async def test_native_start_notification_matches_independent_result():
 
 async def test_conversion_failure_settles_waiter_and_releases_body(trial_context, monkeypatch):
     from tests.runtime.test_request import setup_request
-    from perf_benchmark.runtime.native_result import NativeResult
+    from perf_benchmark.runtime.http.native_result import NativeResult
     from perf_benchmark.runtime.attempt import AttemptSignal
     from perf_benchmark.pipeline.contracts.executor import AttemptPlan
     ctx, runtime, value = await setup_request(trial_context)
@@ -436,7 +436,7 @@ async def test_unconsumed_result_does_not_hold_exports_after_close():
 async def test_independent_result_does_not_retain_last_result(trial_context, monkeypatch):
     import weakref
     from tests.runtime.test_request import setup_request
-    from perf_benchmark.runtime.native_result import NativeResult
+    from perf_benchmark.runtime.http.native_result import NativeResult
     from perf_benchmark.runtime.attempt import AttemptSignal
     from perf_benchmark.pipeline.contracts.executor import AttemptPlan
     class Usage(dict):

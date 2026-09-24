@@ -27,7 +27,7 @@ from perf_benchmark.pipeline.contracts.scheduler import (
     TrialPlan,
     TurnStrategy,
 )
-from perf_benchmark.pipeline.execution import ExecutionEngine
+from perf_benchmark.pipeline.execution.engine import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.registry import StageBinding

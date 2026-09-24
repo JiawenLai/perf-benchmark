@@ -492,7 +492,7 @@ async def test_raw_observation_releases_response_without_cycle_collection():
     import gc
     import weakref
     from benchmarks.raw_http import HttpTransport
-    from perf_benchmark.runtime.request import PreparedBody
+    from perf_benchmark.runtime.http.request import PreparedBody
 
     async def serve(reader, writer):
         await reader.readuntil(b"\r\n\r\n")
@@ -532,7 +532,7 @@ async def test_raw_observation_releases_response_without_cycle_collection():
 
 async def test_raw_upload_leaves_body_release_to_request_owner():
     from benchmarks.raw_http import _PreparedJsonPayload
-    from perf_benchmark.runtime.request import PreparedBody
+    from perf_benchmark.runtime.http.request import PreparedBody
 
     # An async writer may still own queued buffers when write() returns.
     class Writer:

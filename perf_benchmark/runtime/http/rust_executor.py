@@ -6,9 +6,9 @@ from dataclasses import asdict
 from time import perf_counter_ns
 
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
-from perf_benchmark.pipeline.measurement import ResponseTrace
+from perf_benchmark.pipeline.results.measurement import ResponseTrace
 from perf_benchmark.pipeline.resources import finish_task
-from perf_benchmark.runtime.request import RequestRuntime
+from perf_benchmark.runtime.http.request import RequestRuntime
 
 
 class RustHttpExecutorRuntime(RequestRuntime):
