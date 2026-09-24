@@ -26,6 +26,8 @@ def parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run")
     run.add_argument("config", type=Path)
     run.add_argument("--output-database", type=Path)
+    run.add_argument("--tui", action="store_true")
+    run.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     tui = commands.add_parser("tui")
     tui.add_argument("--url", default="http://127.0.0.1:8088")
     experiment = commands.add_parser("experiment")
@@ -62,14 +64,34 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
-async def run_config(path: Path, output_database: Path | None = None) -> int:
+async def run_config(path: Path, output_database: Path | None = None, *, tui=False,
+                     prometheus_url="http://127.0.0.1:9090") -> int:
     config, base_dir = load_config(path)
+    display = None
+    if tui:
+        from perf_benchmark.app.live_tui import LiveDisplay
+        from perf_benchmark.core.observation import ObservationSettings
+        from perf_benchmark.runtime.observation import ObservationRuntime
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise ValueError("--tui requires an interactive terminal")
+        config["observation"] = {**config.get("observation", {}), "enabled": True}
+        ObservationRuntime.validate(ObservationSettings.parse(config["observation"], base_dir=base_dir))
+        display = LiveDisplay(prometheus_url)
     if output_database is not None:
         config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(output_database.resolve())}}
         for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
             if binding.get("plugin") == "html":
                 binding.setdefault("settings", {})["output"] = str(output_database.resolve()) + ".html"
-    run = await execute_config(config, base_dir)
+    try:
+        if display is not None:
+            await display.start()
+        run = await execute_config(config, base_dir, live_display=display)
+    finally:
+        if display is not None:
+            try:
+                await display.stop()
+            except Exception as exc:
+                print(f"TUI cleanup failed: {exc}", file=sys.stderr)
     print(json.dumps({
         "run_id": run.id,
         "status": run.status,
@@ -79,7 +101,7 @@ async def run_config(path: Path, output_database: Path | None = None) -> int:
     return 0 if run.status == "succeeded" else 1
 
 
-async def execute_config(config, base_dir, cancellation=None):
+async def execute_config(config, base_dir, cancellation=None, live_display=None):
     from perf_benchmark.app.evidence import conditions, quality
     from perf_benchmark.app.preparation import ServicePreparation, ApplicationPreparation
     from perf_benchmark.runtime.cancellation import CancellationToken
@@ -102,7 +124,8 @@ async def execute_config(config, base_dir, cancellation=None):
         else:
             loop.add_signal_handler(sig, token.cancel, "user_cancelled")
     try:
-        return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence, preparation=prepare)
+        return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence,
+                                           preparation=prepare, live_display=live_display)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             if sys.platform == "win32":
@@ -115,7 +138,8 @@ def console_main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "run":
-            return run_async(run_config(args.config, args.output_database))
+            return run_async(run_config(args.config, args.output_database, tui=args.tui,
+                                        prometheus_url=args.prometheus_url))
         if args.command == "tui":
             from perf_benchmark.app.tui import run
             return run_async(run(args.url))

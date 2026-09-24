@@ -49,7 +49,7 @@ class ObservationRuntime:
         if not installed:
             raise ValueError("Observation requires: uv sync --extra observation")
 
-    async def start(self, sink, saver_config, run):
+    async def start(self, sink, saver_config, run, *, snapshot_socket=None, prometheus_url=None, display_pid=None):
         if not self.settings.enabled:
             return
         anchor = ClockAnchor.capture()
@@ -61,12 +61,15 @@ class ObservationRuntime:
         parent.setblocking(False)
         self.channel = parent
         try:
+            extra = (["--snapshot-socket", snapshot_socket, "--prometheus-url", prometheus_url,
+                      "--display-pid", str(display_pid)]
+                     if snapshot_socket is not None else [])
             self.process = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "perf_benchmark.app.observe", sink.artifact.location,
                 "--registration-id", self.registration.identity,
                 "--saver-config", orjson.dumps(saver_config).decode(), "--control-fd", str(child.fileno()),
                 "--parent-pid", str(os.getpid()), "--settings", orjson.dumps(asdict(self.settings)).decode(),
-                pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
+                *extra, pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
             assert self.process.stdout is not None

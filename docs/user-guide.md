@@ -261,6 +261,11 @@ uv run perf-benchmark results serve \
 
 ## 6. Observation 与 Trace
 
+交互式终端可直接运行 `uv run --extra observation perf-benchmark run /tmp/my-benchmark.yaml --tui`。
+这会自动开启基础 Observer，在独立 Rich 进程显示 SQLite 已提交请求计数、正式指标点和低频资源诊断；
+`q` 只关闭界面，`Ctrl+C` 取消 Run。配置了 `observation.targets.gpu` 时按 `g` 查看 GPU，
+Prometheus 不在默认地址时添加 `--prometheus-url http://HOST:9090`。详情见 [Observation](observation.md)。
+
 最小开启方式：
 
 ```yaml

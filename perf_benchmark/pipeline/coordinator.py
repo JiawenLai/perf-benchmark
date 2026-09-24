@@ -134,7 +134,8 @@ class Coordinator:
 
     async def execute(self, config: dict, *, base_dir: Path | None = None,
                       cancellation: CancellationToken | None = None,
-                      evidence: dict | None = None, preparation: TrialPreparation | None = None) -> Run:
+                      evidence: dict | None = None, preparation: TrialPreparation | None = None,
+                      live_display=None) -> Run:
         self._validate(config)
         evidence = require_metadata(evidence or {}, event="run.evidence")
         seed = random_seed(config.get("seed", 0))
@@ -195,7 +196,10 @@ class Coordinator:
                 await sink.write_run_measurement("evidence", evidence)
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
-                await observation.start(sink, config["pipeline"]["saver"], run)
+                await observation.start(sink, config["pipeline"]["saver"], run,
+                                        snapshot_socket=live_display.socket_path if live_display else None,
+                                        prometheus_url=live_display.prometheus_url if live_display else None,
+                                        display_pid=live_display.process.pid if live_display else None)
 
                 metrics_plugin = cast(MetricsPlugin, await stages.start("metrics"))
                 metrics = results.metrics = await MetricsRuntime.create(
@@ -217,6 +221,11 @@ class Coordinator:
                 await close_metrics()
                 await stages.finish("metrics", status=run.status)
                 reader = await results.finalize_saver(run, run.status)
+                if live_display is not None:
+                    try:
+                        await live_display.stop()
+                    except Exception:
+                        logger.exception("TUI shutdown failed; committed benchmark results remain authoritative")
                 exporters = cast(tuple[ExporterPlugin, ...], await stages.start("exporter"))
                 exporter_ctx = ExporterContext(ctx.base_dir, ctx.cancellation)
                 for exporter in exporters:
@@ -235,6 +244,11 @@ class Coordinator:
                 await stages.emit(f"run.{terminal}", status=run.status)
                 return run
             except BaseException as exc:
+                if live_display is not None:
+                    try:
+                        await live_display.stop()
+                    except Exception:
+                        logger.exception("TUI shutdown failed while preserving benchmark results")
                 if isinstance(exc, asyncio.CancelledError) and ctx.cancellation.is_cancelled():
                     run.finish(ctx.cancellation.reason)
                     await results.preserve_partial(run)

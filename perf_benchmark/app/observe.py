@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from contextlib import suppress
+import math
 from pathlib import Path
 from typing import cast
 from perf_benchmark.pipeline.contracts.saver import SaverPlugin
@@ -13,20 +14,74 @@ from time import monotonic, time
 
 import orjson
 import yaml
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
+async def _gpu_samples(snapshot, run_id: str, base_url: str) -> None:
+    names = {"utilization": "DCGM_FI_DEV_GPU_UTIL", "memory_mib": "DCGM_FI_DEV_FB_USED",
+             "power_watts": "DCGM_FI_DEV_POWER_USAGE"}
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=3)) as client:
+            async def query(field, metric, original_time):
+                selector = f'{metric}{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0",job="gpu"}}'
+                expression = f"timestamp({selector})" if original_time else selector
+                async with client.get(base_url + "/api/v1/query", params={"query": expression}) as response:
+                    response.raise_for_status()
+                    data = await response.json()
+                if data.get("status") != "success" or data.get("data", {}).get("resultType") != "vector":
+                    raise ValueError("invalid Prometheus response")
+                return field, original_time, data["data"]["result"]
+            results = await asyncio.gather(*(query(field, name, original_time)
+                                             for field, name in names.items() for original_time in (False, True)))
+        devices = {}
+        timestamps = {}
+        for field, original_time, series in results:
+            for item in series:
+                labels, sample = item["metric"], item["value"]
+                identity = labels.get("UUID") or labels.get("gpu") or labels.get("instance")
+                value = float(sample[1])
+                if not identity or not math.isfinite(value):
+                    continue
+                if original_time:
+                    timestamps[identity, field] = value
+                else:
+                    devices.setdefault(identity, {"id": identity, "instance": labels.get("instance", "")})[field] = value
+        valid = []
+        for identity, device in devices.items():
+            stamps = [timestamps.get((identity, field)) for field in names if field in device]
+            stamps = [stamp for stamp in stamps if stamp is not None and math.isfinite(stamp)]
+            device["sample_at"] = min(stamps) if len(stamps) == len([field for field in names if field in device]) and stamps else None
+            device["state"] = "available" if device["sample_at"] is not None and time() - device["sample_at"] <= 15 else "stale"
+            if device["sample_at"] is not None:
+                valid.append(device["sample_at"])
+        snapshot.gpu = {"state": "no_samples" if not devices else "available" if any(
+            device["state"] == "available" for device in devices.values()) else "stale",
+                        "devices": list(devices.values()), "sample_at": max(valid) if valid else None}
+        snapshot.gpu_at = time()
+    except (ClientError, OSError, TimeoutError, ValueError, KeyError, TypeError, IndexError):
+        snapshot.gpu = {"state": "unavailable", "devices": []}
+        snapshot.gpu_at = time()
+
+
+async def _gpu_loop(snapshot, run_id: str, base_url: str) -> None:
+    while True:
+        await _gpu_samples(snapshot, run_id, base_url)
+        await asyncio.sleep(5)
+
+
 class ProcessSampler:
     """Sample the host and its workers externally; the observer is a separate resource group."""
 
-    def __init__(self, parent_pid):
+    def __init__(self, parent_pid, display_pid=None):
         import psutil
 
         self.psutil = psutil
         self.observer = psutil.Process()
         self.parent = psutil.Process(parent_pid) if parent_pid else None
+        self.display_pid = display_pid
         self.previous = {}
 
     def sample(self):
@@ -36,7 +91,8 @@ class ProcessSampler:
         if self.parent is not None and alive:
             groups["benchmark"] = [self.parent]
             try:
-                groups["workers"] = [p for p in self.parent.children(recursive=True) if p.pid != self.observer.pid]
+                groups["workers"] = [p for p in self.parent.children(recursive=True)
+                                     if p.pid not in {self.observer.pid, self.display_pid}]
             except self.psutil.Error:
                 pass
         for name, processes in groups.items():
@@ -110,13 +166,26 @@ async def serve(args, settings):
         exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
         spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
     observer = ResultObserver(telemetry, spans, settings)
+    snapshot = observer.snapshot
+    snapshot.gpu = {"state": "waiting" if settings.targets.gpu else "not_configured", "devices": []}
+    snapshot_server = None
+    gpu_task = None
+    if args.snapshot_socket:
+        async def read_snapshot(_request):
+            return web.Response(body=orjson.dumps(snapshot.view()), content_type="application/json",
+                                headers={"Cache-Control": "no-store"})
+        app = web.Application()
+        app.router.add_get("/snapshot", read_snapshot)
+        snapshot_server = web.AppRunner(app, access_log=None)
+        await snapshot_server.setup()
+        await web.UnixSite(snapshot_server, args.snapshot_socket).start()
     channel = socket.socket(fileno=args.control_fd) if args.control_fd is not None else None
     if channel:
         channel.setblocking(False)
     sender = asyncio.create_task(spans.run()) if spans is not None else None
     deadline = None
     last_sample = last_control = monotonic()
-    sampler = ProcessSampler(args.parent_pid)
+    sampler = ProcessSampler(args.parent_pid, args.display_pid)
     await asyncio.to_thread(sampler.sample)
     registration = DiscoveryRegistration(settings.discovery_dir, args.registration_id)
     run_id = None
@@ -136,6 +205,7 @@ async def serve(args, settings):
                         deadline = monotonic() + 10
                     if "lag_seconds" in packet:
                         last_control = monotonic()
+                        snapshot.diagnostic(packet, time())
                         telemetry.resources.labels("benchmark", "loop_lag_seconds").set(packet["lag_seconds"])
                         telemetry.resources.labels("benchmark", "notifications_dropped").set(packet["dropped"])
                         for name, values in packet["writers"].items():
@@ -147,6 +217,7 @@ async def serve(args, settings):
             if monotonic() - last_sample >= 1:
                 last_sample = monotonic()
                 samples, parent_alive = await asyncio.to_thread(sampler.sample)
+                snapshot.resource_sample(samples, time())
                 for labels in resource_labels - samples.keys():
                     telemetry.resources.remove(*labels)
                 for labels, value in samples.items():
@@ -165,6 +236,9 @@ async def serve(args, settings):
                 run_id = page.changes[0].run_id
             await observer.consume(page)
             cursor = page.cursor
+            snapshot.sequence = cursor.sequence
+            snapshot.backlog = page.high_watermark - cursor.sequence
+            snapshot.updated_at = time()
             caught_up = cursor.sequence == page.high_watermark
             telemetry.ready.set(caught_up)
             telemetry.progress.set(cursor.sequence)
@@ -180,6 +254,8 @@ async def serve(args, settings):
                 ))
                 print(orjson.dumps({"status": "ready", "run_id": run_id, "port": http.server_port}).decode(), flush=True)
                 ready = True
+                if settings.targets.gpu and args.snapshot_socket and args.parent_pid is not None:
+                    gpu_task = asyncio.create_task(_gpu_loop(snapshot, run_id, args.prometheus_url.rstrip("/")))
             if deadline is not None and monotonic() >= deadline and caught_up:
                 break
             if caught_up:
@@ -187,6 +263,13 @@ async def serve(args, settings):
             else:
                 await asyncio.sleep(0)
     finally:
+        if gpu_task is not None:
+            gpu_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await gpu_task
+        if snapshot_server is not None:
+            await snapshot_server.cleanup()
+            Path(args.snapshot_socket).unlink(missing_ok=True)
         await asyncio.to_thread(registration.remove)
         if spans is not None and sender is not None:
             spans.closing = True
@@ -215,6 +298,9 @@ def main(argv=None):
     parser.add_argument("--control-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--registration-id", help=argparse.SUPPRESS)
     parser.add_argument("--parent-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--snapshot-socket", help=argparse.SUPPRESS)
+    parser.add_argument("--display-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--prometheus-url", default="http://127.0.0.1:9090", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         raw = yaml.safe_load(args.config.read_text()) if args.config else orjson.loads(args.settings)

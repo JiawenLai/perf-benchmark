@@ -3,8 +3,9 @@
 import asyncio
 from collections import deque
 from collections.abc import Mapping
+from dataclasses import dataclass, field as dataclass_field
 import math
-from time import monotonic
+from time import monotonic, time
 from typing import TypeGuard
 
 from prometheus_client import Counter, Gauge, Histogram
@@ -22,6 +23,100 @@ from perf_benchmark.pipeline.contracts.results import (
 
 PREFIX = "perf_benchmark_"
 BUCKETS = tuple(0.0001 * 2**k for k in range(21))
+
+
+@dataclass(slots=True)
+class LiveSnapshot:
+    """Bounded, observer-owned view of committed results and diagnostics."""
+
+    run_id: str | None = None
+    run_status: str = "pending"
+    trials: dict[str, dict] = dataclass_field(default_factory=dict)
+    counts: dict[str, dict[str, dict[str, int]]] = dataclass_field(default_factory=dict)
+    final_metrics: dict[str, dict] = dataclass_field(default_factory=dict)
+    preview: dict[str, dict] = dataclass_field(default_factory=dict)
+    load: dict = dataclass_field(default_factory=dict)
+    writers: dict = dataclass_field(default_factory=dict)
+    resources: dict = dataclass_field(default_factory=dict)
+    gpu: dict = dataclass_field(default_factory=lambda: {"state": "not_configured", "devices": []})
+    sequence: int = 0
+    backlog: int = 0
+    updated_at: float | None = None
+    load_at: float | None = None
+    resources_at: float | None = None
+    gpu_at: float | None = None
+    notifications_dropped: int = 0
+
+    def diagnostic(self, packet: dict, at: float) -> None:
+        self.load = dict(packet.get("writers", {}).get("load", {}))
+        self.writers = {name: dict(value) for name, value in packet.get("writers", {}).items() if name != "load"}
+        self.load_at = at
+        self.notifications_dropped = packet.get("dropped", 0)
+
+    def resource_sample(self, samples: dict, at: float) -> None:
+        self.resources = {f"{group}.{metric}": value for (group, metric), value in samples.items()}
+        self.resources_at = at
+
+    def consume(self, change) -> None:
+        row = change.record
+        self.run_id = change.run_id
+        if isinstance(row, RunRecord):
+            self.run_status = row.status
+        elif isinstance(row, TrialResultRecord):
+            self.trials[row.id] = {"status": row.status, "name": row.name, "ordinal": row.ordinal}
+        elif isinstance(row, (TurnResultRecord, AttemptResultRecord)):
+            if change.trial_id is None:
+                raise ValueError("request result requires Trial identity")
+            scope = "turn" if isinstance(row, TurnResultRecord) else "attempt"
+            statuses = self.counts.setdefault(change.trial_id, {}).setdefault(scope, {})
+            statuses[row.status] = statuses.get(row.status, 0) + 1
+            if scope == "turn" and row.status == "succeeded":
+                for name, expected_unit in (("ttft", "s"), ("tpot", "ms"), ("e2e", "s")):
+                    metric = row.metrics.get(name, {})
+                    value = metric.get("statistics", {}).get("value")
+                    if metric.get("availability") != "available" or metric.get("unit") != expected_unit or not _number(value):
+                        continue
+                    seconds = value / 1000 if name == "tpot" else value
+                    if seconds < 0:
+                        continue
+                    key = f"{change.trial_id}:{name}"
+                    item = self.preview.setdefault(key, {"n": 0, "buckets": [0] * (len(BUCKETS) + 1)})
+                    item["n"] += 1
+                    bucket = next((i for i, bound in enumerate(BUCKETS) if seconds <= bound), len(BUCKETS))
+                    item["buckets"][bucket] += 1
+        elif isinstance(row, MetricPoint) and row.scope in {"run", "trial"} and not row.window.startswith("timeline:"):
+            key = f"{row.scope}:{row.scope_id}:{row.window}:{row.metric}:{row.statistic}"
+            self.final_metrics[key] = {"value": row.value, "unit": row.unit, "availability": row.availability,
+                                       "reason": row.unavailable_reason, "window": row.window,
+                                       "source": row.source, "formula_version": row.formula_version,
+                                       "valid_sample_count": row.valid_sample_count,
+                                       "expected_sample_count": row.expected_sample_count}
+
+    def view(self) -> dict:
+        gpu = self.gpu.copy()
+        gpu["devices"] = [device.copy() for device in gpu["devices"]]
+        for device in gpu["devices"]:
+            if device.get("sample_at") is not None and time() - device["sample_at"] > 15:
+                device["state"] = "stale"
+        if gpu["state"] == "available" and not any(device.get("state") == "available" for device in gpu["devices"]):
+            gpu["state"] = "stale"
+        previews = {}
+        for key, item in self.preview.items():
+            values = {}
+            for label, fraction in (("p50", 0.50), ("p99", 0.99)):
+                target, cumulative = math.ceil(item["n"] * fraction), 0
+                for index, count in enumerate(item["buckets"]):
+                    cumulative += count
+                    if cumulative >= target:
+                        values[label] = BUCKETS[index] if index < len(BUCKETS) else None
+                        break
+            previews[key] = {"n": item["n"], "unit": "s", **values, "kind": "approximate_committed_samples"}
+        return {"run_id": self.run_id, "run_status": self.run_status, "trials": self.trials,
+                "counts": self.counts, "final_metrics": self.final_metrics, "preview": previews,
+                "load": self.load, "writers": self.writers, "resources": self.resources, "gpu": gpu,
+                "sequence": self.sequence, "backlog": self.backlog, "updated_at": self.updated_at,
+                "load_at": self.load_at, "resources_at": self.resources_at, "gpu_at": self.gpu_at,
+                "notifications_dropped": self.notifications_dropped}
 
 
 class Telemetry:
@@ -270,6 +365,7 @@ class ResultObserver:
         self.builder = TraceBuilder(settings.slow_seconds) if settings.trace_enabled else None
         self.trace_enabled = settings.trace_enabled
         self.sequence = 0
+        self.snapshot = LiveSnapshot()
 
     async def consume(self, page):
         if self.builder is not None:
@@ -279,6 +375,7 @@ class ResultObserver:
                 continue
             self.sequence = change.sequence
             row = change.record
+            self.snapshot.consume(change)
             if isinstance(row, MeasurementRecord) and row.name == "observation":
                 if not isinstance(row.value, Mapping):
                     raise TypeError("observation measurement must be a mapping")

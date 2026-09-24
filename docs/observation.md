@@ -9,10 +9,27 @@ Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量
 uv sync --extra observation
 docker compose -f deploy/observation/compose.yaml up -d
 uv run --extra observation perf-benchmark run examples/openqa-ollama.yaml
+uv run --extra observation perf-benchmark run examples/openqa-ollama.yaml --tui
 # 对已保存结果重建 Prometheus 聚合并补导符合采样策略的 Trace：
 uv run --extra observation perf-benchmark observe examples/debug/results/openqa.db \
   --config examples/observation/observe.yaml
 ```
+
+`run --tui` 在交互式终端启动独立 Rich Live 进程；配置未开启 Observation 时自动开启基础 Observer，
+不会自动开启请求 Trace 或 GPU 采集。Observer 从 SQLite 已提交事实维护唯一运行快照，
+通过仅本机可用的临时 Unix socket 供 TUI 约每秒读取；Prometheus/OTLP 继续使用同一个 Observer。
+缺少交互式终端或 Observation 依赖会在发压前报错。现有 `perf-benchmark tui --url` 仍是 HTTP 工作台入口。
+
+界面按 Trial 分别展示已提交 Turn 和 Attempt 终态计数。TTFT/TPOT/E2E 分位数是已提交样本的
+固定直方图近似预览；`d` 展开 SQLite `MetricPoint` 正式值及窗口、单位、可用性和原因。
+活动占用、writer 队列和进程资源来自低频诊断，过期时显示不可用，不把缺失样本解释为零。
+`q` 只关闭显示，Run 继续；`Ctrl+C` 取消 Run 并保存可用的部分结果。Live 关闭后 Console Exporter
+打印 SQLite 权威终态报告。Observer/TUI 在运行中退出不会改判已经可靠保存的测试结果。
+
+`g` 切换 GPU 面板，仅当 Run 启动前已配置 `observation.targets.gpu` 才能显示采集结果；
+它不在运行中启停 DCGM。Observer 每 5 秒从 Prometheus 查询本 Run 关联的 DCGM 利用率、显存和功率，
+区分目标未配置、尚无样本、样本过期和查询失败。可用 `--prometheus-url` 指定查询入口，
+默认 `http://127.0.0.1:9090`。GPU 只属于外部诊断，不写入正式指标。
 
 在 Run 配置顶层增加以下字段（不是任何 Stage settings）：
 

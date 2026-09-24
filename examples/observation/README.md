@@ -10,6 +10,8 @@
 ```bash
 uv run --extra observation perf-benchmark run examples/observation/ollama.yaml \
   2> deploy/observation/logs/ollama.log
+# 交互式运行时使用以下命令替代上一条：
+uv run --extra observation perf-benchmark run examples/observation/ollama.yaml --tui
 uv run --extra observation perf-benchmark observe examples/observation/results/ollama.db \
   --config examples/observation/observe.yaml
 ```

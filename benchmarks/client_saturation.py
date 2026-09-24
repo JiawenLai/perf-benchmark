@@ -506,6 +506,7 @@ async def client(args, url):
     process_probe = None
     observation_metrics = None
     refresh_stats = {}
+    tui_process = None
     async def close_resource(resource):
         try:
             await resource.close()
@@ -536,6 +537,49 @@ async def client(args, url):
                 )
                 observation = ObservationRuntime(ctx.observation)
                 resources.push_async_callback(close_resource, observation)
+            tui_socket = None
+            if args.live_tui:
+                import pty
+                import socket
+
+                tui_directory = tempfile.TemporaryDirectory(prefix="perf-bench-tui-", dir="/tmp")
+                tui_socket = str(Path(tui_directory.name) / "snapshot.sock")
+                master, slave = pty.openpty()
+                read_fd, write_fd = os.pipe()
+                try:
+                    tui_process = await asyncio.create_subprocess_exec(
+                        sys.executable, "-m", "perf_benchmark.app.live_tui", "--child", tui_socket,
+                        "--ready-fd", str(write_fd), stdin=slave, stdout=slave, stderr=slave,
+                        pass_fds=(write_fd,),
+                    )
+                    os.close(write_fd)
+                    write_fd = -1
+                    async with asyncio.timeout(5):
+                        assert await asyncio.to_thread(os.read, read_fd, 1) == b"1"
+                finally:
+                    os.close(read_fd)
+                    if write_fd != -1:
+                        os.close(write_fd)
+                    os.close(slave)
+                os.set_blocking(master, False)
+
+                async def drain_tui():
+                    while tui_process.returncode is None:
+                        with suppress(BlockingIOError, OSError):
+                            os.read(master, 65536)
+                        await asyncio.sleep(.05)
+
+                drain_task = asyncio.create_task(drain_tui())
+
+                async def close_tui():
+                    if tui_process.returncode is None:
+                        tui_process.terminate()
+                        await tui_process.wait()
+                    await drain_task
+                    os.close(master)
+                    tui_directory.cleanup()
+
+                resources.push_async_callback(close_tui)
             scheduler_binding = ctx.binding("scheduler")
             assert isinstance(scheduler_binding, StageBinding)
             scheduler = scheduler_binding.plugin
@@ -575,7 +619,8 @@ async def client(args, url):
                 if observation:
                     await observation.start(sink, {
                         "plugin": "sqlite", "settings": {"path": str(root / "results.db")},
-                    }, run)
+                    }, run, snapshot_socket=tui_socket, prometheus_url="http://127.0.0.1:9090",
+                    display_pid=tui_process.pid if tui_process else None)
                 if observation:
                     observation.watch("metrics", metrics_runtime.enable_diagnostics())
                 collector = await metrics_runtime.open_trial(trial)
@@ -1120,6 +1165,7 @@ def main():
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
+    parser.add_argument("--live-tui", action="store_true", help="render observer snapshots in an isolated PTY process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
     parser.add_argument("--start-notifications", action="store_true", help="enable reliable Rust request-start notifications in production execution scenarios")
     parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
@@ -1162,6 +1208,8 @@ def main():
         parser.error("--trace-sample-rate must be in [0,1]")
     if args.results_refresh and not args.observation:
         parser.error("--results-refresh requires --observation")
+    if args.live_tui and not args.observation:
+        parser.error("--live-tui requires --observation")
     if args.observation and (args.scenario != "full" or args.transport != "native-rust"):
         parser.error("--observation requires --scenario full --transport native-rust")
     args.profile |= args.cprofile

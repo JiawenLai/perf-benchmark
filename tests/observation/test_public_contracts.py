@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 from collections.abc import Mapping
 from pathlib import Path
 import socket
+import tempfile
 from types import SimpleNamespace
 
 from aiohttp import ClientSession
@@ -180,8 +181,11 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
+    short_socket_dir = tempfile.TemporaryDirectory(prefix="perf-sock-", dir="/tmp")
+    snapshot_socket = str(Path(short_socket_dir.name) / "live.sock")
     args = SimpleNamespace(database=Path(location), saver_config=orjson.dumps({
-        "plugin": "independent-store", "settings": {}}), parent_pid=None, control_fd=None, registration_id=None)
+        "plugin": "independent-store", "settings": {}}), parent_pid=None, control_fd=None, registration_id=None,
+        snapshot_socket=snapshot_socket, display_pid=None, prometheus_url="http://127.0.0.1:9090")
     task = asyncio.create_task(serve(args, ObservationSettings(port=port, poll_seconds=.05)))
     try:
         async with asyncio.timeout(5):
@@ -197,7 +201,13 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
                     except OSError:
                         pass
                     await asyncio.sleep(.02)
-        assert "perf_benchmark_observer_sequence 2.0" in text
+            assert "perf_benchmark_observer_sequence 2.0" in text
+            from aiohttp import UnixConnector
+            async with ClientSession(connector=UnixConnector(path=snapshot_socket)) as client:
+                async with client.get("http://localhost/snapshot") as response:
+                    live = await response.json()
+            assert live["sequence"] == 2
+            assert live["counts"]["trial"]["attempt"]["succeeded"] == 1
         assert "perf_benchmark_trace_available 0.0" in text
         assert 'perf_benchmark_e2e_seconds_sum{run="contract-run",scope="attempt",status="succeeded",trial="trial"} 0.321' in text
         assert isinstance(saved[0], MeasurementRecord)
@@ -209,6 +219,8 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert not Path(snapshot_socket).exists()
+        short_socket_dir.cleanup()
         await sink.close()
 
 

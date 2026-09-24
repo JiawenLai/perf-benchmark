@@ -1,0 +1,116 @@
+"""The Rich process is detachable and cannot affect the benchmark's result path."""
+
+import asyncio
+import os
+from pathlib import Path
+import pty
+import signal
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from perf_benchmark.app import main
+from perf_benchmark.app.live_tui import LiveDisplay
+from perf_benchmark.runtime.observation import ObservationRuntime
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+async def test_tui_rejects_non_terminal_before_run(monkeypatch):
+    monkeypatch.setattr(main.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    with pytest.raises(ValueError, match="interactive terminal"):
+        await main.run_config(ROOT / "examples/openqa-ollama.yaml", tui=True)
+
+
+async def test_tui_rejects_missing_observation_dependency_before_run(monkeypatch):
+    monkeypatch.setattr(main.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(main.sys, "stdout", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(ObservationRuntime, "validate", lambda *_: (_ for _ in ()).throw(ValueError("missing SDK")))
+    with pytest.raises(ValueError, match="missing SDK"):
+        await main.run_config(ROOT / "examples/openqa-ollama.yaml", tui=True)
+
+
+@pytest.mark.parametrize("close_with", ["q", "signal"])
+async def test_display_process_detaches_or_handles_signal(close_with):
+    master, slave = pty.openpty()
+    process = None
+    try:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "perf_benchmark.app.live_tui", "--child", "/tmp/no-observer.sock",
+            stdin=slave, stdout=slave, stderr=slave,
+        )
+        await asyncio.sleep(.4)
+        if close_with == "q":
+            os.write(master, b"q")
+        else:
+            process.send_signal(signal.SIGINT)
+        async with asyncio.timeout(4):
+            assert await process.wait() == 0
+    finally:
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+        os.close(master)
+        os.close(slave)
+
+
+async def test_live_display_waits_for_child_ready_and_cleans_socket_directory(monkeypatch):
+    master, slave = pty.openpty()
+    spawn = asyncio.create_subprocess_exec
+
+    async def on_pty(*args, **kwargs):
+        return await spawn(*args, stdin=slave, stdout=slave, stderr=slave, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", on_pty)
+    display = LiveDisplay("http://127.0.0.1:9090")
+    try:
+        await display.start()
+        assert display.process is not None and display.process.returncode is None
+        directory = Path(display.directory.name)
+        await display.stop()
+        assert not directory.exists()
+    finally:
+        await display.stop()
+        os.close(master)
+        os.close(slave)
+
+
+def test_live_display_validates_prometheus_endpoint():
+    with pytest.raises(ValueError, match="prometheus-url"):
+        LiveDisplay("http://user:secret@127.0.0.1:9090")
+
+
+async def test_tui_cleanup_failure_does_not_change_run_result(monkeypatch, capsys):
+    import perf_benchmark.app.live_tui as module
+
+    stdout = sys.stdout
+    monkeypatch.setattr(main.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(main.sys, "stdout", SimpleNamespace(isatty=lambda: True, write=stdout.write,
+                                                           flush=stdout.flush))
+    monkeypatch.setattr(ObservationRuntime, "validate", lambda *_: None)
+
+    class Display:
+        prometheus_url = "http://127.0.0.1:9090"
+        socket_path = "/tmp/example.sock"
+        process = SimpleNamespace(pid=123)
+
+        def __init__(self, url):
+            assert url == self.prometheus_url
+
+        async def start(self):
+            pass
+
+        async def stop(self):
+            raise RuntimeError("display exited")
+
+    async def execute(config, base_dir, live_display):
+        assert config["observation"]["enabled"] is True
+        assert live_display is not None
+        return SimpleNamespace(id="run", status="succeeded", metrics={}, artifacts={})
+
+    monkeypatch.setattr(module, "LiveDisplay", Display)
+    monkeypatch.setattr(main, "execute_config", execute)
+    assert await main.run_config(ROOT / "examples/openqa-ollama.yaml", tui=True) == 0
+    assert "display exited" in capsys.readouterr().err
