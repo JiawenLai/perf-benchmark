@@ -272,7 +272,7 @@ async def serve(args, settings):
             Path(args.snapshot_socket).unlink(missing_ok=True)
         await asyncio.to_thread(registration.remove)
         if spans is not None and sender is not None:
-            spans.closing = True
+            spans.close()
             with suppress(TimeoutError):
                 async with asyncio.timeout(4):
                     await asyncio.shield(sender)

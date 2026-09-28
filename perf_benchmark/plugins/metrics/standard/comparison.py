@@ -19,6 +19,7 @@ def compare(baseline, candidate, specification):
     for side in conditions:
         if not side:
             side["run_conditions"] = {"status": "unknown", "value": None}
+        side.setdefault("source_identity", {"status": "unknown", "value": None})
     trials = [reader.trials(run_id) for reader, run_id in zip((baseline, candidate), run_ids)]
     selected = [specification.get(name) for name in ("baseline_trial", "candidate_trial")]
     for side, group, trial_id in zip(conditions, trials, selected):
@@ -41,14 +42,20 @@ def compare(baseline, candidate, specification):
         unknown = "unknown" in (a["status"], b["status"]) or (key.endswith("unverified_fields") and (a["value"] or b["value"]))
         changed = a["value"] != b["value"]
         accepted = key in allowed
-        if (changed or unknown) and not accepted:
+        if unknown or (changed and not accepted):
             comparable = False
         rows.append({"condition": key, "baseline": a, "candidate": b, "changed": changed,
                      "allowed_change": accepted, "verified": not bool(unknown)})
     qualified = []
+    repetition_evidence = []
     for group, trial_id in zip(trials, selected):
         group = [t for t in group if t["trial_id"] == trial_id] if trial_id else list(group)
-        qualified.append(bool(group) and all((t.get("validity") or {}).get("execution_status") == "succeeded" and (t.get("validity") or {}).get("status") == "pass" for t in group))
+        valid = [t for t in group if (t.get("validity") or {}).get("execution_status") == "succeeded"
+                 and (t.get("validity") or {}).get("status") == "pass"]
+        qualified.append(bool(group) and len(valid) == len(group))
+        repetition_evidence.append({"selected": len(group), "valid": len(valid),
+            "invalid": len(group) - len(valid),
+            "declared_expected": sorted({t["repetition"]["expected"] for t in group if t.get("repetition")})})
     metric_rows = []
     metrics = specification.get("metrics")
     if not isinstance(metrics, list) or not metrics:
@@ -85,9 +92,11 @@ def compare(baseline, candidate, specification):
                             "baseline": values[0], "candidate": values[1], "delta": delta, "relative_delta": ratio,
                             "unit": records[0]["unit"] if records[0] else None, "decision": decision,
                             "reason": reason, "max_regression_ratio": threshold})
+    source_verified = all(side.get("source_identity", {}).get("status") == "observed" for side in conditions)
     return {"baseline_run": run_ids[0], "candidate_run": run_ids[1], "directly_comparable": comparable,
-            "load_qualified": qualified, "conditions": rows, "metrics": metric_rows,
+            "load_qualified": qualified, "repetitions": repetition_evidence,
+            "conditions": rows, "metrics": metric_rows,
             "quality": [{"association": value.get("quality", {"status": "unverified"}),
                          "effective_trial_statuses": [t.get("metadata", {}).get("preparation", {}).get("quality_status", "unverified")
                                                       for t in group]} for value, group in zip(evidence, trials)],
-            "source_content": "原始数据内容一致性未验证"}
+            "source_content": "已核实固定来源身份" if source_verified else "原始数据内容一致性未验证"}

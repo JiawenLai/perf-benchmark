@@ -53,7 +53,7 @@ class Timeline:
                 "SELECT count(*) FROM turns WHERE trial_id=? AND request_ns>=? AND request_ns<? "
                 "AND status='succeeded'", [trial, start, end],
             )[0]
-            points = [p for p in backend._distribution_points(trial, name, start, end, succeeded, 0, request_only=True)
+            points = [p for p in backend._distribution_points(trial, name, start, end, succeeded, 0, request_only=True, statistics=STATISTICS)
                       if p.metric in DISTRIBUTIONS and p.statistic in STATISTICS]
             where = "trial_id=? AND response_completed_ns>=? AND response_completed_ns<?"
             params = [trial, start, end]

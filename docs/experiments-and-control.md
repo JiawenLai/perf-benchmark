@@ -31,7 +31,9 @@ application:
 
 质量导入只读取已有 EvalScope JSON 报告及评测 YAML/JSON 配置。不使用顶层默认 score，不启动评测进程。
 模型、量化、模板和关键生成参数分别核对：明确不同为 fail，缺失为 unverified，匿名合成 trace 为
-not_applicable。模板 ID 与工具版本是用户声明，未做模板正文比对或来源内容散列。有效 Trial 参数若
+not_applicable。模板 ID 与工具版本是用户声明，未做模板正文比对；一般本地 Loader 文件的来源
+SHA-256 和固定 Hub commit revision 单独记录在 Run 条件中，不会验证质量报告所用数据集正文。
+有效 Trial 参数若
 改变了评测身份中的生成参数，Trial 准备事实的 `quality_status` 为 unverified；不能用旧评分背书。
 完整质量正文留在外部报告，SQLite 只保存身份、选定指标/分数/门槛和文件位置。
 
@@ -68,9 +70,10 @@ uv run perf-benchmark compare results/baseline.sqlite results/candidate.sqlite \
 配置显式选择指标、统计项、窗口和允许变化的条件；可指定 baseline_trial/candidate_trial，值为 SQLite
 中的完整 Trial ID。未指定则比较 Run 级别正式指标。源数据、筛选、tokenizer、seed、协议、生成参数、
 负载与部署/缓存条件分别记录为 observed/declared/unknown。未识别的准备配置字段以名称列出，不保存
-可能含正文或凭据的值，也不把这些条件当作已验证。原始数据内容始终标为“一致性未验证”。
+可能含正文或凭据的值，也不把这些条件当作已验证。本地文件在 Run 启动前计算内容摘要，固定 Hub
+commit revision 记录为来源身份；其余来源标为未知，不借由 `allowed_changes` 消除未知状态。
 
-条件不同或未知且未明确允许变化、指标不可用、公式/单位不一致、或所选 Trial 负载无效时，不得形成
+条件不同且未明确允许变化、条件未知、指标不可用、公式/单位不一致、或所选 Trial 负载无效时，不得形成
 回归判定。没有 max_regression_ratio 时仅报告差异。阈值是相对基线绝对值的最大退化比例，direction
 指定 higher/lower；零基线的比例不可用。`within_threshold` 只表示未超过给定阈值，不宣称优化成功。
 正式比较公式位于 Standard Metrics 的 compare 入口；Console/HTML/Web/TUI 不重算。
@@ -82,6 +85,10 @@ uv run perf-benchmark results serve --root results --config-root examples \
   --host 127.0.0.1 --port 8088
 uv run perf-benchmark tui --url http://127.0.0.1:8088
 ```
+
+工作台中的 `status`、`validity`、`metrics`、`coverage`、`evidence` 和分页 `requests`
+分别查看运行状态、负载资格、正式指标、观察覆盖、实验条件和已提交请求；`compare` 展示条件差异、
+重复资格与判定。操作界面只读取 HTTP/ResultReader 投影，关闭界面不取消 Run。
 
 结果目录和配置目录必须已存在。Web 打开 `http://127.0.0.1:8088/`。未提供 config-root 时，原只读结果
 服务继续可用。配置列表仅选择已有 YAML，没有配置向导；实际运行由独立子进程调用同一 CLI，SQLite

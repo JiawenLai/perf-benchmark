@@ -175,7 +175,7 @@ async def test_blocked_network_does_not_block_reading_or_defeat_inflight_bound()
     telemetry = Telemetry(CollectorRegistry())
     queue = SpanQueue(Exporter(), telemetry, capacity=1)
     queue.offer(*required_span("attempt", record(), "run"))
-    queue.closing = True
+    queue.close()
     task = asyncio.create_task(queue.run())
     try:
         async with asyncio.timeout(3):
@@ -222,7 +222,7 @@ async def test_export_failure_does_not_add_another_retry_loop():
     registry = CollectorRegistry()
     queue = SpanQueue(exporter, Telemetry(registry))
     queue.offer(*required_span("attempt", record(), "run"))
-    queue.closing = True
+    queue.close()
     await queue.run()
     assert exporter.calls == 1
     assert queue.count == queue.bytes == 0 and queue.incomplete
@@ -251,7 +251,7 @@ async def test_export_wakes_when_waiting_batch_fills(pressure):
         assert await asyncio.to_thread(entered.wait, .5), "full batch slept instead of exporting"
         assert not queue.incomplete
     finally:
-        queue.closing = True
+        queue.close()
         await sender
     assert queue.count == queue.bytes == 0
 
@@ -272,7 +272,7 @@ async def test_priority_batches_leave_capacity_for_normal_samples(monkeypatch):
         queue.offer(*error)
     for _ in range(30):
         queue.offer(*normal)
-    queue.closing = True
+    queue.close()
     await queue.run()
     assert len(received) == 330
     assert received[3].attributes["sampling.reason"] == "head"
@@ -311,3 +311,53 @@ async def test_trace_page_allows_sender_to_run_before_page_is_consumed():
         assert 0 < observed[0] < 500, "one synchronous page starved the export task"
     finally:
         task.cancel()
+
+
+async def test_idle_export_waits_for_work_then_drains_on_close():
+    exported = []
+
+    class Exporter:
+        def export(self, spans):
+            exported.extend(spans)
+            return SpanExportResult.SUCCESS
+
+    queue = SpanQueue(Exporter(), Telemetry(CollectorRegistry()))
+    sender = asyncio.create_task(queue.run())
+    try:
+        await asyncio.sleep(0)
+        queue.offer(*required_span("attempt", record(), "run"))
+        await asyncio.sleep(0)
+        queue.close()
+        await asyncio.wait_for(sender, .5)
+        assert len(exported) == 1
+        assert queue.count == queue.bytes == 0
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+
+
+async def test_empty_export_close_wakes_sender():
+    queue = SpanQueue(None, Telemetry(CollectorRegistry()))
+    sender = asyncio.create_task(queue.run())
+    await asyncio.sleep(0)
+    queue.close()
+    await asyncio.wait_for(sender, .5)
+
+
+async def test_first_span_after_idle_is_exported_by_batch_deadline():
+    entered = ThreadEvent()
+
+    class Exporter:
+        def export(self, spans):
+            entered.set()
+            return SpanExportResult.SUCCESS
+
+    queue = SpanQueue(Exporter(), Telemetry(CollectorRegistry()))
+    sender = asyncio.create_task(queue.run())
+    try:
+        await asyncio.sleep(0)
+        queue.offer(*required_span("attempt", record(), "run"))
+        assert await asyncio.to_thread(entered.wait, 1.5)
+    finally:
+        queue.close()
+        await asyncio.wait_for(sender, .5)

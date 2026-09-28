@@ -77,3 +77,29 @@ def test_protocol_estimate_is_not_server_acceptance_and_has_distribution_counts(
         assert (point.valid_sample_count,point.expected_sample_count,point.missing_sample_count)==(1,2,1)
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("mode,completion", [("stream", 4), ("non_stream", 4), ("stream", None)])
+def test_selected_distribution_statistics_equal_full_calculation(mode, completion):
+    from perf_benchmark.plugins.metrics.standard.timeline import STATISTICS
+
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        backend.consume(tuple(replace(fact(str(i), mode=mode, completion=completion), first_ns=150 + i, last_ns=250 + i,
+                                     response_samples=((1, 150 + i, 1), (2, 250 + i, 1)))
+                              for i in range(25)))
+        backend._flush_pending(force=True)
+        full = backend._distribution_points('trial', 'test', 0, 1000, 25, 0, request_only=True)
+        selected = backend._distribution_points('trial', 'test', 0, 1000, 25, 0,
+                                                request_only=True, statistics=STATISTICS)
+        expected = [p for p in full if p.statistic in STATISTICS]
+        assert len(selected) == len(expected)
+        for actual, reference in zip(selected, expected):
+            assert replace(actual, value=reference.value) == reference
+            if reference.value is None:
+                assert actual.value is None
+            else:
+                assert actual.value == pytest.approx(reference.value, rel=1e-12, abs=1e-15)
+    finally:
+        backend.close()

@@ -323,9 +323,13 @@ class SpanQueue:
         (self.priority if priority else self.normal).append((span, size))
         self.count += 1
         self.bytes += size
-        if self._batch_ready():
+        if self.count == 1 or self._batch_ready():
             self.wake.set()
         return True
+
+    def close(self):
+        self.closing = True
+        self.wake.set()
 
     def _batch_ready(self):
         return self.count >= min(256, self.capacity) or self.bytes * 2 >= self.byte_limit
@@ -334,6 +338,10 @@ class SpanQueue:
         from opentelemetry.sdk.trace.export import SpanExportResult
 
         while not self.closing or self.normal or self.priority:
+            if not self.closing and not self.count:
+                self.wake.clear()
+                await self.wake.wait()
+                continue
             if not self.closing and not self._batch_ready():
                 self.wake.clear()
                 try:

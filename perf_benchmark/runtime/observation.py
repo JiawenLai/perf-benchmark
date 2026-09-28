@@ -108,20 +108,26 @@ class ObservationRuntime:
 
     async def _sample(self, run):
         assert self.process is not None
-        while True:
-            deadline = perf_counter() + 1
-            await asyncio.sleep(1)
-            if self.process.returncode is not None:
-                self.degraded = True
-                await asyncio.to_thread(self.registration.remove)
-                run.diagnostics.append({"observation": "process_exited", "code": self.process.returncode})
-                logger.warning("observation process exited; benchmark measurements remain active")
-                return
-            self.notify({
-                "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
-                "writers": {name: asdict(value) if is_dataclass(value) else dict(value)
-                            for name, source in self.sources.items() for value in (source(),)},
-            })
+        exited = asyncio.create_task(self.process.wait())
+        try:
+            while True:
+                deadline = perf_counter() + 1
+                done, _ = await asyncio.wait({exited}, timeout=1)
+                if done:
+                    self.degraded = True
+                    await asyncio.to_thread(self.registration.remove)
+                    run.diagnostics.append({"observation": "process_exited", "code": exited.result()})
+                    logger.warning("observation process exited; benchmark measurements remain active")
+                    return
+                self.notify({
+                    "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
+                    "writers": {name: asdict(value) if is_dataclass(value) else dict(value)
+                                for name, source in self.sources.items() for value in (source(),)},
+                })
+        finally:
+            exited.cancel()
+            with suppress(asyncio.CancelledError):
+                await exited
 
     async def close(self):
         if self.closed:

@@ -33,6 +33,33 @@ def test_conditions_never_copy_credentials_or_source_contents():
     assert result['source_content'] == '原始数据内容一致性未验证'
 
 
+def test_local_source_identity_tracks_bytes_and_order(tmp_path):
+    first = tmp_path / 'data1.jsonl'
+    second = tmp_path / 'data2.jsonl'
+    first.write_text('{"text":"one"}\n')
+    second.write_text('{"text":"two"}\n')
+    value = config()
+    value['pipeline']['loader']['settings'] = {'dataset': 'json', 'split': 'train',
+        'data_files': ['data1.jsonl', 'data2.jsonl']}
+    source = conditions(value, {}, tmp_path)['conditions']['source_identity']
+    assert source['status'] == 'observed'
+    assert [item['name'] for item in source['value']['files']] == ['data1.jsonl', 'data2.jsonl']
+    second.write_text('{"text":"changed"}\n')
+    changed = conditions(value, {}, tmp_path)['conditions']['source_identity']
+    assert changed['value'] != source['value']
+    value['pipeline']['loader']['settings']['data_files'].reverse()
+    reordered = conditions(value, {}, tmp_path)['conditions']['source_identity']
+    assert reordered['value'] != changed['value']
+
+
+def test_hub_source_requires_commit_revision(tmp_path):
+    value = config()
+    value['pipeline']['loader']['settings'] = {'dataset': 'org/dataset', 'split': 'train'}
+    assert conditions(value, {}, tmp_path)['conditions']['source_identity']['status'] == 'unknown'
+    value['pipeline']['loader']['settings']['load_kwargs'] = {'revision': 'a' * 40}
+    assert conditions(value, {}, tmp_path)['conditions']['source_identity']['value']['revision'] == 'a' * 40
+
+
 def test_evalscope_selects_metric_and_rejects_identity_mismatch(tmp_path):
     report = tmp_path/'report.json'
     report.write_text(json.dumps({'model_name': 'model', 'dataset_name': 'task', 'score': 1,

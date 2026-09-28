@@ -129,6 +129,10 @@ class ExecutionEngine:
         if session.turns and session.turns[0].causal is not None:
             if await self._wait_turn(session.turns[0]) is not None:
                 return
+        if self.resource_slots is not None:
+            completed, _ = await self._interruptible(self.metrics.wait_for_headroom)
+            if not completed:
+                return
         session.measurements.target_ns = admission.target_ns
         session.measurements.offered_ns = admission.offered_ns
         session.measurements.admitted_ns = perf_counter_ns()

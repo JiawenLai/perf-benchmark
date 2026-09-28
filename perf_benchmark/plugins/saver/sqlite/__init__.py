@@ -672,7 +672,7 @@ def _encode_row(row: tuple) -> tuple:
     values = []
     for value in row:
         value = _plain(value)
-        if isinstance(value, (Mapping, list, tuple)) or is_dataclass(value):
+        if isinstance(value, (dict, list)):
             value = orjson.dumps(value, option=orjson.OPT_SORT_KEYS).decode()
         values.append(value)
     return tuple(values)
@@ -729,13 +729,12 @@ def _plain(value):
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     if isinstance(value, Mapping):
-        overlap = _FORBIDDEN_FIELDS.intersection(str(key).lower() for key in value)
-        if overlap:
-            raise ValueError(f"fact contains body field or credential: {sorted(overlap)[0]}")
         output = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError("fact keys must be strings")
+            if key.lower() in _FORBIDDEN_FIELDS:
+                raise ValueError(f"fact contains body field or credential: {key.lower()}")
             output[key] = _plain(item)
         return output
     if is_dataclass(value):

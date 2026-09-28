@@ -35,6 +35,7 @@ class _HostedDatasetSource:
         self._raw_schema = raw.schema
         self._consumed = False
         self._closed = False
+        self.rows_read = 0
 
     @property
     def schema(self) -> pa.Schema:
@@ -57,6 +58,7 @@ class _HostedDatasetSource:
                 raise TypeError("dataset batches do not have one Arrow schema")
             orders = pa.array(range(order, order + value.num_rows), type=pa.int64())
             order += value.num_rows
+            self.rows_read = order
             output = value.append_column(SOURCE_ORDER_COLUMN, orders)
             await self._events.emit(
                 LOADER_BATCH_LOADED,

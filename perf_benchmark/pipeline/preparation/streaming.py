@@ -344,6 +344,7 @@ def _select_table(plugin: SelectorPlugin, table: pa.Table) -> SelectedDataset:
     counts = MappingProxyType(
         {
             "candidates": len(sessions),
+            "candidate_turns": table.num_rows,
             "selected": session_ordinals[-1] + 1,
             "selected_turns": selected.num_rows,
             **diagnostics,
@@ -392,7 +393,7 @@ def _selection_ordinals(
 def _validate_diagnostics(values: Mapping[str, int]) -> dict[str, int]:
     if not isinstance(values, Mapping):
         raise TypeError("SelectionResult diagnostics must be a mapping")
-    reserved = {"candidates", "selected", "selected_turns"}
+    reserved = {"candidates", "candidate_turns", "selected", "selected_turns"}
     diagnostics: dict[str, int] = {}
     for name, value in values.items():
         if not isinstance(name, str) or not name:
@@ -552,6 +553,7 @@ class PreparedCorpus:
             await lifecycle.start("selector")
             selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
             run.counts.update(selected.counts)
+            run.counts["source_rows"] = source.rows_read
             ctx.payloads.seal()
             plans: tuple[_SessionPlan, ...] = ()
             if not ctx.cancellation.is_cancelled():

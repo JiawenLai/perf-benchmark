@@ -117,6 +117,12 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             );
         """)
 
+        # Initialize Arrow conversion and DuckDB ingestion on the owner thread,
+        # before request admission. Lazy dependency imports can otherwise stall
+        # the first occupancy flush while terminal facts fill the bounded queue.
+        # An empty batch exercises the real path without introducing facts.
+        self._append("occupancy", [], _OCCUPANCY_SCHEMA)
+
     def consume(self, facts):
         turns, attempts, sessions, occupancy, intervals, output = [], [], [], [], [], []
         for fact in facts:

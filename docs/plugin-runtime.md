@@ -303,6 +303,12 @@ class MetricsPlugin:
 等待 100 ms、identity 完整性校验、`ComputedResultBatch` 组装、结果发布和故障传播。Backend 不接收
 可变 Domain 对象，也不控制队列或发布。
 
+余量等待通过 `wait_for_results` 检查下游 Saver，再检查 Metrics。Session 启动及请求准入等待可取消，
+不在 HTTP 收流路径等待写库。两个 writer 各自单线程拥有 backend；容量计入排队与正在处理的记录。
+完成、故障或关闭通过事件唤醒等待者，唤醒后复查原来的四分之一容量阈值。
+`flush()` 控制命令结束当前部分批次并等待此前处理与发布完成；Saver flush 确认提交。
+取消等待不取消已开始的写库；过载仍使 Run 失败，保留已提交的部分结果。
+
 ### Saver
 
 ```python

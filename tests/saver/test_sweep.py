@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 from dataclasses import replace
 from io import StringIO
 
@@ -5,7 +7,6 @@ from rich.console import Console
 
 from perf_benchmark.core.models import Run, freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloRule, SloCheck, TrialValidity
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.exporter.console import ConsoleExporter
 

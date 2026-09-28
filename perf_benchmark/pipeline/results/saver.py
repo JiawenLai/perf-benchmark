@@ -93,6 +93,7 @@ class SaverRuntime:
         self.enable_diagnostics = self.writer.enable_diagnostics
         self.close = self.writer.close
         self.flush = self.writer.flush
+        self.wait_for_headroom = self.writer.wait_for_headroom
 
     @classmethod
     async def create(cls, plugin: SaverPlugin, run: Run, ctx: SaverContext):

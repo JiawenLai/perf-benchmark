@@ -18,7 +18,8 @@ def query_run(reader, run_id, operation, query):
     if operation == "evidence":
         return {"evidence": measurements.get("evidence", {}), "trials": [
             {"trial_id": t["trial_id"], "status": t["status"], "execution_status": t.get("execution_status"), "validity": t.get("validity"),
-             "repetition": t.get("repetition"), "preparation": t["metadata"].get("preparation"),
+             "repetition": t.get("repetition"), "load_profile": t.get("load_profile"), "scheduling": t.get("scheduling"),
+             "preparation": t["metadata"].get("preparation"),
              "graph_coverage": (t.get("scheduling") or {}).get("graph_coverage", [])} for t in reader.trials(run_id)],
                 "capacity": [asdict(replace(row, definition=cast(Mapping[str, object] | None, thaw_snapshot(row.definition))))
                              for row in reader.sweep_records(run_id)]}

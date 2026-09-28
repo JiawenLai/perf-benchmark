@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from typing import cast
 import asyncio
 from dataclasses import FrozenInstanceError, replace
@@ -30,7 +32,6 @@ from perf_benchmark.pipeline.results.measurement import (
     ResponseTrace,
     SessionFact,
 )
-from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 
@@ -133,7 +134,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         batches.append(batch)
 
     runtime = await MetricsRuntime.create(
-        backend, stage_context("metrics"), publish_results=publish
+        backend, stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
     )
     trial = Trial(id="trial", status="succeeded")
     collector = await runtime.open_trial(trial)
@@ -239,7 +240,7 @@ async def test_invalid_metric_identities_fail_without_publication(stage_context,
         pytest.fail("invalid metric results cannot reach Saver")
 
     ctx = stage_context("metrics")
-    runtime = await MetricsRuntime.create(backend, ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(backend, ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(Trial(id="trial"))
     collector.record_turn(turn())
     with pytest.raises((ValueError, TypeError)):
@@ -264,7 +265,7 @@ async def test_empty_metrics_preserve_records_and_publication_is_awaited(stage_c
         release.wait()
 
     runtime = await MetricsRuntime.create(
-        backend, stage_context("metrics"), publish_results=publish
+        backend, stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
     )
     trial = Trial(id="trial", status="succeeded")
     collector = await runtime.open_trial(trial)
@@ -298,10 +299,10 @@ async def test_failure_always_closes_backend_once(stage_context, failure):
 
     if failure == "open":
         with pytest.raises(RuntimeError, match=failure):
-            await MetricsRuntime.create(backend, stage_context("metrics"), publish_results=publish)
+            await MetricsRuntime.create(backend, stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     else:
         runtime = await MetricsRuntime.create(
-            backend, stage_context("metrics"), publish_results=publish
+            backend, stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
         )
         trial = Trial(id="trial", status="succeeded")
         collector = await runtime.open_trial(trial)
@@ -318,3 +319,35 @@ async def test_failure_always_closes_backend_once(stage_context, failure):
         await collector.close()
         await runtime.close()
     assert [name for name, _ in backend.calls].count("close") == 1
+
+
+async def test_admission_wait_includes_downstream_and_remains_cancellable(stage_context):
+    entered, available = asyncio.Event(), asyncio.Event()
+    downstream_error = None
+
+    async def downstream():
+        entered.set()
+        await available.wait()
+        if downstream_error is not None:
+            raise downstream_error
+
+    runtime = await MetricsRuntime.create(
+        Backend(), stage_context("metrics"), publish_results=lambda _: None,
+        wait_for_results=downstream,
+    )
+    try:
+        collector = await runtime.open_trial(Trial(id="trial"))
+        waiting = asyncio.create_task(collector.wait_for_headroom())
+        await asyncio.wait_for(entered.wait(), 1)
+        assert not waiting.done()  # Metrics is empty, but Saver has no headroom.
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        available.set()
+        await collector.wait_for_headroom()
+        downstream_error = RuntimeError("downstream writer failed")
+        with pytest.raises(RuntimeError, match="downstream writer failed"):
+            await collector.wait_for_headroom()
+        await collector.close()
+    finally:
+        await runtime.close()

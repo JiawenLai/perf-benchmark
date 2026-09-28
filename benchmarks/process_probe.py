@@ -39,11 +39,11 @@ def _sample(pipe, targets):
 
 
 class ProcessProbe:
-    def __init__(self):
+    def __init__(self, extra_targets=None):
         context = mp.get_context("spawn")
         self.pipe, child = context.Pipe()
         self.process = context.Process(
-            target=_sample, args=(child, {"client": os.getpid()}),
+            target=_sample, args=(child, {"client": os.getpid(), **(extra_targets or {})}),
         )
         self.process.start()
         child.close()

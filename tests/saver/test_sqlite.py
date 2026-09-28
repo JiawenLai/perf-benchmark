@@ -1,3 +1,6 @@
+
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
 import json
 import sqlite3
@@ -27,7 +30,6 @@ from perf_benchmark.pipeline.contracts.facts import (
     TrialSchedulingFact,
 )
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, parse_settings
 from perf_benchmark.plugins.saver.sqlite.schema import (
     ARTIFACT_SCHEMA_VERSION,
@@ -35,7 +37,6 @@ from perf_benchmark.plugins.saver.sqlite.schema import (
     ResultDatabase,
 )
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
-from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 
 
 async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_context):
@@ -62,7 +63,7 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
     try:
         await sink.write_trial(trial)
         await sink.write_session(session)
-        metrics = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=sink.write_results)
+        metrics = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom)
         collector = await metrics.open_trial(trial)
         collector.record_turn(turn)
         session.finish()

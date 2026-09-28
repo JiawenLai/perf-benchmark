@@ -1,3 +1,6 @@
+
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+import asyncio
 import pytest
 
 from perf_benchmark.core.models import (
@@ -21,7 +24,6 @@ from perf_benchmark.pipeline.contracts.facts import (
 )
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings
-from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import (
     repetition_statistics,
@@ -122,7 +124,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     runtime = await MetricsRuntime.create(
         StandardMetrics({"steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}),
         ctx,
-        publish_results=publish,
+        publish_results=publish, wait_for_results=lambda: asyncio.sleep(0),
     )
     collector = await runtime.open_trial(trial)
     turn = Turn(
@@ -210,7 +212,7 @@ async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(
     def publish(batch):
         pass
 
-    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(trial)
     for index in range(2):
         request_at = 1_100_000_000 + index * 500_000_000
@@ -284,7 +286,7 @@ async def test_non_streaming_metrics_expose_only_observable_latencies(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(trial)
     collector.record_turn(
         Turn(
@@ -335,7 +337,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(trial)
     turn = Turn(
         id="same-timestamp",
@@ -387,7 +389,7 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(trial)
     cases = (
         (
@@ -468,7 +470,7 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
     runtime = await MetricsRuntime.create(
         StandardMetrics(settings),
         ctx,
-        publish_results=publish,
+        publish_results=publish, wait_for_results=lambda: asyncio.sleep(0),
     )
     collector = await runtime.open_trial(trial)
     turns = (
@@ -617,7 +619,7 @@ async def test_standard_metrics_streams_turn_results_in_bounded_batches(
         if batch.turns:
             batches.append(batch.turns)
 
-    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish)
+    runtime = await MetricsRuntime.create(StandardMetrics({}), ctx, publish_results=publish, wait_for_results=lambda: asyncio.sleep(0))
     collector = await runtime.open_trial(trial)
     for index in range(257):
         collector.record_turn(
@@ -652,7 +654,7 @@ async def test_standard_metrics_rejects_mismatched_response_trace(stage_context,
         pytest.fail("mismatched trace must not publish a result")
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics({}), stage_context("metrics"), publish_results=publish
+        StandardMetrics({}), stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
     )
     collector = await runtime.open_trial(Trial(id="trial"))
     turn = Turn(id="turn", request_payload_ref=PayloadRef(0, 1))
@@ -675,7 +677,7 @@ async def test_failed_repetition_keeps_expected_count_and_unavailable_summaries(
         pass
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics({}), stage_context("metrics", run=run), publish_results=publish
+        StandardMetrics({}), stage_context("metrics", run=run), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
     )
     try:
         for index, status in enumerate(("succeeded", "failed"), 1):
@@ -761,7 +763,7 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
         batches.append(batch)
 
     runtime = await MetricsRuntime.create(
-        StandardMetrics({}), stage_context("metrics"), publish_results=publish
+        StandardMetrics({}), stage_context("metrics"), publish_results=publish, wait_for_results=lambda: asyncio.sleep(0)
     )
     collector = await runtime.open_trial(trial)
     turn = Turn(

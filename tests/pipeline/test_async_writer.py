@@ -99,22 +99,6 @@ async def test_batch_writer_never_waits_when_queue_is_full() -> None:
         await writer.close()
 
 
-async def test_headroom_wait_only_delays_new_admission_and_reports_failure() -> None:
-    writer = AsyncBatchWriter(object(), capacity=8)
-    writer.queue.put_nowait("first")
-    writer.queue.put_nowait("second")
-    waiting = asyncio.create_task(writer.wait_for_headroom())
-    await asyncio.sleep(0.005)
-    assert not waiting.done()
-    assert writer.queue.get_nowait() == "first"
-    writer.queue.task_done()
-    await asyncio.wait_for(waiting, 1)
-    writer.rejection = BatchWriterOverloaded("measurement is invalid")
-    with pytest.raises(BatchWriterOverloaded):
-        await writer.wait_for_headroom()
-    writer.executor.shutdown(wait=True)
-
-
 async def test_batch_writer_closes_while_worker_is_idle() -> None:
     class Backend:
         def open(self):
@@ -131,6 +115,8 @@ async def test_batch_writer_closes_while_worker_is_idle() -> None:
     await asyncio.wait_for(writer.close(), timeout=1)
 
     assert writer.closed
+    with pytest.raises(RuntimeError, match="not running"):
+        await asyncio.wait_for(writer.flush(), 1)
 
 
 async def test_overload_counts_records_and_drains_already_accepted_facts() -> None:
@@ -245,3 +231,63 @@ async def test_public_diagnostic_source_is_detached_immutable_snapshot():
         assert after.batch_seconds >= 0
     finally:
         await writer.close()
+
+
+@pytest.mark.parametrize("outcome", ["commit", "failure", "overload", "close"])
+async def test_blocked_admissions_wake_on_commit_failure_overload_and_close(outcome):
+    from contextlib import suppress
+
+    entered, release = Event(), Event()
+    closed, stored = [], []
+
+    class Backend:
+        def open(self):
+            pass
+
+        def write_batch(self, records):
+            entered.set()
+            assert release.wait(3)
+            if outcome == "failure":
+                raise ValueError("transaction failed")
+            stored.extend(records)
+
+        def close(self):
+            closed.append(True)
+
+    writer = AsyncBatchWriter(Backend(), capacity=200)
+    await writer.start()
+    waiting, closing = [], None
+    try:
+        writer.submit_many(tuple(range(200)))
+        assert await asyncio.to_thread(entered.wait, 1)
+        assert writer.queue.unfinished_tasks == 200
+        waiting = [asyncio.create_task(writer.wait_for_headroom()) for _ in range(32)]
+        await asyncio.sleep(0)
+        assert not any(task.done() for task in waiting)
+        cancelled = waiting.pop()
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        if outcome == "commit":
+            release.set()
+            expected = None
+        elif outcome == "failure":
+            release.set()
+            expected = ValueError
+        elif outcome == "overload":
+            with pytest.raises(BatchWriterOverloaded):
+                writer.submit("overflow")
+            expected = BatchWriterOverloaded
+        else:
+            closing = asyncio.create_task(writer.close())
+            expected = RuntimeError
+        outcomes = await asyncio.wait_for(asyncio.gather(*waiting, return_exceptions=True), 2)
+        assert all(value is None if expected is None else isinstance(value, expected) for value in outcomes)
+    finally:
+        release.set()
+        with suppress(ValueError, BatchWriterOverloaded):
+            await asyncio.wait_for(closing if closing is not None else writer.close(), 2)
+    assert closed == [True]
+    assert writer.queue.unfinished_tasks == 0
+    if outcome != "failure":
+        assert stored == list(range(200))

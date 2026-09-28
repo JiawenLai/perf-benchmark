@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -307,6 +308,43 @@ def _data_files(
             for path in resolve_local_files(local, base_dir=base_dir, suffixes=_SUFFIXES[dataset])
         )
     return resolved
+
+
+def source_identity(settings: Mapping[str, Any], base_dir: Path) -> dict[str, object]:
+    """Describe only pinned, local bytes or a pinned Hub commit, without reading rows."""
+    parsed = parse_settings(dict(settings))
+    if set(parsed.load_kwargs) - {"revision"}:
+        return {"status": "unknown", "value": None}
+    dataset = _local_dataset_path(parsed.dataset, base_dir)
+    if parsed.dataset in _BUILDERS:
+        files = _data_files(parsed.dataset, parsed.data_files, base_dir)
+        if not isinstance(files, list) or any(urlparse(path).scheme for path in files):
+            return {"status": "unknown", "value": None}
+        paths = tuple(Path(path) for path in files)
+        kind = "local_files"
+    elif Path(dataset).exists():
+        root = Path(dataset)
+        paths = (root,) if root.is_file() else tuple(sorted(path for path in root.rglob("*") if path.is_file()))
+        kind = "local_dataset"
+    else:
+        if urlparse(dataset).scheme:
+            return {"status": "unknown", "value": None}
+        revision = parsed.load_kwargs.get("revision")
+        if not isinstance(revision, str) or re.fullmatch(r"[0-9a-fA-F]{40}", revision) is None:
+            return {"status": "unknown", "value": None}
+        return {"status": "observed", "value": {"kind": "hub_commit", "dataset": dataset,
+                "revision": revision, "split": parsed.split}}
+    entries = []
+    for index, path in enumerate(paths):
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        entries.append({"order": index, "name": path.name, "bytes": path.stat().st_size,
+                        "sha256": digest.hexdigest()})
+    return {"status": "observed", "value": {"kind": kind, "split": parsed.split,
+            "files": entries, "loader": {"dataset": parsed.dataset,
+                "batch_rows": parsed.batch_rows, "load_kwargs": dict(parsed.load_kwargs)}}}
 
 
 def _natural_path_key(path: Path) -> tuple[tuple[int, int | str], ...]:

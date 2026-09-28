@@ -5,7 +5,6 @@ import asyncio
 from contextlib import suppress
 import os
 from pathlib import Path
-import select
 import signal
 import sys
 import tempfile
@@ -87,8 +86,10 @@ def render(snapshot, *, show_gpu, show_details=False):
     head = Table.grid(expand=True)
     head.add_column()
     head.add_column(justify="right")
+    total_changes = snapshot["sequence"] + snapshot["backlog"]
+    coverage = f"{snapshot['sequence'] / total_changes:.1%}" if total_changes else "等待提交"
     head.add_row(f"Run {run} · {snapshot['run_status']}",
-                 f"SQLite {_fresh(snapshot.get('updated_at'))} · 序号 {snapshot['sequence']} · 积压 {snapshot['backlog']}")
+                 f"SQLite {_fresh(snapshot.get('updated_at'))} · 已提交记录读取 {coverage} · 积压 {snapshot['backlog']}")
     trials = Table(title="Trial 与已提交请求", expand=True)
     for name in ("Trial", "状态", "Turn 成功/失败/取消", "Attempt 成功/失败/取消"):
         trials.add_column(name)
@@ -163,6 +164,21 @@ async def child(socket_path, ready_fd=None):
         async with ClientSession(connector=UnixConnector(path=socket_path), timeout=ClientTimeout(total=1)) as client:
             with Live(render(None, show_gpu=False), console=Console(), refresh_per_second=2,
                       transient=True) as live:
+                def on_input():
+                    nonlocal show_gpu, show_details
+                    keys = os.read(sys.stdin.fileno(), 64).decode(errors="ignore")
+                    if not keys or "q" in keys:
+                        stop.set()
+                        loop.remove_reader(sys.stdin.fileno())
+                        return
+                    for key in keys:
+                        if key == "g" and last_snapshot and last_snapshot["gpu"]["state"] != "not_configured":
+                            show_gpu = not show_gpu
+                        if key == "d":
+                            show_details = not show_details
+                    live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
+
+                loop.add_reader(sys.stdin.fileno(), on_input)
                 if ready_fd is not None:
                     os.write(ready_fd, b"1")
                     os.close(ready_fd)
@@ -177,22 +193,13 @@ async def child(socket_path, ready_fd=None):
                     if snapshot is not None:
                         last_snapshot = snapshot
                     live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
-                    for _ in range(5):
-                        if stop.is_set():
-                            break
-                        if select.select([sys.stdin], [], [], 0)[0]:
-                            key = os.read(sys.stdin.fileno(), 1).decode(errors="ignore")
-                            if key == "q":
-                                return
-                            if key == "g":
-                                if last_snapshot and last_snapshot["gpu"]["state"] != "not_configured":
-                                    show_gpu = not show_gpu
-                                live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
-                            if key == "d":
-                                show_details = not show_details
-                                live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
-                        await asyncio.sleep(0.2)
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(1):
+                            await stop.wait()
     finally:
+        loop.remove_reader(sys.stdin.fileno())
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            loop.remove_signal_handler(signum)
         termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, previous)
 
 

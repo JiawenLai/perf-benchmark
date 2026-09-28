@@ -1,5 +1,12 @@
 # 离线负载
 
+`perf-benchmark dataset inspect` 只读检查 Loader schema 和最多 32 行的字段空值情况；配置同时包含
+Normalization 与 Selector 时，还会完整准备一次离线数据并报告 source、候选、选中 Session/Turn
+数量以及输入、目标输出长度和时间覆盖分布。它仅给字段候选与时间单位疑点，不输出正文样本，
+也不自动生成正式字段映射。可直接传入 Run YAML 或包含 `loader`、`normalization`、`selector`
+的独立 YAML。仓内 schema 示例：`uv run perf-benchmark dataset inspect examples/dataset-inspect.yaml`；
+已有完整 Run 配置可用于选前选后审计，但须保证其中引用的本地数据和 tokenizer 可用。
+
 `perf-benchmark dataset stats` 分析本地来源，`dataset generate` 从 random、seed、profile、string 或 tokenid
 模式生成请求，`dataset compare` 对比离线画像及服务结果。这三条命令的配置和样例在
 [`examples/corpus/`](../examples/corpus/)；发布采用临时目录与原子 rename，产出 Parquet、画像和

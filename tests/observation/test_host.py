@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +11,6 @@ import pytest
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.contracts import ObservationSettings
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.runtime.observation import ObservationRuntime
 
@@ -108,9 +109,7 @@ async def test_child_exit_does_not_fail_or_prevent_result_commits(tmp_path, stag
         assert runtime.process is not None
         runtime.process.kill()
         await runtime.process.wait()
-        async with asyncio.timeout(3):
-            while not runtime.degraded:
-                await asyncio.sleep(.05)
+        await asyncio.wait_for(asyncio.shield(runtime.task), .5)
         assert run.status == "running"
         run.finish()
         reader = await sink.finalize(run)
@@ -119,3 +118,26 @@ async def test_child_exit_does_not_fail_or_prevent_result_commits(tmp_path, stag
     finally:
         await runtime.close()
         await sink.close()
+
+
+async def test_cancel_sampler_releases_exit_waiter_without_stopping_child(monkeypatch):
+    from types import SimpleNamespace
+
+    entered, released = asyncio.Event(), asyncio.Event()
+
+    async def wait():
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            released.set()
+
+    runtime = ObservationRuntime(ObservationSettings(enabled=True))
+    runtime.process = SimpleNamespace(wait=wait, returncode=None)
+    task = asyncio.create_task(runtime._sample(Run(name="cancel-sampler")))
+    await asyncio.wait_for(entered.wait(), .5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert released.is_set()
+    assert not runtime.degraded

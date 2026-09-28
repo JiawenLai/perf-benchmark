@@ -1,3 +1,6 @@
+
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 import json
@@ -22,11 +25,9 @@ from perf_benchmark.pipeline.contracts.facts import (
 )
 from perf_benchmark.pipeline.contracts.scheduler import SessionAdmission, StopPlan, TrialPlan
 from perf_benchmark.pipeline.execution.engine import ExecutionEngine
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, parse_common_settings
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings as parse_metrics
-from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver, parse_settings as parse_saver
 
 
@@ -101,7 +102,7 @@ async def execution(
         metrics = await MetricsRuntime.create(
             StandardMetrics(parse_metrics({"memory_limit": "64MB"})),
             MetricsContext(ctx.cancellation),
-            publish_results=sink.write_results,
+            publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
         )
         scope.push_async_callback(metrics.close)
         collector = await metrics.open_trial(trial)

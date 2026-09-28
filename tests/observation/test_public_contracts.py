@@ -1,5 +1,7 @@
 """Observation works with public records and read-only diagnostics, without SQLite internals."""
 
+from perf_benchmark.pipeline.results.saver import SaverRuntime
+
 import asyncio
 from dataclasses import asdict, replace
 from collections.abc import Mapping
@@ -24,7 +26,6 @@ from perf_benchmark.pipeline.contracts import (
 )
 from perf_benchmark.pipeline.contracts.results import ComputedAttemptResult, ComputedResultBatch
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.runtime.observation import ObservationRuntime
 from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry
 from prometheus_client import CollectorRegistry
@@ -49,7 +50,10 @@ async def test_observation_host_accepts_only_public_sink_and_snapshot_callbacks(
     stdout = asyncio.StreamReader()
     run = Run(name="probe")
     stdout.feed_data(orjson.dumps({"status": "ready", "run_id": run.id, "port": 12345}) + b"\n")
-    process = SimpleNamespace(stdout=stdout, returncode=None)
+    async def wait():
+        await asyncio.Future()
+
+    process = SimpleNamespace(stdout=stdout, returncode=None, wait=wait)
 
     async def spawn(*args, **kwargs):
         assert calls[0][0] == "observation" and calls[1] == "flushed"
@@ -58,13 +62,17 @@ async def test_observation_host_accepts_only_public_sink_and_snapshot_callbacks(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     runtime = ObservationRuntime(ObservationSettings(enabled=True))
     packets = []
-    monkeypatch.setattr(runtime, "notify", packets.append)
+    received = asyncio.Event()
+
+    def notify(packet):
+        packets.append(packet)
+        received.set()
+
+    monkeypatch.setattr(runtime, "notify", notify)
     runtime.watch("metrics", lambda: WriterSnapshot(5, 6, 7, .008))
     try:
         await runtime.start(Sink(), {"plugin": "fixture", "settings": {}}, run)
-        async with asyncio.timeout(3):
-            while not packets:
-                await asyncio.sleep(.01)
+        await asyncio.wait_for(received.wait(), 3)
         assert packets[0]["writers"] == {
             "saver": asdict(WriterSnapshot(2, 3, 4, .005)),
             "metrics": asdict(WriterSnapshot(5, 6, 7, .008)),

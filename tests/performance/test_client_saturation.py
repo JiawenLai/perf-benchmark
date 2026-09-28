@@ -217,6 +217,7 @@ def test_all_scenarios_use_real_components_and_exact_counts():
     assert by_name["full"]["scheduler_workers"] == 2
     assert {"metrics", "saver"} <= by_name["full"]["queue_peaks"].keys()
     assert by_name["full"]["committed_turns_after_run"] == by_name["full"]["succeeded"]
+    assert by_name["full"]["trial_validity"]["execution_status"] == "succeeded"
     assert by_name["multi"]["server"]["live_requests"] > 0
 
 

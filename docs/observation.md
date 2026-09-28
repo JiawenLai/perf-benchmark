@@ -23,6 +23,8 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 界面按 Trial 分别展示已提交 Turn 和 Attempt 终态计数。TTFT/TPOT/E2E 分位数是已提交样本的
 固定直方图近似预览；`d` 展开 SQLite `MetricPoint` 正式值及窗口、单位、可用性和原因。
 活动占用、writer 队列和进程资源来自低频诊断，过期时显示不可用，不把缺失样本解释为零。
+标题中的“已提交记录读取”是 Observer 已读取的 SQLite change sequence 占当前 high watermark 的比例，
+不是请求 Trace 采样覆盖率；旁边同时显示快照年龄、积压和通知丢弃数。
 `q` 只关闭显示，Run 继续；`Ctrl+C` 取消 Run 并保存可用的部分结果。Live 关闭后 Console Exporter
 打印 SQLite 权威终态报告。Observer/TUI 在运行中退出不会改判已经可靠保存的测试结果。
 
@@ -81,26 +83,29 @@ SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立�
 ## 唯一数据路径与所有权
 
 ```text
-HTTP bytes / Engine → frozen MeasurementFact → Metrics owner thread
-                                              ↓
-                              immutable result records → Saver owner thread
+HTTP bytes / Engine → frozen MeasurementFact → bounded batch IPC
+                                              ↓ result subprocess
+                                  Metrics → immutable records → Saver
                                                               ↓
                                           SQLite WAL + transaction change index
                                                               ↓  read-only short pages
                             one observer subprocess → Prometheus / OTLP exporter
 ```
 
-主进程没有 OpenTelemetry SpanProcessor、SDK Span 或逐请求 IPC。公共 ObservationRuntime
+Observation 不为每个请求发送 IPC；可靠结果另走有界批量 IPC。主进程没有 OpenTelemetry SpanProcessor 或 SDK Span。公共 ObservationRuntime
 持有一个 socketpair datagram 通道和一个显式 subprocess 入口；不 fork 活跃 event loop/数据库连接。
 请求结果从 ResultReader 获取；Coordinator 显式管理 Observer 启停，不经过后台 Hook 通知生命周期。
-CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括 Go executor，
+CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括结果进程，
 排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
 可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 writer/load 诊断快照。
 Metrics/Saver Host 通过 `enable_diagnostics()` 提供只读回调；Observation 不持有 writer、队列或提交接口。
 时钟锚点通过 `SaverRuntime.write_run_measurement()` 写入，再由 Host 确认提交。
 IPC 非阻塞、每条最多 4096 bytes，满时跳过并计数。每个 writer 的 processing/processed/batch_seconds
-在已有 owner thread 更新；queued 是待处理深度，processed 是完成批处理的记录数，
-observer_sequence 才是观察者读到的已提交进度。不要以 queued=0 推断写入已经提交。
+的语义如下：Metrics processing/processed 是父进程交接中/已确认的事实数，batch_seconds
+覆盖完整交接；Saver queued 是父进程入口深度，processed/batch_seconds 来自结果进程最近一次
+回应的已提交记录数/末次事务耗时，processing=0 表示回应时该事务已完成，不表示子进程此刻空闲。
+Saver 计数包含在子进程内直接生成的请求结果。上述快照均为诊断；observer_sequence 才是
+观察者读到的已提交进度。不要以 queued=0 推断所有请求结果已经提交。
 
 运行期间观测进程退出不取消 Benchmark。Host 记录诊断并停止发送，不自动重启。
 OTLP 失败只影响诊断导出；请求事实、既有 Metrics/Saver 队列过载及 writer 失败语义不变。
@@ -267,3 +272,11 @@ Trace/Span ID 仍保留 Run 隔离身份；seed 不改变身份生成规则。
 离线 HTML 对全量 SQLite 最终 Turn 和所有 Attempt 提供画像、覆盖率和预计算分组，独立于 Trace
 采样。Trace 追加 `benchmark.request.*`、cached tokens 及其可用性白名单。外部引擎/DCGM dashboard
 展示实例、配置版本、scrape age 与共享服务归属限制。详见 [请求分析](request-analysis.md)。
+
+## 事件等待与采样期限
+
+显示进程通过终端可读事件处理按键；Observer Host 通过子进程退出通知及时降级，
+诊断采样仍按 1 秒期限执行。Trace 导出空闲时等待入队/关闭通知，首条进入后最多等待 1 秒组批，
+满批提前导出；关闭会主动唤醒发送器并排空已接收的样本。
+SQLite 增量补读、资源采样和快照刷新保留各自周期，不把可能丢失的 IPC 通知作为结果真值。
+完整清单与保留理由见[事件通知审计](event-notification-audit-2026-09-28.md)。

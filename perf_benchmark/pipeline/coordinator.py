@@ -203,7 +203,7 @@ class Coordinator:
 
                 metrics_plugin = cast(MetricsPlugin, await stages.start("metrics"))
                 metrics = results.metrics = await MetricsRuntime.create(
-                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed), publish_results=sink.write_results,
+                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
                 close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:

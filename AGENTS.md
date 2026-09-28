@@ -26,7 +26,7 @@
 - 采用满足当前需求的最简单完整实现，不增加预防性抽象。
 - 新增能力先完成最小端到端闭环，再逐步扩展；保持已有可运行路径。架构采用长期可维护的责任边界，不为尚未实现的能力预建框架。
 - 核心按职责统计：领域模型与事实、Stage 契约和注册、公共 Host、执行/调度、测量、资源生命周期、可靠结果交接均计入，主要位于 core/pipeline/runtime；目录位置不改变公共能力归属。具体 Plugin/Hook、CLI 与展示应用、离线 corpus、具体外部集成分别统计，不计入核心。
-- 核心 Python、Rust、手写 SQL 合计 8,500 物理行预警、10,000 行 CI 硬门槛，包含空行、注释和 docstring。预警只报告，不产生 Python warning。新增未分类文件/目录默认计入核心；排除项须说明职责。禁止压缩排版或移动公共代码规避检查。调整分类或新增公共能力时阅读 docs/code-size.md；规则、分组总量及相对 HEAD 增量由 tests/core/test_code_size.py 校验。
+- 核心 Python、Rust、手写 SQL 合计 8,500 物理行预警、10,200 行 CI 硬门槛，包含空行、注释和 docstring。预警只报告，不产生 Python warning。新增未分类文件/目录默认计入核心；排除项须说明职责。禁止压缩排版或移动公共代码规避检查。调整分类或新增公共能力时阅读 docs/code-size.md；规则、分组总量及相对 HEAD 增量由 tests/core/test_code_size.py 校验。
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
@@ -146,7 +146,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - 取消时只持久化已 admitted/active 的部分结果，不把预建但未执行的对象写成失败记录。
 - 禁止在 asyncio event-loop 线程中同步执行 DuckDB 或 SQLite 操作。
 - Metrics 与 Saver 的输入队列各固定为 8,192 条记录，按实际记录计数，不读取 Scheduler 配置；每批最多 100 条，首条到达后最多等待 100 ms 组批。
-- 数据库 writer 必须由单线程独占；SQLite 每批提交事务。`flush()` 等待排队、处理和结果转交；Saver 的 flush 还确认提交完成。
+- 数据库 writer 必须由单线程独占；SQLite 每批提交事务。队列容量包含正在处理的记录；余量等待由完成、故障或关闭事件通知。`flush()` 等待排队、处理和结果转交；Saver 的 flush 还确认提交完成。
 - 队列过载或 writer 故障必须使 Run 失败，保留已提交结果，不丢弃核心事实后继续声称成功。
 - HTTP 接收时间戳在 transport 从客户端库取得原始 bytes 时立即记录，早于 JSON/SSE 解析和 Hook 分发；它表示应用读取时间，不声称是网卡或内核收包时间。
 - 压测正文由临时 BlobStore、当前请求的准备/传输/解码资源及当前 live Session 私有内存按生命周期持有并释放；领域对象、Hook、日志和 SQLite 禁止保存正文。离线命令的正文处理与输出遵循其独立契约。

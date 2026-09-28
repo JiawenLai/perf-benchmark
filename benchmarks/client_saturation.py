@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from perf_benchmark.pipeline.results.metrics import MetricsRuntime
+from perf_benchmark.pipeline.results.saver import SaverRuntime
+
+
 from perf_benchmark.core.profiles import Continuation
 
 import argparse
@@ -10,7 +14,7 @@ from contextlib import AsyncExitStack, ExitStack, contextmanager, suppress
 import cProfile
 import gc
 from hashlib import sha256
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from importlib.metadata import version
 import json
 import multiprocessing as mp
@@ -60,8 +64,6 @@ from benchmarks.raw_http import HttpTransport
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution.engine import emit_attempt_observations
-from perf_benchmark.pipeline.results.metrics import MetricsRuntime
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, run_workload
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -157,6 +159,9 @@ class Result:
     profile_samples: dict = field(
         default_factory=dict
     )
+    writer_records: dict = field(default_factory=dict)
+    writer_history: list = field(default_factory=list)
+    trial_validity: dict | None = None
     cpu_start: int = 0
     cpu_end: int = 0
     rss_initial: float = 0
@@ -405,6 +410,8 @@ def context(root, run, args, url):
             "single-turn-closed-loop",
             {
                 "max_concurrency": args.concurrency,
+                "validity": {"window": "overall", "min_duration_s": args.duration,
+                             "max_scheduler_lag_ms": 10, "load_tolerance_ratio": .05},
                 "stop": {"duration_s": args.warmup + args.duration + 5},
                 "on_exhausted": "cycle",
             },
@@ -491,7 +498,7 @@ async def monitor(result, queues):
         if now < result.end:
             result.lag.append(max(0, now - expected) / 1e6)
             for name, queue in queues.items():
-                result.peaks[name] = max(result.peaks.get(name, 0), queue.qsize())
+                result.peaks[name] = max(result.peaks.get(name, 0), queue() if callable(queue) else queue.qsize())
             if len(result.lag) % 100 == 0:
                 scale = 1024**2 if sys.platform == "darwin" else 1024
                 result.rss_samples.append(
@@ -613,7 +620,7 @@ async def client(args, url):
                 resources.push_async_callback(close_resource, sink)
                 metrics_runtime = await MetricsRuntime.create(
                     cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
-                    publish_results=sink.write_results,
+                    publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
                 resources.push_async_callback(close_resource, metrics_runtime)
                 if observation:
@@ -670,7 +677,12 @@ async def client(args, url):
                 from benchmarks.process_probe import ProcessProbe
 
                 assert isinstance(runtime, RustHttpExecutorRuntime) and runtime.native is not None
-                process_probe = ProcessProbe()
+                targets = {}
+                if observation and observation.process is not None:
+                    targets["observer"] = observation.process.pid
+                if tui_process is not None:
+                    targets["display"] = tui_process.pid
+                process_probe = ProcessProbe(targets)
                 resources.push_async_callback(close_resource, process_probe)
                 await process_probe.ready()
             if args.profile:
@@ -698,15 +710,108 @@ async def client(args, url):
                 sink.writer.batch_size = args.writer_batch_size
             if args.profile and sink:
                 assert metrics_runtime is not None
+                metric_backend = metrics_runtime.backend
+                for name, owner in (("consume", metric_backend), ("flush_pending", metric_backend),
+                                    ("timeline_emit", metric_backend.timeline)):
+                    attribute = "_flush_pending" if name == "flush_pending" else "emit" if name == "timeline_emit" else name
+                    original_stage = getattr(owner, attribute)
+                    result.profile_samples["metrics_" + name + "_wall_us"] = []
+
+                    def measured_stage(*stage_args, original_stage=original_stage, name=name, **stage_kwargs):
+                        started = perf_counter_ns()
+                        try:
+                            return original_stage(*stage_args, **stage_kwargs)
+                        finally:
+                            result.profile_samples["metrics_" + name + "_wall_us"].append(
+                                (perf_counter_ns() - started) / 1000)
+
+                    setattr(owner, attribute, measured_stage)
+                if metrics_runtime.writer.publish is not None:
+                    original_publish = metrics_runtime.writer.publish
+
+                    def measured_publish(batch):
+                        started = perf_counter_ns()
+                        try:
+                            return original_publish(batch)
+                        finally:
+                            result.profile_samples.setdefault("metrics_publish_wall_us", []).append(
+                                (perf_counter_ns() - started) / 1000)
+
+                    metrics_runtime.writer.publish = measured_publish
+                class MeasuredConnection:
+                    def __init__(self, connection):
+                        self.connection = connection
+
+                    def __getattr__(self, name):
+                        return getattr(self.connection, name)
+
+                    def execute(self, *args, **kwargs):
+                        started = perf_counter_ns()
+                        try:
+                            return self.connection.execute(*args, **kwargs)
+                        finally:
+                            result.profile_samples.setdefault("saver_sql_wall_us", []).append(
+                                (perf_counter_ns() - started) / 1000)
+
+                    def __enter__(self):
+                        self.connection.__enter__()
+                        return self
+
+                    def __exit__(self, *args):
+                        started = perf_counter_ns()
+                        try:
+                            return self.connection.__exit__(*args)
+                        finally:
+                            result.profile_samples.setdefault("saver_transaction_exit_wall_us", []).append(
+                                (perf_counter_ns() - started) / 1000)
+
+                sink.backend.connection = MeasuredConnection(sink.backend.connection)
+                original_append = metric_backend._append
+
+                def measured_append(table, rows, schema):
+                    started = perf_counter_ns()
+                    try:
+                        return original_append(table, rows, schema)
+                    finally:
+                        result.profile_samples.setdefault("metrics_append_" + table + "_wall_us", []).append(
+                            (perf_counter_ns() - started) / 1000)
+
+                metric_backend._append = measured_append
+                async def sample_writers():
+                    started = perf_counter_ns()
+                    while True:
+                        result.writer_history.append({
+                            "seconds": (perf_counter_ns() - started) / 1e9,
+                            **{label: {**result.writer_records.get(label, {}), "queued": writer.queue.qsize()}
+                               for label, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer))},
+                        })
+                        await asyncio.sleep(.1)
+
+                sampling_task = asyncio.create_task(sample_writers())
+                async def stop_sampling():
+                    sampling_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await sampling_task
+                resources.push_async_callback(stop_sampling)
                 for label, writer in (("metrics", metrics_runtime.writer), ("saver", sink.writer)):
                     original = writer.backend.write_batch
+                    original_submit = writer.submit_many
+                    counts = result.writer_records.setdefault(label, {"submitted": 0, "written": 0})
                     result.profile_samples[label + "_batch_cpu_us"] = []
                     result.profile_samples[label + "_batch_wall_us"] = []
 
-                    def measured_batch(items, original=original, label=label):
+                    def measured_submit(items, original_submit=original_submit, counts=counts):
+                        original_submit(items)
+                        counts["submitted"] += len(items)
+
+                    writer.submit_many = measured_submit
+
+                    def measured_batch(items, original=original, label=label, counts=counts):
                         before, cpu = perf_counter_ns(), thread_time_ns()
                         try:
-                            return original(items)
+                            value = original(items)
+                            counts["written"] += len(items)
+                            return value
                         finally:
                             result.profile_samples[label + "_batch_cpu_us"].append(
                                 (thread_time_ns() - cpu) / 1000
@@ -765,7 +870,8 @@ async def client(args, url):
                 queues = {}
                 if sink:
                     assert metrics_runtime is not None
-                    queues.update(metrics=metrics_runtime.writer.queue, saver=sink.writer.queue)
+                    queues.update(metrics=lambda: metrics_runtime.writer.queue.unfinished_tasks,
+                                  saver=lambda: sink.writer.queue.unfinished_tasks)
                 monitor_task = asyncio.create_task(monitor(result, queues))
 
                 def count_committed():
@@ -965,8 +1071,12 @@ async def client(args, url):
                             or TrialSchedulingFact(
                                 termination_reason="scheduler_returned_without_facts"
                             ),
+                            validity_requirements=plan.validity_requirements,
+                            execution_status=trial.status,
                         )
                         report = await collector.finalize(trial, fact)
+                        result.trial_validity = asdict(report.validity) if report.validity is not None else None
+                        fact = replace(fact, validity=report.validity)
                         await sink.write_metric_points(report.points)
                         await sink.write_metric_points(report.groups)
                         await collector.close()
@@ -1025,6 +1135,7 @@ async def client(args, url):
         "results_refresh": refresh_stats,
         "concurrency": args.concurrency,
         "rate": args.rate,
+        "chunks": args.chunks,
         "repetition": args.repetition,
         "duration": duration,
         "warmup": args.warmup,
@@ -1058,6 +1169,7 @@ async def client(args, url):
         "e2e_p99_ms": percentile(result.e2e),
         "output_event_gap_p99_ms": percentile(result.profile_samples.get("output_event_gap_ms", [])),
         "queue_peaks": result.peaks,
+        "writer_queue_peak_scope": "queued_and_processing_tasks_including_controls",
         "failed": result.failed,
         "cancelled": result.cancelled,
         "succeeded": result.succeeded,
@@ -1089,6 +1201,11 @@ async def client(args, url):
             "errors": result.cleanup_errors,
         },
         "profile_samples_p99": {k: percentile(v) for k, v in result.profile_samples.items()},
+        "profile_samples_detail": {k: {"count": len(v), "first": v[0], "median": sorted(v)[len(v) // 2], "max": max(v), "max_index": v.index(max(v)), "total": sum(v)}
+                                   for k, v in result.profile_samples.items() if v},
+        "trial_validity": result.trial_validity,
+        "writer_records": result.writer_records,
+        "writer_history": result.writer_history,
     }
 
 
@@ -1101,6 +1218,10 @@ def _client_entry(args, url, pipe):
         if profiler:
             profiler.disable()
             entries = getattr(pstats.Stats(profiler), "stats")
+            record["profile_hotpaths"] = [
+                {"function": f"{key[0]}:{key[1]}:{key[2]}", "calls": value[1], "self_s": value[2]}
+                for key, value in entries.items() if key[2] in ("wait_for_headroom", "sleep", "_freeze", "_snapshot", "freeze_snapshot")
+            ]
             record["profile_top"] = [
                 {
                     "function": f"{key[0]}:{key[1]}:{key[2]}",

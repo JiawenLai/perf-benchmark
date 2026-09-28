@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, fields
 from contextlib import AsyncExitStack
 import logging
@@ -116,8 +117,10 @@ class MetricsRuntime:
         backend: MetricsBackend,
         ctx: MetricsContext,
         publish_results: ResultPublisher,
+        wait_for_results: Callable[[], Awaitable[None]],
     ) -> None:
         self.backend, self.ctx = backend, ctx
+        self.wait_for_results = wait_for_results
         self.writer = AsyncBatchWriter(
             _MetricProcessor(backend), publish=publish_results, on_error=ctx.cancellation.cancel,
         )
@@ -132,8 +135,9 @@ class MetricsRuntime:
         ctx: MetricsContext,
         *,
         publish_results: ResultPublisher,
+        wait_for_results: Callable[[], Awaitable[None]],
     ):
-        runtime = cls(plugin.create_backend(seed=ctx.seed), ctx, publish_results)
+        runtime = cls(plugin.create_backend(seed=ctx.seed), ctx, publish_results, wait_for_results)
         await runtime.writer.start()
         return runtime
 
@@ -163,6 +167,7 @@ class MetricsCollector:
     async def wait_for_headroom(self):
         if self.closed or self.finalized:
             raise RuntimeError("metrics Trial is closed")
+        await self.runtime.wait_for_results()
         await self.runtime.writer.wait_for_headroom()
 
     def _snapshot(self, turn, trace=None, result=None):

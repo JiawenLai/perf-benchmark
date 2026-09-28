@@ -56,10 +56,10 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     dataset = commands.add_parser("dataset")
     operations = dataset.add_subparsers(dest="dataset_command", required=True)
-    for name in ("stats", "generate", "compare", "prepare-trace"):
+    for name in ("stats", "generate", "compare", "prepare-trace", "inspect"):
         operation = operations.add_parser(name)
         operation.add_argument("config", type=Path)
-        if name != "compare":
+        if name not in {"compare", "inspect"}:
             operation.add_argument("--output", type=Path, required=True)
     return root
 
@@ -109,7 +109,7 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
     application = config.get("application", {})
     if set(application) - {"conditions", "quality", "preparation"}:
         raise ValueError("unknown application setting")
-    evidence = await asyncio.to_thread(conditions, config, application.get("conditions", {}))
+    evidence = await asyncio.to_thread(conditions, config, application.get("conditions", {}), base_dir)
     evidence["quality"] = await asyncio.to_thread(quality, application.get("quality", {}), config, base_dir)
     prepare = ServicePreparation(application["preparation"], config["pipeline"]["executor"]) if "preparation" in application else None
     if prepare is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":
@@ -170,6 +170,11 @@ def console_main(argv: list[str] | None = None) -> int:
             serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url)
             return 0
         if args.command == "dataset":
+            if args.dataset_command == "inspect":
+                from perf_benchmark.corpus.inspect import inspect
+                result = run_async(inspect(args.config))
+                print(yaml.safe_dump(result, allow_unicode=True, sort_keys=True))
+                return 0
             from perf_benchmark.corpus.service import execute
 
             result = run_async(execute(args.dataset_command, args.config, getattr(args, "output", None)))

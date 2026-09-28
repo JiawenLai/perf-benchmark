@@ -178,7 +178,8 @@ def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConn
     return connection
 
 def _arrow_table(rows, schema):
+    columns = zip(*rows) if rows else (() for _ in schema)
     return pa.Table.from_arrays(
-        [pa.array(column, type=field.type) for column, field in zip(zip(*rows), schema)],
+        [pa.array(column, type=field.type) for column, field in zip(columns, schema)],
         schema=schema,
     )

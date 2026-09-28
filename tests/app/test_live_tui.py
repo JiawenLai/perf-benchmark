@@ -6,12 +6,13 @@ from pathlib import Path
 import pty
 import signal
 import sys
+import termios
 from types import SimpleNamespace
 
 import pytest
 
 from perf_benchmark.app import main
-from perf_benchmark.app.live_tui import LiveDisplay
+from perf_benchmark.app.live_tui import LiveDisplay, render
 from perf_benchmark.runtime.observation import ObservationRuntime
 
 
@@ -36,22 +37,34 @@ async def test_tui_rejects_missing_observation_dependency_before_run(monkeypatch
 async def test_display_process_detaches_or_handles_signal(close_with):
     master, slave = pty.openpty()
     process = None
+    previous = termios.tcgetattr(slave)
+    ready_read, ready_write = os.pipe()
     try:
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "perf_benchmark.app.live_tui", "--child", "/tmp/no-observer.sock",
+            "--ready-fd", str(ready_write), pass_fds=(ready_write,),
             stdin=slave, stdout=slave, stderr=slave,
         )
-        await asyncio.sleep(.4)
+        async with asyncio.timeout(5):
+            assert await asyncio.to_thread(os.read, ready_read, 1) == b"1"
         if close_with == "q":
-            os.write(master, b"q")
+            os.write(master, b"dgq")
         else:
             process.send_signal(signal.SIGINT)
         async with asyncio.timeout(4):
             assert await process.wait() == 0
+        restored = termios.tcgetattr(slave)
+        # macOS can change EXTPROC on PTY attachment; verify the modes we own.
+        mask = termios.ECHO | termios.ICANON | termios.ISIG | termios.IEXTEN
+        assert restored[3] & mask == previous[3] & mask
+        assert restored[6][termios.VMIN] == previous[6][termios.VMIN]
+        assert restored[6][termios.VTIME] == previous[6][termios.VTIME]
     finally:
         if process is not None and process.returncode is None:
             process.kill()
             await process.wait()
+        os.close(ready_read)
+        os.close(ready_write)
         os.close(master)
         os.close(slave)
 
@@ -80,6 +93,19 @@ async def test_live_display_waits_for_child_ready_and_cleans_socket_directory(mo
 def test_live_display_validates_prometheus_endpoint():
     with pytest.raises(ValueError, match="prometheus-url"):
         LiveDisplay("http://user:secret@127.0.0.1:9090")
+
+
+def test_live_view_labels_committed_read_coverage_and_drops():
+    from rich.console import Console
+    snapshot = {"run_id": "run", "run_status": "running", "sequence": 75, "backlog": 25,
+        "updated_at": None, "load_at": None, "resources_at": None, "trials": {}, "counts": {},
+        "load": {}, "resources": {}, "writers": {}, "preview": {}, "final_metrics": {},
+        "gpu": {"state": "not_configured", "devices": []}, "notifications_dropped": 2}
+    console = Console(record=True, width=120)
+    console.print(render(snapshot, show_gpu=False))
+    output = console.export_text()
+    assert "已提交记录读取 75.0%" in output
+    assert "通知丢弃 2" in output
 
 
 async def test_tui_cleanup_failure_does_not_change_run_result(monkeypatch, capsys):

@@ -1,0 +1,6 @@
+loader:
+  plugin: hf-datasets
+  settings:
+    dataset: json
+    data_files: data/openai-responses-small.jsonl
+    split: train

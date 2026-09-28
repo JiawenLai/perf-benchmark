@@ -226,15 +226,33 @@ def render_report(run_id, results, path, grafana_url=""):
                 template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url)
             )
             evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
-            trial_evidence = [{"id": trial["trial_id"], "status": trial["status"], "execution_status": trial.get("execution_status"), "validity": trial.get("validity"),
-                               "preparation": trial["metadata"].get("preparation"),
-                               "graph_coverage": (trial.get("scheduling") or {}).get("graph_coverage", [])}
-                              for trial in results.trials(run_id)]
+            trial_evidence = []
+            for trial in results.trials(run_id):
+                validity = trial.get("validity") or {}
+                observations = {name: value for name, value, _unit in validity.get("observations", [])}
+                profile = trial.get("load_profile") or {}
+                target = next((profile[key] for key in ("target_concurrency", "max_active_sessions",
+                    "target_request_rate", "target_session_rate") if profile.get(key) is not None), None)
+                trial_evidence.append({"id": trial["trial_id"], "status": trial["status"],
+                    "execution_status": trial.get("execution_status"), "validity": validity,
+                    "target_pressure": target, "actual_pressure": observations.get("actual_pressure"),
+                    "scheduling": trial.get("scheduling") or {}, "repetition": trial.get("repetition"),
+                    "preparation": trial["metadata"].get("preparation"),
+                    "graph_coverage": (trial.get("scheduling") or {}).get("graph_coverage", [])})
             evidence_template = environment.from_string(
-                '<section><h2>实验条件、质量与图覆盖</h2><p>原始数据内容一致性未验证</p>'
+                '<section><h2>实验条件、质量与图覆盖</h2><p>{{ source_content }}</p>'
                 '<h3>实验条件</h3><pre style="white-space:pre-wrap">{{ evidence }}</pre>'
-                '<h3>Trial 资格与准备</h3><pre style="white-space:pre-wrap">{{ trials }}</pre></section>')
-            stream.write(evidence_template.render(evidence=orjson.dumps(evidence, option=orjson.OPT_INDENT_2).decode(),
+                '<h3>Trial 资格与压力</h3><table><tr><th>Trial</th><th>执行</th><th>负载资格</th>'
+                '<th>目标</th><th>实际</th><th>offered / admitted / completed</th><th>原因</th></tr>'
+                '{% for row in trial_rows %}<tr><td>{{ row.id }}</td><td>{{ row.execution_status }}</td>'
+                '<td>{{ row.validity.status or "未核实" }}</td><td>{{ row.target_pressure }}</td>'
+                '<td>{{ row.actual_pressure }}</td><td>{{ row.scheduling.offered_attempts }} / '
+                '{{ row.scheduling.admitted_attempts }} / {{ row.scheduling.completed_attempts }}</td>'
+                '<td>{{ row.validity.reasons }}</td></tr>{% endfor %}</table>'
+                '<h3>完整 Trial 证据</h3><pre style="white-space:pre-wrap">{{ trials }}</pre></section>')
+            stream.write(evidence_template.render(source_content=evidence.get("source_content", "原始数据内容一致性未验证"),
+                                                 evidence=orjson.dumps(evidence, option=orjson.OPT_INDENT_2).decode(),
+                                                 trial_rows=trial_evidence,
                                                  trials=orjson.dumps(trial_evidence, option=orjson.OPT_INDENT_2).decode()))
             cursor = None
             while True:

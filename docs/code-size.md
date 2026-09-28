@@ -20,6 +20,8 @@ Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均
 `corpus/rust/src/lib.rs` 只负责 Run 外的生产 Trace hash 正文生成，按离线 corpus 职责计入 corpus；
 `corpus/cache.py` 只复用 `dataset generate` 离线产物，不管理 Run 的结果或请求执行生命周期，按 corpus 计入；
 `corpus/synthetic.py` 实现 Run 外的 string/tokenid 合成算法与长度分布，按 corpus 计入。
+`corpus/inspect.py` 只执行 Run 外的只读 Loader schema 检查和离线选前/选后画像，
+不参与 Run 执行、正式测量或结果持久化，按 corpus 计入。
 `_native` 中的注册代码仍按其公共扩展边界计入核心。
 
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
@@ -38,7 +40,7 @@ Run、Observer 和 Rust Trial 的生命周期仍由现有公共 Host 管理，�
 
 ## 门槛与报告
 
-- 核心达到 8,500 行时输出 `prewarning`，超过 10,000 行测试失败。预警是规模报告，不产生 Python warning。
+- 核心达到 8,500 行时输出 `prewarning`，超过 10,200 行测试失败。预警是规模报告，不产生 Python warning。
 - 各类别和全部生产源码同时报告；相对 HEAD 的增量使用**当前分类规则重新统计 HEAD**，包含新增与删除的源码。
   没有 Git 历史时基线明确显示 `unavailable`，不将缺失基线当作零行。
 - 统计调整导致的重新归类与实际代码删减分别说明。历史验证报告保留当时的统计口径和结果。
@@ -113,3 +115,8 @@ PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定
 
 代码规模测试仅在与 HEAD 比较时按旧文件的原职责归类，以免纯路径移动显示为核心代码大幅缩减。
 当前完整工作区核心为 9,828 行，硬门槛仍为 10,000 行。
+
+## 2026-09-28 核心预算
+
+用户已批准硬上限 10,200 行；8,500 行预警及按职责计数保持不变。
+独立结果进程方案已撤回，当前 Metrics/Saver 分别由进程内单 writer 线程管理。

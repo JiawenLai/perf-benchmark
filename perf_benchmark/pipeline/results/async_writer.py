@@ -48,6 +48,7 @@ class AsyncBatchWriter(Generic[_Published]):
         self.closed = self._observed = False
         self.processing = self.processed = self.batch_seconds = 0
         self.submit_lock = Lock()
+        self.headroom = asyncio.Event()
 
     def enable_diagnostics(self) -> DiagnosticSource:
         self._observed = True
@@ -78,40 +79,44 @@ class AsyncBatchWriter(Generic[_Published]):
             self._raise_error()
             if self.closed:
                 raise RuntimeError("batch writer is closed")
-            if self.queue.qsize() < limit:
+            if self.queue.unfinished_tasks < limit:
                 return
-            await asyncio.sleep(0.001)
+            self.headroom.clear()
+            await self.headroom.wait()
 
     def submit_many(self, items: Collection[object]) -> None:
         if self.closed:
             raise RuntimeError("batch writer is closed")
         self._raise_error()
         with self.submit_lock:
-            if self.queue.qsize() + len(items) > self.queue.maxsize:
+            if self.queue.unfinished_tasks + len(items) > self.queue.maxsize:
                 self.rejection = BatchWriterOverloaded(
                     "background writer queue is full; measurement is invalid"
                 )
                 if self.on_error is not None and self.loop is not None:
                     self.loop.call_soon_threadsafe(self.on_error, str(self.rejection))
+                self._wake_waiters()
                 raise self.rejection
             for item in items:
                 self.queue.put_nowait(item)
         self._raise_error()
 
     async def flush(self) -> None:
-        await asyncio.to_thread(self.queue.join)
+        await self.call(tuple, after_error=True)
         self._raise_error()
 
     async def call(self, function: Callable[..., _Return], *args, after_error=False) -> _Return:
-        await (asyncio.to_thread(self.queue.join) if after_error else self.flush())
+        if self.task is None or self.task.done():
+            raise RuntimeError("batch writer is not running")
         command = _Call(function, args, Future(), after_error)
-        self.queue.put_nowait(command)
+        await asyncio.to_thread(self.queue.put, command)
         return await asyncio.wrap_future(command.future)
 
     async def close(self) -> None:
         if self.closed:
             return
         self.closed = True
+        self.headroom.set()
         failure: BaseException | None = None
         try:
             await self.flush()
@@ -164,9 +169,13 @@ class AsyncBatchWriter(Generic[_Published]):
         finally:
             for _ in batch:
                 self.queue.task_done()
+            if self.queue.unfinished_tasks < max(1, self.queue.maxsize // 4):
+                self._wake_waiters()
 
     def _execute(self, command) -> None:
         try:
+            if not command.future.set_running_or_notify_cancel():
+                return
             if not command.after_error:
                 self._raise_error()
             command.future.set_result(command.function(*command.args))
@@ -174,6 +183,8 @@ class AsyncBatchWriter(Generic[_Published]):
             command.future.set_exception(exc)
         finally:
             self.queue.task_done()
+            if self.queue.unfinished_tasks < max(1, self.queue.maxsize // 4):
+                self._wake_waiters()
 
     def _write_batch(self, items):
         self.processing = len(items)
@@ -186,9 +197,14 @@ class AsyncBatchWriter(Generic[_Published]):
             self.batch_seconds = perf_counter() - started
             self.processing = 0
 
+    def _wake_waiters(self):
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self.headroom.set)
+
     def _fail(self, error, message) -> None:
         if self.error is None:
             self.error = error
+            self._wake_waiters()
             if self.on_error is not None and self.loop is not None:
                 self.loop.call_soon_threadsafe(self.on_error, message)
 

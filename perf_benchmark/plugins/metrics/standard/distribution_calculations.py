@@ -31,7 +31,7 @@ _DISTRIBUTION_SOURCES = {
 }
 
 class DistributionCalculations:
-    def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started, *, request_only=False):
+    def _distribution_points(self, trial_id, window, start, end, succeeded, sessions_started, *, request_only=False, statistics=None):
         # One ranked aggregate over the latency/usage/session families. Cohorts stay
         # separate: request start for Turn statistics, Session start for Session stats.
         assert self.db is not None
@@ -40,6 +40,14 @@ class DistributionCalculations:
                   "SELECT *, min(ordinal) OVER (PARTITION BY session_id) AS first_ordinal "
                   "FROM turns WHERE trial_id=?")
         parameters = [trial_id, start, end] if request_only else [trial_id]
+        # Only trimmed means need a per-metric rank. Live timelines publish no
+        # trimmed means, so avoid sorting every sample for a discarded result.
+        ranking = (
+            "row_number() OVER (PARTITION BY metric ORDER BY value) AS rn, "
+            "count(*) OVER (PARTITION BY metric) AS n"
+            if statistics is None or "tm" in statistics else
+            "NULL::BIGINT AS rn, NULL::BIGINT AS n"
+        )
         rows = self.db.execute(
             f"""
             WITH trial AS (
@@ -63,8 +71,7 @@ class DistributionCalculations:
                             ELSE 'session_subsequent_turn_ttft' END, ttft
                 FROM cohort WHERE session_id IS NOT NULL
             ), ranked AS (
-                SELECT *, row_number() OVER (PARTITION BY metric ORDER BY value) AS rn,
-                          count(*) OVER (PARTITION BY metric) AS n
+                SELECT *, {ranking}
                 FROM samples WHERE value IS NOT NULL
             )
             SELECT metric, count(*), avg(value), stddev_samp(value), min(value), max(value),
@@ -154,6 +161,8 @@ class DistributionCalculations:
             ):
                 reason = "non_text_output"
             for statistic in definition.statistics:
+                if statistics is not None and statistic not in statistics:
+                    continue
                 value, unavailable = stats.get(statistic, (None, reason))
                 available = value is not None and _finite(value)
                 output.append(

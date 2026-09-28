@@ -28,15 +28,17 @@ def comparison_html(result, destination):
 <title>实验比较</title><style>body{font:16px system-ui;max-width:1100px;margin:3rem auto;padding:1rem}table{border-collapse:collapse;width:100%;margin:1rem 0}td,th{text-align:left;border-bottom:1px solid #ccc;padding:.6rem}pre{white-space:pre-wrap}</style>
 <h1>跨 Run 比较</h1><p>{{ result.baseline_run }} → {{ result.candidate_run }}</p>
 <p>{{ result.source_content }}；直接可比：{{ result.directly_comparable }}；负载有效：{{ result.load_qualified }}</p>
+<h2>重复资格</h2><pre>{{ repetitions }}</pre>
 <table><tr><th>指标</th><th>基线</th><th>候选</th><th>差值</th><th>判定</th></tr>
 {% for row in result.metrics %}<tr><td>{{ row.metric }} / {{ row.statistic }} / {{ row.window }}</td><td>{{ row.baseline }} {{ row.unit }}</td><td>{{ row.candidate }}</td><td>{{ row.delta }}</td><td>{{ row.decision }} {{ row.reason or '' }}</td></tr>{% endfor %}</table>
-<h2>条件</h2><table><tr><th>条件</th><th>基线</th><th>候选</th><th>允许变化</th></tr>{% for row in result.conditions %}<tr><td>{{ row.condition }}</td><td>{{ row.baseline }}</td><td>{{ row.candidate }}</td><td>{{ row.allowed_change }}</td></tr>{% endfor %}</table>
+<h2>条件</h2><table><tr><th>条件</th><th>基线</th><th>候选</th><th>已核实</th><th>允许变化</th></tr>{% for row in result.conditions %}<tr><td>{{ row.condition }}</td><td>{{ row.baseline }}</td><td>{{ row.candidate }}</td><td>{{ row.verified }}</td><td>{{ row.allowed_change }}</td></tr>{% endfor %}</table>
 <h2>质量关联</h2><pre>{{ quality }}</pre></html>''')
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name('.' + destination.name + '.' + uuid4().hex)
     try:
-        temporary.write_text(template.render(result=result, quality=json.dumps(result["quality"], ensure_ascii=False, indent=2)))
+        temporary.write_text(template.render(result=result, quality=json.dumps(result["quality"], ensure_ascii=False, indent=2),
+                                         repetitions=json.dumps(result["repetitions"], ensure_ascii=False, indent=2)))
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)

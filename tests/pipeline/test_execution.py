@@ -474,3 +474,70 @@ async def test_cancellation_closes_each_attempt_phase(phase, trial_context):
     assert engine.occupancy["in_flight"] == engine.occupancy["active_sessions"] == 0
     assert metrics.completed == ["turn-0"]
     await engine.close()
+
+
+@pytest.mark.parametrize("outcome", ["release", "cancel", "failure"])
+async def test_session_waits_for_result_headroom_before_producing_facts(trial_context, outcome):
+    entered, available = asyncio.Event(), asyncio.Event()
+    recorded = []
+
+    class WaitingMetrics(Metrics):
+        async def wait_for_headroom(self):
+            entered.set()
+            await available.wait()
+            if outcome == "failure":
+                raise RuntimeError("result writer failed")
+
+        def record_occupancy(self, *args):
+            recorded.append(args)
+
+    class Runtime:
+        async def prepare(self):
+            pass
+
+        async def prepare_attempt(self, value):
+            return value
+
+        async def execute_attempt(self, prepared, signal):
+            return AttemptResult(prepared.turn.id, prepared.attempt)
+
+        async def release(self, prepared):
+            pass
+
+        async def close_session(self, identifier):
+            pass
+
+        async def close(self):
+            pass
+
+    ctx = trial_context("scheduler")
+    sink = Sink()
+    engine = ExecutionEngine(ctx.domain_run, Runtime(), WaitingMetrics(), sink, ctx,
+                             _strategy(concurrency=1), resource_concurrency=1)
+    session = _session("turn")
+    await engine.open()
+    engine.open_ready_window(1)
+    task = asyncio.create_task(engine.run(session, _admission()))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        assert session.status == "pending"
+        assert not sink.sessions and not recorded
+        if outcome == "cancel":
+            ctx.cancellation.cancel("cancel while waiting for results")
+        else:
+            available.set()
+        if outcome == "failure":
+            with pytest.raises(RuntimeError, match="result writer failed"):
+                await task
+        else:
+            await asyncio.wait_for(task, 1)
+        if outcome != "release":
+            assert session.status == "pending"
+            assert not sink.sessions and not recorded
+        else:
+            assert session.status == "succeeded"
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await engine.close()

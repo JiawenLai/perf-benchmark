@@ -1,6 +1,7 @@
 """Body-free experiment conditions and external EvalScope association."""
 import json
 import math
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import yaml
@@ -31,7 +32,7 @@ def _location(value):
     return value
 
 
-def conditions(config, declarations):
+def conditions(config, declarations, base_dir: Path | None = None):
     if set(declarations) - {"deployment", "cache", "quantization", "template"}:
         raise ValueError("conditions supports deployment, cache, quantization and template identifiers")
     rows = {}
@@ -75,7 +76,13 @@ def conditions(config, declarations):
             raise ValueError(f"{key} must be a nonempty condition identifier")
         add(key, value, "declared")
     add("tokenizer_fingerprint", None)
-    return {"conditions": rows, "source_content": "原始数据内容一致性未验证"}
+    source = {"status": "unknown", "value": None}
+    if base_dir is not None and pipeline.get("loader", {}).get("plugin") == "hf-datasets":
+        from perf_benchmark.plugins.loader.hf_datasets import source_identity
+        source = source_identity(pipeline["loader"].get("settings", {}), base_dir)
+    rows["source_identity"] = source
+    return {"conditions": rows, "source_content":
+            "已核实固定来源身份" if source["status"] == "observed" else "原始数据内容一致性未验证"}
 
 
 def quality(settings, config, base) -> dict:

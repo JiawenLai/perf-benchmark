@@ -474,15 +474,25 @@ def _render_evidence(console, run_id, results, trials):
     quality = evidence.get("quality", {"status": "unverified"})
     table.add_row("质量关联", Text(quality["status"]), Text(str(quality)))
     console.print(table)
-    table = Table(title="Trial 有效性、准备和图覆盖")
+    table = Table(title="Trial 有效性、压力、交付和图覆盖")
     table.add_column("Trial")
     table.add_column("工具执行")
     table.add_column("负载资格")
+    table.add_column("目标 / 实际压力")
+    table.add_column("offered / admitted / completed")
     table.add_column("原因 / 覆盖")
     for trial in trials:
         validity = trial.get("validity") or {}
+        profile = trial.get("load_profile") or {}
+        scheduling = trial.get("scheduling") or {}
+        observations = {name: value for name, value, _unit in validity.get("observations", [])}
+        target = profile.get("target_concurrency") or profile.get("max_active_sessions") or profile.get("target_request_rate") or profile.get("target_session_rate")
+        actual = observations.get("actual_pressure", observations.get("request_offered", observations.get("session_offered")))
+        delivery = " / ".join(str(scheduling.get(key, "?")) for key in
+                              ("offered_attempts", "admitted_attempts", "completed_attempts"))
         coverage = (trial.get("scheduling") or {}).get("graph_coverage", [])
         table.add_row(Text(trial["trial_id"]), Text(str(trial.get("execution_status") or "unknown")), Text(validity.get("status", "unverified")),
-                      Text(str({"reasons": validity.get("reasons", []), "graph_coverage": coverage,
+                      Text(f"{target if target is not None else '?'} / {actual if actual is not None else '?'}"),
+                      Text(delivery), Text(str({"reasons": validity.get("reasons", []), "observations": observations, "graph_coverage": coverage,
                                 "preparation": trial["metadata"].get("preparation")})))
     console.print(table)

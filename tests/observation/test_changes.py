@@ -1,3 +1,5 @@
+
+from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
 from dataclasses import FrozenInstanceError, replace
 import sqlite3
@@ -12,7 +14,6 @@ from perf_benchmark.pipeline.contracts.results import (
     TurnResultRecord,
     TrialResultRecord,
 )
-from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 
 
