@@ -16,6 +16,8 @@
 | `native_driver.py` | Python 驱动的原生最小入口；不能当作纯 Rust 或正式 Run 上限 |
 | `result_pipeline.py`、`result_owner.py`、`result_storage.py` | 校准事实回放、单 owner 消费、完整 schema 存储容量隔离 |
 | `process_results.py`、`execution_diagnostics.py` | 新计划的诊断原型与采样；不加入产品配置/Coordinator |
+| `execution_workers.py` | 同一个 fixture 窗口的 1/2/4 执行进程隔离实验；丢弃结果，不作为完整容量验收 |
+| `external_load.py` | 可选 Locust/JMeter 对照；相同正文、窗口与响应校验，保留失败及资源采样；不增加产品依赖 |
 | `reports/` | 验证文档引用的原始数据、源码 hash 和覆盖率记录 |
 
 历史 Go 执行器报告继续作为 Rust 替换和测量结论的证据保留；文件名中的 Go 不代表当前生产后端。
@@ -50,6 +52,10 @@ Executor Python 执行链综合覆盖率 94.44%，通过既有 90% 门槛；主�
 
 C1000 当前证据、命令、失败轮次与未完成项目见 [数据通路报告](../docs/c1000-data-path-2026-09-29.md)。
 
+执行分片、Locust/JMeter 对照和请求补充采样见
+[执行拓扑验证](../docs/execution-topology-2026-09-29.md)。外部工具仅比较完整 HTTP 请求，
+不提供本项目的 TTFT/ITL、Attempt/Turn 持久化或正式压力资格。
+
 
 ## 身份分布校准
 
@@ -66,3 +72,7 @@ uv run python -m benchmarks.result_owner --requests 30000 --batch-size 100 --ide
 `--result-owner process`、`--writer-batch-size`、`--sqlite-checkpoint-pages` 等是隔离诊断选择，
 不改变正式运行配置。`--cprofile` 是侵入式调用剖析，不用于正式吞吐/延迟评分，
 也不提供 GIL 等待或逐线程 CPU 归因。HTTP 记录包含当前源文件及原生扩展摘要。
+
+结果消费/提交水位、跨帧输出组批与进程内单 SQLite writer 重叠实验见
+[结果进程验证](../docs/result-watermarks-2026-09-29.md)。短测改善不代表持续容量达标；
+该报告保留 120 秒未通过轮次，正式 Coordinator 尚未切换。

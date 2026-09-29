@@ -152,6 +152,7 @@ class Result:
     accuracy_errors: int = 0
     committed: int = 0
     committed_after: int = 0
+    last_final_turn_response_ns: int = 0
     fatal: str | None = None
     lag: list = field(default_factory=list)
     ttft: list = field(default_factory=list)
@@ -187,6 +188,7 @@ class Result:
         return self.start <= at < self.end
 
     def turn(self, turn, expected, streaming):
+        self.last_final_turn_response_ns = max(self.last_final_turn_response_ns, turn.measurements.request.response_completed_ns or 0)
         status = turn.status
         if status == "succeeded":
             self.succeeded += 1
@@ -519,8 +521,9 @@ async def monitor(result, queues):
     result.loop_cpu_end = thread_time_ns()
 
 
-async def client(args, url):
+async def client(args, url, *, start_window=None, samples=None):
     result = Result()
+    execution_probe = None
     process_probe = None
     observation_metrics = None
     refresh_stats = {}
@@ -641,7 +644,8 @@ async def client(args, url):
                 threshold = args.writer_headroom if args.writer_headroom is not None else max(1, capacity // 4)
                 sources = {}
                 if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
-                    sources["saver"] = configure(sink.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
+                    sources["saver"] = (sink.writer.configure(capacity, threshold) if owner is not None
+                                        else configure(sink.writer, capacity, threshold, diagnostics=args.writer_diagnostics))
                     sink.wait_for_headroom = sink.writer.wait_for_headroom
                 if owner is None:
                     metrics_runtime = await MetricsRuntime.create(
@@ -650,7 +654,8 @@ async def client(args, url):
                     )
                 resources.push_async_callback(close_resource, metrics_runtime)
                 if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
-                    sources["metrics"] = configure(metrics_runtime.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
+                    sources["metrics"] = (metrics_runtime.writer.configure(capacity, threshold) if owner is not None
+                                          else configure(metrics_runtime.writer, capacity, threshold, diagnostics=args.writer_diagnostics))
                 if args.writer_diagnostics:
                     def sample_capacity():
                         result.capacity_history.append({"at_ns": perf_counter_ns(),
@@ -717,9 +722,10 @@ async def client(args, url):
                 else:
                     await runtime.prepare()
             observe(runtime, result, args, raw_transport)
+            execution_probe = None
             if args.profile:
                 from benchmarks.execution_diagnostics import instrument
-                instrument(runtime, result)
+                execution_probe = instrument(runtime, result, engine)
             if args.discard_results:
                 from benchmarks.execution_diagnostics import discard_consumers
                 discard_consumers(metrics_runtime, sink)
@@ -728,7 +734,7 @@ async def client(args, url):
                     async def discard_session(session):
                         pass
                     sink.write_session = discard_session
-            if args.transport == "native-rust" and args.scenario != "raw":
+            if args.transport == "native-rust" and args.scenario != "raw" and start_window is None:
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from benchmarks.process_probe import ProcessProbe
 
@@ -927,10 +933,13 @@ async def client(args, url):
             stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
                 result.rss_initial = resident_mib()
-                async with control.post(
-                    url + "/control/start", json={"warmup": args.warmup, "duration": args.duration}
-                ) as response:
-                    window = await response.json()
+                if start_window is None:
+                    async with control.post(
+                        url + "/control/start", json={"warmup": args.warmup, "duration": args.duration}
+                    ) as response:
+                        window = await response.json()
+                else:
+                    window = await start_window()
                 result.start, result.end = window["start"], window["end"]
                 if process_probe:
                     process_probe.window(result.start, result.end)
@@ -1106,6 +1115,8 @@ async def client(args, url):
                         self.engine.record_scheduling(fact)
 
                     async def worker_started(self, index):
+                        if execution_probe is not None:
+                            execution_probe.worker_started(index)
                         await self.engine.worker_started(index)
 
                     async def worker_stopped(self, index):
@@ -1185,7 +1196,12 @@ async def client(args, url):
     duration = args.duration
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
     probe_stats = process_probe.stats if process_probe else None
+    if samples is not None:
+        samples.update(ttft=result.ttft, e2e=result.e2e, loop_lag=result.lag)
     return {
+        "window_ns": {"start": result.start, "end": result.end},
+        "last_final_turn_response_ns": result.last_final_turn_response_ns,
+        "execution_diagnostics": execution_probe.report() if execution_probe is not None else None,
         "scenario": args.scenario,
         "discard_results": args.discard_results,
         "result_owner": args.result_owner,
@@ -1359,7 +1375,7 @@ def run_isolated(args):
             client_tx.close()
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--identity-mode", choices=("random", "prepared"), default="random",
                         help="random retains the original fixture; prepared matches SessionStream trial/ordinal identities")
@@ -1416,6 +1432,11 @@ def main():
     parser.add_argument(
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
+    return parser
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
     if args.start_notifications and (args.transport != "native-rust" or args.scenario in {"raw", "native", "all"}):
         parser.error("--start-notifications requires a native-rust execution scenario")
@@ -1433,8 +1454,11 @@ def main():
         parser.error("require 1 <= writer-headroom <= writer-capacity")
     if (args.writer_capacity != 8192 or args.writer_headroom is not None or args.writer_diagnostics) and args.scenario != "full":
         parser.error("writer capacity experiments require --scenario full")
-    if args.result_owner == "process" and (args.scenario != "full" or args.profile or args.writer_diagnostics or args.discard_results or args.observation or args.live_tui or args.writer_capacity != 8192 or args.writer_headroom is not None):
+    if args.result_owner == "process" and (args.scenario != "full" or args.profile or args.discard_results or args.observation or args.live_tui):
         parser.error("process owner is an isolated diagnostic prototype")
+    if args.result_owner == "process" and (args.writer_capacity <= 2 * args.writer_batch_size or
+            (args.writer_headroom is not None and args.writer_headroom > args.writer_capacity - 2 * args.writer_batch_size)):
+        parser.error("process capacity must reserve two complete output batches")
     if args.discard_results and (args.scenario != "full" or args.observation or args.results_refresh or args.live_tui):
         parser.error("discard-results requires full without result consumers")
     if args.sqlite_cache_kib < 0 or (args.sqlite_cache_kib and args.result_owner != "process"):
