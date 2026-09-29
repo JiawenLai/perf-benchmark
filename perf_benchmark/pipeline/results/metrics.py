@@ -5,7 +5,7 @@ import logging
 
 from perf_benchmark.core.models import (
     LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements,
-    freeze_snapshot, thaw_snapshot,
+    freeze_snapshot,
 )
 from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import MetricsContext
@@ -51,21 +51,21 @@ def _computed(fact: TurnFact | SessionFact, metrics):
                 LifecycleMeasurements(fact.started_ns, fact.completed_ns),
                 fact.target_ns, fact.offered_ns, fact.admitted_ns,
             ),
-            metadata=thaw_snapshot(fact.metadata), metrics=metrics,
+            metadata=fact.metadata, metrics=metrics,
         )
     request = RequestMeasurements(**{name: getattr(fact, source) for name, source in _REQUEST_FIELDS.items()})
     if isinstance(fact, AttemptFact):
         assert fact.session_id is not None
         return ComputedAttemptResult(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
-            request, dict(fact.usage), metrics, fact.scenario_passed, fact.trigger_ns,
-            fact.decision_ns, fact.applied_ns, thaw_snapshot(fact.plan),
+            request, fact.usage, metrics, fact.scenario_passed, fact.trigger_ns,
+            fact.decision_ns, fact.applied_ns, fact.plan,
             output_timestamps_ns=tuple(sample[1] for sample in fact.response_samples[:512])
             if fact.trace_context is not None and fact.trace_context.sampled else (),
         )
     return ComputedTurnResult(
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedTurnResult]},
-        metadata=thaw_snapshot(fact.metadata), usage=dict(fact.usage),
+        metadata=fact.metadata, usage=fact.usage,
         measurements=TurnMeasurements(
             LifecycleMeasurements(fact.turn_started_ns, fact.turn_completed_ns),
             request, fact.total_started_ns, fact.eligibility_started_ns, fact.eligibility_finished_ns,

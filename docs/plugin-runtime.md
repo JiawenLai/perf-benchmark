@@ -151,7 +151,10 @@ Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接�
 Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
 PyO3 暴露同步 submit/cancel、PreparedBody，以及每个 Attempt 独立的 started/result/settled
-异步通知。实际 HTTP 任务由共享 Tokio 运行时执行，每个 Trial 独立持有任务和连接池。
+异步通知。实际 HTTP 任务在进程内专用 Tokio 运行时执行，每个 Trial 独立持有任务和连接池。
+Python 结果转换、通知和正文导出释放使用 PyO3 桥接运行时，避免这些任务等待 GIL 时阻塞
+HTTP socket 读取和计时。两个运行时跨 Trial 复用；不增加结果进程或事实队列。
+submit 直接启动 HTTP 任务；桥接任务等待其完成与正文引用释放，再发出 settled 通知。
 协议结果冻结后立即通过该 Attempt 的 result 通知交付；started 在请求开始时单独通知。
 Python 等待被取消不会取消结果通知本身；取消 handle 后只等待该 Attempt 的资源释放。
 成功请求的连接清理和 buffer lease 释放在结果交付后继续进行，settled 通知资源可回收。
@@ -302,6 +305,8 @@ class MetricsPlugin:
 公共 `MetricsRuntime` 独占容量 8,192 的记录队列、单 owner thread、每批最多 100 条、首条后最多
 等待 100 ms、identity 完整性校验、`ComputedResultBatch` 组装、结果发布和故障传播。Backend 不接收
 可变 Domain 对象，也不控制队列或发布。
+`ComputedResultBatch` 直接沿用 MeasurementFact 中已冻结的 metadata、usage 和 plan，不先解冻再复制；
+新计算的 metrics 与 measurements 仍由 Saver Host 在跨线程交接前生成独立的不可变快照。
 
 余量等待通过 `wait_for_results` 检查下游 Saver，再检查 Metrics。Session 启动及请求准入等待可取消，
 不在 HTTP 收流路径等待写库。两个 writer 各自单线程拥有 backend；容量计入排队与正在处理的记录。
@@ -327,6 +332,9 @@ Host 在关闭前确认这些补记提交，不重新执行 Exporter。
 Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` 复用这些记录，
 `ResultChange` 显式携带 `sequence/key/record/version/run_id/trial_id`，不暴露 SQLite 表名和行字典。
 请求结果中的 measurements 与 scalar metrics 使用公开的嵌套 snapshot 类型；容器深度冻结。
+SQLite 仅在落库边界对嵌套字段编码 JSON；先校验原值，再由 orjson 按需适配当前不可变容器，
+不预先复制整棵 dict/list 树。保留字符串长度、有限数值、字段/凭据限制和 JSON key 排序；
+排序保证重复终态记录的字节级冲突检查稳定。
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/

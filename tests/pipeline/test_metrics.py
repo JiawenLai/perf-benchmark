@@ -175,7 +175,9 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         assert backend.trial_fact is fact
         assert len(batches) == 1  # finalize waits for publication, not just backend consumption.
         batch = batches[0]
-        assert batch.turns[0].metadata == {"nested": {"values": [1, 2]}}
+        assert batch.turns[0].metadata == {"nested": {"values": (1, 2)}}
+        with pytest.raises(TypeError):
+            batch.turns[0].metadata["nested"]["values"] = ()
         assert batch.turns[0].measurements.request.started_ns == 2
         assert batch.turns[0].usage == {"completion_tokens": 3}
         attempt = batch.attempts[0]

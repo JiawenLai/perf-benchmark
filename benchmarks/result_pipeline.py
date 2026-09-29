@@ -58,7 +58,7 @@ def facts(count):
                           start, start, start, start, end, 1)
 
 
-async def replay(count):
+async def replay(count, profile=False):
     # Build identical immutable facts before timing the consumers.
     records = tuple(facts(count))
     kinds = dict(Counter(type(item).__name__ for item in records))
@@ -80,24 +80,33 @@ async def replay(count):
                 await saver.writer.wait_for_headroom()
                 await saver.write_session(Session(id=f"session-{i}", trial_id=trial.id, turns=[]))
             await saver.writer.flush()
-            started, cpu = perf_counter(), process_time()
-            peaks = {"metrics": 0, "saver": 0}
-            for offset in range(0, len(records), 100):
-                await metrics.writer.wait_for_headroom()
-                await saver.writer.wait_for_headroom()
-                metrics.writer.submit_many(records[offset:offset + 100])
-                for name, writer in (("metrics", metrics.writer), ("saver", saver.writer)):
-                    peaks[name] = max(peaks[name], writer.queue.qsize())
-            await metrics.writer.flush()
-            await metrics.writer.call(lambda: metrics.backend._flush_pending(force=True))
-            await saver.writer.flush()
-            elapsed, cpu = perf_counter() - started, process_time() - cpu
+            diagnostics = {}
+            async with AsyncExitStack() as sampling:
+                if profile:
+                    from benchmarks.result_diagnostics import start, stop
+                    profiler = await saver.writer.call(start, saver)
+
+                    async def capture():
+                        diagnostics.update(await saver.writer.call(stop, profiler, saver, after_error=True))
+                    sampling.push_async_callback(capture)
+                started, cpu = perf_counter(), process_time()
+                peaks = {"metrics": 0, "saver": 0}
+                for offset in range(0, len(records), 100):
+                    await metrics.writer.wait_for_headroom()
+                    await saver.writer.wait_for_headroom()
+                    metrics.writer.submit_many(records[offset:offset + 100])
+                    for name, writer in (("metrics", metrics.writer), ("saver", saver.writer)):
+                        peaks[name] = max(peaks[name], writer.queue.qsize())
+                await metrics.writer.flush()
+                await metrics.writer.call(lambda: metrics.backend._flush_pending(force=True))
+                await saver.writer.flush()
+                elapsed, cpu = perf_counter() - started, process_time() - cpu
             persisted = await asyncio.to_thread(read_counts, path)
             assert persisted == {name: count for name in ("turns", "attempts", "sessions")}, persisted
         return {"requests": count, "facts": len(records), "fact_types": kinds,
                 "seconds": elapsed, "cpu_seconds": cpu, "requests_s": count / elapsed,
                 "facts_s": len(records) / elapsed, "sampled_queue_peaks": peaks,
-                "persisted": persisted, "http_capacity_claim": False}
+                "persisted": persisted, "http_capacity_claim": False, "diagnostics": diagnostics}
 
 
 def read_counts(path):
@@ -109,7 +118,8 @@ def read_counts(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--requests", type=int, default=10_000)
+    parser.add_argument("--profile", action="store_true")
     args = parser.parse_args()
     if args.requests <= 0:
         parser.error("requests must be positive")
-    print(json.dumps(asyncio.run(replay(args.requests)), sort_keys=True))
+    print(json.dumps(asyncio.run(replay(args.requests, args.profile)), sort_keys=True))

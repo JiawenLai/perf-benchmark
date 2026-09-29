@@ -161,6 +161,7 @@ class Result:
     )
     writer_records: dict = field(default_factory=dict)
     writer_history: list = field(default_factory=list)
+    capacity_history: list = field(default_factory=list)
     trial_validity: dict | None = None
     cpu_start: int = 0
     cpu_end: int = 0
@@ -618,11 +619,37 @@ async def client(args, url):
                     cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
                 )
                 resources.push_async_callback(close_resource, sink)
+                from benchmarks.writer_capacity import configure
+                capacity = args.writer_capacity
+                threshold = args.writer_headroom if args.writer_headroom is not None else max(1, capacity // 4)
+                sources = {}
+                if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
+                    sources["saver"] = configure(sink.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
+                    sink.wait_for_headroom = sink.writer.wait_for_headroom
                 metrics_runtime = await MetricsRuntime.create(
                     cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
                     publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
                 resources.push_async_callback(close_resource, metrics_runtime)
+                if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
+                    sources["metrics"] = configure(metrics_runtime.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
+                if args.writer_diagnostics:
+                    def sample_capacity():
+                        result.capacity_history.append({"at_ns": perf_counter_ns(),
+                            **{name: source() for name, source in sources.items()}})
+
+                    async def sample_capacity_loop():
+                        while True:
+                            sample_capacity()
+                            await asyncio.sleep(1)
+
+                    capacity_task = asyncio.create_task(sample_capacity_loop())
+                    async def stop_capacity_sampling():
+                        capacity_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await capacity_task
+                        sample_capacity()
+                    resources.push_async_callback(stop_capacity_sampling)
                 if observation:
                     await observation.start(sink, {
                         "plugin": "sqlite", "settings": {"path": str(root / "results.db")},
@@ -1147,6 +1174,11 @@ async def client(args, url):
         "transport": "python" if args.scenario == "raw" else "native-rust",
         "execution_architecture": "python" if args.scenario == "raw" else "pyo3-in-process",
         "writer_batch_size": args.writer_batch_size,
+        "writer_capacity": args.writer_capacity,
+        "writer_headroom": args.writer_headroom,
+        "writer_diagnostics": args.writer_diagnostics,
+        "capacity_history": [dict(row, since_start_s=(row["at_ns"] - result.start) / 1e9)
+                             for row in result.capacity_history],
         "requests_s": result.requests / duration,
         "events_s": result.events / duration,
         "network_reads_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.reads / duration,
@@ -1304,6 +1336,9 @@ def main():
         ),
         default="none",
     )
+    parser.add_argument("--writer-capacity", type=int, default=8192, help="benchmark-only record capacity")
+    parser.add_argument("--writer-headroom", type=int, help="benchmark-only admission wait threshold; default capacity/4")
+    parser.add_argument("--writer-diagnostics", action="store_true", help="instrument producer/consumer counts and waiting; diagnostic runs only")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument(
         "--cprofile", action="store_true", help="also enable intrusive call profiling"
@@ -1333,6 +1368,10 @@ def main():
         parser.error("--live-tui requires --observation")
     if args.observation and (args.scenario != "full" or args.transport != "native-rust"):
         parser.error("--observation requires --scenario full --transport native-rust")
+    if args.writer_capacity < 1 or (args.writer_headroom is not None and not 1 <= args.writer_headroom <= args.writer_capacity):
+        parser.error("require 1 <= writer-headroom <= writer-capacity")
+    if (args.writer_capacity != 8192 or args.writer_headroom is not None or args.writer_diagnostics) and args.scenario != "full":
+        parser.error("writer capacity experiments require --scenario full")
     args.profile |= args.cprofile
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")

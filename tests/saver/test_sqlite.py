@@ -445,3 +445,35 @@ async def test_invalid_nested_fact_preserves_prior_commit(
         with pytest.raises(error, match=message):
             await sink.close()
     assert (await asyncio.to_thread(reader_summary, database, run.id))['trial_count'] == 1
+
+
+async def test_canonical_json_from_immutable_nested_containers(tmp_path, stage_context):
+    from dataclasses import dataclass
+    from types import MappingProxyType
+    from typing import NamedTuple
+    from perf_benchmark.pipeline.contracts.results import MeasurementRecord
+
+    class Pair(NamedTuple):
+        left: int
+        right: int
+
+    @dataclass(frozen=True)
+    class Detail:
+        z: object
+        a: float
+
+    value = MappingProxyType({'z': Detail(Pair(2, 3), 1.25), 'a': (None, True, '中文')})
+    run = Run(name='canonical-json')
+    path = tmp_path / 'canonical.db'
+    sink = await SaverRuntime.create(SQLiteSaver({'path': str(path)}), run,
+                                     stage_context('saver', run=run))
+    try:
+        sink.writer.submit(MeasurementRecord(run.id, 'run', run.id, 'test', value))
+        await sink.flush()
+        with sqlite3.connect(path) as db:
+            encoded = db.execute("SELECT value_json FROM measurements WHERE name='test'").fetchone()[0]
+        assert encoded == '{"a":[null,true,"中文"],"z":{"a":1.25,"z":[2,3]}}'
+        assert isinstance(value['z'].z, Pair)
+        assert value['a'] == (None, True, '中文')
+    finally:
+        await sink.close()

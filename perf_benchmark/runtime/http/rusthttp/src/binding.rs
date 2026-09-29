@@ -4,7 +4,6 @@ use crate::{
     types::{Command, Outcome},
     Decoder,
 };
-use futures_util::FutureExt;
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
@@ -14,14 +13,16 @@ use pyo3::{
 };
 use std::{
     collections::HashMap,
-    panic::AssertUnwindSafe,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
+
+// HTTP polling must never share workers with callbacks that acquire the GIL.
+static HTTP_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, std::io::Error>> = OnceLock::new();
 
 type Factory = fn(&Command) -> Box<dyn Decoder>;
 #[pyclass(module = "perf_benchmark._native")]
@@ -115,6 +116,15 @@ impl NativeTrial {
         if state.closed {
             return Err(PyRuntimeError::new_err("native trial is closed"));
         }
+        let network = HTTP_RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .thread_name("perf-http")
+                    .enable_all()
+                    .build()
+            })
+            .as_ref()
+            .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
         let mut body = body
             .body
             .take()
@@ -146,30 +156,29 @@ impl NativeTrial {
         let task_settled = settled_done.clone();
         let inner = self.inner.clone();
         let token = cancel.clone();
+        let started = if command.notify_start {
+            Some(start_tx)
+        } else {
+            drop(start_tx);
+            None
+        };
+        let request_segments = std::mem::take(&mut body.segments);
+        let executing = inner.clone();
+        let execution = network.spawn(async move {
+            let decoder = (executing.factory)(&command);
+            executing
+                .http
+                .execute(
+                    &command,
+                    request_segments,
+                    decoder,
+                    token,
+                    started,
+                    result_tx,
+                )
+                .await
+        });
         pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
-            let started = if command.notify_start {
-                Some(start_tx)
-            } else {
-                drop(start_tx);
-                None
-            };
-            let request_segments = std::mem::take(&mut body.segments);
-            let executing = inner.clone();
-            let execution = AssertUnwindSafe(async move {
-                let decoder = (executing.factory)(&command);
-                executing
-                    .http
-                    .execute(
-                        &command,
-                        request_segments,
-                        decoder,
-                        token,
-                        started,
-                        result_tx,
-                    )
-                    .await
-            })
-            .catch_unwind();
             tokio::pin!(execution);
             let mut result_rx = result_rx;
             let (outcome, delivered) = tokio::select! {

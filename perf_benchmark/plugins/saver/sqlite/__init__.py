@@ -13,6 +13,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any, cast
 
+from types import MappingProxyType
+
 import orjson
 
 from perf_benchmark.core.models import freeze_snapshot
@@ -671,15 +673,34 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
 def _encode_row(row: tuple) -> tuple:
     values = []
     for value in row:
-        value = _plain(value)
-        if isinstance(value, (dict, list)):
-            value = orjson.dumps(value, option=orjson.OPT_SORT_KEYS).decode()
+        if _validate_value(value):
+            value = _json_dump(value)
         values.append(value)
     return tuple(values)
 
 
 def _json_text(value: object) -> str:
-    return orjson.dumps(_plain(value), option=orjson.OPT_SORT_KEYS).decode()
+    _validate_value(value)
+    return _json_dump(value)
+
+
+def _json_dump(value):
+    # Adapt only the container currently visited by orjson; do not materialize
+    # another recursive dict/list tree before encoding immutable records.
+    return orjson.dumps(value, default=_json_container,
+                        option=orjson.OPT_SORT_KEYS | orjson.OPT_PASSTHROUGH_DATACLASS).decode()
+
+
+def _json_container(value):
+    if isinstance(value, tuple):
+        return list(value)
+    if type(value) is MappingProxyType:
+        return value.copy()
+    if isinstance(value, Mapping):
+        return dict(value)
+    if is_dataclass(value):
+        return {name: getattr(value, name) for name in _field_names(type(value))}
+    raise TypeError(f"fact contains unsupported {type(value).__name__}")
 
 
 _FORBIDDEN_FIELDS = frozenset(
@@ -714,31 +735,37 @@ def _field_names(kind):
     return tuple(item.name for item in fields(kind))
 
 
-def _plain(value):
-    """Validate and materialize JSON values in one traversal."""
-    if value is None or isinstance(value, (bool, int)):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError("fact contains a non-finite number")
-        return value
+def _validate_value(value):
+    """Validate facts without allocating a second JSON container tree."""
+    kind = type(value)
+    if value is None or kind is bool or kind is int:
+        return
     if isinstance(value, str):
         if len(value) > 4096:
             raise ValueError("fact string exceeds 4096 characters")
-        return value
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("fact contains a non-finite number")
+        return
     if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    if isinstance(value, Mapping):
-        output = {}
+        for item in value:
+            _validate_value(item)
+        return True
+    if kind is dict or kind is MappingProxyType or isinstance(value, Mapping):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError("fact keys must be strings")
             if key.lower() in _FORBIDDEN_FIELDS:
                 raise ValueError(f"fact contains body field or credential: {key.lower()}")
-            output[key] = _plain(item)
-        return output
+            _validate_value(item)
+        return True
     if is_dataclass(value):
-        return {name: _plain(getattr(value, name)) for name in _field_names(type(value))}
+        for name in _field_names(type(value)):
+            _validate_value(getattr(value, name))
+        return True
+    if isinstance(value, int):
+        return
     raise TypeError(f"fact contains unsupported {type(value).__name__}")
 
 
