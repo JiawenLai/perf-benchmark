@@ -163,9 +163,9 @@ def child(pipe, setup):
             sink.connection = TimedConnection(sink.connection)
             encode = sqlite._encode_row
             stats['encoding_cpu'] = stats['encoding_seconds'] = 0.
-            def timed_encode(row):
+            def timed_encode(row, kind=None):
                 started, cpu = perf_counter(), thread_time()
-                result = encode(row)
+                result = encode(row, kind)
                 stats['encoding_cpu'] += thread_time() - cpu
                 stats['encoding_seconds'] += perf_counter() - started
                 return result
@@ -176,7 +176,7 @@ def child(pipe, setup):
                     rows = defaultdict(list)
                     for record in records:
                         kind, payload = sqlite._database_row(run.id, record)
-                        rows[kind].append(sqlite._encode_row(payload))
+                        rows[kind].append(sqlite._encode_row(payload, kind))
                     with sink.connection:
                         for kind, (prefix, placeholders, suffix) in sink.statements.items():
                             if rows[kind]:

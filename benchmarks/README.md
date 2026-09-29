@@ -76,3 +76,12 @@ uv run python -m benchmarks.result_owner --requests 30000 --batch-size 100 --ide
 结果消费/提交水位、跨帧输出组批与进程内单 SQLite writer 重叠实验见
 [结果进程验证](../docs/result-watermarks-2026-09-29.md)。短测改善不代表持续容量达标；
 该报告保留 120 秒未通过轮次，正式 Coordinator 尚未切换。
+
+`result_storage` 使用当前 Saver 的正式编码；删除不经 ResultReader 验证的旧 `--metric-layout` 原型。
+`--page-size 4096/8192/16384` 只作用于新建的临时诊断数据库，`--identity-order prepared` 与执行 ID 对齐。
+比较页面时用 `--checkpoint-pages` 保持相同字节阈值，例如 4 KiB × 8192 页与 8 KiB × 4096 页。
+`client_saturation --writer-diagnostics` 另外在 Run 结束后读取 SQLite `dbstat`，报告表/索引的有效载荷与空闲页面字节；
+不在 HTTP 测量窗口扫描数据库。
+
+紧凑指标、页面布局、三对交替与控制组的全部记录见
+[结果编码与页面验证](../docs/result-encoding-2026-09-29.md)。

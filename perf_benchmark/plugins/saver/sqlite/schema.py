@@ -5,7 +5,7 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 16
+ARTIFACT_SCHEMA_VERSION = 17
 MEASUREMENT_CONTRACT = "standard-window-v8"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
@@ -17,7 +17,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (16, 'standard-window-v8');
+INSERT INTO artifact_meta VALUES (17, 'standard-window-v8');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
 CREATE TABLE result_changes(
@@ -116,6 +116,8 @@ class ResultDatabase:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as connection:
+            # Set before WAL/schema creation; never rebuild an existing result file.
+            connection.execute("PRAGMA page_size=8192")
             _configure(connection)
             _initialize(connection)
 
@@ -134,6 +136,8 @@ def _configure(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA busy_timeout=30000")
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA synchronous=NORMAL")
+    # Retain the previous ~4 MiB automatic-checkpoint budget with 8 KiB pages.
+    connection.execute("PRAGMA wal_autocheckpoint=500")
 
 
 def _initialize(connection: sqlite3.Connection) -> None:

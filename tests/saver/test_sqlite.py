@@ -3,7 +3,6 @@ from tests.result_records import frozen_record
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
-import json
 import sqlite3
 
 import pytest
@@ -80,11 +79,8 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
         await asyncio.wait_for(visible(), 5)
         assert trial.status == "running"
 
-        def read_result():
-            with sqlite3.connect(database) as db:
-                return db.execute("SELECT metrics_json FROM turns").fetchone()[0]
-
-        values = json.loads(await asyncio.to_thread(read_result))
+        reader = await asyncio.to_thread(SQLiteResultReader, database)
+        values = (await asyncio.to_thread(reader.turn_records, run.id))[0]['metrics']
         assert values["e2e"]["statistics"]["value"] == 0.25
         trial.finish()
         trial.status = "succeeded"
@@ -385,7 +381,7 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
         SQLiteResultReader(database)
 
 
-@pytest.mark.parametrize("version", [5, 6, 7])
+@pytest.mark.parametrize("version", [5, 6, 7, 16])
 def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -> None:
     database = tmp_path / f"schema-{version}.db"
     ResultDatabase(database)

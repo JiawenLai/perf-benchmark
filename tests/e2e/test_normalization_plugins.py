@@ -666,8 +666,8 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
     cancellation = CancellationToken()
 
     def committed():
-        with sqlite3.connect(database) as connection:
-            return connection.execute("SELECT status,metrics_json FROM turns").fetchall()
+        reader = SQLiteResultReader(database)
+        return reader.turn_records(reader.run_ids()[0])
 
     task = asyncio.create_task(
         Coordinator(hook_registry=hooks).execute(
@@ -686,8 +686,8 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
 
         rows = await asyncio.wait_for(wait_for_first_result(), 5)
         assert not task.done()
-        assert rows[0][0] == "succeeded"
-        assert json.loads(rows[0][1])["e2e"]["availability"] == "available"
+        assert rows[0]["status"] == "succeeded"
+        assert rows[0]["metrics"]["e2e"]["availability"] == "available"
         if cancel:
             cancellation.cancel("user cancellation")
         else:

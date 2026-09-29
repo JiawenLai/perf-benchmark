@@ -5,8 +5,23 @@ to the thread that enabled it. SQL wall times include scheduling/GIL waits.
 """
 import cProfile
 import pstats
+import sqlite3
+from contextlib import closing
 from collections import defaultdict
 from time import perf_counter, thread_time
+
+
+def database_layout(path):
+    """Post-run allocated/payload/free bytes per SQLite table or index."""
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as connection:
+        try:
+            rows = connection.execute(
+                'SELECT name,count(*),sum(pgsize),sum(payload),sum(unused) FROM dbstat GROUP BY name'
+            ).fetchall()
+        except sqlite3.OperationalError as error:
+            return {'unavailable': str(error)}
+        return {name: dict(pages=pages, allocated_bytes=size, payload_bytes=payload, unused_bytes=unused)
+                for name, pages, size, payload, unused in rows}
 
 
 def source_identity():
@@ -77,10 +92,10 @@ def start(runtime):
     original = sqlite._encode_row
     encoding = dict(calls=0, seconds=0., cpu_seconds=0.)
 
-    def encode(row):
+    def encode(row, kind=None):
         started, cpu = perf_counter(), thread_time()
         try:
-            return original(row)
+            return original(row, kind)
         finally:
             encoding["calls"] += 1
             encoding["seconds"] += perf_counter() - started

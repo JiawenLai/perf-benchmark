@@ -1193,6 +1193,10 @@ async def client(args, url, *, start_window=None, samples=None):
                     except Exception as exc:
                         observation_metrics = f"unavailable: {type(exc).__name__}"
         database_bytes = sum(path.stat().st_size for path in root.glob("results.db*"))
+        database_pages = None
+        if args.writer_diagnostics and (root / "results.db").exists():
+            from benchmarks.result_diagnostics import database_layout
+            database_pages = await asyncio.to_thread(database_layout, root / "results.db")
     duration = args.duration
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
     probe_stats = process_probe.stats if process_probe else None
@@ -1260,6 +1264,7 @@ async def client(args, url, *, start_window=None, samples=None):
         / (1024**2 if sys.platform == "darwin" else 1024),
         "rss_high_water_samples_mib": result.rss_samples,
         "result_database_bytes": database_bytes,
+        "result_database_layout": database_pages,
         "rss_before_mib": result.rss_initial,
         "rss_after_cleanup_mib": resident_mib(),
         "ttft_p99_ms": percentile(result.ttft),

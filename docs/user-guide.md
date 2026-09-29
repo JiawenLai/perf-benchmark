@@ -497,7 +497,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 16，measurement contract 为 `standard-window-v8`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 17，measurement contract 为 `standard-window-v8`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
 
 ## 11. 进阶能力索引
 

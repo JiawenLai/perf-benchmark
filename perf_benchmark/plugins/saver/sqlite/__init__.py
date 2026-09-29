@@ -70,11 +70,7 @@ _CHANGE_RECORDS = {
 
 
 def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str | None]:
-    values = {
-        name[:-5] if name.endswith("_json") else name:
-        orjson.loads(row[name]) if name.endswith("_json") and row[name] is not None else row[name]
-        for name in row.keys()
-    }
+    values = _decoded_row(row)
     run_id, trial_id = values["run_id"], values.get("trial_id")
     if values.get("scope") == "trial":
         trial_id = values["scope_id"]
@@ -545,7 +541,7 @@ class _SQLiteBackend:
         rows: dict[str, list[tuple]] = defaultdict(list)
         for item in records:
             kind, payload = _database_row(self.run.id, item)
-            rows[kind].append(_encode_row(payload))
+            rows[kind].append(_encode_row(payload, kind))
         assert self.connection is not None
         with self.connection:
             for kind, (prefix, placeholders, suffix) in self.statements.items():
@@ -677,10 +673,44 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
     raise TypeError(f"unsupported Saver record: {type(item).__name__}")
 
 
-def _encode_row(row: tuple) -> tuple:
+@cache
+def _metric_column(kind):
+    record = {"session": SessionResultRecord, "turn": TurnResultRecord, "attempt": AttemptResultRecord}.get(kind)
+    return _field_names(record).index("metrics") if record is not None else None
+
+
+# Schema 17 fixed layout; only the SQLite boundary uses positional metrics.
+_METRIC_FIELDS = ("unit", "availability", "unavailable_reason", "source", "statistics", "formula_version")
+
+
+def _encode_metrics(metrics):
+    _validate_value(metrics)
+    values = {}
+    for name, metric in metrics.items():
+        if type(metric) is not ScalarMetricRecord:
+            raise TypeError("persisted metrics require ScalarMetricRecord")
+        values[name] = (metric.unit, metric.availability, metric.unavailable_reason,
+                        metric.source, metric.statistics, metric.formula_version)
+    return _json_dump(values)
+
+
+def _decode_metrics(value):
+    metrics = orjson.loads(value)
+    result = {}
+    for name, fields_ in metrics.items():
+        if type(fields_) is not list or len(fields_) != len(_METRIC_FIELDS):
+            raise ValueError("invalid schema 17 scalar metric layout")
+        result[name] = dict(zip(_METRIC_FIELDS, fields_))
+    return result
+
+
+def _encode_row(row: tuple, kind=None) -> tuple:
     values = []
-    for value in row:
-        if _validate_value(value):
+    metric_column = _metric_column(kind)
+    for index, value in enumerate(row):
+        if index == metric_column:
+            value = _encode_metrics(value)
+        elif _validate_value(value):
             value = _json_dump(value)
         values.append(value)
     return tuple(values)
@@ -765,7 +795,8 @@ def _validate_value(value):
 def _decoded_row(row):
     return {
         key[:-5] if key.endswith("_json") else key:
-        orjson.loads(row[key]) if key.endswith("_json") else row[key]
+        _decode_metrics(row[key]) if key == "metrics_json" else
+        orjson.loads(row[key]) if key.endswith("_json") and row[key] is not None else row[key]
         for key in row.keys()
     }
 
