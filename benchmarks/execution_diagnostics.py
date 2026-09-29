@@ -48,4 +48,3 @@ def discard_consumers(metrics, saver):
                      for f in facts if not isinstance(f, OccupancyFact))
     metrics.backend.consume = consume
     saver.backend.write_batch = lambda records: None
-
