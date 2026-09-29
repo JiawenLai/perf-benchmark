@@ -275,7 +275,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 15 与 `standard-window-v8` measurement contract。schema 15 独立保存 typed
+artifact schema version 16 与 `standard-window-v8` measurement contract。schema 16 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
@@ -344,7 +344,7 @@ worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/诊断时间随 Metrics →
 Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 15 / observation-v1 与 standard-window-v8 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 16 / observation-v1 与 standard-window-v8 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。

@@ -70,7 +70,7 @@ async def execution(
     run.prepare()
     run.start()
     ctx = run_context("scheduler", settings, run)
-    trial = Trial(parameters={"load_profile": {"mode": "multi-turn-closed-loop"}})
+    trial = Trial(parameters={"load_profile": {"mode": "multi-turn-closed-loop"}}, id="trial-fixture-73")
     run.register_trial(trial)
     trial.start()
     turns = []

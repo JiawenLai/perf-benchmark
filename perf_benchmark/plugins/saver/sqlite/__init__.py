@@ -43,6 +43,8 @@ from perf_benchmark.pipeline.contracts.results import (
     TrialFactRecord,
     TrialResultRecord,
     TurnResultRecord,
+    ScalarMetricRecord,
+    FORBIDDEN_FACT_FIELDS,
 )
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend
 from perf_benchmark.pipeline.context import SaverContext
@@ -100,7 +102,11 @@ def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
             values["id"] = values[table[:-1] + "_id"]
         if values.get("scenario_passed") is not None:
             values["scenario_passed"] = bool(values["scenario_passed"])
-        record = record_type(**freeze_snapshot({name: values[name] for name in _field_names(record_type)}))
+        frozen = dict(freeze_snapshot({name: values[name] for name in _field_names(record_type)}))
+        if table in {"sessions", "turns", "attempts"}:
+            frozen["metrics"] = MappingProxyType({name: ScalarMetricRecord(**value)
+                                                 for name, value in values["metrics"].items()})
+        record = record_type(**frozen)
     return record, run_id, trial_id
 
 
@@ -137,8 +143,9 @@ class SQLiteResultReader:
             if cursor.database_id != identity or type(cursor.sequence) is not int or not 0 <= cursor.sequence <= high:
                 raise ValueError("result cursor belongs to another database or is ahead of its commits")
             changes = db.execute(
-                "SELECT c.*, (SELECT max(sequence) FROM result_changes "
-                "WHERE kind=c.kind AND record_key=c.record_key) AS version "
+                "SELECT c.*, CASE WHEN c.kind IN ('turns','attempts') THEN c.sequence "
+                "ELSE (SELECT max(sequence) FROM result_changes "
+                "WHERE kind NOT IN ('turns','attempts') AND kind=c.kind AND record_key=c.record_key) END AS version "
                 "FROM result_changes c WHERE sequence>? ORDER BY sequence LIMIT ?",
                 (cursor.sequence, limit),
             ).fetchall()
@@ -703,22 +710,6 @@ def _json_container(value):
     raise TypeError(f"fact contains unsupported {type(value).__name__}")
 
 
-_FORBIDDEN_FIELDS = frozenset(
-    {
-        "messages",
-        "request_messages",
-        "response_messages",
-        "body",
-        "content",
-        "authorization",
-        "api_key",
-        "access_token",
-        "api-key",
-        "x-api-key",
-    }
-)
-
-
 @cache
 def _field_names(kind):
     # SQL column order is explicit, independent of dataclass inheritance order.
@@ -738,6 +729,8 @@ def _field_names(kind):
 def _validate_value(value):
     """Validate facts without allocating a second JSON container tree."""
     kind = type(value)
+    if kind is ScalarMetricRecord:
+        return True
     if value is None or kind is bool or kind is int:
         return
     if isinstance(value, str):
@@ -756,7 +749,7 @@ def _validate_value(value):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError("fact keys must be strings")
-            if key.lower() in _FORBIDDEN_FIELDS:
+            if key.lower() in FORBIDDEN_FACT_FIELDS:
                 raise ValueError(f"fact contains body field or credential: {key.lower()}")
             _validate_value(item)
         return True

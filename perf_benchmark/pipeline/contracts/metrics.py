@@ -8,11 +8,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from perf_benchmark.core.models import Metadata, MetricValue, MetricWindowMeasurement, Run, Trial
+from perf_benchmark.core.models import Metadata, MetricWindowMeasurement, Run, Trial
 from perf_benchmark.pipeline.context import MeasurementRecorder
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.sweep import TrialValidity
-from perf_benchmark.pipeline.contracts.results import ComputedResultBatch, GroupedMetricRecord, MetricPoint, MetricSeries
+from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord, ComputedResultBatch, GroupedMetricRecord, MetricPoint, MetricSeries
 from perf_benchmark.pipeline.results.measurement import MeasurementFact
 
 
@@ -20,7 +20,7 @@ from perf_benchmark.pipeline.results.measurement import MeasurementFact
 class MetricUpdate:
     scope: str
     id: str
-    metrics: dict[str, MetricValue]
+    metrics: dict[str, ScalarMetricRecord]
     attempt: int = 0
 
 

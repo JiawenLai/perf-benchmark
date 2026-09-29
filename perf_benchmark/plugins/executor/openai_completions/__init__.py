@@ -1,5 +1,6 @@
 """Text completions; snapshots pass through the existing mmap/Rust path."""
 
+import asyncio
 from dataclasses import replace
 from collections.abc import Mapping
 from urllib.parse import urlsplit
@@ -112,6 +113,11 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             spec.request_facts = TurnRequestFacts(maximum, metadata, profile)
             return result
 
-        return HttpRequestSpec(settings["base_url"].rstrip("/") + "/v1/completions", parameters, body,
+        async def prepare_body(spec):
+            if not extra:
+                return body(spec)
+            return await asyncio.to_thread(body, spec)
+
+        return HttpRequestSpec(settings["base_url"].rstrip("/") + "/v1/completions", parameters, prepare_body,
                                headers, streaming=settings["stream"],
                                response_expectations={"output_tokens": maximum})

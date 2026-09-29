@@ -144,7 +144,7 @@ ClockAnchor 保存单调/Unix 时钟配对及配对区间误差。请求 duratio
 Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变不改变已有锚点或指标。
 跨主机 Trace 展示要求客户端/服务器同步时钟；不得拿双方单调时间相减，或据未同步时间线推算网络耗时。
 
-## SQLite schema 15 与增量读取
+## SQLite schema 16 与增量读取
 
 旧 schema 直接拒绝，没有 migration。measurement contract 为 standard-window-v8；
 observation-v1 单独标识诊断契约。Run 的 observation measurement 保存 ClockAnchor 和冻结设置快照；
@@ -160,7 +160,9 @@ ResultCursor 绑定随机数据库身份及提交 sequence；跨库或超前游�
 usage 和 metadata 也冻结，计时字段由 `RequestSnapshot` / `TurnSnapshot` / `SessionSnapshot` 明确定义。
 sequence 表示变更日志位置，不是完成时间或业务 ordinal；允许有间隙。
 
-索引通过 SQLite trigger 与所属行在同一事务提交，只有 kind/key/sequence，不复制 payload。
+变更日志通过 SQLite trigger 与所属行在同一事务提交，只有 kind/key/sequence，不复制 payload。
+schema 16 的最新版本复合索引只覆盖可变记录；不可变 Attempt/Turn 的 version 直接取自身 sequence，
+减少随机 ID 的索引写放大。日志条目、游标顺序、提交水位和返回记录保持相同语义。
 Attempt/Turn 终态不可变；相同规范化内容重交不新增事件，冲突 UPDATE 导致整个批次回滚。
 Run/Trial/Session 等可变记录的新状态产生新版本；读取端允许从早期变更直接看到同一快照内最新状态，
 所以进度消费者按版本合并，不重复累加可变状态。终态请求的统计不会因重复提交重复累加。

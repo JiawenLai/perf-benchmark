@@ -362,7 +362,7 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
             raise AssertionError("retry must not be offered after the duration deadline")
 
     control = Control()
-    assert await strategy.run_turn(Turn(request_payload_ref=PayloadRef(0, 0)), control) is failed
+    assert await strategy.run_turn(Turn(request_payload_ref=PayloadRef(0, 0), id="turn-fixture-365"), control) is failed
     assert control.stop_reason == "duration_elapsed"
 
 
@@ -373,7 +373,7 @@ async def test_arrival_reuse_is_explicit_policy_independent_of_mode(mode, reuse)
                      LoadProfile(mode, target_session_rate=10, target_request_rate=20, max_concurrency=1))
     strategy = StandardTurnStrategy({}, plan, perf_counter_ns(), seed=0, reuse_session_arrival=reuse)
     assert (strategy.attempts.clock is strategy.session_clock) is reuse
-    arrival = await strategy.offer_session(Session(turns=[]))
+    arrival = await strategy.offer_session(Session(turns=[], id="session-fixture-376"))
     ticket = await strategy.attempts.offer(arrival)
     lease = await strategy.attempts.admit(ticket)
     assert lease.target_ns == arrival.target_ns

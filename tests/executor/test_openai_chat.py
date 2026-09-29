@@ -107,7 +107,7 @@ async def test_trial_request_parameters_are_applied_and_isolated(
     ctx.payloads.seal()
     try:
         overrides["thinking"]["enabled"] = True
-        prepared = await _prepare(runtime, Session(turns=[turn]), turn, ctx)
+        prepared = await _prepare(runtime, Session(turns=[turn], id="session-fixture-110"), turn, ctx)
         body = json.loads(b"".join(prepared.body.segments))
         assert body["model"] == "default"
         assert body["stream"] is True
@@ -146,7 +146,7 @@ async def test_trial_request_parameters_preserve_output_contract(
     )
     try:
         with pytest.raises(ValueError, match=match):
-            await _prepare(runtime, Session(turns=[turn]), turn, ctx)
+            await _prepare(runtime, Session(turns=[turn], id="session-fixture-149"), turn, ctx)
     finally:
         await runtime.close()
         ctx.payloads.close()
@@ -163,7 +163,7 @@ async def test_request_target_is_independent_of_reference(
     turn.reference_output_tokens = 999
     turn.requested_output_tokens = requested
     ctx.payloads.seal()
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-166")
     defaults = {"max_tokens": default} if default is not None else {}
     runtime = _runtime(
         {"base_url": "http://127.0.0.1:1", "model": "test", **defaults},
@@ -198,7 +198,7 @@ async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
     )
     try:
         with pytest.raises(ValueError, match="fixed output conflicts"):
-            await _prepare(runtime, Session(turns=[turn]), turn, ctx)
+            await _prepare(runtime, Session(turns=[turn], id="session-fixture-201"), turn, ctx)
     finally:
         await runtime.close()
         ctx.payloads.close()
@@ -334,7 +334,7 @@ async def test_prepared_body_uses_read_only_mmap_segment(trial_context) -> None:
     ctx = trial_context("executor", run=run)
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-337")
     session.link()
     runtime = _runtime(
         {
@@ -406,7 +406,7 @@ async def test_openai_stream_records_usage_without_retaining_final_body(
     )
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-409")
     session.link()
     try:
         await runtime.prepare()
@@ -479,7 +479,7 @@ async def test_executor_settings_build_body_and_select_response_mode(
         )
         try:
             await runtime.prepare()
-            result = await _execute(runtime, Session(turns=[turn]), turn, ctx)
+            result = await _execute(runtime, Session(turns=[turn], id="session-fixture-482"), turn, ctx)
         finally:
             await runtime.close()
             await ctx.events.close()
@@ -494,7 +494,7 @@ async def test_executor_settings_build_body_and_select_response_mode(
     assert parameters.get("stream_options") is None
     if not stream:
         assert "stream_options" not in body
-        assert result.request.first_output_ns is None and result.trace.samples == ()
+        assert result.request.first_output_ns is None and not result.trace.samples
     else:
         assert body["stream_options"] == {"include_usage": True}
         assert result.request.first_output_ns is not None
@@ -539,7 +539,7 @@ async def test_openai_stream_submits_one_terminal_trace(
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
     turn.requested_output_tokens = 65
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-542")
     session.link()
     try:
         await runtime.prepare()
@@ -665,7 +665,7 @@ async def test_openai_chat_rejects_non_chat_input(trial_context) -> None:
     turn = await _turn(ctx, "turn", "input")
     ctx.payloads.seal()
     turn.input_kind = "embedding"
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-668")
     session.link()
     runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "debug"}, ctx)
     try:
@@ -717,7 +717,7 @@ async def test_openai_non_streaming_parses_response_in_request_memory(
     )
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-720")
     session.link()
     try:
         await runtime.prepare()
@@ -748,9 +748,10 @@ async def test_runtime_releases_unsent_body_with_retained_preparation(trial_cont
     ctx = trial_context("executor", run=Run(name="release"))
     turn = await _turn(ctx, "turn", "question")
     ctx.payloads.seal()
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-751")
     session.link()
-    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test",
+                        "extra_body": {"temperature": 0.2}}, ctx)
     prepared = await _prepare(runtime, session, turn, ctx)
     retained = []
     if send:
@@ -782,7 +783,7 @@ async def test_body_construction_failure_releases_partial_views(trial_context, f
     if failure == "snapshot":
         first.request_payload_ref = ctx.payloads.append(b"[]")
     ctx.payloads.seal()
-    session = Session(turns=turns)
+    session = Session(turns=turns, id="session-fixture-786")
     session.link()
     settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
     if failure == "parameters":
@@ -811,7 +812,7 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
         history[first.id] = Continuation(b'{"role":"assistant","content":"retained history"}')
         turns.append(await _turn(ctx, "second", "follow up", context_mode=mode))
     ctx.payloads.seal()
-    session = Session(turns=turns)
+    session = Session(turns=turns, id="session-fixture-815")
     session.link()
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
@@ -828,7 +829,8 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
         return body
 
     monkeypatch.setattr(runtime_module, "_build_body", blocked)
-    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"}, ctx)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test",
+                        "extra_body": {"temperature": 0.2}}, ctx)
     preparing = asyncio.create_task(
         _prepare(runtime, session, turns[-1], ctx, live_history=history)
     )
@@ -877,11 +879,12 @@ async def test_multimodal_snapshot_preserves_protocol_content_without_copying_bo
     turn = Turn(
         request_payload_ref=ctx.payloads.append(json.dumps(content).encode()),
         requested_output_tokens=3,
+        id="turn-fixture-879",
     )
     ctx.payloads.seal()
     runtime = _runtime({"base_url": "http://unused", "model": "test"}, ctx)
     try:
-        prepared = await _prepare(runtime, Session(turns=[turn]), turn, ctx)
+        prepared = await _prepare(runtime, Session(turns=[turn], id="session-fixture-886"), turn, ctx)
         assert isinstance(prepared.body.segments[1], memoryview)
         assert json.loads(b"".join(prepared.body.segments))["messages"] == content["messages"]
     finally:

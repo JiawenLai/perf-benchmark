@@ -96,7 +96,7 @@ class RustHttpExecutorRuntime(RequestRuntime):
             result.continuation_valid = value.continuation_valid
             continuation = value.continuation
             result.continuation_payload = continuation
-            result.trace = ResponseTrace(result.turn_id, tuple(tuple(row) for row in value.samples), result.attempt)
+            result.trace = ResponseTrace(result.turn_id, value.samples, result.attempt)
             for key in ("trigger_ns", "decision_ns", "applied_ns"):
                 setattr(result, key, getattr(value, key))
             request = result.request

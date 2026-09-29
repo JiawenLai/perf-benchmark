@@ -4,12 +4,12 @@ import math
 
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 
-from perf_benchmark.core.models import MetricValue
+from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
 from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
 
 
-def unavailable(definition: MetricDefinition, reason: str) -> MetricValue:
-    return MetricValue(
+def unavailable(definition: MetricDefinition, reason: str) -> ScalarMetricRecord:
+    return ScalarMetricRecord(
         unit=definition.unit,
         availability="unavailable",
         unavailable_reason=reason,
@@ -24,10 +24,10 @@ def scalar(
     *,
     source: str | None = None,
     reason: str = "not_observed",
-) -> MetricValue:
+) -> ScalarMetricRecord:
     if value is None or not math.isfinite(float(value)):
         return unavailable(definition, reason)
-    return MetricValue(
+    return ScalarMetricRecord(
         unit=definition.unit,
         availability="available",
         unavailable_reason=None,

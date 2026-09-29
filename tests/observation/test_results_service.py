@@ -1,4 +1,6 @@
 """Real SQLite/WAL and HTTP tests; fixture values are not model benchmark evidence."""
+from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
+from tests.result_records import frozen_record
 
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 
@@ -14,10 +16,10 @@ import pytest
 
 from perf_benchmark.app.results import Catalog, ResultsService, create_app, unix_ms
 from perf_benchmark.core.models import (
-    LifecycleMeasurements, MetricValue, RequestMeasurements, Run, Session, Trial, TurnMeasurements,
+    LifecycleMeasurements, RequestMeasurements, Run, Session, Trial, TurnMeasurements,
 )
 from perf_benchmark.pipeline.contracts.results import (
-    ComputedAttemptResult, ComputedResultBatch, ComputedTurnResult, GroupedMetricRecord, MetricPoint,
+    AttemptResultRecord, ComputedResultBatch, TurnResultRecord, GroupedMetricRecord, MetricPoint,
 )
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 
@@ -55,7 +57,7 @@ async def store(tmp_path, stage_context):
         status = "cancelled" if i % 3 == 1 else "failed" if i % 3 == 2 else "succeeded"
         request = RequestMeasurements(attempts=2 if i == 0 else 1, admitted_ns=start, started_ns=start,
                                       result_ready_ns=end, response_completed_ns=end)
-        turns.append(ComputedTurnResult(
+        turns.append(frozen_record(TurnResultRecord,
             id=f"turn-{i:03}", session_id=session.id, ordinal=i, status=status, started_at=iso(BASE + i * 2000),
             finished_at=iso(BASE + (end - MONO) // 1_000_000), error="SENSITIVE" if status != "succeeded" else None,
             estimated_input_tokens=100, reference_output_tokens=None, requested_output_tokens=20,
@@ -63,11 +65,11 @@ async def store(tmp_path, stage_context):
             measurements=TurnMeasurements(LifecycleMeasurements(start, end), request, start,
                                           eligibility_started_ns=start-10, eligibility_finished_ns=start,
                                           eligibility_target_ns=start-5, dependency_ready_ns=start-2),
-            metrics={"ttft": MetricValue("s", "available", None, "transport", {"value": .123})},
+            metrics={"ttft": ScalarMetricRecord("s", "available", None, "transport", {"value": .123})},
             metadata={"private": "SENSITIVE", "source_order": i // 2,
                       "source_session_id": f"dataset-session-{i // 2}", "source_turn_id": str(i % 2)},
         ))
-    attempts = tuple(ComputedAttemptResult(
+    attempts = tuple(frozen_record(AttemptResultRecord,
         "turn-000", session.id, attempt, "failed" if attempt == 1 else "succeeded", None, None,
         RequestMeasurements(attempts=attempt, admitted_ns=MONO + attempt, started_ns=MONO + attempt,
                             result_ready_ns=MONO + attempt + 1_000_000_000),

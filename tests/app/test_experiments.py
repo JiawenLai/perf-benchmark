@@ -129,7 +129,7 @@ async def test_service_prepare_cancellation_closes_runtime_and_session():
     class Corpus:
         payloads = object()
         def warmup_sessions(self, trial, count):
-            session = Session(turns=[Turn(PayloadRef(0, 1))], metadata={'warmup': True})
+            session = Session(turns=[Turn(PayloadRef(0, 1), id="turn-fixture-132")], metadata={'warmup': True}, id="session-fixture-132")
             session.link()
             yield session
     class Runtime:

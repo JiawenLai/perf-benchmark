@@ -80,7 +80,7 @@ async def execute(plugin, trial_context, stage_context, kind, payload):
     ctx = trial_context('executor')
     turn = Turn(id='t', request_payload_ref=ctx.payloads.append(json.dumps(payload).encode()),
                 input_kind=kind, profile=RequestProfile(input_items=2))
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-83")
     session.link()
     ctx.payloads.seal()
     runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))

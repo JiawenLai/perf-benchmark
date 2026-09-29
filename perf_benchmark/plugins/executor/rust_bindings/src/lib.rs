@@ -1,4 +1,4 @@
-use perf_rusthttp::binding::{Attempt, NativeTrial, PreparedBody};
+use perf_rusthttp::binding::{Attempt, NativeTrial, OutputSamples, PreparedBody};
 use perf_trace_inflate::TraceHashInflator;
 use pyo3::prelude::*;
 #[pyfunction]
@@ -28,6 +28,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeTrial>()?;
     m.add_class::<PreparedBody>()?;
     m.add_class::<Attempt>()?;
+    m.add_class::<OutputSamples>()?;
     m.add_class::<TraceHashInflator>()?;
     m.add(
         "NativeResult",

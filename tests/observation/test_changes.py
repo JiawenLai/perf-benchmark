@@ -1,3 +1,4 @@
+from tests.result_records import frozen_record
 
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
@@ -10,7 +11,6 @@ from perf_benchmark.core.models import Run, Session, Trial, TurnMeasurements
 from perf_benchmark.pipeline.contracts import ResultCursor
 from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
-    ComputedTurnResult,
     TurnResultRecord,
     TrialResultRecord,
 )
@@ -67,7 +67,7 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
 
     await asyncio.to_thread(rollback)
     assert not (await asyncio.to_thread(reader.read_changes, first.cursor)).changes
-    turn = ComputedTurnResult(
+    turn = frozen_record(TurnResultRecord,
         id="turn", session_id=session.id, ordinal=0, status="succeeded", started_at=None, finished_at=None, error=None, estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
         usage={}, measurements=TurnMeasurements(), metrics={}, metadata={},
     )
@@ -78,6 +78,7 @@ async def test_incremental_commit_identity_idempotence_and_conflict(tmp_path, st
     assert len(page.changes) == 1
     assert isinstance(page.changes[0].record, TurnResultRecord)
     assert page.changes[0].trial_id == trial.id
+    assert page.changes[0].version == page.changes[0].sequence
     sink.write_results(batch)
     await sink.flush()
     assert not (await asyncio.to_thread(reader.read_changes, page.cursor)).changes
@@ -111,6 +112,9 @@ async def test_short_pages_release_snapshot_and_observe_new_state(tmp_path, stag
                 break
         assert [c.sequence for c in changes] == sorted({c.sequence for c in changes})
         assert [c.record for c in changes if isinstance(c.record, TrialResultRecord)][-1].status == "running"
+        trial_changes = [c for c in changes if isinstance(c.record, TrialResultRecord)]
+        assert len(trial_changes) == 2
+        assert all(c.version == trial_changes[-1].sequence for c in trial_changes)
         # A long-lived Reader does not retain a snapshot between pages.
         def checkpoint():
             with sqlite3.connect(path) as db:
@@ -134,7 +138,7 @@ async def test_large_pages_batch_keys_with_limited_sql_parameters(tmp_path, stag
         reader = await asyncio.to_thread(SQLiteResultReader, path)
         initial = await asyncio.to_thread(reader.read_changes)
         for offset in range(0, 1200, 100):
-            turns = tuple(ComputedTurnResult(
+            turns = tuple(frozen_record(TurnResultRecord,
                 id=f"turn-{i}", session_id=session.id, ordinal=i, status="succeeded", started_at=None, finished_at=None, error=None, estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
                 usage={}, measurements=TurnMeasurements(), metrics={}, metadata={},
             ) for i in range(offset, offset + 100))

@@ -1,4 +1,6 @@
 """Observation works with public records and read-only diagnostics, without SQLite internals."""
+from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
+from tests.result_records import frozen_record
 
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 
@@ -19,12 +21,12 @@ pytest.importorskip("prometheus_client")
 pytest.importorskip("psutil")
 
 from perf_benchmark.app.observe import serve
-from perf_benchmark.core.models import Run, RequestMeasurements, MetricValue, freeze_snapshot
+from perf_benchmark.core.models import Run, RequestMeasurements, freeze_snapshot
 from perf_benchmark.pipeline.contracts import (
     AttemptResultRecord, ClockAnchor, MeasurementRecord, ObservationSettings,
     ResultChange, ResultCursor, ResultPage, ResultReader, SaverArtifact, SaverBackend, WriterSnapshot,
 )
-from perf_benchmark.pipeline.contracts.results import ComputedAttemptResult, ComputedResultBatch
+from perf_benchmark.pipeline.contracts.results import ComputedResultBatch
 from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.runtime.observation import ObservationRuntime
 from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry
@@ -181,9 +183,9 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
     monkeypatch.setattr(catalog, "create_registry", lambda: registry)
     sink = await SaverRuntime.create(ReplacementSaver({}), run, stage_context("saver", run=run))
     await sink.write_run_measurement("observation", {"clock": asdict(ClockAnchor.capture())})
-    sink.write_results(ComputedResultBatch(attempts=(ComputedAttemptResult(
+    sink.write_results(ComputedResultBatch(attempts=(frozen_record(AttemptResultRecord,
         "turn", "session", 1, "succeeded", None, None, RequestMeasurements(), {},
-        {"e2e": MetricValue("s", "available", None, "custom", {"value": .321})}, None, None, None, None, {},
+        {"e2e": ScalarMetricRecord("s", "available", None, "custom", {"value": .321})}, None, None, None, None, {},
     ),)))
     await sink.flush()
     with socket.socket() as reservation:

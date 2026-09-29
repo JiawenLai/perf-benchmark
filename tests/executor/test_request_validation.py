@@ -71,7 +71,7 @@ async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, faul
     turn = Turn(id='turn', input_kind='chat' if fault == 'wrong_kind' else kind,
                 request_payload_ref=ctx.payloads.append(payload), requested_output_tokens=2,
                 profile=RequestProfile(input_items=2))
-    session = Session(turns=[turn])
+    session = Session(turns=[turn], id="session-fixture-74")
     ctx.payloads.seal()
     monkeypatch.setenv('PERF_TARGET_API_KEY', 'test-secret')
     instance = cls(protocol.validate(BASE))
@@ -100,9 +100,9 @@ async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, faul
 
 async def test_rerank_top_n_cannot_exceed_input(trial_context):
     ctx = trial_context('executor')
-    turn = Turn(request_payload_ref=ctx.payloads.append(b'{}'), input_kind='rerank', profile=RequestProfile(input_items=1))
+    turn = Turn(request_payload_ref=ctx.payloads.append(b'{}'), input_kind='rerank', profile=RequestProfile(input_items=1), id="turn-fixture-103")
     instance = rerank.RerankExecutor(rerank.validate({**BASE, 'extra_body': {'top_n': 2}}))
-    value = AttemptInput.capture(Session(turns=[turn]), turn, {}, attempt=1, payloads=ctx.payloads)
+    value = AttemptInput.capture(Session(turns=[turn], id="session-fixture-105"), turn, {}, attempt=1, payloads=ctx.payloads)
     with pytest.raises(ValueError, match='exceeds document count'):
         instance.build_request(value, instance.settings)
     await ctx.events.close()
@@ -120,15 +120,15 @@ async def test_extra_fields_are_added_to_all_protocols(protocol, cls, kind, tria
     }
     turn = Turn(input_kind=kind, request_payload_ref=ctx.payloads.append(
         json.dumps(payloads[kind]).encode()), requested_output_tokens=2,
-        profile=RequestProfile(input_items=1))
+        profile=RequestProfile(input_items=1), id="turn-fixture-121")
     ctx.payloads.seal()
     settings = {**BASE, 'extra_headers': {'X-Custom': 'value'},
                 'extra_body': {'vendor_option': {'enabled': True}}}
     plugin = cls(protocol.validate(settings))
     trial_settings = plugin.settings_for_trial(ExecutorTrial('trial'))
     spec = plugin.build_request(AttemptInput.capture(
-        Session(turns=[turn]), turn, {}, attempt=1, payloads=ctx.payloads), trial_settings)
-    body = spec.build_body(spec)
+        Session(turns=[turn], id="session-fixture-130"), turn, {}, attempt=1, payloads=ctx.payloads), trial_settings)
+    body = await spec.build_body(spec)
     try:
         sent = json.loads(b''.join(body.segments))
         assert sent['vendor_option'] == {'enabled': True}
@@ -170,15 +170,15 @@ def test_generated_body_field_cannot_be_overridden(protocol, cls, kind):
 async def test_dataset_body_field_cannot_be_overridden(trial_context):
     ctx = trial_context('executor')
     turn = Turn(input_kind='responses', request_payload_ref=ctx.payloads.append(
-        b'{"input":"q","tools":[]}'), profile=RequestProfile(input_items=1))
+        b'{"input":"q","tools":[]}'), profile=RequestProfile(input_items=1), id="turn-fixture-172")
     ctx.payloads.seal()
     plugin = openai_responses.ResponsesExecutor(openai_responses.validate(
         {**BASE, 'extra_body': {'tools': [{'type': 'function'}]}}))
     settings = plugin.settings_for_trial(ExecutorTrial('trial'))
     spec = plugin.build_request(AttemptInput.capture(
-        Session(turns=[turn]), turn, {}, attempt=1, payloads=ctx.payloads), settings)
+        Session(turns=[turn], id="session-fixture-179"), turn, {}, attempt=1, payloads=ctx.payloads), settings)
     with pytest.raises(ValueError, match='dataset fields: tools'):
-        spec.build_body(spec)
+        await spec.build_body(spec)
     ctx.payloads.close()
     await ctx.events.close()
 
@@ -187,14 +187,14 @@ async def test_dataset_body_field_cannot_be_overridden(trial_context):
 async def test_completions_output_budget_prefers_turn(requested, expected, trial_context):
     ctx = trial_context('executor')
     turn = Turn(input_kind='completion', request_payload_ref=ctx.payloads.append(b'{"prompt":"q"}'),
-                requested_output_tokens=requested)
+                requested_output_tokens=requested, id="turn-fixture-189")
     ctx.payloads.seal()
     plugin = openai_completions.OpenAICompletionsExecutor(openai_completions.validate(
         {**BASE, 'max_tokens': 11}))
     settings = plugin.settings_for_trial(ExecutorTrial('trial'))
     spec = plugin.build_request(AttemptInput.capture(
-        Session(turns=[turn]), turn, {}, attempt=1, payloads=ctx.payloads), settings)
-    body = spec.build_body(spec)
+        Session(turns=[turn], id="session-fixture-196"), turn, {}, attempt=1, payloads=ctx.payloads), settings)
+    body = await spec.build_body(spec)
     try:
         assert json.loads(b''.join(body.segments))['max_tokens'] == expected
         assert spec.request_facts.requested_output_tokens == expected

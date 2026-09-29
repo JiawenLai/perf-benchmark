@@ -34,6 +34,8 @@ def assert_same(actual, expected):
 
 
 def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
+    # This tests the row threshold independently of periodic timeline publication.
+    monkeypatch.setattr("perf_benchmark.plugins.metrics.standard.timeline.monotonic", lambda: 0.)
     backend = StandardMetrics({}).create_backend(seed=0)
     backend.open()
     appended = []
@@ -91,7 +93,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
             )
         )
         assert_same(
-            {u.id: {name: asdict(value) for name, value in u.metrics.items() if name in fixture["metrics"][u.id]} for u in updates},
+            {u.id: {name: {field: getattr(value, field) for field in ("unit", "availability", "unavailable_reason", "source", "statistics")} for name, value in u.metrics.items() if name in fixture["metrics"][u.id]} for u in updates},
             fixture["metrics"],
         )
         report = backend.finalize_trial(

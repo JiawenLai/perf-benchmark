@@ -1,5 +1,6 @@
 """Segmented snapshot bodies and common HTTP configuration, without protocol policy."""
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import replace
 from urllib.parse import urlsplit
@@ -86,6 +87,11 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, expectati
         spec.request_facts = TurnRequestFacts(profile.max_tokens, metadata, profile)
         return result
 
+    async def prepare_body(spec):
+        if not settings.get("extra_body"):
+            return body(spec)
+        return await asyncio.to_thread(body, spec)
+
     stream = bool(parameters.get("stream", False))
-    return HttpRequestSpec(settings["base_url"].rstrip("/") + path, parameters, body, headers, streaming=stream,
+    return HttpRequestSpec(settings["base_url"].rstrip("/") + path, parameters, prepare_body, headers, streaming=stream,
                            response_expectations=expectations or {})

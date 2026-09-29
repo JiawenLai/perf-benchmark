@@ -3,7 +3,7 @@ from __future__ import annotations
 from perf_benchmark.core.profiles import RequestProfile
 
 from dataclasses import dataclass, field
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from typing import TypeAlias
 from perf_benchmark.core.observation import TraceContext
@@ -18,7 +18,7 @@ OutputEventSample: TypeAlias = tuple[int, int, int]
 @dataclass(frozen=True, slots=True)
 class ResponseTrace:
     turn_id: str
-    samples: tuple[OutputEventSample, ...]
+    samples: Sequence[OutputEventSample]
     attempt: int = 1
 
 
@@ -37,7 +37,7 @@ class TurnFact:
     requested_output_tokens: int | None
     usage: Mapping[str, int]
     metadata: Mapping[str, Any]
-    response_samples: tuple[OutputEventSample, ...]
+    response_samples: Sequence[OutputEventSample]
     target_ns: int | None
     offered_ns: int | None
     admitted_ns: int | None

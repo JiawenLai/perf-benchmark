@@ -1,3 +1,4 @@
+from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
 
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from typing import cast
@@ -9,7 +10,6 @@ import pytest
 
 from perf_benchmark.core.models import (
     LifecycleMeasurements,
-    MetricValue,
     RequestMeasurements,
     Run,
     Session,
@@ -67,7 +67,7 @@ class Backend:
                 if isinstance(f, SessionFact)
                 else "turn",
                 f.id,
-                {"custom": MetricValue("count", "available", None, "test", {"value": 7})},
+                {"custom": ScalarMetricRecord("count", "available", None, "test", {"value": 7})},
                 f.attempts if isinstance(f, AttemptFact) else 0,
             )
             for f in facts
@@ -178,7 +178,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         assert batch.turns[0].metadata == {"nested": {"values": (1, 2)}}
         with pytest.raises(TypeError):
             batch.turns[0].metadata["nested"]["values"] = ()
-        assert batch.turns[0].measurements.request.started_ns == 2
+        assert batch.turns[0].measurements["request"]["started_ns"] == 2
         assert batch.turns[0].usage == {"completion_tokens": 3}
         attempt = batch.attempts[0]
         assert (attempt.attempt, attempt.status, attempt.error, attempt.scenario_passed) == (
@@ -187,7 +187,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
             "transport failure",
             True,
         )
-        assert attempt.measurements.started_ns == 10
+        assert attempt.measurements["started_ns"] == 10
         assert attempt.usage == {"completion_tokens": 1}
         assert set(batch.turns[0].metrics) == {"custom"}
         assert len(batch.sessions) == 1
@@ -233,7 +233,7 @@ async def test_invalid_metric_identities_fail_without_publication(stage_context,
             "duplicate": updates * 2,
             "unknown": [replace(updates[0], id="unknown")],
             "wrong_attempt": [replace(updates[0], attempt=3)],
-            "bad_metrics": [replace(updates[0], metrics=cast(dict[str, MetricValue], None))],
+            "bad_metrics": [replace(updates[0], metrics=cast(dict[str, ScalarMetricRecord], None))],
         }[fault]
 
     backend.consume = consume
@@ -353,3 +353,59 @@ async def test_admission_wait_includes_downstream_and_remains_cancellable(stage_
         await collector.close()
     finally:
         await runtime.close()
+
+
+def test_published_record_owns_backend_metrics_and_reuses_frozen_fact():
+    from benchmarks.result_pipeline import facts
+    from perf_benchmark.pipeline.results.measurement import TurnFact
+    from perf_benchmark.pipeline.results.metrics import _computed
+    fact = next(item for item in facts(1) if type(item) is TurnFact)
+    statistics = {"value": 200}
+    value = ScalarMetricRecord("ms", "available", None, "test", statistics)
+    backend_metrics = {"e2e": value}
+    record = _computed(fact, backend_metrics)
+    statistics["value"] = 999
+    backend_metrics.clear()
+    assert record.metrics["e2e"] is value
+    with pytest.raises(FrozenInstanceError):
+        value.unit = "s"
+    assert record.metrics["e2e"].statistics["value"] == 200
+    assert record.metrics["e2e"].unit == "ms"
+    assert record.metadata is fact.metadata
+    assert record.usage is fact.usage
+    with pytest.raises(TypeError):
+        record.measurements["request"]["started_ns"] = 999
+    with pytest.raises(TypeError):
+        record.metrics["e2e"].statistics["value"] = 999
+
+
+@pytest.mark.parametrize("statistics", [{"value": []}, {"value": {}}, {1: 2}])
+def test_publication_rejects_mutable_or_untyped_metric_statistics(statistics):
+    from benchmarks.result_pipeline import facts
+    from perf_benchmark.pipeline.results.measurement import TurnFact
+    from perf_benchmark.pipeline.results.metrics import _computed
+    fact = next(item for item in facts(1) if type(item) is TurnFact)
+    with pytest.raises(TypeError, match="scalar statistics"):
+        _computed(fact, {"e2e": ScalarMetricRecord("ms", "available", None, "test", statistics)})
+
+
+@pytest.mark.parametrize('statistics', [
+    {'value': float('nan')}, {'value': float('inf')}, {'Authorization': 1},
+])
+def test_scalar_record_rejects_unsafe_values_before_publication(statistics):
+    from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
+    with pytest.raises(ValueError):
+        ScalarMetricRecord('ms', 'available', None, 'test', statistics)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('unit', None), ('availability', 1), ('source', []),
+    ('unavailable_reason', 'x' * 4097), ('formula_version', 'x' * 4097),
+])
+def test_scalar_record_validates_all_descriptive_fields(field, value):
+    from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
+    fields = dict(unit='ms', availability='available', unavailable_reason=None,
+                  source='test', statistics={'value': 1})
+    fields[field] = value
+    with pytest.raises((TypeError, ValueError)):
+        ScalarMetricRecord(**fields)

@@ -59,6 +59,20 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
     assert received[0]["messages"] == [{"role": "user", "content": "hi"}]
     assert runtime.native.closed
     assert runtime.native.active_count == 0
+    if stream:
+        # Native storage survives Trial/body cleanup and exposes no mutation API.
+        samples = result.trace.samples
+        assert samples[0] == samples[-1]
+        assert samples[:] == (samples[0],)
+        assert samples[::-1] == samples[:]
+        with pytest.raises(TypeError):
+            samples[0] = (9, 9, 9)
+        with pytest.raises(IndexError):
+            samples[len(samples)]
+        with pytest.raises(IndexError):
+            samples[-len(samples) - 1]
+        with pytest.raises(ValueError):
+            samples[::0]
 
 
 @pytest.mark.parametrize("mode", ["repeat_cancel", "trial_close"])
@@ -302,7 +316,7 @@ async def test_external_signal_preserves_cause_and_partial_output(trial_context,
         signal = AttemptSignal(AttemptPlan())
         try:
             await runtime.prepare()
-            prepared = await runtime.prepare_attempt(_attempt_input(Session(turns=[turn]), turn, ctx))
+            prepared = await runtime.prepare_attempt(_attempt_input(Session(turns=[turn], id="session-fixture-319"), turn, ctx))
             running = asyncio.create_task(runtime.execute_attempt(prepared, signal))
             await asyncio.wait_for(entered.wait(), 2)
             # Allow the first response bytes to arrive before externally stopping.

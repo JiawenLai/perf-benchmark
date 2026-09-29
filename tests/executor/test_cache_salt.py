@@ -22,7 +22,7 @@ CASES = (
 
 
 @pytest.mark.parametrize("module,cls,kind,payload", CASES)
-def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
+async def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
     options = {"base_url": "http://127.0.0.1:1", "model": "model", "cache_salt_enabled": True}
     if kind == "chat":
         options["max_tokens"] = 2
@@ -32,16 +32,16 @@ def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
     payloads.seal()
     profile = RequestProfile(input_items=1)
 
-    def request(trial_id, phase, cycle, session_id):
+    async def request(trial_id, phase, cycle, session_id):
         turn = Turn(ref, input_kind=kind, requested_output_tokens=2,
-                    profile=profile)
+                    profile=profile, id="turn-fixture-36")
         metadata = {"warmup": True} if phase == "warmup" else {"cycle": cycle}
         session = Session(id=session_id, turns=[turn], metadata=metadata)
         session.link()
         settings = plugin.settings_for_trial(ExecutorTrial(trial_id))
         value = AttemptInput.capture(session, turn, {}, attempt=1, payloads=payloads)
         spec = plugin.build_request(value, settings)
-        body = spec.build_body(spec)
+        body = await spec.build_body(spec)
         try:
             sent = json.loads(b"".join(body.segments))
         finally:
@@ -51,11 +51,11 @@ def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
         return sent
 
     try:
-        warmup = request("trial", "warmup", 0, "warmup")
-        first = request("trial", "formal", 0, "session-0")
-        peer = request("trial", "formal", 0, "session-1")
-        replay = request("trial", "formal", 1, "session-2")
-        other = request("trial-2", "formal", 0, "session-0")
+        warmup = await request("trial", "warmup", 0, "warmup")
+        first = await request("trial", "formal", 0, "session-0")
+        peer = await request("trial", "formal", 0, "session-1")
+        replay = await request("trial", "formal", 1, "session-2")
+        other = await request("trial-2", "formal", 0, "session-0")
         assert len({warmup["cache_salt"], first["cache_salt"], replay["cache_salt"], other["cache_salt"]}) == 4
         assert first["cache_salt"] == peer["cache_salt"]
         assert payload == json.loads(bytes(payloads.view(ref)))

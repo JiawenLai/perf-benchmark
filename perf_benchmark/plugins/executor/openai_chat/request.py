@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import Mapping
 from copy import deepcopy
 import hashlib
@@ -99,11 +101,18 @@ def build_chat_request(value, settings, cache_salt=None):
             body.release()
             raise
 
+    async def prepare_body(spec):
+        # Snapshot splicing does not parse, copy or scan the body. Only bounded
+        # request parameters and already prepared profiles are processed here.
+        if turn.context_mode == "snapshot" and not extra:
+            return body(spec)
+        return await asyncio.to_thread(body, spec)
+
     return HttpRequestSpec(
         str(settings["base_url"]).rstrip("/")
         + str(settings.get("endpoint", "/v1/chat/completions")),
         parameters,
-        body,
+        prepare_body,
         headers,
         streaming=stream,
     )

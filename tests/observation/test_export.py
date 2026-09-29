@@ -13,7 +13,7 @@ from prometheus_client import CollectorRegistry
 from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
-from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord
+from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord, ScalarMetricRecord
 from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
 
 
@@ -53,7 +53,10 @@ def public_record(scope, row):
                     error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={},
                     output_timestamps_ns=())
     values = {**defaults, **row}
-    return record_type(**freeze_snapshot({field.name: values[field.name] for field in fields(record_type)}))
+    frozen = dict(freeze_snapshot({field.name: values[field.name] for field in fields(record_type)}))
+    from types import MappingProxyType
+    frozen["metrics"] = MappingProxyType({name: ScalarMetricRecord(**metric) for name, metric in row["metrics"].items()})
+    return record_type(**frozen)
 
 
 def required_span(scope, row, run_id):

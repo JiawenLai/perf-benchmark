@@ -2,9 +2,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, fields
 from contextlib import AsyncExitStack
 import logging
+from types import MappingProxyType
 
 from perf_benchmark.core.models import (
-    LifecycleMeasurements, RequestMeasurements, SessionMeasurements, TurnMeasurements,
+    RequestMeasurements,
     freeze_snapshot,
 )
 from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
@@ -12,11 +13,12 @@ from perf_benchmark.pipeline.context import MetricsContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricsBackend, MetricsPlugin, ResultPublisher
 from perf_benchmark.pipeline.contracts.results import (
-    ComputedAttemptResult,
+    AttemptResultRecord,
     ComputedResultBatch,
-    ComputedSessionResult,
-    ComputedTurnResult,
+    SessionResultRecord,
+    TurnResultRecord,
     MetricSeries,
+    ScalarMetricRecord,
 )
 from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
 
@@ -33,7 +35,7 @@ def _key(fact):
 
 _RESULT_FIELDS = {
     cls: tuple(f.name for f in fields(cls) if f.name not in {"metrics", "measurements", "metadata", "usage"})
-    for cls in (ComputedTurnResult, ComputedSessionResult)
+    for cls in (TurnResultRecord, SessionResultRecord)
 }
 
 _REQUEST_FIELDS = {
@@ -44,34 +46,44 @@ _REQUEST_FIELDS = {
 
 
 def _computed(fact: TurnFact | SessionFact, metrics):
+    # The public scalar constructor owns validation/freezing. Preserve those
+    # immutable values and isolate only the Backend's collection of metrics.
+    if any(not isinstance(name, str) or type(value) is not ScalarMetricRecord
+           for name, value in metrics.items()):
+        raise TypeError("metric result must contain named ScalarMetricRecord values")
+    metrics = MappingProxyType(dict(metrics))
     if isinstance(fact, SessionFact):
-        return ComputedSessionResult(
-            **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedSessionResult]},
-            measurements=SessionMeasurements(
-                LifecycleMeasurements(fact.started_ns, fact.completed_ns),
-                fact.target_ns, fact.offered_ns, fact.admitted_ns,
-            ),
-            metadata=fact.metadata, metrics=metrics,
+        return SessionResultRecord(
+            **{name: getattr(fact, name) for name in _RESULT_FIELDS[SessionResultRecord]},
+            measurements=MappingProxyType(dict(
+                lifecycle=MappingProxyType(dict(started_ns=fact.started_ns, completed_ns=fact.completed_ns)),
+                target_ns=fact.target_ns, offered_ns=fact.offered_ns, admitted_ns=fact.admitted_ns,
+            )), metadata=fact.metadata, metrics=metrics,
         )
-    request = RequestMeasurements(**{name: getattr(fact, source) for name, source in _REQUEST_FIELDS.items()})
+    request = {name: getattr(fact, source) for name, source in _REQUEST_FIELDS.items()}
+    for name in ("profile", "trace_context"):
+        value = request[name]
+        if value is not None:
+            request[name] = MappingProxyType({field.name: getattr(value, field.name) for field in fields(value)})
+    request = MappingProxyType(request)
     if isinstance(fact, AttemptFact):
         assert fact.session_id is not None
-        return ComputedAttemptResult(
+        return AttemptResultRecord(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, fact.usage, metrics, fact.scenario_passed, fact.trigger_ns,
             fact.decision_ns, fact.applied_ns, fact.plan,
             output_timestamps_ns=tuple(sample[1] for sample in fact.response_samples[:512])
             if fact.trace_context is not None and fact.trace_context.sampled else (),
         )
-    return ComputedTurnResult(
-        **{name: getattr(fact, name) for name in _RESULT_FIELDS[ComputedTurnResult]},
+    return TurnResultRecord(
+        **{name: getattr(fact, name) for name in _RESULT_FIELDS[TurnResultRecord]},
         metadata=fact.metadata, usage=fact.usage,
-        measurements=TurnMeasurements(
-            LifecycleMeasurements(fact.turn_started_ns, fact.turn_completed_ns),
-            request, fact.total_started_ns, fact.eligibility_started_ns, fact.eligibility_finished_ns,
-            fact.eligibility_target_ns, fact.dependency_ready_ns,
-        ),
-        metrics=metrics,
+        measurements=MappingProxyType(dict(
+            lifecycle=MappingProxyType(dict(started_ns=fact.turn_started_ns, completed_ns=fact.turn_completed_ns)),
+            request=request, total_started_ns=fact.total_started_ns,
+            eligibility_started_ns=fact.eligibility_started_ns, eligibility_finished_ns=fact.eligibility_finished_ns,
+            eligibility_target_ns=fact.eligibility_target_ns, dependency_ready_ns=fact.dependency_ready_ns,
+        )), metrics=metrics,
     )
 
 
@@ -182,7 +194,7 @@ class MetricsCollector:
                 "error_origin", "trigger_ns", "decision_ns", "applied_ns",
             )}
             extras["plan"] = freeze_snapshot(asdict(result.plan) if result.plan else {})
-        values = {name: getattr(turn, name) for name in _RESULT_FIELDS[ComputedTurnResult]}
+        values = {name: getattr(turn, name) for name in _RESULT_FIELDS[TurnResultRecord]}
         values.update({name: getattr(result if result is not None else turn, name)
                        for name in ("status", "error", "scenario_passed")})
         return (AttemptFact if result is not None else TurnFact)(

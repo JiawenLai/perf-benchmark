@@ -44,3 +44,15 @@ def test_require_metadata_copies_nested_json_values() -> None:
 def test_require_metadata_rejects_non_json_values(value, message) -> None:
     with pytest.raises(TypeError, match=message):
         require_metadata(value, event="trial.before_start")
+
+
+@pytest.mark.parametrize("kind", ["Trial", "Session", "Turn"])
+def test_execution_entities_require_explicit_identity(kind):
+    from perf_benchmark.core import models
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+
+    arguments = {"Trial": {}, "Session": {"turns": []},
+                 "Turn": {"request_payload_ref": PayloadRef(0, 0)}}[kind]
+    with pytest.raises(TypeError, match="id"):
+        getattr(models, kind)(**arguments)
+    assert getattr(models, kind)(id="explicit", **arguments).id == "explicit"

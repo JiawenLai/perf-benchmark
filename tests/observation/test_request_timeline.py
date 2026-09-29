@@ -49,7 +49,7 @@ def test_trace_capture_is_bounded_without_truncating_formal_statistics():
     assert results[0].output_timestamps_ns == results[1].output_timestamps_ns == ()
     assert results[2].output_timestamps_ns == tuple(MONO + i * 1_000_000 for i in range(1, 513))
     assert results[0].metrics == results[1].metrics == results[2].metrics
-    assert results[2].measurements.output_event_count == 600
+    assert results[2].measurements["output_event_count"] == 600
     assert len(attempt(True).response_samples) == 600
 
 

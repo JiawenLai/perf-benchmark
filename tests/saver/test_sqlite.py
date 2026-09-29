@@ -1,3 +1,4 @@
+from tests.result_records import frozen_record
 
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.results.saver import SaverRuntime
@@ -17,8 +18,8 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
-    ComputedSessionResult,
-    ComputedTurnResult,
+    SessionResultRecord,
+    TurnResultRecord,
     MetricPoint,
 )
 from perf_benchmark.pipeline.contracts.facts import (
@@ -215,7 +216,7 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
             session.finish()
         sink.write_results(
             ComputedResultBatch(
-                sessions=tuple(ComputedSessionResult(
+                sessions=tuple(frozen_record(SessionResultRecord,
                     id=session.id, trial_id=session.trial_id, ordinal=session.ordinal, status=session.status,
                     started_at=session.started_at, finished_at=session.finished_at, error=session.error,
                     metadata=session.metadata, measurements=session.measurements, metrics=session.metrics, turn_count=len(session.turns),
@@ -281,7 +282,7 @@ async def test_sqlite_saves_windowed_trial_and_generic_comparison_metrics(
     sink.write_results(
         ComputedResultBatch(
             turns=(
-                ComputedTurnResult(
+                frozen_record(TurnResultRecord,
                     id=turn.id,
                     session_id=turn.session_id,
                     ordinal=turn.ordinal,

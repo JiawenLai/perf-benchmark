@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, Generic, Protocol, TypedDict, TypeAlias, TypeVar, NotRequired
+from functools import lru_cache
+import math
+from types import MappingProxyType
+from typing import Any, Protocol, TypedDict, TypeAlias, NotRequired
 
 from perf_benchmark.core.models import (
-    MetricValue,
     MetricWindowMeasurement,
-    RequestMeasurements,
-    SessionMeasurements,
-    TurnMeasurements,
     ResponseMode,
 )
 
@@ -104,10 +103,6 @@ class MetricPoint:
     missing_sample_count: int | None = None
 
 
-MeasurementT = TypeVar("MeasurementT")
-MetricT = TypeVar("MetricT")
-
-
 @dataclass(frozen=True, slots=True)
 class MetricSeries:
     """A replaceable time bucket computed by Metrics, scoped to one Trial."""
@@ -133,20 +128,20 @@ class GroupedMetricRecord:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class _ComputedEntityResult(Generic[MeasurementT, MetricT]):
+class _EntityResult:
     id: str
     ordinal: int
     status: str
     started_at: str | None
     finished_at: str | None
     error: str | None
-    measurements: MeasurementT
-    metrics: Mapping[str, MetricT]
+    measurements: Mapping[str, object]
+    metrics: Mapping[str, ScalarMetricRecord]
     metadata: Mapping[str, object]
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedTurnResult(_ComputedEntityResult[MeasurementT, MetricT]):
+class TurnResultRecord(_EntityResult):
     session_id: str | None
     estimated_input_tokens: int | None
     reference_output_tokens: int | None
@@ -156,22 +151,22 @@ class ComputedTurnResult(_ComputedEntityResult[MeasurementT, MetricT]):
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedSessionResult(_ComputedEntityResult[MeasurementT, MetricT]):
+class SessionResultRecord(_EntityResult):
     trial_id: str | None
     turn_count: int
 
 
 @dataclass(frozen=True, slots=True)
-class ComputedAttemptResult(Generic[MeasurementT, MetricT]):
+class AttemptResultRecord:
     turn_id: str
     session_id: str
     attempt: int
     status: str
     error: str | None
     error_origin: str | None
-    measurements: MeasurementT
+    measurements: Mapping[str, object]
     usage: Mapping[str, int]
-    metrics: Mapping[str, MetricT]
+    metrics: Mapping[str, ScalarMetricRecord]
     scenario_passed: bool | None
     trigger_ns: int | None
     decision_ns: int | None
@@ -182,9 +177,9 @@ class ComputedAttemptResult(Generic[MeasurementT, MetricT]):
 
 @dataclass(frozen=True, slots=True)
 class ComputedResultBatch:
-    turns: tuple[ComputedTurnResult[TurnMeasurements, MetricValue], ...] = ()
-    sessions: tuple[ComputedSessionResult[SessionMeasurements, MetricValue], ...] = ()
-    attempts: tuple[ComputedAttemptResult[RequestMeasurements, MetricValue], ...] = ()
+    turns: tuple[TurnResultRecord, ...] = ()
+    sessions: tuple[SessionResultRecord, ...] = ()
+    attempts: tuple[AttemptResultRecord, ...] = ()
     series: tuple[MetricSeries, ...] = ()
 
 
@@ -291,13 +286,44 @@ class SessionSnapshot(TypedDict):
     admitted_ns: int | None
 
 
-class ScalarMetricRecord(TypedDict):
+FORBIDDEN_FACT_FIELDS = frozenset({
+    "messages", "request_messages", "response_messages", "body", "content",
+    "authorization", "api_key", "access_token", "api-key", "x-api-key",
+})
+
+
+@lru_cache(maxsize=256)
+def _metric_attributes(unit, availability, reason, source, formula_version):
+    for index, value in enumerate((unit, availability, reason, source, formula_version)):
+        if index >= 2 and value is None:
+            continue
+        if not isinstance(value, str):
+            raise TypeError("metric attributes must be text")
+        if len(value) > 4096:
+            raise ValueError("fact string exceeds 4096 characters")
+
+
+@dataclass(frozen=True, slots=True)
+class ScalarMetricRecord:
+    """Validated immutable scalar result; Saver need not validate it again."""
     unit: str
     availability: str
     unavailable_reason: str | None
     source: str | None
     statistics: Mapping[str, int | float | None]
-    formula_version: NotRequired[str]
+    formula_version: str | None = None
+
+    def __post_init__(self):
+        _metric_attributes(self.unit, self.availability, self.unavailable_reason, self.source, self.formula_version)
+        statistics = dict(self.statistics)
+        for key, value in statistics.items():
+            if not isinstance(key, str) or type(value) not in (int, float, type(None)):
+                raise TypeError("metric result must contain named scalar statistics")
+            if key.lower() in FORBIDDEN_FACT_FIELDS:
+                raise ValueError("fact contains body field or credential")
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("fact contains a non-finite number")
+        object.__setattr__(self, "statistics", MappingProxyType(statistics))
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,21 +360,6 @@ class TrialResultRecord:
 @dataclass(frozen=True, slots=True)
 class TrialFactRecord:
     fact: TrialFact
-
-
-@dataclass(frozen=True, slots=True)
-class SessionResultRecord(ComputedSessionResult[SessionSnapshot, ScalarMetricRecord]):
-    """Immutable session result shared by Saver backends and incremental readers."""
-
-
-@dataclass(frozen=True, slots=True)
-class TurnResultRecord(ComputedTurnResult[TurnSnapshot, ScalarMetricRecord]):
-    """Immutable turn result shared by Saver backends and incremental readers."""
-
-
-@dataclass(frozen=True, slots=True)
-class AttemptResultRecord(ComputedAttemptResult[RequestSnapshot, ScalarMetricRecord]):
-    """Immutable attempt result shared by Saver backends and incremental readers."""
 
 
 @dataclass(frozen=True, slots=True)

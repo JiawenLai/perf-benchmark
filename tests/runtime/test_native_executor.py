@@ -113,7 +113,7 @@ async def test_pre_cancelled_attempt_never_emits_started():
     assert await events.started(handle) is None
     result = await events.result(handle)
     assert result.started_ns is None and result.status == 'cancelled'
-    assert result.samples == []
+    assert not result.samples
     await trial.close()
 
 
@@ -198,9 +198,11 @@ async def test_bad_native_body_releases_python_preparation(trial_context):
     ctx, runtime, value = await setup_request(trial_context)
     original = runtime.plugin.build_request
     view = memoryview(bytearray(b'x')).toreadonly()
+    async def body(_):
+        return PreparedBody((view,), 1)
     def build(*args):
         spec = original(*args)
-        spec.build_body = lambda _: PreparedBody((view,), 1)
+        spec.build_body = body
         return spec
     runtime.plugin.build_request = build
     try:
@@ -480,3 +482,90 @@ async def test_close_releases_prepared_body_without_submission(trial_context):
                     len(part)
     finally:
         await ctx.events.close()
+
+
+def test_sample_buffer_is_readonly_and_retains_its_native_owner():
+    import struct
+    import sys
+    raw = struct.pack('=6q', 1, 100, 8, 2, 200, 16)
+    samples = _native.OutputSamples(raw)
+    references = sys.getrefcount(samples)
+    view = memoryview(samples)
+    assert sys.getrefcount(samples) == references + 1
+    assert view.readonly and view.contiguous and view.format == 'B'
+    with pytest.raises(TypeError):
+        view[0] = 0
+    assert len(samples) == 2 and samples[-1] == (2, 200, 16)
+    assert samples[::-1] == ((2, 200, 16), (1, 100, 8))
+    view.release()
+    assert sys.getrefcount(samples) == references
+    retained = memoryview(samples)
+    del samples
+    assert retained.cast('q').tolist() == [1, 100, 8, 2, 200, 16]
+    retained.release()
+
+
+@pytest.mark.parametrize('size', [1, 23, 25])
+def test_sample_buffer_rejects_partial_rows(size):
+    with pytest.raises(ValueError, match='complete i64 triples'):
+        _native.OutputSamples(b'\0' * size)
+
+
+def test_empty_native_sample_buffer_has_no_rows():
+    samples = _native.OutputSamples(b'')
+    assert not samples and bytes(samples) == b''
+    with pytest.raises(IndexError):
+        samples[0]
+
+
+@pytest.mark.parametrize('cancel_request', [False, True])
+async def test_settlement_waiters_before_and_after_completion_survive_waiter_cancel(cancel_request):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def complete(request):
+        await request.read()
+        entered.set()
+        await release.wait()
+        return web.json_response({'choices': [{'message': {'content': 'ok'}}]})
+
+    app = web.Application()
+    app.router.add_post('/', complete)
+    async with TestServer(app) as server:
+        trial = _native.create_trial('openai-chat')
+        handle = trial.submit(_native.PreparedBody((), 0), command(url=str(server.make_url('/'))))
+        await entered.wait()
+        first = handle.settled()
+        assert not first.done() and not handle.settled_done
+        assert handle.settled() is first
+
+        async def wait():
+            await asyncio.shield(first)
+
+        waiter = asyncio.create_task(wait())
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert not first.cancelled()
+        if cancel_request:
+            handle.cancel()
+        release.set()
+        result = await asyncio.wait_for(handle.result(), 3)
+        assert result.status == ('cancelled' if cancel_request else 'succeeded')
+        await asyncio.wait_for(first, 3)
+        assert handle.settled_done
+        late = handle.settled()
+        assert late.done() and late.result() is None
+        assert late.get_loop() is asyncio.get_running_loop()
+        await trial.close()
+        assert trial.active_count == 0
+
+
+async def test_unobserved_settlement_can_be_awaited_after_trial_close():
+    trial = _native.create_trial('openai-chat')
+    handle = trial.submit(_native.PreparedBody((), 0), command(), cancelled=True)
+    assert (await handle.result()).status == 'cancelled'
+    await trial.close()
+    assert handle.settled_done
+    assert handle.settled().done()
+    assert await handle.settled() is None

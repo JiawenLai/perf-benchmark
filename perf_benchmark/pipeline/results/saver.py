@@ -22,14 +22,12 @@ from perf_benchmark.pipeline.contracts.results import (
     ComputedResultBatch,
     MetricPoint,
     GroupedMetricRecord,
-    AttemptResultRecord,
     MeasurementRecord,
     MetricWindowResultRecord,
     RunRecord,
     SessionResultRecord,
     TrialFactRecord,
     TrialResultRecord,
-    TurnResultRecord,
 )
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend, SaverPlugin
 
@@ -108,9 +106,7 @@ class SaverRuntime:
 
     def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
-            tuple(_snapshot(TurnResultRecord, turn) for turn in batch.turns)
-            + tuple(_snapshot(SessionResultRecord, session) for session in batch.sessions)
-            + tuple(_snapshot(AttemptResultRecord, attempt) for attempt in batch.attempts)
+            batch.turns + batch.sessions + batch.attempts
             + tuple(record for series in batch.series for record in (
                 _snapshot(MetricWindowResultRecord, series.window, run_id=self.run.id,
                           scope="trial", scope_id=series.trial_id),

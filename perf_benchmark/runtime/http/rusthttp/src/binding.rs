@@ -5,18 +5,16 @@ use crate::{
     Decoder,
 };
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyBufferError, PyIndexError, PyRuntimeError, PyValueError},
+    ffi,
     prelude::*,
     sync::PyOnceLock,
-    types::{PyBytes, PyTuple},
+    types::{PyBytes, PySlice, PyTuple},
     IntoPyObjectExt,
 };
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex, OnceLock},
 };
 use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
@@ -149,11 +147,9 @@ impl NativeTrial {
             .call_method0("get_running_loop")?
             .unbind();
         let result_future = loop_ref.bind(py).call_method0("create_future")?.unbind();
-        let settled_future = loop_ref.bind(py).call_method0("create_future")?.unbind();
         let result_notify = result_future.clone_ref(py);
-        let settled_notify = settled_future.clone_ref(py);
-        let settled_done = Arc::new(AtomicBool::new(false));
-        let task_settled = settled_done.clone();
+        let settled = Arc::new(Mutex::new(Settlement::default()));
+        let task_settled = settled.clone();
         let inner = self.inner.clone();
         let token = cancel.clone();
         let started = if command.notify_start {
@@ -211,9 +207,17 @@ impl NativeTrial {
                 }
                 state.tasks.remove(&id);
             }
-            task_settled.store(true, Ordering::Release);
-            if let Err(error) = deliver_settled(&loop_ref, &settled_notify) {
-                inner.state.lock().unwrap().error = Some(error);
+            let notification = {
+                let mut state = task_settled.lock().unwrap();
+                state.complete = true;
+                state.future.take()
+            };
+            // Most callers observe completion directly. Only registered waiters
+            // require a Python callback; never acquire the GIL with this lock held.
+            if let Some(future) = notification {
+                if let Err(error) = deliver_settled(&loop_ref, &future) {
+                    inner.state.lock().unwrap().error = Some(error);
+                }
             }
             inner.changed.notify_waiters();
         });
@@ -222,8 +226,7 @@ impl NativeTrial {
             id,
             started: Mutex::new(Some(start_rx)),
             result: result_future,
-            settled: settled_future,
-            settled_done,
+            settled,
         })
     }
     #[getter]
@@ -299,6 +302,12 @@ impl NativeTrial {
         })
     }
 }
+#[derive(Default)]
+struct Settlement {
+    complete: bool,
+    future: Option<Py<PyAny>>,
+}
+
 #[pyclass(module = "perf_benchmark._native")]
 pub struct Attempt {
     cancel: CancellationToken,
@@ -306,8 +315,7 @@ pub struct Attempt {
     id: u64,
     started: Mutex<Option<oneshot::Receiver<i64>>>,
     result: Py<PyAny>,
-    settled: Py<PyAny>,
-    settled_done: Arc<AtomicBool>,
+    settled: Arc<Mutex<Settlement>>,
 }
 #[pymethods]
 impl Attempt {
@@ -326,12 +334,25 @@ impl Attempt {
     fn result(&self, py: Python<'_>) -> Py<PyAny> {
         self.result.clone_ref(py)
     }
-    fn settled(&self, py: Python<'_>) -> Py<PyAny> {
-        self.settled.clone_ref(py)
+    fn settled(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let mut state = self.settled.lock().unwrap();
+        if let Some(future) = &state.future {
+            return Ok(future.clone_ref(py));
+        }
+        let future = self
+            .result
+            .bind(py)
+            .call_method0("get_loop")?
+            .call_method0("create_future")?;
+        if state.complete {
+            future.call_method1("set_result", (py.None(),))?;
+        }
+        state.future = Some(future.clone().unbind());
+        Ok(future.unbind())
     }
     #[getter]
     fn settled_done(&self) -> bool {
-        self.settled_done.load(Ordering::Acquire)
+        self.settled.lock().unwrap().complete
     }
 }
 fn deliver_result(
@@ -379,6 +400,84 @@ fn deliver_settled(loop_ref: &Py<PyAny>, future: &Py<PyAny>) -> Result<(), Strin
         Ok(())
     })
 }
+// Own the contiguous native samples until the last Python reference is dropped.
+// Indexing materializes only the requested row, never a second whole trace.
+#[pyclass(frozen, sequence, module = "perf_benchmark._native")]
+pub struct OutputSamples {
+    rows: Vec<[i64; 3]>,
+}
+#[pymethods]
+impl OutputSamples {
+    #[new]
+    fn from_bytes(data: &[u8]) -> PyResult<Self> {
+        if data.len() % 24 != 0 {
+            return Err(PyValueError::new_err(
+                "sample buffer must contain complete i64 triples",
+            ));
+        }
+        let rows = data
+            .chunks_exact(24)
+            .map(|row| {
+                std::array::from_fn(|index| {
+                    i64::from_ne_bytes(row[index * 8..(index + 1) * 8].try_into().unwrap())
+                })
+            })
+            .collect();
+        Ok(Self { rows })
+    }
+    unsafe fn __getbuffer__(
+        slf: Bound<'_, Self>,
+        view: *mut ffi::Py_buffer,
+        flags: std::ffi::c_int,
+    ) -> PyResult<()> {
+        if view.is_null() {
+            return Err(PyBufferError::new_err("sample buffer view is null"));
+        }
+        let samples = slf.borrow();
+        // SAFETY: frozen rows never move or resize. FillInfo retains slf for the
+        // exported view's lifetime, reports read-only bytes and rejects writes.
+        // Vec allocation bounds guarantee the byte length fits Py_ssize_t.
+        let status = unsafe {
+            ffi::PyBuffer_FillInfo(
+                view,
+                slf.as_ptr(),
+                samples.rows.as_ptr().cast_mut().cast(),
+                (samples.rows.len() * 24) as isize,
+                1,
+                flags,
+            )
+        };
+        if status == -1 {
+            Err(PyErr::fetch(slf.py()))
+        } else {
+            Ok(())
+        }
+    }
+    fn __len__(&self) -> usize {
+        self.rows.len()
+    }
+    fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if let Ok(slice) = key.cast::<PySlice>() {
+            let indices = slice.indices(self.rows.len() as isize)?;
+            let rows = (0..indices.slicelength).map(|offset| {
+                let index = indices.start + offset as isize * indices.step;
+                let [a, b, c] = self.rows[index as usize];
+                (a, b, c)
+            });
+            return Ok(PyTuple::new(py, rows)?.into_any().unbind());
+        }
+        let mut index: isize = key.extract()?;
+        if index < 0 {
+            index += self.rows.len() as isize;
+        }
+        let [a, b, c] = *self
+            .rows
+            .get(index as usize)
+            .ok_or_else(|| PyIndexError::new_err("output sample index out of range"))?;
+        (a, b, c).into_py_any(py)
+    }
+}
+
 // Convert each terminal result once; no other Attempt needs to finish first.
 fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
     static TYPE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -403,7 +502,13 @@ fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
         value.started_ns.into_py_any(py)?,
         value.completed_ns.into_py_any(py)?,
         value.http_status.into_py_any(py)?,
-        value.samples.into_py_any(py)?,
+        Py::new(
+            py,
+            OutputSamples {
+                rows: value.samples,
+            },
+        )?
+        .into_any(),
         value.usage.into_py_any(py)?,
         value.output_chars.into_py_any(py)?,
         value.finish_reason.into_py_any(py)?,

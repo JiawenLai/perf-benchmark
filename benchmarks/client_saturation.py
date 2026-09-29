@@ -16,6 +16,8 @@ import gc
 from hashlib import sha256
 from dataclasses import asdict, dataclass, field, replace
 from importlib.metadata import version
+from itertools import count
+from uuid import uuid4
 import json
 import multiprocessing as mp
 import os
@@ -72,7 +74,7 @@ TEXT = "\u4f60abcdefg"
 EVENT_LINE = b"data: " + orjson.dumps({"choices": [{"delta": {"content": TEXT}}]})
 EVENT = EVENT_LINE + b"\n\n"
 EMPTY_EVENT = b'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n'
-SCENARIOS = ("raw", "single", "multi", "full", "hook")
+SCENARIOS = ("native", "raw", "single", "multi", "full", "hook")
 
 
 def percentile(values, ratio=0.99):
@@ -165,6 +167,8 @@ class Result:
     trial_validity: dict | None = None
     cpu_start: int = 0
     cpu_end: int = 0
+    loop_cpu_start: int = 0
+    loop_cpu_end: int = 0
     rss_initial: float = 0
     transport_outcomes: dict = field(
         default_factory=lambda: {"started": 0, "succeeded": 0, "failed": 0, "cancelled": 0}
@@ -370,11 +374,15 @@ def payload_bytes(size, live=False):
     return orjson.dumps(value)
 
 
-def make_session(ref, trial_id, chunks, live=False):
+def make_session(ref, trial_id, chunks, live=False, *, session_ordinal=None):
     session = Session(
+        **({"id": f"{trial_id}:session-{session_ordinal}", "ordinal": session_ordinal}
+           if session_ordinal is not None else {"id": f"session-{uuid4().hex[:12]}"}),
         trial_id=trial_id,
         turns=[
             Turn(
+                **({"id": f"{trial_id}:turn-{session_ordinal}-{i}"}
+                   if session_ordinal is not None else {"id": f"turn-{uuid4().hex[:12]}"}),
                 request_payload_ref=ref,
                 requested_output_tokens=chunks,
                 ordinal=i,
@@ -492,6 +500,7 @@ def observe(runtime, result, args, raw_transport):
 async def monitor(result, queues):
     await asyncio.sleep(max(0, (result.start - perf_counter_ns()) / 1e9))
     result.cpu_start = process_time_ns()
+    result.loop_cpu_start = thread_time_ns()
     expected = perf_counter_ns() + 10_000_000
     while perf_counter_ns() < result.end:
         await asyncio.sleep(max(0, (min(expected, result.end) - perf_counter_ns()) / 1e9))
@@ -507,6 +516,7 @@ async def monitor(result, queues):
                 )
         expected = now + 10_000_000
     result.cpu_end = process_time_ns()
+    result.loop_cpu_end = thread_time_ns()
 
 
 async def client(args, url):
@@ -615,9 +625,16 @@ async def client(args, url):
             ctx.payloads.seal()
             collector = metrics_runtime = sink = engine = None
             if args.scenario == "full":
-                sink = await SaverRuntime.create(
-                    cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
-                )
+                owner = None
+                if args.result_owner == "process":
+                    from benchmarks.process_results import cluster
+                    owner, sink, metrics_runtime = await cluster(ctx.binding("metrics").plugin,
+                        ctx.binding("saver").plugin, run, ctx, args.writer_batch_size, args.sqlite_cache_kib, args.sqlite_checkpoint_pages, args.sqlite_sql_mode)
+                    resources.push_async_callback(close_resource, owner)
+                else:
+                    sink = await SaverRuntime.create(
+                        cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
+                    )
                 resources.push_async_callback(close_resource, sink)
                 from benchmarks.writer_capacity import configure
                 capacity = args.writer_capacity
@@ -626,10 +643,11 @@ async def client(args, url):
                 if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
                     sources["saver"] = configure(sink.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
                     sink.wait_for_headroom = sink.writer.wait_for_headroom
-                metrics_runtime = await MetricsRuntime.create(
-                    cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
-                    publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
-                )
+                if owner is None:
+                    metrics_runtime = await MetricsRuntime.create(
+                        cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
+                        publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
+                    )
                 resources.push_async_callback(close_resource, metrics_runtime)
                 if args.writer_diagnostics or capacity != 8192 or args.writer_headroom is not None:
                     sources["metrics"] = configure(metrics_runtime.writer, capacity, threshold, diagnostics=args.writer_diagnostics)
@@ -699,12 +717,25 @@ async def client(args, url):
                 else:
                     await runtime.prepare()
             observe(runtime, result, args, raw_transport)
+            if args.profile:
+                from benchmarks.execution_diagnostics import instrument
+                instrument(runtime, result)
+            if args.discard_results:
+                from benchmarks.execution_diagnostics import discard_consumers
+                discard_consumers(metrics_runtime, sink)
+                if args.discard_results == "all":
+                    recorder.delegate = None
+                    async def discard_session(session):
+                        pass
+                    sink.write_session = discard_session
             if args.transport == "native-rust" and args.scenario != "raw":
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from benchmarks.process_probe import ProcessProbe
 
                 assert isinstance(runtime, RustHttpExecutorRuntime) and runtime.native is not None
                 targets = {}
+                if args.result_owner == "process":
+                    targets["results"] = owner.process.pid
                 if observation and observation.process is not None:
                     targets["observer"] = observation.process.pid
                 if tui_process is not None:
@@ -849,11 +880,17 @@ async def client(args, url):
 
                     writer.backend.write_batch = measured_batch
 
+            session_ordinals = count()
+
+            def next_session(live=False):
+                return make_session(ref, trial.id, args.chunks, live,
+                    session_ordinal=next(session_ordinals) if args.identity_mode == "prepared" else None)
+
             async def sessions():
                 while (
                     not result.end or perf_counter_ns() < result.end
                 ) and not ctx.cancellation.is_cancelled():
-                    yield make_session(ref, trial.id, args.chunks)
+                    yield next_session()
 
             if args.results_refresh:
                 refresh = await asyncio.create_subprocess_exec(
@@ -875,15 +912,18 @@ async def client(args, url):
                 if await asyncio.wait_for(refresh.stdout.readline(), 30) != b"ready\n":
                     raise RuntimeError("results refresh process failed to start")
             raw_template = None
-            if args.scenario == "raw":
+            if args.scenario in ("raw", "native"):
                 # The independent HTTP reference sends one immutable fixture.
                 # Prepare it before the load clock; production scenarios still
                 # prepare and release every Attempt through their real runtime.
-                session = make_session(ref, trial.id, args.chunks)
+                session = next_session()
                 session.turns[0].start()
                 raw_template = await runtime.prepare_attempt(AttemptInput.capture(
                     session, session.turns[0], {}, attempt=1, payloads=ctx.payloads,
                 ))
+            if args.scenario == "native":
+                from benchmarks.native_driver import driver
+                native_worker = driver(runtime, raw_template, result, args)
             stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
                 result.rss_initial = resident_mib()
@@ -1007,7 +1047,7 @@ async def client(args, url):
 
                 async def worker():
                     while perf_counter_ns() < result.end and not ctx.cancellation.is_cancelled():
-                        session = make_session(ref, trial.id, args.chunks, args.scenario == "multi")
+                        session = next_session(args.scenario == "multi")
                         history = {}
                         for turn in session.turns:
                             turn.start()
@@ -1082,7 +1122,7 @@ async def client(args, url):
                             expected_turns=1,
                         )
                     else:
-                        work = raw_worker if args.scenario == "raw" else worker
+                        work = native_worker if args.scenario == "native" else raw_worker if args.scenario == "raw" else worker
                         await asyncio.gather(*(work() for _ in range(args.concurrency)))
                     if sink:
                         assert engine is not None and collector is not None and metrics_runtime is not None
@@ -1102,7 +1142,7 @@ async def client(args, url):
                             execution_status=trial.status,
                         )
                         report = await collector.finalize(trial, fact)
-                        result.trial_validity = asdict(report.validity) if report.validity is not None else None
+                        result.trial_validity = asdict(report.validity) if report.validity is not None and not args.discard_results else None
                         fact = replace(fact, validity=report.validity)
                         await sink.write_metric_points(report.points)
                         await sink.write_metric_points(report.groups)
@@ -1147,8 +1187,16 @@ async def client(args, url):
     probe_stats = process_probe.stats if process_probe else None
     return {
         "scenario": args.scenario,
+        "discard_results": args.discard_results,
+        "result_owner": args.result_owner,
+        "sqlite_sql_mode": args.sqlite_sql_mode,
+        "sqlite_cache_kib": args.sqlite_cache_kib,
+        "sqlite_checkpoint_pages": args.sqlite_checkpoint_pages,
+        "identity_mode": args.identity_mode,
+        "formal_result_claim": args.scenario == "full" and not args.discard_results and args.result_owner == "threads" and not (args.profile or args.cprofile),
+        "result_process_diagnostics": owner.stats if args.result_owner == "process" else None,
         "request_errors": result.request_errors,
-        "request_preparation": "trial-fixture" if args.scenario == "raw" else "per-attempt",
+        "request_preparation": "trial-fixture" if args.scenario in ("raw", "native") else "per-attempt",
         "observation": bool(observation),
         "start_notifications_enabled": args.start_notifications,
         "start_notifications": result.start_notifications,
@@ -1170,7 +1218,7 @@ async def client(args, url):
         "framing": args.framing,
         "request_body_bytes": sorted(result.body_sizes),
         "first_body_sha256": result.first_body_sha256,
-        "profile": args.profile,
+        "profile": args.profile or args.cprofile,
         "transport": "python" if args.scenario == "raw" else "native-rust",
         "execution_architecture": "python" if args.scenario == "raw" else "pyo3-in-process",
         "writer_batch_size": args.writer_batch_size,
@@ -1188,6 +1236,7 @@ async def client(args, url):
         "average_in_flight": result.http_ns / (result.end - result.start),
         "loop_lag_p99_ms": percentile(result.lag),
         "cpu_seconds": cpu,
+        "event_loop_thread_cpu_seconds": max(0, result.loop_cpu_end - result.loop_cpu_start) / 1e9,
         "cpu_cores": cpu / duration,
         "execution_process_measurement": probe_stats,
         "client_cpu_seconds": sum(probe_stats["cpu_seconds"].values()) if probe_stats is not None else None,
@@ -1250,6 +1299,11 @@ def _client_entry(args, url, pipe):
         if profiler:
             profiler.disable()
             entries = getattr(pstats.Stats(profiler), "stats")
+            record["profile_scope"] = "intrusive aggregate calls; not GIL-wait or per-thread attribution"
+            record["profile_self_top"] = [
+                dict(function=f"{key[0]}:{key[1]}:{key[2]}", calls=value[1], self_s=value[2], cumulative_s=value[3])
+                for key, value in sorted(entries.items(), key=lambda item: item[1][2], reverse=True)[:40]
+            ]
             record["profile_hotpaths"] = [
                 {"function": f"{key[0]}:{key[1]}:{key[2]}", "calls": value[1], "self_s": value[2]}
                 for key, value in entries.items() if key[2] in ("wait_for_headroom", "sleep", "_freeze", "_snapshot", "freeze_snapshot")
@@ -1307,6 +1361,8 @@ def run_isolated(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--identity-mode", choices=("random", "prepared"), default="random",
+                        help="random retains the original fixture; prepared matches SessionStream trial/ordinal identities")
     parser.add_argument("--scenario", choices=("all", *SCENARIOS), default="all")
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1000])
     parser.add_argument("--warmup", type=float, default=5)
@@ -1339,6 +1395,11 @@ def main():
     parser.add_argument("--writer-capacity", type=int, default=8192, help="benchmark-only record capacity")
     parser.add_argument("--writer-headroom", type=int, help="benchmark-only admission wait threshold; default capacity/4")
     parser.add_argument("--writer-diagnostics", action="store_true", help="instrument producer/consumer counts and waiting; diagnostic runs only")
+    parser.add_argument("--sqlite-checkpoint-pages", type=int, default=0, help="diagnostic process SQLite WAL checkpoint interval")
+    parser.add_argument("--sqlite-sql-mode", choices=("multi-values", "executemany"), default="multi-values", help="diagnostic process SQL execution mode")
+    parser.add_argument("--sqlite-cache-kib", type=int, default=0, help="diagnostic process SQLite page cache")
+    parser.add_argument("--result-owner", choices=("threads", "process"), default="threads", help="diagnostic prototype only")
+    parser.add_argument("--discard-results", choices=("backends", "all"), help="diagnostic only: omit backend workloads or the entire result path")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument(
         "--cprofile", action="store_true", help="also enable intrusive call profiling"
@@ -1356,7 +1417,7 @@ def main():
         "--json", action="store_true", help="machine-readable stdout; no JSON artifact"
     )
     args = parser.parse_args()
-    if args.start_notifications and (args.transport != "native-rust" or args.scenario in {"raw", "all"}):
+    if args.start_notifications and (args.transport != "native-rust" or args.scenario in {"raw", "native", "all"}):
         parser.error("--start-notifications requires a native-rust execution scenario")
     if args.trace and not args.observation:
         parser.error("--trace requires --observation")
@@ -1372,18 +1433,30 @@ def main():
         parser.error("require 1 <= writer-headroom <= writer-capacity")
     if (args.writer_capacity != 8192 or args.writer_headroom is not None or args.writer_diagnostics) and args.scenario != "full":
         parser.error("writer capacity experiments require --scenario full")
-    args.profile |= args.cprofile
+    if args.result_owner == "process" and (args.scenario != "full" or args.profile or args.writer_diagnostics or args.discard_results or args.observation or args.live_tui or args.writer_capacity != 8192 or args.writer_headroom is not None):
+        parser.error("process owner is an isolated diagnostic prototype")
+    if args.discard_results and (args.scenario != "full" or args.observation or args.results_refresh or args.live_tui):
+        parser.error("discard-results requires full without result consumers")
+    if args.sqlite_cache_kib < 0 or (args.sqlite_cache_kib and args.result_owner != "process"):
+        parser.error("sqlite-cache-kib requires the diagnostic process owner")
+    if args.sqlite_checkpoint_pages < 0 or (args.sqlite_checkpoint_pages and args.result_owner != "process"):
+        parser.error("sqlite-checkpoint-pages requires the diagnostic process owner")
+    if args.sqlite_sql_mode != "multi-values" and args.result_owner != "process":
+        parser.error("sqlite-sql-mode requires the diagnostic process owner")
+    args.profile |= args.cprofile and args.result_owner != "process"
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")
-    if not 1 <= args.writer_batch_size <= 100:
-        parser.error("writer-batch-size must be in [1, 100]")
+    if args.writer_batch_size not in (100, 256, 512, 1024):
+        parser.error("writer-batch-size must be 100, 256, 512 or 1024")
     if (
         min(*args.concurrency, args.warmup, args.duration, args.chunks, args.rate, args.repetitions)
         <= 0
         or args.payload_bytes < 64
     ):
         parser.error("positive values and payload-bytes >= 64 required")
+    from benchmarks.result_diagnostics import source_identity
     environment = {
+        **source_identity(),
         "platform": platform.platform(),
         "python": platform.python_version(),
         "cpus": os.cpu_count(),

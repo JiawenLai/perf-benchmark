@@ -9,6 +9,26 @@ from collections import defaultdict
 from time import perf_counter, thread_time
 
 
+def source_identity():
+    """Fingerprint source and loaded native binary before the measured window."""
+    from hashlib import sha256
+    from pathlib import Path
+    import subprocess
+    from perf_benchmark import _native
+    root = Path(__file__).resolve().parents[1]
+    names = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=root,
+    ).decode().split('\0')
+    files = {}
+    for name in sorted(set(names)):
+        path = root / name
+        if (name.startswith(('perf_benchmark/', 'benchmarks/')) or name in ('pyproject.toml', 'uv.lock')) and path.is_file() and path.suffix in ('.py', '.pyi', '.rs', '.sql', '.toml', '.lock', '.go'):
+            files[name] = sha256(path.read_bytes()).hexdigest()
+    return dict(git_head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
+                source_sha256=sha256(repr(files).encode()).hexdigest(), source_files=files,
+                native_sha256=sha256(Path(_native.__file__).read_bytes()).hexdigest())
+
+
 class TimedConnection:
     def __init__(self, connection):
         self.connection = connection
@@ -28,6 +48,15 @@ class TimedConnection:
             self.seconds[key] += perf_counter() - started
             self.calls[key] += 1
             self.cpu_seconds[key] += thread_time() - cpu
+
+    def executemany(self, sql, rows):
+        started, cpu = perf_counter(), thread_time()
+        try:
+            return self.connection.executemany(sql, rows)
+        finally:
+            self.seconds['executemany'] += perf_counter() - started
+            self.calls['executemany'] += 1
+            self.cpu_seconds['executemany'] += thread_time() - cpu
 
     def __enter__(self):
         self.connection.__enter__()

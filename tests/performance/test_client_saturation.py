@@ -207,9 +207,13 @@ def test_all_scenarios_use_real_components_and_exact_counts():
         assert record["failed"] == record["cancelled"] == record["accuracy_errors"] == 0
         assert record["request_errors"] == {}
         assert record["output_chars"] == int(round(record["events_s"] * 0.5)) * len(BENCH.TEXT)
-        if record["scenario"] == "raw":
+        if record["scenario"] in ("raw", "native"):
             assert record["request_preparation"] == "trial-fixture"
-            assert record["network_reads_s"] > 0
+            if record["scenario"] == "raw":
+                assert record["network_reads_s"] > 0
+            else:
+                assert record["network_reads_s"] is None
+                assert record["formal_result_claim"] is False
         else:
             assert record["request_preparation"] == "per-attempt"
             assert record["network_reads_s"] is None
@@ -230,7 +234,7 @@ def test_all_scenarios_use_real_components_and_exact_counts():
         ("--payload-bytes", "1048576"),
     ],
 )
-@pytest.mark.parametrize("scenario", ["single", "raw"])
+@pytest.mark.parametrize("scenario", ["single", "raw", "native"])
 def test_protocol_and_large_body_smoke(extra, scenario):
     completed, records = invoke(
         "--scenario",
@@ -563,3 +567,26 @@ def test_raw_failure_records_error_type_without_response_content():
     assert records[0]["request_errors"] == {"ClientPayloadError": 1}
     assert records[0]["failed"] == 1
     assert not any(records[0]["cleanup"].values())
+
+
+def test_prepared_identity_matches_production_materialization():
+    from perf_benchmark.core.models import Trial
+    from perf_benchmark.pipeline.preparation.payloads import PayloadRef
+    from perf_benchmark.pipeline.preparation.streaming import (
+        _SessionPlan, _TurnPlan, _materialize_session,
+    )
+    from dataclasses import fields
+
+    trial = Trial(id="run:trial-1")
+    seen = set()
+    for ordinal in (0, 1, 10, 1000):
+        session = BENCH.make_session(PayloadRef(0, 0), trial.id, 4, True,
+                                     session_ordinal=ordinal)
+        turns = tuple(_TurnPlan(**{field.name: getattr(turn, field.name)
+                                  for field in fields(_TurnPlan)}) for turn in session.turns)
+        production = _materialize_session(_SessionPlan(0, "source", turns), trial, ordinal, cycle=2)
+        assert session.id == production.id
+        assert [turn.id for turn in session.turns] == [turn.id for turn in production.turns]
+        assert all(turn.session_id == session.id for turn in session.turns)
+        assert session.id not in seen
+        seen.add(session.id)

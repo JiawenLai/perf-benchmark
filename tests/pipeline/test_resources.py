@@ -544,7 +544,7 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
 
     async def sessions():
         yield Session(
-            id="session", turns=[Turn(request_payload_ref=PayloadRef(0, 1))]
+            id="session", turns=[Turn(request_payload_ref=PayloadRef(0, 1), id="turn-fixture-547")]
         )
         await entered.wait()
         raise primary
@@ -611,7 +611,7 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
                 third_offered.set()
             yield Session(
                 id=f"session-{ordinal}",
-                turns=[Turn(request_payload_ref=PayloadRef(0, 1))],
+                turns=[Turn(request_payload_ref=PayloadRef(0, 1), id="turn-fixture-614")],
             )
 
     class Runner:

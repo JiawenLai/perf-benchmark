@@ -14,6 +14,7 @@ from uuid import uuid4
 if TYPE_CHECKING:
     from perf_benchmark.pipeline.preparation.payloads import PayloadRef
     from perf_benchmark.pipeline.contracts.observation import TraceContext
+    from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
 
 
 def new_id(prefix: str) -> str:
@@ -172,14 +173,6 @@ class RunMeasurements:
     stages: dict[str, StageMeasurements] = field(default_factory=dict)
 
 
-@dataclass(slots=True)
-class MetricValue:
-    unit: str
-    availability: str
-    unavailable_reason: str | None
-    source: str | None
-    statistics: dict[str, int | float | None]
-
 
 def _start(entity: Turn | Session | Trial | Run) -> None:
     entity.status = "running"
@@ -195,7 +188,7 @@ class Turn:
     input_kind: InputKind = "chat"
     context_mode: ContextMode = "snapshot"
     recorded_response_payload_ref: PayloadRef | None = None
-    id: str = field(default_factory=lambda: new_id("turn"))
+    id: str = field(kw_only=True)
     session_id: str | None = None
     ordinal: int = 0
     estimated_input_tokens: int | None = None
@@ -208,7 +201,7 @@ class Turn:
     started_at: str | None = None
     finished_at: str | None = None
     measurements: TurnMeasurements = field(default_factory=TurnMeasurements)
-    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metrics: dict[str, ScalarMetricRecord] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
     profile: RequestProfile | None = None
     recorded_profile: RequestProfile | None = None
@@ -233,7 +226,7 @@ class Turn:
 @dataclass(slots=True)
 class Session:
     turns: list[Turn]
-    id: str = field(default_factory=lambda: new_id("session"))
+    id: str = field(kw_only=True)
     trial_id: str | None = None
     ordinal: int = 0
     status: str = "pending"
@@ -241,7 +234,7 @@ class Session:
     started_at: str | None = None
     finished_at: str | None = None
     measurements: SessionMeasurements = field(default_factory=SessionMeasurements)
-    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metrics: dict[str, ScalarMetricRecord] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
 
     def link(self) -> None:
@@ -267,7 +260,7 @@ class Session:
 
 @dataclass(slots=True)
 class Trial:
-    id: str = field(default_factory=lambda: new_id("trial"))
+    id: str = field(kw_only=True)
     name: str = "trial"
     run_id: str | None = None
     ordinal: int = 0
@@ -283,7 +276,7 @@ class Trial:
     failed_sessions: int = 0
     cancelled_sessions: int = 0
     measurements: TrialMeasurements = field(default_factory=TrialMeasurements)
-    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metrics: dict[str, ScalarMetricRecord] = field(default_factory=dict)
     parameters: dict[str, Any] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
 
@@ -342,7 +335,7 @@ class Run:
     handler_failure_count: int = 0
     dropped_hook_event_count: int = 0
     measurements: RunMeasurements = field(default_factory=RunMeasurements)
-    metrics: dict[str, MetricValue] = field(default_factory=dict)
+    metrics: dict[str, ScalarMetricRecord] = field(default_factory=dict)
     artifacts: dict[str, str] = field(default_factory=dict)
     metadata: Metadata = field(default_factory=dict)
 

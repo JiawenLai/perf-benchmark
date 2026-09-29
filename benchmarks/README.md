@@ -1,6 +1,7 @@
 # 主线性能验证工具
 
-这里只保留当前生产实现的性能验证入口及其依赖，不保留替代生产架构的实验后端。
+这里保存生产实现的性能验证入口及其依赖。当前 C1000 数据通路计划另有明确标记的隔离诊断原型，
+它们不属于产品后端，不能以诊断结果声明正式压测成功。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -12,6 +13,9 @@
 | `observation.py` | 观测开启/关闭及基线版本的配对性能比较 |
 | `request_timeline.py` | Trace 与时间线查询干扰的配对比较 |
 | `results_refresh.py` | 基准期间访问真实结果查询服务，测量查询干扰 |
+| `native_driver.py` | Python 驱动的原生最小入口；不能当作纯 Rust 或正式 Run 上限 |
+| `result_pipeline.py`、`result_owner.py`、`result_storage.py` | 校准事实回放、单 owner 消费、完整 schema 存储容量隔离 |
+| `process_results.py`、`execution_diagnostics.py` | 新计划的诊断原型与采样；不加入产品配置/Coordinator |
 | `reports/` | 验证文档引用的原始数据、源码 hash 和覆盖率记录 |
 
 历史 Go 执行器报告继续作为 Rust 替换和测量结论的证据保留；文件名中的 Go 不代表当前生产后端。
@@ -43,3 +47,22 @@ Executor Python 执行链综合覆盖率 94.44%，通过既有 90% 门槛；主�
 [独立交付验证](../docs/executor-independent-delivery-2026-09-22.md)。
 
 后续性能问题诊断与修复见 [性能验收修复记录](../docs/executor-performance-fix-validation.md)。记录中的 `request_preparation` 明确区分 raw 的 `trial-fixture` 和生产场景的 `per-attempt`；raw 是预准备 HTTP 对照，不代表生产 Pipeline 的正文准备成本。既有 raw/full 正文 hash 校验和性能门槛不变。
+
+C1000 当前证据、命令、失败轮次与未完成项目见 [数据通路报告](../docs/c1000-data-path-2026-09-29.md)。
+
+
+## 身份分布校准
+
+正式 Coordinator 使用父级身份和执行序号生成 Trial、Session、Turn ID；领域模型要求显式 ID。
+旧 `client_saturation` 直接构造对象，使用随机 ID。为保留原案例，基准默认仍为 `--identity-mode random`；
+`--identity-mode prepared` 匹配正式 ID 规则，但仍是执行链基准，不包含完整数据准备。
+两组应分别记录，不将切换身份规则产生的变化归为消费链提速。
+
+```bash
+uv run python -m benchmarks.client_saturation --scenario full --concurrency 1000 --chunks 4 --rate 20 --warmup 5 --duration 20 --identity-mode prepared --json
+uv run python -m benchmarks.result_owner --requests 30000 --batch-size 100 --identity-order prepared
+```
+
+`--result-owner process`、`--writer-batch-size`、`--sqlite-checkpoint-pages` 等是隔离诊断选择，
+不改变正式运行配置。`--cprofile` 是侵入式调用剖析，不用于正式吞吐/延迟评分，
+也不提供 GIL 等待或逐线程 CPU 归因。HTTP 记录包含当前源文件及原生扩展摘要。

@@ -72,9 +72,9 @@ class LiveSnapshot:
             statuses[row.status] = statuses.get(row.status, 0) + 1
             if scope == "turn" and row.status == "succeeded":
                 for name, expected_unit in (("ttft", "s"), ("tpot", "ms"), ("e2e", "s")):
-                    metric = row.metrics.get(name, {})
-                    value = metric.get("statistics", {}).get("value")
-                    if metric.get("availability") != "available" or metric.get("unit") != expected_unit or not _number(value):
+                    metric = row.metrics.get(name)
+                    value = metric.statistics.get("value") if metric is not None else None
+                    if metric is None or metric.availability != "available" or metric.unit != expected_unit or not _number(value):
                         continue
                     seconds = value / 1000 if name == "tpot" else value
                     if seconds < 0:
@@ -200,11 +200,12 @@ class TraceBuilder:
             return None
         trace = TraceContext(**request["trace_context"])
         metrics = row.metrics
-        e2e = metrics.get("e2e", {}).get("statistics", {}).get("value")
+        e2e_metric = metrics.get("e2e")
+        e2e = e2e_metric.statistics.get("value") if e2e_metric is not None else None
         reason = (
             "error" if row.status in {"failed", "cancelled"} else
             "retry" if request["attempts"] > 1 else "head" if trace.sampled else
-            "slow" if metrics.get("e2e", {}).get("unit") == "s" and _number(e2e) and e2e >= self.slow_seconds else None
+            "slow" if e2e_metric is not None and e2e_metric.unit == "s" and _number(e2e) and e2e >= self.slow_seconds else None
         )
         if reason is None:
             return None
@@ -267,10 +268,10 @@ class TraceBuilder:
             if self.formula_version is not None:
                 attributes[f"benchmark.metric.{name}.formula_version"] = self.formula_version
             for field in ("unit", "availability", "unavailable_reason", "source", "formula_version"):
-                value = metric.get(field)
+                value = getattr(metric, field)
                 if isinstance(value, str):
                     attributes[f"benchmark.metric.{name}.{field}"] = value[:256]
-            value = metric.get("statistics", {}).get("value")
+            value = metric.statistics.get("value") if metric is not None else None
             if _number(value):
                 attributes[f"benchmark.metric.{name}.value"] = value
         events = [Event(name, timestamp=self.clock.unix(timestamp)) for name, timestamp in (
@@ -409,10 +410,10 @@ class ResultObserver:
                 context = trace[0].context if accepted else None
                 exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
                 for name, histogram in self.telemetry.histograms.items():
-                    metric = row.metrics.get(name, {})
-                    value = metric.get("statistics", {}).get("value")
+                    metric = row.metrics.get(name)
+                    value = metric.statistics.get("value") if metric is not None else None
                     unit = "s" if name in {"ttft", "e2e"} else "ms"
-                    if metric.get("availability") == "available" and metric.get("unit") == unit and _number(value):
+                    if metric is not None and metric.availability == "available" and metric.unit == unit and _number(value):
                         histogram.labels(*labels).observe(value if unit == "s" else value / 1000, exemplar=exemplar)
                     else:
                         self.telemetry.missing.labels(*labels, name).inc()

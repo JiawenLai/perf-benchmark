@@ -36,7 +36,7 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
         ctx = trial_context('executor')
         turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":"sample text"}'),
                     input_kind='completion', requested_output_tokens=2)
-        session = Session(turns=[turn])
+        session = Session(turns=[turn], id="session-fixture-39")
         session.link()
         ctx.payloads.seal()
         runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))

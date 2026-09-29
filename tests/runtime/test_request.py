@@ -54,7 +54,10 @@ async def test_cancelled_preparation_is_joined_and_released_at_close(trial_conte
             raise ValueError("body construction failed")
         return body
 
-    spec.build_body = build
+    async def prepare_body(spec):
+        return await asyncio.to_thread(build, spec)
+
+    spec.build_body = prepare_body
     runtime.plugin.build_request = lambda *_: spec
     task = asyncio.create_task(runtime.prepare_attempt(value))
     try:
@@ -92,7 +95,10 @@ async def test_observed_preparation_error_does_not_poison_close(trial_context, i
             return b"unsegmented"
         raise ValueError("body construction failed")
 
-    spec.build_body = build
+    async def prepare_body(spec):
+        return await asyncio.to_thread(build, spec)
+
+    spec.build_body = prepare_body
     runtime.plugin.build_request = lambda *_: spec
     try:
         with pytest.raises((TypeError, ValueError)):

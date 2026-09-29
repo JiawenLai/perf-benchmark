@@ -9,7 +9,7 @@ import hmac
 import json
 import os
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -86,7 +86,7 @@ class PreparedBody:
 class HttpRequestSpec:
     url: str
     parameters: dict
-    build_body: Callable
+    build_body: Callable[[HttpRequestSpec], Awaitable[PreparedBody]]
     headers: dict[str, str] = field(default_factory=dict)
     method: str = "POST"
     retain_output: bool = False
@@ -182,7 +182,7 @@ class RequestRuntime:
             self._preparation_error = self._preparation_error or error
 
     async def _prepare(self, value, spec):
-        body = await asyncio.to_thread(spec.build_body, spec)
+        body = await spec.build_body(spec)
         if not isinstance(body, PreparedBody):
             raise TypeError("Rust execution requires a segmented PreparedBody")
         request_facts = spec.request_facts or TurnRequestFacts(

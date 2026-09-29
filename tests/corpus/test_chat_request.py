@@ -21,7 +21,7 @@ def test_recorded_chat_reconstruction_releases_all_body_views(fault):
                    context_mode='live' if fault == 'live' else 'recorded')
     if fault == 'missing_response':
         first.recorded_response_payload_ref = None
-    session = Session(turns=[first] if fault == 'not_in_session' else [first, current])
+    session = Session(turns=[first] if fault == 'not_in_session' else [first, current], id="session-fixture-24")
     store.seal()
     try:
         if fault:
