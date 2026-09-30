@@ -19,3 +19,14 @@ class WriterSnapshot:
 
 
 DiagnosticSource = Callable[[], WriterSnapshot | Mapping[str, int | str]]
+
+
+@dataclass(frozen=True, slots=True)
+class SampledOutputTrace:
+    run_id: str
+    turn_id: str
+    attempt: int
+    trace: TraceContext
+    timestamps_ns: tuple[int, ...]
+    output_event_count: int
+    truncated: bool

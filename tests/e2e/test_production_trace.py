@@ -55,7 +55,7 @@ async def test_official_bailian_prepared_parquet_to_sqlite(tmp_path):
     assert [body["prompt"] for body in received] == [first, second]
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert reader.summary(run.id)["session_count"] == 2
-    assert all("prompt" not in turn for turn in reader.turn_records(run.id))
+    assert all("prompt" not in turn for turn in tuple(reader.iter_turn_records(run.id)))
 
 
 async def test_official_hashed_conversation_causal_to_sqlite(tmp_path):
@@ -95,4 +95,4 @@ async def test_official_hashed_conversation_causal_to_sqlite(tmp_path):
     assert run.status == "succeeded" and len(received) == len(conversation)
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert reader.summary(run.id)["session_count"] == 1
-    assert len(reader.turn_records(run.id)) == len(conversation)
+    assert len(tuple(reader.iter_turn_records(run.id))) == len(conversation)

@@ -70,7 +70,7 @@ def stage_context(run_context):
         from perf_benchmark.pipeline import context as contexts
         cls = getattr(contexts, stage.title() + "Context")
         from dataclasses import fields
-        return cls(**{field.name: getattr(context, field.name) for field in fields(cls)})
+        return cls(**{field.name: getattr(context, field.name) for field in fields(cls) if hasattr(context, field.name)})
 
     return create
 

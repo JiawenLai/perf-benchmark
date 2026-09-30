@@ -38,6 +38,6 @@ async def test_trial_preparation_failure_or_cancel_prevents_formal_requests(tmp_
     reader = SQLiteResultReader(database)
     run_id, = reader.run_ids()
     assert reader.run_record(run_id).status == ('cancelled' if cancelled else 'failed')
-    assert reader.turn_records(run_id) == ()
-    assert reader.attempt_records(run_id) == ()
+    assert tuple(reader.iter_turn_records(run_id)) == ()
+    assert tuple(reader.iter_attempt_records(run_id)) == ()
     assert len(reader.trials(run_id)) == 1

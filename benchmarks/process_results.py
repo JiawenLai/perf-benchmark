@@ -113,7 +113,7 @@ class OutputBatch:
 
 def child(pipe, setup):
     import dill
-    metrics_plugin, saver_plugin, run, base_dir, seed, batch_size, cache_kib, checkpoint_pages, sql_mode = dill.loads(setup)
+    metrics_plugin, saver_plugin, run, base_dir, seed, batch_size, cache_kib, checkpoint_pages = dill.loads(setup)
     token = CancellationToken()
     resources = ExitStack()
     resources.callback(pipe.close)
@@ -159,29 +159,18 @@ def child(pipe, setup):
             if checkpoint_pages:
                 sink.connection.execute(f"PRAGMA wal_autocheckpoint={int(checkpoint_pages)}")
             from benchmarks.result_diagnostics import TimedConnection
-            from perf_benchmark.plugins.saver import sqlite
+            from perf_benchmark.plugins.saver.sqlite import entities
             sink.connection = TimedConnection(sink.connection)
-            encode = sqlite._encode_row
+            sink.entities.db = sink.entities.definitions.db = sink.connection
+            encode = entities._json_dump
             stats['encoding_cpu'] = stats['encoding_seconds'] = 0.
-            def timed_encode(row, kind=None):
+            def timed_encode(row):
                 started, cpu = perf_counter(), thread_time()
-                result = encode(row, kind)
+                result = encode(row)
                 stats['encoding_cpu'] += thread_time() - cpu
                 stats['encoding_seconds'] += perf_counter() - started
                 return result
-            sqlite._encode_row = timed_encode
-            if sql_mode == 'executemany':
-                from collections import defaultdict
-                def write_many(records):
-                    rows = defaultdict(list)
-                    for record in records:
-                        kind, payload = sqlite._database_row(run.id, record)
-                        rows[kind].append(sqlite._encode_row(payload, kind))
-                    with sink.connection:
-                        for kind, (prefix, placeholders, suffix) in sink.statements.items():
-                            if rows[kind]:
-                                sink.connection.executemany(prefix + placeholders + suffix, rows[kind])
-                sink.write_batch = write_many
+            entities._json_dump = timed_encode
         sink = writer.submit(open_sink).result()
         resources.callback(lambda: writer.submit(sink.close).result())
         processor.open()
@@ -357,11 +346,10 @@ class Port:
 
 
 class Owner:
-    def __init__(self, token, batch_size, cache_kib, checkpoint_pages, sql_mode):
+    def __init__(self, token, batch_size, cache_kib, checkpoint_pages):
         self.token, self.batch_size = token, batch_size
         self.cache_kib = cache_kib
         self.checkpoint_pages = checkpoint_pages
-        self.sql_mode = sql_mode
         self.loop = asyncio.get_running_loop()
         # Port credits bound queued + in-flight records. SimpleQueue provides
         # the same blocking notification without a second Python lock/condition
@@ -385,7 +373,7 @@ class Owner:
         import dill
         self.reader, remote = mp.get_context('spawn').Pipe()
         self.process = mp.get_context('spawn').Process(target=child, args=(remote, dill.dumps(
-            (metrics_plugin, saver_plugin, _snapshot(RunRecord, run), base_dir, seed, self.batch_size, self.cache_kib, self.checkpoint_pages, self.sql_mode))))
+            (metrics_plugin, saver_plugin, _snapshot(RunRecord, run), base_dir, seed, self.batch_size, self.cache_kib, self.checkpoint_pages))))
         try:
             self.process.start()
             remote.close()
@@ -541,8 +529,8 @@ class Owner:
                 raise RuntimeError(self.error)
 
 
-async def cluster(metrics_plugin, saver_plugin, run, ctx, batch_size, cache_kib=0, checkpoint_pages=0, sql_mode="multi-values"):
-    owner = Owner(ctx.cancellation, batch_size, cache_kib, checkpoint_pages, sql_mode)
+async def cluster(metrics_plugin, saver_plugin, run, ctx, batch_size, cache_kib=0, checkpoint_pages=0):
+    owner = Owner(ctx.cancellation, batch_size, cache_kib, checkpoint_pages)
     artifact = await owner.start(metrics_plugin, saver_plugin, run, ctx.base_dir, ctx.seed)
     sink = SaverRuntime.__new__(SaverRuntime)
     sink.run, sink.artifact, sink.backend = run, artifact, Commands()

@@ -44,10 +44,9 @@ def test_replay_includes_initial_sessions_and_randomly_distributed_stable_ids():
     assert all(len(item.turns) == 1 and item.turns[0].id == turns[item.id] for item in sessions)
 
 
-@pytest.mark.parametrize("mode", ["multi-values", "executemany"])
-def test_full_schema_storage_probe_conserves_records(mode):
+def test_full_schema_storage_probe_conserves_records():
     from benchmarks.result_storage import measure
-    result = measure(127, 100, sql_mode=mode)
+    result = measure(127, 100)
     assert result["persisted"] == {"turns": 127, "attempts": 127, "sessions": 127}
     assert result["records"] >= 127 * 4
     assert result["http_capacity_claim"] is False
@@ -60,3 +59,14 @@ def test_prepared_replay_identity_preserves_parent_links():
         assert session.id == f"trial:session-{ordinal}"
         assert turn.id == f"trial:turn-{ordinal}-0"
         assert turn.session_id == session.id
+
+
+def test_streaming_storage_probe_finishes_aggregation_and_exports_summary():
+    from benchmarks.result_storage import measure
+    result = measure(10, 100, streaming=True)
+    assert result['persisted'] == {'turns': 10, 'attempts': 10, 'sessions': 10}
+    assert result['diagnostics']['request_fact_mismatches'] == 0
+    assert result['diagnostics']['metrics_temporary_removed']
+    assert result['diagnostics']['html_bytes'] > 0
+    assert result['diagnostics']['metrics_finalization_seconds'] > 0
+    assert result['http_capacity_claim'] is False

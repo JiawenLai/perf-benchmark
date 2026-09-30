@@ -235,7 +235,48 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
         states = {row["source"]: row["state"] for row in data["items"]}
         assert states == {"客户端": "无样本", "推理服务": "采集失败", "DCGM": "未配置", "请求 Trace": "未启用"}
         old = await (await client.get(f"/api/runs/{run.id}/coverage?from=0&to=100")).json()
-        assert old["items"][1]["state"] == "超出 24 小时保留期"
+        assert old["items"][1]["state"] == "超出 7 天诊断保留期"
+
+
+@pytest.mark.parametrize("age_days", [2, 6, 8])
+async def test_diagnostic_retention_keeps_days_two_to_seven_without_expiring_results(store, monkeypatch, age_days):
+    root, _, sink, run, trial = store
+    import perf_benchmark.app.results.observation as observation
+    import perf_benchmark.app.results.projections as projections
+    finished = BASE + 600000
+    now = finished / 1000 + age_days * 86400
+    monkeypatch.setattr(observation, "time", lambda: now)
+    monkeypatch.setattr(projections, "time", lambda: now)
+    trial.status, trial.finished_at = "cancelled", iso(finished)
+    run.status, run.finished_at = "cancelled", iso(finished)
+    await sink.write_trial(trial)
+    await sink.finalize(run)
+    queries = []
+
+    async def prom(request):
+        queries.append(dict(request.query))
+        return web.json_response({"data": {"result": [{
+            "metric": {"job": "inference", "instance": "shared:8000"},
+            "values": [[BASE / 1000, "1"]],
+        }]}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+        root, prometheus_url=str(server.make_url("")),
+    ))) as client:
+        data = await (await client.get(f"/api/runs/{run.id}/coverage")).json()
+        state = next(row["state"] for row in data["items"] if row["source"] == "推理服务")
+        assert state == ("采集正常" if age_days < 7 else "超出 7 天诊断保留期")
+        assert bool(queries) is (age_days < 7)
+        view = (await (await client.get(f"/api/runs/{run.id}")).json())["items"][0]
+        assert view["trend_status"] == (
+            "保留期内，见采集覆盖" if age_days < 7 else "超出 7 天诊断保留期"
+        )
+        # Diagnostic expiry never expires the authoritative result or its details.
+        requests = await (await client.get(f"/api/runs/{run.id}/requests")).json()
+        assert requests["total"] == 121
+        assert view["status"] == "cancelled"
 
 
 async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(store, monkeypatch):
@@ -283,6 +324,7 @@ async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monk
              "started_unix_ns": (BASE + 100000) * 1_000_000, "finished_unix_ns": (BASE + 110000) * 1_000_000,
              "kind": "summary", "report": "cuda_gpu_kern_sum", "artifact_url": None}
     async def loki(request):
+        assert int(request.query["end"]) - int(request.query["start"]) == 7 * 86400 * 1_000_000_000
         assert int(request.query["end"]) > (BASE + 110000) * 1_000_000
         return web.json_response({"data": {"result": [{"values": [[str((BASE + 500000) * 1_000_000), orjson.dumps(entry).decode()]]}]}})
     backend = web.Application()

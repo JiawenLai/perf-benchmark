@@ -124,7 +124,7 @@ def query_run(reader, run_id, operation, query):
     scope = "attempt" if operation == "attempts" else "turn"
     result = reader.request_page(
         run_id, scope=scope, trial_id=trial, turn_id=turn_id, status=choice(query, "status"),
-        offset=offset, limit=page_size, session_id=choice(query, "session_id"),
+        offset=offset, limit=page_size, session_id=choice(query, "session_id"), detail=operation != "requests",
         from_ms=start if operation == "requests" else None, to_ms=end if operation == "requests" else None,
     )
     if operation == "turn" and not result["items"]:

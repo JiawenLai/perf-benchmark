@@ -275,7 +275,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
-artifact schema version 17 与 `standard-window-v8` measurement contract。schema 17 独立保存 typed
+artifact schema version 19 与 `standard-window-v8` measurement contract。schema 19 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
 不执行 migration，也不混读旧字段。
@@ -342,9 +342,9 @@ worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。
 详细签名、资源所有权、取消恢复和结果语义见 [Plugin runtime 契约](plugin-runtime.md)。
 
-可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/诊断时间随 Metrics →
-Saver 保存；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 17 / observation-v1 与 standard-window-v8 分别管理
+可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/概要时间随 Metrics →
+Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，不进入 SQLite；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
+它不触发 flush、改变请求结果或重算指标。schema 19 / observation-v2 与 standard-window-v8 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。

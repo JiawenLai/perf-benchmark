@@ -266,11 +266,8 @@ async def test_stage_timings_survive_finalization_and_export_failure(tmp_path, f
 
 async def test_stage_timing_clock_is_monotonic_and_terminal_is_exclusive(tmp_path, monkeypatch, run_context):
     from dataclasses import asdict
-    from types import SimpleNamespace
     import perf_benchmark.pipeline.coordinator as module
     from perf_benchmark.core.models import Run
-    from perf_benchmark.pipeline.hooks import HookContext, HookRegistry
-    from perf_benchmark.runtime.events import EventDispatcher
 
     run = Run(name="timing")
     ctx = run_context("scheduler", run=run)
@@ -707,7 +704,7 @@ async def test_sweep_deadline_preserves_cancelled_attempt_and_turn(tmp_path, ext
     assert (records[-1].status, records[-1].reason) == expected
     assert len(reader.trials(run_id)) == 1
     assert reader.trials(run_id)[0]["status"] == "cancelled"
-    attempts = reader.attempt_records(run_id)
-    turns = reader.turn_records(run_id)
+    attempts = tuple(reader.iter_attempt_records(run_id))
+    turns = tuple(reader.iter_turn_records(run_id))
     assert len(attempts) == len(turns) == 1
     assert attempts[0]["status"] == turns[0]["status"] == "cancelled"

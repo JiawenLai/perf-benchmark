@@ -134,8 +134,8 @@ bash deploy/observation/deploy.sh up
 
 看板提供采集元数据和报告链接、Top 20 kernels、Top 20 memory operations、Top 20 CUDA API calls。
 Run/diagnostic 文本框按 ID 前缀筛选。每项保留全部行计算的累计耗时分母，Top 20 不改变百分比口径。
-默认查询最近 24 小时的**导入时间**，不是捕获时间；这样旧报告也能在导入后查看。
-Loki 中 ID、kernel 名都为 JSON 字段，不做高基数索引标签；沿用平台 24 小时保留期。
+默认查询最近7天的**导入时间**，不是捕获时间；这样旧报告也能在导入后查看。
+Loki 中 ID、kernel 名都为 JSON 字段，不做高基数索引标签；沿用平台7天诊断保留期。
 Grafana 查询最多显示 1000 条，先筛选一个 diagnostic ID，完整数据查看原报告。
 
 ## 关联与测量边界

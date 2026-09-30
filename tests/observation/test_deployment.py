@@ -1,6 +1,7 @@
 """Deployment contracts and GPU command construction, without claiming real GPU validation."""
 
 import json
+import configparser
 import os
 from pathlib import Path
 import subprocess
@@ -46,6 +47,23 @@ def test_platform_internal_ports_do_not_collide():
     grpc = configs["pyroscope"]["server"]["grpc_listen_port"]
     assert configs["pyroscope"]["metastore"]["address"] == f"127.0.0.1:{grpc}"
     assert configs["pyroscope"]["query_backend"]["address"] == f"127.0.0.1:{grpc}"
+
+
+def test_diagnostic_backends_and_result_queries_share_seven_day_retention():
+    from perf_benchmark.app.results.projections import DIAGNOSTIC_RETENTION_SECONDS
+
+    configs = {name: yaml.safe_load((DEPLOY / f"observation/{name}.yaml").read_text())
+               for name in ("tempo", "loki", "pyroscope")}
+    supervisor = configparser.ConfigParser()
+    supervisor.read(DEPLOY / "observation/supervisord.conf")
+    assert "--storage.tsdb.retention.time=168h" in supervisor["program:prometheus"]["command"].split()
+    assert configs["tempo"]["compactor"]["compaction"]["block_retention"] == "168h"
+    assert configs["loki"]["limits_config"]["retention_period"] == "168h"
+    assert configs["loki"]["compactor"]["retention_enabled"] is True
+    # TSDB index period is a storage requirement, not the log retention period.
+    assert configs["loki"]["schema_config"]["configs"][0]["index"]["period"] == "24h"
+    assert configs["pyroscope"]["limits"]["retention_period"] == "168h"
+    assert DIAGNOSTIC_RETENTION_SECONDS == 168 * 3600
 
 
 @pytest.mark.parametrize("runtime", ["docker", "nerdctl"])

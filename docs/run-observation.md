@@ -26,9 +26,9 @@ Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://resu
 
 `observation.enabled: true` 启用基础观测，`observation.trace_enabled` 默认 `false`。关闭 Trace 时不创建请求 TraceContext、不传播请求 Trace Header、不构造或导出 Span；SQLite、时钟锚点与基础指标继续工作。诊断时显式设为 `true`，沿用原采样策略。已有结果无法补造当时没有的服务端 Span。
 
-页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近 24 小时的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
+页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近7天的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
 
-Prometheus、Tempo、Loki 保留 24 小时。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite。超出保留期仍可读取正式结果和请求；不重放趋势来冒充原发生时间。Trace 查询为空不等于请求未执行。
+Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite。覆盖查询和Nsight检索同步使用7天窗口；超出诊断保留期仍可读取正式结果和请求，不重放趋势来冒充原发生时间。Trace查询为空不等于请求未执行。正式SQLite结果的保留策略独立于诊断后端。
 
 ## 只读接口
 

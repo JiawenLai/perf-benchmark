@@ -11,6 +11,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import fields, is_dataclass, replace
 from itertools import islice
 from functools import cache
+import logging
 from types import MappingProxyType
 
 from perf_benchmark.core.models import Run, Session, Trial
@@ -87,7 +88,14 @@ class SaverRuntime:
         self.artifact: SaverArtifact
         self.backend = backend
         self.run = run
-        self.writer = AsyncBatchWriter(backend, on_error=ctx.cancellation.cancel)
+        def committed(receipt):
+            if ctx.committed is not None:
+                try:
+                    ctx.committed(receipt)
+                except Exception:
+                    logging.getLogger(__name__).exception("commit wakeup notification failed")
+        self.writer = AsyncBatchWriter(backend, publish=committed if ctx.committed else None,
+                                       on_error=ctx.cancellation.cancel)
         self.enable_diagnostics = self.writer.enable_diagnostics
         self.close = self.writer.close
         self.flush = self.writer.flush

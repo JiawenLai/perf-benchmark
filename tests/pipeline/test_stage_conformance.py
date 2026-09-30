@@ -252,11 +252,11 @@ class _Reader(ResultReader):
     def run_ids(self):
         return (self.run.id,)
 
-    def turn_records(self, run_id: str):
+    def iter_turn_records(self, run_id: str):
         assert run_id == self.run.id
         return ()
 
-    def attempt_records(self, run_id: str):
+    def iter_attempt_records(self, run_id: str):
         assert run_id == self.run.id
         return ()
 
@@ -277,7 +277,7 @@ class _Reader(ResultReader):
         del names
         return {}
 
-    def read_changes(self, cursor=None, limit=500):
+    def read_updates(self, cursor=None, limit=500):
         raise NotImplementedError("the conformance exporter does not read incremental changes")
 
     def comparison_points(self, run_id: str):

@@ -97,14 +97,14 @@ def test_live_display_validates_prometheus_endpoint():
 
 def test_live_view_labels_committed_read_coverage_and_drops():
     from rich.console import Console
-    snapshot = {"run_id": "run", "run_status": "running", "sequence": 75, "backlog": 25,
+    snapshot = {"run_id": "run", "run_status": "running", "revision": 75, "pending_commits": 25,
         "updated_at": None, "load_at": None, "resources_at": None, "trials": {}, "counts": {},
         "load": {}, "resources": {}, "writers": {}, "preview": {}, "final_metrics": {},
         "gpu": {"state": "not_configured", "devices": []}, "notifications_dropped": 2}
     console = Console(record=True, width=120)
     console.print(render(snapshot, show_gpu=False))
     output = console.export_text()
-    assert "已提交记录读取 75.0%" in output
+    assert "提交修订号 75 · 修订号差 25" in output
     assert "通知丢弃 2" in output
 
 

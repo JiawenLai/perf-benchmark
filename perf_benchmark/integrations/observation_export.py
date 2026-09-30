@@ -39,19 +39,21 @@ class LiveSnapshot:
     writers: dict = dataclass_field(default_factory=dict)
     resources: dict = dataclass_field(default_factory=dict)
     gpu: dict = dataclass_field(default_factory=lambda: {"state": "not_configured", "devices": []})
-    sequence: int = 0
-    backlog: int = 0
+    revision: int = 0
+    pending_commits: int = 0
     updated_at: float | None = None
     load_at: float | None = None
     resources_at: float | None = None
     gpu_at: float | None = None
     notifications_dropped: int = 0
+    output_messages: dict = dataclass_field(default_factory=dict)
 
     def diagnostic(self, packet: dict, at: float) -> None:
         self.load = dict(packet.get("writers", {}).get("load", {}))
         self.writers = {name: dict(value) for name, value in packet.get("writers", {}).items() if name != "load"}
         self.load_at = at
         self.notifications_dropped = packet.get("dropped", 0)
+        self.output_messages = dict(packet.get("output_messages", {}))
 
     def resource_sample(self, samples: dict, at: float) -> None:
         self.resources = {f"{group}.{metric}": value for (group, metric), value in samples.items()}
@@ -114,17 +116,17 @@ class LiveSnapshot:
         return {"run_id": self.run_id, "run_status": self.run_status, "trials": self.trials,
                 "counts": self.counts, "final_metrics": self.final_metrics, "preview": previews,
                 "load": self.load, "writers": self.writers, "resources": self.resources, "gpu": gpu,
-                "sequence": self.sequence, "backlog": self.backlog, "updated_at": self.updated_at,
+                "revision": self.revision, "pending_commits": self.pending_commits, "updated_at": self.updated_at,
                 "load_at": self.load_at, "resources_at": self.resources_at, "gpu_at": self.gpu_at,
-                "notifications_dropped": self.notifications_dropped}
+                "notifications_dropped": self.notifications_dropped, "output_messages": self.output_messages}
 
 
 class Telemetry:
     def __init__(self, registry):
         self.ready = Gauge(PREFIX + "observer_ready", "Caught up to committed results", registry=registry)
         self.replay = Gauge(PREFIX + "observer_replay", "Standalone replay, not a live completion clock", registry=registry)
-        self.progress = Gauge(PREFIX + "observer_sequence", "Committed read progress", registry=registry)
-        self.backlog = Gauge(PREFIX + "observer_backlog", "Unread change records", registry=registry)
+        self.progress = Gauge(PREFIX + "observer_revision", "Committed revision read progress", registry=registry)
+        self.backlog = Gauge(PREFIX + "observer_pending_commits", "Revision difference, not unread requests", registry=registry)
         self.updated = Gauge(PREFIX + "observer_updated_unixtime", "Last successful read", registry=registry)
         self.available = Gauge(PREFIX + "trace_available", "Persisted Trace context available", registry=registry)
         self.status = Gauge(PREFIX + "status", "Latest recorded lifecycle state", ["run", "trial", "scope", "status"], registry=registry)
@@ -141,8 +143,9 @@ class Telemetry:
         ]
         self.final = Gauge(PREFIX + "metric_value", "Authoritative final metric point", final_labels, registry=registry)
         self.final_available = Gauge(PREFIX + "metric_available", "Final point availability", final_labels, registry=registry)
-        self.dropped = Counter(PREFIX + "trace_dropped", "Unexported spans; replay available", ["reason"], registry=registry)
+        self.dropped = Counter(PREFIX + "trace_dropped", "Unexported diagnostic spans; only summaries can be replayed", ["reason"], registry=registry)
         self.failures = Counter(PREFIX + "trace_export_failures", "OTLP export failures", registry=registry)
+        self.exported = Counter(PREFIX + "trace_exported_spans", "Successfully exported diagnostic spans", registry=registry)
         self.sampled_out = Counter(PREFIX + "trace_sampled_out", "Intentional summary sampling", ["reason"], registry=registry)
         self.resources = Gauge(PREFIX + "resource", "Process and writer diagnostic sample", ["process", "metric"], registry=registry)
         self.load = Gauge(PREFIX + "load", "Latest absolute execution occupancy; not a rate", ["trial", "metric"], registry=registry)
@@ -228,7 +231,7 @@ class TraceBuilder:
             "benchmark.run_id": run_id, "benchmark.trial_id": trial_id,
             "benchmark.turn_id": row.id if isinstance(row, TurnResultRecord) else row.turn_id,
             "benchmark.attempt": request["attempts"], "benchmark.status": row.status,
-            "benchmark.observation_version": "observation-v1",
+            "benchmark.observation_version": "observation-v2",
             "sampling.reason": reason, "sampling.server_details_may_be_missing": not trace.sampled,
             "clock.uncertainty_ns": self.clock.uncertainty_ns,
         }
@@ -310,7 +313,9 @@ class SpanQueue:
             self.tokens -= 1
         # Conservative field budget, not a Python RSS bound. Do not serialize JSON before protobuf.
         size = 1024 + sum(64 + 4 * (len(key) + len(str(value))) for key, value in span.attributes.items())
-        size += sum(128 + 4 * len(event.name) for event in span.events)
+        size += sum(128 + 4 * len(event.name) +
+                    sum(64 + 4 * (len(k) + len(str(v))) for k, v in (event.attributes or {}).items())
+                    for event in span.events)
         while self.count >= self.capacity or self.bytes + size > self.byte_limit:
             if not self.normal:
                 self.incomplete = True
@@ -360,6 +365,8 @@ class SpanQueue:
                 success = await asyncio.to_thread(self.exporter.export, tuple(item[0] for item in batch)) == SpanExportResult.SUCCESS
             except Exception:
                 success = False
+            if success:
+                self.telemetry.exported.inc(len(batch))
             if not success:
                 self.telemetry.failures.inc()
                 self.incomplete = True
@@ -373,16 +380,17 @@ class ResultObserver:
         self.telemetry, self.traces = telemetry, traces
         self.builder = TraceBuilder(settings.slow_seconds) if settings.trace_enabled else None
         self.trace_enabled = settings.trace_enabled
-        self.sequence = 0
+        self.position = (0, -1, 0)
         self.snapshot = LiveSnapshot()
 
     async def consume(self, page):
         if self.builder is not None:
             self.builder.formula_version = page.measurement_contract
-        for change in page.changes:
-            if change.sequence <= self.sequence:
+        for change in page.updates:
+            position = (change.revision, change.entity_kind, change.internal_record_id)
+            if position <= self.position:
                 continue
-            self.sequence = change.sequence
+            self.position = position
             row = change.record
             self.snapshot.consume(change)
             if isinstance(row, MeasurementRecord) and row.name == "observation":
@@ -429,3 +437,36 @@ class ResultObserver:
                     self.telemetry.final.labels(*labels).set(row.value)
                 else:
                     self.telemetry.final.remove(*labels)
+
+
+def sampled_output_span(packet, clock):
+    """Decode a bounded diagnostic message; never infer formal request success."""
+    from hashlib import sha256
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import Event, ReadableSpan
+    from opentelemetry.trace import SpanContext, SpanKind, TraceFlags
+    if clock is None:
+        raise ValueError('output trace clock not observed')
+    trace = TraceContext(**packet['trace'])
+    stamps = packet['timestamps_ns']
+    count = packet['output_event_count']
+    if (not trace.sampled or not isinstance(stamps, (tuple, list)) or not stamps or len(stamps) > 512
+            or any(type(t) is not int or t < 0 for t in stamps) or list(stamps) != sorted(stamps)
+            or type(count) is not int or count < len(stamps)
+            or type(packet['truncated']) is not bool or packet['truncated'] != (len(stamps) < count)
+            or type(packet['attempt']) is not int or packet['attempt'] < 1
+            or any(not isinstance(packet[k], str) or not packet[k] or len(packet[k]) > 256 for k in ('run_id','turn_id'))):
+        raise ValueError('invalid sampled output trace')
+    identity = int.from_bytes(sha256((trace.span_id + ':output-events').encode()).digest()[:8], 'big') or 1
+    context = SpanContext(int(trace.trace_id,16), identity, False, TraceFlags(1))
+    parent = SpanContext(int(trace.trace_id,16), int(trace.span_id,16), False, TraceFlags(1))
+    attributes = {'benchmark.run_id':packet['run_id'],'benchmark.turn_id':packet['turn_id'],
+        'benchmark.attempt':packet['attempt'],'benchmark.output_event_count':count,
+        'benchmark.captured_outputs':len(stamps),'benchmark.outputs_truncated':packet['truncated'],
+        'benchmark.evidence':'pre_commit_diagnostic','benchmark.event_semantics':'output_event_not_token',
+        'benchmark.output_event_limit':512,
+        'sampling.reason':'head'}
+    return ReadableSpan(name='benchmark.output_events',context=context,parent=parent,
+        resource=Resource.create({'service.name':'perf-benchmark'}),kind=SpanKind.INTERNAL,
+        attributes=attributes,start_time=clock.unix(stamps[0]),end_time=clock.unix(stamps[-1]),
+        events=[Event('output.event',timestamp=clock.unix(t),attributes={'output.index':i+1}) for i,t in enumerate(stamps)])

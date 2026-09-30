@@ -88,14 +88,14 @@ class TimedConnection:
 
 
 def start(runtime):
-    from perf_benchmark.plugins.saver import sqlite
-    original = sqlite._encode_row
-    encoding = dict(calls=0, seconds=0., cpu_seconds=0.)
+    from perf_benchmark.plugins.saver.sqlite import entities
+    original = entities._json_dump
+    encoding = dict(calls=0, seconds=0., cpu_seconds=0., scope="normalized entity JSON encoding")
 
-    def encode(row, kind=None):
+    def encode(row):
         started, cpu = perf_counter(), thread_time()
         try:
-            return original(row, kind)
+            return original(row)
         finally:
             encoding["calls"] += 1
             encoding["seconds"] += perf_counter() - started
@@ -104,18 +104,20 @@ def start(runtime):
     connection = TimedConnection(runtime.backend.connection)
     profile = cProfile.Profile()
     profile.enable()
-    sqlite._encode_row = encode
+    entities._json_dump = encode
     runtime.backend.connection = connection
+    runtime.backend.entities.db = runtime.backend.entities.definitions.db = connection
     return profile, original, encoding
 
 
 def stop(state, runtime):
-    from perf_benchmark.plugins.saver import sqlite
+    from perf_benchmark.plugins.saver.sqlite import entities
     profile, original, encoding = state
     profile.disable()
-    sqlite._encode_row = original
+    entities._json_dump = original
     connection = runtime.backend.connection
     runtime.backend.connection = connection.connection
+    runtime.backend.entities.db = runtime.backend.entities.definitions.db = connection.connection
     entries = pstats.Stats(profile).stats
     result = {'top': [dict(function=f'{key[0]}:{key[1]}:{key[2]}', calls=value[1],
                           self_seconds=value[2], cumulative_seconds=value[3])

@@ -41,7 +41,7 @@ async def test_business_protocol_full_pipeline(tmp_path, tokenizer_path, normali
         run = await execute_config(config, tmp_path)
     reader = SQLiteResultReader(Path(run.artifacts['database']))
     assert run.status == 'succeeded'
-    turn = reader.turn_records(run.id)[0]
+    turn = tuple(reader.iter_turn_records(run.id))[0]
     assert turn['measurements']['request']['output_kind'] == 'non_text'
     assert turn['metrics']['e2e']['availability'] == 'available'
     assert turn['metrics']['ttft']['availability'] == 'unavailable'

@@ -2,13 +2,13 @@
 
 import asyncio
 import base64
-from time import time
+from time import time, monotonic
 
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, web
 import orjson
 
 from .service import SERVICE
-from .projections import choice, dashboard, time_range, unix_ms
+from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, dashboard, time_range, unix_ms
 
 
 BACKENDS = web.AppKey("diagnostic_backends", dict)
@@ -29,7 +29,9 @@ async def get_json(client, url, params):
 
 def context(service, run_id):
     reader = service.catalog.reader(run_id)
-    return reader.run_record(run_id), reader.measurements(run_id, scope="run", scope_id=run_id).get("observation", {})
+    values = reader.measurements(run_id, scope="run", scope_id=run_id)
+    return reader.run_record(run_id), {**values.get("observation", {}),
+                                       "coverage_summary": values.get("observation_summary")}
 
 
 async def coverage(request):
@@ -42,7 +44,7 @@ async def coverage(request):
     query = f'up{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0"}}'
     samples, error = [], None
     export_series, export_error = [], None
-    if observation and end >= int((time() - 86400) * 1000):
+    if observation and end >= int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000):
         try:
             async with ClientSession(timeout=ClientTimeout(total=4)) as client:
                 payload = await get_json(client, request.app[BACKENDS]["prometheus"] + "/api/v1/query_range", {
@@ -74,7 +76,7 @@ async def coverage(request):
         values = [float(value) for sample in series for _, value in sample.get("values", ())]
         state = (
             "未配置" if not configured else
-            "超出 24 小时保留期" if end < int((time() - 86400) * 1000) else
+            "超出 7 天诊断保留期" if end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000) else
             error if error else
             "无样本" if not values else
             "采集失败" if all(value == 0 for value in values) else
@@ -93,14 +95,14 @@ async def coverage(request):
     export_state = (
         "未启用" if not trace_enabled else
         "运行中：未查询聚合计数" if run.status not in {"succeeded", "failed", "cancelled"} else
-        "超出保留期" if end < int((time() - 86400) * 1000) else
+        "超出保留期" if end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000) else
         export_error or error or ("已取得聚合计数" if export_series else "未取得导出计数样本")
     )
     items.append({"source": "请求 Trace", "state": "已启用（采样）" if trace_enabled else "未启用",
                   "observed_targets": None, "export_scope": "Run 聚合，不能归因单个请求",
                   "export_state": export_state, "dropped_spans": drops if export_series else None,
                   "export_failures": failures if export_series else None})
-    return web.json_response({"items": items})
+    return web.json_response({"items": items, "diagnostic_summary": observation.get("coverage_summary")})
 
 
 def _span_id(value):
@@ -201,7 +203,7 @@ async def diagnostics(request):
     try:
         async with ClientSession(timeout=ClientTimeout(total=4)) as client:
             payload = await get_json(client, request.app[BACKENDS]["loki"] + "/loki/api/v1/query_range", {
-                "query": query, "start": str(int((time() - 86400) * 1e9)),
+                "query": query, "start": str(int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1e9)),
                 "end": str(int(time() * 1e9)), "limit": "1000", "direction": "backward",
             })
         entries = [orjson.loads(line) for stream in payload["data"]["result"] for _, line in stream["values"]]
@@ -283,3 +285,75 @@ def add_routes(app, prometheus_url, loki_url, tempo_url):
     app.router.add_get("/api/runs/{run_id}/server-evidence", server_trace_evidence)
     app.router.add_get("/api/runs/{run_id}/diagnostics", diagnostics)
     app.router.add_get("/api/runs/{run_id}/annotations", annotations)
+
+
+async def enrich_timeline(request, result):
+    """Fetch only selected sampled diagnostic events, with four bounded requests."""
+    offset = int(result.pop('clock_offset_ns', '0'))
+    coverage = result.get('coverage', [])
+    by_trace = {}
+    for row in coverage:
+        if row.get('trace_id') and row['output_evidence'] == '未获得或已过期':
+            by_trace.setdefault(row['trace_id'], []).append(row)
+    deadline = monotonic() + 4
+    async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+        async def fetch(identity):
+            try:
+                async with asyncio.timeout(max(.001, deadline - monotonic())):
+                    payload = await get_json(client, request.app[BACKENDS]['tempo'] + '/api/v2/traces/' + identity, {})
+                spans = [span for resource in payload['trace']['resourceSpans']
+                         for scope in resource['scopeSpans'] for span in scope['spans']]
+                return identity, spans, None
+            except ClientResponseError as exc:
+                return identity, [], '未获得或已过期' if exc.status == 404 else '后端不可达'
+            except (ClientError, TimeoutError, ValueError, KeyError, TypeError):
+                return identity, [], '后端不可达'
+        identities = list(by_trace)
+        for start in range(0, len(identities), 4):
+            batch = identities[start:start+4]
+            replies = (await asyncio.gather(*(fetch(identity) for identity in batch)) if monotonic() < deadline
+                       else [(identity, [], '后端不可达') for identity in batch])
+            for identity, spans, error in replies:
+                for row in by_trace[identity]:
+                    row['output_evidence'] = error or '未获得或已过期'
+                    for span in spans:
+                        if span.get('name') != 'benchmark.output_events' or _span_id(span.get('parentSpanId')) != row['attempt_span_id']:
+                            continue
+                        try:
+                            attrs = {a['key']: next(iter(a['value'].values())) for a in span['attributes']}
+                            if attrs.get('benchmark.turn_id') != row['turn_id'] or int(attrs['benchmark.attempt']) != row['attempt']:
+                                continue
+                            events = span.get('events', [])
+                            if not 0 < len(events) <= 512 or any(e['name'] != 'output.event' for e in events):
+                                raise ValueError('invalid output events')
+                            stamps = [int(e['timeUnixNano']) - offset for e in events]
+                            if stamps != sorted(stamps) or len(stamps) != int(attrs['benchmark.captured_outputs']):
+                                raise ValueError('invalid output event order')
+                            truncated = attrs['benchmark.outputs_truncated']
+                            if (type(truncated) is not bool or int(attrs['benchmark.output_event_count']) != row['total_outputs']
+                                    or truncated != (len(stamps) < row['total_outputs'])):
+                                raise ValueError('invalid output coverage')
+                            row.update(captured_outputs=len(stamps), truncated=truncated,
+                                       output_evidence='已截断' if truncated else '可用')
+                            missing = [item for item in result['items'] if item['request'] == row['request']
+                                       and item['state'].startswith('输出细节未获得')
+                                       and f"Attempt {row['attempt']}\n" in item['state']]
+                            for item in missing:
+                                result['items'].remove(item)
+                                tail = (stamps[-1] + offset) / 1_000_000
+                                if truncated and item['end'] > tail:
+                                    result['items'].append({**item, 'start': tail,
+                                        'duration_ms': item['end'] - tail, 'state': '输出细节已截断'})
+                            for i, stamp in enumerate(stamps):
+                                delta = None if i == 0 else (stamp-stamps[i-1])/1_000_000
+                                result['outputs'].append({'request':row['request'],'turn_id':row['turn_id'],
+                                    'attempt':row['attempt'],'output_index':i+1,'timestamp_ns':str(stamp),
+                                    'time':(stamp+offset)/1_000_000,'interval_ms':delta})
+                                if delta is not None and delta > 0 and row['phase_source'] == 'client_observed':
+                                    result['items'].append({'request':row['request'],'start':(stamps[i-1]+offset)/1_000_000,
+                                        'end':(stamp+offset)/1_000_000,'duration_ms':delta,
+                                        'state':f'ITL · 输出 #{i} → #{i+1} · 诊断采样'})
+                        except (KeyError, TypeError, ValueError, IndexError):
+                            row['output_evidence'] = '后端响应无效'
+                        break
+    result['items'].sort(key=lambda item: item['start'])

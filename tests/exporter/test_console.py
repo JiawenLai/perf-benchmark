@@ -44,19 +44,16 @@ class Reader:
     def metric_series(self, run_id, **kwargs):
         raise AssertionError("unexpected time series read")
 
-    def sweep_records(self, run_id):
-        raise AssertionError("unexpected sweep read")
-
     def run_ids(self):
         return ("run-console",)
 
-    def turn_records(self, run_id):
+    def iter_turn_records(self, run_id):
         raise AssertionError("console must read aggregate views")
 
-    def attempt_records(self, run_id):
+    def iter_attempt_records(self, run_id):
         raise AssertionError("console must read aggregate views")
 
-    def read_changes(self, cursor=None, limit=500):
+    def read_updates(self, cursor=None, limit=500):
         raise AssertionError("console must read aggregate views")
 
     def summary(self, run_id) -> RunSummary:

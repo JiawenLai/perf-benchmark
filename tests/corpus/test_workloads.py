@@ -461,7 +461,7 @@ async def test_generated_data_enters_existing_pipeline_and_sqlite(tmp_path, mode
         run = await Coordinator().execute(config, base_dir=tmp_path)
     assert run.status == "succeeded"
     reader = SQLiteResultReader(database)
-    records = reader.turn_records(run.id)
+    records = tuple(reader.iter_turn_records(run.id))
     assert len(records) == 8
     assert validate_service_lengths(records)["status"] == "passed"
     assert all(row["reference_output_tokens"] is None for row in records)
@@ -531,7 +531,7 @@ def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_
             return ("run",)
         def summary(self, run_id):
             return {"status": "succeeded"}
-        def turn_records(self, run_id):
+        def iter_turn_records(self, run_id):
             return [{"status": "succeeded", "estimated_input_tokens": 12, "requested_output_tokens": 8,
                      "metadata": {"dataset_output_policy": "fixed", "dataset_tokenizer_fingerprint": "model", "execution_fingerprint": observations.get("execution", "same")},
                      "usage": {"prompt_tokens": 12, "completion_tokens": 8}, "measurements": {"request": {"finish_reason": "length"}}}]
@@ -652,3 +652,38 @@ def test_shared_prefix_decoded_once_per_group(tmp_path, model, monkeypatch):
     for i, row in enumerate(rows):
         assert row["messages"][0]["content"].startswith(original(expected[i % 2]) + "\n")
         assert len(request_token_ids(tokenizer, row)) == 48
+
+
+def test_comparison_does_not_retain_per_request_fingerprints(tmp_path, monkeypatch):
+    import weakref
+    from perf_benchmark.corpus import compare as comparison
+    class Identity(str):
+        pass
+    live = weakref.WeakSet()
+    peak = 0
+    class Reader:
+        def __init__(self, path):
+            self.name = path.stem
+        def run_ids(self):
+            return ('run',)
+        def summary(self, run_id):
+            return {'status': 'succeeded'}
+        def iter_turn_records(self, run_id):
+            nonlocal peak
+            for i in range(200):
+                identity = Identity(f'{self.name}-{i}')
+                live.add(identity)
+                peak = max(peak, len(live))
+                yield {'metadata': {'execution_fingerprint': identity,
+                       'dataset_tokenizer_fingerprint': 'same', 'dataset_output_policy': 'natural'}}
+        def trials(self, run_id):
+            return []
+        def metric_points(self, *args, **kwargs):
+            return {}
+    monkeypatch.setattr(comparison, 'SQLiteResultReader', Reader)
+    runs = [{'side': side, 'sqlite': f'{i}.db', 'conditions': {'output_policy': 'natural'}}
+            for i, side in enumerate(('real', 'generated', 'generated', 'real', 'real', 'generated'))]
+    result = comparison.compare_performance(runs, tmp_path)
+    assert result['status'] == 'not_comparable'
+    assert 'recorded execution or scheduler settings differ' in result['reasons']
+    assert peak < 20

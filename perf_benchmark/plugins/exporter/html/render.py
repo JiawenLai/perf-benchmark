@@ -11,7 +11,6 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from perf_benchmark.core.models import thaw_snapshot
 
 from perf_benchmark.pipeline.contracts import (
-    AttemptResultRecord,
     GroupedMetricRecord,
     MeasurementRecord,
     MetricPoint,
@@ -19,7 +18,6 @@ from perf_benchmark.pipeline.contracts import (
     RunRecord,
     SweepRecord,
     TrialResultRecord,
-    TurnResultRecord,
 )
 
 
@@ -75,76 +73,6 @@ def projection(record, trial_id):
                 )
             },
         }
-    if isinstance(record, (TurnResultRecord, AttemptResultRecord)):
-        attempt = isinstance(record, AttemptResultRecord)
-        names = (
-            (
-                "turn_id",
-                "attempt",
-                "status",
-                "error_origin",
-                "scenario_passed",
-                "trigger_ns",
-                "decision_ns",
-                "applied_ns",
-            )
-            if attempt
-            else (
-                "id",
-                "session_id",
-                "ordinal",
-                "status",
-                "started_at",
-                "finished_at",
-                "estimated_input_tokens",
-                "reference_output_tokens",
-                "requested_output_tokens",
-                "scenario_passed",
-            )
-        )
-        data = {
-            name: str(value) if name.endswith("_ns") and value is not None else value
-            for name in names
-            for value in (getattr(record, name),)
-        }
-        request = record.measurements if attempt else record.measurements["request"]
-        data["request"] = {
-            key: str(value) if key.endswith("_ns") and value is not None else value
-            for key, value in request.items()
-            if key
-            in {
-                "attempts",
-                "response_mode",
-                "target_ns",
-                "offered_ns",
-                "admitted_ns",
-                "started_ns",
-                "first_output_ns",
-                "last_output_ns",
-                "response_completed_ns",
-                "result_ready_ns",
-                "http_status",
-                "output_event_count",
-                "output_chars",
-                "finish_reason",
-                "output_kind",
-                "trace_context",
-                "profile",
-            }
-        }
-        if not attempt:
-            data["eligibility"] = {key: str(value) if value is not None else None
-                                   for key in ("eligibility_started_ns", "eligibility_finished_ns", "eligibility_target_ns", "dependency_ready_ns")
-                                   for value in (record.measurements.get(key),)}
-        data["usage"] = {
-            key: value
-            for key, value in record.usage.items()
-            if key in {"prompt_tokens", "completion_tokens", "cached_tokens", "total_tokens"}
-        }
-        data["metrics"] = record.metrics
-        return {"kind": "attempt" if attempt else "turn", **common, **data}
-    if isinstance(record, (MetricPoint, MetricWindowResultRecord)) and record.window.startswith("timeline:"):
-        return None
     if isinstance(record, (MetricPoint, MetricWindowResultRecord, GroupedMetricRecord)):
         kind = (
             "point"
@@ -223,7 +151,7 @@ def render_report(run_id, results, path, grafana_url=""):
         ) as stream:
             temporary = Path(stream.name)
             stream.write(
-                template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url)
+                template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url, database=results.location)
             )
             evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
             trial_evidence = []
@@ -254,23 +182,17 @@ def render_report(run_id, results, path, grafana_url=""):
                                                  evidence=orjson.dumps(evidence, option=orjson.OPT_INDENT_2).decode(),
                                                  trial_rows=trial_evidence,
                                                  trials=orjson.dumps(trial_evidence, option=orjson.OPT_INDENT_2).decode()))
-            cursor = None
-            while True:
-                page = results.read_changes(cursor, limit=500)
-                batch = []
-                for change in page.changes:
-                    if change.run_id != run_id or change.sequence != change.version:
-                        continue
-                    record = projection(change.record, change.trial_id)
-                    if record is not None:
-                        batch.append(record)
-                if batch:
-                    stream.write('<script type="application/json" class="result-page">')
-                    stream.write(script_json(batch))
-                    stream.write("</script>\n")
-                cursor = page.cursor
-                if page.cursor.sequence >= page.high_watermark:
-                    break
+            batch = []
+            for record in results.iter_summary_records(run_id):
+                trial_id = getattr(record, 'trial_id', None)
+                projected = projection(record, trial_id)
+                if projected is not None:
+                    batch.append(projected)
+                if len(batch) == 500:
+                    stream.write('<script type="application/json" class="result-page">' + script_json(batch) + '</script>\n')
+                    batch.clear()
+            if batch:
+                stream.write('<script type="application/json" class="result-page">' + script_json(batch) + '</script>\n')
             stream.write("<script>initializeReport();</script></body></html>\n")
         temporary.replace(path)
     finally:

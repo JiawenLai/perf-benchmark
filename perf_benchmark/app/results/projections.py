@@ -12,6 +12,7 @@ from perf_benchmark.pipeline.contracts.results import RunRecord
 
 PAGE_SIZE = 50
 TERMINAL = {"succeeded", "failed", "cancelled"}
+DIAGNOSTIC_RETENTION_SECONDS = 7 * 24 * 3600
 
 
 
@@ -42,7 +43,7 @@ def run_view(record: RunRecord):
     row.update({key: record.counts.get(key) if record.status in TERMINAL else None
                 for key in ("trials", "succeeded_turns", "failed_turns", "cancelled_turns")})
     row["trend_status"] = (
-        "超出 24 小时保留期" if end is not None and end < int((time() - 86400) * 1000)
+        "超出 7 天诊断保留期" if end is not None and end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000)
         else "保留期内，见采集覆盖" if end is not None else "运行中，见采集覆盖"
     )
     row["run_url"] = dashboard("perf-run", record.id, start, end if end is not None else "now", trial="$__all")
@@ -120,7 +121,6 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     items, outputs, coverage = [], [], []
     for row in result["items"]:
         request = row["measurements"]
-        stamps = row["output_timestamps_ns"]
         trace = request.get("trace_context")
         sampled = bool(trace and trace["sampled"])
         turn_label = (str(row["turn_ordinal"] + 1) if row["turn_ordinal"] is not None
@@ -131,13 +131,14 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
         for key in ("source_session_id", "source_turn_id"):
             if row[key] is not None:
                 source_text += f' · {key}={row[key]}'
-        captured = len(stamps)
-        truncated = sampled and captured < request["output_event_count"]
+        captured = 0
+        truncated = False
         common = {"request": lane, "turn_id": row["turn_id"], "attempt": row["attempt"],
                   "trial_id": row["trial_id"], "session_id": row["session_id"], "status": row["status"],
                   "source_record": source_record, "source_order": row["source_order"],
                   "source_session_id": row["source_session_id"], "source_turn_id": row["source_turn_id"],
                   "trace_id": trace["trace_id"] if trace else None,
+                  "attempt_span_id": trace["span_id"] if trace else None,
                   "detail_url": dashboard("perf-run", run_id, start, end, trial=trial or "$__all",
                                           selected_turn=row["turn_id"], timeline_page=page)}
         tpot = row["metrics"].get("tpot", {})
@@ -160,17 +161,8 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
             interval(request["started_ns"], request["first_output_ns"], "客户端等待首输出")
         else:
             interval(request["started_ns"], request["response_completed_ns"], "非流式或非文本响应")
-        previous = None
-        for index, stamp in enumerate(stamps, 1):
-            delta = None if previous is None else (stamp - previous) / 1_000_000
-            outputs.append({"request": lane, "turn_id": row["turn_id"], "attempt": row["attempt"], "output_index": index,
-                            "time": (stamp + offset) / 1_000_000,
-                            "timestamp_ns": str(stamp), "interval_ms": delta})
-            if streaming_text:
-                interval(previous, stamp, f"ITL · 输出 #{index - 1} → #{index}")
-            previous = stamp
-        if streaming_text and truncated:
-            interval(previous or request["first_output_ns"], request["last_output_ns"], "输出细节未保留")
+        if streaming_text and sampled:
+            interval(request["first_output_ns"], request["last_output_ns"], "输出细节未获得或已过期")
         if streaming_text:
             interval(request["last_output_ns"], request["response_completed_ns"], "等待协议结束")
         if streaming_text and request["first_output_ns"] is None:
@@ -180,7 +172,7 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
                          "total_outputs": request["output_event_count"], "truncated": truncated,
                          "output_evidence": ("未创建 Trace" if trace is None else
                                              "未采样：无逐输出细节" if not sampled else
-                                             "已采样：细节截断" if truncated else "已采样：细节完整"),
+                                             "未获得或已过期"),
                          "tpot": tpot_value if tpot.get("availability") == "available" else None,
                          "tpot_unit": tpot.get("unit"), "tpot_reason": tpot.get("unavailable_reason"),
                          "first_output_wait_ms": (first - sent) / 1_000_000
@@ -193,7 +185,7 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     return {"items": sorted(items, key=lambda item: item["start"]),
             "outputs": outputs, "coverage": coverage,
             "state": "committed_turn_attempts" if detail else "sampled_committed_attempts",
-            "sample_rate": settings.get("sample_rate"),
+            "sample_rate": settings.get("sample_rate"), "clock_offset_ns": str(offset),
             "total": result["total"], "page": page,
             "pages": pages, "remaining_attempts": detail and page * PAGE_SIZE < result["total"]}
 

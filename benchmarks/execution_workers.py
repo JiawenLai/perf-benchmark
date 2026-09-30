@@ -154,7 +154,7 @@ def main():
     if any((args.profile, args.cprofile, args.observation, args.live_tui, args.trace, args.results_refresh,
             args.start_notifications, args.writer_diagnostics, args.fault != "none", args.result_owner != "threads",
             args.writer_capacity != 8192, args.writer_headroom is not None, args.writer_batch_size != 100,
-            args.sqlite_checkpoint_pages, args.sqlite_cache_kib, args.sqlite_sql_mode != "multi-values")):
+            args.sqlite_checkpoint_pages, args.sqlite_cache_kib)):
         parser.error("worker experiment does not support profiling, observation, faults or result backend overrides")
     if args.identity_mode != "prepared" or args.discard_results not in (None, "all"):
         parser.error("worker experiment requires prepared identities and execution-only results")

@@ -4,18 +4,14 @@ from threading import current_thread, main_thread
 from dataclasses import asdict
 from typing import cast
 
-from perf_benchmark.pipeline.contracts.results import RequestSnapshot, TurnSnapshot
+from perf_benchmark.pipeline.contracts.results import RequestSnapshot
 
-from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements
+from perf_benchmark.core.models import RequestMeasurements
 
 import pytest
 
 from perf_benchmark.pipeline.contracts import (
-    ResultChange,
-    ResultCursor,
-    ResultPage,
     RunRecord,
-    TurnResultRecord,
 )
 from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
 
@@ -33,39 +29,19 @@ class PagedReader:
         assert current_thread() is not main_thread()
         return {"name": "<script>alert(1)</script>", "status": "succeeded"}
 
-    def read_changes(self, cursor=None, limit=500):
+    def read_updates(self, *args, **kwargs):
+        raise AssertionError('summary export must not scan request changes')
+
+    def iter_summary_records(self, run_id):
+        from perf_benchmark.pipeline.contracts.results import MetricPoint
         assert current_thread() is not main_thread()
-        assert limit == 500
-        start = cursor.sequence if cursor else 0
-        changes = []
-        for index in range(start, min(start + limit, 1202)):
-            row = (
-                RunRecord("r", "safe", "succeeded", "", None, "", "", "PRIVATE_ERROR", {})
-                if index == 0
-                else TurnResultRecord(
-                    id=str(index),
-                    session_id="s",
-                    ordinal=index,
-                    status="succeeded",
-                    started_at="",
-                    finished_at="",
-                    error="PRIVATE_ERROR",
-                    estimated_input_tokens=1,
-                    reference_output_tokens=None,
-                    requested_output_tokens=2,
-                    usage={"cached_tokens": 0, "PRIVATE_USAGE": 123},
-                    measurements=cast(TurnSnapshot, asdict(TurnMeasurements(request=RequestMeasurements(started_ns=10**18)))),
-                    metrics={},
-                    metadata={"prompt": "PRIVATE_BODY", "authorization": "PRIVATE_AUTH"},
-                )
-            )
-            changes.append(ResultChange(index + 1, (str(index),), row, index + 1, "r", "t"))
-        return ResultPage(
-            tuple(changes), ResultCursor("db", changes[-1].sequence), 1202, "standard-window-v8"
-        )
+        yield RunRecord("r", "safe", "succeeded", "", None, "", "", "PRIVATE_ERROR", {})
+        for index in range(1201):
+            yield MetricPoint('trial', 't', f'timeline:{index}', 'e2e', 'am', .1,
+                              's', 'test-v1', 'available', None, 'client')
 
 
-async def test_html_pages_every_record_and_escapes_scripts(tmp_path, stage_context):
+async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(tmp_path, stage_context):
     path = tmp_path / "result.html"
     result = await HtmlExporter(parse_settings({"output": str(path)})).export(
         "r", PagedReader(), stage_context("exporter")
@@ -77,8 +53,9 @@ async def test_html_pages_every_record_and_escapes_scripts(tmp_path, stage_conte
     )
     records = [row for page in pages for row in json.loads(page)]
     assert len(pages) == 3 and len(records) == 1202
-    assert records[-1]["id"] == "1201"
-    assert records[-1]["request"]["started_ns"] == str(10**18)
+    assert records[-1]["window"] == "timeline:1200"
+    assert not any(r["kind"] in {"turn", "attempt"} for r in records)
+    assert "perf-benchmark results serve" in output
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in output
     assert all(
         secret not in output
@@ -109,7 +86,7 @@ async def test_report_preserves_database_and_sidecars(tmp_path, stage_context, s
     assert target.read_bytes() == b"existing-result-file"
 
 
-def test_attempt_decision_timestamps_keep_integer_precision():
+def test_summary_projection_excludes_attempt_details():
     from perf_benchmark.pipeline.contracts import AttemptResultRecord
     from perf_benchmark.plugins.exporter.html.render import projection
 
@@ -131,9 +108,4 @@ def test_attempt_decision_timestamps_keep_integer_precision():
         plan={"private": "PRIVATE_PLAN"},
     )
     value = projection(record, "trial")
-    assert [value[key] for key in ("trigger_ns", "decision_ns", "applied_ns")] == [
-        str(started),
-        str(started + 1),
-        str(started + 2),
-    ]
-    assert "PRIVATE" not in json.dumps(value)
+    assert value is None

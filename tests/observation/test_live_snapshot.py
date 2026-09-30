@@ -11,14 +11,14 @@ import pytest
 pytest.importorskip("opentelemetry.sdk")
 
 from perf_benchmark.app.observe import _gpu_samples
-from perf_benchmark.pipeline.contracts import ObservationSettings, ResultChange, ResultCursor, ResultPage
+from perf_benchmark.pipeline.contracts import ObservationSettings, ResultUpdate, ResultUpdateCursor, ResultUpdatePage
 from perf_benchmark.pipeline.contracts.results import MetricPoint, RunRecord, TrialResultRecord
 from perf_benchmark.integrations.observation_export import LiveSnapshot, ResultObserver, Telemetry
 from tests.observation.test_export import public_record, record
 
 
 def change(sequence, value, trial_id="trial"):
-    return ResultChange(sequence, ("fixture", sequence), value, sequence, "run", trial_id)
+    return ResultUpdate(sequence, 0, sequence, ('fixture', sequence), value, 'run', trial_id)
 
 
 async def test_committed_retry_counts_and_late_final_points_are_distinct():
@@ -29,15 +29,14 @@ async def test_committed_retry_counts_and_late_final_points_are_distinct():
     successful_attempt = public_record("attempt", record(attempt=2))
     successful_turn = public_record("turn", record(attempt=2))
     point = MetricPoint("trial", "trial", "overall", "e2e", "p99", 3.1, "s", "v1", "available", None, "measured")
-    first = ResultPage((change(1, run), change(2, trial), change(3, failed_attempt),
-                        change(4, successful_attempt), change(5, successful_turn)), ResultCursor("db", 5), 7, "v1")
+    first = ResultUpdatePage((change(1, run), change(2, trial), change(3, failed_attempt), change(4, successful_attempt), change(5, successful_turn)), ResultUpdateCursor('db', 5), 7, False, 'v1')
     await observer.consume(first)
     await observer.consume(first)
     view = observer.snapshot.view()
     assert view["counts"]["trial"] == {"attempt": {"failed": 1, "succeeded": 1}, "turn": {"succeeded": 1}}
     assert view["preview"]["trial:e2e"]["n"] == 1
     assert not view["final_metrics"]
-    last = ResultPage((change(6, replace(trial, status="cancelled")), change(7, point)), ResultCursor("db", 7), 7, "v1")
+    last = ResultUpdatePage((change(6, replace(trial, status='cancelled')), change(7, point)), ResultUpdateCursor('db', 7), 7, True, 'v1')
     await observer.consume(last)
     view = observer.snapshot.view()
     assert view["trials"]["trial"]["status"] == "cancelled"

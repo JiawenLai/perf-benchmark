@@ -182,7 +182,7 @@ async def test_selected_single_turn_warmup_is_separate_from_formal_cycles(tmp_pa
     assert len({request["cache_salt"] for request in requests}) == 3
     assert all(request["cache_salt"].encode() not in database.read_bytes() for request in requests)
     reader = SQLiteResultReader(database)
-    assert len(reader.turn_records(run.id)) == 2
+    assert len(tuple(reader.iter_turn_records(run.id))) == 2
     fact = reader.trials(run.id)[0]["metadata"]["preparation"]
     assert (fact["planned_requests"], fact["succeeded_requests"]) == (1, 1)
 
@@ -205,7 +205,7 @@ async def test_warmup_fails_when_selected_turns_are_insufficient(tmp_path):
     assert requests == []
     reader = SQLiteResultReader(database)
     run_id, = reader.run_ids()
-    assert reader.turn_records(run_id) == ()
+    assert tuple(reader.iter_turn_records(run_id)) == ()
     assert reader.trials(run_id)[0]["metadata"]["preparation"]["succeeded_requests"] == 0
 
 
@@ -231,7 +231,7 @@ async def test_warmup_rejects_service_that_rejects_cache_salt(tmp_path):
             await execute_config(config, tmp_path)
     reader = SQLiteResultReader(database)
     run_id, = reader.run_ids()
-    assert reader.turn_records(run_id) == ()
+    assert tuple(reader.iter_turn_records(run_id)) == ()
     assert reader.trials(run_id)[0]["metadata"]["preparation"]["cache_state"] == "salt_attempted_backend_unverified"
 
 
@@ -262,7 +262,7 @@ async def test_multiturn_warmup_stops_mid_session_and_replays_formal(tmp_path, t
     assert requests[1]["messages"][1]["content"] == ("recorded-first" if mode == "recorded" else "measured-1")
     assert requests[3]["messages"][1]["content"] == ("recorded-first" if mode == "recorded" else "measured-3")
     reader = SQLiteResultReader(database)
-    assert len(reader.turn_records(run.id)) == 3
+    assert len(tuple(reader.iter_turn_records(run.id))) == 3
 
 
 @pytest.mark.parametrize(
@@ -401,8 +401,9 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
     def read_results():
         with sqlite3.connect(database) as connection:
             ((run_id,),) = connection.execute("SELECT run_id FROM runs")
-            (row,) = connection.execute("SELECT status,usage_json,measurements_json FROM turns")
         reader = SQLiteResultReader(database)
+        (record,) = reader.iter_turn_records(run_id)
+        row = record["status"], record["usage"], record["measurements"]
         (trial,) = reader.trials(run_id)
         return reader.summary(run_id), trial, row
 
@@ -410,8 +411,8 @@ async def test_interrupted_http_stream_keeps_partial_results_and_closes_resource
     expected = "cancelled" if stop == "cancel" else "failed"
     assert summary["status"] == trial["status"] == status == expected
     assert summary["turn_count"] == summary["session_count"] == 1
-    assert json.loads(usage)["completion_tokens"] == 2
-    measured = json.loads(measurements)["request"]
+    assert usage["completion_tokens"] == 2
+    measured = measurements["request"]
     assert measured["output_event_count"] == 1
     assert measured["first_output_ns"] == measured["last_output_ns"]
     assert measured["first_output_ns"] is not None
@@ -597,12 +598,13 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(
     assert "PRIVATE_AUTH_TOKEN" not in str(observed)
 
     def errors():
-        with sqlite3.connect(database) as connection:
-            return connection.execute("SELECT error,measurements_json FROM turns").fetchone()
+        reader = SQLiteResultReader(database)
+        row = next(reader.iter_turn_records(run.id))
+        return row["error"], row["measurements"]
 
     error, measurements = await asyncio.to_thread(errors)
     assert "401" in error and secret not in error
-    assert json.loads(measurements)["request"]["http_status"] == 401
+    assert measurements["request"]["http_status"] == 401
     assert secret.encode() not in database.read_bytes()
     assert b"PRIVATE_AUTH_TOKEN" not in database.read_bytes()
 
@@ -667,7 +669,7 @@ async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admi
 
     def committed():
         reader = SQLiteResultReader(database)
-        return reader.turn_records(reader.run_ids()[0])
+        return tuple(reader.iter_turn_records(reader.run_ids()[0]))
 
     task = asyncio.create_task(
         Coordinator(hook_registry=hooks).execute(
@@ -859,7 +861,7 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
     assert run.status == 'succeeded'
     assert run.artifacts['report'] == str(report)
     reader = SQLiteResultReader(database)
-    turn = (await asyncio.to_thread(reader.turn_records, run.id))[0]
+    turn = (await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(run.id))))[0]
     profile = turn['measurements']['request']['profile']
     assert profile['body_bytes'] == len(received[0][0])
     assert profile['message_count'] == 5 and profile['history_message_count'] == 2
@@ -898,7 +900,7 @@ async def test_multiturn_request_profiles_match_wire(tmp_path, tokenizer_path, m
         await server.close()
     assert run.status == 'succeeded'
     reader = SQLiteResultReader(database)
-    rows = await asyncio.to_thread(reader.turn_records, run.id)
+    rows = await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(run.id)))
     for row, sent in zip(rows, requests, strict=True):
         profile = row['measurements']['request']['profile']
         assert profile['message_count'] == len(sent['messages'])
@@ -962,7 +964,7 @@ async def test_controlled_request_analysis_changes_one_factor(tmp_path, tokenize
     assert run.status == "succeeded" and len(received) == len(cases)
     assert received[0] == received[15] == received[18]
     reader = SQLiteResultReader(database)
-    rows = await asyncio.to_thread(reader.turn_records, run.id)
+    rows = await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(run.id)))
     for row, (input_tokens, output_tokens, cached) in zip(rows, cases, strict=True):
         assert row["usage"]["prompt_tokens"] == input_tokens
         assert row["usage"]["completion_tokens"] == output_tokens

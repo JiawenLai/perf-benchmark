@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 import math
@@ -172,7 +172,6 @@ class AttemptResultRecord:
     decision_ns: int | None
     applied_ns: int | None
     plan: Mapping[str, object]
-    output_timestamps_ns: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +195,7 @@ class ResultReader(Protocol):
     def request_page(self, run_id: str, *, scope: str = "turn", trial_id: str | None = None,
                      turn_id: str | None = None, status: str | None = None, offset: int = 0,
                      limit: int = 50, from_ms: int | None = None, to_ms: int | None = None,
-                     sampled_only: bool = False, session_id: str | None = None) -> RecordPage: ...
+                     sampled_only: bool = False, session_id: str | None = None, detail: bool = True) -> RecordPage: ...
 
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]: ...
 
@@ -205,7 +204,7 @@ class ResultReader(Protocol):
 
     def sweep_records(self, run_id: str) -> tuple[SweepRecord, ...]: ...
 
-    def read_changes(self, cursor: ResultCursor | None = None, limit: int = 500) -> ResultPage: ...
+    def read_updates(self, cursor: ResultUpdateCursor | None = None, limit: int = 500) -> ResultUpdatePage: ...
 
     @property
     def location(self) -> str: ...
@@ -216,9 +215,11 @@ class ResultReader(Protocol):
 
     def run_ids(self) -> tuple[str, ...]: ...
 
-    def turn_records(self, run_id: str) -> tuple[dict[str, Any], ...]: ...
+    def iter_summary_records(self, run_id: str) -> Iterator[ResultRecord]: ...
 
-    def attempt_records(self, run_id: str) -> tuple[dict[str, Any], ...]: ...
+    def iter_turn_records(self, run_id: str) -> Iterator[dict[str, Any]]: ...
+
+    def iter_attempt_records(self, run_id: str) -> Iterator[dict[str, Any]]: ...
 
     def metric_windows(
         self,
@@ -393,24 +394,33 @@ ResultRecord: TypeAlias = (
 
 
 @dataclass(frozen=True, slots=True)
-class ResultCursor:
+class ResultUpdateCursor:
     database_id: str
-    sequence: int = 0
+    revision: int = 0
+    entity_kind: int = -1
+    internal_record_id: int = 0
 
 
 @dataclass(frozen=True, slots=True)
-class ResultChange:
-    sequence: int
+class ResultUpdate:
+    revision: int
+    entity_kind: int
+    internal_record_id: int
     key: tuple[str | int, ...]
     record: ResultRecord
-    version: int
     run_id: str
     trial_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class ResultPage:
-    changes: tuple[ResultChange, ...]
-    cursor: ResultCursor
-    high_watermark: int
+class ResultUpdatePage:
+    updates: tuple[ResultUpdate, ...]
+    cursor: ResultUpdateCursor
+    commit_revision: int
+    caught_up: bool
     measurement_contract: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResultCommit:
+    revision: int

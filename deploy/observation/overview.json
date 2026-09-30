@@ -1985,7 +1985,7 @@
         },
         "perPage": 20
       },
-      "description": "一个 request 一个泳道，重试仍在同一泳道内，悬浮区分 Attempt。橙色为客户端首输出等待（TTFT）；绿色每块为相邻输出事件间隔，各块连续组成客户端输出接收区间。TPOT 直接取 Metrics 的每 token 平均值，只在悬浮显示，不另画时长。仅当每 chunk 恰好一个 token 时 TPOT 才等于 mean(ITL)。灰色表示细节未保留或协议收尾，不伪造 ITL。总览仅显示已提交的采样 Attempt；选中 Turn 后读取其全部已提交 Attempt 概要，逐输出间隔仅来自已保存时间戳的 Attempt。每页最多 50 个 Attempt，跨页明确标记上下文不完整。\n泳道按 Trial / Session / Turn 的执行序号显示（从 1 开始）。悬浮与来源表关联 Loader 输入记录及源 ID；来源记录不是文件物理行号。Turn 终态未提交时明确显示未提交与内部 ID。",
+      "description": "一个 request 一个泳道，重试仍在同一泳道内，悬浮区分 Attempt。橙色为客户端首输出等待（TTFT）；绿色每块为相邻输出事件间隔，各块连续组成客户端输出接收区间。TPOT 直接取 Metrics 的每 token 平均值，只在悬浮显示，不另画时长。仅当每 chunk 恰好一个 token 时 TPOT 才等于 mean(ITL)。灰色表示细节未保留或协议收尾，不伪造 ITL。总览仅显示已提交的采样 Attempt；选中 Turn 后读取其全部已提交 Attempt 概要，逐输出间隔实时导出至 Tempo；SQLite 只保存概要，后端无数据时显示缺失。每页最多 50 个 Attempt，跨页明确标记上下文不完整。\n泳道按 Trial / Session / Turn 的执行序号显示（从 1 开始）。悬浮与来源表关联 Loader 输入记录及源 ID；来源记录不是文件物理行号。Turn 终态未提交时明确显示未提交与内部 ID。",
       "transformations": [
         {
           "id": "organize",
@@ -8754,7 +8754,7 @@
               }
             }
           ],
-          "description": "所选 Turn 的全部已提交 Attempt 概要；只有 head-sampled Attempt 保留逐输出时间戳。未采样与已采样后截断分别展示。每页最多 50 个 Attempt，跨页时以全部 Attempt 表的上下文完整性为准。"
+          "description": "所选 Turn 的全部已提交 Attempt 概要；只有 head-sampled Attempt 临时导出逐输出时间戳至 Tempo。未采样与已采样后截断分别展示。每页最多 50 个 Attempt，跨页时以全部 Attempt 表的上下文完整性为准。"
         },
         {
           "id": 104,
@@ -15288,7 +15288,7 @@
         },
         {
           "id": 68,
-          "title": "SQLite 已提交结果读取积压",
+          "title": "SQLite 提交修订号差（非请求数）",
           "type": "timeseries",
           "gridPos": {
             "x": 0,
@@ -15320,7 +15320,7 @@
           "targets": [
             {
               "refId": "A",
-              "expr": "perf_benchmark_observer_backlog{benchmark_run_id=\"$run\",observer_replay=\"0\"}",
+              "expr": "perf_benchmark_observer_pending_commits{benchmark_run_id=\"$run\",observer_replay=\"0\"}",
               "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
               "range": true,
               "datasource": {

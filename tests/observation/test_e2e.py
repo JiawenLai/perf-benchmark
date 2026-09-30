@@ -102,7 +102,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                     await task
                 await asyncio.sleep(.05)
             reader = await asyncio.to_thread(SQLiteResultReader, path)
-            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].run_id
+            run_id = (await asyncio.to_thread(reader.read_updates)).updates[0].run_id
             target = next(group for file in discovery.glob("*.benchmark.json")
                           for group in json.loads(file.read_text()) if group["labels"]["benchmark_run_id"] == run_id)
             port = int(target["targets"][0].rsplit(":", 1)[1])
@@ -123,7 +123,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                             break
                         await asyncio.sleep(.2)
             reader = await asyncio.to_thread(SQLiteResultReader, path)
-            run_id = (await asyncio.to_thread(reader.read_changes)).changes[0].run_id
+            run_id = (await asyncio.to_thread(reader.read_updates)).updates[0].run_id
             assert isinstance(run_id, str)
             assert (await asyncio.to_thread(reader.trials, run_id))[0]["status"] == "running"
         if cancel_last:
@@ -140,10 +140,10 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     assert run.status == ("cancelled" if cancel_last else "succeeded")
     cursor, changed = None, []
     while True:
-        page = await asyncio.to_thread(reader.read_changes, cursor)
-        changed.extend(page.changes)
+        page = await asyncio.to_thread(reader.read_updates, cursor)
+        changed.extend(page.updates)
         cursor = page.cursor
-        if cursor.sequence == page.high_watermark:
+        if page.caught_up:
             break
     assert {type(change.record) for change in changed} == {
         RunRecord, TrialResultRecord, TrialFactRecord, SessionResultRecord, TurnResultRecord,
@@ -156,7 +156,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
         if isinstance(change.record, TurnResultRecord):
             with pytest.raises(TypeError):
                 change.record.measurements["request"]["started_ns"] = 0
-    attempts = await asyncio.to_thread(reader.attempt_records, run.id)
+    attempts = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(run.id)))
     assert len(attempts) == 3
     assert sum(row["status"] == "cancelled" for row in attempts) == int(cancel_last)
     if not trace_enabled:
@@ -175,7 +175,11 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     assert headers[0].split("-")[1] == headers[1].split("-")[1]
     assert headers[0].split("-")[2] != headers[1].split("-")[2]
     exported = {span.span_id.hex(): span for span in spans}
-    assert len(exported) == 5
+    outputs = [span for span in spans if span.name == "benchmark.output_events"]
+    assert len(exported) == 5 + len(outputs)
+    assert len(outputs) == (1 if cancel_last else 2)
+    assert all(span.parent_span_id.hex() in exported for span in outputs)
+    assert all(event.name == "output.event" for span in outputs for event in span.events)
     for attempt in attempts:
         measurement = attempt["measurements"]
         identity = measurement["trace_context"]
@@ -192,6 +196,12 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
         assert attributes["benchmark.metric.e2e.value"].double_value == attempt["metrics"]["e2e"]["statistics"]["value"]
         assert span.end_time_unix_nano >= next(event.time_unix_nano for event in span.events if event.name == "response.complete")
         assert "result.ready" in {event.name for event in span.events}
+    observation = await asyncio.to_thread(reader.measurements, run.id, scope="run", scope_id=run.id)
+    coverage = observation["observation_summary"]
+    assert coverage["availability"] == "observed"
+    assert coverage["output_messages_sent"] == len(outputs) and coverage["output_messages_dropped"] == 0
+    assert coverage["observer"]["complete"] is True
+    assert coverage["observer"]["trace_exported_spans"] == len(spans)
     raw = b"".join(span.SerializeToString() for span in spans)
     assert b"SENSITIVE" not in raw and b"TOP_SECRET" not in raw
     assert b"TOP_SECRET" not in path.read_bytes()

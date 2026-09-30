@@ -5,10 +5,7 @@ from perf_benchmark.pipeline.contracts.facts import ValidityRequirements, GraphC
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
-from dataclasses import fields, is_dataclass
-from functools import cache
 from itertools import chain
-import math
 from pathlib import Path
 import sqlite3
 from typing import Any, cast
@@ -17,6 +14,10 @@ from types import MappingProxyType
 
 import orjson
 
+from perf_benchmark.plugins.saver.sqlite.encoding import _json_text, _json_dump, _field_names, _validate_value
+from perf_benchmark.plugins.saver.sqlite.entities import EntityStore, decode_entities, entity_select
+from perf_benchmark.plugins.saver.sqlite.layout import ENTITY_TABLES
+from perf_benchmark.plugins.saver.sqlite import summaries
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule, TrialValidity
 from perf_benchmark.pipeline.contracts.facts import (
@@ -31,9 +32,10 @@ from perf_benchmark.pipeline.contracts.results import (
     RunSummary,
     StatisticMetadata,
     TrialRecord,
-    ResultCursor,
-    ResultChange,
-    ResultPage,
+    ResultUpdateCursor,
+    ResultUpdate,
+    ResultCommit,
+    ResultUpdatePage,
     AttemptResultRecord,
     MeasurementRecord,
     MetricWindowResultRecord,
@@ -44,7 +46,6 @@ from perf_benchmark.pipeline.contracts.results import (
     TrialResultRecord,
     TurnResultRecord,
     ScalarMetricRecord,
-    FORBIDDEN_FACT_FIELDS,
 )
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend
 from perf_benchmark.pipeline.context import SaverContext
@@ -56,7 +57,7 @@ from perf_benchmark.plugins.saver.sqlite.schema import (
 )
 
 
-_CHANGE_RECORDS = {
+_RESULT_RECORDS = {
     "runs": RunRecord,
     "trials": TrialResultRecord,
     "sessions": SessionResultRecord,
@@ -69,7 +70,7 @@ _CHANGE_RECORDS = {
 }
 
 
-def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str | None]:
+def _result_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str | None]:
     values = _decoded_row(row)
     run_id, trial_id = values["run_id"], values.get("trial_id")
     if values.get("scope") == "trial":
@@ -93,7 +94,7 @@ def _change_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
             _validity(values["validity"]), values["execution_status"],
         ))
     else:
-        record_type = _CHANGE_RECORDS[table]
+        record_type = _RESULT_RECORDS[table]
         if table in {"runs", "trials", "sessions", "turns"}:
             values["id"] = values[table[:-1] + "_id"]
         if values.get("scenario_passed") is not None:
@@ -111,12 +112,13 @@ class SQLiteResultReader:
         self.path = path.resolve()
         validate_result_database(self.path)
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
-            self.keys = {
-                table: tuple(row[1] for row in sorted(
-                    (row for row in db.execute(f"PRAGMA table_info({table})") if row[5]),
-                    key=lambda row: row[5],
-                )) for table in RESULT_TABLES
-            }
+            self.keys = {table: tuple(r[1] for r in sorted(
+                (r for r in db.execute(f'PRAGMA table_info({table})') if r[5]), key=lambda r: r[5]))
+                for table in RESULT_TABLES}
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            self.entity_columns = {table: tuple(r[1] for r in db.execute(f"PRAGMA table_info({table})"))
+                                   for table in ENTITY_TABLES}
+        self.keys.update(sessions=('session_id',), turns=('turn_id',), attempts=('turn_id', 'attempt'))
 
     @property
     def location(self) -> str:
@@ -125,63 +127,62 @@ class SQLiteResultReader:
     def _rows(self, query, params=()):
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
-            return connection.execute(query, params).fetchall()
+            return connection.execute(summaries.query_prefix(query) + query, params).fetchall()
 
-    def read_changes(self, cursor=None, limit=500):
+    def read_updates(self, cursor=None, limit=500):
         if type(limit) is not int or not 1 <= limit <= 5000:
             raise ValueError("result page limit must be between 1 and 5000")
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             identity = db.execute("SELECT database_id FROM result_identity").fetchone()[0]
-            high = db.execute("SELECT coalesce(max(sequence),0) FROM result_changes").fetchone()[0]
-            cursor = cursor or ResultCursor(identity)
-            if cursor.database_id != identity or type(cursor.sequence) is not int or not 0 <= cursor.sequence <= high:
+            high = db.execute("SELECT revision FROM result_state WHERE id=1").fetchone()[0]
+            cursor = cursor or ResultUpdateCursor(identity)
+            if (cursor.database_id != identity or type(cursor.revision) is not int or not 0 <= cursor.revision <= high
+                    or type(cursor.entity_kind) is not int or not -1 <= cursor.entity_kind <= len(RESULT_TABLES)
+                    or type(cursor.internal_record_id) is not int or cursor.internal_record_id < 0):
                 raise ValueError("result cursor belongs to another database or is ahead of its commits")
-            changes = db.execute(
-                "SELECT c.*, CASE WHEN c.kind IN ('turns','attempts') THEN c.sequence "
-                "ELSE (SELECT max(sequence) FROM result_changes "
-                "WHERE kind NOT IN ('turns','attempts') AND kind=c.kind AND record_key=c.record_key) END AS version "
-                "FROM result_changes c WHERE sequence>? ORDER BY sequence LIMIT ?",
-                (cursor.sequence, limit),
-            ).fetchall()
-            grouped = defaultdict(dict)
-            for change in changes:
-                table, key = change["kind"], tuple(orjson.loads(change["record_key"]))
-                if table not in self.keys or len(key) != len(self.keys[table]):
-                    raise ValueError("invalid result change identity")
-                grouped[table][key] = None
+            selections, params = [], []
+            for kind, table in enumerate(RESULT_TABLES):
+                selections.append(f"SELECT revision,{kind} AS kind,rowid AS record_id FROM {table} "
+                    "WHERE revision>=? AND revision<=? AND (revision,?,rowid)>(?,?,?)")
+                params.extend((cursor.revision, high, kind, cursor.revision, cursor.entity_kind, cursor.internal_record_id))
+            updates = db.execute("SELECT * FROM (" + " UNION ALL ".join(selections) + ") "
+                "ORDER BY revision,kind,record_id LIMIT ?", (*params, limit + 1)).fetchall()
+            caught_up = len(updates) <= limit
+            updates = updates[:limit]
+            grouped = defaultdict(set)
+            for update in updates:
+                grouped[RESULT_TABLES[update['kind']]].add(update['record_id'])
             rows = {}
             for table, identities in grouped.items():
-                primary = self.keys[table]
-                keys = tuple(identities)
-                batch_size = min(500, db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) // len(primary))
-                columns = ",".join(primary)
-                join, select = "", "r.*"
-                if table in {"turns", "attempts"}:
-                    join = " JOIN sessions s ON s.session_id=r.session_id JOIN trials t ON t.trial_id=s.trial_id"
-                    select += ",s.trial_id,t.run_id"
-                elif table in {"sessions", "trial_facts"}:
-                    join = " JOIN trials t ON t.trial_id=r.trial_id"
-                    select += ",t.run_id" + (",t.status" if table == "trial_facts" else "")
-                for offset in range(0, len(keys), batch_size):
-                    batch = keys[offset:offset + batch_size]
-                    placeholders = ",".join("(" + ",".join("?" for _ in primary) + ")" for _ in batch)
-                    found = db.execute(
-                        f"WITH wanted({columns}) AS (VALUES {placeholders}) "
-                        f"SELECT {select} FROM {table} r JOIN wanted USING({columns}){join}",
-                        tuple(chain.from_iterable(batch)),
-                    ).fetchall()
-                    rows.update(((table, tuple(row[name] for name in primary)), row) for row in found)
-            sequence = changes[-1]["sequence"] if changes else cursor.sequence
+                select, source = entity_select(table) if table in ENTITY_TABLES else summaries.select(table)
+                if table == 'trial_facts':
+                    source += ' JOIN trials t USING(trial_id)'
+                    select += ',t.run_id,t.status'
+                for offset in range(0, len(identities), 400):
+                    batch = tuple(identities)[offset:offset + 400]
+                    found = db.execute(f"SELECT r.rowid AS _record_id,{select} {source} "
+                        f"WHERE r.rowid IN ({','.join('?' for _ in batch)})", batch).fetchall()
+                    decoded = decode_entities(db, table, found) if table in ENTITY_TABLES else [dict(r) for r in found]
+                    rows.update(((table, row['_record_id']), row) for row in decoded)
+            if caught_up:
+                next_cursor = ResultUpdateCursor(identity, high, len(RESULT_TABLES), 0)
+            elif updates:
+                last = updates[-1]
+                next_cursor = ResultUpdateCursor(identity, last['revision'], last['kind'], last['record_id'])
+            else:
+                next_cursor = cursor
             contract = db.execute("SELECT measurement_contract FROM artifact_meta").fetchone()[0]
-        # Release the read snapshot before decoding/freezing; each identity is decoded once per page.
-        values = {key: _change_record(key[0], row) for key, row in rows.items()}
-        output = tuple(ResultChange(
-            change["sequence"], key := tuple(orjson.loads(change["record_key"])),
-            values[change["kind"], key][0], change["version"], *values[change["kind"], key][1:],
-        ) for change in changes)
-        return ResultPage(output, ResultCursor(identity, sequence), high, contract)
+        values = {key: _result_record(key[0], row) for key, row in rows.items()}
+        output = []
+        for update in updates:
+            table = RESULT_TABLES[update['kind']]
+            key = table, update['record_id']
+            record, run_id, trial_id = values[key]
+            output.append(ResultUpdate(update['revision'], update['kind'], update['record_id'],
+                tuple(rows[key][name] for name in self.keys[table]), record, run_id, trial_id))
+        return ResultUpdatePage(tuple(output), next_cursor, high, caught_up, contract)
 
     def summary(self, run_id: str) -> RunSummary:
         rows = self._rows(
@@ -190,7 +191,7 @@ class SQLiteResultReader:
               (SELECT count(*) FROM trials WHERE run_id=r.run_id) AS trial_count,
               (SELECT count(*) FROM sessions s JOIN trials t USING(trial_id)
                WHERE t.run_id=r.run_id) AS session_count,
-              (SELECT count(*) FROM turns u JOIN sessions s USING(session_id)
+              (SELECT count(*) FROM turns u JOIN turn_keys k ON k.id=u.id JOIN sessions s ON s.id=k.session_key
                JOIN trials t USING(trial_id) WHERE t.run_id=r.run_id) AS turn_count,
               (SELECT count(*) FROM metric_points WHERE run_id=r.run_id) AS metric_count
             FROM runs r WHERE run_id=?
@@ -208,6 +209,7 @@ class SQLiteResultReader:
         row = dict(rows[0])
         row["id"] = row.pop("run_id")
         row["counts"] = _json_object(row.pop("counts_json"))
+        row.pop("revision", None)
         return RunRecord(**row)
 
     def measurements(self, run_id, *, scope, scope_id):
@@ -232,13 +234,14 @@ class SQLiteResultReader:
             db.execute("BEGIN")
             total = db.execute(f"SELECT count(*) FROM {join} WHERE {where}", params).fetchone()[0]
             rows = db.execute(
-                f"SELECT p.*,w.start_ns,w.end_ns FROM {join} WHERE {where} "
+                summaries.query_prefix(join) + f"SELECT p.*,w.start_ns,w.end_ns FROM {join} WHERE {where} "
                 "ORDER BY w.start_ns,p.scope_id,p.statistic LIMIT ?", [*params, limit],
             ).fetchall()
-        return {"items": tuple(dict(row) for row in rows), "total": total}
+        return {"items": tuple({k: v for k, v in dict(row).items() if k not in {"revision", "definition_id", "rowid"}}
+                               for row in rows), "total": total}
 
     def request_page(self, run_id, *, scope="turn", trial_id=None, turn_id=None, status=None,
-                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False, session_id=None):
+                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False, session_id=None, detail=True):
         if scope not in {"turn", "attempt"}:
             raise ValueError("request scope must be turn or attempt")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1000:
@@ -248,11 +251,19 @@ class SQLiteResultReader:
         if from_ms is not None and to_ms is not None and from_ms > to_ms:
             raise ValueError("request time range is reversed")
         table = "turns" if scope == "turn" else "attempts"
-        joins = f"FROM {table} q JOIN sessions s USING(session_id) JOIN trials t USING(trial_id)"
-        turn = "q"
-        if scope == "attempt":
-            joins += " LEFT JOIN turns u ON u.turn_id=q.turn_id"
-            turn = "u"
+        select, joins = entity_select(table, 'q')
+        if type(detail) is not bool:
+            raise ValueError("request detail must be boolean")
+        if not detail:
+            columns = ",".join("q." + name for name in self.entity_columns[table]
+                               if name not in {"metadata_json", "measurements_json"})
+            select = select.replace("q.*", columns)
+        if sampled_only or (scope == 'attempt' and (from_ms is not None or to_ms is not None)):
+            joins += ' JOIN request_facts f ON f.id=q.fact_id'
+        turn = 'q'
+        if scope == 'attempt':
+            joins += ' LEFT JOIN turns u ON u.id=q.turn_key'
+            turn = 'u'
         identity = (f",t.ordinal AS trial_ordinal,s.ordinal AS session_ordinal,{turn}.ordinal AS turn_ordinal"
                     + "," + ",".join(
                         f"json_extract({turn}.metadata_json,'$.{key}') AS {key}"
@@ -261,20 +272,19 @@ class SQLiteResultReader:
         if type(sampled_only) is not bool:
             raise ValueError("sampled_only must be boolean")
         if sampled_only:
-            trace = "$.request.trace_context.sampled" if scope == "turn" else "$.trace_context.sampled"
-            conditions.append(f"json_extract(q.measurements_json,'{trace}')=1")
-        for column, value in (("t.trial_id", trial_id), ("q.turn_id", turn_id), ("q.status", status), ("q.session_id", session_id)):
+            conditions.append("json_extract(f.trace_json,'$.sampled')=1")
+        for column, value in (("t.trial_id", trial_id), ("k.turn_id", turn_id), ("q.status", status), ("s.session_id", session_id)):
             if value is not None:
                 conditions.append(f"{column}=?")
                 params.append(value)
         observation = self.measurements(run_id, scope="run", scope_id=run_id).get("observation", {})
         clock = observation.get("clock")
         if scope == "turn":
-            start = "COALESCE(json_extract(q.measurements_json,'$.total_started_ns'),json_extract(q.measurements_json,'$.lifecycle.started_ns'))"
-            end = "json_extract(q.measurements_json,'$.lifecycle.completed_ns')"
+            start = "q.start_ns"
+            end = "q.end_ns"
         else:
-            start = "COALESCE(json_extract(q.measurements_json,'$.admitted_ns'),json_extract(q.measurements_json,'$.started_ns'))"
-            end = "json_extract(q.measurements_json,'$.result_ready_ns')"
+            start = "COALESCE(f.admitted_ns,f.started_ns)"
+            end = "f.result_ready_ns"
         for expression, operator, value in ((end, ">=", from_ms), (start, "<=", to_ms)):
             if value is None:
                 continue
@@ -288,16 +298,25 @@ class SQLiteResultReader:
             else:
                 raise ValueError("Attempt time filtering requires a persisted clock anchor")
         where = " WHERE " + " AND ".join(conditions)
-        order = "t.ordinal,s.ordinal," + ("q.ordinal,q.turn_id" if scope == "turn" else "q.turn_id,q.attempt")
+        order = "t.ordinal,s.ordinal," + ("q.ordinal,k.turn_id" if scope == "turn" else "k.turn_id,q.attempt")
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             total = db.execute("SELECT count(*) " + joins + where, params).fetchone()[0]
-            rows = db.execute(
-                "SELECT q.*,s.trial_id" + identity + " " + joins + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+            keys = [row[0] for row in db.execute(
+                "SELECT q.id " + joins + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 [*params, limit, offset],
-            ).fetchall()
-        return {"total": total, "items": tuple(_decoded_row(row) for row in rows)}
+            )]
+            rows = []
+            for start_index in range(0, len(keys), 400):
+                batch = keys[start_index:start_index + 400]
+                rows.extend(db.execute("SELECT " + select + identity + " " + joins +
+                    " WHERE q.id IN (" + ','.join('?' for _ in batch) + ')', batch).fetchall())
+            by_key = {row['id']: row for row in rows}
+            decoded = decode_entities(db, table, [by_key[key] for key in keys], detail=detail)
+            for row in decoded:
+                row.pop("run_id", None)
+        return {"total": total, "items": tuple(decoded)}
 
     def trials(self, run_id: str) -> tuple[TrialRecord, ...]:
         rows = self._rows(
@@ -371,24 +390,44 @@ class SQLiteResultReader:
     def run_ids(self) -> tuple[str, ...]:
         return tuple(row[0] for row in self._rows("SELECT run_id FROM runs ORDER BY rowid"))
 
-    def turn_records(self, run_id: str) -> tuple[dict[str, Any], ...]:
-        rows = self._rows(
-            "SELECT t.*,s.trial_id FROM turns t JOIN sessions s USING(session_id) "
-            "JOIN trials r USING(trial_id) WHERE r.run_id=? ORDER BY r.ordinal,s.ordinal,t.ordinal",
-            [run_id],
-        )
-        return tuple(_decoded_row(row) for row in rows)
+    def iter_turn_records(self, run_id):
+        yield from self._iter_entities('turns', run_id)
 
-    def attempt_records(self, run_id):
-        rows = self._rows(
-            """
-            SELECT a.* FROM attempts a JOIN sessions s USING(session_id)
-            JOIN trials t USING(trial_id) WHERE t.run_id=?
-            ORDER BY t.ordinal, s.ordinal, a.turn_id, a.attempt
-        """,
-            (run_id,),
-        )
-        return tuple(_decoded_row(row) for row in rows)
+    def iter_attempt_records(self, run_id):
+        yield from self._iter_entities('attempts', run_id)
+
+    def _iter_entities(self, table, run_id):
+        select, source = entity_select(table)
+        order = 't.ordinal,s.ordinal,' + ('r.ordinal,k.turn_id' if table == 'turns' else 'k.turn_id,r.attempt')
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute('BEGIN')
+            cursor = db.execute(f'SELECT {select} {source} WHERE t.run_id=? ORDER BY {order}', (run_id,))
+            while rows := cursor.fetchmany(500):
+                for row in decode_entities(db, table, rows):
+                    row.pop('run_id', None)
+                    if table == 'attempts':
+                        row.pop('trial_id', None)
+                    yield row
+
+    def iter_summary_records(self, run_id):
+        """Stream only formal summaries; never scan or decode request entities."""
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute('BEGIN')
+            for table in RESULT_TABLES:
+                if table in ENTITY_TABLES:
+                    continue
+                select, source = summaries.select(table)
+                where = 'r.run_id=?'
+                if table == 'trial_facts':
+                    select += ',t.run_id,t.status'
+                    source += ' JOIN trials t USING(trial_id)'
+                    where = 't.run_id=?'
+                cursor = db.execute(f'SELECT {select} {source} WHERE {where} ORDER BY r.rowid', (run_id,))
+                while rows := cursor.fetchmany(500):
+                    for row in rows:
+                        yield _result_record(table, row)[0]
 
     def metric_windows(
         self, run_id: str, *, scope: str, scope_id: str
@@ -467,7 +506,7 @@ class SQLiteResultReader:
         ))
 
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]:
-        return tuple(cast(GroupedMetricRecord, _change_record("grouped_metrics", row)[0]) for row in self._rows(
+        return tuple(cast(GroupedMetricRecord, _result_record("grouped_metrics", row)[0]) for row in self._rows(
             "SELECT * FROM grouped_metrics WHERE run_id=? AND trial_id=? "
             "ORDER BY window,dimensions_json,metric", (run_id, trial_id),
         ))
@@ -506,25 +545,26 @@ class _SQLiteBackend:
 
     def open(self) -> None:
         self.connection = ResultDatabase(self.path).connect()
+        revision = self.connection.execute(
+            "UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision"
+        ).fetchone()[0]
         self.connection.execute(
-            "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            _encode_row(_run_row(self.run)),
+            "INSERT INTO runs(run_id,name,status,created_at,preparing_at,started_at,finished_at,error,counts_json,revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*_encode_row(_run_row(self.run)), revision),
         )
         self.connection.commit()
+        self.entities = EntityStore(self.connection)
         self.statements = {}
         for kind, table in (
             ("sweep", "sweeps"),
             ("trial", "trials"),
             ("trial_fact", "trial_facts"),
-            ("session", "sessions"),
-            ("turn", "turns"),
-            ("attempt", "attempts"),
             ("measurement", "measurements"),
             ("window", "metric_windows"),
             ("point", "metric_points"),
             ("group", "grouped_metrics"),
         ):
-            columns = self.connection.execute(f"PRAGMA table_info({table})").fetchall()
+            columns = [c for c in self.connection.execute(f"PRAGMA table_info({table})") if c[1] != "revision"]
             placeholders = ",".join("?" for _ in columns)
             primary = ",".join(column[1] for column in columns if column[5])
             updates = ",".join(
@@ -532,31 +572,54 @@ class _SQLiteBackend:
             )
             # REPLACE deletes parent rows and scans their already-persisted children.
             self.statements[kind] = (
-                f"INSERT INTO {table} VALUES ",
-                f"({placeholders})",
-                f" ON CONFLICT({primary}) DO UPDATE SET {updates}",
+                f"INSERT INTO {table}({','.join(c[1] for c in columns)},revision) VALUES ",
+                f"({placeholders},?)",
+                f" ON CONFLICT({primary}) DO UPDATE SET {updates},revision=excluded.revision WHERE " + " OR ".join(
+                    f"{table}.{c[1]} IS NOT excluded.{c[1]}" for c in columns if not c[5]),
             )
 
-    def write_batch(self, records: Sequence[ResultRecord]) -> None:
+    def write_batch(self, records: Sequence[ResultRecord]) -> ResultCommit | None:
         rows: dict[str, list[tuple]] = defaultdict(list)
+        entities = []
         for item in records:
-            kind, payload = _database_row(self.run.id, item)
-            rows[kind].append(_encode_row(payload, kind))
+            if isinstance(item, (SessionResultRecord, TurnResultRecord, AttemptResultRecord)):
+                entities.append(item)
+            elif not isinstance(item, (MetricPoint, GroupedMetricRecord)):
+                kind, payload = _database_row(self.run.id, item)
+                rows[kind].append(_encode_row(payload))
         assert self.connection is not None
-        with self.connection:
-            for kind, (prefix, placeholders, suffix) in self.statements.items():
-                if rows[kind]:
-                    statement = prefix + ",".join([placeholders] * len(rows[kind])) + suffix
-                    self.connection.execute(statement, tuple(chain.from_iterable(rows[kind])))
+        try:
+            with self.connection:
+                before = self.connection.total_changes
+                revision = self.connection.execute("UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision").fetchone()[0]
+                self.entities.revision = revision
+                for kind, values in summaries.rows(records, self.run.id, self.entities.definitions).items():
+                    rows[kind].extend(_encode_row(value) for value in values)
+                for kind, (prefix, placeholders, suffix) in self.statements.items():
+                    if rows[kind]:
+                        statement = prefix + ",".join([placeholders] * len(rows[kind])) + suffix
+                        self.connection.execute(statement, tuple(chain.from_iterable((*row,revision) for row in rows[kind])))
+                self.entities.write(entities)
+                if self.connection.total_changes == before + 1:
+                    self.connection.execute("UPDATE result_state SET revision=revision-1 WHERE id=1")
+                    return None
+            return ResultCommit(revision)
+        except BaseException:
+            self.entities.clear()
+            raise
 
     def finalize(self, run: RunRecord) -> SQLiteResultReader:
         assert self.connection is not None
+        before = self.connection.total_changes
         with self.connection:
-            self.connection.execute(
-                "UPDATE runs SET name=?,status=?,created_at=?,preparing_at=?,started_at=?,"
-                "finished_at=?,error=?,counts_json=? WHERE run_id=?",
-                _encode_row((*_run_row(run)[1:], run.id)),
-            )
+            revision = self.connection.execute("UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision").fetchone()[0]
+            values = _encode_row(_run_row(run))
+            names = 'name,status,created_at,preparing_at,started_at,finished_at,error,counts_json'.split(',')
+            self.connection.execute("UPDATE runs SET " + ','.join(name+'=?' for name in names) + ",revision=?" +
+                " WHERE run_id=? AND (" + ' OR '.join(name+' IS NOT ?' for name in names) + ')',
+                (*values[1:], revision, values[0], *values[1:]))
+            if self.connection.total_changes == before + 1:
+                self.connection.execute("UPDATE result_state SET revision=revision-1 WHERE id=1")
         return SQLiteResultReader(self.path)
 
     def close(self) -> None:
@@ -610,8 +673,6 @@ def _run_row(run: RunRecord) -> tuple:
 
 
 def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
-    if isinstance(item, GroupedMetricRecord):
-        return "group", (run_id, *(getattr(item, name) for name in _field_names(type(item))))
     if isinstance(item, SweepRecord):
         return "sweep", (item.run_id, item.sequence, _json_text(item))
     if isinstance(item, TrialResultRecord):
@@ -649,12 +710,6 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
             fact.validity,
             fact.execution_status,
         )
-    if isinstance(item, SessionResultRecord):
-        return "session", tuple(getattr(item, name) for name in _field_names(type(item)))
-    if isinstance(item, TurnResultRecord):
-        return "turn", tuple(getattr(item, name) for name in _field_names(type(item)))
-    if isinstance(item, AttemptResultRecord):
-        return "attempt", tuple(getattr(item, name) for name in _field_names(type(item)))
     if isinstance(item, MeasurementRecord):
         return "measurement", (
             item.run_id,
@@ -665,139 +720,18 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
         )
     if isinstance(item, MetricWindowResultRecord):
         return "window", tuple(getattr(item, name) for name in _field_names(type(item)))
-    if isinstance(item, MetricPoint):
-        return "point", (
-            run_id,
-            *(getattr(item, name) for name in _field_names(type(item))),
-        )
     raise TypeError(f"unsupported Saver record: {type(item).__name__}")
 
 
-@cache
-def _metric_column(kind):
-    record = {"session": SessionResultRecord, "turn": TurnResultRecord, "attempt": AttemptResultRecord}.get(kind)
-    return _field_names(record).index("metrics") if record is not None else None
-
-
-# Schema 17 fixed layout; only the SQLite boundary uses positional metrics.
-_METRIC_FIELDS = ("unit", "availability", "unavailable_reason", "source", "statistics", "formula_version")
-
-
-def _encode_metrics(metrics):
-    _validate_value(metrics)
-    values = {}
-    for name, metric in metrics.items():
-        if type(metric) is not ScalarMetricRecord:
-            raise TypeError("persisted metrics require ScalarMetricRecord")
-        values[name] = (metric.unit, metric.availability, metric.unavailable_reason,
-                        metric.source, metric.statistics, metric.formula_version)
-    return _json_dump(values)
-
-
-def _decode_metrics(value):
-    metrics = orjson.loads(value)
-    result = {}
-    for name, fields_ in metrics.items():
-        if type(fields_) is not list or len(fields_) != len(_METRIC_FIELDS):
-            raise ValueError("invalid schema 17 scalar metric layout")
-        result[name] = dict(zip(_METRIC_FIELDS, fields_))
-    return result
-
-
-def _encode_row(row: tuple, kind=None) -> tuple:
-    values = []
-    metric_column = _metric_column(kind)
-    for index, value in enumerate(row):
-        if index == metric_column:
-            value = _encode_metrics(value)
-        elif _validate_value(value):
-            value = _json_dump(value)
-        values.append(value)
-    return tuple(values)
-
-
-def _json_text(value: object) -> str:
-    _validate_value(value)
-    return _json_dump(value)
-
-
-def _json_dump(value):
-    # Adapt only the container currently visited by orjson; do not materialize
-    # another recursive dict/list tree before encoding immutable records.
-    return orjson.dumps(value, default=_json_container,
-                        option=orjson.OPT_SORT_KEYS | orjson.OPT_PASSTHROUGH_DATACLASS).decode()
-
-
-def _json_container(value):
-    if isinstance(value, tuple):
-        return list(value)
-    if type(value) is MappingProxyType:
-        return value.copy()
-    if isinstance(value, Mapping):
-        return dict(value)
-    if is_dataclass(value):
-        return {name: getattr(value, name) for name in _field_names(type(value))}
-    raise TypeError(f"fact contains unsupported {type(value).__name__}")
-
-
-@cache
-def _field_names(kind):
-    # SQL column order is explicit, independent of dataclass inheritance order.
-    if kind is MetricWindowResultRecord:
-        return ("run_id", "scope", "scope_id", "window", "start_ns", "end_ns",
-                "duration_s", "availability", "unavailable_reason")
-    if kind is SessionResultRecord:
-        return ("id", "trial_id", "ordinal", "status", "started_at", "finished_at", "error",
-                "metadata", "measurements", "metrics", "turn_count")
-    if kind is TurnResultRecord:
-        return ("id", "session_id", "ordinal", "status", "started_at", "finished_at", "error",
-                "estimated_input_tokens", "reference_output_tokens", "requested_output_tokens",
-                "usage", "measurements", "metrics", "metadata", "scenario_passed")
-    return tuple(item.name for item in fields(kind))
-
-
-def _validate_value(value):
-    """Validate facts without allocating a second JSON container tree."""
-    kind = type(value)
-    if kind is ScalarMetricRecord:
-        return True
-    if value is None or kind is bool or kind is int:
-        return
-    if isinstance(value, str):
-        if len(value) > 4096:
-            raise ValueError("fact string exceeds 4096 characters")
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError("fact contains a non-finite number")
-        return
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            _validate_value(item)
-        return True
-    if kind is dict or kind is MappingProxyType or isinstance(value, Mapping):
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError("fact keys must be strings")
-            if key.lower() in FORBIDDEN_FACT_FIELDS:
-                raise ValueError(f"fact contains body field or credential: {key.lower()}")
-            _validate_value(item)
-        return True
-    if is_dataclass(value):
-        for name in _field_names(type(value)):
-            _validate_value(getattr(value, name))
-        return True
-    if isinstance(value, int):
-        return
-    raise TypeError(f"fact contains unsupported {type(value).__name__}")
+def _encode_row(row: tuple) -> tuple:
+    return tuple(_json_dump(value) if _validate_value(value) else value for value in row)
 
 
 def _decoded_row(row):
     return {
         key[:-5] if key.endswith("_json") else key:
-        _decode_metrics(row[key]) if key == "metrics_json" else
         orjson.loads(row[key]) if key.endswith("_json") and row[key] is not None else row[key]
-        for key in row.keys()
+        for key in row.keys() if key != "revision"
     }
 
 

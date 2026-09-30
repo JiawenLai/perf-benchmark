@@ -114,9 +114,10 @@ from .results import (
     TrialResultRecord as TrialResultRecord,
     TurnResultRecord as TurnResultRecord,
     ResultReader as ResultReader,
-    ResultCursor as ResultCursor,
-    ResultChange as ResultChange,
-    ResultPage as ResultPage,
+    ResultCommit as ResultCommit,
+    ResultUpdateCursor as ResultUpdateCursor,
+    ResultUpdate as ResultUpdate,
+    ResultUpdatePage as ResultUpdatePage,
     TraceSnapshot as TraceSnapshot,
     LifecycleSnapshot as LifecycleSnapshot,
     RequestSnapshot as RequestSnapshot,
@@ -138,3 +139,5 @@ from .sweep import TrialValidity as TrialValidity
 from perf_benchmark.core.profiles import RequestProfile as RequestProfile, Continuation as Continuation
 
 from .preparation import PreparationFact as PreparationFact, TrialPreparation as TrialPreparation
+
+from .observation import SampledOutputTrace as SampledOutputTrace

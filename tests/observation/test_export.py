@@ -12,7 +12,7 @@ from prometheus_client import CollectorRegistry
 
 from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
 from perf_benchmark.core.profiles import RequestProfile
-from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultChange, ResultCursor, ResultPage
+from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultUpdate, ResultUpdateCursor, ResultUpdatePage
 from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord, ScalarMetricRecord
 from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
 
@@ -50,8 +50,7 @@ def public_record(scope, row):
     record_type = TurnResultRecord if scope == "turn" else AttemptResultRecord
     defaults = dict(id=row["turn_id"], ordinal=0, started_at=None, finished_at=None,
                     estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
-                    error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={},
-                    output_timestamps_ns=())
+                    error_origin=None, scenario_passed=None, trigger_ns=None, decision_ns=None, applied_ns=None, plan={})
     values = {**defaults, **row}
     frozen = dict(freeze_snapshot({field.name: values[field.name] for field in fields(record_type)}))
     from types import MappingProxyType
@@ -138,7 +137,7 @@ async def test_incremental_consumer_deduplicates_and_rebuilds_without_recalculat
     row = record()
     # A different Metrics implementation owns this value; Observer must not derive 3s from timestamps.
     row["metrics"]["e2e"]["statistics"]["value"] = .123
-    page = ResultPage((ResultChange(1, ("turn", 1), public_record("attempt", row), 1, "run", "trial"),), ResultCursor("db", 1), 1, "test-contract")
+    page = ResultUpdatePage((ResultUpdate(1, 0, 1, ('turn', 1), public_record('attempt', row), 'run', 'trial'),), ResultUpdateCursor('db', 1), 1, True, 'test-contract')
     await observer.consume(page)
     await observer.consume(page)
     labels = {"run": "run", "trial": "trial", "scope": "attempt", "status": "succeeded"}
@@ -287,8 +286,8 @@ async def test_timeline_buckets_do_not_create_prometheus_label_cardinality():
     registry = CollectorRegistry()
     observer = ResultObserver(Telemetry(registry), None, ObservationSettings())
     points = [MetricPoint('trial','trial',f'timeline:{i}', 'ttft','p99',.1,'s','test','available',None,'test') for i in range(100)]
-    await observer.consume(ResultPage(tuple(ResultChange(i+1,(p.window,),p,1,'run','trial') for i,p in enumerate(points)),ResultCursor('db',100),100,'test'))
-    assert observer.sequence == 100
+    await observer.consume(ResultUpdatePage(tuple((ResultUpdate(i + 1, 0, i + 1, (p.window,), p, 'run', 'trial') for i, p in enumerate(points))), ResultUpdateCursor('db', 100), 100, True, 'test'))
+    assert observer.position[0] == 100
     assert not [sample for metric in registry.collect() for sample in metric.samples if 'window' in sample.labels]
 
 
@@ -299,13 +298,12 @@ async def test_trace_page_allows_sender_to_run_before_page_is_consumed():
     assert observer.builder is not None
     observer.builder.clock = CLOCK
     row = public_record("attempt", record())
-    page = ResultPage(tuple(ResultChange(i, ("turn", i), row, 1, "run", "trial")
-                            for i in range(1, 501)), ResultCursor("db", 500), 500, "test-contract")
+    page = ResultUpdatePage(tuple((ResultUpdate(i, 0, i, ('turn', i), row, 'run', 'trial') for i in range(1, 501))), ResultUpdateCursor('db', 500), 500, True, 'test-contract')
     observed = []
 
     async def sender():
         await queue.wake.wait()
-        observed.append(observer.sequence)
+        observed.append(observer.position[0])
 
     task = asyncio.create_task(sender())
     try:

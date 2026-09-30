@@ -80,7 +80,7 @@ async def test_completed_turn_is_visible_before_trial_finishes(tmp_path, stage_c
         assert trial.status == "running"
 
         reader = await asyncio.to_thread(SQLiteResultReader, database)
-        values = (await asyncio.to_thread(reader.turn_records, run.id))[0]['metrics']
+        values = (await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(run.id))))[0]['metrics']
         assert values["e2e"]["statistics"]["value"] == 0.25
         trial.finish()
         trial.status = "succeeded"
@@ -199,11 +199,14 @@ async def test_terminal_sessions_do_not_scan_all_persisted_turns(
 
         def seed_turns():
             with sqlite3.connect(database) as db:
+                parents = dict(db.execute('SELECT session_id,id FROM sessions'))
+                db.executemany('INSERT INTO turn_keys(id,turn_id,session_key) VALUES(?,?,?)',
+                               ((i + 1, f't{i}', parents[f's{i // 100}']) for i in range(10_000)))
+                db.execute("INSERT INTO request_facts(id,present,extension_json,usage_json) VALUES(1,0,'{}','{}')")
                 db.executemany(
-                    "INSERT INTO turns(turn_id,session_id,ordinal,status,usage_json,"
-                    "measurements_json,metrics_json,metadata_json) VALUES(?,?,?,'succeeded',"
-                    "'{}','{}','{}','{}')",
-                    ((f"t{i}", f"s{i // 100}", i % 100) for i in range(10_000)),
+                    "INSERT INTO turns(id,ordinal,status,fact_id,measurements_json,metrics_json,metadata_json,measure_mask) "
+                    "VALUES(?,?,'succeeded',1,'[0,{}]','[[],[]]','{}',0)",
+                    ((i + 1, i % 100) for i in range(10_000)),
                 )
 
         await asyncio.to_thread(seed_turns)
@@ -381,7 +384,7 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
         SQLiteResultReader(database)
 
 
-@pytest.mark.parametrize("version", [5, 6, 7, 16])
+@pytest.mark.parametrize("version", [5, 6, 7, 16, 17])
 def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -> None:
     database = tmp_path / f"schema-{version}.db"
     ResultDatabase(database)

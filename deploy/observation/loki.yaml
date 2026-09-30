@@ -22,7 +22,7 @@ schema_config:
       prefix: index_
       period: 24h
 limits_config:
-  retention_period: 24h
+  retention_period: 168h
 compactor:
   working_directory: /data/loki/compactor
   retention_enabled: true

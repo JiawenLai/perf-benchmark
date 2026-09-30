@@ -77,7 +77,9 @@ uv run python -m benchmarks.result_owner --requests 30000 --batch-size 100 --ide
 [结果进程验证](../docs/result-watermarks-2026-09-29.md)。短测改善不代表持续容量达标；
 该报告保留 120 秒未通过轮次，正式 Coordinator 尚未切换。
 
-`result_storage` 使用当前 Saver 的正式编码；删除不经 ResultReader 验证的旧 `--metric-layout` 原型。
+`result_storage` 测量当前 Saver 的完整写入，包括定义查询、编码、事务、索引和触发器。
+`--streaming --requests 1000000` 流式生成完整事实，执行精确 Trial 聚合收尾并记录分页、RSS、Metrics 临时磁盘与清理；
+完整回放时间包含事实生成，不将其混作预生成事实的消费者容量。归一化后 ID 属于事务，已删除预编码 SQL 和 `--sqlite-sql-mode` 旁路。
 `--page-size 4096/8192/16384` 只作用于新建的临时诊断数据库，`--identity-order prepared` 与执行 ID 对齐。
 比较页面时用 `--checkpoint-pages` 保持相同字节阈值，例如 4 KiB × 8192 页与 8 KiB × 4096 页。
 `client_saturation --writer-diagnostics` 另外在 Run 结束后读取 SQLite `dbstat`，报告表/索引的有效载荷与空闲页面字节；
@@ -85,3 +87,11 @@ uv run python -m benchmarks.result_owner --requests 30000 --batch-size 100 --ide
 
 紧凑指标、页面布局、三对交替与控制组的全部记录见
 [结果编码与页面验证](../docs/result-encoding-2026-09-29.md)。
+
+## Schema19 结果/过程分离
+
+`result_changes`历史已删除，`read_updates`按当前行修订号有界补读。
+输出事件诊断不计入正式SQLite结果；空间报告包括SQLite/索引/WAL、Metrics临时峰值与HTML。
+`result_storage --streaming`同时验证全部Session/Turn/Attempt数量、精确聚合、临时清理、
+完整修订号补读与40个分页位置；该离线规模测试不能替代HTTP资格或一周运行验收。
+复现入口及各项通过状态见[分离验收](../docs/result-process-separation-2026-09-30.md)。

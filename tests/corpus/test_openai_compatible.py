@@ -34,7 +34,7 @@ async def test_openai_tools_and_paired_fixture_comparison(tmp_path):
         run = await Coordinator().execute(benchmark_config(dataset, path, values["URL"], values["MODEL"]), base_dir=tmp_path)
         assert run.status == "succeeded", "OpenAI-compatible request execution failed; inspect the SQLite result"
         reader = SQLiteResultReader(path)
-        records = reader.turn_records(run.id)
+        records = tuple(reader.iter_turn_records(run.id))
         assert records
         for record in records:
             assert record["status"] == "succeeded"

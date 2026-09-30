@@ -26,9 +26,9 @@ uv run perf-benchmark report results/run.db --output results/report.html
 uv run perf-benchmark report results/run.db --output results/report.html --grafana-url http://localhost:3000
 ```
 
-直接用浏览器打开 HTML。页面内嵌样式、逻辑和全量数据，不加载 CDN；外部证据链接才需要网络。
+直接用浏览器打开 HTML。页面内嵌样式、逻辑、正式汇总、分组统计和趋势，不加载 CDN；外部证据链接才需要网络。
 输出先写临时文件，读取和渲染全部成功后原子替换。禁止输出路径覆盖数据库。
-运行中的 Run 不能生成此离线终态报告。schema 17 之外的数据库立即拒绝，没有 migration。
+运行中的 Run 不能生成此离线终态报告。schema 19 之外的数据库立即拒绝，没有 migration。
 
 ## 数据来源与口径
 
@@ -64,9 +64,9 @@ Executor 的 `TurnRequestFacts.profile` 关联每次 Attempt，Engine 应用事�
 2. 固定分组显示 TTFT、TPOT、E2E 的均值及 p50/p95/p99。长度分为零、二次幂区间、
    `[1073741824,infinity)` 和 unknown；缓存分为 reported_miss / reported_hit / unknown。
    支持输入、输出、system 估算、缓存单轴及输入×输出、输入×缓存。
-3. 逐请求表可以筛 Trial、状态、输入/输出 usage 范围和缓存状态，每页 50 行；点击 Turn 查看
-   实际参数、纳秒时间点及所有 Attempt。纳秒以字符串嵌入，避免 JavaScript 整数精度损失。
-4. 外部证据提供 Run UTC 范围、服务/GPU 目标与 Grafana 入口；请求详情可按 Trace ID 在 Tempo 查找。
+3. 请求详情保存在关联 SQLite 中；通过 `perf-benchmark results serve --root 数据库目录` 和
+   `perf-benchmark tui --url 服务地址` 分页查看。静态报告不嵌入全量请求，不自动启动服务。
+4. 外部证据保留 Run UTC 范围、服务/GPU 目标和 Grafana 入口；请求 Trace 详情由结果服务提供。
 
 分组由 Standard Metrics 的 owner thread 用 DuckDB 计算，以成功最终 Turn 为指标样本，
 按 request start 纳入既有窗口，复用现有指标值、公开单位与 `quantile_disc`，不平均分位数。
@@ -76,10 +76,9 @@ Executor 的 `TurnRequestFacts.profile` 关联每次 Attempt，Engine 应用事�
 非流式 TTFT/TPOT 保留 `non_streaming_response`，不会填零。
 
 `GroupedMetricRecord` 是通用可靠结果记录；Saver 用原有 8192 队列和最多 100 条批次写入，
-ResultReader 提供 `grouped_metrics` 和增量 `read_changes`。HTML 仅分页读取 ResultReader，
-跳过被后续版本覆盖的增量记录，流式写出全部终态数据。浏览器只绘制已计算指标；
-请求表自由筛选不会改变分组结果。浏览器保存全部数据，内存随记录数增长，页面显示完整规模，
-不会默默取前 N 个请求。
+ResultReader 提供 `grouped_metrics` 和增量 `read_updates`。HTML 通过
+`iter_summary_records` 有界读取正式汇总与趋势，不扫描请求变更来过滤出汇总。
+浏览器只绘制已计算指标，不重新运行公式。报告大小仍会随时间桶和分组数增长。
 
 ## 外部系统责任和缺失数据
 
@@ -89,7 +88,7 @@ ResultReader 提供 `grouped_metrics` 和增量 `read_changes`。HTML 仅分页�
 - 共享服务指标可能包含其他流量；Run label 表示关联，不能当成独占归属。核对节点、GPU UUID、
   实例、版本、UTC 时间和缺失区间后再作判断。5 秒 GPU 曲线不能还原单请求 CUDA 时间线。
 - 客户端 Trace 只导出已持久化画像与 cached tokens 白名单；服务 tracing 由服务所有者开启。
-  Trace 未采样或没有内部 Span，不影响全量 HTML 和正式结果。
+  Trace 未采样或没有内部 Span，不影响汇总 HTML 和正式结果。
 - Nsight 继续由环境所有者独立采集。`benchmark_run_id` 是来源 Run，`diagnostic_run_id` 是另一次
   诊断压测 Run（未提供为 null），`diagnostic_id` 是采集 ID。`nsight-systems-summary-v2` 明确区分三者。
   面板链接按来源 Run 查摘要；其 Loki 时间是导入时间，因此不能限定成原 Run 时间就认定报告不存在。

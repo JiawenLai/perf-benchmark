@@ -70,7 +70,24 @@ Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU �
 
 将 Benchmark 既有异步 stderr 输出重定向到 `logs/*.log`，每 Run 独立文件；Alloy 文件采集转交 Loki。也可向 Alloy 发送结构化 OTLP logs。此方案不挂载 Docker socket；平台容器日志通过 `docker compose logs` 查看，避免为了采集日志授予宿主机 Docker API 权限。日志没有 Trace ID 时只能按 service/time 关联，不虚构请求级关联。
 
-Prometheus、Tempo 和 Loki 保留诊断数据 24 小时；Pyroscope 使用持久卷和该固定版本的磁盘策略，应监控占用并根据部署容量设置保留策略。targets 会撤销，但后端数据按自身保留策略过期。SQLite 正式结果独立保存，不受平台停机或保留期影响。
+四个诊断后端统一配置为 **7 天（168h）**，Grafana 自身不保存这些时序、Trace、日志或 Profile：
+
+| 后端 | 数据 | 保留配置 |
+|---|---|---|
+| Prometheus | 客户端/服务/GPU指标和诊断计数 | supervisord.conf 的 `--storage.tsdb.retention.time=168h` |
+| Tempo | 采样请求Span和输出事件 | tempo.yaml 的 `compactor.compaction.block_retention: 168h` |
+| Loki | 日志、Nsight导入概要 | loki.yaml 的 `limits_config.retention_period: 168h`，保留开启的compactor |
+| Pyroscope 2.2.0 | CPU等Profile | pyroscope.yaml 的 `limits.retention_period: 168h` |
+
+Loki 的 `schema_config.configs[].index.period: 24h` 是TSDB索引粒度，必须保持，不是日志保留时间。Pyroscope 2.2.0 的v2保留配置由metastore执行；未配置时其源码默认31天，现在明确收敛为7天，部署后超过此期的Profile会进入清理。不是使用旧v1的compactor保留参数。
+
+targets 会撤销，但后端数据按自身保留策略过期。清理按block/compaction周期执行，7天不是精确到秒的磁盘删除保证。SQLite正式结果独立保存，不受平台停机或诊断保留期影响，也不自动在7天后删除。已被旧策略删除的数据无法恢复。
+
+配置在构建时复制进镜像；更新后用 `bash deploy/observation/deploy.sh up` 重建并重建容器，保留现有数据卷。只修改源文件或只restart旧容器不会替换镜像内配置。查询服务也需更新Benchmark镜像，以取消旧的一天查询限制。
+
+按实测每日新增量规划7天数据、WAL/写入缓冲、压缩/清理临时空间；固定流量下，原一天的稳态数据预算约需扩大到七天量级，不能从SQLite每请求字节数推算这些后端空间。诊断采样和低基数标签策略仍保持；不要为了7天诊断向SQLite复制每个采样点。
+
+保留机制参考：[Loki官方说明](https://grafana.com/docs/loki/latest/operations/storage/retention/)、[Pyroscope 2.2.0保留实现](https://github.com/grafana/pyroscope/blob/v2.2.0/pkg/metastore/index/cleaner/retention/retention.go)。
 
 排错顺序：
 

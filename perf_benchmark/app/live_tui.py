@@ -86,10 +86,8 @@ def render(snapshot, *, show_gpu, show_details=False):
     head = Table.grid(expand=True)
     head.add_column()
     head.add_column(justify="right")
-    total_changes = snapshot["sequence"] + snapshot["backlog"]
-    coverage = f"{snapshot['sequence'] / total_changes:.1%}" if total_changes else "等待提交"
     head.add_row(f"Run {run} · {snapshot['run_status']}",
-                 f"SQLite {_fresh(snapshot.get('updated_at'))} · 已提交记录读取 {coverage} · 积压 {snapshot['backlog']}")
+                 f"SQLite {_fresh(snapshot.get('updated_at'))} · 提交修订号 {snapshot['revision']} · 修订号差 {snapshot['pending_commits']}")
     trials = Table(title="Trial 与已提交请求", expand=True)
     for name in ("Trial", "状态", "Turn 成功/失败/取消", "Attempt 成功/失败/取消"):
         trials.add_column(name)
@@ -145,6 +143,9 @@ def render(snapshot, *, show_gpu, show_details=False):
         if not gpu["devices"]:
             table.add_row("无样本", "—", "—", "—", "—")
         sections.append(table)
+    output_messages = snapshot.get("output_messages", {})
+    pressure.add_row("输出诊断消息 发送 / 丢弃",
+                     f"{output_messages.get('sent', '未知')} / {output_messages.get('dropped', '未知')}")
     sections.append(Panel(f"q 关闭界面 · d 正式指标详情 · g 切换 GPU · Ctrl+C 取消 Run · 通知丢弃 {snapshot['notifications_dropped']}",
                           border_style="dim"))
     return Group(*sections)

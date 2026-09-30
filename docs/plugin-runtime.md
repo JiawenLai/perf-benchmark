@@ -348,27 +348,29 @@ Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[ResultRecord
 在 `close` 前仍接受低频 Run measurements（例如 Saver/Exporter 自身的终态耗时）；
 Host 在关闭前确认这些补记提交，不重新执行 Exporter。
 `ResultRecord` 在 `contracts/results.py` 定义并由公共目录导出，包含 Run、Trial、TrialFact、Session、
-Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_changes()` 复用这些记录，
-`ResultChange` 显式携带 `sequence/key/record/version/run_id/trial_id`，不暴露 SQLite 表名和行字典。
+Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_updates()` 复用这些记录，
+`ResultUpdate` 显式携带 `revision/entity_kind/internal_record_id/key/record/run_id/trial_id`，不暴露 SQLite 表名和行字典。
 请求结果中的 measurements 是冻结映射，scalar metrics 是已验证的冻结 dataclass；读取变更时也恢复同一类型。
 SQLite 仅在落库边界对嵌套字段编码 JSON；动态字段校验原值，已验证 `ScalarMetricRecord` 不重复遍历，
 再由 orjson 按需适配当前不可变容器，
 不预先复制整棵 dict/list 树。保留字符串长度、有限数值、字段/凭据限制和 JSON key 排序；
 排序保证重复终态记录的字节级冲突检查稳定。
 
-schema 17 将 Session/Turn/Attempt 的 `metrics_json` 固定为
-`metric_name -> [unit, availability, unavailable_reason, source, statistics, formula_version]`。
-六个位置全部保存，包括 null；statistics 的名称和值完整保留、对象键仍规范排序。
-该布局只在 SQLite 编解码边界使用，省去每个标量指标重复的字段名和 dataclass→dict 适配。
-ResultReader 的请求列表、分页和增量变更恢复原有完整字段/类型，不向 Exporter 或 Observation 暴露数组位置。
-其他动态 JSON 和任意 MeasurementRecord 保持原语义；不存在旧布局 fallback 或 migration。
+schema 19 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表。
+字典哈希仅定位候选，完整规范内容比较才建立共享；缓存同时限制条目数和字节数。
+Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/修改/缺失项。
+共享的指标集合定义包含每个指标的名称、单位、来源、公式版本、统计字段结构和可用性/原因；数值不重算。
+全 null 统计值省去重复 null 数组，由已保存的统计字段结构恢复；缺失与显式 null 不混淆。
+公开结果逐值恢复；没有旧格式解码、兼容入口或 migration。
+`iter_turn_records` / `iter_attempt_records` 每次有界取行；`iter_summary_records` 只读取低频正式结果。
+需要用户分页下钻时使用 `request_page`，不要将迭代器转为整个 Run 的列表。
 
 新 SQLite 结果使用 8 KiB 页面，在创建 schema/WAL 之前设置，改善固定事实记录的页面填充率。
 自动 checkpoint 使用 500 页，保持约 4 MiB 的原字节预算；不并发创建多个 writer，也不重建已有结果文件。
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 17，measurement contract 是
+Turn，也不重新实现后台队列。当前 artifact 是 schema 19，measurement contract 是
 `standard-window-v8`；旧 schema/contract 立即拒绝，不执行 migration。
 
 ### Exporter
@@ -402,7 +404,7 @@ Hook 不控制 admission、retry、取消、持久化或指标公式。高频观
 ## Observation 扩展
 
 正式类型从 `perf_benchmark.pipeline.contracts` 导出：ObservationSettings、TraceContext、ClockAnchor、
-ResultCursor、ResultChange、ResultPage。公共目录是唯一显式导出清单，内部 Host 不保留另一套兼容导出。
+ResultUpdateCursor、ResultUpdate、ResultUpdatePage、ResultCommit、SampledOutputTrace。公共目录是唯一显式导出清单，内部 Host 不保留另一套兼容导出。
 请求 Trace 默认关闭。`observation.trace_enabled=true` 时，HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
 非 HTTP 实现可以保留默认验证。开启 Trace 时 AttemptInput 交接冻结 TraceContext；Engine 独占 result_ready_ns。
 关闭 Trace 不影响 Observation 时钟锚点、基础采集和 SQLite 请求事实。
@@ -455,9 +457,9 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 17 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 19 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
-以及 `read_changes()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
+以及 `read_updates()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。
 这些公开数据只描述搜索决策，不改写请求事实；Exporter 必须从 Reader 展示结论。
 
@@ -469,7 +471,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 由 Host 一次批量解析。`TurnRequestFacts.profile` 表示实际发送事实，Engine 将其关联到每次 Attempt。
 live continuation 是 Session 私有的 `Continuation(payload, profile)`，不持久化 payload。
 `TrialMetricReport.groups` 返回通用 `GroupedMetricRecord`，公共 Host 与 MetricPoint 一起可靠写入 Saver。
-`ResultReader.grouped_metrics` 和 `read_changes` 是报告读取边界。详见 [请求分析](request-analysis.md)。
+`ResultReader.grouped_metrics` 和 `read_updates` 是报告读取边界。详见 [请求分析](request-analysis.md)。
 
 ## 准备后的生产 Trace 扩展
 

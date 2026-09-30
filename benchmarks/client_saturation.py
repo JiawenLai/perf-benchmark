@@ -632,11 +632,11 @@ async def client(args, url, *, start_window=None, samples=None):
                 if args.result_owner == "process":
                     from benchmarks.process_results import cluster
                     owner, sink, metrics_runtime = await cluster(ctx.binding("metrics").plugin,
-                        ctx.binding("saver").plugin, run, ctx, args.writer_batch_size, args.sqlite_cache_kib, args.sqlite_checkpoint_pages, args.sqlite_sql_mode)
+                        ctx.binding("saver").plugin, run, ctx, args.writer_batch_size, args.sqlite_cache_kib, args.sqlite_checkpoint_pages)
                     resources.push_async_callback(close_resource, owner)
                 else:
                     sink = await SaverRuntime.create(
-                        cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation),
+                        cast(SaverPlugin, ctx.binding("saver").plugin), run, SaverContext(ctx.base_dir, ctx.cancellation, observation.committed if observation else None),
                     )
                 resources.push_async_callback(close_resource, sink)
                 from benchmarks.writer_capacity import configure
@@ -649,7 +649,8 @@ async def client(args, url, *, start_window=None, samples=None):
                     sink.wait_for_headroom = sink.writer.wait_for_headroom
                 if owner is None:
                     metrics_runtime = await MetricsRuntime.create(
-                        cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed),
+                        cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed, run.id,
+                            observation.sampled_output if observation and args.trace else None),
                         publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                     )
                 resources.push_async_callback(close_resource, metrics_runtime)
@@ -1209,7 +1210,6 @@ async def client(args, url, *, start_window=None, samples=None):
         "scenario": args.scenario,
         "discard_results": args.discard_results,
         "result_owner": args.result_owner,
-        "sqlite_sql_mode": args.sqlite_sql_mode,
         "sqlite_cache_kib": args.sqlite_cache_kib,
         "sqlite_checkpoint_pages": args.sqlite_checkpoint_pages,
         "identity_mode": args.identity_mode,
@@ -1226,6 +1226,8 @@ async def client(args, url, *, start_window=None, samples=None):
         "trace_enabled": args.trace,
         "trace_sample_rate": args.trace_sample_rate,
         "observation_degraded": observation.degraded if observation else False,
+        "output_diagnostics": ({"sent": observation.outputs_sent, "dropped": observation.outputs_dropped,
+                                "observer": observation.summary} if observation else None),
         "observation_metrics": observation_metrics,
         "results_refresh": refresh_stats,
         "concurrency": args.concurrency,
@@ -1417,7 +1419,6 @@ def argument_parser():
     parser.add_argument("--writer-headroom", type=int, help="benchmark-only admission wait threshold; default capacity/4")
     parser.add_argument("--writer-diagnostics", action="store_true", help="instrument producer/consumer counts and waiting; diagnostic runs only")
     parser.add_argument("--sqlite-checkpoint-pages", type=int, default=0, help="diagnostic process SQLite WAL checkpoint interval")
-    parser.add_argument("--sqlite-sql-mode", choices=("multi-values", "executemany"), default="multi-values", help="diagnostic process SQL execution mode")
     parser.add_argument("--sqlite-cache-kib", type=int, default=0, help="diagnostic process SQLite page cache")
     parser.add_argument("--result-owner", choices=("threads", "process"), default="threads", help="diagnostic prototype only")
     parser.add_argument("--discard-results", choices=("backends", "all"), help="diagnostic only: omit backend workloads or the entire result path")
@@ -1470,8 +1471,6 @@ def main():
         parser.error("sqlite-cache-kib requires the diagnostic process owner")
     if args.sqlite_checkpoint_pages < 0 or (args.sqlite_checkpoint_pages and args.result_owner != "process"):
         parser.error("sqlite-checkpoint-pages requires the diagnostic process owner")
-    if args.sqlite_sql_mode != "multi-values" and args.result_owner != "process":
-        parser.error("sqlite-sql-mode requires the diagnostic process owner")
     args.profile |= args.cprofile and args.result_owner != "process"
     if args.fault in ("cancel", "metrics-overload", "saver-overload") and args.scenario != "full":
         parser.error("the cancellation fixture requires --scenario full")

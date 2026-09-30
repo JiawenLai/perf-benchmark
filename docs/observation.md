@@ -23,8 +23,8 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 界面按 Trial 分别展示已提交 Turn 和 Attempt 终态计数。TTFT/TPOT/E2E 分位数是已提交样本的
 固定直方图近似预览；`d` 展开 SQLite `MetricPoint` 正式值及窗口、单位、可用性和原因。
 活动占用、writer 队列和进程资源来自低频诊断，过期时显示不可用，不把缺失样本解释为零。
-标题中的“已提交记录读取”是 Observer 已读取的 SQLite change sequence 占当前 high watermark 的比例，
-不是请求 Trace 采样覆盖率；旁边同时显示快照年龄、积压和通知丢弃数。
+标题显示已读提交修订号与修订号差；差值不是未读请求数，不再显示记录覆盖率。
+旁边显示快照年龄、通知丢弃与输出诊断消息发送/丢弃数。
 `q` 只关闭显示，Run 继续；`Ctrl+C` 取消 Run 并保存可用的部分结果。Live 关闭后 Console Exporter
 打印 SQLite 权威终态报告。Observer/TUI 在运行中退出不会改判已经可靠保存的测试结果。
 
@@ -82,30 +82,29 @@ SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立�
 
 ## 唯一数据路径与所有权
 
-```text
-HTTP bytes / Engine → frozen MeasurementFact → bounded batch IPC
-                                              ↓ result subprocess
-                                  Metrics → immutable records → Saver
-                                                              ↓
-                                          SQLite WAL + transaction change index
-                                                              ↓  read-only short pages
-                            one observer subprocess → Prometheus / OTLP exporter
+```mermaid
+flowchart LR
+    H[HTTP 原始测量事实] --> M[Metrics 有界批次和 writer线程]
+    M --> S[Saver 单 writer线程]
+    S --> D[权威 SQLite：事实与当前修订号]
+    D -->|短事务补读| O[独立 Observer]
+    S -.可丢提交唤醒.-> O
+    M -.head-sampled 临时输出事件.-> O
+    O --> P[Prometheus / OTLP / Tempo]
+    D --> R[ResultReader：正式汇总与分页详情]
 ```
 
-Observation 不为每个请求发送 IPC；可靠结果另走有界批量 IPC。主进程没有 OpenTelemetry SpanProcessor 或 SDK Span。公共 ObservationRuntime
-持有一个 socketpair datagram 通道和一个显式 subprocess 入口；不 fork 活跃 event loop/数据库连接。
-请求结果从 ResultReader 获取；Coordinator 显式管理 Observer 启停，不经过后台 Hook 通知生命周期。
-CPU/RSS 由 Observer 的 psutil 在线程中采样，分别提供 Python host、子进程 workers（包括结果进程，
-排除 Observer）、host+workers 同次采样合计和 Observer；新进程首个 CPU 区间 unavailable，RSS 合计
-可能重复计算共享页。主进程每秒只测一次 loop lag，并调用公开的 `DiagnosticSource` 取得冻结 writer/load 诊断快照。
-Metrics/Saver Host 通过 `enable_diagnostics()` 提供只读回调；Observation 不持有 writer、队列或提交接口。
-时钟锚点通过 `SaverRuntime.write_run_measurement()` 写入，再由 Host 确认提交。
-IPC 非阻塞、每条最多 4096 bytes，满时跳过并计数。每个 writer 的 processing/processed/batch_seconds
-的语义如下：Metrics processing/processed 是父进程交接中/已确认的事实数，batch_seconds
-覆盖完整交接；Saver queued 是父进程入口深度，processed/batch_seconds 来自结果进程最近一次
-回应的已提交记录数/末次事务耗时，processing=0 表示回应时该事务已完成，不表示子进程此刻空闲。
-Saver 计数包含在子进程内直接生成的请求结果。上述快照均为诊断；observer_sequence 才是
-观察者读到的已提交进度。不要以 queued=0 推断所有请求结果已经提交。
+
+正式请求结果在进程内通过Metrics/Saver的有界批次和单writer线程保存；不使用结果子进程或可靠结果IPC。
+主进程没有OpenTelemetry SDK Span。独立ObservationRuntime拥有socketpair datagram通道和显式Observer子进程；
+只发送低频快照/提交唤醒，以及head-sampled输出诊断。普通通知最多4096字节，输出消息最多32768字节；
+socket发送缓冲32768、接收缓冲65536字节，非阻塞、无新增应用队列。Observer读取已提交正式结果，通知丢失由周期补读覆盖。
+
+CPU/RSS由Observer的psutil在线程中采样，分别报告host、其他workers和Observer；共享页可能重复统计，
+新进程首个CPU区间为未知。主进程每秒读取公开DiagnosticSource冻结快照。Metrics/Saver不向Observer暴露可变writer内部状态。
+Writer queued为当前等待记录，processing为正在处理的批内记录，processed为已处理记录；Saver仅在事务提交后确认。
+容量包含queued和processing。指标处理与保存记录数不同，不能用一个阶段的计数推算另一阶段的未提交请求数。
+`observer_revision`表示已读提交进度；queued=0不能证明所有事实已提交。
 
 运行期间观测进程退出不取消 Benchmark。Host 记录诊断并停止发送，不自动重启。
 OTLP 失败只影响诊断导出；请求事实、既有 Metrics/Saver 队列过载及 writer 失败语义不变。
@@ -137,42 +136,50 @@ Observer 只在 Attempt Span 上把已提交的 model、实际报告的 prompt/c
 因此不猜测 `gen_ai.operation.name` 或 `gen_ai.provider.name`；不导出正文。
 非流式、非文本、缺 usage、单 token 等继续保留不可观测原因。ITL 仍来自既有 Metrics 统计；
 不持久化原始 chunk 或输出正文。Trace 开启且 head-sampled 时，公共 Metrics 后台处理
-为每个 Attempt 保存前 512 个输出时间戳；正式 ITL 仍使用完整原始样本。未采样请求
+临时提取前 512 个输出时间戳并实时导出诊断后端；正式 ITL 仍使用完整原始样本。未采样请求
 不保存该序列，错误/慢概要也不能补造它；截断后不恢复尾部 ITL 细节。
 
 ClockAnchor 保存单调/Unix 时钟配对及配对区间误差。请求 duration 继续使用客户端原始单调时间；
 Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变不改变已有锚点或指标。
 跨主机 Trace 展示要求客户端/服务器同步时钟；不得拿双方单调时间相减，或据未同步时间线推算网络耗时。
 
-## SQLite schema 17 与增量读取
+## SQLite schema 19 与当前结果补读
 
-旧 schema 直接拒绝，没有 migration。measurement contract 为 standard-window-v8；
-observation-v1 单独标识诊断契约。Run 的 observation measurement 保存 ClockAnchor 和冻结设置快照；
-Attempt/Turn measurements 保存 result_ready_ns；开启请求 Trace 时另外保存 TraceContext。关闭 Observation 的数据库仍能增量查看指标，
-但没有完整 Trace 身份/时钟锚点，独立 observe 不会事后伪造它们。
+旧 schema直接拒绝；measurement contract仍为standard-window-v8，诊断契约升级observation-v2。
+Run保存ClockAnchor与冻结设置；Attempt保留Trace身份、采样决定及result_ready_ns等概要计时。
+正式结果不保存采样输出事件，关闭Observation不加载可选SDK。
 
-`ResultReader.read_changes(cursor=None, limit=500) -> ResultPage` 为公开读取接口。
-ResultCursor 绑定随机数据库身份及提交 sequence；跨库或超前游标立即失败。ResultPage 含冻结 ResultChange、
-下一游标、同一短事务内的 high_watermark 和 measurement_contract。
-每项含 sequence、稳定复合 key、类型化 record、version（该身份最新提交 sequence）、run_id 和可选 trial_id。
-`record: ResultRecord` 与 Saver 写入契约共用九种冻结记录，消费者通过 `isinstance` 分派，
-不读取数据库表名或 SQL 列名字典。Attempt/Turn 变更必须提供 trial_id；嵌套 measurements、metrics、
-usage 和 metadata 也冻结，计时字段由 `RequestSnapshot` / `TurnSnapshot` / `SessionSnapshot` 明确定义。
-sequence 表示变更日志位置，不是完成时间或业务 ordinal；允许有间隙。
+`ResultReader.read_updates(cursor=None, limit=500) -> ResultUpdatePage` 返回当前已提交的类型化结果。
+游标为`database_id/revision/entity_kind/internal_record_id`；页面为`updates/cursor/commit_revision/caught_up/measurement_contract`。
+每项包含行最近修订号、实体种类和内部键、稳定公开key、冻结record、run_id及可选trial_id。
 
-变更日志通过 SQLite trigger 与所属行在同一事务提交，只有 kind/key/sequence，不复制 payload。
-schema 17 的最新版本复合索引只覆盖可变记录；不可变 Attempt/Turn 的 version 直接取自身 sequence，
-减少随机 ID 的索引写放大。日志条目、游标顺序、提交水位和返回记录保持相同语义。
-Attempt/Turn 终态不可变；相同规范化内容重交不新增事件，冲突 UPDATE 导致整个批次回滚。
-Run/Trial/Session 等可变记录的新状态产生新版本；读取端允许从早期变更直接看到同一快照内最新状态，
-所以进度消费者按版本合并，不重复累加可变状态。终态请求的统计不会因重复提交重复累加。
-JSON 对象键规范排序保证重排键的同内容提交一致。
+单writer在同一事务中写结果、当前行revision和单调commit_revision；提交后非阻塞唤醒Observer。
+相同内容重复提交不推进修订号，终态冲突使整个事务回滚。辅助字典和身份表不产生独立更新。
+没有result_changes、永久通知历史或消费游标。分页按`(revision,entity_kind,internal_record_id)`排序，
+先取身份再批量恢复该页结果；每页短事务，跨页更新通过新修订号继续补读。回滚不可见，跨库和超前游标拒绝。
+`caught_up`只表示追平该页观察到的水位；修订号差是提交进度差，不能显示为未读请求数或覆盖率。
 
-Reader 初始化时读取固定 schema 主键，页内按表批量取行并 JOIN Session 获得 Trial，遵守 SQL 参数上限；
-同页重复身份只解码一次，仍逐项返回原 change sequence/latest version。读出同快照行后释放事务，
-再做 JSON 解码、冻结与指标/Span 转换，页间没有常驻快照。积压时连续分页追赶，不每页睡 2 秒。
-保留 WAL/checkpoint 策略；长读快照会阻碍 checkpoint，这也是短事务分页的原因。
-[SQLite WAL](https://sqlite.org/wal.html)
+Session等可变实体只返回当前状态，不重演中间状态。Observer按身份更新可变状态；不可变终态只累计一次。
+通知可合并/丢弃，仅提前唤醒；周期补读保证遗漏通知不会丢正式结果。重启从零有界重建，独立observe标记replay，
+不把重建计数解释成新的请求吞吐。概要Trace可以补导；输出事件细节不能从SQLite补导。
+
+Reader只恢复保存的结构和值，不运行公式。请求列表使用窄投影，不解码画像、计划、完整插件扩展或正文；
+选中请求后读取完整详情。Console/HTML只取正式汇总、资格、分组和趋势，HTML关联数据库并给出服务说明。
+
+### 临时输出诊断
+
+公共Metrics Host在完整样本完成计算后，仅为head-sampled Attempt构造冻结`SampledOutputTrace`：
+Run/Turn/Attempt关联、Trace身份、前512时间戳、完整事件数和截断标志。它不属于ResultRecord、不进入Saver。
+通过现有Unix datagram非阻塞发送，每包最多32KiB，无新增应用请求队列；未启用Trace或无输出时不构造。
+
+Observer导出稳定关联到Attempt的`benchmark.output_events`子Span，事件名`output.event`，
+标注`output_event_not_token`、`pre_commit_diagnostic`及截断覆盖。消息可能先于正式提交，不能用它证明持久化成功。
+拥塞、超大消息、Observer退出及OTLP失败只影响诊断；生产端发送/丢弃及Observer导出/失败计数可见。
+Run收尾保存一次低频诊断覆盖摘要；关闭期限内未返回的Observer计数为未知，不填零。
+
+时间线详情仅从Tempo读取，最多4个并行请求、每响应4MiB、单页总查询期限4秒。
+按Trace和Attempt父子关系、Turn/Attempt身份及事件覆盖验证；区分可用、未采样、已截断、未获得或已过期、后端不可达。
+缺失细节不填造ITL；非流式/非文本事件不生成正式解码阶段切片。
 
 ## 采样、限制与恢复
 
@@ -197,7 +204,7 @@ OTLP 不足一批最多等待 1 秒；达到批量阈值或字节预算一半时
 SDK 的公开 ReadableSpan/SpanExporter 允许从已经完成的事实构造和导出 Span。
 [OpenTelemetry Python Trace](https://opentelemetry-python.readthedocs.io/en/latest/sdk/trace.html)
 
-重启 observe 从 sequence=0 重建内存指标，完成追赶前 ready=0；独立 observe 的 observer_replay=1，
+重启 observe 从 revision=0 重建内存指标，完成追赶前 ready=0；独立 observe 的 observer_replay=1，
 重建 counter 增长不能解释为新请求吞吐。自动模式不持久化消费游标，
 不新增 Observer 数据库、Run JSON/JSONL 副本。正常未采样请求的指标仍全量保存在 SQLite。
 Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数值、时间/采样诊断；
@@ -210,12 +217,12 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 - Histogram buckets 为 0.0001 × 2^k，k=0…20，额外 +Inf。运行中分位数只是“已完成样本、近似值”。
 - metric_value/metric_available 暴露 Metrics 正式 Run/Trial/Comparison point，保留 window/statistic/unit，
   最终分位数不经过 Histogram，也不跨 Trial 求分位数平均。
-- resource、observer_backlog/sequence/updated_unixtime/ready 和 trace_dropped/export_failures 表示工具状态。
+- resource、observer_pending_commits/revision/updated_unixtime/ready 和 trace_dropped/export_failures 表示工具状态。
   state_age_seconds 标记主进程状态过期；未知 CPU/RSS 删除 sample，不填零。
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
 - Run 结束后查询的 Span 丢弃与导出失败是聚合诊断计数，不能分配给某个请求；无样本不填零。
-- 本地 Prometheus 保留 24 小时；Run/Trial labels 限于诊断部署。进程释放 sample 不删除 Prometheus 历史。
+- 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期；Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，SQLite正式结果不随诊断过期删除。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
 
 [Prometheus Histogram](https://prometheus.io/docs/practices/histograms/)、

@@ -134,7 +134,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         } for trial in trials)
         assert config["pipeline"]["executor"]["settings"]["stream"] is False
         assert "request.first_output" not in run.event_counts
-        assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
+        assert {row["measurements"]["response_mode"] for row in tuple(reader.iter_attempt_records(run.id))} == {
             "non_stream"
         }
     search_records = reader.sweep_records(run.id)
@@ -170,6 +170,6 @@ async def test_openqa_example_with_real_ollama(tmp_path, config_name, expected_t
     assert run.status == "succeeded"
     assert reader.summary(run.id)["turn_count"] == expected_turns
     if config_name == "openqa-non-stream.yaml":
-        assert {row["measurements"]["response_mode"] for row in reader.attempt_records(run.id)} == {
+        assert {row["measurements"]["response_mode"] for row in tuple(reader.iter_attempt_records(run.id))} == {
             "non_stream"
         }

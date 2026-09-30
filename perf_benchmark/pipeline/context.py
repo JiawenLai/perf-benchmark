@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Mapping
-from typing import Protocol
+from collections.abc import Mapping, Callable
+from typing import Protocol, TYPE_CHECKING
 
 from perf_benchmark.core.models import Run, Session, Trial, Turn
 from perf_benchmark.runtime.events import EventDispatcher
@@ -12,6 +12,9 @@ from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.pipeline.registry import ExporterBindings, StageBinding
 from perf_benchmark.core.observation import ObservationSettings
+if TYPE_CHECKING:
+    from perf_benchmark.pipeline.contracts.observation import SampledOutputTrace
+    from perf_benchmark.pipeline.contracts.results import ResultCommit
 
 
 class MeasurementRecorder(Protocol):
@@ -54,12 +57,15 @@ class SchedulerContext:
 class MetricsContext:
     cancellation: CancellationToken
     seed: int = 0
+    run_id: str = ""
+    sampled_output: Callable[[SampledOutputTrace], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class SaverContext:
     base_dir: Path
     cancellation: CancellationToken
+    committed: Callable[[ResultCommit], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

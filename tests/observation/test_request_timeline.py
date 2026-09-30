@@ -33,21 +33,51 @@ def attempt(sampled, *, identity="turn-001", count=600, number=1, status="succee
     return AttemptFact(**{f.name: getattr(source, f.name) for f in fields(TurnFact)})
 
 
-def compute(source):
+def compute(source, diagnostics=None):
     backend = StandardMetricsBackend({}, seed=0)
     backend.open()
     try:
-        batch = _MetricProcessor(backend).write_batch((source,))
+        from perf_benchmark.pipeline.context import MetricsContext
+        from perf_benchmark.runtime.cancellation import CancellationToken
+        ctx = MetricsContext(CancellationToken(), run_id="run-test",
+                             sampled_output=None if diagnostics is None else diagnostics.append)
+        batch = _MetricProcessor(backend, ctx).write_batch((source,))
         assert batch is not None
         return batch.attempts[0]
     finally:
         backend.close()
 
 
+def tempo_app(samples):
+    async def trace(request):
+        spans = []
+        for sample in samples:
+            if sample.trace.trace_id != request.match_info["trace_id"]:
+                continue
+            attrs = {"benchmark.turn_id": sample.turn_id, "benchmark.attempt": sample.attempt,
+                     "benchmark.captured_outputs": len(sample.timestamps_ns),
+                     "benchmark.output_event_count": sample.output_event_count,
+                     "benchmark.outputs_truncated": sample.truncated}
+            spans.append({"name": "benchmark.output_events",
+                "parentSpanId": base64.b64encode(bytes.fromhex(sample.trace.span_id)).decode(),
+                "attributes": [{"key": key, "value": {
+                    "boolValue" if type(value) is bool else "intValue" if type(value) is int else "stringValue": value}}
+                    for key, value in attrs.items()],
+                "events": [{"name": "output.event", "timeUnixNano": str(ns + BASE * 1_000_000 - MONO)}
+                           for ns in sample.timestamps_ns]})
+        return web.json_response({"trace": {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}})
+    app = web.Application()
+    app.router.add_get("/api/v2/traces/{trace_id}", trace)
+    return app
+
+
 def test_trace_capture_is_bounded_without_truncating_formal_statistics():
-    results = [compute(attempt(sampled)) for sampled in (None, False, True)]
-    assert results[0].output_timestamps_ns == results[1].output_timestamps_ns == ()
-    assert results[2].output_timestamps_ns == tuple(MONO + i * 1_000_000 for i in range(1, 513))
+    diagnostics = []
+    results = [compute(attempt(sampled), diagnostics) for sampled in (None, False, True)]
+    assert all(not hasattr(result, "output_timestamps_ns") for result in results)
+    assert len(diagnostics) == 1
+    assert diagnostics[0].timestamps_ns == tuple(MONO + i * 1_000_000 for i in range(1, 513))
+    assert diagnostics[0].output_event_count == 600 and diagnostics[0].truncated
     assert results[0].metrics == results[1].metrics == results[2].metrics
     assert results[2].measurements["output_event_count"] == 600
     assert len(attempt(True).response_samples) == 600
@@ -55,7 +85,9 @@ def test_trace_capture_is_bounded_without_truncating_formal_statistics():
 
 async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
     root, _, sink, run, trial = store
-    async with TestClient(TestServer(create_app(root))) as client:
+    samples = []
+    async with TestServer(tempo_app(samples)) as tempo, TestClient(TestServer(
+            create_app(root, tempo_url=str(tempo.make_url(""))))) as client:
         disabled = await (await client.get(f"/api/runs/{run.id}/timeline")).json()
         assert disabled["state"] == "trace_disabled" and disabled["items"] == []
         await sink.write_run_measurement("observation", {
@@ -63,9 +95,9 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
             "settings": {"enabled": True, "trace_enabled": True, "sample_rate": .01},
         })
         sink.write_results(ComputedResultBatch(attempts=(
-            compute(attempt(False, identity="turn-002")),
-            compute(attempt(True, number=1, status="cancelled")),
-            compute(attempt(True, number=2, count=3)),
+            compute(attempt(False, identity="turn-002"), samples),
+            compute(attempt(True, number=1, status="cancelled"), samples),
+            compute(attempt(True, number=2, count=3), samples),
         )))
         await sink.flush()
         url = f"/api/runs/{run.id}/timeline?from={BASE}&to={BASE+1000}"
@@ -90,21 +122,21 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert {row["attempt"] for row in data["coverage"]} == {1, 2}
         assert data["coverage"][0]["truncated"] is True
         assert data["coverage"][1]["truncated"] is False
-        assert data["coverage"][0]["output_evidence"] == "已采样：细节截断"
-        assert data["coverage"][1]["output_evidence"] == "已采样：细节完整"
+        assert data["coverage"][0]["output_evidence"] == "已截断"
+        assert data["coverage"][1]["output_evidence"] == "可用"
         assert data["outputs"][0]["interval_ms"] is None
         assert data["outputs"][1]["interval_ms"] == 1
         assert data["outputs"][0]["time"] == BASE + 1
-        assert any(row["state"].startswith("输出细节未保留") for row in data["items"])
+        assert any(row["state"].startswith("输出细节已截断") for row in data["items"])
         assert {row["request"] for row in data["items"]} == {"Trial 1 / Session 1 / Turn 2"}
-        assert all("TPOT：" in row["state"] for row in data["items"])
+        assert all("TPOT：" in row["state"] for row in data["items"] if "诊断采样" not in row["state"] and row["state"] != "输出细节已截断")
         assert all(row["phase_source"] == "client_observed" for row in data["coverage"])
         assert data["coverage"][0]["source_record"] == 1
         assert data["coverage"][0]["source_order"] == 0
         assert data["coverage"][0]["source_session_id"] == "dataset-session-0"
         assert data["coverage"][0]["source_turn_id"] == "1"
         assert "selected_turn=turn-001" in data["coverage"][0]["detail_url"]
-        assert all("来源记录 #1" in row["state"] for row in data["items"])
+        assert all("来源记录 #1" in row["state"] for row in data["items"] if "诊断采样" not in row["state"] and row["state"] != "输出细节已截断")
         attempts = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-001")).json()
         assert [item["attempt"] for item in attempts["items"]] == [1, 2]
         assert attempts["items"][0]["diagnostic_focus"] == "失败或取消"
@@ -143,7 +175,8 @@ async def test_selected_turn_keeps_unsampled_retry_context_across_pages(store):
         assert first["remaining_attempts"] is True and first["outputs"] == []
         assert last["remaining_attempts"] is False
         assert [row["attempt"] for row in last["coverage"]] == [51]
-        assert len(last["outputs"]) == 3
+        assert last["outputs"] == []
+        assert last["coverage"][0]["output_evidence"] in {"未获得或已过期", "后端不可达"}
         attempts = await (await client.get(f"/api/runs/{run.id}/attempts?turn_id=turn-001&page_size=50")).json()
         assert all(row["context_page_state"] == "仍有 Attempt 未加载" for row in attempts["items"])
 
@@ -185,7 +218,7 @@ def test_tpot_is_per_token_and_not_mean_chunk_interval():
     result = compute(replace(source, usage={"prompt_tokens": 8, "completion_tokens": 1200}))
     assert result.metrics["tpot"].unit == "ms"
     assert result.metrics["tpot"].statistics["value"] == pytest.approx(599 / 1199)
-    assert result.output_timestamps_ns[1] - result.output_timestamps_ns[0] == 1_000_000
+    assert source.response_samples[1][1] - source.response_samples[0][1] == 1_000_000
 
 
 async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
@@ -196,11 +229,13 @@ async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
     })
     source = attempt(True, count=3)
     stamps = (MONO + 1_000_000, MONO + 1_000_000, MONO + 3_000_000)
-    zero = compute(replace(source, response_samples=tuple((i, ns, 1) for i, ns in enumerate(stamps, 1))))
-    non_stream = compute(replace(attempt(True, identity="turn-002", count=3), response_mode="non_stream"))
+    samples = []
+    zero = compute(replace(source, response_samples=tuple((i, ns, 1) for i, ns in enumerate(stamps, 1))), samples)
+    non_stream = compute(replace(attempt(True, identity="turn-002", count=3), response_mode="non_stream"), samples)
     sink.write_results(ComputedResultBatch(attempts=(zero, non_stream)))
     await sink.flush()
-    async with TestClient(TestServer(create_app(root))) as client:
+    async with TestServer(tempo_app(samples)) as tempo, TestClient(TestServer(
+            create_app(root, tempo_url=str(tempo.make_url(""))))) as client:
         data = await (await client.get(f"/api/runs/{run.id}/timeline?from={BASE}&to={BASE+1000}")).json()
         outputs = [row for row in data["outputs"] if row["request"] == "Trial 1 / Session 1 / Turn 2"]
         assert [row["interval_ms"] for row in outputs] == [None, 0, 2]
@@ -230,7 +265,7 @@ async def test_timeline_pages_only_sampled_attempts(store):
         assert (first["total"], first["pages"], len(first["coverage"])) == (51, 2, 50)
         assert len(second["coverage"]) == 1 and second["coverage"][0]["turn_id"] == "paged-100"
         assert not {row["turn_id"] for row in first["coverage"]} & {row["turn_id"] for row in second["coverage"]}
-        assert len(first["outputs"]) == 100
+        assert first["outputs"] == []
         assert len({row["request"] for row in first["coverage"]}) == 50
         assert all("Turn 未提交" in row["request"] for row in first["coverage"])
         assert all(row["source_record"] is None for row in first["coverage"])
@@ -263,3 +298,26 @@ async def test_replayed_source_keeps_distinct_execution_lanes(store):
         assert {row["source_record"] for row in data["coverage"]} == {108}
         assert {row["source_session_id"] for row in data["coverage"]} == {"abc"}
         assert {row["source_turn_id"] for row in data["coverage"]} == {"2"}
+
+
+@pytest.mark.parametrize('status,state', [(404,'未获得或已过期'),(503,'后端不可达')])
+async def test_output_details_missing_or_backend_failure_are_not_restored_from_sqlite(store,status,state):
+    root, path, sink, run, _ = store
+    await sink.write_run_measurement('observation', {
+        'clock':{'monotonic_ns':MONO,'unix_ns':BASE*1_000_000,'uncertainty_ns':7},
+        'settings':{'enabled':True,'trace_enabled':True,'sample_rate':1},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True,count=3)),)))
+    await sink.flush()
+    async def unavailable(_):
+        return web.Response(status=status)
+    app = web.Application()
+    app.router.add_get('/api/v2/traces/{trace_id}',unavailable)
+    async with TestServer(app) as tempo, TestClient(TestServer(create_app(root,tempo_url=str(tempo.make_url(''))))) as client:
+        result = await (await client.get(f'/api/runs/{run.id}/timeline')).json()
+        assert result['outputs'] == []
+        assert result['coverage'][0]['output_evidence'] == state
+        assert result['coverage'][0]['truncated'] is False
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        assert all('timestamps' not in row[1] for row in db.execute('PRAGMA table_info(attempts)'))

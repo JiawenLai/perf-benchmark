@@ -135,25 +135,40 @@ def compare_performance(runs, base, thresholds=None):
         if not required <= condition.keys() or item.get("conditions_verified") is not True:
             reasons.append("deployment/scheduler/max_concurrency/output/cache conditions are unverified")
         conditions.append(fingerprint(condition))
-        records = reader.turn_records(run_id)
-        signatures = {row.get("metadata", {}).get("execution_fingerprint") for row in records}
-        if not records or None in signatures:
-            reasons.append("actual execution settings were not recorded")
+        records = reader.iter_turn_records(run_id)
+        signatures, tokenizers = set(), set()
+        output_matches = True
+        def inspect_records():
+            nonlocal output_matches
+            for row in records:
+                metadata = row.get('metadata', {})
+                # Equality/unknown decisions need only two distinct witnesses,
+                # not a retained fingerprint for every request.
+                for seen, name in ((signatures, 'execution_fingerprint'),
+                                   (tokenizers, 'dataset_tokenizer_fingerprint')):
+                    value = metadata.get(name)
+                    if value is None or len(seen) < 2:
+                        seen.add(value)
+                output_matches &= metadata.get('dataset_output_policy') == condition.get('output_policy')
+                yield row
+        if condition.get('output_policy') == 'fixed':
+            lengths = validate_service_lengths(inspect_records())
+            if lengths['status'] != 'passed':
+                reasons.append('fixed service input/output lengths are not verified')
+        else:
+            for _ in inspect_records():
+                pass
+            lengths = {'status': 'natural_termination_not_fixed'}
+            if condition.get('output_policy') != 'natural':
+                reasons.append('output policy is unknown')
+        if not signatures or None in signatures:
+            reasons.append('actual execution settings were not recorded')
         observed_execution.update(signatures)
-        tokenizers = {row.get("metadata", {}).get("dataset_tokenizer_fingerprint") for row in records}
         observed_tokenizers.update(tokenizers)
         if None in tokenizers:
-            reasons.append("workload tokenizer/template identity is unknown")
-        if any(row.get("metadata", {}).get("dataset_output_policy") != condition.get("output_policy") for row in records):
-            reasons.append("recorded output policy does not match the declared conditions")
-        if condition.get("output_policy") == "fixed":
-            lengths = validate_service_lengths(records)
-            if lengths["status"] != "passed":
-                reasons.append("fixed service input/output lengths are not verified")
-        else:
-            lengths = {"status": "natural_termination_not_fixed"}
-            if condition.get("output_policy") != "natural":
-                reasons.append("output policy is unknown")
+            reasons.append('workload tokenizer/template identity is unknown')
+        if not output_matches:
+            reasons.append('recorded output policy does not match the declared conditions')
         trial_parameters = reader.trials(run_id)
         if len(trial_parameters) != 1:
             reasons.append("compare requires one trial per run, not a mixed max_concurrency sweep")

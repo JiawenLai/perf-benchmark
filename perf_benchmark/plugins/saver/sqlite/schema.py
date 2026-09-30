@@ -5,7 +5,9 @@ from contextlib import closing
 import sqlite3
 from pathlib import Path
 
-ARTIFACT_SCHEMA_VERSION = 17
+from perf_benchmark.plugins.saver.sqlite.layout import NORMALIZED_SCHEMA
+
+ARTIFACT_SCHEMA_VERSION = 19
 MEASUREMENT_CONTRACT = "standard-window-v8"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
@@ -17,15 +19,11 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (17, 'standard-window-v8');
+INSERT INTO artifact_meta VALUES (19, 'standard-window-v8');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
-INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v1');
-CREATE TABLE result_changes(
-  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL, record_key TEXT NOT NULL
-);
-CREATE INDEX result_changes_key ON result_changes(kind,record_key,sequence)
-  WHERE kind NOT IN ('turns','attempts');
+INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v2');
+CREATE TABLE result_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+INSERT INTO result_state VALUES (1,0);
 CREATE TABLE runs(
   run_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
   created_at TEXT NOT NULL, preparing_at TEXT, started_at TEXT,
@@ -52,29 +50,6 @@ CREATE TABLE trial_facts(
   repetition_index INTEGER NOT NULL, expected_repetitions INTEGER NOT NULL,
   scheduling_json TEXT NOT NULL, validity_requirements_json TEXT, validity_json TEXT, execution_status TEXT NOT NULL
 );
-CREATE TABLE sessions(
-  session_id TEXT PRIMARY KEY, trial_id TEXT NOT NULL REFERENCES trials(trial_id),
-  ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
-  finished_at TEXT, error TEXT, metadata_json TEXT NOT NULL,
-  measurements_json TEXT NOT NULL, metrics_json TEXT NOT NULL, turn_count INTEGER NOT NULL
-);
-CREATE TABLE turns(
-  turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id),
-  ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT,
-  finished_at TEXT, error TEXT, estimated_input_tokens INTEGER,
-  reference_output_tokens INTEGER,
-  requested_output_tokens INTEGER,
-  usage_json TEXT NOT NULL, measurements_json TEXT NOT NULL,
-  metrics_json TEXT NOT NULL, metadata_json TEXT NOT NULL, scenario_passed INTEGER
-);
-CREATE TABLE attempts(
-  turn_id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(session_id),
-  attempt INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, error_origin TEXT,
-  measurements_json TEXT NOT NULL, usage_json TEXT NOT NULL, metrics_json TEXT NOT NULL,
-  scenario_passed INTEGER, trigger_ns INTEGER, decision_ns INTEGER, applied_ns INTEGER, plan_json TEXT NOT NULL,
-  output_timestamps_ns_json TEXT NOT NULL,
-  PRIMARY KEY(turn_id, attempt)
-);
 CREATE TABLE measurements(
   run_id TEXT NOT NULL REFERENCES runs(run_id), scope TEXT NOT NULL,
   scope_id TEXT NOT NULL, name TEXT NOT NULL, value_json TEXT NOT NULL,
@@ -89,26 +64,28 @@ CREATE TABLE metric_windows(
 CREATE TABLE metric_points(
   run_id TEXT NOT NULL REFERENCES runs(run_id), scope TEXT NOT NULL,
   scope_id TEXT NOT NULL, window TEXT NOT NULL, metric TEXT NOT NULL,
-  statistic TEXT NOT NULL, value REAL, unit TEXT NOT NULL,
-  formula_version TEXT NOT NULL, availability TEXT NOT NULL,
-  unavailable_reason TEXT, source TEXT, valid_sample_count INTEGER,
+  statistic TEXT NOT NULL, value REAL, availability TEXT NOT NULL,
+  unavailable_reason TEXT, valid_sample_count INTEGER,
   expected_sample_count INTEGER, missing_sample_count INTEGER,
+  definition_id INTEGER NOT NULL REFERENCES metric_definitions(id),
   PRIMARY KEY(run_id, scope, scope_id, window, metric, statistic)
 );
-CREATE INDEX metric_points_lookup
-  ON metric_points(run_id, scope, scope_id, window, metric, statistic);
 CREATE TABLE grouped_metrics(
   run_id TEXT NOT NULL REFERENCES runs(run_id),
   trial_id TEXT NOT NULL REFERENCES trials(trial_id), window TEXT NOT NULL,
-  dimensions_json TEXT NOT NULL, metric TEXT NOT NULL, unit TEXT NOT NULL,
-  formula_version TEXT NOT NULL, sample_count INTEGER NOT NULL,
+  dimensions_json TEXT NOT NULL, metric TEXT NOT NULL, sample_count INTEGER NOT NULL,
   eligible_sample_count INTEGER NOT NULL, valid_sample_count INTEGER NOT NULL,
   statistics_json TEXT NOT NULL, unavailable_reasons_json TEXT NOT NULL,
+  definition_id INTEGER NOT NULL REFERENCES metric_definitions(id),
   PRIMARY KEY(run_id, trial_id, window, dimensions_json, metric)
 );
+CREATE INDEX trials_run_order ON trials(run_id,ordinal);
 CREATE INDEX trial_facts_comparison
   ON trial_facts(comparison_group_id, comparison_axis_name);
 """
+SCHEMA += NORMALIZED_SCHEMA
+SCHEMA += "".join(f"ALTER TABLE {table} ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;"
+                  f"CREATE INDEX {table}_revision ON {table}(revision);" for table in RESULT_TABLES)
 
 
 class ResultDatabase:
@@ -144,26 +121,20 @@ def _initialize(connection: sqlite3.Connection) -> None:
     actual = _signature(connection)
     if not actual:
         connection.executescript(SCHEMA)
-        _change_tracking(connection)
+        _immutability_constraints(connection)
         connection.commit()
         return
     _validate(connection, actual)
 
 
-def _change_tracking(connection):
+def _immutability_constraints(connection):
     for table in RESULT_TABLES:
         columns = connection.execute(f"PRAGMA table_info({table})").fetchall()
-        keys = sorted((column for column in columns if column[5]), key=lambda column: column[5])
-        key = "json_array(" + ",".join(f"NEW.{column[1]}" for column in keys) + ")"
-        changed = " OR ".join(f"OLD.{column[1]} IS NOT NEW.{column[1]}" for column in columns)
-        if table in {"turns", "attempts"}:
-            connection.execute(f"""CREATE TRIGGER {table}_immutable BEFORE UPDATE ON {table}
-                WHEN {changed} BEGIN SELECT RAISE(ABORT, 'conflicting terminal result'); END""")
-        for operation in ("INSERT", "UPDATE"):
-            condition = f"WHEN {changed}" if operation == "UPDATE" else ""
-            connection.execute(f"""CREATE TRIGGER {table}_{operation.lower()} AFTER {operation}
-                ON {table} {condition} BEGIN
-                INSERT INTO result_changes(kind,record_key) VALUES ('{table}',{key}); END""")
+        changed = " OR ".join(f"OLD.{c[1]} IS NOT NEW.{c[1]}" for c in columns if c[1] != 'revision')
+        if table in {'turns', 'attempts', 'sessions'}:
+            terminal = "OLD.status IN ('succeeded','failed','cancelled') AND " if table == 'sessions' else ''
+            connection.execute(f"CREATE TRIGGER {table}_immutable BEFORE UPDATE ON {table} "
+                f"WHEN {terminal}({changed}) BEGIN SELECT RAISE(ABORT,'conflicting terminal result'); END")
 
 
 def validate_result_database(path: str | Path) -> None:
@@ -180,7 +151,7 @@ def _validate(
 ) -> None:
     with closing(sqlite3.connect(":memory:")) as canonical:
         canonical.executescript(SCHEMA)
-        _change_tracking(canonical)
+        _immutability_constraints(canonical)
         expected = _signature(canonical)
     if actual != expected:
         raise RuntimeError("incompatible result database structure")
@@ -190,7 +161,7 @@ def _validate(
     if marker != [(ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT)]:
         raise RuntimeError("incompatible result database contract")
     identity = connection.execute("SELECT database_id,observation_contract FROM result_identity").fetchall()
-    if len(identity) != 1 or len(identity[0][0]) != 32 or identity[0][1] != "observation-v1":
+    if len(identity) != 1 or len(identity[0][0]) != 32 or identity[0][1] != "observation-v2":
         raise RuntimeError("incompatible observation database contract")
 
 

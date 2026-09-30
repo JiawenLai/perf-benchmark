@@ -8,7 +8,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 async def test_receipts_only_wake_admission_with_real_headroom():
-    owner = Owner(CancellationToken(), 100, 0, 0, "multi-values")
+    owner = Owner(CancellationToken(), 100, 0, 0)
     port = owner.ports[0]
     port.unfinished_tasks = 2200
     owner.pending[1] = []
@@ -23,7 +23,7 @@ async def test_receipts_only_wake_admission_with_real_headroom():
 
 
 async def test_failure_resolves_control_even_before_sender_takes_it():
-    owner = Owner(CancellationToken(), 100, 0, 0, "multi-values")
+    owner = Owner(CancellationToken(), 100, 0, 0)
     owner.started.set_result(None)
     call = asyncio.create_task(owner.call(0, 'barrier', ()))
     await asyncio.sleep(0)
@@ -64,7 +64,7 @@ async def test_interleaved_session_starts_preserve_all_facts_and_commit_receipts
     path = tmp_path / 'results.db'
     run, trial = Run(id='run', name='process-probe'), Trial(id='trial')
     run.register_trial(trial)
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     await owner.start(StandardMetrics({}), SQLiteSaver({'path': str(path)}), run, tmp_path, 1)
     try:
         owner.ports[1].submit_many(tuple(_trial_records(trial, None)))
@@ -129,7 +129,7 @@ def test_failed_commit_does_not_advance_watermark_or_drop_pending():
 
 
 async def test_consumption_releases_input_without_claiming_commit():
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     owner.ports[0].unfinished_tasks = 100
     owner.pending[1] = []
     owner.receipt(('consumed', 1, (100, 0), [], (1, 36, 0)))
@@ -148,7 +148,7 @@ async def test_consumption_releases_input_without_claiming_commit():
     ('committed', (1, 0, 0)),
 ])
 async def test_invalid_receipts_fail_without_releasing_credits(receipt):
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     owner.started.set_result(None)
     owner.ports[0].unfinished_tasks = 1
     owner.pending[1] = []
@@ -159,7 +159,7 @@ async def test_invalid_receipts_fail_without_releasing_credits(receipt):
 
 
 async def test_custom_capacity_keeps_output_reservation_and_notifies_waiters():
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     port = owner.ports[1]
     port.configure(500, 200)
     port.submit_many(tuple(range(300)))
@@ -191,7 +191,7 @@ async def test_child_idle_tail_commits_without_new_input_and_death_fails_waiter(
 
     run, trial = Run(id='run', name='idle'), Trial(id='trial')
     run.register_trial(trial)
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     path = tmp_path / 'idle.db'
     await owner.start(StandardMetrics({}), SQLiteSaver({'path': str(path)}), run, tmp_path, 1)
     try:
@@ -226,7 +226,7 @@ async def test_child_idle_tail_commits_without_new_input_and_death_fails_waiter(
 
 
 async def test_disconnect_during_stop_fails_instead_of_hanging():
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     owner.started.set_result(None)
     owner.stopping = True
     stopping = asyncio.create_task(owner.call(0, 'stop', ()))
@@ -242,7 +242,7 @@ async def test_startup_failure_reaps_child_and_threads(tmp_path):
     from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
     parent = tmp_path / 'not-a-directory'
     parent.write_text('fixture')
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     with pytest.raises(RuntimeError):
         await owner.start(StandardMetrics({}), SQLiteSaver({'path': str(parent / 'db')}),
                           Run(id='run', name='startup failure'), tmp_path, 1)
@@ -251,7 +251,7 @@ async def test_startup_failure_reaps_child_and_threads(tmp_path):
 
 
 async def test_cancelled_flush_retains_barrier_until_receipt_or_failure():
-    owner = Owner(CancellationToken(), 100, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 100, 0, 0)
     owner.started.set_result(None)
     flushing = asyncio.create_task(owner.ports[0].flush())
     await asyncio.sleep(0)
@@ -301,7 +301,7 @@ def test_overlapped_writer_has_only_one_inflight_and_one_staging_batch():
 async def test_sender_coalesces_arrivals_and_control_is_a_barrier():
     import pickle
     from threading import Thread, Event
-    owner = Owner(CancellationToken(), 3, 0, 0, 'multi-values')
+    owner = Owner(CancellationToken(), 3, 0, 0)
     sent = []
     arrived = Event()
     class Pipe:

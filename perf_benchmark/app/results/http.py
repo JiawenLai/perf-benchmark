@@ -24,6 +24,11 @@ async def endpoint(request):
         if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence"}:
             raise web.HTTPNotFound()
         data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
+        if operation == 'timeline':
+            from .observation import enrich_timeline
+            await enrich_timeline(request, data)
+            data["summary"] = [{key: value for key, value in data.items()
+                                if key not in {"items", "outputs", "coverage", "summary"}}]
     return web.Response(body=orjson.dumps(data), content_type="application/json")
 
 

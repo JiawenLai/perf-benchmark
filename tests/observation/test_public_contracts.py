@@ -24,7 +24,7 @@ from perf_benchmark.app.observe import serve
 from perf_benchmark.core.models import Run, RequestMeasurements, freeze_snapshot
 from perf_benchmark.pipeline.contracts import (
     AttemptResultRecord, ClockAnchor, MeasurementRecord, ObservationSettings,
-    ResultChange, ResultCursor, ResultPage, ResultReader, SaverArtifact, SaverBackend, WriterSnapshot,
+    ResultUpdate, ResultUpdateCursor, ResultUpdatePage, ResultReader, SaverArtifact, SaverBackend, WriterSnapshot,
 )
 from perf_benchmark.pipeline.contracts.results import ComputedResultBatch
 from perf_benchmark.pipeline.registry import StageRegistry
@@ -123,10 +123,10 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
         def run_ids(self):
             return (run.id,)
 
-        def turn_records(self, run_id):
+        def iter_turn_records(self, run_id):
             return ()
 
-        def attempt_records(self, run_id):
+        def iter_attempt_records(self, run_id):
             return ()
 
         def metric_windows(self, run_id, *, scope, scope_id):
@@ -138,16 +138,12 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
         def comparison_points(self, run_id):
             return ()
 
-        def read_changes(self, cursor=None, limit=500):
-            after = cursor.sequence if cursor else 0
+        def read_updates(self, cursor=None, limit=500):
+            after = cursor.revision if cursor else 0
             current = tuple(saved)
-            changes = tuple(ResultChange(index + 1,
-                                         (record.scope, record.scope_id, record.name) if isinstance(record, MeasurementRecord)
-                                         else (record.turn_id, record.attempt), record, index + 1, run.id,
-                                         None if isinstance(record, MeasurementRecord) else "trial")
+            changes = tuple(ResultUpdate(index + 1, 0, index + 1, (record.scope, record.scope_id, record.name) if isinstance(record, MeasurementRecord) else (record.turn_id, record.attempt), record, run.id, None if isinstance(record, MeasurementRecord) else 'trial')
                             for index, record in enumerate(current[after:after + limit], after))
-            return ResultPage(changes, ResultCursor("custom-reader", after + len(changes)),
-                              len(current), "custom-metric-contract")
+            return ResultUpdatePage(changes, ResultUpdateCursor('custom-reader', after + len(changes)), len(current), True, 'custom-metric-contract')
 
     class Backend(SaverBackend):
         artifact = SaverArtifact("results", str(location))
@@ -206,17 +202,17 @@ async def test_replacement_saver_reader_drives_live_observer_through_public_reco
                     try:
                         async with client.get(f"http://127.0.0.1:{port}/metrics") as response:
                             text = await response.text()
-                        if 'perf_benchmark_observer_sequence 2.0' in text:
+                        if 'perf_benchmark_observer_revision 2.0' in text:
                             break
                     except OSError:
                         pass
                     await asyncio.sleep(.02)
-            assert "perf_benchmark_observer_sequence 2.0" in text
+            assert "perf_benchmark_observer_revision 2.0" in text
             from aiohttp import UnixConnector
             async with ClientSession(connector=UnixConnector(path=snapshot_socket)) as client:
                 async with client.get("http://localhost/snapshot") as response:
                     live = await response.json()
-            assert live["sequence"] == 2
+            assert live["revision"] == 2
             assert live["counts"]["trial"]["attempt"]["succeeded"] == 1
         assert "perf_benchmark_trace_available 0.0" in text
         assert 'perf_benchmark_e2e_seconds_sum{run="contract-run",scope="attempt",status="succeeded",trial="trial"} 0.321' in text
@@ -240,11 +236,11 @@ async def test_request_change_requires_trial_identity_and_uses_envelope_run_iden
     observer = ResultObserver(telemetry, SpanQueue(None, telemetry), ObservationSettings())
     record = AttemptResultRecord("turn", "session", 1, "succeeded", None, None,
                                  freeze_snapshot(asdict(RequestMeasurements())), {}, {}, None, None, None, None, {})
-    change = ResultChange(1, ("turn", 1), record, 1, "run-from-envelope")
-    page = ResultPage((change,), ResultCursor("custom", 1), 1, "custom-contract")
+    change = ResultUpdate(1, 0, 1, ('turn', 1), record, 'run-from-envelope')
+    page = ResultUpdatePage((change,), ResultUpdateCursor('custom', 1), 1, True, 'custom-contract')
     with pytest.raises(ValueError, match="Trial identity"):
         await observer.consume(page)
     observer = ResultObserver(telemetry, SpanQueue(None, telemetry), ObservationSettings())
-    await observer.consume(replace(page, changes=(replace(change, trial_id="trial"),)))
+    await observer.consume(replace(page, updates=(replace(change, trial_id="trial"),)))
     assert registry.get_sample_value("perf_benchmark_completed_total", {
         "run": "run-from-envelope", "trial": "trial", "scope": "attempt", "status": "succeeded"}) == 1

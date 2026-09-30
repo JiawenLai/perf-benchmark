@@ -6,6 +6,8 @@ analytics:
   reporting_enabled: false
 self_profiling:
   disable_push: true
+limits:
+  retention_period: 168h
 memberlist:
   bind_port: 7949
 metastore:

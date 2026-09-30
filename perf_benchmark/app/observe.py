@@ -146,7 +146,7 @@ def discovery_targets(settings, run_id, port, identity, *, replay):
 async def serve(args, settings):
     from prometheus_client import CollectorRegistry, start_http_server
     from perf_benchmark.plugins import create_registry
-    from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry
+    from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, sampled_output_span
 
     source = orjson.loads(args.saver_config) if args.saver_config else {
         "plugin": "sqlite", "settings": {"path": str(args.database)},
@@ -198,14 +198,26 @@ async def serve(args, settings):
             if channel:
                 while True:
                     try:
-                        packet = orjson.loads(channel.recv(4096))
+                        packet = orjson.loads(channel.recv(32768))
                     except BlockingIOError:
                         break
+                    if 'commit_revision' in packet:
+                        next_read = 0.0
+                    if 'sampled_output' in packet and spans is not None:
+                        try:
+                            sample = packet['sampled_output']
+                            if sample['run_id'] != snapshot.run_id:
+                                raise ValueError('output trace belongs to another Run')
+                            spans.offer(sampled_output_span(sample, observer.builder.clock), False)
+                        except (ValueError, TypeError, KeyError):
+                            telemetry.dropped.labels('invalid_output_diagnostic').inc()
                     if packet.get("stop") and deadline is None:
                         deadline = monotonic() + 10
                     if "lag_seconds" in packet:
                         last_control = monotonic()
                         snapshot.diagnostic(packet, time())
+                        for kind, count in packet.get("output_messages", {}).items():
+                            telemetry.resources.labels("benchmark", "output_messages_" + kind).set(count)
                         telemetry.resources.labels("benchmark", "loop_lag_seconds").set(packet["lag_seconds"])
                         telemetry.resources.labels("benchmark", "notifications_dropped").set(packet["dropped"])
                         for name, values in packet["writers"].items():
@@ -231,18 +243,18 @@ async def serve(args, settings):
             if monotonic() < next_read:
                 await asyncio.sleep(min(0.1, next_read - monotonic()))
                 continue
-            page = await asyncio.to_thread(reader.read_changes, cursor, settings.page_size)
-            if run_id is None and page.changes:
-                run_id = page.changes[0].run_id
+            page = await asyncio.to_thread(reader.read_updates, cursor, settings.page_size)
+            if run_id is None and page.updates:
+                run_id = page.updates[0].run_id
             await observer.consume(page)
             cursor = page.cursor
-            snapshot.sequence = cursor.sequence
-            snapshot.backlog = page.high_watermark - cursor.sequence
+            snapshot.revision = cursor.revision
+            snapshot.pending_commits = page.commit_revision - cursor.revision
             snapshot.updated_at = time()
-            caught_up = cursor.sequence == page.high_watermark
+            caught_up = page.caught_up
             telemetry.ready.set(caught_up)
-            telemetry.progress.set(cursor.sequence)
-            telemetry.backlog.set(page.high_watermark - cursor.sequence)
+            telemetry.progress.set(cursor.revision)
+            telemetry.backlog.set(page.commit_revision - cursor.revision)
             telemetry.resources.labels("observer", "trace_pending_spans").set(spans.count if spans else 0)
             telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes if spans else 0)
             telemetry.updated.set(time())
@@ -285,6 +297,19 @@ async def serve(args, settings):
         http.server_close()
         await asyncio.to_thread(thread.join, 1)
         if channel:
+            summary = {'complete': caught_up and (spans is None or not spans.incomplete and spans.count == 0),
+                       'commit_revision': cursor.revision if cursor else None}
+            totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans','trace_sampled_out')}
+            for metric in registry.collect():
+                for sample in metric.samples:
+                    if sample.name in {'perf_benchmark_trace_dropped_total','perf_benchmark_trace_export_failures_total',
+                                       'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_sampled_out_total'}:
+                        key = sample.name + ':' + sample.labels.get('reason','')
+                        summary[key] = sample.value
+                        totals[sample.name.removeprefix('perf_benchmark_').removesuffix('_total')] += sample.value
+            summary.update(totals)
+            with suppress(BlockingIOError, OSError):
+                channel.send(orjson.dumps({'diagnostic_summary': summary}))
             channel.close()
     return 3 if spans is not None and (spans.incomplete or spans.count) else 0
 

@@ -1,4 +1,4 @@
-"""Self-contained request analysis, using only the ResultReader contract."""
+"""Summary and trend report, using only the ResultReader contract."""
 
 import asyncio
 from pathlib import Path
@@ -37,7 +37,7 @@ def parse_settings(settings):
 @register_plugin(
     stage="exporter",
     name="html",
-    description="Export offline request profiles, cohorts and Attempt detail",
+    description="Export formal summaries, cohorts and trends",
     settings_parser=parse_settings,
 )
 class HtmlExporter:

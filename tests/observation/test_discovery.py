@@ -115,8 +115,8 @@ async def test_two_live_runs_use_atomic_dynamic_ports_and_isolated_registration(
                     assert response.status == 200
                     assert "perf_benchmark_observer_ready 1.0" in await response.text()
                 reader = await sink.finalize(run)
-                page = await asyncio.to_thread(reader.read_changes)
-                stored = next(c.record.value for c in page.changes if isinstance(c.record, MeasurementRecord) and c.record.name == "observation")
+                page = await asyncio.to_thread(reader.read_updates)
+                stored = next(c.record.value for c in page.updates if isinstance(c.record, MeasurementRecord) and c.record.name == "observation")
                 from collections.abc import Mapping
                 assert isinstance(stored, Mapping)
                 assert stored["settings"]["targets"]["engines"][0]["model"] == "model-a"

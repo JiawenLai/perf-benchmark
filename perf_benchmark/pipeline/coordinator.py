@@ -87,8 +87,8 @@ class _Results:
     metrics: MetricsRuntime | None
     metrics_finalized: bool
 
-    def __init__(self, stages):
-        self.stages = stages
+    def __init__(self, stages, observation):
+        self.stages, self.observation = stages, observation
         self.sink = self.metrics = None
         self.metrics_finalized = False
 
@@ -105,6 +105,15 @@ class _Results:
         await self.stages.emit("saver.transaction.committed", location=self.sink.artifact.location)
         await self.stages.finish("saver", status=status)
         await self.sink.flush()
+        await self.observation.close()
+        if self.observation.settings.enabled:
+            await self.sink.write_run_measurement('observation_summary', {
+                'output_messages_sent': self.observation.outputs_sent,
+                'output_messages_dropped': self.observation.outputs_dropped,
+                'observer': self.observation.summary,
+                'availability': 'observed' if self.observation.summary is not None else 'unknown',
+            })
+            await self.sink.flush()
         return reader
 
     async def preserve_partial(self, run):
@@ -169,7 +178,7 @@ class Coordinator:
             corpus = PreparedCorpus(ctx.payloads)
             own(resources, corpus.close)
             stages = _StageLifecycle(ctx, run.measurements.stages)
-            results = _Results(stages)
+            results = _Results(stages, observation)
             try:
                 run.prepare()
                 await stages.emit("run.preparing", name=run.name)
@@ -184,7 +193,7 @@ class Coordinator:
                 await stages.emit("executor.bound", plugin=type(executor).__name__)
                 saver = cast(SaverPlugin, await stages.start("saver"))
                 await stages.emit("saver.transaction.started", plugin=ctx.binding("saver").name)
-                sink = results.sink = await SaverRuntime.create(saver, run, SaverContext(ctx.base_dir, ctx.cancellation))
+                sink = results.sink = await SaverRuntime.create(saver, run, SaverContext(ctx.base_dir, ctx.cancellation, observation.committed))
                 close_sink = own(resources, sink.close)
                 stages.sink = sink
                 fingerprints = sorted({t.profile.tokenizer_fingerprint for p in corpus.plans for t in p.turns
@@ -203,7 +212,7 @@ class Coordinator:
 
                 metrics_plugin = cast(MetricsPlugin, await stages.start("metrics"))
                 metrics = results.metrics = await MetricsRuntime.create(
-                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
+                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed, run.id, observation.sampled_output if observation.settings.trace_enabled else None), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
                 close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:

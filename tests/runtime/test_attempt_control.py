@@ -205,8 +205,8 @@ async def test_success_resend_keeps_history_and_final_attempt_facts(last_fails, 
             await collector.runtime.writer.flush()
             await sink.flush()
             reader = await sink.finalize(engine.domain_run)
-            attempts = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
-            turns = await asyncio.to_thread(reader.turn_records, engine.domain_run.id)
+            attempts = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(engine.domain_run.id)))
+            turns = await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(engine.domain_run.id)))
             assert len(attempts) == len(requests)
             assert [(row["attempt"], row["status"]) for row in attempts[:2]] == [
                 (1, "succeeded"), (2, "failed" if last_fails else "succeeded"),
@@ -239,7 +239,7 @@ async def test_probability_cancel_reaches_rust_transport_and_sqlite(probability,
             await collector.runtime.writer.flush()
             await sink.flush()
             reader = await sink.finalize(engine.domain_run)
-            rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            rows = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(engine.domain_run.id)))
             assert len(rows) == 1 and rows[0]["status"] == session.turns[0].status
             outputs = rows[0]["measurements"]["output_event_count"]
             assert outputs in (2, 3) if probability else outputs == 5
@@ -272,7 +272,7 @@ async def test_timeout_remains_a_failed_retryable_attempt(run_context):
             await collector.runtime.writer.flush()
             await sink.flush()
             reader = await sink.finalize(engine.domain_run)
-            rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            rows = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(engine.domain_run.id)))
             assert [row["status"] for row in rows] == ["failed", "succeeded"]
             assert rows[0]["error"] == "TimeoutError"
 
@@ -365,13 +365,13 @@ async def test_retry_rebuilds_request_and_persists_each_attempt(fault, run_conte
             await collector.runtime.writer.flush()
             await sink.flush()
             reader = await sink.finalize(engine.domain_run)
-            rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+            rows = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(engine.domain_run.id)))
             assert [(x["turn_id"], x["attempt"], x["status"]) for x in rows] == [
                 ("turn-0", 1, "failed"),
                 ("turn-0", 2, "succeeded"),
                 ("turn-1", 1, "succeeded"),
             ]
-            turns = await asyncio.to_thread(reader.turn_records, engine.domain_run.id)
+            turns = await asyncio.to_thread(lambda: tuple(reader.iter_turn_records(engine.domain_run.id)))
             first = turns[0]
             assert first["measurements"]["request"]["attempts"] == 2
             assert first["metrics"]["turn_total_duration"]["statistics"]["value"] >= 20
@@ -439,7 +439,7 @@ async def test_scene_keeps_request_failure_separate_from_execution_result(
                     assert len(requests) == 1
                 await collector.runtime.writer.flush()
                 reader = await sink.finalize(engine.domain_run)
-                rows = await asyncio.to_thread(reader.attempt_records, engine.domain_run.id)
+                rows = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(engine.domain_run.id)))
                 first = rows[0]
                 assert first["error_origin"] == "scenario"
                 assert first["measurements"]["output_event_count"] == 2

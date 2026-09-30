@@ -29,8 +29,8 @@ async def test_search_evidence_roundtrips_through_sqlite_changes_and_report(tmp_
         await sink.flush()
         reader = await sink.finalize(run)
         assert reader.sweep_records(run.id) == (definition, probe, final)
-        page = reader.read_changes()
-        changes = [c.record for c in page.changes if isinstance(c.record, SweepRecord)]
+        page = reader.read_updates()
+        changes = [c.record for c in page.updates if isinstance(c.record, SweepRecord)]
         assert changes == [definition, probe, final]
         assert page.measurement_contract == "standard-window-v8"
         output = StringIO()

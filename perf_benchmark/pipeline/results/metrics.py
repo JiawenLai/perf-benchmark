@@ -10,6 +10,7 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import MetricsContext
+from perf_benchmark.pipeline.contracts.observation import SampledOutputTrace
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricsBackend, MetricsPlugin, ResultPublisher
 from perf_benchmark.pipeline.contracts.results import (
@@ -72,8 +73,6 @@ def _computed(fact: TurnFact | SessionFact, metrics):
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, fact.usage, metrics, fact.scenario_passed, fact.trigger_ns,
             fact.decision_ns, fact.applied_ns, fact.plan,
-            output_timestamps_ns=tuple(sample[1] for sample in fact.response_samples[:512])
-            if fact.trace_context is not None and fact.trace_context.sampled else (),
         )
     return TurnResultRecord(
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[TurnResultRecord]},
@@ -88,8 +87,8 @@ def _computed(fact: TurnFact | SessionFact, metrics):
 
 
 class _MetricProcessor:
-    def __init__(self, backend):
-        self.backend = backend
+    def __init__(self, backend, ctx=None):
+        self.backend, self.ctx = backend, ctx
         self.open = backend.open
         self.close = backend.close
 
@@ -120,6 +119,16 @@ class _MetricProcessor:
         groups = {"turn": turns, "session": sessions, "attempt": attempts}
         for key, fact in keyed:
             groups[key[0]].append(_computed(fact, updates[key]))
+        if self.ctx is not None and self.ctx.sampled_output is not None:
+            for _, fact in keyed:
+                if isinstance(fact, AttemptFact) and fact.trace_context is not None and fact.trace_context.sampled:
+                    stamps = tuple(sample[1] for sample in fact.response_samples[:512])
+                    if stamps:
+                        try:
+                            self.ctx.sampled_output(SampledOutputTrace(self.ctx.run_id, fact.id, fact.attempts,
+                                fact.trace_context, stamps, fact.output_event_count, len(stamps) < fact.output_event_count))
+                        except Exception:
+                            logger.exception("sampled output diagnostic delivery failed")
         return ComputedResultBatch(tuple(turns), tuple(sessions), tuple(attempts), tuple(series)) if expected or series else None
 
 
@@ -134,7 +143,7 @@ class MetricsRuntime:
         self.backend, self.ctx = backend, ctx
         self.wait_for_results = wait_for_results
         self.writer = AsyncBatchWriter(
-            _MetricProcessor(backend), publish=publish_results, on_error=ctx.cancellation.cancel,
+            _MetricProcessor(backend, ctx), publish=publish_results, on_error=ctx.cancellation.cancel,
         )
         self.enable_diagnostics = self.writer.enable_diagnostics
         self.close = self.writer.close

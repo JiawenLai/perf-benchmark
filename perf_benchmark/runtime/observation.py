@@ -1,4 +1,4 @@
-"""Optional observation Host: no SDK or per-request IPC in the benchmark process."""
+"""Optional observation Host: no SDK; sampled-only diagnostic IPC in the benchmark process."""
 
 import asyncio
 from contextlib import suppress
@@ -34,6 +34,8 @@ class ObservationRuntime:
         self.dropped = 0
         self.degraded = False
         self.closed = False
+        self.outputs_sent = self.outputs_dropped = 0
+        self.summary = None
 
     @staticmethod
     def validate(settings):
@@ -58,6 +60,9 @@ class ObservationRuntime:
         })
         await sink.flush()
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        for channel in (parent, child):
+            channel.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32768)
+            channel.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
         parent.setblocking(False)
         self.channel = parent
         try:
@@ -95,16 +100,27 @@ class ObservationRuntime:
         if self.settings.enabled:
             self.sources[name] = source
 
-    def notify(self, values):
+    def committed(self, receipt):
+        self.notify({'commit_revision': receipt.revision})
+
+    def sampled_output(self, sample):
+        if self.notify({'sampled_output': asdict(sample)}, maximum=32768):
+            self.outputs_sent += 1
+        else:
+            self.outputs_dropped += 1
+
+    def notify(self, values, *, maximum=4096):
         if self.channel is None or self.closed:
-            return
+            return False
         try:
             data = orjson.dumps(values)
-            if len(data) > 4096:
+            if len(data) > maximum:
                 raise ValueError("oversized observation notification")
             self.channel.send(data)
-        except (BlockingIOError, OSError, ValueError):
+            return True
+        except (BlockingIOError, OSError, ValueError, TypeError):
             self.dropped += 1
+            return False
 
     async def _sample(self, run):
         assert self.process is not None
@@ -121,6 +137,7 @@ class ObservationRuntime:
                     return
                 self.notify({
                     "lag_seconds": max(0, perf_counter() - deadline), "dropped": self.dropped,
+                    "output_messages": {"sent": self.outputs_sent, "dropped": self.outputs_dropped},
                     "writers": {name: asdict(value) if is_dataclass(value) else dict(value)
                                 for name, source in self.sources.items() for value in (source(),)},
                 })
@@ -141,6 +158,9 @@ class ObservationRuntime:
             try:
                 async with asyncio.timeout(15):
                     await self.process.wait()
+                if self.channel is not None:
+                    with suppress(BlockingIOError, OSError, ValueError):
+                        self.summary = orjson.loads(self.channel.recv(32768)).get("diagnostic_summary")
             except TimeoutError:
                 self.degraded = True
                 with suppress(ProcessLookupError):
