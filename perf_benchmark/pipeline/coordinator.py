@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 import logging
+
+from perf_benchmark.core.errors import ResultArchiveError
 import asyncio
 from pathlib import Path
 from time import perf_counter_ns
@@ -9,7 +11,7 @@ from typing import cast
 
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run, StageMeasurements, now, require_metadata
-from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
 from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import (
     ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,
@@ -203,6 +205,11 @@ class Coordinator:
                     conditions["tokenizer_fingerprint"] = require_metadata({"value": fingerprints or None,
                         "status": "observed" if fingerprints else "unknown"}, event="run.conditions")
                 await sink.write_run_measurement("evidence", evidence)
+                await sink.write_run_measurement("observation_mode", {"enabled": observation.settings.enabled,
+                    "trace_enabled": observation.settings.trace_enabled})
+                if not observation.settings.enabled:
+                    await sink.write_run_measurement("observation", {"clock": ClockAnchor.capture(),
+                        "settings": observation.settings})
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run,
@@ -252,6 +259,9 @@ class Coordinator:
                 terminal = "completed" if run.status == "succeeded" else run.status
                 await stages.emit(f"run.{terminal}", status=run.status)
                 return run
+            except ResultArchiveError:
+                logger.exception("result archive delivery failed run_id=%s", run.id)
+                raise
             except BaseException as exc:
                 if live_display is not None:
                     try:

@@ -372,6 +372,10 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 19，measurement contract 是
 `standard-window-v8`；旧 schema/contract 立即拒绝，不执行 migration。
+SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exporter 最终 Stage 状态。
+本机有其他 writer 时持久登记待封存位置；最后一个 writer 关闭后串行处理，封存期间新 writer 等待，避免压缩与请求测量同时运行。
+同源 Parquet archive version 1：summary 独立永久，details 与 SQLite 共用结束后七天期限；
+格式校验、读取边界、延期清理和命令见 [分层结果存储](tiered-result-storage-design-2026-09-30.md)。
 
 ### Exporter
 

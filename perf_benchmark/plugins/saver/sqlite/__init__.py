@@ -130,9 +130,10 @@ class SQLiteResultReader:
             return connection.execute(summaries.query_prefix(query) + query, params).fetchall()
 
     def read_updates(self, cursor=None, limit=500):
+        from .archive import detail_lease
         if type(limit) is not int or not 1 <= limit <= 5000:
             raise ValueError("result page limit must be between 1 and 5000")
-        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             identity = db.execute("SELECT database_id FROM result_identity").fetchone()[0]
@@ -299,14 +300,64 @@ class SQLiteResultReader:
                 raise ValueError("Attempt time filtering requires a persisted clock anchor")
         where = " WHERE " + " AND ".join(conditions)
         order = "t.ordinal,s.ordinal," + ("q.ordinal,k.turn_id" if scope == "turn" else "k.turn_id,q.attempt")
-        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+        from .archive import detail_lease
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
-            total = db.execute("SELECT count(*) " + joins + where, params).fetchone()[0]
-            keys = [row[0] for row in db.execute(
-                "SELECT q.id " + joins + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
-                [*params, limit, offset],
-            )]
+            # All request rows belong to the only Run, if the snapshot proves it.
+            # Count the actual rows; final Run/Trial counters may still be pending.
+            run_ids = tuple(row[0] for row in db.execute("SELECT run_id FROM runs"))
+            if run_ids == (run_id,) and trial_id is None and turn_id is None and session_id is None:
+                count_source = f"FROM {table} q"
+                if sampled_only or (scope == 'attempt' and (from_ms is not None or to_ms is not None)):
+                    count_source += ' JOIN request_facts f ON f.id=q.fact_id'
+                count_where = ' WHERE ' + ' AND '.join(conditions[1:]) if len(conditions) > 1 else ''
+                total = db.execute('SELECT count(*) ' + count_source + count_where, params[1:]).fetchone()[0]
+            else:
+                total = db.execute("SELECT count(*) " + joins + where, params).fetchone()[0]
+            keys = []
+            if offset < total:
+                trials = db.execute('SELECT trial_id FROM trials WHERE run_id=?' +
+                                    (' AND trial_id=?' if trial_id is not None else ''),
+                                    [run_id, *([trial_id] if trial_id is not None else [])]).fetchall()
+                key_where, key_params = where, list(params)
+                if len(trials) == 1:
+                    # A fixed Trial ordinal cannot affect ordering. This lets the
+                    # sessions_trial_order index stream each Session's small sort.
+                    key_where += ' AND s.trial_id=?'
+                    key_params.append(trials[0][0])
+                    order = order.removeprefix('t.ordinal,')
+                page_size = min(limit, total - offset)
+                reverse_offset = total - offset - page_size
+                # Near the middle, changing direction saves too little traversal.
+                reverse = reverse_offset * 2 < offset
+                if reverse:
+                    order = ','.join(column + ' DESC' for column in order.split(','))
+                skip = reverse_offset if reverse else offset
+                key_query = "SELECT q.id " + joins + key_where + " ORDER BY " + order + " LIMIT ? OFFSET ?"
+                key_arguments = [*key_params, page_size, skip]
+                if (scope == 'turn' and len(trials) == 1 and run_ids == (run_id,)
+                        and turn_id is None and session_id is None and status is None
+                        and from_ms is None and to_ms is None and not sampled_only
+                        and skip >= max(total // 4, 4 * page_size)
+                        and db.execute('SELECT count(*) FROM sessions').fetchone()[0] == total):
+                    # Actual keys, not planned turn_count, prove one Turn per
+                    # Session and unique ordinals in this same read snapshot.
+                    sizes = db.execute('''SELECT
+                        (SELECT count(*) FROM turn_keys),
+                        (SELECT count(DISTINCT session_key) FROM turn_keys),
+                        (SELECT count(DISTINCT ordinal) FROM sessions WHERE trial_id=?)''',
+                        (trials[0][0],)).fetchone()
+                    if all(size == total for size in sizes):
+                        direction = ' DESC' if reverse else ''
+                        key_query = ('SELECT q.id FROM (SELECT id,ordinal FROM sessions WHERE trial_id=? '
+                                     'ORDER BY ordinal' + direction + ' LIMIT ? OFFSET ?) s '
+                                     'JOIN turn_keys k ON k.session_key=s.id JOIN turns q ON q.id=k.id '
+                                     'ORDER BY ' + order)
+                        key_arguments = [trials[0][0], page_size, skip]
+                keys = [row[0] for row in db.execute(key_query, key_arguments)]
+                if reverse:
+                    keys.reverse()
             rows = []
             for start_index in range(0, len(keys), 400):
                 batch = keys[start_index:start_index + 400]
@@ -399,7 +450,8 @@ class SQLiteResultReader:
     def _iter_entities(self, table, run_id):
         select, source = entity_select(table)
         order = 't.ordinal,s.ordinal,' + ('r.ordinal,k.turn_id' if table == 'turns' else 'k.turn_id,r.attempt')
-        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+        from .archive import detail_lease
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute('BEGIN')
             cursor = db.execute(f'SELECT {select} {source} WHERE t.run_id=? ORDER BY {order}', (run_id,))
@@ -437,11 +489,11 @@ class SQLiteResultReader:
                 lambda row: MetricWindowRecord(**dict(row)),
                 self._rows(
                     """
-            SELECT window,start_ns,end_ns,duration_s,availability,unavailable_reason
+            SELECT "window",start_ns,end_ns,duration_s,availability,unavailable_reason
             FROM metric_windows WHERE run_id=? AND scope=? AND scope_id=?
-            ORDER BY CASE window WHEN 'overall' THEN 0 WHEN 'last30s' THEN 1
+            ORDER BY CASE "window" WHEN 'overall' THEN 0 WHEN 'last30s' THEN 1
               WHEN 'drop_first_20pct' THEN 2 WHEN 'steady_occupancy' THEN 3
-              WHEN 'steady_strip_10pct' THEN 4 ELSE 5 END, window
+              WHEN 'steady_strip_10pct' THEN 4 ELSE 5 END, "window"
         """,
                     [run_id, scope, scope_id],
                 ),
@@ -458,7 +510,7 @@ class SQLiteResultReader:
         names: Collection[str] | None = None,
     ) -> Mapping[str, MetricRecord]:
         params: list[object] = [run_id, scope, scope_id, window]
-        where = "run_id=? AND scope=? AND scope_id=? AND window=?"
+        where = 'run_id=? AND scope=? AND scope_id=? AND "window"=?'
         if names:
             ordered = tuple(sorted(set(names)))
             where += f" AND metric IN ({','.join('?' for _ in ordered)})"
@@ -508,7 +560,7 @@ class SQLiteResultReader:
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]:
         return tuple(cast(GroupedMetricRecord, _result_record("grouped_metrics", row)[0]) for row in self._rows(
             "SELECT * FROM grouped_metrics WHERE run_id=? AND trial_id=? "
-            "ORDER BY window,dimensions_json,metric", (run_id, trial_id),
+            'ORDER BY "window",dimensions_json,metric', (run_id, trial_id),
         ))
 
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]:
@@ -538,13 +590,21 @@ class _SQLiteBackend:
     def __init__(self, path: Path, run: RunRecord) -> None:
         self.path, self.run = path, run
         self.connection: sqlite3.Connection | None = None
+        self.finalized = False
+        self.writer_lease = None
 
     @property
     def artifact(self) -> SaverArtifact:
         return SaverArtifact("database", str(self.path))
 
     def open(self) -> None:
+        from .archive import archive_path, register_writer
+        if archive_path(self.path).exists():
+            raise ValueError("cannot write a frozen result archive")
+        self.writer_lease = register_writer(self.path)
         self.connection = ResultDatabase(self.path).connect()
+        if self.connection.execute("SELECT count(*) FROM runs").fetchone()[0]:
+            raise ValueError("result file already contains a Run")
         revision = self.connection.execute(
             "UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision"
         ).fetchone()[0]
@@ -620,11 +680,17 @@ class _SQLiteBackend:
                 (*values[1:], revision, values[0], *values[1:]))
             if self.connection.total_changes == before + 1:
                 self.connection.execute("UPDATE result_state SET revision=revision-1 WHERE id=1")
+        self.run, self.finalized = run, True
         return SQLiteResultReader(self.path)
 
     def close(self) -> None:
         if self.connection is not None:
             self.connection.close()
+            self.connection = None
+        if self.writer_lease is not None:
+            from .archive import finish_writer
+            lease, self.writer_lease = self.writer_lease, None
+            finish_writer(lease, self.path, finalized=self.finalized and self.run.status in {"succeeded", "failed", "cancelled"})
 
 
 def parse_settings(settings: dict) -> dict:
@@ -646,7 +712,13 @@ def parse_settings(settings: dict) -> dict:
 class SQLiteSaver:
     @staticmethod
     def open_reader(location: str):
-        return SQLiteResultReader(Path(location).resolve())
+        from .archive import archive_path
+        from .parquet_reader import ArchiveReader
+        path = Path(location).resolve()
+        if path.is_dir():
+            return ArchiveReader(path)
+        directory = archive_path(path)
+        return ArchiveReader(directory) if directory.exists() else SQLiteResultReader(path)
 
     def __init__(self, settings) -> None:
         self.path = str(settings["path"])

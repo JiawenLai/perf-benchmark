@@ -6,12 +6,12 @@ from pathlib import Path
 from perf_benchmark.pipeline.context import ExporterContext
 from perf_benchmark.pipeline.contracts import ExportResult
 from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
-from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 async def generate(database: Path, output: Path, grafana_url: str = '') -> ExportResult:
-    reader = await asyncio.to_thread(SQLiteResultReader, database)
+    reader = await asyncio.to_thread(SQLiteSaver.open_reader, str(database))
     run_ids = await asyncio.to_thread(reader.run_ids)
     if len(run_ids) != 1:
         raise ValueError('report requires exactly one Run per database')

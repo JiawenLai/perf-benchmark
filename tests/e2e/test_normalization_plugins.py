@@ -879,7 +879,8 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
     assert all(secret not in html for secret in ('PRIVATE_REASONING', 'PRIVATE_ARGUMENT', 'PRIVATE_IMAGE'))
     replay = await generate(database, tmp_path / 'replay.html')
     assert replay.outputs[0].format == 'html'
-    assert (tmp_path / 'replay.html').read_text() == html
+    # The archive is the permanent reader location; formal projection remains identical.
+    assert (tmp_path / 'replay.html').read_text().replace(str(database) + '.archive', str(database)) == html
 
 
 @pytest.mark.parametrize('mode', ['recorded', 'live'])

@@ -33,7 +33,9 @@ def iso(ms):
 
 
 @pytest.fixture
-async def store(tmp_path, stage_context):
+async def store(tmp_path, stage_context, monkeypatch):
+    from perf_benchmark.plugins.saver.sqlite import archive
+    monkeypatch.setattr(archive, 'utc_now', lambda: datetime.fromtimestamp((BASE + 600000) / 1000, timezone.utc))
     root = tmp_path / "results"
     root.mkdir()
     run = Run(id="run-test", name="Fixture <script> · 中文", status="running",
@@ -239,7 +241,7 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
 
 
 @pytest.mark.parametrize("age_days", [2, 6, 8])
-async def test_diagnostic_retention_keeps_days_two_to_seven_without_expiring_results(store, monkeypatch, age_days):
+async def test_diagnostic_and_formal_detail_retention_keep_days_two_to_seven(store, monkeypatch, age_days):
     root, _, sink, run, trial = store
     import perf_benchmark.app.results.observation as observation
     import perf_benchmark.app.results.projections as projections
@@ -247,6 +249,8 @@ async def test_diagnostic_retention_keeps_days_two_to_seven_without_expiring_res
     now = finished / 1000 + age_days * 86400
     monkeypatch.setattr(observation, "time", lambda: now)
     monkeypatch.setattr(projections, "time", lambda: now)
+    from perf_benchmark.plugins.saver.sqlite import archive
+    monkeypatch.setattr(archive, "utc_now", lambda: datetime.fromtimestamp(now, timezone.utc))
     trial.status, trial.finished_at = "cancelled", iso(finished)
     run.status, run.finished_at = "cancelled", iso(finished)
     await sink.write_trial(trial)
@@ -273,9 +277,12 @@ async def test_diagnostic_retention_keeps_days_two_to_seven_without_expiring_res
         assert view["trend_status"] == (
             "保留期内，见采集覆盖" if age_days < 7 else "超出 7 天诊断保留期"
         )
-        # Diagnostic expiry never expires the authoritative result or its details.
-        requests = await (await client.get(f"/api/runs/{run.id}/requests")).json()
-        assert requests["total"] == 121
+        requests = await client.get(f"/api/runs/{run.id}/requests")
+        if age_days < 7:
+            assert (await requests.json())["total"] == 121
+        else:
+            assert requests.status == 410
+            assert (await requests.json())["reason"] == "detail_expired"
         assert view["status"] == "cancelled"
 
 

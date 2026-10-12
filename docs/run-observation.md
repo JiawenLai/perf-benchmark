@@ -1,6 +1,6 @@
 # Run 统一观测
 
-Grafana 从 `/d/perf-runs` 进入。列表来自结果目录的 SQLite，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
+Grafana 从 `/d/perf-runs` 进入。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 
 ## 部署与本地启动
 
@@ -19,7 +19,7 @@ Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://resu
 ## 页面和时间语义
 
 - **一个 Run 页面**：按测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端五个来源分区；请求详情与完整统计表在测试结果分区展开。默认 5 秒刷新。
-- **正式结果**：时间曲线来自 SQLite 的已提交固定桶；原五窗口终态统计仍可通过 Metrics API 和离线报告读取，不随框选时段重算。
+- **正式结果**：运行中时间曲线来自 SQLite 已提交固定桶，封存后来自永久 Parquet 的同一指标点；原五窗口终态统计仍可通过 Metrics API 和离线报告读取，不随框选时段重算。
 - **请求下钻**：列表按执行区间与所选时段求交，每页 50 条，按 Trial / Session / Turn 稳定排序；未完成、未提交请求不冒充已完成结果。点击 Turn 在本页选择详情，所有 Attempt 分开显示。
 
 ## Trace 与 Nsight
@@ -28,7 +28,7 @@ Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://resu
 
 页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近7天的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
 
-Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite。覆盖查询和Nsight检索同步使用7天窗口；超出诊断保留期仍可读取正式结果和请求，不重放趋势来冒充原发生时间。Trace查询为空不等于请求未执行。正式SQLite结果的保留策略独立于诊断后端。
+Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite 与完整 archive。覆盖查询和Nsight检索同步使用7天窗口；正式 Parquet 汇总和既定趋势永久保留，SQLite 与 Parquet 请求明细从 Run.finished_at 起均保留七天。到期请求返回 410/detail_expired；未发布或损坏的汇总保护唯一源副本。诊断策略独立，Trace 查询为空不等于请求未执行。
 
 ## 只读接口
 

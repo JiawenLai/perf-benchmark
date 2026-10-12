@@ -1,4 +1,4 @@
-"""Bounded SQLite readers and ephemeral Run location index."""
+"""Bounded formal result readers and ephemeral Run location index."""
 
 import asyncio
 from pathlib import Path
@@ -15,7 +15,7 @@ from .queries import query_run
 SERVICE = web.AppKey("results", object)
 
 class Catalog:
-    """An ephemeral location index, rebuilt from SQLite after service restart."""
+    """An ephemeral location index, rebuilt from live SQLite and sealed summaries after service restart."""
 
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
@@ -33,13 +33,19 @@ class Catalog:
             if monotonic() - self.refreshed < 5:
                 return
             locations, rows, errors = {}, [], []
+            seen = set()
             for path in sorted(self.root.rglob("*")):
-                if path.suffix not in {".db", ".sqlite", ".sqlite3"} or not path.is_file():
+                if path.name == "artifact_info.parquet" and path.parent.name == "summary" and path.parent.parent.name.endswith(".archive"):
+                    path = path.parent.parent
+                elif path.suffix not in {".db", ".sqlite", ".sqlite3"} or not path.is_file():
                     continue
                 if not path.resolve().is_relative_to(self.root):
                     continue
                 try:
                     reader = self.plugin.open_reader(str(path))
+                    if reader.location in seen:
+                        continue
+                    seen.add(reader.location)
                     for run_id in reader.run_ids():
                         locations.setdefault(run_id, []).append(reader.location)
                         rows.append(run_view(reader.run_record(run_id)))

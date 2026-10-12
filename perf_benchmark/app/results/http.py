@@ -9,6 +9,10 @@ async def errors(request, handler):
     try:
         response = await handler(request)
     except ValueError as exc:
+        reason = str(exc)
+        if reason in {"detail_expired", "detail_unavailable", "detail_source_changed"}:
+            return web.json_response({"availability": "unavailable", "reason": reason},
+                                     status={"detail_expired": 410, "detail_unavailable": 404, "detail_source_changed": 409}[reason])
         raise web.HTTPBadRequest(text=str(exc)) from exc
     response.headers["Cache-Control"] = "no-store"
     return response

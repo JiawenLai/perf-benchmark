@@ -30,7 +30,7 @@
 - 领域层级固定为 `Run -> Trial -> Session -> Turn`；Attempt、测量事实和场景判定不增加领域层级。
 - 添加依赖或自行实现功能前，优先使用项目中已有且持续维护的库。
 - 设计新能力前先查看成熟工具对同类问题的解决方式，结合本项目的测量语义和扩展契约取舍。
-- 每次 Run 以一个 SQLite 数据库作为唯一权威持久化结果，不生成并行的 Run JSON snapshot、Turn JSONL 或用户可见的 DuckDB 结果文件。报告从 ResultReader 派生，不建立另一套结果事实或指标公式。
+- 每次 Run 运行期以一个 SQLite 可靠提交正式结果；全部收尾写入及 writer 关闭后，SQLite Saver 将同源事实校验封存为 Parquet。SQLite 与完整请求 details 从 Run.finished_at 起保留七天，summary 永久且独立可读。报告从 ResultReader 派生，不建立另一套结果事实或公式，不生成并行 Run JSON、Turn JSONL 或用户可见 DuckDB 数据库。修改封存、读取路由或清理时阅读 docs/tiered-result-storage-design-2026-09-30.md。
 - 离线命令生成的数据集、画像、manifest，以及内部 HF cache / 临时 BlobStore 不属于 Run 结果文件；其格式与生命周期由所属模块管理。DuckDB 和 PyArrow 用于内部处理与聚合，离线数据格式遵循 `docs/offline-workloads.md`。
 
 ## 稳定 Pipeline

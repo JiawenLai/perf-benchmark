@@ -147,7 +147,7 @@ Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变
 
 旧 schema直接拒绝；measurement contract仍为standard-window-v8，诊断契约升级observation-v2。
 Run保存ClockAnchor与冻结设置；Attempt保留Trace身份、采样决定及result_ready_ns等概要计时。
-正式结果不保存采样输出事件，关闭Observation不加载可选SDK。
+正式结果不保存采样输出事件，关闭 Observation 不加载可选 SDK；仍保存 ClockAnchor 与冻结设置，正式曲线、请求及 Attempt 计时不依赖诊断采集。
 
 `ResultReader.read_updates(cursor=None, limit=500) -> ResultUpdatePage` 返回当前已提交的类型化结果。
 游标为`database_id/revision/entity_kind/internal_record_id`；页面为`updates/cursor/commit_revision/caught_up/measurement_contract`。
@@ -222,7 +222,7 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
 - Run 结束后查询的 Span 丢弃与导出失败是聚合诊断计数，不能分配给某个请求；无样本不填零。
-- 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期；Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，SQLite正式结果不随诊断过期删除。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
+- 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期；Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，正式汇总永久保留；SQLite 和 Parquet 请求明细共用 Run 结束后七天期限，安全清理见 [分层结果存储](tiered-result-storage-design-2026-09-30.md)。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
 
 [Prometheus Histogram](https://prometheus.io/docs/practices/histograms/)、

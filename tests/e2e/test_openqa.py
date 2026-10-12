@@ -58,6 +58,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         )
     )
     config, base_dir = load_config(PROJECT_ROOT / "examples" / config_name)
+    config["observation"] = {"enabled": False}
     config["logging"] = {"level": "WARNING", "stream": "stderr"}
     config["pipeline"]["loader"]["settings"]["data_files"] = [str(source)]
     config["pipeline"]["normalization"]["settings"]["tokenizer_path"] = str(tokenizer_path)
@@ -90,11 +91,26 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
 
     reader = SQLiteResultReader(Path(run.artifacts["database"]))
     assert run.status == "succeeded"
+    from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+    sealed = SQLiteSaver.open_reader(run.artifacts['database'])
+    assert sealed.path.is_dir()
+    stages = sealed.measurements(run.id, scope='run', scope_id=run.id)['stages']
+    assert stages['exporter']['status'] == 'completed'
+    assert sealed.info['observation_enabled'] is False
+    from perf_benchmark.app.results.queries import query_run
+    assert query_run(sealed, run.id, 'run', {})['items'][0]['observation_enabled'] is False
+    curve = query_run(sealed, run.id, 'series', {'metric': 'workload_rps'})
+    assert curve['state'] != 'clock_not_observed'
+    assert tuple(sealed.iter_summary_records(run.id)) == tuple(reader.iter_summary_records(run.id))
     summary = reader.summary(run.id)
     trial_count = 6 if search_mode else 4
     assert summary["trial_count"] == trial_count
     assert summary["session_count"] == trial_count * 10
     assert summary["turn_count"] == trial_count * 10
+    requests_page = query_run(sealed, run.id, 'requests', {})
+    assert requests_page['total'] == trial_count * 10
+    detail_page = query_run(sealed, run.id, 'attempts', {'turn_id': requests_page['items'][0]['turn_id']})
+    assert detail_page['total'] == 1
     assert summary["metric_count"] > 0
     assert len(requests) == trial_count * 10
     trials = reader.trials(run.id)
@@ -173,3 +189,21 @@ async def test_openqa_example_with_real_ollama(tmp_path, config_name, expected_t
         assert {row["measurements"]["response_mode"] for row in tuple(reader.iter_attempt_records(run.id))} == {
             "non_stream"
         }
+
+
+async def test_archive_failure_keeps_committed_run_truth(tmp_path, tokenizer_path, monkeypatch):
+    import pyarrow.parquet as pq
+    from perf_benchmark.core.errors import ResultArchiveError
+    from perf_benchmark.plugins.saver.sqlite.archive import archive_path
+    def disk_full(*args, **kwargs):
+        raise OSError('fixture disk full')
+    monkeypatch.setattr(pq, 'ParquetWriter', disk_full)
+    with pytest.raises(ResultArchiveError, match='disk full'):
+        await test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, 'openqa-non-stream.yaml', False)
+    path = tmp_path / 'openqa.db'
+    reader = SQLiteResultReader(path)
+    run_id = reader.run_ids()[0]
+    assert reader.run_record(run_id).status == 'succeeded'
+    assert reader.summary(run_id)['turn_count'] == 40
+    assert reader.measurements(run_id, scope='run', scope_id=run_id)['stages']['exporter']['status'] == 'completed'
+    assert not archive_path(path).exists()

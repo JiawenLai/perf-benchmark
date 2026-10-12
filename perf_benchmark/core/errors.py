@@ -8,3 +8,7 @@ class PluginNotFound(PipelineError):
 
 class HookNotFound(PipelineError):
     pass
+
+
+class ResultArchiveError(PipelineError):
+    """Committed benchmark facts survive a failed immutable archive delivery."""

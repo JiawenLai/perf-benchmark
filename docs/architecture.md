@@ -274,7 +274,7 @@ cross-window completion 数量，使分母可追溯。
 ## 结果与可观测性
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
-Metrics 定义公式和聚合语义。每次 Run 的 SQLite 数据库是唯一权威持久化结果；`artifact_meta` 同时保存
+Metrics 定义公式和聚合语义。每次 Run 运行期由 SQLite 可靠提交正式事实；全部收尾与 writer 关闭后，由同源 Parquet 保存永久汇总和七天明细。SQLite 继续承担七天请求下钻，版本与明细期限固定，不双写测量热路径；`artifact_meta` 同时保存
 artifact schema version 19 与 `standard-window-v8` measurement contract。schema 19 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact）。Saver 或
 ResultReader 打开旧 artifact 时立即失败，

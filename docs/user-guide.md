@@ -16,9 +16,9 @@
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。
 - Observation 平台：可选的 Prometheus/Tempo/Loki/Pyroscope/Grafana 诊断平台。
-- `perf-benchmark results serve`：只读取 SQLite 结果并供 Grafana 查询，不发压。
+- `perf-benchmark results serve`：读取活动 SQLite 与已封存 Parquet 汇总并供 Grafana 查询，不发压。
 
-SQLite 是每次 Run 的权威结果。Grafana、Trace 和 GPU 数据是诊断关联，不替代 SQLite 中的请求事实与指标。
+运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久；Grafana、Trace 和 GPU 数据是独立诊断。
 
 ## 2. 本地 Mock 首跑
 
@@ -257,7 +257,7 @@ uv run perf-benchmark results serve \
   --port 8088
 ```
 
-它只扫描 `--root` 下的 SQLite，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。
+它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。
 
 ## 6. Observation 与 Trace
 
@@ -526,3 +526,35 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
   固定 `/v1/rerank`。只有请求延迟、输入计数和成功率适用；生成时间指标保留 unavailable。
 - 质量关联、每 Trial 服务准备、串行实验、跨 Run 回归、Web/Rich TUI 的配置和命令见
   [实验与交互入口](experiments-and-control.md)。
+
+
+## 七天明细与永久汇总
+
+每次 Run 使用独立的 saver `path`，例如 `results/run-001.sqlite`。正常收尾自动产生相邻的
+`run-001.sqlite.archive/summary/` 与 `details/`。封存包含逐行事实核对及永久部分独立解码；
+失败保留 SQLite。关闭 Observation 同样完成这些步骤，无需 observation extra、Observer 或外部后端。
+
+```bash
+# 到期清理：永久汇总通过验证且没有活跃读者时，删除 SQLite 和 Parquet details
+uv run perf-benchmark results cleanup --root /absolute/results
+
+# 重试已结束且 writer 已关闭的未发布归档（也用于崩溃后已确认终态的结果）
+uv run perf-benchmark results archive /absolute/results/run-001.sqlite
+
+# 七天后也可独立生成报告；compare 接受 archive 目录
+uv run perf-benchmark report /absolute/results/run-001.sqlite.archive --output /tmp/report.html
+
+# 永久正式指标跨 Run 查询：保留 unit/formula/availability，原值不重新计算
+uv run perf-benchmark results analyze /absolute/results/run-001.sqlite.archive /absolute/results/run-002.sqlite.archive \
+  --sql "SELECT run_id,metric,statistic,value,unit,formula_version,availability FROM metrics WHERE scope='run' AND metric='e2e' AND statistic='p99'"
+
+# 七天内的明细扫描：任一 Run 到期或缺失明细时，整个查询拒绝
+uv run perf-benchmark results analyze /absolute/results/run-001.sqlite.archive --details \
+  --sql "SELECT run_id,status,count(*) AS requests FROM requests GROUP BY run_id,status"
+```
+
+`cleanup` 为显式命令，本轮不自动安装定时任务。运行中、结束时间未知、归档缺失/损坏或租约未释放的明细受到保护。
+到期拒绝新下钻，即使文件尚未物理删除；HTTP 返回 410 / `detail_expired`。
+summary 的 `runs/trials/trial_facts/metrics/windows/groups` 视图独立于明细；`--details` 增加
+`requests/attempts/sessions` 原始事实视图，JSON/字典是已提交编码，关联始终限定 Run。
+跨 Run SQL 是显式分析，不将平均 P99 标成合并分位数；正式对比继续使用 `perf-benchmark compare`。

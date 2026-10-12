@@ -17,11 +17,46 @@ from perf_benchmark.runtime.observation import ObservationRuntime
 
 def test_disabled_process_does_not_import_optional_sdks():
     code = """
-import sys
+import sys, importlib.abc, tempfile
+from pathlib import Path
+from datetime import datetime, timedelta
+class NoSDK(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(('opentelemetry.sdk', 'prometheus_client', 'psutil')):
+            raise ModuleNotFoundError(fullname)
+sys.meta_path.insert(0, NoSDK())
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.runtime.observation import ObservationRuntime
 from perf_benchmark.pipeline.contracts import ObservationSettings
+from perf_benchmark.pipeline.contracts.results import RunRecord, MeasurementRecord, MetricPoint
+from perf_benchmark.pipeline.results.saver import _snapshot
+from perf_benchmark.pipeline.context import SaverContext
+from perf_benchmark.runtime.cancellation import CancellationToken
+from perf_benchmark.core.models import Run
+from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite.archive import cleanup, archive_path
+from perf_benchmark.plugins.saver.sqlite import archive
+from perf_benchmark.plugins.saver.sqlite.parquet_reader import analyze
 ObservationRuntime.validate(ObservationSettings())
+with tempfile.TemporaryDirectory() as root:
+    coordination = Path(root) / 'coordination'
+    coordination.mkdir()
+    archive._sealing_root = lambda: coordination
+    path = Path(root) / 'run.sqlite'
+    run = Run(name='closed observation')
+    run.prepare(); run.start()
+    backend = SQLiteSaver({'path':str(path)}).create_backend(_snapshot(RunRecord,run), SaverContext(Path(root),CancellationToken()))
+    backend.open()
+    backend.write_batch((MeasurementRecord(run.id,'run',run.id,'observation_mode',{'enabled':False}),
+        MetricPoint('run',run.id,'overall','fixture','value',1.,'s','fixture-v1','available',None,'fixture')))
+    run.finish()
+    backend.finalize(_snapshot(RunRecord,run))
+    backend.close()
+    directory = archive_path(path)
+    assert SQLiteSaver.open_reader(str(directory)).summary(run.id)['metric_count'] == 1
+    assert cleanup(directory, now=datetime.fromisoformat(run.finished_at)+timedelta(days=7))['state'] == 'detail_expired'
+    assert not path.exists() and not (directory/'details').exists()
+    assert analyze([directory], 'SELECT value,unit FROM metrics')['items'] == [{'value':1.,'unit':'s'}]
 assert not any(name.startswith(('opentelemetry.sdk', 'prometheus_client', 'psutil')) for name in sys.modules)
 """
     subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).resolve().parents[2])

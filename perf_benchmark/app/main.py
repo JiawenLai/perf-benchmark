@@ -46,6 +46,14 @@ def parser() -> argparse.ArgumentParser:
     observe.add_argument("--config", type=Path)
     results = commands.add_parser("results")
     result_commands = results.add_subparsers(dest="results_command", required=True)
+    cleanup = result_commands.add_parser("cleanup")
+    cleanup.add_argument("--root", type=Path, required=True)
+    archive = result_commands.add_parser("archive")
+    archive.add_argument("database", type=Path)
+    analyze = result_commands.add_parser("analyze")
+    analyze.add_argument("archives", nargs="+", type=Path)
+    analyze.add_argument("--sql", required=True)
+    analyze.add_argument("--details", action="store_true")
     serve = result_commands.add_parser("serve")
     serve.add_argument("--config-root", type=Path)
     serve.add_argument("--root", type=Path, required=True)
@@ -165,6 +173,25 @@ def console_main(argv: list[str] | None = None) -> int:
 
             return main([str(args.database), *(["--config", str(args.config)] if args.config else [])])
         if args.command == "results":
+            if args.results_command != "serve":
+                from perf_benchmark.plugins.saver.sqlite.archive import cleanup, seal
+                from perf_benchmark.plugins.saver.sqlite.parquet_reader import analyze
+                if args.results_command == "archive":
+                    print(seal(args.database))
+                elif args.results_command == "analyze":
+                    print(json.dumps(analyze(args.archives, args.sql, details=args.details), ensure_ascii=False))
+                else:
+                    root = args.root.resolve(strict=True)
+                    outcomes = []
+                    for path in sorted(root.rglob("*.archive")):
+                        if not path.is_dir():
+                            continue
+                        try:
+                            outcomes.append(cleanup(path))
+                        except (OSError, ValueError) as exc:
+                            outcomes.append({"archive": str(path), "state": "protected", "error": type(exc).__name__})
+                    print(json.dumps(outcomes, ensure_ascii=False))
+                return 0
             from perf_benchmark.app.results import serve
 
             serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url)
