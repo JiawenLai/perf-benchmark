@@ -325,3 +325,6 @@ Reader 依明确生命周期路由：发布前 SQLite；发布后 summary Parque
 在同一读事务中按实际关系表证明每个 Session 恰有一个 Turn 且 ordinal 唯一，再于 Session 覆盖索引中先执行 offset/limit；目标页之外不再逐条关联/排序。百万组中间页六样本中位数 583.220 → 184.395ms；65 类普通查询及 14 类边界矩阵结果一致，72 个冻结文件指纹不变。资格证明本身仍为线性扫描，不称为常数时间分页。详见[中间页查询优化](middle-page-query-optimization-2026-10-12.md)。
 
 中间页优化最终验证：1321 passed、47 skipped，275.61 秒，无 pytest warning；锁文件、全部变更 Python Ruff、diff、冻结文件和最终代码指纹检查通过。未 commit。
+
+
+2026-10-12 工作台只读部署校验补充：正式SQLite/Parquet仍只读；reader租约、访问互斥和seal互斥放入共享的result-sealing协调根，按规范化源路径hash隔离。读者/写者/cleanup必须共享同一协调根；升级时统一切换读取与写入组件。没有旧协调路径兼容、事实migration或保留期变更，详情清理仍必须先校验永久汇总、源身份并确认无活跃租约。详见[工作台说明](workbench.md)。

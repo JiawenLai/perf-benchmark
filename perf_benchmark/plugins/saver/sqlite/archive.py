@@ -54,8 +54,16 @@ def expires_at(finished):
     return (parsed.astimezone(timezone.utc) + timedelta(days=7)).isoformat()
 
 
+def _coordination(source):
+    # Shared by readers, writers and cleanup; formal result volumes may be read-only.
+    key = sha256(str(Path(source).resolve()).encode()).hexdigest()
+    root = _sealing_root() / 'readers' / key
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def _lock(source):
-    return FileLock(str(archive_path(source)) + '.lock', timeout=30)
+    return FileLock(_coordination(source) / 'access.lock', timeout=30)
 
 
 def _digest_rows(rows, digest):
@@ -174,7 +182,7 @@ def _seal(source):
     """Seal a CLOSED writer's exact committed snapshot; failures retain SQLite."""
     source = Path(source).resolve()
     directory = archive_path(source)
-    with FileLock(str(directory) + '.seal.lock', timeout=-1), closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
+    with FileLock(_coordination(source) / 'seal.lock', timeout=-1), closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
         validate_result_database(source)
         db.execute('BEGIN')
         runs = db.execute('SELECT run_id,finished_at,status FROM runs').fetchall()
@@ -247,7 +255,7 @@ def detail_lease(source, *, now=None):
     """Register independent reader locks; cleanup never removes an active reader."""
     source = Path(source).resolve()
     directory = archive_path(source)
-    lease_directory = source.with_name(source.name + '.leases')
+    lease_directory = _coordination(source) / 'leases'
     lease = None
     with _lock(source):
         if directory.exists():
@@ -278,14 +286,14 @@ def cleanup(directory, *, now=None):
     source = directory.parent / info['source_name']
     if archive_path(source) != directory:
         raise ValueError('archive source location mismatch')
-    with FileLock(str(directory) + '.seal.lock', timeout=-1), _lock(source):
+    with FileLock(_coordination(source) / 'seal.lock', timeout=-1), _lock(source):
         info = read_info(directory, verify=True)
         expiry = info['detail_expires_at']
         if expiry is None:
             return {'run_id': info['run_id'], 'state': 'expiry_unknown'}
         if (now or utc_now()) < datetime.fromisoformat(expiry):
             return {'run_id': info['run_id'], 'state': 'retained'}
-        leases = source.with_name(source.name + '.leases')
+        leases = _coordination(source) / 'leases'
         for path in sorted(leases.glob('*.lock')):
             try:
                 with FileLock(path, timeout=0):

@@ -116,6 +116,28 @@ def test_live_lease_defers_cleanup_and_missing_sqlite_does_not_use_parquet(tmp_p
     assert archive.cleanup(directory, now=expiry)['state'] == 'detail_expired'
 
 
+def test_request_reads_only_write_shared_coordination_not_formal_result_directory(tmp_path):
+    root = tmp_path / 'formal-results'
+    root.mkdir()
+    path = root / 'run.sqlite'
+    directory = fixture(path)
+    original = {p: p.stat().st_mode for p in root.rglob('*')}
+    original[root] = root.stat().st_mode
+    try:
+        for p in original:
+            p.chmod(0o555 if p.is_dir() else 0o444)
+        assert SQLiteSaver.open_reader(str(path)).request_page('run')['total'] == 16
+        assert tuple(SummaryReader(directory).iter_summary_records('run'))
+        assert not list(root.glob('*.lock')) and not list(root.glob('*.leases'))
+        leases = archive._coordination(path) / 'leases'
+        with archive.detail_lease(path):
+            assert len(list(leases.glob('*.lock'))) == 1
+        assert not list(leases.glob('*.lock'))
+    finally:
+        for p, mode in original.items():
+            p.chmod(mode)
+
+
 @pytest.mark.parametrize('status', ['failed', 'cancelled'])
 def test_partial_terminal_run_is_sealed(tmp_path, status):
     path = tmp_path / 'partial.sqlite'
