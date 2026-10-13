@@ -4,6 +4,8 @@ perf-benchmark 是以工具本身高性能、测试结果准确、Stage Plugin +
 LLM 性能测试工具。当前提供压测执行、离线负载构造和结果比较，并通过阶段插件、Hook 与
 应用层逐步扩展数据集、压测模型、协议、统计指标、可观测性、报告及 Web/TUI。
 
+基准实验的原始日志、SQLite / Parquet 和工具原生报告保留在本地，不纳入版本库；Git 仅保存复现代码、研究文档和精简结果摘要。
+
 ## 第一次使用
 
 **从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite/HTML/Grafana、Docker、GPU 诊断和常见故障。
@@ -288,3 +290,12 @@ perf-benchmark 的负载构造、协议适配、测量口径和验收设计参�
 [六维对标与补齐报告](docs/research/benchmark-six-dimension-gap-plan-2026-10-13.md)；
 早期协议、负载与客户端开销对照见
 [上游调研记录](docs/benchmark-upstream-refresh-2026-09-28.md)。
+
+指标准确性实测见 [六工具受控 mock 对照报告](docs/research/cross-tool-mock-accuracy-2026-10-13.md)
+和 [指标契约及独立复算](docs/research/cross-tool-metric-contracts-2026-10-13.md)。
+实验实际运行本工具、EvalScope、vLLM serving benchmark、GuideLLM、AIPerf 和 AISBench，
+保留原生报告、正式 SQLite 与服务端发送账本；覆盖流式、非流式、控制帧、尾延迟、失败及 usage 计数。
+报告保留工具间未通过的检查，并记录本次发现及修复的 `window_duration` 秒单位错误。
+
+真实服务结果见 [Ollama 六工具 1K/256 实测报告](docs/research/ollama-six-tool-1k-256-2026-10-13.md)，
+包含并发 1/2/4/8 的启动命令、逐请求 usage 核验、原生指标差异和保留的失败尝试。

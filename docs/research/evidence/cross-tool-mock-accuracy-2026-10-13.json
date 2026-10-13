@@ -1,0 +1,3132 @@
+{
+  "experiment": "controlled-six-tool-mock-2026-10-13",
+  "source": {
+    "path": "benchmarks/reports/cross-tool-mock-2026-10-13/comparison.json",
+    "sha256": "c86739d41fa9d8e1a061625dd55df8b061b3e799c53ed59767fab51a174a41c7",
+    "source_snapshots_sha256": "bb515f4aecd1e34af94df1ddc03d9799493bfc1dec703127386f00f71e30c344",
+    "raw_artifacts": "local_only_not_versioned"
+  },
+  "run_count": 96,
+  "comparison_count": 62,
+  "checks": {
+    "checks": 832,
+    "passed": 811,
+    "failed": 9,
+    "not_comparable": 12
+  },
+  "tolerances": {
+    "latency_mean_and_median": "max(10ms, 5% of ours)",
+    "latency_p90_p99": "max(20ms, 10% of ours)",
+    "throughput": "max(0.1, 5% of ours), matching baseline cohort/window only",
+    "counts_tokens": "exact"
+  },
+  "comparisons": [
+    {
+      "id": "aiperf-done-tail-r1",
+      "ours_id": "ours-done-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-failure-r1",
+      "ours_id": "ours-failure-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-first-two-r1",
+      "ours_id": "ours-first-two-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-nonstream-r1",
+      "ours_id": "ours-nonstream-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-role-r1",
+      "ours_id": "ours-role-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-s1-r3",
+      "ours_id": "ours-s1-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-s1-r4",
+      "ours_id": "ours-s1-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-s1-r5",
+      "ours_id": "ours-s1-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-s4-r3",
+      "ours_id": "ours-s4-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-s4-r4",
+      "ours_id": "ours-s4-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-s4-r5",
+      "ours_id": "ours-s4-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aiperf-usage-tail-r1",
+      "ours_id": "ours-usage-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aiperf-usage-truth-r1",
+      "ours_id": "ours-usage-truth-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-done-tail-r1",
+      "ours_id": "ours-done-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-failure-r1",
+      "ours_id": "ours-failure-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-first-two-r1",
+      "ours_id": "ours-first-two-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-nonstream-r1",
+      "ours_id": "ours-nonstream-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-role-r1",
+      "ours_id": "ours-role-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-s1-r4",
+      "ours_id": "ours-s1-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-s1-r5",
+      "ours_id": "ours-s1-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-s1-r6",
+      "ours_id": "ours-s1-r6",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-s4-r4",
+      "ours_id": "ours-s4-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-s4-r5",
+      "ours_id": "ours-s4-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-s4-r6",
+      "ours_id": "ours-s4-r6",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "aisbench-usage-tail-r1",
+      "ours_id": "ours-usage-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "aisbench-usage-truth-r1",
+      "ours_id": "ours-usage-truth-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-done-tail-r1",
+      "ours_id": "ours-done-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-failure-r1",
+      "ours_id": "ours-failure-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-first-two-r1",
+      "ours_id": "ours-first-two-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-nonstream-r1",
+      "ours_id": "ours-nonstream-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-role-r1",
+      "ours_id": "ours-role-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-s1-r3",
+      "ours_id": "ours-s1-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-s1-r4",
+      "ours_id": "ours-s1-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-s1-r5",
+      "ours_id": "ours-s1-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-s4-r3",
+      "ours_id": "ours-s4-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-s4-r4",
+      "ours_id": "ours-s4-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-s4-r5",
+      "ours_id": "ours-s4-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "evalscope-usage-tail-r1",
+      "ours_id": "ours-usage-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "evalscope-usage-truth-r1",
+      "ours_id": "ours-usage-truth-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "guidellm-failure-r1",
+      "ours_id": "ours-failure-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "guidellm-first-two-r1",
+      "ours_id": "ours-first-two-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "guidellm-nonstream-r1",
+      "ours_id": "ours-nonstream-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "guidellm-role-r1",
+      "ours_id": "ours-role-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "guidellm-s1-r3",
+      "ours_id": "ours-s1-r3",
+      "checks": 20,
+      "passed": 15,
+      "failed": 3,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-s1-r4",
+      "ours_id": "ours-s1-r4",
+      "checks": 20,
+      "passed": 17,
+      "failed": 1,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-s1-r5",
+      "ours_id": "ours-s1-r5",
+      "checks": 20,
+      "passed": 17,
+      "failed": 1,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-s4-r3",
+      "ours_id": "ours-s4-r3",
+      "checks": 20,
+      "passed": 17,
+      "failed": 1,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-s4-r4",
+      "ours_id": "ours-s4-r4",
+      "checks": 20,
+      "passed": 17,
+      "failed": 1,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-s4-r5",
+      "ours_id": "ours-s4-r5",
+      "checks": 20,
+      "passed": 17,
+      "failed": 1,
+      "not_comparable": 2
+    },
+    {
+      "id": "guidellm-usage-truth-r1",
+      "ours_id": "ours-usage-truth-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-done-tail-r1",
+      "ours_id": "ours-done-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-failure-r1",
+      "ours_id": "ours-failure-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-first-two-r1",
+      "ours_id": "ours-first-two-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-role-r1",
+      "ours_id": "ours-role-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-s1-r3",
+      "ours_id": "ours-s1-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-s1-r4",
+      "ours_id": "ours-s1-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-s1-r5",
+      "ours_id": "ours-s1-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-s4-r3",
+      "ours_id": "ours-s4-r3",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-s4-r4",
+      "ours_id": "ours-s4-r4",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-s4-r5",
+      "ours_id": "ours-s4-r5",
+      "checks": 23,
+      "passed": 23
+    },
+    {
+      "id": "vllm-usage-tail-r1",
+      "ours_id": "ours-usage-tail-r1",
+      "checks": 5,
+      "passed": 5
+    },
+    {
+      "id": "vllm-usage-truth-r1",
+      "ours_id": "ours-usage-truth-r1",
+      "checks": 5,
+      "passed": 4,
+      "failed": 1
+    }
+  ],
+  "failed_checks": [
+    {
+      "id": "guidellm-s1-r3",
+      "metric": "ttft_ms",
+      "ours": 181.72574167499997,
+      "external": 192.37592816352844,
+      "difference": 10.650186488528476,
+      "tolerance": 10.0,
+      "pass": false
+    },
+    {
+      "id": "guidellm-s1-r3",
+      "metric": "ttft_ms_p99",
+      "ours": 188.141458,
+      "external": 365.91482162475586,
+      "difference": 177.77336362475586,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s1-r3",
+      "metric": "e2e_ms_p99",
+      "ours": 466.055541,
+      "external": 646.533727645874,
+      "difference": 180.47818664587402,
+      "tolerance": 46.605554100000006,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s1-r4",
+      "metric": "ttft_ms_p99",
+      "ours": 182.894625,
+      "external": 215.7278060913086,
+      "difference": 32.8331810913086,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s1-r5",
+      "metric": "ttft_ms_p99",
+      "ours": 183.948333,
+      "external": 219.5150852203369,
+      "difference": 35.56675222033692,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s4-r3",
+      "metric": "ttft_ms_p99",
+      "ours": 185.0975,
+      "external": 218.43791007995605,
+      "difference": 33.34041007995606,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s4-r4",
+      "metric": "ttft_ms_p99",
+      "ours": 182.894875,
+      "external": 222.3820686340332,
+      "difference": 39.48719363403319,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "guidellm-s4-r5",
+      "metric": "ttft_ms_p99",
+      "ours": 183.750666,
+      "external": 220.52478790283203,
+      "difference": 36.774121902832036,
+      "tolerance": 20.0,
+      "pass": false,
+      "quantile_algorithms_differ": true
+    },
+    {
+      "id": "vllm-usage-truth-r1",
+      "metric": "input_tokens",
+      "ours": 1280.0,
+      "external": 640,
+      "server_success_tokens": 1280,
+      "pass": false
+    }
+  ],
+  "not_comparable_checks": [
+    {
+      "id": "guidellm-s1-r3",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s1-r3",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    },
+    {
+      "id": "guidellm-s1-r4",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s1-r4",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    },
+    {
+      "id": "guidellm-s1-r5",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s1-r5",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    },
+    {
+      "id": "guidellm-s4-r3",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s4-r3",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    },
+    {
+      "id": "guidellm-s4-r4",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s4-r4",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    },
+    {
+      "id": "guidellm-s4-r5",
+      "metric": "itl_ms",
+      "comparable": false,
+      "reason": "native metric unavailable"
+    },
+    {
+      "id": "guidellm-s4-r5",
+      "metric": "output_token_throughput",
+      "comparable": false,
+      "reason": "GuideLLM output-token window starts at first token; our workload window starts before first output"
+    }
+  ],
+  "runs": [
+    {
+      "id": "aiperf-done-tail-r1",
+      "tool": "aiperf",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aiperf-failure-r1",
+      "tool": "aiperf",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 16,
+        "failed": 4,
+        "input_tokens": 512,
+        "output_tokens": 128
+      }
+    },
+    {
+      "id": "aiperf-first-two-r1",
+      "tool": "aiperf",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aiperf-nonstream-r1",
+      "tool": "aiperf",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aiperf-role-r1",
+      "tool": "aiperf",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aiperf-s1-r1",
+      "tool": "aiperf",
+      "case": "s1",
+      "repetition": 1,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "aiperf-s1-r2",
+      "tool": "aiperf",
+      "case": "s1",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "aiperf-s1-r3",
+      "tool": "aiperf",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-s1-r4",
+      "tool": "aiperf",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-s1-r5",
+      "tool": "aiperf",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-s4-r2",
+      "tool": "aiperf",
+      "case": "s4",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "aiperf-s4-r3",
+      "tool": "aiperf",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-s4-r4",
+      "tool": "aiperf",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-s4-r5",
+      "tool": "aiperf",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "aiperf-usage-tail-r1",
+      "tool": "aiperf",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aiperf-usage-truth-r1",
+      "tool": "aiperf",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "aisbench-done-tail-r1",
+      "tool": "aisbench",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "aisbench-failure-r1",
+      "tool": "aisbench",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 16.0,
+        "failed": 4.0,
+        "input_tokens": 512.0,
+        "output_tokens": 128.0
+      }
+    },
+    {
+      "id": "aisbench-first-two-r1",
+      "tool": "aisbench",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "aisbench-nonstream-r1",
+      "tool": "aisbench",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "aisbench-role-r1",
+      "tool": "aisbench",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "aisbench-s1-r3",
+      "tool": "aisbench",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "aisbench-s1-r4",
+      "tool": "aisbench",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-s1-r5",
+      "tool": "aisbench",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-s1-r6",
+      "tool": "aisbench",
+      "case": "s1",
+      "repetition": 6,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-s4-r3",
+      "tool": "aisbench",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "aisbench-s4-r4",
+      "tool": "aisbench",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-s4-r5",
+      "tool": "aisbench",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-s4-r6",
+      "tool": "aisbench",
+      "case": "s4",
+      "repetition": 6,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0
+      }
+    },
+    {
+      "id": "aisbench-usage-tail-r1",
+      "tool": "aisbench",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "aisbench-usage-truth-r1",
+      "tool": "aisbench",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 160.0
+      }
+    },
+    {
+      "id": "evalscope-done-tail-r1",
+      "tool": "evalscope",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "evalscope-failure-r1",
+      "tool": "evalscope",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 16,
+        "failed": 4,
+        "input_tokens": 512,
+        "output_tokens": 128
+      }
+    },
+    {
+      "id": "evalscope-first-two-r1",
+      "tool": "evalscope",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "evalscope-nonstream-r1",
+      "tool": "evalscope",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "evalscope-role-r1",
+      "tool": "evalscope",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "evalscope-s1-r1",
+      "tool": "evalscope",
+      "case": "s1",
+      "repetition": 1,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s1-r3",
+      "tool": "evalscope",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s1-r4",
+      "tool": "evalscope",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s1-r5",
+      "tool": "evalscope",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s4-r3",
+      "tool": "evalscope",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s4-r4",
+      "tool": "evalscope",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-s4-r5",
+      "tool": "evalscope",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "evalscope-usage-tail-r1",
+      "tool": "evalscope",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "evalscope-usage-truth-r1",
+      "tool": "evalscope",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-done-tail-r1",
+      "tool": "guidellm",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 19,
+        "succeeded": 19,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 608,
+        "output_tokens": 152
+      }
+    },
+    {
+      "id": "guidellm-done-tail-r2",
+      "tool": "guidellm",
+      "case": "done-tail",
+      "repetition": 2,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-failure-r1",
+      "tool": "guidellm",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 16,
+        "failed": 4,
+        "incomplete": 0,
+        "input_tokens": 512,
+        "output_tokens": 128
+      }
+    },
+    {
+      "id": "guidellm-first-two-r1",
+      "tool": "guidellm",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-nonstream-r1",
+      "tool": "guidellm",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-role-r1",
+      "tool": "guidellm",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-s1-r1",
+      "tool": "guidellm",
+      "case": "s1",
+      "repetition": 1,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "guidellm-s1-r2",
+      "tool": "guidellm",
+      "case": "s1",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 0,
+        "failed": 40,
+        "incomplete": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    {
+      "id": "guidellm-s1-r3",
+      "tool": "guidellm",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-s1-r4",
+      "tool": "guidellm",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-s1-r5",
+      "tool": "guidellm",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-s4-r2",
+      "tool": "guidellm",
+      "case": "s4",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 0,
+        "failed": 40,
+        "incomplete": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    {
+      "id": "guidellm-s4-r3",
+      "tool": "guidellm",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-s4-r4",
+      "tool": "guidellm",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-s4-r5",
+      "tool": "guidellm",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "guidellm-usage-tail-r1",
+      "tool": "guidellm",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 19,
+        "succeeded": 19,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 608,
+        "output_tokens": 152
+      }
+    },
+    {
+      "id": "guidellm-usage-tail-r2",
+      "tool": "guidellm",
+      "case": "usage-tail",
+      "repetition": 2,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "guidellm-usage-truth-r1",
+      "tool": "guidellm",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 1280,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "ours-done-tail-r1",
+      "tool": "ours",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-failure-r1",
+      "tool": "ours",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 16.0,
+        "failed": 4.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 512.0,
+        "output_tokens": 128.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-first-two-r1",
+      "tool": "ours",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-nonstream-r1",
+      "tool": "ours",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-role-r1",
+      "tool": "ours",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-s1-r2",
+      "tool": "ours",
+      "case": "s1",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": false,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s1-r3",
+      "tool": "ours",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s1-r4",
+      "tool": "ours",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s1-r5",
+      "tool": "ours",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s1-r6",
+      "tool": "ours",
+      "case": "s1",
+      "repetition": 6,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s4-r2",
+      "tool": "ours",
+      "case": "s4",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": false,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s4-r3",
+      "tool": "ours",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s4-r4",
+      "tool": "ours",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s4-r5",
+      "tool": "ours",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-s4-r6",
+      "tool": "ours",
+      "case": "s4",
+      "repetition": 6,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 40,
+        "probes": 0,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40.0,
+        "succeeded": 40.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 40.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 320.0,
+        "requested": 40
+      }
+    },
+    {
+      "id": "ours-usage-tail-r1",
+      "tool": "ours",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 640.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "ours-usage-truth-r1",
+      "tool": "ours",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": true,
+      "server_counts": {
+        "measured": 20,
+        "probes": 0,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20.0,
+        "succeeded": 20.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 20.0,
+        "input_tokens": 1280.0,
+        "output_tokens": 160.0,
+        "requested": 20
+      }
+    },
+    {
+      "id": "vllm-done-tail-r1",
+      "tool": "vllm",
+      "case": "done-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "vllm-failure-r1",
+      "tool": "vllm",
+      "case": "failure",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 16,
+        "failed": 4,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 16,
+        "failed": 4,
+        "input_tokens": 512,
+        "output_tokens": 128
+      }
+    },
+    {
+      "id": "vllm-first-two-r1",
+      "tool": "vllm",
+      "case": "first-two",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "vllm-nonstream-r1",
+      "tool": "vllm",
+      "case": "nonstream",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": false,
+      "status": "unsupported",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": null,
+      "native_counts": null
+    },
+    {
+      "id": "vllm-role-r1",
+      "tool": "vllm",
+      "case": "role",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "vllm-s1-r1",
+      "tool": "vllm",
+      "case": "s1",
+      "repetition": 1,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "vllm-s1-r2",
+      "tool": "vllm",
+      "case": "s1",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "vllm-s1-r3",
+      "tool": "vllm",
+      "case": "s1",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-s1-r4",
+      "tool": "vllm",
+      "case": "s1",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-s1-r5",
+      "tool": "vllm",
+      "case": "s1",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-s4-r2",
+      "tool": "vllm",
+      "case": "s4",
+      "repetition": 2,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "failed",
+      "eligible_for_comparison": false,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 0,
+        "probes": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": null
+    },
+    {
+      "id": "vllm-s4-r3",
+      "tool": "vllm",
+      "case": "s4",
+      "repetition": 3,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-s4-r4",
+      "tool": "vllm",
+      "case": "s4",
+      "repetition": 4,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-s4-r5",
+      "tool": "vllm",
+      "case": "s4",
+      "repetition": 5,
+      "requests": 40,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 40,
+        "probes": 1,
+        "succeeded": 40,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 40,
+        "succeeded": 40,
+        "failed": 0,
+        "input_tokens": 1280,
+        "output_tokens": 320
+      }
+    },
+    {
+      "id": "vllm-usage-tail-r1",
+      "tool": "vllm",
+      "case": "usage-tail",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 1,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    },
+    {
+      "id": "vllm-usage-truth-r1",
+      "tool": "vllm",
+      "case": "usage-truth",
+      "repetition": 1,
+      "requests": 20,
+      "concurrency": 4,
+      "stream": true,
+      "status": "completed",
+      "eligible_for_comparison": true,
+      "independent_facts_verified": null,
+      "server_counts": {
+        "measured": 20,
+        "probes": 1,
+        "succeeded": 20,
+        "failed": 0,
+        "cancelled": 0
+      },
+      "native_counts": {
+        "submitted": 20,
+        "succeeded": 20,
+        "failed": 0,
+        "input_tokens": 640,
+        "output_tokens": 160
+      }
+    }
+  ],
+  "repository_validation": {
+    "lock_check": {
+      "command": "uv lock --check",
+      "status": "passed",
+      "resolved_packages": 81
+    },
+    "whole_suite_attempt": {
+      "command": "uv run pytest",
+      "status": "tool_timeout",
+      "timeout_seconds": 300,
+      "note": "No test failure reported before tool timeout. All test directories were then covered in four separate processes."
+    },
+    "pytest_groups": [
+      {
+        "command": "uv run pytest tests/core tests/metrics tests/performance",
+        "passed": 190,
+        "skipped": 3,
+        "seconds": 102.9
+      },
+      {
+        "command": "uv run pytest tests/corpus tests/loader tests/normalization tests/selector tests/pipeline",
+        "passed": 281,
+        "skipped": 37,
+        "seconds": 48.28
+      },
+      {
+        "command": "uv run pytest tests/executor tests/runtime tests/hooks tests/e2e",
+        "passed": 452,
+        "skipped": 5,
+        "seconds": 74.81
+      },
+      {
+        "command": "uv run pytest tests/app tests/exporter tests/saver tests/scheduler tests/observation",
+        "passed": 486,
+        "skipped": 2,
+        "seconds": 95.76
+      }
+    ],
+    "pytest_total": {
+      "passed": 1409,
+      "skipped": 47,
+      "failed": 0,
+      "warnings": 0,
+      "collected": 1456
+    },
+    "mock_go_tests": {
+      "command": "go test benchmarks/cross_tool_mock.go benchmarks/cross_tool_mock_test.go",
+      "passed": 4
+    },
+    "independent_formal_fact_validation": {
+      "post_fix_cases": 15,
+      "passed": 15,
+      "pre_fix_cases": 2,
+      "pre_fix_failed_metric": "window_duration"
+    },
+    "git_diff_check": "passed",
+    "rust_changes": false,
+    "real_model_service_validation": "not run; this experiment uses an explicitly requested controlled mock backend"
+  }
+}

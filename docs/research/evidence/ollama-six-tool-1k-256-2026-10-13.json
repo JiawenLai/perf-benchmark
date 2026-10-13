@@ -1,0 +1,1773 @@
+{
+  "experiment": "ollama-six-tool-1k-256-2026-10-13",
+  "raw_artifacts": "local_only_not_versioned",
+  "source_index_sha256": "bce22476b677f5dfbfe1064e8b206c5b65699cb7902514a9b677cd371b247c80",
+  "workload": {
+    "seed": 20261013,
+    "requests": 8,
+    "input_tokens_target_server_usage": 1024,
+    "body_tokens": [
+      1012,
+      1012,
+      1012,
+      1012,
+      1012,
+      1012,
+      1012,
+      1012
+    ],
+    "chat_overhead_from_preflight": 12,
+    "output_tokens_target": 256,
+    "temperature": 0,
+    "reasoning_effort": "none",
+    "prompts_sha256": "0ff0af582844882143660db0cb58d5615c39619e803c6fa1a9863dd3de123598",
+    "unique_prompts": 8,
+    "calibration": {
+      "usage": {
+        "prompt_tokens": 1024,
+        "completion_tokens": 256,
+        "total_tokens": 1280
+      },
+      "wall_seconds": 13.438476583,
+      "status": 200
+    },
+    "calibration_status": "passed"
+  },
+  "backend": {
+    "captured_at": "2026-10-13T11:30:35.749701+00:00",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "model": "qwen3.5:0.8b",
+    "ollama_version": "0.32.1",
+    "container_id": "35b8269c439ef6b51f7b2d0b6a8ac9a5e0899b38c06b0012e780c8dee5862fc2",
+    "container_name": "/perf-benchmark-e2e-ollama",
+    "image_tag": "ollama/ollama:latest",
+    "image_id": "sha256:2908a86bc44448246ce1ecf2adc3590af5b1d826c932f946d2c1cbe3464e3d83",
+    "started_at": "2026-10-13T10:11:19.380733878Z",
+    "environment": [
+      "OLLAMA_NUM_GPU=0",
+      "OLLAMA_KEEP_ALIVE=0",
+      "OLLAMA_MAX_LOADED_MODELS=1",
+      "OLLAMA_MAX_TRANSFER_STREAMS=1",
+      "OLLAMA_HOST=0.0.0.0:11434"
+    ],
+    "cpu_limit_nano": 0,
+    "memory_limit_bytes": 0,
+    "container_configuration_changed_by_this_test": false,
+    "initial_preflight_summaries": [
+      {
+        "request": {
+          "model": "qwen3.5:0.8b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Hello"
+            }
+          ],
+          "max_tokens": 32,
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        "status": 200,
+        "usage": {
+          "prompt_tokens": 11,
+          "completion_tokens": 32,
+          "total_tokens": 43
+        },
+        "content_characters": 0,
+        "reasoning_characters": 137,
+        "finish_reason": "length",
+        "source": "earlier live diagnostic; summarized, not a persisted raw-response capture"
+      },
+      {
+        "request_parameters": {
+          "max_tokens": 32,
+          "temperature": 0,
+          "reasoning_effort": "none"
+        },
+        "prompt": "Hello",
+        "usage": {
+          "prompt_tokens": 13,
+          "completion_tokens": 12,
+          "total_tokens": 25
+        },
+        "content": "Hello! How can I help you today? 😊",
+        "reasoning_characters": 0,
+        "wall_ms": 3505,
+        "source": "earlier live diagnostic; summarized, not a benchmark metric"
+      },
+      {
+        "request_parameters": {
+          "max_completion_tokens": 1,
+          "temperature": 0,
+          "reasoning_effort": "none"
+        },
+        "prompt": "Hello",
+        "usage": {
+          "prompt_tokens": 13,
+          "completion_tokens": 12,
+          "total_tokens": 25
+        },
+        "finish_reason": "stop",
+        "wall_ms": 2722,
+        "conclusion": "max_completion_tokens did not constrain this deployed endpoint",
+        "source": "earlier live diagnostic; summarized, not a benchmark metric"
+      }
+    ]
+  },
+  "tokenizer": {
+    "model_digest": "de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c",
+    "model_details": {
+      "parent_model": "qwen35-validation-20260930:0.8b-stock-q8_0-q8draft2",
+      "format": "gguf",
+      "family": "qwen35",
+      "families": [
+        "qwen35"
+      ],
+      "parameter_size": "752.39M",
+      "quantization_level": "Q8_0"
+    },
+    "ollama_template": "{{ .Prompt }}",
+    "ollama_parameters": "top_k                          20\ntop_p                          0.95\ndraft_num_predict              2\npresence_penalty               1.5\ntemperature                    1",
+    "hf_repo": "Qwen/Qwen3.5-0.8B",
+    "hf_revision": "2fc06364715b967f1860aea9cf38778875588b17",
+    "validation": {
+      "gguf_pre": "qwen35",
+      "gguf_vocabulary_size": 248320,
+      "hf_base_vocabulary_size": 248044,
+      "hf_added_tokens_checked": 33,
+      "merges_checked": 247587,
+      "vocabulary_mismatches": 0,
+      "added_token_mismatches": 0,
+      "merge_mismatches": 0,
+      "regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+      "normalizer": {
+        "type": "NFC"
+      },
+      "tokenizer_class": "Qwen2TokenizerFast",
+      "fast": true,
+      "transformers_version": "4.57.6",
+      "tokenizers_version": "0.22.2",
+      "local_probes": [
+        {
+          "text": "Hello",
+          "token_ids": [
+            9419
+          ],
+          "count": 1
+        },
+        {
+          "text": " A A A A A A A A",
+          "token_ids": [
+            357,
+            357,
+            357,
+            357,
+            357,
+            357,
+            357,
+            357
+          ],
+          "count": 8
+        },
+        {
+          "text": "你好",
+          "token_ids": [
+            109266
+          ],
+          "count": 1
+        },
+        {
+          "text": "é",
+          "token_ids": [
+            933
+          ],
+          "count": 1
+        },
+        {
+          "text": "<think>",
+          "token_ids": [
+            248068
+          ],
+          "count": 1
+        },
+        {
+          "text": "</think>",
+          "token_ids": [
+            248069
+          ],
+          "count": 1
+        }
+      ],
+      "scope": "Complete downloaded base vocabulary, configured added-token IDs and ordered merges match deployed GGUF; client token counts exclude Ollama chat template and remain estimates."
+    }
+  },
+  "tool_sources": [
+    {
+      "tool": "evalscope",
+      "github": "https://github.com/modelscope/evalscope",
+      "git_head": "0e383e5fd2cf20882d14ac6ad3c8cd4e0a72bd95",
+      "git_available": true,
+      "key_source_files_sha256": {
+        "evalscope/perf/main.py": "ba209afab035c55226831a1e1ea515b34a12ffeeb91d2bbeb27b042a4863d002",
+        "evalscope/perf/benchmark.py": "9a8657e12de0627c35185ff8c43b34e47aa5e895ffcc8989af27799cda36b79c",
+        "evalscope/perf/core/http_client.py": "c9b0089006484c1e12d82c0958dccb0c3502137cd78a557dc573d79b1ce98571",
+        "evalscope/perf/core/metrics_consumer.py": "5e6b3060ca1cb9c88f4d611963158058a8e6fcf0f560149e2825878a8a2fdd31",
+        "evalscope/perf/utils/benchmark_util.py": "1e81aeef041264e990d3227aa828fbb19f2afe4faab56107064705e328645e21",
+        "evalscope/perf/utils/db_util.py": "7d6c557d761913db20270961e2433e28c4e158738df78afa4e7e7b029ae38aad",
+        "evalscope/perf/plugin/api/openai_api.py": "624653e45345471e441509c8514a165d1d3bcd23d58612e47794ec3f5530356c",
+        "evalscope/perf/plugin/api/default_api.py": "f38aa4669105e91b577ad84c790808c1c3809572c80b528637a19e71ecacf92d",
+        "evalscope/perf/plugin/datasets/line_by_line.py": "29b0d45aa3d01f4f7cc389f1816b8ba62772851f27cb7d02e7bf5a5b82e72680"
+      },
+      "launch_fingerprints": []
+    },
+    {
+      "tool": "aisbench",
+      "github": "https://github.com/aisbench/benchmark",
+      "git_head": "0317fdeec7d0fe186657e9d843cb4a6a860731ca",
+      "git_available": true,
+      "key_source_files_sha256": {
+        "ais_bench/benchmark/cli/main.py": "87feac91ee3097231c53e2a67d056702252f82b7b365d5906f742c1932f5ffb0",
+        "ais_bench/benchmark/cli/task_manager.py": "0494bd5749ceb630db382d87d3bf2f4bbc24cc101bcfafc9d2c34a949e63b426",
+        "ais_bench/benchmark/models/api_models/vllm_custom_api_chat.py": "48cc1a9d2c831c2d9d5d56684a1161dc8e10f1fc0b852cf26cb93170a8e820c4",
+        "ais_bench/benchmark/models/api_models/base_api.py": "5e8f0a952f3f618ae29049be8144ce7752c66d899a00ccdf474e73d0bb0cb02e",
+        "ais_bench/benchmark/models/output.py": "0164691a8be024895a9cbdfa324837619d062167ca8c3f2ffa5ee5199af1fa82",
+        "ais_bench/benchmark/calculators/default_perf_metric_calculator.py": "d7411d3ba02ab530ecd733b48c49f067ab6c92e1179d2054316487012c51cdd6",
+        "ais_bench/benchmark/calculators/base_perf_metric_calculator.py": "519d525f6ceff5667cfcf76b78df81c4998a400b02c6108fd61cb6662da21e13",
+        "ais_bench/benchmark/summarizers/default_perf.py": "4ba59ba7915a21b4ab4d3f38e0f3aef4ced99f9858f3c8b0cfb137de67935abc",
+        "ais_bench/benchmark/tasks/openicl_api_infer.py": "941a689f996767529b13a2b78f5b3c926f2d0b97d91de5f6f30d26e5efe346ca",
+        "ais_bench/benchmark/tasks/utils.py": "2286b919176884332f7a430326ccf139d292568ad6b370379ae0f46a0ff264f3",
+        "ais_bench/benchmark/utils/config/message_constants.py": "9153d7a2bb141ffb680ced520a9d9a60760f09b909e368ec7e6503ed7570cb24"
+      },
+      "launch_fingerprints": []
+    },
+    {
+      "tool": "guidellm",
+      "github": "https://github.com/vllm-project/guidellm",
+      "git_head": null,
+      "git_available": false,
+      "key_source_files_sha256": {},
+      "launch_fingerprints": [
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "9a7e2e39b385c063d3cef170db77a4ef103db6bc131d90abf18d7e4fdd69a5e9"
+        }
+      ]
+    },
+    {
+      "tool": "aiperf",
+      "github": "https://github.com/ai-dynamo/aiperf",
+      "git_head": null,
+      "git_available": false,
+      "key_source_files_sha256": {},
+      "launch_fingerprints": [
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "a91bacbcd5b82109bc7f971deb317e81f91a3f5437da6ead23137ef1f73a2fea"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "a91bacbcd5b82109bc7f971deb317e81f91a3f5437da6ead23137ef1f73a2fea"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "a91bacbcd5b82109bc7f971deb317e81f91a3f5437da6ead23137ef1f73a2fea"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "a91bacbcd5b82109bc7f971deb317e81f91a3f5437da6ead23137ef1f73a2fea"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "a91bacbcd5b82109bc7f971deb317e81f91a3f5437da6ead23137ef1f73a2fea"
+        }
+      ]
+    },
+    {
+      "tool": "vllm",
+      "github": "https://github.com/vllm-project/vllm",
+      "git_head": null,
+      "git_available": false,
+      "key_source_files_sha256": {},
+      "launch_fingerprints": [
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "7783ed8ec498786c598f33221b6c8a2f3f55431591dca1fe9591f75350c2e84c"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "7783ed8ec498786c598f33221b6c8a2f3f55431591dca1fe9591f75350c2e84c"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "7783ed8ec498786c598f33221b6c8a2f3f55431591dca1fe9591f75350c2e84c"
+        },
+        {
+          "source_commit": null,
+          "source_manifest_sha256": "7783ed8ec498786c598f33221b6c8a2f3f55431591dca1fe9591f75350c2e84c"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "aiperf-c1-attempt2",
+      "tool": "aiperf",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 7196.43896875,
+          "p99": 9625.07290706
+        },
+        "tpot_ms": {
+          "mean": 26.899370015686273,
+          "p99": 31.517002568627447
+        },
+        "itl_ms": {
+          "mean": 30.63914842657733,
+          "p99": 91.43244189999983
+        },
+        "e2e_ms": {
+          "mean": 14055.778322749999,
+          "p99": 16853.259429119997
+        },
+        "duration": 112.549466624,
+        "request_throughput": 0.0710154340683478,
+        "output_token_throughput": 18.179951121497037
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "4c966bd2e3f6d94a9b32ead3df342bfc682f776d1517bb06428268441606133c",
+        "boundary": "保存的原始 SSE 最终 usage；没有以本地 tokenizer 或上限替代"
+      },
+      "manifest_sha256": "8fa75a50d66067691421eefcf3acdbae7245fae7444335adb6b29621bea5242e",
+      "normalized_sha256": "86557bd1675ff2e3454d9cc401ebe86cf3b991e606c967d4c357ee07e21d8a37",
+      "harness_command_sha256": "ac49bcfc11c68f7d14a648c1f2ed88ac1b8ffb60ce90995ec8c9ba6aa20a5f80"
+    },
+    {
+      "id": "aiperf-c2",
+      "tool": "aiperf",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 18347.185338625,
+          "p99": 27088.450679629997
+        },
+        "tpot_ms": {
+          "mean": 36.148481249999996,
+          "p99": 47.30342947058823
+        },
+        "itl_ms": {
+          "mean": 41.17414949748744,
+          "p99": 148.80741249999983
+        },
+        "e2e_ms": {
+          "mean": 27565.048057375,
+          "p99": 37067.72150294
+        },
+        "duration": 114.904674048,
+        "request_throughput": 0.06960203444658626,
+        "output_token_throughput": 17.818120818326083
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "8ddbe104dbc9372e773aa073ff1dee4536ec9faea99b9be41257b12343148a47",
+        "boundary": "保存的原始 SSE 最终 usage；没有以本地 tokenizer 或上限替代"
+      },
+      "manifest_sha256": "600864f2cd3187eaf79f6df5285676ec3eb8ea2a76d420e2f08919371cd2da12",
+      "normalized_sha256": "e67bf854fcb351042785857767465b74bac6de1738b1e2b091a728156460334d",
+      "harness_command_sha256": "16b4da6312919b1561c63854f08e5f565e4ec79f1cf090996c7366fd2415095b"
+    },
+    {
+      "id": "aiperf-c4",
+      "tool": "aiperf",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 36941.920828124996,
+          "p99": 56334.25735006
+        },
+        "tpot_ms": {
+          "mean": 31.66362410147059,
+          "p99": 39.456515512980395
+        },
+        "itl_ms": {
+          "mean": 36.06576949581239,
+          "p99": 104.72340389999962
+        },
+        "e2e_ms": {
+          "mean": 45016.144973999995,
+          "p99": 65093.413806309996
+        },
+        "duration": 104.645078784,
+        "request_throughput": 0.07644501771412616,
+        "output_token_throughput": 19.5699245348163
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "8739728d7176c8066770e69143b16ee16a173f8d8ccb2e7fc1b66186b22683d6",
+        "boundary": "保存的原始 SSE 最终 usage；没有以本地 tokenizer 或上限替代"
+      },
+      "manifest_sha256": "dcc95fd11d3de6783bd4e78094322a382cb4be2dc953e5ce3cb5636128da27ae",
+      "normalized_sha256": "13a423553bd3b2f5c31a83eebd5f77dcf32f4a0aa7910f05d18c6a27098def9e",
+      "harness_command_sha256": "2da10b903a6f8c4e39d6625f8fd65abdc87851933b9273008e2137d873c6061e"
+    },
+    {
+      "id": "aiperf-c8",
+      "tool": "aiperf",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 53697.132473875,
+          "p99": 91684.99052642999
+        },
+        "tpot_ms": {
+          "mean": 31.264819954411767,
+          "p99": 38.75250345588235
+        },
+        "itl_ms": {
+          "mean": 35.6115202160804,
+          "p99": 122.54774139999994
+        },
+        "e2e_ms": {
+          "mean": 61669.661562249996,
+          "p99": 99567.86594892999
+        },
+        "duration": 100.36871603200001,
+        "request_throughput": 0.07968057809215573,
+        "output_token_throughput": 20.398227991591867
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "bc54ca1a8c0f8a8fdea7d8f50f7503080ddefaa5f94c887c13aa0c8ec7f71bc1",
+        "boundary": "保存的原始 SSE 最终 usage；没有以本地 tokenizer 或上限替代"
+      },
+      "manifest_sha256": "175880bd8f3eb9dae4aa3a04a8f29b1022ca1d904c3c834e4aab2dc0da32adaf",
+      "normalized_sha256": "fbbbce72605e37fb62c33d8f6c267bf25ffd9d82ef1c45264defa6aa1cf2d2a6",
+      "harness_command_sha256": "b6bc03745f9d6f0d7f8c08c12e44f07cc572e919e77dd3e4146173e0e4076b9f"
+    },
+    {
+      "id": "aisbench-c1-attempt2",
+      "tool": "aisbench",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 5996.8,
+          "p99": 8232.1
+        },
+        "tpot_ms": {
+          "mean": 24.2,
+          "p99": 28.4
+        },
+        "itl_ms": {
+          "mean": 27.3,
+          "p99": 93.8
+        },
+        "e2e_ms": {
+          "mean": 12173.8,
+          "p99": 15479.0
+        },
+        "duration": 97.4218084,
+        "request_throughput": 0.0821,
+        "output_token_throughput": 21.022
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "812475095ff02ed89b0dbe690afa39f9a6a3f828a7d4b0cfa70d2d6174f0b228",
+        "boundary": "原生逐请求 details token 字段；mock-chat/fixed-prompt 仅为结果分组标签"
+      },
+      "manifest_sha256": "ee75bf6a6c96c789b268946e11fef90e8d0189b1b6da07be6f6ded2e17c2d9d8",
+      "normalized_sha256": "f942bc271fcdad4d49545209d295461a14098a184342e01943cacd2a202bafa7",
+      "harness_command_sha256": "820483787d8c0453ed4bdd923e23f6ce20a5201d7c8ff996d934a315ad25139e"
+    },
+    {
+      "id": "aisbench-c2",
+      "tool": "aisbench",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 14707.3,
+          "p99": 24842.9
+        },
+        "tpot_ms": {
+          "mean": 29.4,
+          "p99": 43.5
+        },
+        "itl_ms": {
+          "mean": 33.2,
+          "p99": 126.0
+        },
+        "e2e_ms": {
+          "mean": 22199.9,
+          "p99": 32967.0
+        },
+        "duration": 93.3776806,
+        "request_throughput": 0.0857,
+        "output_token_throughput": 21.9324
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "4199c6bce2af40f0fa4559f94dae4af54e5f94d8f1f2395e3ce5e08be124f119",
+        "boundary": "原生逐请求 details token 字段；mock-chat/fixed-prompt 仅为结果分组标签"
+      },
+      "manifest_sha256": "910b8334e50d5e26f8e63951d8846a8e1e81a9657e6d848ea835ba2fc9866d3c",
+      "normalized_sha256": "ed5f82e31c3cd8b6b22a7a630aaed3c56adbaee96868d7894f42cc20423c770c",
+      "harness_command_sha256": "44d328624bc5ca48a464355d99b95f506f46fab9d3742a7262f422780c1abff3"
+    },
+    {
+      "id": "aisbench-c4",
+      "tool": "aisbench",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 33660.4,
+          "p99": 48993.3
+        },
+        "tpot_ms": {
+          "mean": 30.4,
+          "p99": 37.9
+        },
+        "itl_ms": {
+          "mean": 34.3,
+          "p99": 118.0
+        },
+        "e2e_ms": {
+          "mean": 41417.3,
+          "p99": 56678.4
+        },
+        "duration": 97.83807610000001,
+        "request_throughput": 0.0818,
+        "output_token_throughput": 20.9325
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "7c605fb74528034cc951481419bddfcec5fe26c9adfc600d19b375d82e821b02",
+        "boundary": "原生逐请求 details token 字段；mock-chat/fixed-prompt 仅为结果分组标签"
+      },
+      "manifest_sha256": "894e19010e0ae66501b117692e9fa67a23d6d835a09bccb0039d1324b2396771",
+      "normalized_sha256": "033c24f993114c9754ecab18e7d3b6a4322bb4ee4fda47d0dc8e53aeb5dcfd14",
+      "harness_command_sha256": "a37a946dadaaf0e6f70dadf914356804570cfbb952bcb17cea75be51da4d4c9e"
+    },
+    {
+      "id": "aisbench-c8",
+      "tool": "aisbench",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 58652.3,
+          "p99": 100268.1
+        },
+        "tpot_ms": {
+          "mean": 33.7,
+          "p99": 44.1
+        },
+        "itl_ms": {
+          "mean": 38.0,
+          "p99": 160.9
+        },
+        "e2e_ms": {
+          "mean": 67239.7,
+          "p99": 106831.3
+        },
+        "duration": 107.5727759,
+        "request_throughput": 0.0744,
+        "output_token_throughput": 19.0383
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "fe000f5ff64392469256508a1314e9eb5d61858ebb125efa72f54d8ab829a058",
+        "boundary": "原生逐请求 details token 字段；mock-chat/fixed-prompt 仅为结果分组标签"
+      },
+      "manifest_sha256": "3b51fab0b8f802c4274cc6c7d5e1ed61f43072ef54fe863238c9255911170eef",
+      "normalized_sha256": "ad3ef4998bae83d9ed0d86819cc1d0aa2f5719fd5556fa5dd5d9c886800adb97",
+      "harness_command_sha256": "c8c4ab8b55d0d876924fb5fcf6595e4ae25a5fe7717a0007ae24f83234a4ea08"
+    },
+    {
+      "id": "evalscope-c1",
+      "tool": "evalscope",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 4969.76,
+          "p99": 5992.71
+        },
+        "tpot_ms": {
+          "mean": 22.84,
+          "p99": 25.06
+        },
+        "itl_ms": {
+          "mean": 25.9,
+          "p99": 83.87
+        },
+        "e2e_ms": {
+          "mean": 10794.7,
+          "p99": 12380.0
+        },
+        "duration": 86.3623,
+        "request_throughput": 0.0926,
+        "output_token_throughput": 23.7141
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "a3fd0912d130db12aa91914fc732a319f503732db32c58effc7c374168284785",
+        "boundary": "原生 SQLite 逐请求 usage 导出；未保存原始 SSE"
+      },
+      "manifest_sha256": "9410193df4c3262115db31bfe75b99cd55e8944633b6588872508aa268347744",
+      "normalized_sha256": "6d182902616979a9ca25828073acf53ee702a5bc20f05f869f990211dd659700",
+      "harness_command_sha256": "95819a26b704032eabe3e00738db4d26b42aa2cf61593e55561c7014da7b9d04"
+    },
+    {
+      "id": "evalscope-c2-attempt2",
+      "tool": "evalscope",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 15550.5,
+          "p99": 23937.66
+        },
+        "tpot_ms": {
+          "mean": 29.68,
+          "p99": 35.76
+        },
+        "itl_ms": {
+          "mean": 33.65,
+          "p99": 108.97
+        },
+        "e2e_ms": {
+          "mean": 23118.2,
+          "p99": 32460.0
+        },
+        "duration": 97.1046,
+        "request_throughput": 0.0824,
+        "output_token_throughput": 21.0907
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "fa886d1c627fdf72105641ce619a86a9ae9a444723477a228e0595a4dc020b4a",
+        "boundary": "原生 SQLite 逐请求 usage 导出；未保存原始 SSE"
+      },
+      "manifest_sha256": "9575ac04584249278db796f11a89705338748bf0e67b1216b75f47ebdf25d95c",
+      "normalized_sha256": "ca9bad1e3729b2e6cc4a3ff8d1328b953f74f88bd1de0ab4c9b4a4935de6107e",
+      "harness_command_sha256": "2f7d939b07935229f60158e71ef331494b56c78f3a5f2a773cd23751bf42f8a0"
+    },
+    {
+      "id": "evalscope-c4",
+      "tool": "evalscope",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 34174.47,
+          "p99": 49481.89
+        },
+        "tpot_ms": {
+          "mean": 32.37,
+          "p99": 40.17
+        },
+        "itl_ms": {
+          "mean": 36.71,
+          "p99": 134.47
+        },
+        "e2e_ms": {
+          "mean": 42428.7,
+          "p99": 59480.0
+        },
+        "duration": 99.8581,
+        "request_throughput": 0.0801,
+        "output_token_throughput": 20.5091
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "642a8421e77ff7385c55d634fe753bcf8520f479ba325ecf396be695c0d93444",
+        "boundary": "原生 SQLite 逐请求 usage 导出；未保存原始 SSE"
+      },
+      "manifest_sha256": "339121716cb8605da78ddea73c9c4c9d36af060403103c7f1eab888ff7c2d3bf",
+      "normalized_sha256": "658355ec4fdca8ac2fb783bb27088b1dee95033739087cff870dbea224e82a99",
+      "harness_command_sha256": "e62c4da0be565f86a664861511381172dec46c680e383d01401060807a997036"
+    },
+    {
+      "id": "evalscope-c8",
+      "tool": "evalscope",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 49901.34,
+          "p99": 86573.82
+        },
+        "tpot_ms": {
+          "mean": 30.05,
+          "p99": 38.53
+        },
+        "itl_ms": {
+          "mean": 34.08,
+          "p99": 122.11
+        },
+        "e2e_ms": {
+          "mean": 57564.0,
+          "p99": 93600.0
+        },
+        "duration": 93.6031,
+        "request_throughput": 0.0855,
+        "output_token_throughput": 21.8796
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "e794c56f59f2db5212d7e1ae6acb1a16c8287a48a46999a39275e13fd7db8b72",
+        "boundary": "原生 SQLite 逐请求 usage 导出；未保存原始 SSE"
+      },
+      "manifest_sha256": "ae9fa85215dc71320f0b5315bba152094f4a80365b74d66930cad2acfe558ff1",
+      "normalized_sha256": "36134920181643cb8400bddfcaa594436893f47aebc36d4f3e607069c53da8ac",
+      "harness_command_sha256": "76a7c15a79e1b929666548d24fa17774bcfd9777205ed9838fd4b52e2505892c"
+    },
+    {
+      "id": "guidellm-c1",
+      "tool": "guidellm",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 5920.167684555054,
+          "p99": 8333.90212059021
+        },
+        "tpot_ms": {
+          "mean": 26.02883881213618,
+          "p99": 29.79869375041887
+        },
+        "itl_ms": {
+          "mean": null,
+          "p99": null
+        },
+        "e2e_ms": {
+          "mean": 12564.045310020447,
+          "p99": 15952.374935150146
+        },
+        "duration": 100.5343849658966,
+        "request_throughput": 0.0795747644222797,
+        "output_token_throughput": 22.21276255549503
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "11a4ffe9b3228c745e4b6ca9aac92a1684251a96fdeb631884bad93f516a6ebf",
+        "boundary": "原生请求对象 input/output_metrics，formatter 优先解析 server usage；未保存原始 SSE",
+        "request_interval_peak_concurrency": 1
+      },
+      "manifest_sha256": "a0318defd0d55a0ef21718e7e862dfa6f22f958cabaca87496424a4b9c0836f6",
+      "normalized_sha256": "d8436b6b88e8dd47a7fe19955d9019e4c5c22ae1bcb014d89ab016a77e2c9796",
+      "harness_command_sha256": "ecc8ea38baef81321c528efa898a06a7bfa6b7d20bb389941330ade502c4e183"
+    },
+    {
+      "id": "guidellm-c2-attempt2",
+      "tool": "guidellm",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 14640.457540750504,
+          "p99": 23134.362936019897
+        },
+        "tpot_ms": {
+          "mean": 30.974250798131905,
+          "p99": 44.24672500759947
+        },
+        "itl_ms": {
+          "mean": null,
+          "p99": null
+        },
+        "e2e_ms": {
+          "mean": 22547.79627919197,
+          "p99": 31804.63218688965
+        },
+        "duration": 94.94733190536499,
+        "request_throughput": 0.08425723861280995,
+        "output_token_throughput": 23.630691719986583
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "d277d8ef7044f06d9d3d244f5052026175c4e91c169e725bbbbc245f4d882895",
+        "boundary": "原生请求对象 input/output_metrics，formatter 优先解析 server usage；未保存原始 SSE",
+        "request_interval_peak_concurrency": 2
+      },
+      "manifest_sha256": "080eb11a5a25e7b6445b000df06dae3b4f6c08d34e6acb6d42faaddb2e102963",
+      "normalized_sha256": "fa7021fa8860bfa7491ddf9bb1fcbd14d312ad08f9d6f912bd7daa253df8dd9e",
+      "harness_command_sha256": "50230e307778827be2d694b521ee4f096126f6848ce5dd915e41b68a7e04e557"
+    },
+    {
+      "id": "guidellm-c4-attempt2",
+      "tool": "guidellm",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 31603.144466876984,
+          "p99": 44381.2689781189
+        },
+        "tpot_ms": {
+          "mean": 31.369433566635735,
+          "p99": 42.182023852479226
+        },
+        "itl_ms": {
+          "mean": null,
+          "p99": null
+        },
+        "e2e_ms": {
+          "mean": 39610.88240146637,
+          "p99": 51491.9228553772
+        },
+        "duration": 96.25284600257874,
+        "request_throughput": 0.08311442551824047,
+        "output_token_throughput": 23.281875169353896
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "613b63f76fb9ac79e5f2ced73078e9dca364b592d4c36ee18aa1d70e3b6f1d29",
+        "boundary": "原生请求对象 input/output_metrics，formatter 优先解析 server usage；未保存原始 SSE",
+        "request_interval_peak_concurrency": 4
+      },
+      "manifest_sha256": "56ebeec40c341c612f72b15fc90dc53f8d75b8e0dc3012605bde0d7b8f6f5088",
+      "normalized_sha256": "4cd92b0ffff4658889300418b575f9de1588ffdbdfbfe1afa1711f378597bbcf",
+      "harness_command_sha256": "091ff20f7929701b6da52a6ddc7549374358552bd3a8af8a666ddf53fcd131ae"
+    },
+    {
+      "id": "guidellm-c8",
+      "tool": "guidellm",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 51747.67106771469,
+          "p99": 91660.50696372986
+        },
+        "tpot_ms": {
+          "mean": 31.47148186085271,
+          "p99": 36.84177679174087
+        },
+        "itl_ms": {
+          "mean": null,
+          "p99": null
+        },
+        "e2e_ms": {
+          "mean": 59781.8988263607,
+          "p99": 98069.80109214783
+        },
+        "duration": 98.12572813034058,
+        "request_throughput": 0.08152805744660142,
+        "output_token_throughput": 23.157502903404144
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "1a1d149471841de9b01f6dcaa4680ab4a4fb5f33fd990f3590d11c1a563eec82",
+        "boundary": "原生请求对象 input/output_metrics，formatter 优先解析 server usage；未保存原始 SSE",
+        "request_interval_peak_concurrency": 8
+      },
+      "manifest_sha256": "1013246f7b99813c49246e94a7542bf6b5ad0176042a7dff228529a88d9a392a",
+      "normalized_sha256": "c704e3778bf278173d49fec9269b779af6eea6bb40e5b90a354fce9ee9695c77",
+      "harness_command_sha256": "078788f838d8e4d876eaaa12db1d194e5af22c5f35a63b9a788e1bc04696de1b"
+    },
+    {
+      "id": "ours-c1-attempt2",
+      "tool": "ours",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 8.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0,
+        "requested": 8
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 5943.337797,
+          "p99": 7001.976375
+        },
+        "tpot_ms": {
+          "mean": 28.595112254411767,
+          "p99": 32.42443594901961
+        },
+        "itl_ms": {
+          "mean": 32.57064712395308,
+          "p99": 105.726041
+        },
+        "e2e_ms": {
+          "mean": 13241.360510625,
+          "p99": 14471.637542
+        },
+        "duration": 106.015861668,
+        "request_throughput": 0.07546040634044796,
+        "output_token_throughput": 19.317864023154677
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "08625dc04ff4065f4165873f0a73c602ea44b7d43f2bb56279a6b1c3aa5c5d71",
+        "boundary": "正式 SQLite/ResultReader 逐 Turn 服务 usage，另做独立事实复算"
+      },
+      "manifest_sha256": "425b05839808b951c241ef58e39df12caa083ef963425ac0ae44e121299909be",
+      "normalized_sha256": "e715a4a63e70526c4abfd68c268bff3d4ff0c26556ce7b4a7df3933af614b63a",
+      "harness_command_sha256": "9cfb0667f236b26f677a0f47a066dacd6c8dd6bbbb458fc540cf51bb33b8b22a",
+      "independent_fact_checks": {
+        "passed": true,
+        "count": 81,
+        "failed": 0
+      },
+      "client_request_overlap": {
+        "profile": "ours-c1-attempt2",
+        "source": "per-request.json",
+        "source_sha256": "08625dc04ff4065f4165873f0a73c602ea44b7d43f2bb56279a6b1c3aa5c5d71",
+        "method": "Sweep half-open [started_ns, response_completed_ns) client request intervals; process endings before starts at equal timestamps. Time-weighted active count equals summed request durations divided by earliest start to latest completion.",
+        "scope": "Client active request intervals; this does not establish server execution concurrency.",
+        "requests": 8,
+        "all_requests_succeeded": true,
+        "all_prompt_tokens": 1024,
+        "all_completion_tokens": 256,
+        "total_prompt_tokens": 8192,
+        "total_completion_tokens": 2048,
+        "peak_active_requests": 1,
+        "time_weighted_active_requests": 0.9993485951257407,
+        "window_duration_seconds": 105.999932958,
+        "summed_active_duration_seconds": 105.930884085,
+        "request_timeout_seconds": 60,
+        "fact_verification": "fact-validation.json",
+        "fact_verification_passed": true,
+        "fact_verification_checks": 81
+      }
+    },
+    {
+      "id": "ours-c2",
+      "tool": "ours",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 8.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0,
+        "requested": 8
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 15108.929547,
+          "p99": 20445.743708
+        },
+        "tpot_ms": {
+          "mean": 30.149106515196078,
+          "p99": 40.07273709019608
+        },
+        "itl_ms": {
+          "mean": 34.34069083807926,
+          "p99": 125.49
+        },
+        "e2e_ms": {
+          "mean": 22802.945994875,
+          "p99": 28653.597875
+        },
+        "duration": 95.743778751,
+        "request_throughput": 0.08355634281790288,
+        "output_token_throughput": 21.390423761383136
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "c49e38e6ad8481f4fcc686ff4a4f1c1b0494f624edb058ce05ff9e4fe2405e63",
+        "boundary": "正式 SQLite/ResultReader 逐 Turn 服务 usage，另做独立事实复算"
+      },
+      "manifest_sha256": "c8c1433f9b9a840f08b6a7748c590fe2a4bbd8b3866c17fee6a85b33f0dc3cb3",
+      "normalized_sha256": "d41a0d494ced5e2304134203000187e6514c369f6624b7880fa0fb275e54e5c2",
+      "harness_command_sha256": "3a7f255a1ecee5f83b932acacbd16ce8ed1ac45e8d23083b3d2362ef851cbe87",
+      "independent_fact_checks": {
+        "passed": true,
+        "count": 81,
+        "failed": 0
+      },
+      "client_request_overlap": {
+        "profile": "ours-c2",
+        "source": "per-request.json",
+        "source_sha256": "c49e38e6ad8481f4fcc686ff4a4f1c1b0494f624edb058ce05ff9e4fe2405e63",
+        "method": "Sweep half-open [started_ns, response_completed_ns) client request intervals; process endings before starts at equal timestamps. Time-weighted active count equals summed request durations divided by earliest start to latest completion.",
+        "scope": "Client active request intervals; this does not establish server execution concurrency.",
+        "requests": 8,
+        "all_requests_succeeded": true,
+        "all_prompt_tokens": 1024,
+        "all_completion_tokens": 256,
+        "total_prompt_tokens": 8192,
+        "total_completion_tokens": 2048,
+        "peak_active_requests": 2,
+        "time_weighted_active_requests": 1.9054278995825975,
+        "window_duration_seconds": 95.738898333,
+        "summed_active_duration_seconds": 182.42356795900002,
+        "request_timeout_seconds": 60,
+        "fact_verification": "fact-validation.json",
+        "fact_verification_passed": true,
+        "fact_verification_checks": 81
+      }
+    },
+    {
+      "id": "ours-c4",
+      "tool": "ours",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 8.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0,
+        "requested": 8
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 30313.431359374998,
+          "p99": 41197.1855
+        },
+        "tpot_ms": {
+          "mean": 29.63024275,
+          "p99": 36.84269722352941
+        },
+        "itl_ms": {
+          "mean": 33.74969023450585,
+          "p99": 117.225792
+        },
+        "e2e_ms": {
+          "mean": 37876.792531374995,
+          "p99": 48331.043042
+        },
+        "duration": 93.060002209,
+        "request_throughput": 0.08596604137224387,
+        "output_token_throughput": 22.00730659129443
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "bf29251bb2bebd273be1f632a8eb83fbf8c4a57761e3c4c383167813e0449f78",
+        "boundary": "正式 SQLite/ResultReader 逐 Turn 服务 usage，另做独立事实复算"
+      },
+      "manifest_sha256": "bec275ac33b7654da63ffd933c9068e9d693029b4bf1f2c8d52100777603a2db",
+      "normalized_sha256": "f213a839db8daf3bb48efed153861158dbd0ebb4a9ae3811e5d772aa78967082",
+      "harness_command_sha256": "d5977cde7378f3e029a88bdd1c62667637677b2d3531962c7cab865cd4720260",
+      "independent_fact_checks": {
+        "passed": true,
+        "count": 81,
+        "failed": 0
+      },
+      "client_request_overlap": {
+        "profile": "ours-c4",
+        "source": "per-request.json",
+        "source_sha256": "bf29251bb2bebd273be1f632a8eb83fbf8c4a57761e3c4c383167813e0449f78",
+        "method": "Sweep half-open [started_ns, response_completed_ns) client request intervals; process endings before starts at equal timestamps. Time-weighted active count equals summed request durations divided by earliest start to latest completion.",
+        "scope": "Client active request intervals; this does not establish server execution concurrency.",
+        "requests": 8,
+        "all_requests_succeeded": true,
+        "all_prompt_tokens": 1024,
+        "all_completion_tokens": 256,
+        "total_prompt_tokens": 8192,
+        "total_completion_tokens": 2048,
+        "peak_active_requests": 4,
+        "time_weighted_active_requests": 3.2563411297156843,
+        "window_duration_seconds": 93.053623125,
+        "summed_active_duration_seconds": 303.014340251,
+        "request_timeout_seconds": 300,
+        "fact_verification": "fact-validation.json",
+        "fact_verification_passed": true,
+        "fact_verification_checks": 81
+      }
+    },
+    {
+      "id": "ours-c8",
+      "tool": "ours",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8.0,
+        "succeeded": 8.0,
+        "failed": 0.0,
+        "cancelled": 0.0,
+        "attempts": 8.0,
+        "input_tokens": 8192.0,
+        "output_tokens": 2048.0,
+        "requested": 8
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 49866.113677,
+          "p99": 87613.942458
+        },
+        "tpot_ms": {
+          "mean": 29.86844101372549,
+          "p99": 36.62047058823529
+        },
+        "itl_ms": {
+          "mean": 34.02100483975435,
+          "p99": 112.656583
+        },
+        "e2e_ms": {
+          "mean": 57490.097515625,
+          "p99": 94581.627375
+        },
+        "duration": 94.601765584,
+        "request_throughput": 0.08456501790018431,
+        "output_token_throughput": 21.648644582447183
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "1c5b5adfe11ae4158cbdd09c3be1fd318df5767135527e0038d04a40f885d3dc",
+        "boundary": "正式 SQLite/ResultReader 逐 Turn 服务 usage，另做独立事实复算"
+      },
+      "manifest_sha256": "054d2528d7c6bcd66daaf5cc6cb7d6d0f79e7610601c4b8ade2cd59a7cf0ca51",
+      "normalized_sha256": "9429b580c82d4ef13b6fbeeefb0e9b52e6429e08c9a595578a025b4ac609d33f",
+      "harness_command_sha256": "5e8530fdcff440988971b023975d3347e7f4387e954ae4b723fb321c2711b628",
+      "independent_fact_checks": {
+        "passed": true,
+        "count": 81,
+        "failed": 0
+      },
+      "client_request_overlap": {
+        "profile": "ours-c8",
+        "source": "per-request.json",
+        "source_sha256": "1c5b5adfe11ae4158cbdd09c3be1fd318df5767135527e0038d04a40f885d3dc",
+        "method": "Sweep half-open [started_ns, response_completed_ns) client request intervals; process endings before starts at equal timestamps. Time-weighted active count equals summed request durations divided by earliest start to latest completion.",
+        "scope": "Client active request intervals; this does not establish server execution concurrency.",
+        "requests": 8,
+        "all_requests_succeeded": true,
+        "all_prompt_tokens": 1024,
+        "all_completion_tokens": 256,
+        "total_prompt_tokens": 8192,
+        "total_completion_tokens": 2048,
+        "peak_active_requests": 8,
+        "time_weighted_active_requests": 4.862674396953942,
+        "window_duration_seconds": 94.581858167,
+        "summed_active_duration_seconds": 459.92078012499996,
+        "request_timeout_seconds": 300,
+        "fact_verification": "fact-validation.json",
+        "fact_verification_passed": true,
+        "fact_verification_checks": 81
+      }
+    },
+    {
+      "id": "vllm-c1",
+      "tool": "vllm",
+      "concurrency": 1,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 5655.762952985242,
+          "p99": 8039.181789981667
+        },
+        "tpot_ms": {
+          "mean": 22.86104338286974,
+          "p99": 24.49405211673173
+        },
+        "itl_ms": {
+          "mean": 25.923527631983205,
+          "p99": 75.78367089154197
+        },
+        "e2e_ms": {
+          "mean": 11485.329015617026,
+          "p99": 13867.760611537378
+        },
+        "duration": 91.8881482500583,
+        "request_throughput": 0.08706237041831916,
+        "output_token_throughput": 22.287966827089704
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "9d39224ae0bfec80d641f602987586afdeb10918a724490f623c619e934cb46f",
+        "boundary": "原生 RequestFuncOutput；Chat transport 收到 usage 时覆盖 prompt_len/output_tokens，readiness 单独排除；未保存原始 SSE"
+      },
+      "manifest_sha256": "dc9c17690afcf01a70274bf7f230d12c78508289034d801a2d7a2974939528a0",
+      "normalized_sha256": "57ec2f3a155b0ca4bd2a7961b09b342de4a572bd65bc8dfabecd0ccd20bd9a9b",
+      "harness_command_sha256": "2e2c19ec1b8ac313e290b3345f1aa3920dd50f53a9182e88ddf19e0f466aa0be"
+    },
+    {
+      "id": "vllm-c2",
+      "tool": "vllm",
+      "concurrency": 2,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 14570.639739526086,
+          "p99": 17624.57202340942
+        },
+        "tpot_ms": {
+          "mean": 31.574578615197655,
+          "p99": 37.57823839150917
+        },
+        "itl_ms": {
+          "mean": 35.80433328681548,
+          "p99": 140.55108412634576
+        },
+        "e2e_ms": {
+          "mean": 22622.15728640149,
+          "p99": 26686.45544040017
+        },
+        "duration": 95.29390483396128,
+        "request_throughput": 0.08395080476489114,
+        "output_token_throughput": 21.491406019812132
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "5f663b684827b4c5e9d5f7d13bba01980484241c83cfde7aee98a04f266bad5c",
+        "boundary": "原生 RequestFuncOutput；Chat transport 收到 usage 时覆盖 prompt_len/output_tokens，readiness 单独排除；未保存原始 SSE"
+      },
+      "manifest_sha256": "e3830d09baf9164393a7ec139abd66897738c9e10f46f8e72e5c3e259205ed2e",
+      "normalized_sha256": "1cceb68182282021972d8a65d2d7554f17cd5bc6948d75c24336c2479b434154",
+      "harness_command_sha256": "e595d1717921f90e1329b21717f73d96a903b03f1116c9d70bfed8e362953500"
+    },
+    {
+      "id": "vllm-c4",
+      "tool": "vllm",
+      "concurrency": 4,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 29998.465869750362,
+          "p99": 39748.37646213826
+        },
+        "tpot_ms": {
+          "mean": 29.209914256866533,
+          "p99": 38.15458966819021
+        },
+        "itl_ms": {
+          "mean": 33.12290337191933,
+          "p99": 107.32356453081582
+        },
+        "e2e_ms": {
+          "mean": 37446.99400525133,
+          "p99": 49377.05456877011
+        },
+        "duration": 89.58213391702157,
+        "request_throughput": 0.08930352125134981,
+        "output_token_throughput": 22.861701440345552
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "76b682f0ddec0c794255b4aa35c9775e785332ea5c7d2faca0b01ae13755aa6a",
+        "boundary": "原生 RequestFuncOutput；Chat transport 收到 usage 时覆盖 prompt_len/output_tokens，readiness 单独排除；未保存原始 SSE"
+      },
+      "manifest_sha256": "d7842f806a369db16a86ec036ad4b29e62aa3db13699ea1b3733b507d1d6d1cc",
+      "normalized_sha256": "2549527ae5105b1552f4612ad034fadc11c4d1168633bb5dbcdae4c11a20bc68",
+      "harness_command_sha256": "46a64f85d1bf58ee2878e7129a05e333deb6c54099f4649c58969dc9fc82b79e"
+    },
+    {
+      "id": "vllm-c8",
+      "tool": "vllm",
+      "concurrency": 8,
+      "status": "completed",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8192,
+        "output_tokens": 2048
+      },
+      "metrics": {
+        "ttft_ms": {
+          "mean": 48426.04810936609,
+          "p99": 84452.56949619157
+        },
+        "tpot_ms": {
+          "mean": 29.254896589726048,
+          "p99": 31.930788937006508
+        },
+        "itl_ms": {
+          "mean": 33.17388588613859,
+          "p99": 103.0399817507714
+        },
+        "e2e_ms": {
+          "mean": 55886.046739746234,
+          "p99": 91590.20351913874
+        },
+        "duration": 92.30716649990063,
+        "request_throughput": 0.08666716034457207,
+        "output_token_throughput": 22.18679304821045
+      },
+      "usage_audit": {
+        "count": 8,
+        "expected_count": 8,
+        "input_min": 1024,
+        "input_max": 1024,
+        "output_min": 256,
+        "output_max": 256,
+        "anomalies": 0,
+        "input_sum": 8192,
+        "output_sum": 2048,
+        "passed": true,
+        "source_sha256": "138f85262bbc1863937788081f7fc53fe09b958c293fe6f12faefd0cc5d5ece2",
+        "boundary": "原生 RequestFuncOutput；Chat transport 收到 usage 时覆盖 prompt_len/output_tokens，readiness 单独排除；未保存原始 SSE"
+      },
+      "manifest_sha256": "7bb411ef898ecb5e67eba2b6900c90416823d918a20dabe00b744cc348433f22",
+      "normalized_sha256": "c8cedb815597ab4eda8227068d28d87a986e973ca35450b1a8b82eddebcb4753",
+      "harness_command_sha256": "268efe8509004d54067b532787aa74aafc1e40558627286fc8225c6b0302581e"
+    }
+  ],
+  "excluded_attempts": [
+    {
+      "id": "aiperf-c1",
+      "tool": "aiperf",
+      "status": "failed",
+      "reason": "invalid workload: native CLI converted reasoning_effort string none to null; actual output includes reasoning and prompt usage is 1022 rather than 1024",
+      "counts": {
+        "submitted": 8,
+        "succeeded": 8,
+        "failed": 0,
+        "input_tokens": 8176,
+        "output_tokens": 2048
+      }
+    },
+    {
+      "id": "aisbench-c1",
+      "tool": "aisbench",
+      "status": "failed",
+      "reason": "initial launcher inherited USE_TORCH=0; the native CLI failed importing LRScheduler before measured requests; rerun with normal Torch environment",
+      "counts": null
+    },
+    {
+      "id": "evalscope-c2",
+      "tool": "evalscope",
+      "status": "cancelled",
+      "reason": "owned harness process group was interrupted to restart with a durable TMPDIR and normal Torch environment; this partial attempt is excluded, native artifacts retained",
+      "counts": null
+    },
+    {
+      "id": "guidellm-c2",
+      "tool": "guidellm",
+      "status": "failed",
+      "reason": "native terminal request counts do not cover the full corpus successfully",
+      "counts": {
+        "submitted": 7,
+        "succeeded": 7,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 7168,
+        "output_tokens": 1792
+      }
+    },
+    {
+      "id": "guidellm-c4",
+      "tool": "guidellm",
+      "status": "failed",
+      "reason": "native terminal request counts do not cover the full corpus successfully",
+      "counts": {
+        "submitted": 7,
+        "succeeded": 7,
+        "failed": 0,
+        "incomplete": 0,
+        "input_tokens": 7168,
+        "output_tokens": 1792
+      }
+    },
+    {
+      "id": "ours-c1",
+      "tool": "ours",
+      "status": "failed",
+      "reason": "initial launcher inherited a deleted context-mode TMPDIR; uv failed before production CLI execution; rerun with a durable experiment TMPDIR",
+      "counts": null
+    }
+  ],
+  "repository_validation": [
+    {
+      "argv": [
+        "uv",
+        "lock",
+        "--check"
+      ],
+      "returncode": 0,
+      "wall_seconds": 0.10185233398806304
+    },
+    {
+      "argv": [
+        "uv",
+        "run",
+        "pytest"
+      ],
+      "returncode": 0,
+      "wall_seconds": 345.833177292021
+    }
+  ],
+  "metric_boundaries": [
+    "Latency means and P99 retain the native timing boundaries and quantile algorithms described in the Markdown report.",
+    "GuideLLM output token throughput uses its native token timeline, not overall-window token count divided by duration.",
+    "ITL describes output events, not individual tokens. Our independent checks cover its telescoping mean/count, not its standard deviation or quantiles.",
+    "This is a derived research summary; exact reconstruction requires the local raw artifacts and their recorded hashes."
+  ]
+}

@@ -169,7 +169,7 @@ class WindowCalculations:
             "actual_request_rate": request_rate,
             "scheduler_lag": scheduler_lag,
             "scheduler_lag_max": scheduler_lag_max,
-            "window_duration": duration,
+            "window_duration": duration * 1000.0,
             "session_queue_delay": session_queue_delay,
             "request_queue_delay": request_queue_delay,
             "session_pending_depth": self._time_weighted(

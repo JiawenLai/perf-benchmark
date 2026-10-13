@@ -199,6 +199,17 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("prefill_throughput", "hm")].value == 200.0
     assert overall[("ttft", "tm")].value == 0.1
     assert overall[("workload_rps", "value")].value == pytest.approx(1 / 0.350000001)
+    for window in trial.measurements.metric_windows:
+        if window.window.startswith("timeline:") or window.availability != "available":
+            continue
+        duration = next(point for point in points if point.window == window.window
+                        and point.metric == "window_duration" and point.statistic == "value")
+        assert duration.unit == "s"
+        assert duration.value == pytest.approx((window.end_ns - window.start_ns) / 1e9)
+        rate = next(point for point in points if point.window == window.window
+                    and point.metric == "workload_rps" and point.statistic == "value")
+        completed_in_window = int(window.start_ns <= 1_350_000_000 < window.end_ns)
+        assert rate.value * duration.value == pytest.approx(completed_in_window)
     assert trial.measurements.diagnostics["itl_contract"] == ("output_event_interval")
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
 

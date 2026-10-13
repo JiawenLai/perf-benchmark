@@ -8,6 +8,9 @@ dist/
 build/
 *.egg-info/
 /results/
+# Raw cross-tool runs stay local; versioned summaries live in docs/research/evidence.
+/benchmarks/reports/cross-tool-mock-*/
+/benchmarks/reports/ollama-cross-tool-*/
 *.db
 *.db-shm
 *.db-wal
