@@ -149,6 +149,8 @@ impl Decoder for Responses {
             | "response.function_call_arguments.done"
             | "response.refusal.delta"
             | "response.refusal.done"
+            | "response.reasoning_part.added"
+            | "response.reasoning_part.done"
             | "response.reasoning_summary_part.added"
             | "response.reasoning_summary_part.done"
             | "response.reasoning_summary_text.delta"

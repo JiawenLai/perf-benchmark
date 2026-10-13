@@ -16,7 +16,8 @@ from perf_benchmark.runtime.attempt import AttemptSignal
      {'input': ['one', 'two']}, {'data': [{'index': 1, 'embedding': [0.1, 0.2]}, {'index': 0, 'embedding': [0.3, 0.4]}],
                                'usage': {'prompt_tokens': 2, 'total_tokens': 2}}),
     (rerank, rerank.RerankExecutor, 'rerank', '/v1/rerank', {'query': 'q', 'documents': ['a', 'b']},
-     {'results': [{'index': 1, 'relevance_score': 0.9}, {'index': 0, 'relevance_score': 0.1}]}),
+     {'results': [{'index': 1, 'relevance_score': 0.9}, {'index': 0, 'relevance_score': 0.1}],
+      'usage': {'prompt_tokens': 3, 'total_tokens': 3}}),
 ])
 @pytest.mark.parametrize('bad', [False, True])
 async def test_non_text_protocol_validation(trial_context, stage_context, plugin, cls, kind, path, payload, reply, bad):
@@ -39,6 +40,47 @@ async def test_non_text_protocol_validation(trial_context, stage_context, plugin
     assert result.continuation_payload is None
     assert 'completion_tokens' not in result.usage
     assert received[0]['model'] == 'mock'
+    if not bad:
+        assert result.usage == reply['usage']
+
+
+@pytest.mark.parametrize('usage,expected,status', [
+    ({'prompt_tokens': 5, 'total_tokens': 5}, {'prompt_tokens': 5, 'total_tokens': 5}, 'succeeded'),
+    ({'prompt_tokens': 0}, {'prompt_tokens': 0}, 'succeeded'),
+    ({'total_tokens': 7}, {'total_tokens': 7}, 'succeeded'),
+    ({'prompt_tokens': None, 'total_tokens': None}, {}, 'succeeded'),
+    ({'completion_tokens': 4}, {}, 'succeeded'),
+    ({}, {}, 'succeeded'),
+    (None, {}, 'succeeded'),
+    ({'prompt_tokens': -1}, {}, 'failed'),
+    ({'total_tokens': -1}, {}, 'failed'),
+    ({'prompt_tokens': 1.5}, {}, 'failed'),
+    ({'total_tokens': True}, {}, 'failed'),
+    ({'prompt_tokens': '3'}, {}, 'failed'),
+])
+async def test_rerank_server_usage(trial_context, stage_context, usage, expected, status):
+    async def handle(request):
+        body = await request.json()
+        assert body['query'] == 'q' and body['documents'] == ['a', 'b']
+        return web.json_response({
+            'results': [{'index': 1, 'relevance_score': 0.9}, {'index': 0, 'relevance_score': 0.1}],
+            'usage': usage,
+        })
+
+    app = web.Application()
+    app.router.add_post('/v1/rerank', handle)
+    async with TestServer(app) as server:
+        plugin = rerank.RerankExecutor(rerank.validate({
+            'base_url': str(server.make_url('')).rstrip('/'), 'model': 'mock',
+        }))
+        result = await execute(plugin, trial_context, stage_context, 'rerank', {
+            'query': 'q', 'documents': ['a', 'b'],
+        })
+    assert result.status == status
+    assert result.usage == expected
+    assert result.request.output_kind == 'non_text'
+    assert result.request.response_mode == 'non_stream'
+    assert not result.trace.samples
 
 
 @pytest.mark.parametrize('stream', [False, True])

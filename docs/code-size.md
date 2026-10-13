@@ -20,6 +20,9 @@ Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均
 `corpus/rust/src/lib.rs` 只负责 Run 外的生产 Trace hash 正文生成，按离线 corpus 职责计入 corpus；
 `corpus/cache.py` 只复用 `dataset generate` 离线产物，不管理 Run 的结果或请求执行生命周期，按 corpus 计入；
 `corpus/synthetic.py` 实现 Run 外的 string/tokenid 合成算法与长度分布，按 corpus 计入。
+`corpus/text_workloads.py` 只在 `dataset generate` 的离线线程内生成 Embedding/Rerank 文本负载、
+Parquet 和本地计数画像，复用现有 tokenizer、长度采样与 RowsWriter。它不参与 Run 生命周期、
+请求执行、正式指标计算或结果交接，按精确路径归入 corpus；公共 Host 不导入该模块，未移动公共代码或放宽门槛。
 `corpus/inspect.py` 只执行 Run 外的只读 Loader schema 检查和离线选前/选后画像，
 不参与 Run 执行、正式测量或结果持久化，按 corpus 计入。
 `_native` 中的注册代码仍按其公共扩展边界计入核心。

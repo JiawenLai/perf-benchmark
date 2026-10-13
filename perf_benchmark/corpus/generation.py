@@ -161,6 +161,9 @@ def _compose(request, scenario, variant):
 
 
 def generate(recipe, tokenizer, directory, source_profile=None):
+    if recipe.get("mode") in {"embedding", "rerank"}:
+        from .text_workloads import generate_text_workload
+        return generate_text_workload(recipe, tokenizer, directory)
     if recipe.get("mode") in {"string", "tokenid"}:
         from .synthetic import generate_synthetic
         return generate_synthetic(recipe, tokenizer, directory)
@@ -187,8 +190,8 @@ def generate(recipe, tokenizer, directory, source_profile=None):
             if source_profile is None:
                 raise ValueError("seed/profile generation requires a source")
             manifest = read_yaml(source_profile / "profile.yaml")
-            if manifest.get("version") != 1 or manifest["tokenizer_fingerprint"] != tokenizer.fingerprint:
-                raise ValueError("source profile tokenizer/version does not match the recipe")
+            if manifest.get("algorithm") != "joint-session-unigram-bigram-v1" or manifest.get("version") != 1 or manifest["tokenizer_fingerprint"] != tokenizer.fingerprint:
+                raise ValueError("source profile algorithm/tokenizer/version does not match the recipe")
             content = SeedContent(db, source_profile) if mode == "seed" else ProfileContent(db, source_profile, recipe.get("unigram_mix", 0.05))
         def shared_prefix(category, prefix_group, size):
             shared_rng = random.Random(fingerprint([seed, category, prefix_group]))

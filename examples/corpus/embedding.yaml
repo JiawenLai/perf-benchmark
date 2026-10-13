@@ -1,0 +1,9 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+mode: embedding
+sessions: 100
+seed: 42
+input_items: 8
+# Sampled IDs per input; manifest/profile record the decoded text's actual count.
+input: {method: lognormal, min: 128, max: 2048, mean: 6, sigma: 0.8}

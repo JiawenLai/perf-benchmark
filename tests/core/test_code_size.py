@@ -37,6 +37,7 @@ NON_CORE = {
         ("corpus/__init__.py", "corpus/cache.py", "corpus/common.py", "corpus/compare.py", "corpus/generation.py",
          "corpus/inspect.py",
          "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py", "corpus/synthetic.py",
+         "corpus/text_workloads.py",  # Offline embedding/rerank inputs; no Run lifecycle or formal metrics.
          "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",
          "corpus/trace_text.py",
          "corpus/rust/src/lib.rs"),

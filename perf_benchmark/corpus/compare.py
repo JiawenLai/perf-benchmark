@@ -24,6 +24,8 @@ def compare_profiles(real, generated):
     manifests = [read_yaml(path / "profile.yaml") for path in (real, generated)]
     if any(value.get("version") != 1 for value in manifests):
         raise ValueError("unsupported profile version")
+    if any(value.get("algorithm") != "joint-session-unigram-bigram-v1" for value in manifests):
+        raise ValueError("profile comparison requires joint-session-unigram-bigram-v1 Chat profiles")
     comparable = manifests[0]["tokenizer_fingerprint"] == manifests[1]["tokenizer_fingerprint"]
     report = {"tokenizer_comparable": comparable, "input_tokens": {
         "real": manifests[0]["input_tokens"], "generated": manifests[1]["input_tokens"],

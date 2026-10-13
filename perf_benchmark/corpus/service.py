@@ -23,10 +23,10 @@ async def threaded(function, *args):
     return await finish_task(asyncio.create_task(asyncio.to_thread(function, *args)))
 
 
-def prepared_source(path):
+def prepared_source(path, *, normalization="openai-messages"):
     return {
         "loader": {"plugin": "hf-datasets", "settings": {"dataset": "parquet", "split": "train", "data_files": str(path / "data.parquet")}},
-        "normalization": {"plugin": "openai-messages", "settings": {"multi_turn": True}},
+        "normalization": {"plugin": normalization, "settings": {"multi_turn": True} if normalization == "openai-messages" else {}},
     }
 
 
@@ -104,8 +104,12 @@ async def execute(command, config_path, output=None):
                         elif config.get("mode") == "profile":
                             profile = local_path(base, config["profile"])
                         await threaded(generate, config, tokenizer, destination, profile)
-                        await analyze_source(prepared_source(destination), base, lambda sessions: analyze(sessions, tokenizer, destination / "profile"))
-                        binding = prepared_source(Path("."))
+                        normalization = config["mode"] if config["mode"] in {"embedding", "rerank"} else "openai-messages"
+                        if normalization == "openai-messages":
+                            await analyze_source(prepared_source(destination), base, lambda sessions: analyze(sessions, tokenizer, destination / "profile"))
+                        binding = prepared_source(Path("."), normalization=normalization)
+                        if normalization != "openai-messages":
+                            binding["normalization"]["settings"]["tokenizer_path"] = str(tokenizer.path)
                         binding["selector"] = {"plugin": "all", "settings": {}}
                         write_yaml(destination / "input.yaml", binding)
                         if await threaded(generation_key, config, tokenizer, base) != key:

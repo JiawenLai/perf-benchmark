@@ -258,3 +258,33 @@ SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md
 配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml)。
 综合改进的已实现范围与待办见 [实施状态](docs/improvement-implementation-status.md)；
 causal DAG、业务协议、质量关联和 Web/TUI 已实现；真实服务与通知长尾等验收限制见实施状态。
+
+## 参考项目与致谢
+
+perf-benchmark 的负载构造、协议适配、测量口径和验收设计参考了以下开源项目。
+感谢这些项目提供可审阅的源码、文档和基准实践。
+
+| 项目 | GitHub 地址 | 具体参考点 |
+| --- | --- | --- |
+| AISBench | [https://github.com/AISBench/benchmark](https://github.com/AISBench/benchmark) | string/tokenid 合成、长度分布、公共前缀，以及厂商协议和稳态发压口径。 |
+| vLLM / bench serve | [https://github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) | Serving benchmark 的请求构造、SSE 事件、服务 token usage、TTFT/TPOT 和 goodput；Responses reasoning 与 Rerank usage 的协议验证样本。 |
+| SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。 |
+| GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。 |
+| AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。 |
+| EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。 |
+| vllm-bench | [https://github.com/vllm-project/vllm-bench](https://github.com/vllm-project/vllm-bench) | Rust 压测客户端、到达控制，以及相同负载下的客户端开销校准。 |
+
+补充对标调研还包括以下项目，用于评估能力差距和完善验收方法：
+
+| 项目 | GitHub 地址 | 调研范围 |
+| --- | --- | --- |
+| NVIDIA GenAI-Perf / Triton Perf Analyzer | [https://github.com/triton-inference-server/perf_analyzer](https://github.com/triton-inference-server/perf_analyzer) | [GenAI-Perf 源码](https://github.com/triton-inference-server/perf_analyzer/tree/main/genai-perf)、Embedding/Rankings 批输入、warmup、前缀复用和原生服务发压。 |
+| inference-perf | [https://github.com/kubernetes-sigs/inference-perf](https://github.com/kubernetes-sigs/inference-perf) | 负载配置、合成数据和受控发压的组织方式。 |
+| MLPerf Inference / LoadGen | [https://github.com/mlcommons/inference](https://github.com/mlcommons/inference) | 测试场景、负载资格、延迟约束与性能结果的有效性判定。 |
+| k6 | [https://github.com/grafana/k6](https://github.com/grafana/k6) | 通用 HTTP 发压、运行与停止流程、错误统计和结果导航。 |
+| Locust | [https://github.com/locustio/locust](https://github.com/locustio/locust) | 用户场景组织、并发控制、失败统计和交互式压测流程。 |
+
+各项参考的源码证据、具体采用范围、已补齐能力与待验收差距见
+[六维对标与补齐报告](docs/research/benchmark-six-dimension-gap-plan-2026-10-13.md)；
+早期协议、负载与客户端开销对照见
+[上游调研记录](docs/benchmark-upstream-refresh-2026-09-28.md)。

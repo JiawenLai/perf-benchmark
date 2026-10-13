@@ -7,14 +7,14 @@ Normalization 与 Selector 时，还会完整准备一次离线数据并报告 s
 的独立 YAML。仓内 schema 示例：`uv run perf-benchmark dataset inspect examples/dataset-inspect.yaml`；
 已有完整 Run 配置可用于选前选后审计，但须保证其中引用的本地数据和 tokenizer 可用。
 
-`perf-benchmark dataset stats` 分析本地来源，`dataset generate` 从 random、seed、profile、string 或 tokenid
+`perf-benchmark dataset stats` 分析本地 Chat 来源，`dataset generate` 从 random、seed、profile、string、tokenid、embedding 或 rerank
 模式生成请求，`dataset compare` 对比离线画像及服务结果。这三条命令的配置和样例在
 [`examples/corpus/`](../examples/corpus/)；发布采用临时目录与原子 rename，产出 Parquet、画像和
 manifest，不写入 Run 的 SQLite。
 
-`dataset generate` 的全部五种模式使用默认系统缓存目录
+`dataset generate` 的全部模式使用默认系统缓存目录
 `perf-benchmark/corpus/v1`（由 `platformdirs` 定位）。缓存键包含完整生成配置、tokenizer
-内容指纹，以及 seed/profile 来源文件的路径、大小和修改时间。首次生成完成并通过离线画像
+内容指纹与绝对路径，以及 seed/profile 来源文件的路径、大小和修改时间。首次生成完成并通过离线画像
 分析后才发布缓存；相同输入再次执行直接复用完整的 Parquet、画像和 manifest，也可复制到
 另一个 `--output`。若配置或来源变化，会生成新缓存并替换原 `--output`；旧缓存保留，可供
 旧配置复用。若缓存文件缺失或内容损坏，会重新生成。输出目录中的
@@ -26,6 +26,23 @@ CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析
 首次合成采用有界批处理、fast tokenizer 批量解码/计数和公共前缀复用；相同 string
 长度的模板 token 数会在本次生成内缓存。算法依据、工作量边界和实测结果见
 [Corpus 生成性能](corpus-generation-performance.md)。
+
+`mode: embedding` 生成字符串数组 `input`，`input_items` 指定每请求输入数量（默认 1），
+`input` 指定每条文本的采样 ID 数。`mode: rerank` 生成 `query` 和 `documents`，
+`input_items` 指定文档数，`query_tokens` / `document_tokens` 分别指定采样 ID 数。
+长度均接受整数或下文的 uniform/gaussian/zipf/lognormal 分布；示例为
+[`embedding.yaml`](../examples/corpus/embedding.yaml) 和 [`rerank.yaml`](../examples/corpus/rerank.yaml)。
+生成包的 `input.yaml` 自动选择对应 Normalization，分别配对 `openai-embeddings` 和 `rerank` Executor。
+它记录本地 tokenizer 的绝对路径；把生成包移到其他机器时须将该路径改为目标机器的相同 tokenizer。
+这两种模式不接受生成用的 `output_tokens`、`output_policy` 或 Chat template 配置。
+
+文本不套 Chat template；解码后重新 encode，`input_tokens` 是各文本本地计数之和，
+Rerank 的 query 只计一次。它是输入画像估算，不包含服务 special tokens，也不声称等于
+Rerank 后端对每个 query/document 对的实际工作量。上下文检查分别按每条 embedding 输入、
+每个 query/document 对的本地计数执行，最终 token 事实仍以服务 usage 为准。
+`profile/lengths.parquet` 保存逐请求和逐文本计数，`profile.yaml` 保存分布汇总；
+它不是用于 Chat 的 unigram/bigram 画像，不能作为 `mode: profile` 的来源。
+这两种模式只有请求延迟、成功率和输入画像，不生成输出 token 目标或伪造生成时间指标。
 
 `mode: string` 和 `mode: tokenid` 对齐本地 AISBench `SyntheticDataset` 的合成能力，
 每个 Session 生成一个 user 请求，两种模式均支持缓存与固定 seed：
@@ -40,7 +57,9 @@ CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析
 | StringConfig.Output / 模型输出上限 | output_tokens（整数或分布对象） | 每个请求的输出 token 目标 |
 
 分布对象使用 `method`、`min`、`max`；`gaussian` 还需 `mean`、`variance`，`zipf` 还需
-`alpha`。uniform 按连续均匀分布采样后取整（上下界相等时固定，其他情况上界不包含）；
+`alpha`，`lognormal` 还需 `mean`、`sigma`（底层正态分布的均值和标准差，非最终 token 长度均值）。
+`lognormal` 按 NumPy `Generator.lognormal` 采样后截到上下界再取整，`sigma` 必须非负。
+它用于长尾文本/输出目标长度。uniform 按连续均匀分布采样后取整（上下界相等时固定，其他情况上界不包含）；
 gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取整。这与 AISBench 源码
 算法一致，随机数流不保证与它逐条相同。输入、输出可独立选择分布。
 

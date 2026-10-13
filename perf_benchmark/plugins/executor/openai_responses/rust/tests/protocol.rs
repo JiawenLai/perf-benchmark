@@ -10,6 +10,7 @@ fn rejects_invalid_protocol_inputs() {
         r#"{"type":"response.failed","response":{"status":"completed"}}"#,
         r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":-1}}}"#,
         r#"{"type":"response.output_text.delta"}"#,
+        r#"{"type":"response.reasoning_part.unknown"}"#,
         r#"{"type":"unknown"}"#,
         r#"null"#,
     ] {
@@ -68,4 +69,78 @@ fn refusal_reasoning_and_unknown_output_types() {
             assert_eq!(content.chars, 0);
         }
     }
+}
+
+#[test]
+fn vllm_reasoning_stream_preserves_text_and_usage_facts() {
+    // vLLM responses/streaming_events.py emits this sequence from
+    // emit_simple_reasoning_open/delta/done (and emit_reasoning_delta/done_events).
+    let reasoning_events = serde_json::json!([
+        {
+            "type": "response.output_item.added", "sequence_number": 1,
+            "output_index": 0,
+            "item": {"type": "reasoning", "id": "reasoning-1", "summary": [], "status": "in_progress"}
+        },
+        {
+            "type": "response.reasoning_part.added", "sequence_number": 2,
+            "output_index": 0, "item_id": "reasoning-1", "content_index": 0,
+            "part": {"type": "reasoning_text", "text": ""}
+        },
+        {
+            "type": "response.reasoning_text.delta", "sequence_number": 3,
+            "output_index": 0, "item_id": "reasoning-1", "content_index": 0,
+            "delta": "Let me think."
+        },
+        {
+            "type": "response.reasoning_text.done", "sequence_number": 4,
+            "output_index": 0, "item_id": "reasoning-1", "content_index": 0,
+            "text": "Let me think."
+        },
+        {
+            "type": "response.reasoning_part.done", "sequence_number": 5,
+            "output_index": 0, "item_id": "reasoning-1", "content_index": 0,
+            "part": {"type": "reasoning_text", "text": "Let me think."}
+        },
+        {
+            "type": "response.output_item.done", "sequence_number": 6,
+            "output_index": 0,
+            "item": {
+                "type": "reasoning", "id": "reasoning-1", "summary": [], "status": "completed",
+                "content": [{"type": "reasoning_text", "text": "Let me think."}]
+            }
+        }
+    ]);
+    let mut decoder = decoder::create(&Command::default());
+    for event in reasoning_events.as_array().unwrap() {
+        assert_eq!(
+            decoder.feed(event.to_string().as_bytes(), true).unwrap(),
+            (0, false)
+        );
+    }
+    assert_eq!(
+        decoder
+            .feed(
+                br#"{"type":"response.output_text.delta","delta":"42"}"#,
+                true,
+            )
+            .unwrap(),
+        (2, false)
+    );
+    assert_eq!(
+        decoder
+            .feed(
+                br#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":"42"}]}],"usage":{"input_tokens":10,"output_tokens":7,"total_tokens":17}}}"#,
+                true,
+            )
+            .unwrap(),
+        (0, true)
+    );
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.kind, "text");
+    assert_eq!(content.chars, 2);
+    assert_eq!(content.finish, "completed");
+    assert_eq!(content.usage["prompt_tokens"], 10);
+    assert_eq!(content.usage["completion_tokens"], 7);
+    assert_eq!(content.usage["total_tokens"], 17);
 }

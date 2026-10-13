@@ -13,6 +13,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
     parse_created,
     parse_record_settings,
     required_text,
+    token_integer,
     token_texts,
 )
 from perf_benchmark.plugins import register_plugin
@@ -73,7 +74,10 @@ class OpenAIMessagesNormalization(RecordNormalizationPlugin):
             if not isinstance(record["add_generation_prompt"], bool):
                 raise TypeError("add_generation_prompt must be a boolean")
             request["add_generation_prompt"] = record["add_generation_prompt"]
-        if any(message.get("token_count") is not None for message in messages):
+        media_input_tokens = _media_input_tokens(record, messages)
+        if media_input_tokens is not None:
+            input_tokens = media_input_tokens
+        elif any(message.get("token_count") is not None for message in messages):
             input_tokens = combine_tokens(*(
                 message_tokens(message, _message_text(message))
                 for message in messages
@@ -122,6 +126,31 @@ class OpenAIMessagesNormalization(RecordNormalizationPlugin):
 
 def _epoch_microseconds(value: datetime) -> int:
     return int(value.timestamp()) * 1_000_000 + value.microsecond
+
+
+def _media_input_tokens(record, messages):
+    if not any(
+        isinstance(message.get("content"), list)
+        and any(
+            not isinstance(part, Mapping)
+            or part.get("type") not in {"text", "input_text", "output_text"}
+            for part in message["content"]
+        )
+        for message in messages
+    ):
+        return None
+    usage = record.get("usage")
+    if usage is not None and not isinstance(usage, Mapping):
+        raise TypeError("usage must be an object")
+    value = usage.get("prompt_tokens") if usage is not None else None
+    name = "usage.prompt_tokens"
+    if value is None:
+        value, name = record.get("input_tokens"), "input_tokens"
+    if value is None:
+        raise ValueError(
+            "non-text message parts require explicit input_tokens or usage.prompt_tokens"
+        )
+    return token_integer(value, name)
 
 
 def _message_text(message: Mapping[str, Any]) -> str:

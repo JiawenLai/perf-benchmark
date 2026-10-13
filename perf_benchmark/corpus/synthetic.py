@@ -36,7 +36,8 @@ def length_sampler(value, rng):
     if not isinstance(value, dict):
         raise ValueError("length requires an integer or a distribution object")
     method = value.get("method")
-    fields = {"uniform": set(), "gaussian": {"mean", "variance"}, "zipf": {"alpha"}}
+    fields = {"uniform": set(), "gaussian": {"mean", "variance"}, "zipf": {"alpha"},
+              "lognormal": {"mean", "sigma"}}
     if method not in fields or set(value) != {"method", "min", "max"} | fields[method]:
         raise ValueError("distribution requires method, min, max and its exact parameters")
     low, high = _length(value["min"], "min"), _length(value["max"], "max")
@@ -51,6 +52,12 @@ def length_sampler(value, rng):
         if variance < 0:
             raise ValueError("variance must be nonnegative")
         draw = partial(rng.normal, mean, math.sqrt(variance))
+    elif method == "lognormal":
+        mean = _number(value["mean"], "mean")
+        sigma = _number(value["sigma"], "sigma")
+        if sigma < 0:
+            raise ValueError("sigma must be nonnegative")
+        draw = partial(rng.lognormal, mean, sigma)
     else:
         alpha = _number(value["alpha"], "alpha")
         if not 1 < alpha <= 10:

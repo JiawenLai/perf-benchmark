@@ -36,6 +36,8 @@ class PagedReader:
         from perf_benchmark.pipeline.contracts.results import MetricPoint
         assert current_thread() is not main_thread()
         yield RunRecord("r", "safe", "succeeded", "", None, "", "", "PRIVATE_ERROR", {})
+        yield MetricPoint('trial', 't', 'total', 'tpot', 'am', None,
+                          'ms', 'test-v1', 'unavailable', 'non_streaming_response', None)
         for index in range(1201):
             yield MetricPoint('trial', 't', f'timeline:{index}', 'e2e', 'am', .1,
                               's', 'test-v1', 'available', None, 'client')
@@ -52,7 +54,7 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
         r'<script type="application/json" class="result-page">(.*?)</script>', output
     )
     records = [row for page in pages for row in json.loads(page)]
-    assert len(pages) == 3 and len(records) == 1202
+    assert len(pages) == 3 and len(records) == 1203
     assert records[-1]["window"] == "timeline:1200"
     assert not any(r["kind"] in {"turn", "attempt"} for r in records)
     assert "perf-benchmark results serve" in output
@@ -62,6 +64,15 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
         for secret in ["PRIVATE_ERROR", "PRIVATE_BODY", "PRIVATE_AUTH", "PRIVATE_USAGE"]
     )
     assert "<script src=" not in output and "fetch(" not in output
+    unavailable = next(row for row in records if row.get("metric") == "tpot")
+    assert unavailable["value"] is None
+    assert unavailable["availability"] == "unavailable"
+    assert unavailable["unavailable_reason"] == "non_streaming_response"
+    assert 'id="measurement-semantics"' in output
+    assert "ITL 是相邻文本输出事件的间隔" in output
+    assert "TPOT 的 token 分母来自服务端 usage" in output
+    assert "有效 / 预期样本" in output
+    assert "成功 / 失败请求的统计资格" in output
 
 
 @pytest.mark.parametrize(

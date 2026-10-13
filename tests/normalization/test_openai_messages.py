@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.context import NormalizationContext
+from perf_benchmark.pipeline.context import NormalizationContext, SelectorContext
 
 import json
 
@@ -8,12 +8,18 @@ import pyarrow as pa
 import pytest
 
 from perf_benchmark.core.models import Run
+from perf_benchmark.core.tokenization import ModelTokenizer
+from perf_benchmark.pipeline.contracts.normalization import NORMALIZED_SCHEMA
 from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
-from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
+from perf_benchmark.pipeline.preparation.streaming import NormalizationHost, SelectorHost
 from perf_benchmark.plugins.normalization.openai_messages import (
     OpenAIMessagesNormalization,
     parse_settings,
+)
+from perf_benchmark.plugins.selector.token_length import (
+    TokenLengthSelector,
+    parse_settings as parse_selector_settings,
 )
 
 
@@ -184,3 +190,110 @@ async def test_invalid_records_fail(mutation, message, run_context) -> None:
     mutation(record)
     with pytest.raises((TypeError, ValueError), match=message):
         await _normalize([record], run_context)
+
+
+@pytest.mark.parametrize("part", [
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,PRIVATE_IMAGE"}},
+    {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,PRIVATE_VIDEO"}},
+    {"type": "input_audio", "input_audio": {"data": "PRIVATE_AUDIO", "format": "wav"}},
+])
+@pytest.mark.parametrize("declaration", ["input_tokens", "usage"])
+async def test_media_requires_complete_declared_count_without_tokenizing_body(
+    part, declaration, run_context, monkeypatch,
+):
+    record = _record("media", "session", 10)
+    record["messages"][0]["content"] = [{"type": "text", "text": "describe"}, part]
+    if declaration == "input_tokens":
+        record.pop("usage")
+        record["input_tokens"] = 128
+    else:
+        record["usage"]["prompt_tokens"] = 128
+        record["input_tokens"] = 999
+
+    def unexpected_estimation(*args, **kwargs):
+        raise AssertionError("media body must not be serialized for text token estimation")
+
+    monkeypatch.setattr(
+        "perf_benchmark.plugins.normalization.openai_messages.compact_json_text",
+        unexpected_estimation,
+    )
+    monkeypatch.setattr(
+        "perf_benchmark.pipeline.preparation.streaming.ModelTokenizer",
+        unexpected_estimation,
+    )
+    rows, ctx = await _normalize([record], run_context)
+    assert rows[0]["estimated_input_tokens"] == 128
+    content = (await _payload(ctx, rows[0]))["messages"][0]["content"]
+    assert content[0]["text"] == "describe"
+    assert all(content[1][key] == value for key, value in part.items())
+
+
+@pytest.mark.parametrize("declaration", [
+    {}, {"input_tokens": None}, {"usage": {"prompt_tokens": None}},
+])
+async def test_media_without_complete_declared_count_fails_preparation(declaration, run_context):
+    record = _record("media", "session", 10)
+    record.pop("usage")
+    record.update(declaration)
+    record["messages"][0].update(
+        content=[{"type": "image_url", "image_url": {"url": "data:image/png;base64,PRIVATE"}}],
+        token_count=128,
+    )
+    with pytest.raises(ValueError, match="non-text message parts require explicit"):
+        await _normalize([record], run_context)
+
+
+@pytest.mark.parametrize("name", ["input_tokens", "usage.prompt_tokens"])
+@pytest.mark.parametrize("value", [-1, True, 1.5, "128"])
+async def test_media_invalid_declared_count_fails_preparation(name, value, run_context):
+    record = _record("media", "session", 10)
+    record.pop("usage")
+    record["messages"][0]["content"] = [{"type": "input_audio", "input_audio": {"data": "PRIVATE", "format": "wav"}}]
+    if name == "input_tokens":
+        record["input_tokens"] = value
+    else:
+        record["usage"] = {"prompt_tokens": value}
+        record["input_tokens"] = 128
+    with pytest.raises((TypeError, ValueError), match=name.replace(".", r"\.")):
+        await _normalize([record], run_context)
+
+
+async def test_media_selector_uses_declared_count_instead_of_encoded_body_size(run_context, monkeypatch):
+    records = [_record("low", "low", 10), _record("high", "high", 11)]
+    for record, count in zip(records, [10, 30], strict=True):
+        record["messages"][0]["content"] = [{
+            "type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 4096},
+        }]
+        record["usage"]["prompt_tokens"] = count
+
+    def unexpected_tokenizer(*args, **kwargs):
+        raise AssertionError("media must use the declared count")
+
+    monkeypatch.setattr("perf_benchmark.pipeline.preparation.streaming.ModelTokenizer", unexpected_tokenizer)
+    rows, ctx = await _normalize(records, run_context)
+
+    async def source():
+        yield pa.RecordBatch.from_pylist(rows, schema=NORMALIZED_SCHEMA)
+
+    selected = await SelectorHost(
+        TokenLengthSelector(parse_selector_settings({
+            "input_tokens_gt": 20, "output_tokens_lt": 10, "limit": 1,
+        })),
+        events=ctx.events,
+    ).select(source(), SelectorContext(ctx.cancellation))
+    output = [row for batch in selected.batches for row in batch.to_pylist()]
+    assert [row["estimated_input_tokens"] for row in output] == [30]
+    assert [json.loads(row["metadata_json"])["source_turn_id"] for row in output] == ["high"]
+
+
+async def test_text_snapshot_without_declared_count_keeps_tokenizer_estimate(run_context, tokenizer_path):
+    record = _record("text", "session", 10)
+    record.pop("usage")
+    record["messages"][0]["content"] = [{"type": "text", "text": "hello world"}]
+    rows, ctx = await _normalize([record], run_context, {"tokenizer_path": str(tokenizer_path)})
+    expected = ModelTokenizer(tokenizer_path).count_batch([
+        json.dumps({"messages": record["messages"]}, ensure_ascii=False, separators=(",", ":")),
+    ])[0]
+    assert expected > 0
+    assert rows[0]["estimated_input_tokens"] == expected
+    assert (await _payload(ctx, rows[0]))["messages"] == record["messages"]

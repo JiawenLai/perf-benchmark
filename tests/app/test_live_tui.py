@@ -19,6 +19,25 @@ from perf_benchmark.runtime.observation import ObservationRuntime
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _consume_pty_output(master):
+    """A terminal consumes display output while accepting keys and signals."""
+    loop = asyncio.get_running_loop()
+    os.set_blocking(master, False)
+
+    def read_output():
+        try:
+            while os.read(master, 65536):
+                pass
+        except BlockingIOError:
+            return
+        except OSError:
+            pass  # PTYs report EIO when the slave closes.
+        loop.remove_reader(master)
+
+    loop.add_reader(master, read_output)
+    return lambda: loop.remove_reader(master)
+
+
 async def test_tui_rejects_non_terminal_before_run(monkeypatch):
     monkeypatch.setattr(main.sys, "stdin", SimpleNamespace(isatty=lambda: False))
     with pytest.raises(ValueError, match="interactive terminal"):
@@ -36,6 +55,7 @@ async def test_tui_rejects_missing_observation_dependency_before_run(monkeypatch
 @pytest.mark.parametrize("close_with", ["q", "signal"])
 async def test_display_process_detaches_or_handles_signal(close_with):
     master, slave = pty.openpty()
+    stop_reading = _consume_pty_output(master)
     process = None
     previous = termios.tcgetattr(slave)
     ready_read, ready_write = os.pipe()
@@ -63,6 +83,7 @@ async def test_display_process_detaches_or_handles_signal(close_with):
         if process is not None and process.returncode is None:
             process.kill()
             await process.wait()
+        stop_reading()
         os.close(ready_read)
         os.close(ready_write)
         os.close(master)
@@ -71,6 +92,7 @@ async def test_display_process_detaches_or_handles_signal(close_with):
 
 async def test_live_display_waits_for_child_ready_and_cleans_socket_directory(monkeypatch):
     master, slave = pty.openpty()
+    stop_reading = _consume_pty_output(master)
     spawn = asyncio.create_subprocess_exec
 
     async def on_pty(*args, **kwargs):
@@ -86,6 +108,7 @@ async def test_live_display_waits_for_child_ready_and_cleans_socket_directory(mo
         assert not directory.exists()
     finally:
         await display.stop()
+        stop_reading()
         os.close(master)
         os.close(slave)
 

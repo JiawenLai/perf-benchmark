@@ -1,16 +1,19 @@
 use perf_rusthttp::{Command, Content, DecodeError, Decoder};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
     Box::new(Rerank {
         count: *cmd.expectations.get("count").unwrap_or(&0),
         top_n: *cmd.expectations.get("top_n").unwrap_or(&0),
         done: false,
+        usage: BTreeMap::new(),
     })
 }
 struct Rerank {
     count: i64,
     top_n: i64,
     done: bool,
+    usage: BTreeMap<String, i64>,
 }
 #[derive(Deserialize)]
 struct Row {
@@ -20,8 +23,15 @@ struct Row {
 #[derive(Deserialize)]
 struct Response {
     results: Vec<Row>,
+    #[serde(default)]
+    usage: Option<Usage>,
     #[serde(default, deserialize_with = "perf_rusthttp::error_present")]
     error: bool,
+}
+#[derive(Default, Deserialize)]
+struct Usage {
+    prompt_tokens: Option<i64>,
+    total_tokens: Option<i64>,
 }
 impl Decoder for Rerank {
     fn feed(&mut self, data: &[u8], stream: bool) -> Result<(i64, bool), DecodeError> {
@@ -49,6 +59,18 @@ impl Decoder for Rerank {
             seen[index] = true;
             previous = score;
         }
+        let usage = v.usage.unwrap_or_default();
+        for (key, value) in [
+            ("prompt_tokens", usage.prompt_tokens),
+            ("total_tokens", usage.total_tokens),
+        ] {
+            if let Some(n) = value {
+                if n < 0 {
+                    return Err(DecodeError::Protocol);
+                }
+                self.usage.insert(key.into(), n);
+            }
+        }
         self.done = true;
         Ok((0, true))
     }
@@ -56,6 +78,7 @@ impl Decoder for Rerank {
         (
             Content {
                 kind: "non_text",
+                usage: std::mem::take(&mut self.usage),
                 valid: true,
                 ..Default::default()
             },
