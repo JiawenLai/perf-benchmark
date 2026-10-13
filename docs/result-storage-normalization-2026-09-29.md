@@ -1,5 +1,7 @@
 # 结果存储归一化实施与验收记录
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 范围和状态
 
 基线 `bddb53f4`，schema 17；工作区候选 schema 18，measurement contract 仍为

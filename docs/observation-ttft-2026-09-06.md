@@ -1,5 +1,7 @@
 # Observation TTFT：夹具污染归因与验证
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 原 [Alloy 验证](observation-alloy-2026-09-05.md)的 C1000、64 输出事件、五轮配对报告记录了 on/off TTFT P99 中位增加 26.119%。这个实测差异保留，但不能直接归因为生产客户端的计时错误或 Observer 消费开销。
 
 ## 归因实验

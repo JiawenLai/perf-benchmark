@@ -1,5 +1,7 @@
 # 上传路径与 Python 桥接隔离诊断
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 2026-09-16，macOS arm64。承接 [大正文诊断](executor-large-body-diagnosis.md)。
 
 ## 结论

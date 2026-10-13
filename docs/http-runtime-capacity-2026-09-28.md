@@ -1,5 +1,7 @@
 # C1000 短输出：内存容量实验与 HTTP 运行时隔离
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 结论与交付边界
 
 基线为 `5f219c77`。本次修复了一个可复现的客户端阻塞问题：HTTP 任务与获取 Python GIL 的结果交接任务共用 Tokio worker。桥接 worker 同步阻塞时，其他请求的 socket 读取也会受阻。

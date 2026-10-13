@@ -1,5 +1,7 @@
 # Pipeline / Plugin 边界收口（2026-09-06）
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 后续状态：本文保留修复前的原始判定。其 baseline → on TTFT 不确定项已通过 HTTP 连接复用修复及新的固定 15 轮对照消除，见 [连接复用修复报告](observation-connection-reuse-2026-09-06.md)。
 
 本次收口三处实际耦合：Observation 直接持有异步 writer，公共调度策略按模式名称分支，

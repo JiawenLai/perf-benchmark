@@ -1,5 +1,7 @@
 # 工作台与 Grafana 同页验收记录
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 2026-10-13。用户选择工作台内嵌 Grafana，在同一个页面切换正式结果与诊断。实现、部署配置和文档已同步，未 commit/push。
 
 本文保留静态 fixture 验收的范围与原始结果。随后用户授权 Mock OpenAI 的[动态端到端验证](single-page-workbench-e2e-2026-10-13.md)已补充实际页面启动、运行中刷新、比较、取消和真实客户端 Span，并修复旧 Explore URL 与空图默认坐标问题。

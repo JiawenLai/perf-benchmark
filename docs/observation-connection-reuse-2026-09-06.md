@@ -1,5 +1,7 @@
 # Observation TTFT：HTTP 连接复用修复（2026-09-06）
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 问题与根因
 
 前一次 pipeline 三方对照固定 15 轮中，旧基线 → 开启 Observation 的 TTFT P99 配对变化中位数为 -1.052893%，95% bootstrap 区间为 [-4.392592%, 2.104543%]，跨过 +2% 门槛。该记录保留在 `pipeline-boundaries-c2c3037.json.gz`，不覆盖旧结果。

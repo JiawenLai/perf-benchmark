@@ -1,5 +1,7 @@
 # TTFT 逐请求关联诊断
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 Request ID: `baeac7c8-63fc-49de-b934-38029d34780f`。
 
 承接 [验收续查](react-workbench-followup-2026-10-13.md)。本轮完成客户端原计时事实与服务端内容首写的逐请求关联；未改正式计时、指标、分页或归档语义，未 commit/push。

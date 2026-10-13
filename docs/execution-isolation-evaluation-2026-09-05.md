@@ -1,5 +1,7 @@
 # Metrics/Saver 结果进程、释放 GIL 的原生代码与 Go 执行进程评估
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 后续实施与实测见 [结果进程原型验证](result-process-prototype-2026-09-05.md)；下文保留本次方案评估时点的结论。
 
 评估日期：2026-09-05。代码基线：`04ebe7997eb4c29b992cd12a317bc04cc4345598`。
@@ -186,7 +188,7 @@ flowchart LR
 
 本轮 Go 对照保留真实 Python Scheduler、Engine、Metrics 和 Saver，替换 HTTP/SSE 执行数据路径；
 不是 raw drain，也没有将 Scheduler 和整个 Plugin 系统重写为 Go。
-[GoDriver/GoRuntime](../benchmarks/client_saturation.py)、[Go helper](../benchmarks/client_saturation_go.go)
+[GoDriver/GoRuntime 的实验记录](../benchmarks/client_saturation.py)，以及历史 Go helper 路径 `benchmarks/client_saturation_go.go`（后续已移除）
 
 它把已经开始的请求的网络读取、接收打点、framing/JSON 移出 Python 进程，因而隔离范围比
 只迁移结果计算更直接地覆盖请求测量。Python 主线程仍负责 admission、重试和下一 Turn，

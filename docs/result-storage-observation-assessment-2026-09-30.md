@@ -1,5 +1,7 @@
 # 当前结果库体积与 Observation 复核
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 评估对象：`9bcdfa39e5eb60432bbfe357a0b3fe818976de89`，schema 19，2026-09-30。
 本轮没有修改生产代码，没有 commit/push。下面区分本轮复测与上一轮已归档结果。
 

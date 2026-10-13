@@ -1,5 +1,7 @@
 # Executor 逐 Attempt 结果交付验证（2026-09-22）
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 行为与边界
 
 Rust HTTP 任务在协议结果冻结时通知该 Attempt 的 Python Future，随后继续执行连接清理。

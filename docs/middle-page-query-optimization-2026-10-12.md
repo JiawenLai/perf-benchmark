@@ -1,5 +1,7 @@
 # 百万级中间页：保持精确语义的索引分页优化
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 日期：2026-10-12。基线为上轮已优化的查询实现，HEAD `9bcdfa39` 加既有未提交改动。SQLite schema 19 / `standard-window-v8` 不变；未 commit。
 
 ## 完整调用结果

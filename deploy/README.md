@@ -32,7 +32,14 @@ docker exec -it perf-benchmark bash
 `WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
 镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
-示例、示例数据和 tokenizer 位于 `/opt/perf-benchmark/examples`、`/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
+示例位于 `/opt/perf-benchmark/examples`，构建上下文中的本地 `repository/` 会复制到
+`/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
+Git 不分发模型 tokenizer 和外部语料，首次 clone 后须自行准备。可在构建前放入本地
+`repository/`，随镜像复制；也可通过 `deploy/.env` 的 `BENCHMARK_TOKENIZER` 指定宿主机
+tokenizer 目录，运行时只读挂载到 `/work/tokenizer`，并在 Run YAML 使用对应容器路径。
+资源准备与[历史副本校验清单](../repository/resources.sha256)见[资源说明](../repository/README.md)。
+历史快照的来源与 revision 尚未核实，校验清单只确认副本一致；用于正式测量的 tokenizer
+须与被测模型匹配。
 已有示例运行结果、私有远程配置和 Nsight `.deb` 不会打进镜像。正式数据集、匹配模型的 tokenizer 和 Nsight 安装包仍需自行准备并挂载。
 
 首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为

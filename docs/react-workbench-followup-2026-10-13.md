@@ -1,5 +1,7 @@
 # 工作台验收续查：真实 Tempo、TTFT 与 M4 Docker
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 Request ID: `baeac7c8-63fc-49de-b934-38029d34780f`。
 
 后续 [逐请求 TTFT 关联诊断](react-workbench-request-correlated-ttft-2026-10-13.md) 已完成四模式、两形状、五轮采样，区分同一请求的服务端首写与客户端原始内容读取间隔；原正式未定项仍保留。

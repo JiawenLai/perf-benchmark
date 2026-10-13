@@ -1,5 +1,7 @@
 # Rust 执行路径大正文延迟诊断（2026-09-22）
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 结论
 
 旧 Worker 的约 1 MiB IPC 正文交接发生在 `started_ns` 之前。只比较从 `started_ns` 到 `completed_ns` 的 HTTP E2E，会遗漏旧路径的串行交接成本。当前进程内路径省去了这段成本。在本轮同负载配对中，**当前路径从 Python `execute_attempt` 调用到返回更快**；此前的 HTTP E2E 尾延迟差异不能直接解释为整段执行变慢。

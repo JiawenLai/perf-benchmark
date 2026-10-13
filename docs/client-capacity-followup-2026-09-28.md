@@ -1,5 +1,7 @@
 # 短输出客户端容量：诊断与优化复测
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 基线：`1f23f4eb`；环境、fixture/hash、每轮原始输出随验证记录保存。
 本记录是本地 Go fixture 的客户端实验，不是 vLLM/SGLang 服务验收。
 

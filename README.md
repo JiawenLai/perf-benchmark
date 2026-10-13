@@ -81,6 +81,10 @@ Canonical Turn 使用由 Plugin 约定的非空 `input_kind`（现有 normalizat
 本地 tokenizer **目录**（例如 `repository/tokenizer/qwen3-5`），不接受单个 JSON 文件。
 文本计数不要求 chat template；离线完整聊天计数必须应用目标模型模板。
 
+模型 tokenizer 和外部语料须自行准备，Git 中仅保留[资源说明](repository/README.md)和
+[历史本地副本校验清单](repository/resources.sha256)。历史快照的来源与 revision 尚未核实；
+清单可核对副本是否一致，运行前仍需确认 tokenizer 与被测模型匹配。
+
 Selector 还提供 `created-turns`：按 `(created_at, source_order)` 精确选择 N 个 Turn，要求每个
 入选 Session 都是从首轮开始的前缀。Comparison/repetition Trial 重放同一个 PreparedCorpus，不会重新加载、
 normalization 或复制正文。

@@ -27,7 +27,7 @@
 | aiohttp 创建 results app、现有路由与比较入口 | [http.py](../perf_benchmark/app/results/http.py) | 原 API 复用；增加固定静态资源与工作台信息路由 |
 | 目录索引识别活动 SQLite、封存 summary、重复 Run ID | [service.py](../perf_benchmark/app/results/service.py) | 原目录索引、只读方式、错误和身份检查保持 |
 | 正式指标、窗口、趋势、请求、全部 Attempt、实验条件 | [queries.py](../perf_benchmark/app/results/queries.py)、[statistics.py](../perf_benchmark/app/results/statistics.py) | React 适配既有 JSON，不新建并行通用 DTO 层 |
-| 简易 HTML 工作台：选择 YAML、启动/取消、分页、比较 | [workspace.html](../perf_benchmark/app/workspace.html)、[control.py](../perf_benchmark/app/control.py) | 新工作台完整替换旧 HTML；不长期保留两套网页 |
+| 简易 HTML 工作台：选择 YAML、启动/取消、分页、比较 | `workspace.html`（已移除的历史页面）、[control.py](../perf_benchmark/app/control.py) | 新工作台完整替换旧 HTML；不长期保留两套网页 |
 | Trace 证据、覆盖、Nsight 关联和注释 | [observation.py](../perf_benchmark/app/results/observation.py) | 工作台展示关联状态，深入分析跳转 Grafana |
 | 两 Run 比较由 Standard Metrics 完成 | [comparison.py](../perf_benchmark/plugins/metrics/standard/comparison.py) | 直接显示后端差异、条件和判定 |
 | 封存后 summary 读取 Parquet，请求下钻读取保留的 SQLite | [parquet_reader.py](../perf_benchmark/plugins/saver/sqlite/parquet_reader.py) | 不把精确请求分页切到 Parquet，不暴露存储私有对象 |

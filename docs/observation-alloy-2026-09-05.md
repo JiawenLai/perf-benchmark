@@ -1,5 +1,7 @@
 # Alloy 四信号平台与 Observer 优化验证
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 本轮以 `3bd1eaa82aa2ab0a8c474615ab5a49322885c8af` 为生产源码基线。实现 Alloy 替换 Collector，补齐 Prometheus、Tempo、Loki、Pyroscope 和 Grafana 的本地持久化部署；推理引擎本轮只预留 `/metrics`，不接服务端 Span。
 
 ## 实现与测量边界

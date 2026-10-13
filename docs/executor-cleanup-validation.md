@@ -1,5 +1,7 @@
 # Rust Executor 主线清理与覆盖率
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 > 历史 Worker 清理记录；当前执行架构见 [PyO3 验证](executor-pyo3-validation.md)。
 
 本轮以 `c09f0dc6` 的 Rust Executor 为基线，删除已经没有生产调用者的 Python 执行模板。

@@ -1,5 +1,7 @@
 # 分层存储生产路径：百万级性能复测
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 日期：2026-10-12。基线 HEAD：`9bcdfa39`，包含当前未提交的分层存储实现；SQLite schema 19 / `standard-window-v8`。请求 ID：`baeac7c8-63fc-49de-b934-38029d34780f`。
 
 ## 结论

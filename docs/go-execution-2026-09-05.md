@@ -1,5 +1,7 @@
 # 独立 Go 执行进程：实现与验证
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 2026-09-05，基线 `04ebe7997eb4c29b992cd12a317bc04cc4345598`，本机 macOS / Apple Silicon / Go 1.26.6。
 这是正式 `openai-chat` 执行路径。
 

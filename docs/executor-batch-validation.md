@@ -1,5 +1,7 @@
 # Executor 批量交接验证
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 2026-09-15 · macOS arm64 · CPython 3.12.9 · Rust 1.87.0。
 
 本文保留该轮历史结果；后续 raw 对照修复和大正文诊断见 [性能验收修复记录](executor-performance-fix-validation.md)。
@@ -13,7 +15,7 @@
 - 关闭确认任务和队列均已结束。消费/转换失败先关闭 HTTP，再释放剩余导出并结算等待者；重复取消和关闭保持幂等。
 - HTTP、SSE、五协议 Decoder、同源时钟、计时边界、连接策略、AttemptResult 和 SQLite schema 保持原有契约。
 
-实现：[Python 桥接](../perf_benchmark/runtime/rust_executor.py)、[Rust 交接](../perf_benchmark/runtime/http/rusthttp/src/binding.rs)、[正文所有权](../perf_benchmark/runtime/http/rusthttp/src/body.rs)。
+该验收记录对应的 Python 桥接路径为 `perf_benchmark/runtime/rust_executor.py`（后续已移除）；保留的源码参考为 [Rust 交接](../perf_benchmark/runtime/http/rusthttp/src/binding.rs)、[正文所有权](../perf_benchmark/runtime/http/rusthttp/src/body.rs)。
 
 ## 正确性与交付
 

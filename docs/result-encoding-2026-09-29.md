@@ -1,5 +1,7 @@
 # 结果表示与 SQLite 页面布局优化
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 本轮边界
 
 先提交上一轮诊断与完整验证记录：`adc91ef2`。该提交作为本轮对照，独立 baseline worktree 使用相同 Python 环境和相同 native 二进制；当前工作区是候选。没有自动提交本轮新改动。

@@ -1,5 +1,7 @@
 # Executor 性能验收问题诊断与修复
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 2026-09-16，macOS arm64 / CPython 3.12.9。沿用原负载、计时公式和验收阈值；没有提交或发布。
 
 后续逐请求关联与 Linux 客体对照见 [大正文继续诊断](executor-large-body-diagnosis.md)。后续证据表明不能用负载差异解释全部回退；该项仍未解决。

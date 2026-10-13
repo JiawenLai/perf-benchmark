@@ -1,5 +1,7 @@
 # Rust Executor replacement validation
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 > 历史 Worker 实现验证记录。当前实现与验收见 [PyO3 验证](executor-pyo3-validation.md)。
 
 ## Scope and measurement boundary

@@ -1,5 +1,7 @@
 # SQLite 与 Parquet 正式数据对照实验
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 日期：2026-10-12。代码基线：`9bcdfa39`，SQLite schema 19 / `standard-window-v8`。
 **仅新增实验脚本、原始记录和本报告；生产代码、配置、公式、SQLite 权威路径均未修改。**
 

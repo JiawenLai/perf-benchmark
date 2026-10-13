@@ -1,5 +1,7 @@
 # 结果与过程数据分离：schema19 实施和验收
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 ## 状态与边界
 
 HEAD为`bddb53f4`；在未提交的schema18归一化实现上完成schema19。无migration、兼容读取或并行结果文件；没有commit/push。

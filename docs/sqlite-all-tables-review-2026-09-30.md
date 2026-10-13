@@ -1,5 +1,7 @@
 # 当前 SQLite 全表设计审阅：到底保存了什么
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 日期：2026-09-30。工作区未提交，HEAD `bddb53f4`，当前 **schema19 / standard-window-v8 / observation-v2**。
 本文件由当前源码生成的 SQLite 结构和已归档的空间记录核对；不是拟议的新布局。本文仅整理审阅，未更改数据库行为、未删除数据、未 commit。
 

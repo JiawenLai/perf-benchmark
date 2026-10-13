@@ -1,5 +1,7 @@
 # PyO3 Executor 验证记录
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 本文保留首次进程内迁移的历史结果；当前实现与验收状态见 [Executor 批量交接验证](executor-batch-validation.md)。
 
 ## 实现与测量边界

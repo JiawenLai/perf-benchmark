@@ -1,5 +1,7 @@
 # React + Plotly 工作台实现与验收记录
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 对应方案：`react-workbench-implementation-plan-2026-10-12.md`。生产基线 `e54d5354`，本次改动保留在工作区，未 commit/push。
 
 Request ID: `baeac7c8-63fc-49de-b934-38029d34780f`。

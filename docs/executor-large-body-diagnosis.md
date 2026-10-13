@@ -1,5 +1,7 @@
 # 大正文尾延迟继续诊断
 
+> 本文引用的 `benchmarks/reports/` 原始证据仅在拥有对应本地或制品存储产物时可访问；Git 保留文字结论与精简摘要。保存规则见[Git 文件管理](git-tracking.md)。
+
 日期：2026-09-16。承接 [性能验收修复记录](executor-performance-fix-validation.md)。
 
 后续 [上传与桥接隔离诊断](executor-upload-isolation.md) 补充了 90 次运行和 socket 写入证据；仍没有验证有效的生产修复，未完成验收。
