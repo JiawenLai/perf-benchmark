@@ -2,12 +2,13 @@
 
 第一次使用请先按 [部署、使用与操作手册](../docs/user-guide.md) 选择本地首跑或 Docker 路径。本文是 Docker 运维细节，不再承担新用户导航。
 
-Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具与只读结果查询各一个容器。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
+Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具、只读结果查询和 Nginx 工作台入口各一个容器。浏览器从工作台同页切换“测试结果”和 “监控与排查”。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
 | Observation | `bash deploy/observation/deploy.sh up` | `perf-observation` | 常驻，六个服务进程共用一个数据卷 |
 | 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻，通过 ResultReader 只读共享结果卷 |
+| 工作台入口 | 同 Benchmark 入口 | `workbench` 服务 | Nginx 同源代理，默认 `127.0.0.1:8088` |
 | Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
 
 两个入口支持 `build`、`status`、`stop`；Observation 另有 `logs`。`up` 会构建镜像并启动容器，**不会自动发压**。
@@ -15,7 +16,7 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 ## 一次性配置与启动
 
-前置：Docker Engine、Compose v2；宿主机不需要 Python、uv、Rust。首次构建需要访问镜像仓库、PyPI 和 Cargo registry。
+前置：Docker Engine、Compose v2；宿主机不需要 Python、uv、Rust 或 Node。首次构建需要访问镜像仓库、PyPI、Cargo 和 npm registry。
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -27,6 +28,8 @@ docker exec -it perf-benchmark bash
 ```
 
 两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
+启动后打开 `http://127.0.0.1:8088/#/runs`，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。
+`WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
 镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
 示例、示例数据和 tokenizer 位于 `/opt/perf-benchmark/examples`、`/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
@@ -120,17 +123,17 @@ mkdir -p deploy/results/run-001
 
 ## Observation 网络与运维
 
-三个容器使用同一 Docker 网络 `perf-observation`。平台内部通过 loopback 互联，
+四个容器使用同一 Docker 网络 `perf-observation`。平台内部通过 loopback 互联，
 容器之间通过 `observation` / `perf-benchmark` DNS 名通信。此默认组合部署在同一 Docker 主机上。
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-Grafana：`http://<host-ip>:3000/d/perf-runs`。Infinity 4.0.0 与 Grafana 11.6.11 固定在镜像中。
-结果查询服务使用 `http://results:8088`，仅对 Docker 网络暴露，结果卷以只读方式挂载，包含 SQLite/WAL；不会启动压测。默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
+统一工作台：`http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。
+结果查询服务只对 Docker 网络暴露，结果卷以只读方式挂载，包含 SQLite/WAL；Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥，不写入正式结果。标准浏览服务不会启动压测。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 |
 | --- | --- |
-| Grafana | 3000 |
+| 工作台与内嵌 Grafana | `127.0.0.1:8088`，可由 `WORKBENCH_PORT` 修改 |
 | Alloy 状态 | 12345 |
 | OTLP gRPC / HTTP | 4317 / 4318 |
 | Profile SDK | 9999 |

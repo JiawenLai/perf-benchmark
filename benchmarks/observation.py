@@ -89,6 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--dashboard", action="store_true", help="compare current none/basic/dashboard modes")
+    parser.add_argument("--workbench", action="store_true", help="retain Grafana workload and add bounded React workbench queries")
     parser.add_argument("--tui", action="store_true", help="compare basic observer with an isolated Rich TUI")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--concurrency", type=int, nargs="+", default=[32, 256, 1000])
@@ -102,10 +103,10 @@ def main():
     if args.rounds < 5 or args.round_offset < 0:
         parser.error("at least five paired rounds and a nonnegative round offset are required")
     root = Path(__file__).resolve().parents[1]
-    if not (args.dashboard or args.tui) and args.baseline is None:
+    if not (args.dashboard or args.tui or args.workbench) and args.baseline is None:
         parser.error("--baseline is required unless --dashboard is selected")
-    baseline = root if (args.dashboard or args.tui) else args.baseline.resolve()
-    if not (args.dashboard or args.tui) and (baseline == root or not (baseline / "benchmarks/client_saturation.py").is_file()):
+    baseline = args.baseline.resolve() if args.baseline else root
+    if not (args.dashboard or args.tui or args.workbench) and (baseline == root or not (baseline / "benchmarks/client_saturation.py").is_file()):
         parser.error("baseline must be a separate pre-change source tree")
     if args.output.exists():
         parser.error("output already exists; choose a new report path")
@@ -116,21 +117,23 @@ def main():
     for concurrency in args.concurrency:
         for chunks in args.chunks:
             for repetition in range(args.round_offset, args.round_offset + args.rounds):
-                variants = (["basic", "tui"] if args.tui else
+                variants = (["none", "basic", "dashboard", "workbench"] if args.workbench else ["basic", "tui"] if args.tui else
                             ["none", "basic", "dashboard"] if args.dashboard else ["baseline", "off", "on"])
-                variants = variants[repetition % 3:] + variants[:repetition % 3]
+                shift = repetition % len(variants)
+                variants = variants[shift:] + variants[:shift]
                 if repetition % 2:
                     variants.reverse()
                 for variant in variants:
-                    source = baseline if variant == "baseline" else root
+                    source = baseline if variant == "baseline" or (args.workbench and variant != 'workbench') else root
                     command = [
                         sys.executable, str(source / "benchmarks/client_saturation.py"),
                         "--scenario", "full", "--concurrency", str(concurrency),
                         "--chunks", str(chunks), "--rate", str(args.rate), "--warmup", str(args.warmup),
                         "--duration", str(args.duration), "--repetitions", "1", "--json",
-                        *(["--observation"] if variant in {"on", "basic", "dashboard", "tui"} else []),
+                        *(["--observation"] if variant in {"on", "basic", "dashboard", "tui", "workbench"} else []),
                         *(["--results-refresh"] if variant == "dashboard" else []),
                         *(["--live-tui"] if variant == "tui" else []),
+                        *(["--workbench-refresh"] if variant == "workbench" else []),
                     ]
                     completed = subprocess.run(
                         command, cwd=source, env={**os.environ, "PYTHONPATH": str(source)},
@@ -144,9 +147,16 @@ def main():
                     report["rounds"].append(record)
                     args.output.write_text(json.dumps(report, indent=2) + "\n")
                     print(f"C={concurrency} chunks={chunks} round={repetition + 1} {variant}: {record['guards'] or 'measured'}", flush=True)
-    report["comparisons"] = (compare(report["rounds"], (("basic", "tui"),)) if args.tui else
-                             compare(report["rounds"], (("none", "basic"), ("none", "dashboard"), ("basic", "dashboard")))
-                             if args.dashboard else compare(report["rounds"]))
+    if args.workbench:
+        pairs = (("none", "basic"), ("none", "dashboard"), ("basic", "dashboard"),
+                 ("none", "workbench"), ("basic", "workbench"), ("dashboard", "workbench"))
+    elif args.tui:
+        pairs = (("basic", "tui"),)
+    elif args.dashboard:
+        pairs = (("none", "basic"), ("none", "dashboard"), ("basic", "dashboard"))
+    else:
+        pairs = (("baseline", "off"), ("baseline", "on"), ("off", "on"))
+    report["comparisons"] = compare(report["rounds"], pairs)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["comparisons"], indent=2))
     return int(any(value["verdict"] != "passed" for value in report["comparisons"]))

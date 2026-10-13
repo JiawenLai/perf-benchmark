@@ -6,6 +6,8 @@ if [[ -f "$environment_file" ]]; then
   set -a; source "$environment_file"; set +a
 fi
 export OBSERVATION_NETWORK=${OBSERVATION_NETWORK:-perf-observation}
+export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:${WORKBENCH_PORT:-8088}}
+export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
 export BENCHMARK_CONFIG=${BENCHMARK_CONFIG:-$base/config}
 export BENCHMARK_DATA=${BENCHMARK_DATA:-$base/../data}
 export BENCHMARK_TOKENIZER=${BENCHMARK_TOKENIZER:-$base/../tokenizer}
@@ -23,7 +25,8 @@ case "${1:-up}" in
       || docker network create "$OBSERVATION_NETWORK" >/dev/null
     "${compose[@]}" up -d --build --wait --wait-timeout 180
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
-    echo 'Benchmark toolbox and read-only results service ready: docker exec -it perf-benchmark bash'
+    echo "Workbench ready: $WORKBENCH_PUBLIC_URL/#/runs (Grafana diagnostics in the same page)"
+    echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'
     ;;
   build) "${compose[@]}" build ;;
   status) "${compose[@]}" ps ;;

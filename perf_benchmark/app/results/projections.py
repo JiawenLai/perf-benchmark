@@ -239,7 +239,16 @@ def request_view(row, clock, slow_seconds=10):
                           "unix_ms": (clock["unix_ns"] + value - clock["monotonic_ns"]) // 1_000_000 if clock else None}
                          for key, value in {**request, **eligibility, **{key: row.get(key) for key in ("trigger_ns", "decision_ns", "applied_ns")}}.items()
                          if key.endswith("_ns") and value is not None]
-    output["trace_url"] = "/explore?" + urlencode({"left": orjson.dumps({
-        "datasource": "tempo", "queries": [{"refId": "A", "queryType": "traceql", "query": output["trace_id"]}],
-    }).decode()}) if trace else None
+    output["trace_url"] = None
+    if trace:
+        pane = {
+            "datasource": "tempo",
+            "queries": [{"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
+                         "queryType": "traceql", "query": output["trace_id"]}],
+        }
+        if output["start_ms"] is not None and output["end_ms"] is not None:
+            pane["range"] = {"from": str(output["start_ms"]), "to": str(output["end_ms"])}
+        output["trace_url"] = "/explore?" + urlencode({
+            "schemaVersion": 1, "panes": orjson.dumps({"workbench": pane}).decode(),
+        })
     return output

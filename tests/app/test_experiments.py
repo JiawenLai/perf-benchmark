@@ -224,7 +224,10 @@ async def test_control_is_bounded_and_only_launches_existing_yaml(tmp_path, monk
     await control.close()
 
 
-async def test_control_http_rejects_cross_origin(tmp_path):
+async def test_control_http_rejects_cross_origin(tmp_path, monkeypatch):
+    from perf_benchmark.app.results import web as workbench
+    (tmp_path / 'index.html').write_text('<div id="root"></div>')
+    monkeypatch.setattr(workbench, 'ASSETS', tmp_path)
     async with TestClient(TestServer(create_app(tmp_path, config_root=tmp_path))) as client:
         response = await client.post('/api/control/start', json={'config': 'run.yaml'}, headers={'Origin': 'https://other.test'})
         assert response.status == 403

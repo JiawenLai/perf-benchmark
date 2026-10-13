@@ -20,6 +20,10 @@ archify/
 .agents/**/*.json
 /.zvec-grep/
 /.codex/environments/
+/frontend/node_modules/
+/frontend/test-results/
+/frontend/playwright-report/
+/perf_benchmark/app/workbench/
 
 # Rust build outputs
 /perf_benchmark/target/

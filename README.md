@@ -8,6 +8,10 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 **从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite/HTML/Grafana、Docker、GPU 诊断和常见故障。
 
+[React + Plotly 工作台](docs/workbench.md)提供 Run、请求明细、曲线和比较。标准 Docker 入口为 `http://127.0.0.1:8088/#/runs`，在同一页面切换“测试结果”与“监控与排查”；Grafana 保留登录、服务/GPU、Trace、日志和 profiling 能力。
+
+[同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 Mock OpenAI 的实际页面启动、刷新、比较、取消与客户端 Trace，以及生产镜像构建的验证边界。
+
 最短的自检路径：
 
 ```bash

@@ -2,6 +2,7 @@
 import asyncio
 from pathlib import Path
 import signal
+import sqlite3
 import sys
 from uuid import uuid4
 
@@ -77,6 +78,18 @@ async def endpoint(request):
     action = request.match_info["action"]
     if request.method == "GET":
         value = {"configs": await asyncio.to_thread(control.configs)} if action == "configs" else {"jobs": control.status()}
+        if action == "jobs":
+            from .results.service import SERVICE
+            service = request.app[SERVICE]
+            for job in value["jobs"]:
+                def identity(path=job["sqlite"]):
+                    try:
+                        reader = service.catalog.plugin.open_reader(path)
+                        ids = reader.run_ids()
+                        return ids[0] if len(ids) == 1 else None
+                    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                        return None  # Saver has not published a readable identity yet.
+                job["run_id"] = await service.read(identity)
     else:
         same_origin(request)
         value = await request.json()
@@ -92,13 +105,8 @@ async def endpoint(request):
     return web.Response(body=orjson.dumps(value), content_type="application/json")
 
 
-async def index(request):
-    return web.FileResponse(Path(__file__).with_name("workspace.html"))
-
-
 def add_routes(app, config_root, result_root):
     app[CONTROL] = RunControl(config_root, result_root)
-    app.router.add_get("/", index)
     app.router.add_get("/api/control/{action:configs|jobs}", endpoint)
     app.router.add_post("/api/control/{action:start|cancel}", endpoint)
     async def cleanup(app):

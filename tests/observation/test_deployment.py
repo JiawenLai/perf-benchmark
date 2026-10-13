@@ -2,6 +2,7 @@
 
 import json
 import configparser
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -25,16 +26,108 @@ def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     assert value["pipeline"]["saver"]["settings"]["path"].startswith("/work/results/")
     benchmark = yaml.safe_load((DEPLOY / "benchmark/compose.yaml").read_text())
     observation = yaml.safe_load((DEPLOY / "observation/compose.yaml").read_text())
-    assert set(benchmark["services"]) == {"benchmark", "results"}
+    assert set(benchmark["services"]) == {"benchmark", "results", "workbench"}
     assert "ports" not in benchmark["services"]["benchmark"]
-    assert benchmark["services"]["results"]["volumes"] == ["workspace:/work:ro"]
+    assert benchmark["services"]["results"]["volumes"] == [
+        "workspace:/work:ro", "result-coordination:/work/cache/perf-benchmark/result-sealing"]
+    assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in benchmark["services"]["benchmark"]["volumes"]
     assert "ports" not in benchmark["services"]["results"]
+    gateway = benchmark["services"]["workbench"]
+    assert gateway["ports"] == ["127.0.0.1:${WORKBENCH_PORT:-8088}:8088"]
+    assert gateway["image"] == "nginx:1.30.5-alpine"
+    assert gateway["depends_on"]["results"]["condition"] == "service_healthy"
+    assert gateway["volumes"] == ["./workbench.nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    grafana = observation["services"]["observation"]["environment"]
+    assert not any(":3000:3000" in port for port in observation["services"]["observation"]["ports"])
+    assert grafana["GF_SECURITY_ALLOW_EMBEDDING"] == "true"
+    assert grafana["GF_SERVER_SERVE_FROM_SUB_PATH"] == "true"
+    assert "GF_AUTH_ANONYMOUS_ENABLED" not in grafana
+    assert "GF_SECURITY_COOKIE_SAMESITE" not in grafana
+    assert "GRAFANA_PUBLIC_URL" not in benchmark["services"]["results"]["command"][-1]
     assert benchmark["networks"] == observation["networks"]
     for service, folder in [(benchmark["services"]["benchmark"], DEPLOY / "benchmark"),
                             (observation["services"]["observation"], DEPLOY / "observation")]:
         mounts = [v for v in service["volumes"] if "/targets:" in v or v.startswith("./targets:")]
         assert len(mounts) == 1
         assert (folder / mounts[0].split(":")[0]).resolve() == DEPLOY / "observation/targets"
+
+
+def test_same_origin_gateway_preserves_grafana_login_and_live_websocket():
+    config = (DEPLOY / "benchmark/workbench.nginx.conf").read_text()
+    assert "location /grafana/" in config
+    assert "absolute_redirect off;" in config
+    assert "http://observation:3000" in config and "http://results:8088" in config
+    assert "proxy_pass $grafana$request_uri;" in config
+    assert "proxy_set_header Host $http_host;" in config
+    assert "proxy_set_header Origin $http_origin;" in config
+    assert "proxy_set_header Upgrade $http_upgrade;" in config
+    assert "proxy_set_header Connection $workbench_connection;" in config
+    assert "proxy_http_version 1.1;" in config
+    assert "X-Frame-Options SAMEORIGIN" in config
+    assert "frame-ancestors 'self'" in config
+    assert 'export GF_SERVER_ROOT_URL="${WORKBENCH_PUBLIC_URL%/}/grafana/"' in (
+        DEPLOY / "observation/start.sh").read_text()
+    assert '(3000, "/grafana/api/health")' in (DEPLOY / "observation/health.py").read_text()
+
+
+def _dashboard_navigation():
+    path = DEPLOY / "observation/workbench_links.py"
+    spec = importlib.util.spec_from_file_location("dashboard_navigation", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_embedded_dashboards_preserve_queries_and_keep_deep_navigation_in_the_frame(tmp_path):
+    module = _dashboard_navigation()
+    original = {}
+    for name in ("runs.json", "overview.json"):
+        value = json.loads((DEPLOY / "observation" / name).read_text())
+        original[name] = value
+        (tmp_path / name).write_text(json.dumps(value))
+    module.update(tmp_path, "https://example.test/")
+    first = {name: (tmp_path / name).read_text() for name in original}
+    module.update(tmp_path, "https://other.example.test")
+    assert first == {name: (tmp_path / name).read_text() for name in original}
+
+    changed = []
+
+    def compare(before, after, location=""):
+        if isinstance(before, dict):
+            assert before.keys() == after.keys()
+            if isinstance(before.get("url"), str) and "targetBlank" in before:
+                assert after["targetBlank"] is False
+                after["targetBlank"] = before["targetBlank"]
+            if isinstance(before.get("url"), str) and after["url"] != before["url"]:
+                assert location == "links.0"
+                assert after["url"] == "/grafana" + before["url"]
+                changed.append(before["url"])
+                after["url"] = before["url"]
+            for key in before:
+                compare(before[key], after[key], f"{location}.{key}" if location else key)
+        elif isinstance(before, list):
+            assert len(before) == len(after)
+            for index, (left, right) in enumerate(zip(before, after)):
+                compare(left, right, f"{location}.{index}")
+        else:
+            assert before == after
+
+    for name, before in original.items():
+        after = json.loads(first[name])
+        assert all(link.get("title") != "打开压测工作台" for link in after["links"])
+        compare(before, after)
+    assert changed == ["/d/perf-runs"]
+
+
+@pytest.mark.parametrize("base", ["", "ftp://example.test", "https://user:secret@example.test",
+                                  "https://@example.test", "https://:@example.test",
+                                  "https://example.test/bench", "https://example.test/?q=x",
+                                  "https://example.test/#run", "https://example.test/\n",
+                                  "http://example.test:70000"])
+def test_standard_gateway_rejects_ambiguous_public_origins_before_provisioning(tmp_path, base):
+    with pytest.raises(ValueError):
+        _dashboard_navigation().update(tmp_path, base)
+    assert not list(tmp_path.iterdir())
 
 
 def test_platform_internal_ports_do_not_collide():

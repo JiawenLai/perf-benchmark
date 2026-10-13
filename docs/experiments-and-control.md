@@ -80,6 +80,8 @@ commit revision 记录为来源身份；其余来源标为未知，不借由 `al
 
 ## Web / Rich TUI
 
+专用 React + Plotly 工作台的构建、页面、只读/控制模式和 Grafana 导航见[工作台说明](workbench.md)。源码启动先构建前端，正式安装包已携带静态资源。
+
 ```bash
 uv run perf-benchmark results serve --root results --config-root examples \
   --host 127.0.0.1 --port 8088

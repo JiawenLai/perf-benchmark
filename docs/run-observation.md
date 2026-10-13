@@ -1,17 +1,20 @@
 # Run 统一观测
 
-Grafana 从 `/d/perf-runs` 进入。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
+正式结果与 “监控与排查”在同一个[React 压测工作台](workbench.md)内切换，保留 Run、Trial、时间与请求身份。诊断视图按需加载，返回结果或隐藏页面后卸载，不打开新的网页。
+
+工作台从 `/#/runs` 进入；内嵌 Grafana 的列表路径为 `/grafana/d/perf-runs`。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 
 ## 部署与本地启动
 
-标准 Docker 部署见 [部署说明](../deploy/README.md)。Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 与 Business Variable 4.1.0 固定版本；Infinity 使用后端 JSON 解析，禁用自动翻完全部分页。查询服务与工具分进程，共享只读结果卷，不发布宿主机端口。
+标准 Docker 部署见 [部署说明](../deploy/README.md)。Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 与 Business Variable 4.1.0 固定版本；Infinity 使用后端 JSON 解析，禁用自动翻完全部分页。查询服务与工具分进程，共享只读结果卷；Nginx 统一发布工作台入口，查询服务与 Grafana 不直接发布宿主机端口。
 
 本地使用现有结果目录：
 
 ```bash
 uv run perf-benchmark results serve --root /absolute/results \
   --host 127.0.0.1 --port 8088 \
-  --prometheus-url http://127.0.0.1:9090 --loki-url http://127.0.0.1:3100 --tempo-url http://127.0.0.1:3200
+  --prometheus-url http://127.0.0.1:9090 --loki-url http://127.0.0.1:3100 --tempo-url http://127.0.0.1:3200 \
+  --grafana-url http://127.0.0.1:3000
 ```
 
 Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://results:8088`。非标准部署须同步设置可达地址及 Infinity allowedHosts。目录必须存在；结果只读挂载必须包含 SQLite 与 WAL，不要把运行中的单个 `.db` 复制出来查询。
@@ -32,7 +35,7 @@ Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重�
 
 ## 只读接口
 
-HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL。查询在线程中执行，最多 4 个并发读取，等待上限 32，超限返回 503。目录索引为内存缓存，每 5 秒刷新，重启可重建；重复 Run ID 返回 409，不能静默选库。
+HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL。查询在线程中执行，最多 4 个并发读取，总 pending 上限 32（包含活动读取），超限返回 503。目录索引为内存缓存，每 5 秒刷新，重启可重建；重复 Run ID 返回 409，不能静默选库。
 
 | 路径 | 内容 |
 | --- | --- |

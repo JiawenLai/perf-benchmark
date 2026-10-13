@@ -138,7 +138,7 @@ def test_reference_peer_isolates_otlp_and_closes_both_processes(tmp_path, monkey
         cwd=ROOT / "benchmarks", check=True, capture_output=True,
     )
     args = SimpleNamespace(
-        fixture_binary=str(binary), observation=True, chunks=4, rate=40,
+        fixture_binary=str(binary), observation=True, correlate_requests=False, chunks=4, rate=40,
         framing="split", fault="none",
     )
     with BENCH.fixture_servers(args) as peers:

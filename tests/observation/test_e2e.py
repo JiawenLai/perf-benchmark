@@ -211,3 +211,23 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
                 async with client.get(f"http://127.0.0.1:3200/api/traces/{trace_id}") as response:
                     assert response.status == 200
                     assert b"benchmark.attempt" in await response.read()
+        # Exercise the production ResultReader -> Tempo -> HTTP projection too.
+        # OTLP acceptance alone cannot prove that output events are queryable.
+        from perf_benchmark.app.results import create_app
+
+        async with TestServer(create_app(tmp_path)) as results_server:
+            async with ClientSession() as client:
+                async with client.get(results_server.make_url(f"/api/runs/{run.id}/timeline")) as response:
+                    assert response.status == 200
+                    timeline = await response.json()
+        assert len(timeline["outputs"]) == sum(len(span.events) for span in outputs)
+        by_attempt = {(row["turn_id"], row["attempt"]): row for row in attempts}
+        for row in timeline["coverage"]:
+            fact = by_attempt[row["turn_id"], row["attempt"]]["measurements"]
+            captured = [item for item in timeline["outputs"]
+                        if (item["turn_id"], item["attempt"]) == (row["turn_id"], row["attempt"])]
+            assert row["captured_outputs"] == len(captured) == fact["output_event_count"]
+            if captured:
+                assert row["output_evidence"] == "可用"
+                assert int(captured[0]["timestamp_ns"]) == fact["first_output_ns"]
+                assert int(captured[-1]["timestamp_ns"]) == fact["last_output_ns"]

@@ -354,8 +354,10 @@ def fixture_servers(args):
     with ExitStack() as resources:
         for mode in (("inference", "otlp") if args.observation else ("inference",)):
             process = resources.enter_context(subprocess.Popen(
-                [args.fixture_binary, "-mode", mode, "-chunks", str(args.chunks),
-                 "-rate", str(args.rate), "-framing", args.framing, "-fault", args.fault],
+                [args.correlated_fixture_binary if args.correlate_requests and mode == "inference" else args.fixture_binary,
+                 "-mode", mode, "-chunks", str(args.chunks),
+                 "-rate", str(args.rate), "-framing", args.framing, "-fault", args.fault,
+                 *(["-correlate"] if args.correlate_requests and mode == "inference" else [])],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             ))
             resources.callback(stop_process, process)
@@ -723,6 +725,11 @@ async def client(args, url, *, start_window=None, samples=None):
                 else:
                     await runtime.prepare()
             observe(runtime, result, args, raw_transport)
+            correlation = None
+            correlation_report = None
+            if args.correlate_requests:
+                from benchmarks.request_correlation import RequestCorrelation
+                correlation = RequestCorrelation().install(runtime)
             execution_probe = None
             if args.profile:
                 from benchmarks.execution_diagnostics import instrument
@@ -899,9 +906,10 @@ async def client(args, url, *, start_window=None, samples=None):
                 ) and not ctx.cancellation.is_cancelled():
                     yield next_session()
 
-            if args.results_refresh:
+            if args.results_refresh or args.workbench_refresh:
                 refresh = await asyncio.create_subprocess_exec(
                     sys.executable, str(Path(__file__).with_name("results_refresh.py")), str(root), run.id,
+                    *(['workbench'] if args.workbench_refresh else []),
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
 
@@ -933,6 +941,8 @@ async def client(args, url, *, start_window=None, samples=None):
                 native_worker = driver(runtime, raw_template, result, args)
             stream = sessions() if engine else None
             async with aiohttp.ClientSession() as control:
+                if correlation:
+                    await correlation.check_clock(control, url)
                 result.rss_initial = resident_mib()
                 if start_window is None:
                     async with control.post(
@@ -1184,6 +1194,8 @@ async def client(args, url, *, start_window=None, samples=None):
                     await process_probe.collect()
                 async with control.get(url + "/control/stats") as response:
                     server_stats = await response.json()
+                if correlation:
+                    correlation_report = await correlation.finish(control, url, result)
                 scheduler_workers = run.event_counts.get(SCHEDULER_WORKER_STARTED, 0)
                 hook_drops = run.dropped_hook_event_count
                 if observation:
@@ -1207,6 +1219,7 @@ async def client(args, url, *, start_window=None, samples=None):
         "window_ns": {"start": result.start, "end": result.end},
         "last_final_turn_response_ns": result.last_final_turn_response_ns,
         "execution_diagnostics": execution_probe.report() if execution_probe is not None else None,
+        "request_correlation": correlation_report,
         "scenario": args.scenario,
         "discard_results": args.discard_results,
         "result_owner": args.result_owner,
@@ -1355,7 +1368,8 @@ def run_isolated(args):
     context = mp.get_context("spawn")
     client_rx, client_tx = context.Pipe(duplex=False)
     with fixture_servers(args) as peers:
-        args.otlp_endpoint = peers["otlp"][0] if "otlp" in peers else None
+        if args.otlp_endpoint is None:
+            args.otlp_endpoint = peers["otlp"][0] if "otlp" in peers else None
         worker = context.Process(target=_client_entry, args=(args, peers["inference"][0], client_tx))
         try:
             worker.start()
@@ -1397,11 +1411,14 @@ def argument_parser():
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
     parser.add_argument("--non-stream", action="store_true")
     parser.add_argument("--results-refresh", action="store_true", help="query the live result service every five seconds in a separate process")
+    parser.add_argument("--workbench-refresh", action="store_true", help="query the React workbench's bounded visible data flow")
     parser.add_argument("--live-tui", action="store_true", help="render observer snapshots in an isolated PTY process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
     parser.add_argument("--start-notifications", action="store_true", help="enable reliable Rust request-start notifications in production execution scenarios")
     parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
     parser.add_argument("--trace-sample-rate", type=float, default=.01)
+    parser.add_argument("--otlp-endpoint", help="diagnostic-only real OTLP backend base URL; otherwise use the isolated Go sink")
+    parser.add_argument("--correlate-requests", action="store_true", help="intrusive per-request client/server timing; not qualification")
     parser.add_argument(
         "--fault",
         choices=(
@@ -1448,9 +1465,13 @@ def main():
         parser.error("--start-notifications requires a native-rust execution scenario")
     if args.trace and not args.observation:
         parser.error("--trace requires --observation")
+    if args.correlate_requests and (args.scenario != "full" or args.non_stream or args.framing != "normal" or args.fault != "none"):
+        parser.error("--correlate-requests requires full, normal, successful streaming requests")
+    if args.otlp_endpoint and not (args.observation and args.trace):
+        parser.error("--otlp-endpoint requires --observation --trace")
     if not 0 <= args.trace_sample_rate <= 1:
         parser.error("--trace-sample-rate must be in [0,1]")
-    if args.results_refresh and not args.observation:
+    if (args.results_refresh or args.workbench_refresh) and not args.observation:
         parser.error("--results-refresh requires --observation")
     if args.live_tui and not args.observation:
         parser.error("--live-tui requires --observation")
@@ -1465,7 +1486,7 @@ def main():
     if args.result_owner == "process" and (args.writer_capacity <= 2 * args.writer_batch_size or
             (args.writer_headroom is not None and args.writer_headroom > args.writer_capacity - 2 * args.writer_batch_size)):
         parser.error("process capacity must reserve two complete output batches")
-    if args.discard_results and (args.scenario != "full" or args.observation or args.results_refresh or args.live_tui):
+    if args.discard_results and (args.scenario != "full" or args.observation or args.results_refresh or args.workbench_refresh or args.live_tui):
         parser.error("discard-results requires full without result consumers")
     if args.sqlite_cache_kib < 0 or (args.sqlite_cache_kib and args.result_owner != "process"):
         parser.error("sqlite-cache-kib requires the diagnostic process owner")
@@ -1505,6 +1526,14 @@ def main():
             cwd=Path(__file__).resolve().parent, check=True,
         )
         environment["go"] = subprocess.check_output(["go", "version"], text=True).strip()
+        if args.correlate_requests:
+            args.correlated_fixture_binary = str(Path(build) / "correlated-fixture")
+            subprocess.run(
+                ["go", "test", "-c", "-mod=readonly", "-trimpath", "-o", args.correlated_fixture_binary,
+                 str(Path(__file__).with_name("client_saturation_server.go")),
+                 str(Path(__file__).with_name("request_correlation_server_test.go"))],
+                cwd=Path(__file__).resolve().parent, check=True,
+            )
         for concurrency in args.concurrency:
             for repetition in range(1, args.repetitions + 1):
                 for scenario in scenarios:

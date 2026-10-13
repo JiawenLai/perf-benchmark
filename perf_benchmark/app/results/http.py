@@ -11,10 +11,14 @@ async def errors(request, handler):
     except ValueError as exc:
         reason = str(exc)
         if reason in {"detail_expired", "detail_unavailable", "detail_source_changed"}:
-            return web.json_response({"availability": "unavailable", "reason": reason},
+            response = web.json_response({"availability": "unavailable", "reason": reason},
                                      status={"detail_expired": 410, "detail_unavailable": 404, "detail_source_changed": 409}[reason])
-        raise web.HTTPBadRequest(text=str(exc)) from exc
-    response.headers["Cache-Control"] = "no-store"
+        else:
+            response = web.Response(status=400, text=reason)
+    except web.HTTPException as exc:
+        response = web.Response(status=exc.status, text=exc.text, headers=exc.headers)
+    if request.match_info.route.name != "workbench_asset" or response.status not in {200, 304}:
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -55,11 +59,13 @@ async def health(request):
     return web.json_response({"status": "ready"})
 
 
-def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", loki_url="http://127.0.0.1:3100", tempo_url="http://127.0.0.1:3200"):
+def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", loki_url="http://127.0.0.1:3100", tempo_url="http://127.0.0.1:3200", grafana_url=None):
     from .observation import add_routes
+    from .web import add_routes as add_web
 
     app = web.Application(middlewares=[errors], client_max_size=1024)
     app[SERVICE] = ResultsService(root)
+    add_web(app, control_enabled=config_root is not None, grafana_url=grafana_url)
     if config_root is not None:
         from perf_benchmark.app.control import add_routes as add_control
         add_control(app, config_root, root)

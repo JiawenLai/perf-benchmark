@@ -4,6 +4,11 @@
 !README.md
 !perf_benchmark/
 !perf_benchmark/**
+!frontend/
+!frontend/**
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
 !examples/
 !examples/**
 !repository/

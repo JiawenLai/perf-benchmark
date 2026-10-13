@@ -20,6 +20,7 @@ NON_CORE = {
         ("__init__.py", "__main__.py", "app/__init__.py", "app/main.py", "app/config.py", "app/report.py",
          "app/results/__init__.py", "app/results/http.py", "app/results/service.py",
          "app/results/queries.py", "app/results/projections.py", "app/results/statistics.py",
+         "app/results/web.py",  # Static UI assets/navigation; no measurement or result lifecycle.
          "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (

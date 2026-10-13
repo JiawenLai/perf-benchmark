@@ -6,6 +6,8 @@ if [[ -f "$environment_file" ]]; then
   set -a; source "$environment_file"; set +a
 fi
 export OBSERVATION_NETWORK=${OBSERVATION_NETWORK:-perf-observation}
+export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:${WORKBENCH_PORT:-8088}}
+export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
 compose=(docker compose -f "$base/compose.yaml")
 case "${1:-up}" in
   up)
@@ -14,7 +16,7 @@ case "${1:-up}" in
     docker network inspect "$OBSERVATION_NETWORK" >/dev/null 2>&1 \
       || docker network create "$OBSERVATION_NETWORK" >/dev/null
     "${compose[@]}" up -d --build --wait --wait-timeout 180
-    echo "Observation ready: http://<host-ip>:3000 (bind ${OBSERVATION_BIND_IP:-0.0.0.0})"
+    echo "Observation ready; Grafana diagnostics use $WORKBENCH_PUBLIC_URL/grafana/ after starting Benchmark"
     ;;
   build) "${compose[@]}" build ;;
   status) "${compose[@]}" ps; "${compose[@]}" exec -T observation supervisorctl status ;;

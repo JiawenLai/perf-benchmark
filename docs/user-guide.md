@@ -9,14 +9,14 @@
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
-| 用 Grafana 查看运行中和历史结果 | [7. 完整 Docker 部署](#7-完整-docker-部署) | 只有发压时需要 |
+| 在工作台查看结果及 “监控与排查” | [7. 完整 Docker 部署](#7-完整-docker-部署) | 只有发压时需要 |
 | 连接远程 GPU、DCGM 或 Nsight | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
 
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。
 - Observation 平台：可选的 Prometheus/Tempo/Loki/Pyroscope/Grafana 诊断平台。
-- `perf-benchmark results serve`：读取活动 SQLite 与已封存 Parquet 汇总并供 Grafana 查询，不发压。
+- `perf-benchmark results serve`：承载 React + Plotly 工作台，读取活动 SQLite 与已封存 Parquet 汇总并供 Grafana 查询；标准 Docker 部署通过同源 Nginx 在同页内嵌 Grafana，不发压。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久；Grafana、Trace 和 GPU 数据是独立诊断。
 
@@ -258,6 +258,7 @@ uv run perf-benchmark results serve \
 ```
 
 它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。
+打开 `http://127.0.0.1:8088/#/runs` 浏览 Run、请求、曲线及比较。源码运行先按[工作台说明](workbench.md)构建静态资源；标准 Docker 部署包含静态资源和同源 Grafana 网关。
 
 ## 6. Observation 与 Trace
 
@@ -346,8 +347,10 @@ docker exec perf-observation supervisorctl status
 打开：
 
 ```text
-http://<Docker宿主机IP>:3000/d/perf-runs
+http://127.0.0.1:8088/#/runs
 ```
+
+工作台内切换“测试结果”和 “监控与排查”，Grafana 登录在同页完成。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
 
 ### 7.4 准备容器内的运行文件
 
@@ -558,3 +561,6 @@ uv run perf-benchmark results analyze /absolute/results/run-001.sqlite.archive -
 summary 的 `runs/trials/trial_facts/metrics/windows/groups` 视图独立于明细；`--details` 增加
 `requests/attempts/sessions` 原始事实视图，JSON/字典是已提交编码，关联始终限定 Run。
 跨 Run SQL 是显式分析，不将平均 P99 标成合并分位数；正式对比继续使用 `perf-benchmark compare`。
+
+
+专用结果工作台见[React + Plotly 工作台](workbench.md)：只读结果浏览不需要启用 Observation；标准部署在工作台同页切换“监控与排查”。

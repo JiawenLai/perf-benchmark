@@ -6,18 +6,18 @@
 模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
 
 Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
-平台只有一个容器，一个后端数据卷；六个服务进程使用各自子目录。下表均为宿主机 IP 入口。
+平台只有一个容器，一个后端数据卷；六个服务进程使用各自子目录。浏览器工作台由 Benchmark 部署入口的 Nginx 容器承载，Grafana 3000 只在 Docker 网络内开放。下表的观测后端地址使用宿主机 IP；工作台默认仅绑定 loopback。
 
 | 入口 | 跳板机地址 |
 | --- | --- |
-| Grafana | http://<host-ip>:3000 |
+| 工作台与内嵌 Grafana | http://127.0.0.1:8088/#/runs |
 | Alloy 组件状态 | http://<host-ip>:12345 |
 | Prometheus | http://<host-ip>:9090 |
 | Tempo / Loki / Pyroscope | <host-ip>:3200 / 3100 / 4040 |
 | OTLP HTTP / gRPC | <host-ip>:4318 / 4317 |
 | Profile SDK 接收端 | http://<host-ip>:9999 |
 
-Grafana 从 `/d/perf-runs` 提供 Run 总览、请求列表/详情、客户端、服务与 GPU、诊断导航，以及独立平台运维看板。详见 [Run 统一观测](../../docs/run-observation.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+在工作台内切换 “监控与排查”；公开 `/grafana/d/perf-runs` 提供 Run 总览、请求列表/详情、客户端、服务与 GPU、诊断导航，以及独立平台运维看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
 
 DCGM 与 Nsight Systems 的 Docker/nerdctl 诊断入口见 [GPU 部署](../gpu/README.md)。
 Nsight 摘要通过离线导入器写入现有 Loki，原始报告以外部 artifact 链接展示，不使用 `targets.profiles`。
