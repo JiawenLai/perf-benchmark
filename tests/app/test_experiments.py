@@ -83,10 +83,15 @@ def test_evalscope_selects_metric_and_rejects_identity_mismatch(tmp_path):
 
 
 @pytest.mark.parametrize('adapter', ['vllm', 'sglang'])
-async def test_service_prepare_order_cache_confirmation_and_repetition(adapter):
+async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, monkeypatch):
+    from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
+
+    monkeypatch.setenv('PERF_TEST_PREPARATION_KEY', 'preparation-secret')
     calls = []
+    authorization = []
     async def models(request):
         calls.append('models')
+        authorization.append(request.headers.get('Authorization'))
         return web.json_response({'data': [{'id': 'model'}]})
     app = web.Application()
     app.router.add_get('/v1/models', models)
@@ -107,20 +112,23 @@ async def test_service_prepare_order_cache_confirmation_and_repetition(adapter):
         async def release(self, prepared): return None
         async def close_session(self, session_id): calls.append('close_session')
         async def close(self): calls.append('close')
-    class Executor:
+    class Executor(OpenAICompletionsExecutor):
         async def create_runtime(self, trial, ctx): return Runtime()
     async with TestServer(app) as server:
         executor = config()['pipeline']['executor']
         executor['settings']['base_url'] = str(server.make_url('')).rstrip('/')
         executor['settings']['cache_salt_enabled'] = True
+        executor['settings']['api_keys'] = [{'env': 'PERF_TEST_PREPARATION_KEY'}]
         prepare = ServicePreparation({'adapter': adapter, 'exclusive': True, 'warmup_requests': 2,
                                       }, executor)
         trial = SimpleNamespace(request_parameters=freeze_snapshot({'temperature': .2}),
                                 id='trial', executor_trial=lambda: ExecutorTrial('trial'))
         for _ in range(2):
-            fact = await prepare.prepare(trial, CancellationToken(), Corpus(), Executor())
+            fact = await prepare.prepare(trial, CancellationToken(), Corpus(), Executor(validate(executor['settings'])))
             assert fact.cache_state == 'salt_sent_backend_unverified' and fact.succeeded_requests == 2
         assert calls == ['models', 'prepare', 'turn-0', 'turn-1', 'close_session', 'close'] * 2
+        assert authorization == ['Bearer preparation-secret'] * 2
+        assert 'preparation-secret' not in repr(fact)
 
 
 async def test_service_prepare_cancellation_closes_runtime_and_session():
@@ -144,6 +152,7 @@ async def test_service_prepare_cancellation_closes_runtime_and_session():
         async def close_session(self, session_id): closed.append('session')
         async def close(self): closed.append('runtime')
     class Executor:
+        def request_headers(self, settings): return {}
         async def create_runtime(self, trial, ctx): return Runtime()
     async def models(request):
         return web.json_response({'data': [{'id': 'model'}]})

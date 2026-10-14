@@ -8,7 +8,7 @@ from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.runtime.http.request import HttpRequestPlugin
-from perf_benchmark.runtime.http.request import validate_extra_body, validate_extra_headers
+from perf_benchmark.runtime.http.request import validate_api_keys, validate_extra_body, validate_extra_headers
 from perf_benchmark.core.validation import positive_int
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
@@ -19,7 +19,8 @@ _SETTING_KEYS = {
     "model",
     "endpoint",
     "extra_headers",
-    "api_key_env",
+    "api_keys",
+    "api_key_sampling",
     "stream",
     "timeout_seconds",
     "extra_body",
@@ -48,7 +49,6 @@ def validate(settings):
         raise ValueError("connection_scope must be session, request or trial")
     for name, default in (
         ("endpoint", "/v1/chat/completions"),
-        ("api_key_env", "PERF_TARGET_API_KEY"),
     ):
         value = parsed.setdefault(name, default)
         if not isinstance(value, str) or not value:
@@ -61,6 +61,7 @@ def validate(settings):
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         raise ValueError("timeout_seconds must be positive")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
+    validate_api_keys(parsed)
     validate_extra_body(parsed.setdefault("extra_body", {}), owned={
         "messages", "model", "stream", "max_tokens", "max_completion_tokens",
         "cache_salt", "cache_salt_enabled", "stream_options",
@@ -95,7 +96,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         return settings
 
     def build_request(self, value, settings):
-        return build_chat_request(value, settings, self.cache_salt(value, settings))
+        return build_chat_request(value, settings, self.request_headers(settings), self.cache_salt(value, settings))
 
 
 __all__ = ["OpenAIChatExecutor"]

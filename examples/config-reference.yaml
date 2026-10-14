@@ -21,7 +21,7 @@
 # 接 Alloy 时改为它的 4318/v1/traces；不要把 Grafana 网页地址填到 otlp_endpoint。
 # 真实服务：改 executor.base_url/model、tokenizer 与数据路径；API key 通过环境变量传入。
 # 普通路径相对本 YAML 的目录 examples/，支持绝对路径和 ~；metrics.temp_directory 例外见下文。
-# ${ENV_NAME} 不会自动在 YAML 字符串中展开；api_key_env 是专门的环境变量读取入口。
+# ${ENV_NAME} 不会自动在 YAML 字符串中展开；api_keys[].env 是专门的环境变量读取入口。
 #
 # 目录：1 顶层/日志；2 Observation；3 Hooks；4 八阶段 Pipeline；5 SLO 指标目录；6 固定机制。
 # =============================================================================
@@ -184,8 +184,8 @@ pipeline:
     #   limit: 100                      # 必填整数 >=1；全局 Turn 数；不足该数报错；所有行必须有 created_at。
     #   # 如果要保留完整 SWE/ShareGPT 会话，使用 all；不要把这里的 limit 理解为 Session 数。
 
-  executor:                            # 协议构造与响应解析；本实现通过独立 Go worker 执行 HTTP。
-    plugin: openai-chat                # 必填；当前唯一内置 Executor；只接受 chat 输入。
+  executor:                            # 协议构造与响应解析；公共 Rust Host 执行 HTTP。
+    plugin: openai-chat                # 必填；本例接受 chat 输入；其他协议见文末。
     settings:
       base_url: http://127.0.0.1:18080  # 必填非空 http/https URL，须有 hostname；HTTP/TLS 由 scheme 决定。
       endpoint: /v1/chat/completions    # 默认此值；非空字符串，直接追加到去掉尾 / 的 base_url 后。
@@ -200,9 +200,16 @@ pipeline:
       # session：每 Session 独立连接池，串行 Turn/重试复用，Session 结束释放，不跨会话复用。
       # trial：整个 Trial 共享池，跨 Session 复用；适合长连接持续压测；不是单一永久 TCP 连接。
       verify_ssl: false                # bool；默认 false，HTTPS 跳过证书校验；true 使用系统信任链。
-      api_key_env: PERF_TARGET_API_KEY  # 默认此名称；非空字符串；填写“环境变量名”，不是实际 API key。
+      api_keys: []                     # 默认 []，不生成鉴权 Header；配置后所有环境变量必须存在且非空。
+      # 单个 Key：api_keys: [{env: PERF_TARGET_API_KEY}]；env 填环境变量名，禁止填写实际 Key。
+      # 多个 Key：api_keys: [{env: GATEWAY_API_KEY_A}, {env: GATEWAY_API_KEY_B}]
+      api_key_sampling: uniform        # 默认 uniform；只允许 uniform | weighted。
+      # uniform：每个列表项等概率，条目禁止 weight；weighted：按 weight 比例随机抽取。
+      # weighted 示例：api_keys: [{env: GATEWAY_API_KEY_A, weight: 3}, {env: GATEWAY_API_KEY_B, weight: 1}]
+      # weight 默认 1；必须是非负有限数（不能是 bool）；总权重必须大于 0 且有限，0 权重从不选中。
+      # 每个实际 Attempt（含 retry）独立采样，预热使用相同分布；比例是期望值，不保证有限请求精确配额。
       extra_headers: {}                # 默认 {}；字符串键 -> 字符串值；增量 HTTP Header，名称大小写不敏感。
-      # 非空 api_key_env 环境变量会补 Authorization: Bearer ...；extra_headers 不可与生成的 Header 冲突。
+      # api_keys 非空时生成 Authorization: Bearer ...；extra_headers 不得包含 Authorization（大小写不敏感）。
       # observation.trace_enabled=true 时，extra_headers 不得自行设置 traceparent/tracestate。
       cache_salt_enabled: false        # bool；默认 false；本例适合不支持 cache_salt 的普通服务。
       # true：Trial 正式首轮及每次 cycle 各有独立 cache_salt；同 cycle 的 Session 共享，Turn/重试不换盐。
@@ -570,7 +577,8 @@ pipeline:
 #   extra_body 可增量添加 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice 及自定义字段。
 # openai-embeddings：配对 embedding；非流式 float；extra_body 可添加 dimensions 及自定义字段。
 # rerank：配对 rerank；非流式；extra_body 可添加 top_n 及自定义字段。
-# 三者复用 HTTP 通用 extra_headers/api_key_env/timeout_seconds/connection_scope/verify_ssl。
+# openai-chat/openai-completions/openai-responses/openai-embeddings/rerank 五协议共用
+# extra_headers/api_keys/api_key_sampling/timeout_seconds/connection_scope/verify_ssl。
 #
 # causal：先用 dataset prepare-trace 将官方 AgentX 转为 Parquet，Run 选择 agentx Normalization；
 # selector trace-causal settings.max_graphs 可选；scheduler trace-causal 要求 max_active_sessions/max_concurrency，

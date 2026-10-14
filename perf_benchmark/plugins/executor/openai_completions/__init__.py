@@ -14,12 +14,12 @@ from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http.request import (PreparedBody, HttpRequestPlugin, HttpRequestSpec,
-    merge_extra_body, request_headers, validate_extra_body, validate_extra_headers)
+    merge_extra_body, validate_api_keys, validate_extra_body, validate_extra_headers)
 
 
 def validate(settings):
     parsed = dict(settings)
-    if unknown := set(parsed) - {"base_url", "model", "extra_headers", "api_key_env", "stream",
+    if unknown := set(parsed) - {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "stream",
                                 "timeout_seconds", "extra_body", "max_tokens", "connection_scope", "verify_ssl", "cache_salt_enabled"}:
         raise ValueError(f"unknown openai-completions settings: {sorted(unknown)}")
     for key in ("base_url", "model"):
@@ -35,8 +35,7 @@ def validate(settings):
             raise ValueError(f"{key} must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
-    if not isinstance(parsed.setdefault("api_key_env", "PERF_TARGET_API_KEY"), str) or not parsed["api_key_env"]:
-        raise ValueError("api_key_env must be a nonempty string")
+    validate_api_keys(parsed)
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     _parameters(parsed.setdefault("extra_body", {}))
     return parsed
@@ -88,7 +87,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
         if settings["stream"]:
             parameters["stream_options"] = {"include_usage": True}
         parameters = merge_extra_body(parameters, extra)
-        headers = request_headers(settings)
+        headers = self.request_headers(settings)
 
         def body(spec):
             encoded = orjson.dumps(spec.parameters)

@@ -1,6 +1,5 @@
 """Application-owned, result-free service preparation before each Trial."""
 import asyncio
-import os
 from dataclasses import replace
 from itertools import chain
 
@@ -69,9 +68,7 @@ class ServicePreparation:
                 sessions = corpus.warmup_sessions(Trial(id=trial.id), count)
                 first = next(sessions)  # Validate capacity before contacting the service.
                 base = target["base_url"].rstrip("/")
-                headers = dict(target.get("headers", {}))
-                if key := os.getenv(target.get("api_key_env", "PERF_TARGET_API_KEY")):
-                    headers.setdefault("Authorization", f"Bearer {key}")
+                headers = executor.request_headers(target)
                 timeout = aiohttp.ClientTimeout(total=settings.get("timeout_seconds", 60))
                 async with aiohttp.ClientSession(headers=headers, timeout=timeout,
                     connector=aiohttp.TCPConnector(ssl=target.get("verify_ssl", False))) as client:

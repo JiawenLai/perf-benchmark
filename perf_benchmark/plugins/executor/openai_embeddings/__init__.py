@@ -38,4 +38,5 @@ class EmbeddingsExecutor(HttpRequestPlugin):
             options["cache_salt"] = salt
         options = merge_extra_body(options, settings["extra_body"])
         return snapshot_request(value, settings, path="/v1/embeddings", parameters=options, input_kind="embedding",
+                                headers=self.request_headers(settings),
                                 expectations={"count": count, "dimensions": options.get("dimensions", 0)})

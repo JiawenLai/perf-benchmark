@@ -7,10 +7,13 @@ import asyncio
 import base64
 import hmac
 import json
+import math
 import os
+import random
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -40,14 +43,46 @@ def validate_extra_headers(value: object) -> dict[str, str]:
     return value
 
 
-def request_headers(settings: Mapping[str, object]) -> dict[str, str]:
-    headers: dict[str, str] = {"Content-Type": "application/json"}
-    if key := os.getenv(str(settings.get("api_key_env", "PERF_TARGET_API_KEY"))):
-        headers["Authorization"] = f"Bearer {key}"
-    extra = settings.get("extra_headers", {})
-    if any(name.lower() in {key.lower() for key in headers} for name in extra):
-        raise ValueError("extra_headers conflicts with generated Authorization header")
-    return {**headers, **extra}
+def validate_api_keys(settings: dict) -> None:
+    sampling = settings.setdefault("api_key_sampling", "uniform")
+    if sampling not in ("uniform", "weighted"):
+        raise ValueError("api_key_sampling must be uniform or weighted")
+    entries = settings.setdefault("api_keys", [])
+    if not isinstance(entries, list):
+        raise ValueError("api_keys must be a list")
+    normalized, names = [], set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or set(entry) - {"env", "weight"}:
+            raise ValueError(f"api_keys[{index}] must contain only env and optional weight")
+        name = entry.get("env")
+        if not isinstance(name, str) or not name.strip() or "\x00" in name or "=" in name:
+            raise ValueError(f"api_keys[{index}].env must be a nonempty environment variable name")
+        if name in names:
+            raise ValueError("api_keys contains duplicate environment variable names")
+        names.add(name)
+        item = {"env": name}
+        if sampling == "uniform":
+            if "weight" in entry:
+                raise ValueError("api_keys weights require api_key_sampling=weighted")
+        else:
+            weight = entry.get("weight", 1)
+            try:
+                if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+                    raise ValueError
+                weight = float(weight)
+                if not math.isfinite(weight) or weight < 0:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise ValueError(f"api_keys[{index}].weight must be a finite nonnegative number") from None
+            item["weight"] = weight
+        normalized.append(item)
+    if sampling == "weighted":
+        total = sum(item["weight"] for item in normalized)
+        if not math.isfinite(total) or total <= 0:
+            raise ValueError("api_keys weights must have a positive finite total")
+    if normalized and any(name.lower() == "authorization" for name in settings.get("extra_headers", {})):
+        raise ValueError("extra_headers conflicts with managed Authorization header")
+    settings["api_keys"] = normalized
 
 
 def validate_extra_body(value: object, *, owned: set[str]) -> dict[str, object]:
@@ -118,6 +153,29 @@ class HttpRequestPlugin(ExecutorPlugin):
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
         self._cache_salt_key = secrets.token_bytes(32)
+        keys = []
+        for entry in settings.get("api_keys", ()):
+            key = os.getenv(entry["env"])
+            if key is None or not key.strip() or "\r" in key or "\n" in key:
+                raise ValueError("configured API key environment variable must contain a nonempty single-line value")
+            keys.append(key)
+        self._api_keys = tuple(keys)
+        self._api_key_cumulative_weights = (
+            tuple(accumulate(entry["weight"] for entry in settings["api_keys"]))
+            if settings.get("api_key_sampling") == "weighted" else None
+        )
+
+    def request_headers(self, settings: Mapping[str, object]) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", **settings.get("extra_headers", {})}
+        if self._api_keys:
+            if any(name.lower() == "authorization" for name in headers):
+                raise ValueError("extra_headers conflicts with managed Authorization header")
+            key = (
+                random.choice(self._api_keys) if self._api_key_cumulative_weights is None
+                else random.choices(self._api_keys, cum_weights=self._api_key_cumulative_weights, k=1)[0]
+            )
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
 
     def cache_salt(self, value: AttemptInput, settings: Mapping[str, object]) -> str | None:
         if not settings.get("cache_salt_enabled", False):

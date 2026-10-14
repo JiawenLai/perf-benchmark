@@ -5,6 +5,7 @@ import asyncio
 import json
 import sqlite3
 from threading import enumerate as active_threads
+from types import SimpleNamespace
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -584,7 +585,7 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(
     database = tmp_path / "error.db"
     config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
     monkeypatch.setenv("PERF_TEST_API_KEY", "PRIVATE_AUTH_TOKEN")
-    config["pipeline"]["executor"]["settings"]["api_key_env"] = "PERF_TEST_API_KEY"
+    config["pipeline"]["executor"]["settings"]["api_keys"] = [{"env": "PERF_TEST_API_KEY"}]
     config["hooks"] = {"events": {"request.failed": [{"hook": "observer"}]}}
     registry = HookRegistry()
     registry.register(HookSpec("observer", Observer, "observe safe failure"))
@@ -607,6 +608,93 @@ async def test_http_error_body_and_credentials_never_reach_results_or_hooks(
     assert measurements["request"]["http_status"] == 401
     assert secret.encode() not in database.read_bytes()
     assert b"PRIVATE_AUTH_TOKEN" not in database.read_bytes()
+
+
+@pytest.mark.parametrize("sampling", ["uniform", "weighted"])
+async def test_api_key_sampling_reaches_real_http_requests_and_retries(
+    tmp_path, monkeypatch, sampling,
+):
+    from perf_benchmark.runtime.http import request as http_request
+
+    secrets = ("GATEWAY_PRIVATE_TOKEN_A", "GATEWAY_PRIVATE_TOKEN_B")
+    for name, secret in zip(("PERF_GATEWAY_KEY_A", "PERF_GATEWAY_KEY_B"), secrets):
+        monkeypatch.setenv(name, secret)
+    selections = iter([0, 1, 0, 1])
+    if sampling == "uniform":
+        sampler = SimpleNamespace(choice=lambda keys: keys[next(selections)])
+    else:
+        sampler = SimpleNamespace(choices=lambda keys, **kwargs: [keys[next(selections)]])
+    monkeypatch.setattr(http_request, "random", sampler)
+    authorization, observed = [], []
+
+    class Observer:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, event, payload, ctx):
+            observed.append((event.to_dict(), str(payload)))
+
+    async def complete(request):
+        await request.read()
+        authorization.append(request.headers.get("Authorization"))
+        if len(authorization) == 1:
+            return web.json_response({"error": "temporary gateway failure"}, status=503)
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n')
+        await response.write(
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
+            b'"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\n'
+        )
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    source, database = tmp_path / "gateway.jsonl", tmp_path / "gateway.db"
+    _write(source, {"id": "request", "token_name": "session",
+                    "created": "2026-10-14T00:00:00Z",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    registry = HookRegistry()
+    registry.register(HookSpec("observer", Observer, "observe credential-free facts"))
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {}, str(server.make_url("")), database)
+        executor = config["pipeline"]["executor"]["settings"]
+        executor["api_key_sampling"] = sampling
+        executor["api_keys"] = [{"env": "PERF_GATEWAY_KEY_A"}, {"env": "PERF_GATEWAY_KEY_B"}]
+        if sampling == "weighted":
+            executor["api_keys"][0]["weight"] = 1
+            executor["api_keys"][1]["weight"] = 3
+        config["pipeline"]["scheduler"]["settings"].update(
+            stop={"session_count": 3}, on_exhausted="cycle",
+            retry={"max_attempts": 2, "delay_s": 0},
+        )
+        config["hooks"] = {"events": {
+            event: [{"hook": "observer"}]
+            for event in ("request.started", "request.completed", "request.failed", "run.completed")
+        }}
+        run = await Coordinator(hook_registry=registry).execute(config, base_dir=tmp_path)
+
+    assert run.status == "succeeded"
+    assert authorization == [f"Bearer {secrets[index]}" for index in (0, 1, 0, 1)]
+    assert observed
+
+    def results():
+        reader = SQLiteResultReader(database)
+        with sqlite3.connect(database) as connection:
+            attempts = connection.execute("SELECT status FROM attempts ORDER BY rowid").fetchall()
+        return reader.summary(run.id), tuple(reader.iter_turn_records(run.id)), attempts
+
+    summary, turns, attempts = await asyncio.to_thread(results)
+    assert summary["turn_count"] == 3
+    assert len(turns) == 3 and all(turn["status"] == "succeeded" for turn in turns)
+    assert attempts == [("failed",), ("succeeded",), ("succeeded",), ("succeeded",)]
+    for secret in secrets:
+        assert secret not in str(observed)
+        assert secret not in str((summary, turns, run))
+        assert secret not in str(config)
+        assert secret.encode() not in database.read_bytes()
 
 
 @pytest.mark.parametrize("cancel", [False, True])

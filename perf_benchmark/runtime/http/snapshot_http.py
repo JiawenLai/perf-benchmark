@@ -12,14 +12,14 @@ from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
-    PreparedBody, HttpRequestSpec, request_headers, validate_extra_body,
+    PreparedBody, HttpRequestSpec, validate_api_keys, validate_extra_body,
     validate_extra_headers,
 )
 
 
 def http_settings(settings, *, stream=False, owned_body=None):
     parsed = dict(settings)
-    allowed = {"base_url", "model", "extra_headers", "api_key_env", "timeout_seconds", "extra_body",
+    allowed = {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "timeout_seconds", "extra_body",
                "connection_scope", "verify_ssl", "cache_salt_enabled"} | ({"stream"} if stream else set())
     if unknown := set(parsed) - allowed:
         raise ValueError(f"unknown HTTP settings: {sorted(unknown)}")
@@ -39,8 +39,7 @@ def http_settings(settings, *, stream=False, owned_body=None):
         raise ValueError("stream must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
-    if not isinstance(parsed.setdefault("api_key_env", "PERF_TARGET_API_KEY"), str) or not parsed["api_key_env"]:
-        raise ValueError("api_key_env must be a nonempty string")
+    validate_api_keys(parsed)
     validate_extra_body(parsed.setdefault("extra_body", {}), owned=owned_body or set())
     return parsed
 
@@ -55,11 +54,10 @@ def trial_settings(settings, trial, validate):
     return result
 
 
-def snapshot_request(value, settings, *, path, parameters, input_kind, expectations=None):
+def snapshot_request(value, settings, *, path, parameters, input_kind, headers, expectations=None):
     turn = value.turn
     if turn.input_kind != input_kind or turn.context_mode != "snapshot":
         raise ValueError(f"{path} requires a {input_kind} snapshot")
-    headers = request_headers(settings)
 
     def body(spec):
         encoded = orjson.dumps(spec.parameters)

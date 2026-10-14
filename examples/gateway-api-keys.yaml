@@ -1,0 +1,59 @@
+# AI 网关多 API Key 压测模板。先按 docs/user-guide.md 下载本地 GSM8K。
+# 运行前导出 GATEWAY_API_KEY_A/B，并修改 base_url、model、tokenizer_path 和本次结果路径。
+# YAML 只保存环境变量名，禁止填写真实 Key。
+name: gateway-api-keys
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/gsm8k-test.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: gsm8k
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: replace-with-gateway-model
+      stream: true
+      timeout_seconds: 60
+      connection_scope: session
+      api_keys:
+        - env: GATEWAY_API_KEY_A
+          weight: 3
+        - env: GATEWAY_API_KEY_B
+          weight: 1
+      api_key_sampling: weighted
+      # 均匀采样：改为 uniform，并删除所有 weight 字段。
+      # 每个实际 Attempt（含 retry）独立抽取；预热分布相同；3:1 是期望比例。
+      cache_salt_enabled: false
+      max_tokens: 64
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 4
+      stop:
+        session_count: 100
+      on_exhausted: cycle
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/gateway-api-keys-001.db
+  exporter: {}
+observation:
+  enabled: false
+  trace_enabled: false

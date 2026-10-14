@@ -28,7 +28,9 @@ pipeline:
       stream: true
       timeout_seconds: 60
       connection_scope: session
-      api_key_env: PERF_TARGET_API_KEY
+      api_keys:
+        - env: PERF_TARGET_API_KEY
+      api_key_sampling: uniform
       cache_salt_enabled: false
       max_tokens: 64
   scheduler:

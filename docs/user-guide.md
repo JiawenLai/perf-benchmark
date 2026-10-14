@@ -89,7 +89,7 @@ uv run python examples/scenarios/run.py --help
 
 ### 3.1 服务要求
 
-当前正式 Executor 是 `openai-chat`，目标服务需提供 OpenAI-compatible Chat Completions 接口，通常是：
+下面使用 `openai-chat` Executor，目标服务需提供 OpenAI-compatible Chat Completions 接口，通常是：
 
 ```text
 POST http://<host>:<port>/v1/chat/completions
@@ -101,13 +101,14 @@ POST http://<host>:<port>/v1/chat/completions
 curl -sS http://127.0.0.1:8000/v1/models
 ```
 
-有鉴权时只传环境变量：
+新手模板通过 `api_keys: [{env: PERF_TARGET_API_KEY}]` 读取鉴权环境变量。运行前设置：
 
 ```bash
 export PERF_TARGET_API_KEY='<your-api-key>'
 ```
 
 不要把真实 Key 写进 YAML、URL、Header 示例、SQLite 或 Git。
+服务无鉴权时将模板中的 `pipeline.executor.settings.api_keys` 改为 `[]`；配置了 Key 列表时，任何引用的环境变量缺失或为空都会在启动时失败。
 
 ### 3.2 从最小配置开始
 
@@ -153,7 +154,48 @@ uv run perf-benchmark run /tmp/my-benchmark.yaml
 
 YAML 内的相对路径以 YAML 所在目录为基准。因此将模板复制到 `/tmp` 后，应将数据、tokenizer 和结果路径改为绝对路径。`${NAME}` 不会在 YAML 字符串内自动展开。
 
-### 3.3 换成自己的数据
+### 3.3 用多个 API Key 对 AI 网关发压
+
+`openai-chat`、`openai-completions`、`openai-responses`、`openai-embeddings` 和 `rerank` 共用 API Key 列表配置。配置放在 `pipeline.executor.settings`，只填写环境变量名：
+
+```bash
+export GATEWAY_API_KEY_A='<your-first-api-key>'
+export GATEWAY_API_KEY_B='<your-second-api-key>'
+```
+
+均匀采样使用以下设置，每个列表项的被选概率相同：
+
+```yaml
+api_keys:
+  - env: GATEWAY_API_KEY_A
+  - env: GATEWAY_API_KEY_B
+api_key_sampling: uniform
+```
+
+按权重采样时改为：
+
+```yaml
+api_keys:
+  - env: GATEWAY_API_KEY_A
+    weight: 3
+  - env: GATEWAY_API_KEY_B
+    weight: 1
+api_key_sampling: weighted
+```
+
+此例每次抽取 A、B 的概率分别为 75%、25%。每个实际请求 Attempt 独立抽取，retry 会重新抽取；同一 Session 的后续 Turn 也重新抽取。预热使用同一列表和分布。比例表示随机抽样的期望，有限请求数不保证精确达到 3:1。
+
+`api_key_sampling` 默认 `uniform`，此模式禁止填写 `weight`。`weighted` 中省略 `weight` 等于 1；权重必须是非负有限数，不能用布尔值，总权重必须大于 0 且有限，权重为 0 的条目不会被选中。所有配置条目（包括 0 权重条目）的环境变量都必须存在且非空。
+
+列表非空时 Executor 生成 `Authorization: Bearer ...`；`extra_headers` 不能再设置 `Authorization`，Header 名称大小写不敏感。`api_keys` 默认 `[]`，不生成鉴权 Header。
+
+完整网关模板见 [gateway-api-keys.yaml](../examples/gateway-api-keys.yaml)。按 3.2 节下载本地数据，修改网关地址、模型、tokenizer 和本次结果路径，然后运行：
+
+```bash
+uv run perf-benchmark run examples/gateway-api-keys.yaml
+```
+
+### 3.4 换成自己的数据
 
 新用户建议先选一种已支持格式：
 

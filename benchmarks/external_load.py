@@ -33,7 +33,8 @@ async def request_bytes(size: int, chunks: int) -> bytes:
         store.seal()
         session = make_session(ref, "trial", chunks, session_ordinal=0)
         value = AttemptInput.capture(session, session.turns[0], {}, attempt=1, payloads=store)
-        spec = build_chat_request(value, {"base_url": "http://127.0.0.1:1", "model": "benchmark"})
+        spec = build_chat_request(value, {"base_url": "http://127.0.0.1:1", "model": "benchmark"},
+                                  {"Content-Type": "application/json"})
         body = await spec.build_body(spec)
         return b"".join(body.segments)
     finally:

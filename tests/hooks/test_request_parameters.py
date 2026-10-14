@@ -40,7 +40,8 @@ async def test_request_parameters_merge_once_per_trial_without_sharing_values(tm
     None, [], {"messages": []}, {"headers": {"Authorization": "secret"}},
     {"extra_headers": {"X-Test": "x"}}, {"model": "other"}, {"stream": False},
     {"max_tokens": 10},
-    {"api_key": "secret"}, {"input": "body"}, {"temperature": float("nan")},
+    {"api_key": "secret"}, {"api_keys": [{"env": "TARGET_KEY"}]},
+    {"api_key_sampling": "weighted"}, {"input": "body"}, {"temperature": float("nan")},
     {"thinking": object()}, {"extra": "x" * 65536}, {1: "invalid key"},
 ])
 def test_request_parameters_reject_invalid_configuration(parameters):

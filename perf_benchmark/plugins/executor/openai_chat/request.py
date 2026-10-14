@@ -13,12 +13,12 @@ from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
-from perf_benchmark.runtime.http.request import merge_extra_body, request_headers
+from perf_benchmark.runtime.http.request import merge_extra_body
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
 
-def build_chat_request(value, settings, cache_salt=None):
+def build_chat_request(value, settings, headers, cache_salt=None):
     turn = value.turn
     if turn.input_kind != "chat":
         raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
@@ -52,7 +52,6 @@ def build_chat_request(value, settings, cache_salt=None):
             raise ValueError("fixed output conflicts with explicit stop conditions")
         parameters["ignore_eos"] = True
     parameters = merge_extra_body(parameters, extra)
-    headers = request_headers(settings)
 
     def body(spec):
         parameters = spec.parameters

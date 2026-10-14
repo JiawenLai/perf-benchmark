@@ -41,4 +41,5 @@ class ResponsesExecutor(HttpRequestPlugin):
         if salt := self.cache_salt(value, settings):
             options["cache_salt"] = salt
         options = merge_extra_body(options, settings["extra_body"])
-        return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses")
+        return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses",
+                                headers=self.request_headers(settings))

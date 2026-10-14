@@ -96,8 +96,12 @@ docker run --rm -it -v perf-benchmark-work:/work perf-benchmark:local perf-bench
 从另一个终端 `docker exec -it perf-benchmark bash` 可再次进入同一工具容器；并发 Run 仍须独立结果路径。
 
 推理 API 和 `/metrics` 地址应从容器内可达；远端 GPU 服务不能填写 localhost。
-Run YAML 不展开 `${VAR}`。需要 API Key 时设置 `executor.settings.api_key_env: PERF_TARGET_API_KEY`，
-通过部署进程环境传入该变量；不把凭据写入 YAML、标签、SQLite 或日志。
+Run YAML 不展开 `${VAR}`。需要 API Key 时设置
+`pipeline.executor.settings.api_keys: [{env: PERF_TARGET_API_KEY}]`，通过部署进程环境将该变量传入工具容器。
+网关多 Key 使用 `api_keys: [{env: GATEWAY_API_KEY_A}, {env: GATEWAY_API_KEY_B}]`，
+`api_key_sampling: uniform` 等概率采样；改为 `weighted` 后可在各条目填写 `weight`。
+每个实际 Attempt（含 retry）独立抽取，预热使用相同分布；配置的环境变量缺失或为空会启动失败。
+无鉴权时使用默认 `api_keys: []`。不把凭据写入 YAML、标签、SQLite 或日志。
 
 取消测试使用该测试终端的 Ctrl-C，等待收尾完成。退出 shell 不会停止工具容器；重启工具容器不会恢复被中断的 Run。
 **结束所有测试后再 `stop`，停止容器不能代替正常的 Run 取消与 drain。**

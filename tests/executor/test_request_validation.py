@@ -24,7 +24,7 @@ BASE = {'base_url': 'http://localhost:8000', 'model': 'target'}
 @pytest.mark.parametrize('change', [
     {'unknown': True}, {'base_url': ''}, {'model': ''}, {'base_url': 'file:///tmp/model'},
     {'connection_scope': 'shared'}, {'verify_ssl': 'false'}, {'timeout_seconds': 0},
-    {'extra_headers': []}, {'api_key_env': ''}, {'extra_body': []},
+    {'extra_headers': []}, {'api_key_env': 'PERF_TARGET_API_KEY'}, {'extra_body': []},
     {'headers': {}}, {'request_defaults': {}},
 ])
 def test_invalid_settings_fail_before_runtime(protocol, cls, kind, change):
@@ -74,7 +74,7 @@ async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, faul
     session = Session(turns=[turn], id="session-fixture-74")
     ctx.payloads.seal()
     monkeypatch.setenv('PERF_TARGET_API_KEY', 'test-secret')
-    instance = cls(protocol.validate(BASE))
+    instance = cls(protocol.validate({**BASE, 'api_keys': [{'env': 'PERF_TARGET_API_KEY'}]}))
     runtime = await instance.create_runtime(ExecutorTrial('trial'), ctx)
     value = AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads)
     try:
@@ -155,10 +155,9 @@ def test_extra_header_cannot_override_generated_authorization(
     protocol, cls, kind, monkeypatch,
 ):
     monkeypatch.setenv('PERF_TARGET_API_KEY', 'secret')
-    plugin = cls(protocol.validate({**BASE, 'extra_headers': {'authorization': 'other'}}))
-    from perf_benchmark.runtime.http.request import request_headers
     with pytest.raises(ValueError, match='Authorization'):
-        request_headers(plugin.settings)
+        protocol.validate({**BASE, 'api_keys': [{'env': 'PERF_TARGET_API_KEY'}],
+                           'extra_headers': {'authorization': 'other'}})
 
 
 @pytest.mark.parametrize('protocol,cls,kind', PROTOCOLS, ids=[p[2] for p in PROTOCOLS])
