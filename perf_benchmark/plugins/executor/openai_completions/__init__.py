@@ -9,12 +9,12 @@ import orjson
 
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
-from perf_benchmark.core.validation import positive_number, positive_int
+from perf_benchmark.core.validation import positive_number, positive_int, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http.request import (PreparedBody, HttpRequestPlugin, HttpRequestSpec,
-    merge_extra_body, validate_api_keys, validate_extra_body, validate_extra_headers)
+    merge_extra_body, validate_api_keys, validate_extra_body)
 
 
 def validate(settings):
@@ -87,7 +87,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
         if settings["stream"]:
             parameters["stream_options"] = {"include_usage": True}
         parameters = merge_extra_body(parameters, extra)
-        headers = self.request_headers(settings)
+        headers = self.request_headers(settings, value)
 
         def body(spec):
             encoded = orjson.dumps(spec.parameters)

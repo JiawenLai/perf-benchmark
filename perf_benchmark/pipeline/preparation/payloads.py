@@ -5,6 +5,8 @@ import mmap
 import tempfile
 import weakref
 
+from perf_benchmark.core.validation import positive_int
+
 
 _sealed_mappings = weakref.WeakSet()
 
@@ -59,22 +61,17 @@ class BlobStore:
         self._ensure_open()
         if not self._sealed:
             raise RuntimeError("blob store is not sealed")
-        if (
-            not isinstance(ref, PayloadRef)
-            or isinstance(ref.offset, bool)
-            or not isinstance(ref.offset, int)
-            or isinstance(ref.byte_length, bool)
-            or not isinstance(ref.byte_length, int)
-            or ref.offset < 0
-            or ref.byte_length < 0
-            or ref.offset + ref.byte_length > self._size
-        ):
+        if not isinstance(ref, PayloadRef):
             raise ValueError("invalid payload reference")
-        if ref.byte_length == 0:
+        offset = positive_int(ref.offset, "invalid payload reference offset", allow_zero=True)
+        byte_length = positive_int(ref.byte_length, "invalid payload reference byte length", allow_zero=True)
+        if offset + byte_length > self._size:
+            raise ValueError("invalid payload reference")
+        if byte_length == 0:
             return memoryview(b"")
         assert self._mapping is not None
         return memoryview(self._mapping)[
-            ref.offset:ref.offset + ref.byte_length
+            offset:offset + byte_length
         ]
 
     def close(self) -> None:

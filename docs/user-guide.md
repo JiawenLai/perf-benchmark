@@ -224,6 +224,46 @@ HF_HUB_OFFLINE=1 uv run perf-benchmark run /tmp/my-benchmark.yaml
 
 下载到本地不等于 schema 自动兼容。例如 ShareGPT 数据必须确认为 `conversations: [{from: human|gpt, value: ...}]` 且轮次交替；OpenQA 数据必须实际含有本项目适配器需要的 `question` 和 `chatgpt_answers[0]`。名称相似不代表字段相同。
 
+### 3.5 每条源记录携带不同的 HTTP Header
+
+所有内置的逐记录 Normalization 都读取源记录顶层可选的 `headers` 字典，无需新增配置。它适合为网关请求设置不同的租户、路由或业务标签。例如以下两条 OpenAI 请求快照：
+
+```jsonl
+{"id":"tenant-a-1","token_name":"tenant-a","created":"2026-10-14T00:00:00Z","messages":[{"role":"user","content":"Reply with OK."}],"usage":{"prompt_tokens":8,"completion_tokens":0},"headers":{"X-Tenant":"tenant-a","X-Route":"interactive"}}
+{"id":"tenant-b-1","token_name":"tenant-b","created":"2026-10-14T00:00:01Z","messages":[{"role":"user","content":"Reply with OK."}],"usage":{"prompt_tokens":8,"completion_tokens":0},"headers":{"X-Tenant":"tenant-b","X-Workload":"batch","X-Route":null}}
+```
+
+共用 Header 仍放在全局 Executor 设置中：
+
+```yaml
+pipeline:
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: mock-model
+      extra_headers:
+        X-Test-Suite: gateway-headers
+```
+
+第一条请求会携带 `X-Test-Suite`、`X-Tenant: tenant-a`、`X-Route: interactive`；第二条会携带同一个 `X-Test-Suite`，以及 `X-Tenant: tenant-b`、`X-Workload: batch`。各记录的 Header 集合分别保留；JSON/Arrow 中值为 `null` 的条目不发送，因此 Arrow 为其他记录补齐的缺失字段不会变成 HTTP Header。省略 `headers` 或设为 `null` 表示该记录没有附加 Header。
+
+全局 `extra_headers` 与记录 `headers` 只做增量合并，不覆盖已有字段。同名 Header 按大小写不敏感规则检查，重复会报错。名称和非 `null` 条目的值必须是合法的 HTTP 字符串；`Content-Type`、`Content-Length`、`Host` 由工具管理，不能通过这些字典设置。启用 API Key 列表时也不能设置 `Authorization`；启用请求 Trace 时不能设置 `traceparent`、`tracestate`。
+
+源记录的 Header 存在临时 BlobStore 中，用于发送请求，不放进请求 JSON body、metadata、Hook snapshot、SQLite 或结果 artifact。重试保持该记录的附加 Header 不变；配置了 API Key 列表时，每次 Attempt 仍会独立抽取 API Key。
+
+可运行示例见 [dataset-headers.yaml](../examples/dataset-headers.yaml) 和 [dataset-headers.jsonl](../examples/data/dataset-headers.jsonl)。示例使用源记录声明的 token 数，不需要本地 tokenizer；这些声明用于准备请求画像，正式请求的 token 实测仍以目标服务响应的 usage 为准。在另一个终端启动 Mock 服务：
+
+```bash
+uv run python examples/scenarios/mock_server.py
+```
+
+然后运行：
+
+```bash
+uv run perf-benchmark run examples/dataset-headers.yaml
+```
+
 ## 4. 读懂一份 Run YAML
 
 每份配置都选择固定的八个 Stage：

@@ -27,6 +27,7 @@ def _row(
     ref,
     *,
     metadata=None,
+    extra_headers_ref=None,
 ):
     return {
         "source_order": turn_ordinal,
@@ -39,6 +40,8 @@ def _row(
         "context_mode": "snapshot",
         "request_payload_offset": ref.offset,
         "request_payload_bytes": ref.byte_length,
+        "extra_headers_payload_offset": extra_headers_ref.offset if extra_headers_ref else None,
+        "extra_headers_payload_bytes": extra_headers_ref.byte_length if extra_headers_ref else None,
         "recorded_response_payload_offset": None,
         "recorded_response_payload_bytes": None,
         "estimated_input_tokens": 1,
@@ -102,6 +105,36 @@ async def test_session_stream_cycles_plans_without_copying_payloads_and_error_pr
     with pytest.raises(DatasetExhausted, match="dataset has 1 Sessions"):
         corpus.session_stream(trial, session_count=2, on_exhausted="error")
     await corpus.close()
+
+
+async def test_selected_header_refs_survive_multiturn_trial_and_cycle_replays():
+    from perf_benchmark.pipeline.contracts.executor import AttemptInput
+
+    payloads = BlobStore()
+    body = payloads.append(b"{}")
+    refs = [payloads.append(json.dumps({"X-Turn": value}).encode())
+            for value in ("PRIVATE_HEADER_A", "PRIVATE_HEADER_B")]
+    payloads.seal()
+    selected = pa.RecordBatch.from_pylist([
+        _row("source", "turn-0", 0, 0, body, extra_headers_ref=refs[0]),
+        _row("source", "turn-1", 0, 1, body, extra_headers_ref=refs[1]),
+        _row("source", "turn-2", 0, 2, body),
+    ], schema=SELECTED_SCHEMA)
+    corpus = PreparedCorpus(payloads, _decode_session_plans((selected,)))
+    try:
+        replays = list(corpus.materialize_sessions(Trial(id="trial-first")))
+        replays += [session async for session in corpus.session_stream(
+            Trial(id="trial-second"), session_count=2, on_exhausted="cycle")]
+        assert len(replays) == 3
+        for session in replays:
+            assert [turn.extra_headers_payload_ref for turn in session.turns] == [*refs, None]
+            for turn in session.turns:
+                attempt = AttemptInput.capture(session, turn, {}, attempt=1, payloads=payloads)
+                assert attempt.turn.extra_headers_payload_ref == turn.extra_headers_payload_ref
+            assert all(secret not in str(session)
+                       for secret in ("PRIVATE_HEADER_A", "PRIVATE_HEADER_B"))
+    finally:
+        await corpus.close()
 
 
 async def test_selector_host_rejects_non_contiguous_selection() -> None:

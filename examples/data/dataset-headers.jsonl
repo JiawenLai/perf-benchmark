@@ -1,0 +1,2 @@
+{"id":"tenant-a-1","token_name":"tenant-a","created":"2026-10-14T00:00:00Z","messages":[{"role":"user","content":"Reply with OK."}],"usage":{"prompt_tokens":8,"completion_tokens":0},"headers":{"X-Tenant":"tenant-a","X-Route":"interactive"}}
+{"id":"tenant-b-1","token_name":"tenant-b","created":"2026-10-14T00:00:01Z","messages":[{"role":"user","content":"Reply with OK."}],"usage":{"prompt_tokens":8,"completion_tokens":0},"headers":{"X-Tenant":"tenant-b","X-Workload":"batch","X-Route":null}}

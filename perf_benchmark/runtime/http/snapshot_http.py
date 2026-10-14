@@ -9,11 +9,10 @@ import orjson
 
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
-from perf_benchmark.core.validation import positive_number
+from perf_benchmark.core.validation import positive_number, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
     PreparedBody, HttpRequestSpec, validate_api_keys, validate_extra_body,
-    validate_extra_headers,
 )
 
 
@@ -31,12 +30,9 @@ def http_settings(settings, *, stream=False, owned_body=None):
         raise ValueError("base_url must be an HTTP URL without credentials, query or fragment")
     if parsed.setdefault("connection_scope", "session") not in {"session", "request", "trial"}:
         raise ValueError("invalid connection_scope")
-    if not isinstance(parsed.setdefault("verify_ssl", False), bool):
-        raise ValueError("verify_ssl must be boolean")
-    if not isinstance(parsed.setdefault("cache_salt_enabled", False), bool):
-        raise ValueError("cache_salt_enabled must be boolean")
-    if stream and not isinstance(parsed.setdefault("stream", True), bool):
-        raise ValueError("stream must be boolean")
+    for key in ("verify_ssl", "cache_salt_enabled") + (("stream",) if stream else ()):
+        if not isinstance(parsed.setdefault(key, key == "stream"), bool):
+            raise ValueError(f"{key} must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
@@ -63,8 +59,7 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
         encoded = orjson.dumps(spec.parameters)
         if len(encoded) > 65536:
             raise ValueError("inline request parameters exceed 64 KiB")
-        payload = value.payloads.view(turn.request_payload_ref)
-        try:
+        with value.payloads.view(turn.request_payload_ref) as payload:
             if len(payload) < 2 or payload[0] != 123 or payload[-1] != 125:
                 raise ValueError("snapshot must be a JSON object")
             snapshot = orjson.loads(payload) if settings.get("extra_body") else None
@@ -73,8 +68,6 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
             prefix = payload[:-1]
             suffix = (b"," if len(payload) > 2 else b"") + encoded[1:] if encoded != b"{}" else b"}"
             result = PreparedBody((prefix, suffix), len(prefix) + len(suffix))
-        finally:
-            payload.release()
         profile = replace(turn.profile or RequestProfile(), model=settings["model"],
                           stream=bool(parameters.get("stream", False)), context_mode="snapshot",
                           temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),

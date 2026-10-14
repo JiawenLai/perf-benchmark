@@ -1,0 +1,50 @@
+# 每条源记录的 headers 与全局 extra_headers 增量合并。
+# 无需 tokenizer；样例 usage 是数据集声明，正式实测 token 仍来自服务响应。
+# 先启动 examples/scenarios/mock_server.py，再运行本配置；每次使用新的结果路径。
+name: dataset-headers
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/dataset-headers.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openai-messages
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      api_keys: []
+      extra_headers:
+        X-Test-Suite: gateway-headers
+      max_tokens: 16
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 2
+      stop:
+        session_count: 2
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/dataset-headers-001.db
+  exporter: {}
+observation:
+  enabled: false

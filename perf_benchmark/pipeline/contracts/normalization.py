@@ -11,6 +11,7 @@ import pyarrow as pa
 
 from perf_benchmark.core.models import ContextMode, InputKind, Metadata
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.pipeline.contracts.loader import SOURCE_ORDER_COLUMN
 from perf_benchmark.core.causal import CausalNode
 
@@ -32,6 +33,8 @@ NORMALIZED_SCHEMA = pa.schema(
         pa.field("context_mode", pa.string(), nullable=False),
         pa.field("request_payload_offset", pa.int64(), nullable=False),
         pa.field("request_payload_bytes", pa.int64(), nullable=False),
+        pa.field("extra_headers_payload_offset", pa.int64()),
+        pa.field("extra_headers_payload_bytes", pa.int64()),
         pa.field("recorded_response_payload_offset", pa.int64()),
         pa.field("recorded_response_payload_bytes", pa.int64()),
         pa.field("estimated_input_tokens", pa.int32(), nullable=False),
@@ -81,6 +84,7 @@ class TurnDraft:
     system_tokens: TokenValue | None = None
     developer_tokens: TokenValue | None = None
     causal: CausalNode | None = None
+    extra_headers: Mapping[str, str] | None = field(default=None, repr=False)
 
 
 class RecordNormalizationError(Exception):
@@ -126,6 +130,11 @@ class RecordNormalizationPlugin(NormalizationPlugin):
             try:
                 for name, kind in json_columns.items():
                     record[name] = _decode_arrow_json(record[name], kind)
+                headers = record.pop("headers", None)
+                if headers is not None:
+                    if not isinstance(headers, Mapping):
+                        raise TypeError("headers must be an object")
+                    headers = validate_extra_headers({key: value for key, value in headers.items() if value is not None})
                 for draft in self.normalize_record(record, source_order):
                     if not isinstance(draft, TurnDraft):
                         raise TypeError("normalization plugin must yield TurnDraft values")
@@ -133,7 +142,7 @@ class RecordNormalizationPlugin(NormalizationPlugin):
                         raise ValueError("TurnDraft source_order does not match source row")
                     yield _dataset_tokens(
                         record,
-                        _profile_draft(replace(draft, source_order=source_order)),
+                        _profile_draft(replace(draft, source_order=source_order, extra_headers=headers)),
                     )
             except BaseException as exc:
                 if isinstance(exc, RecordNormalizationError):
@@ -190,15 +199,11 @@ def _dataset_tokens(record: Mapping[str, Any], draft: TurnDraft) -> TurnDraft:
             ),
         },
         estimated_input_tokens=_choose_token(draft.estimated_input_tokens, input_count),
-        reference_output_tokens=(
-            _choose_token(draft.reference_output_tokens, output_count)
-            if draft.reference_output_tokens is not None
-            else output_count
-        ),
+        reference_output_tokens=_choose_token(draft.reference_output_tokens, output_count),
     )
 
 
-def _choose_token(fallback: TokenValue, declared: int | None) -> TokenValue:
+def _choose_token(fallback: TokenValue | None, declared: int | None) -> TokenValue | None:
     if isinstance(fallback, FixedTokens):
         return fallback.value
     return fallback if declared is None else declared
@@ -215,18 +220,18 @@ def _declared_token(
             raise TypeError("usage must be an object")
         value = usage.get(usage_name)
         if value is not None:
-            return token_integer(value, f"usage.{usage_name}")
+            return positive_int(value, f"usage.{usage_name}", allow_zero=True)
     value = record.get(top_level_name)
-    return token_integer(value, top_level_name) if value is not None else None
+    return positive_int(value, top_level_name, optional=True, allow_zero=True)
 
 
 def token_plan(value: TokenValue, name: str) -> int | TokenTexts:
     if isinstance(value, FixedTokens):
-        return token_integer(value.value, name)
+        return positive_int(value.value, name, allow_zero=True)
     if isinstance(value, TokenTexts):
-        token_integer(value.known_tokens, name)
+        positive_int(value.known_tokens, name, allow_zero=True)
         return value
-    return token_integer(value, name)
+    return positive_int(value, name, allow_zero=True)
 
 
 def resolve_token(plan: int | TokenTexts, lengths: Iterator[int]) -> int:
@@ -238,17 +243,17 @@ def resolve_token(plan: int | TokenTexts, lengths: Iterator[int]) -> int:
 def token_texts(*values: str, known_tokens: int = 0) -> TokenTexts:
     if not all(isinstance(value, str) for value in values):
         raise TypeError("tokenizer inputs must be text")
-    return TokenTexts(tuple(values), token_integer(known_tokens, "known token count"))
+    return TokenTexts(tuple(values), positive_int(known_tokens, "known token count", allow_zero=True))
 
 
 def fixed_tokens(value: int) -> FixedTokens:
-    return FixedTokens(token_integer(value, "fixed token count"))
+    return FixedTokens(positive_int(value, "fixed token count", allow_zero=True))
 
 
 def message_tokens(message: Mapping[str, Any], fallback_text: str) -> TokenValue:
     value = message.get("token_count")
-    return token_texts(fallback_text) if value is None else token_integer(
-        value, "message token_count"
+    return token_texts(fallback_text) if value is None else positive_int(
+        value, "message token_count", allow_zero=True
     )
 
 
@@ -261,7 +266,7 @@ def combine_tokens(*values: TokenValue) -> TokenValue:
             known += value.known_tokens
             texts.extend(value.texts)
         else:
-            known += token_integer(value, "token count")
+            known += positive_int(value, "token count", allow_zero=True)
     return TokenTexts(tuple(texts), known) if texts else known
 
 
@@ -302,14 +307,6 @@ def parse_created(value: object) -> datetime:
             raise ValueError("created must include a timezone")
         return parsed.astimezone(timezone.utc)
     raise TypeError("created must be an epoch timestamp or ISO-8601 text")
-
-
-def token_integer(value: object, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be a non-negative integer")
-    if value < 0:
-        raise ValueError(f"{name} must be a non-negative integer")
-    return value
 
 
 def message_profile(messages):

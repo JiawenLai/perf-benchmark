@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from perf_benchmark.core.validation import positive_int
 from perf_benchmark.pipeline.contracts.normalization import (
     RecordNormalizationPlugin,
     TurnDraft,
@@ -13,7 +14,6 @@ from perf_benchmark.pipeline.contracts.normalization import (
     parse_created,
     parse_record_settings,
     required_text,
-    token_integer,
     token_texts,
 )
 from perf_benchmark.plugins import register_plugin
@@ -150,7 +150,7 @@ def _media_input_tokens(record, messages):
         raise ValueError(
             "non-text message parts require explicit input_tokens or usage.prompt_tokens"
         )
-    return token_integer(value, name)
+    return positive_int(value, name, allow_zero=True)
 
 
 def _message_text(message: Mapping[str, Any]) -> str:

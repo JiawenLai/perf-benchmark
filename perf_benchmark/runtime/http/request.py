@@ -7,7 +7,6 @@ import asyncio
 import base64
 import hmac
 import json
-import math
 import os
 import random
 import secrets
@@ -15,6 +14,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import accumulate
 from typing import TYPE_CHECKING
+
+import orjson
 
 if TYPE_CHECKING:
     from perf_benchmark._native import PreparedBody as NativeBody
@@ -26,21 +27,7 @@ from perf_benchmark.pipeline.contracts.executor import (
     TurnRequestFacts,
 )
 from perf_benchmark.pipeline.resources import finish_task
-
-
-def validate_extra_headers(value: object) -> dict[str, str]:
-    if not isinstance(value, dict) or any(
-        not isinstance(key, str) or not isinstance(item, str)
-        for key, item in value.items()
-    ):
-        raise ValueError("extra_headers must contain string keys and values")
-    names = [key.lower() for key in value]
-    if len(names) != len(set(names)):
-        raise ValueError("extra_headers contains duplicate header names")
-    reserved = set(names) & {"host", "content-type", "content-length"}
-    if reserved:
-        raise ValueError(f"extra_headers conflicts with managed headers: {', '.join(sorted(reserved))}")
-    return value
+from perf_benchmark.core import validation
 
 
 def validate_api_keys(settings: dict) -> None:
@@ -65,21 +52,11 @@ def validate_api_keys(settings: dict) -> None:
             if "weight" in entry:
                 raise ValueError("api_keys weights require api_key_sampling=weighted")
         else:
-            weight = entry.get("weight", 1)
-            try:
-                if isinstance(weight, bool) or not isinstance(weight, (int, float)):
-                    raise ValueError
-                weight = float(weight)
-                if not math.isfinite(weight) or weight < 0:
-                    raise ValueError
-            except (ValueError, OverflowError):
-                raise ValueError(f"api_keys[{index}].weight must be a finite nonnegative number") from None
-            item["weight"] = weight
+            item["weight"] = validation.positive_number(
+                entry.get("weight", 1), f"api_keys[{index}].weight", allow_zero=True)
         normalized.append(item)
     if sampling == "weighted":
-        total = sum(item["weight"] for item in normalized)
-        if not math.isfinite(total) or total <= 0:
-            raise ValueError("api_keys weights must have a positive finite total")
+        validation.positive_number(sum(item["weight"] for item in normalized), "api_keys weights total")
     if normalized and any(name.lower() == "authorization" for name in settings.get("extra_headers", {})):
         raise ValueError("extra_headers conflicts with managed Authorization header")
     settings["api_keys"] = normalized
@@ -165,8 +142,17 @@ class HttpRequestPlugin(ExecutorPlugin):
             if settings.get("api_key_sampling") == "weighted" else None
         )
 
-    def request_headers(self, settings: Mapping[str, object]) -> dict[str, str]:
+    def request_headers(
+        self, settings: Mapping[str, object], value: AttemptInput | None = None,
+    ) -> dict[str, str]:
         headers = {"Content-Type": "application/json", **settings.get("extra_headers", {})}
+        if value is not None and value.turn.extra_headers_payload_ref is not None:
+            with value.payloads.view(value.turn.extra_headers_payload_ref) as payload:
+                extra = orjson.loads(payload)
+            validation.validate_extra_headers(extra)
+            if {name.lower() for name in extra} & {name.lower() for name in headers}:
+                raise ValueError("dataset headers conflict with executor extra_headers")
+            headers.update(extra)
         if self._api_keys:
             if any(name.lower() == "authorization" for name in headers):
                 raise ValueError("extra_headers conflicts with managed Authorization header")

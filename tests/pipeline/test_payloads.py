@@ -53,3 +53,20 @@ def test_turn_domain_has_no_body_fields() -> None:
     assert not {
         "request_messages", "response_messages", "reference_output"
     }.intersection(fields)
+
+
+@pytest.mark.parametrize("ref", [
+    None, (0, 1), PayloadRef(True, 1), PayloadRef(0, False),
+    PayloadRef(0.0, 1), PayloadRef(0, 1.0), PayloadRef("0", 1),
+    PayloadRef(0, "1"), PayloadRef(-1, 1), PayloadRef(0, -1),
+    PayloadRef(8, 0), PayloadRef(0, 8),
+])
+def test_blob_store_rejects_invalid_reference_types_and_bounds(ref) -> None:
+    store = BlobStore()
+    store.append(b"payload")
+    store.seal()
+    try:
+        with pytest.raises(ValueError, match="invalid payload reference"):
+            store.view(ref)
+    finally:
+        store.close()

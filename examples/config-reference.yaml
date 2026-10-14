@@ -209,7 +209,13 @@ pipeline:
       # weight 默认 1；必须是非负有限数（不能是 bool）；总权重必须大于 0 且有限，0 权重从不选中。
       # 每个实际 Attempt（含 retry）独立采样，预热使用相同分布；比例是期望值，不保证有限请求精确配额。
       extra_headers: {}                # 默认 {}；字符串键 -> 字符串值；增量 HTTP Header，名称大小写不敏感。
+      # 源记录顶层可选 headers 字典，无需配置；与 extra_headers 增量合并，同名字段不覆盖而是报错。
+      # JSON/Arrow 中 headers 的 null 值条目不发送；不同源记录的 Header 集合分别保留。
+      # 名称/非 null 值必须是合法 HTTP 字符串；禁止 Content-Type/Content-Length/Host。
+      # headers 用临时 BlobStore 保存，不进入请求 JSON body、metadata、Hook 或 SQLite/结果 artifact。
+      # retry 保持记录 headers 不变，API Key 仍独立采样；完整示例见 dataset-headers.yaml。
       # api_keys 非空时生成 Authorization: Bearer ...；extra_headers 不得包含 Authorization（大小写不敏感）。
+      # api_keys 管理 Authorization、Trace 管理 traceparent/tracestate 时，记录 headers 同样不得设置这些字段。
       # observation.trace_enabled=true 时，extra_headers 不得自行设置 traceparent/tracestate。
       cache_salt_enabled: false        # bool；默认 false；本例适合不支持 cache_salt 的普通服务。
       # true：Trial 正式首轮及每次 cycle 各有独立 cache_salt；同 cycle 的 Session 共享，Turn/重试不换盐。

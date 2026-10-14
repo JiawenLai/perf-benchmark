@@ -697,6 +697,101 @@ async def test_api_key_sampling_reaches_real_http_requests_and_retries(
         assert secret.encode() not in database.read_bytes()
 
 
+async def test_dataset_headers_survive_retries_multiturn_and_cycle_without_leaking(
+    tmp_path, monkeypatch,
+):
+    from perf_benchmark.runtime.http import request as http_request
+
+    credentials = ("PRIVATE_SAMPLED_KEY_A", "PRIVATE_SAMPLED_KEY_B")
+    for name, secret in zip(("PERF_ROW_KEY_A", "PERF_ROW_KEY_B"), credentials):
+        monkeypatch.setenv(name, secret)
+    selections = iter([0, 1, 0, 1, 0, 1, 0])
+    monkeypatch.setattr(http_request, "random", SimpleNamespace(choice=lambda keys: keys[next(selections)]))
+    requests, observed = [], []
+
+    class Observer:
+        def __init__(self, settings):
+            pass
+
+        async def handle(self, event, payload, ctx):
+            observed.append((event.to_dict(), str(payload)))
+
+    async def complete(request):
+        requests.append((request.headers.copy(), await request.json()))
+        if len(requests) == 1:
+            return web.json_response({"error": "temporary failure"}, status=503)
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n')
+        await response.write(
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
+            b'"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\n'
+        )
+        await response.write(b"data: [DONE]\n\n")
+        return response
+
+    source, database = tmp_path / "row-headers.jsonl", tmp_path / "row-headers.db"
+    records = [
+        {"id": f"request-{index}", "token_name": "conversation", "created": index,
+         "messages": [{"role": "user", "content": f"prompt-{index}"}],
+         "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        for index in range(3)
+    ]
+    records[0]["headers"] = {"X-Tenant": "PRIVATE_TENANT_A", "X-Optional": "PRIVATE_FIRST_ONLY"}
+    records[1]["headers"] = {"X-Tenant": "PRIVATE_TENANT_B", "X-Optional": None}
+    source.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    registry = HookRegistry()
+    registry.register(HookSpec("observer", Observer, "observe safe request facts"))
+    async with TestServer(app) as server:
+        config = _config(source, "openai-messages", {"multi_turn": True},
+                         str(server.make_url("")), database)
+        config["pipeline"]["executor"]["settings"].update(
+            extra_headers={"X-Global": "global"},
+            api_keys=[{"env": "PERF_ROW_KEY_A"}, {"env": "PERF_ROW_KEY_B"}],
+        )
+        config["pipeline"]["scheduler"]["settings"].update(
+            stop={"session_count": 2}, on_exhausted="cycle",
+            retry={"max_attempts": 2, "delay_s": 0},
+        )
+        config["hooks"] = {"events": {
+            event: [{"hook": "observer"}]
+            for event in ("request.started", "request.failed", "request.completed", "run.completed")
+        }}
+        run = await asyncio.wait_for(Coordinator(hook_registry=registry).execute(config, base_dir=tmp_path), 30)
+
+    assert run.status == "succeeded"
+    assert len(requests) == 7
+    assert [headers.get("X-Tenant") for headers, _ in requests] == [
+        "PRIVATE_TENANT_A", "PRIVATE_TENANT_A", "PRIVATE_TENANT_B", None,
+        "PRIVATE_TENANT_A", "PRIVATE_TENANT_B", None,
+    ]
+    assert [headers.get("X-Optional") for headers, _ in requests] == [
+        "PRIVATE_FIRST_ONLY", "PRIVATE_FIRST_ONLY", None, None, "PRIVATE_FIRST_ONLY", None, None,
+    ]
+    assert [headers.get("Authorization") for headers, _ in requests] == [
+        f"Bearer {credentials[index]}" for index in (0, 1, 0, 1, 0, 1, 0)
+    ]
+    assert all(headers["X-Global"] == "global" for headers, _ in requests)
+    assert all("headers" not in body and "extra_headers" not in body for _, body in requests)
+
+    def results():
+        reader = SQLiteResultReader(database)
+        return reader.summary(run.id), tuple(reader.iter_turn_records(run.id)), reader.trials(run.id)
+
+    summary, turns, trials = await asyncio.to_thread(results)
+    assert summary["turn_count"] == len(turns) == 6
+    assert all(turn["status"] == "succeeded" for turn in turns)
+    assert observed
+    for secret in (*credentials, "PRIVATE_TENANT_A", "PRIVATE_TENANT_B", "PRIVATE_FIRST_ONLY"):
+        assert secret not in str(observed)
+        assert secret not in str((summary, turns, trials, run))
+        assert secret not in str(config)
+        assert secret.encode() not in database.read_bytes()
+        assert all(secret not in str(body) for _, body in requests)
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_running_pipeline_commits_results_and_cancellation_keeps_only_admitted_work(
     tmp_path, cancel

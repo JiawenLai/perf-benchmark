@@ -45,8 +45,7 @@ class AttemptPlan:
         if self.expected_status not in {None, "succeeded", "failed", "cancelled"}:
             raise ValueError("invalid expected status")
         if self.expected_http_status is not None and (
-            isinstance(self.expected_http_status, bool)
-            or not isinstance(self.expected_http_status, int)
+            not isinstance(self.expected_http_status, int)
             or not 100 <= self.expected_http_status <= 599
         ):
             raise ValueError("expected_http_status must be an HTTP status code")
@@ -86,6 +85,7 @@ class ExecutorTurn:
 
     profile: RequestProfile | None = None
     recorded_profile: RequestProfile | None = None
+    extra_headers_payload_ref: PayloadRef | None = field(default=None, repr=False)
 
     @classmethod
     def capture(cls, turn: Turn) -> "ExecutorTurn":
@@ -125,8 +125,7 @@ class AttemptInput:
         payloads: PayloadReader,
         trace_context: TraceContext | None = None,
     ) -> "AttemptInput":
-        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt <= 0:
-            raise ValueError("attempt must be a positive integer")
+        positive_int(attempt, "attempt")
         try:
             index = next(index for index, item in enumerate(session.turns) if item is turn)
         except StopIteration:

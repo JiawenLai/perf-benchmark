@@ -140,6 +140,13 @@ continuation 生命周期。`runtime/http/request.py` 只拥有分段正文、�
 具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
 Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接收时间戳和资源释放。
 
+内置逐记录 Normalization 读取源记录顶层可选 `headers` 字典，将其保存到临时 BlobStore；
+Header 不进入请求 JSON body、metadata、Hook snapshot、SQLite 或派生结果。五个 HTTP Executor
+将每条记录的 Header 与静态 `extra_headers` 增量合并，按大小写不敏感规则拒绝重复；
+JSON/Arrow 的 null 值条目省略，不因不同记录的字段补齐而发送额外 Header。名称和非 null
+值必须是合法 HTTP 字符串。`Content-Type`、`Content-Length`、`Host` 不允许外部设置；
+API Key 列表和 Trace 管理的 Header 同样禁止冲突。retry 复用源记录 Header，API Key 独立重采样。
+
 接收时间戳在 Hyper 响应层交出 bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
 协议解析继承该次读取时间。TTFT、ITL、TPOT、E2E 不包含随后发生的解析、Hook 或持久化延迟。
 

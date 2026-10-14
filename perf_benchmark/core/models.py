@@ -205,6 +205,7 @@ class Turn:
     metadata: Metadata = field(default_factory=dict)
     profile: RequestProfile | None = None
     recorded_profile: RequestProfile | None = None
+    extra_headers_payload_ref: PayloadRef | None = field(default=None, repr=False)
 
     start = _start
 

@@ -35,6 +35,7 @@ from perf_benchmark.core.lifecycle import (
 )
 from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.pipeline.context import (
     LoaderContext, NormalizationContext, RunContext, SelectorContext,
 )
@@ -52,7 +53,6 @@ from perf_benchmark.pipeline.contracts.normalization import (
     compact_json_text,
     resolve_token,
     token_plan,
-    token_integer,
     required_text,
 )
 from perf_benchmark.pipeline.contracts.selector import (
@@ -172,7 +172,7 @@ def _validate_turn_draft(draft: TurnDraft, source_orders: set[int]) -> None:
     if not isinstance(draft, TurnDraft):
         raise TypeError("normalization plugin must yield TurnDraft values")
     for name in ("source_order", "turn_order_key"):
-        token_integer(getattr(draft, name), name)
+        positive_int(getattr(draft, name), name, allow_zero=True)
     if draft.source_order not in source_orders:
         raise ValueError("TurnDraft source_order does not belong to the source batch")
     identity = {name: getattr(draft, name) for name in ("session_id", "turn_id", "input_kind")}
@@ -187,6 +187,8 @@ def _validate_turn_draft(draft: TurnDraft, source_orders: set[int]) -> None:
     if draft.created_at is not None and draft.created_at.tzinfo is None:
         raise ValueError("created_at must include a timezone")
     require_metadata(draft.metadata, event="normalization TurnDraft")
+    if draft.extra_headers is not None:
+        validate_extra_headers(draft.extra_headers)
     reserved = {"source_order", "source_session_id", "source_turn_id"}.intersection(
         draft.metadata
     )
@@ -194,12 +196,7 @@ def _validate_turn_draft(draft: TurnDraft, source_orders: set[int]) -> None:
         raise ValueError(
             "TurnDraft metadata uses reserved keys: " + ", ".join(sorted(reserved))
         )
-    requested = draft.requested_output_tokens
-    if requested is not None:
-        if isinstance(requested, bool) or not isinstance(requested, int):
-            raise TypeError("requested_output_tokens must be a positive integer")
-        if requested <= 0:
-            raise ValueError("requested_output_tokens must be positive")
+    positive_int(draft.requested_output_tokens, "requested_output_tokens", optional=True)
 
 
 def _resolve_draft_tokens(
@@ -209,7 +206,7 @@ def _resolve_draft_tokens(
     token_fields = ("estimated_input_tokens", "reference_output_tokens", "system_tokens", "developer_tokens")
     plans, texts = [], []
     for draft in drafts:
-        row = []
+        row = {}
         for name in token_fields:
             value = getattr(draft, name)
             # A declared dataset count can make tokenizer optional. Additional
@@ -217,7 +214,7 @@ def _resolve_draft_tokens(
             if name in {"system_tokens", "developer_tokens"} and tokenizer.path is None:
                 value = None
             plan = token_plan(value, name) if value is not None else None
-            row.append(plan)
+            row[name] = plan
             if isinstance(plan, TokenTexts):
                 texts.extend(plan.texts)
         plans.append(row)
@@ -225,16 +222,14 @@ def _resolve_draft_tokens(
     result = []
     for draft, row in zip(drafts, plans, strict=True):
         values = {name: resolve_token(plan, lengths) if plan is not None else None
-                  for name, plan in zip(token_fields, row, strict=True)}
+                  for name, plan in row.items()}
         profile = draft.profile
         if profile is not None:
             profile = replace(profile,
                 system_tokens_estimate=0 if profile.system_chars == 0 else values["system_tokens"],
                 developer_tokens_estimate=0 if profile.developer_chars == 0 else values["developer_tokens"],
                 tokenizer_fingerprint=tokenizer.tokenizer.fingerprint if "tokenizer" in vars(tokenizer) else profile.tokenizer_fingerprint)
-        result.append(replace(draft, estimated_input_tokens=cast(int, values["estimated_input_tokens"]),
-            reference_output_tokens=values["reference_output_tokens"], system_tokens=values["system_tokens"],
-            developer_tokens=values["developer_tokens"], profile=profile))
+        result.append(replace(draft, **values, profile=profile))
     return result
 
 
@@ -243,12 +238,6 @@ def _normalized_row(
     run_id: str,
     payloads: BlobStore,
 ) -> dict[str, object]:
-    request_ref = payloads.append(compact_json_text(draft.request).encode())
-    response_ref = (
-        payloads.append(compact_json_text(draft.recorded_response).encode())
-        if draft.recorded_response is not None
-        else None
-    )
     assert draft.source_order is not None
     metadata = {
         "source_order": draft.source_order,
@@ -256,26 +245,32 @@ def _normalized_row(
         "source_turn_id": draft.turn_id,
         **draft.metadata,
     }
-    return {
+    row = {
         "source_order": draft.source_order,
         "session_id": f"{run_id}:{draft.session_id}",
         "turn_id": f"{run_id}:{draft.turn_id}",
         "turn_order_key": draft.turn_order_key,
         "input_kind": draft.input_kind,
         "context_mode": draft.context_mode,
-        "request_payload_offset": request_ref.offset,
-        "request_payload_bytes": request_ref.byte_length,
-        "recorded_response_payload_offset": response_ref.offset if response_ref else None,
-        "recorded_response_payload_bytes": response_ref.byte_length if response_ref else None,
         "estimated_input_tokens": draft.estimated_input_tokens,
         "reference_output_tokens": draft.reference_output_tokens,
         "requested_output_tokens": draft.requested_output_tokens,
         "created_at": draft.created_at,
         "causal": asdict(draft.causal) if draft.causal else None,
-        "profile_json": json.dumps(asdict(draft.profile)) if draft.profile else None,
-        "recorded_profile_json": json.dumps(asdict(draft.recorded_profile)) if draft.recorded_profile else None,
-        "metadata_json": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
+        "metadata_json": compact_json_text(metadata),
     }
+    for name, value in (
+        ("request", draft.request),
+        ("extra_headers", draft.extra_headers or None),
+        ("recorded_response", draft.recorded_response),
+    ):
+        ref = payloads.append(compact_json_text(value).encode()) if name == "request" or value is not None else None
+        row[f"{name}_payload_offset"] = ref.offset if ref else None
+        row[f"{name}_payload_bytes"] = ref.byte_length if ref else None
+    for name in ("profile", "recorded_profile"):
+        profile = getattr(draft, name)
+        row[f"{name}_json"] = json.dumps(asdict(profile)) if profile else None
+    return row
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,6 +416,7 @@ class _TurnPlan:
     metadata: Metadata
     profile: RequestProfile | None
     recorded_profile: RequestProfile | None
+    extra_headers_payload_ref: PayloadRef | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,28 +434,20 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
         turns = []
         for ordinal, row in enumerate(group):
             metadata = json.loads(row["metadata_json"])
-            response_offset = row["recorded_response_payload_offset"]
-            response_bytes = row["recorded_response_payload_bytes"]
             # Selected rows come from immutable normalized Arrow input; the
             # Selector supplies only indices. Recheck order, not source fields.
+            for name in ("request", "recorded_response", "extra_headers"):
+                offset = row[f"{name}_payload_offset"]
+                row[f"{name}_payload_ref"] = PayloadRef(offset, row[f"{name}_payload_bytes"]) if offset is not None else None
+            for name in ("profile", "recorded_profile"):
+                row[name] = RequestProfile(**json.loads(row[f"{name}_json"])) if row[f"{name}_json"] else None
             turns.append(_TurnPlan(
                 ordinal=ordinal,
                 source_created_at=row["created_at"],
                 causal=CausalNode.decode(row["causal"]),
-                input_kind=row["input_kind"],
-                context_mode=row["context_mode"],
-                request_payload_ref=PayloadRef(
-                    int(row["request_payload_offset"]), int(row["request_payload_bytes"]),
-                ),
-                recorded_response_payload_ref=(
-                    PayloadRef(response_offset, response_bytes) if response_offset is not None else None
-                ),
-                profile=RequestProfile(**json.loads(row["profile_json"])) if row["profile_json"] else None,
-                recorded_profile=RequestProfile(**json.loads(row["recorded_profile_json"])) if row["recorded_profile_json"] else None,
-                estimated_input_tokens=int(row["estimated_input_tokens"]),
-                reference_output_tokens=row["reference_output_tokens"],
-                requested_output_tokens=row["requested_output_tokens"],
                 metadata={"source_session_id": source_id, "source_turn_id": str(row["turn_id"]), **metadata},
+                **{field.name: row[field.name] for field in fields(_TurnPlan)
+                   if field.name not in {"ordinal", "source_created_at", "causal", "metadata"}},
             ))
         sessions.append(_SessionPlan(
             len(sessions), str(turns[0].metadata.get("source_session_id", source_id)), tuple(turns),

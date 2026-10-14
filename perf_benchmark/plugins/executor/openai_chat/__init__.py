@@ -8,8 +8,8 @@ from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.runtime.http.request import HttpRequestPlugin
-from perf_benchmark.runtime.http.request import validate_api_keys, validate_extra_body, validate_extra_headers
-from perf_benchmark.core.validation import positive_int
+from perf_benchmark.runtime.http.request import validate_api_keys, validate_extra_body
+from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
 
@@ -96,7 +96,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         return settings
 
     def build_request(self, value, settings):
-        return build_chat_request(value, settings, self.request_headers(settings), self.cache_salt(value, settings))
+        return build_chat_request(value, settings, self.request_headers(settings, value), self.cache_salt(value, settings))
 
 
 __all__ = ["OpenAIChatExecutor"]

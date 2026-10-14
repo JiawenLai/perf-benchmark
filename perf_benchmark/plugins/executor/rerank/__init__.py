@@ -41,5 +41,5 @@ class RerankExecutor(HttpRequestPlugin):
         if top_n > count:
             raise ValueError("top_n exceeds document count")
         return snapshot_request(value, settings, path="/v1/rerank", parameters=options, input_kind="rerank",
-                                headers=self.request_headers(settings),
+                                headers=self.request_headers(settings, value),
                                 expectations={"count": count, "top_n": top_n})
