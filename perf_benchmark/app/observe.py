@@ -160,12 +160,13 @@ async def serve(args, settings):
     telemetry.replay.set(args.parent_pid is None)
     http, thread = start_http_server(settings.port, addr=settings.host, registry=registry)
     exporter = spans = None
-    if settings.trace_enabled:
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    if settings.trace_mode != "benchmark":
+        if settings.trace_export:
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-        exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
+            exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
         spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
-    observer = ResultObserver(telemetry, spans, settings)
+    observer = ResultObserver(telemetry, spans, settings, replay=args.parent_pid is None)
     snapshot = observer.snapshot
     snapshot.gpu = {"state": "waiting" if settings.targets.gpu else "not_configured", "devices": []}
     snapshot_server = None
@@ -203,14 +204,17 @@ async def serve(args, settings):
                         break
                     if 'commit_revision' in packet:
                         next_read = 0.0
-                    if 'sampled_output' in packet and spans is not None:
-                        try:
-                            sample = packet['sampled_output']
-                            if sample['run_id'] != snapshot.run_id:
-                                raise ValueError('output trace belongs to another Run')
-                            spans.offer(sampled_output_span(sample, observer.builder.clock), False)
-                        except (ValueError, TypeError, KeyError):
-                            telemetry.dropped.labels('invalid_output_diagnostic').inc()
+                    if 'sampled_output' in packet:
+                        if spans is None or settings.trace_mode != "debug":
+                            telemetry.dropped.labels('output_mode_disabled').inc()
+                        else:
+                            try:
+                                sample = packet['sampled_output']
+                                if sample['run_id'] != snapshot.run_id:
+                                    raise ValueError('output trace belongs to another Run')
+                                spans.offer(sampled_output_span(sample, observer.builder.clock), False)
+                            except (ValueError, TypeError, KeyError):
+                                telemetry.dropped.labels('invalid_output_diagnostic').inc()
                     if packet.get("stop") and deadline is None:
                         deadline = monotonic() + 10
                     if "lag_seconds" in packet:
@@ -284,26 +288,21 @@ async def serve(args, settings):
             Path(args.snapshot_socket).unlink(missing_ok=True)
         await asyncio.to_thread(registration.remove)
         if spans is not None and sender is not None:
-            spans.close()
-            with suppress(TimeoutError):
-                async with asyncio.timeout(4):
-                    await asyncio.shield(sender)
-            sender.cancel()
-            with suppress(asyncio.CancelledError):
-                await sender
-            assert exporter is not None
-            await asyncio.to_thread(exporter.shutdown)
+            await spans.finish(sender)
         await asyncio.to_thread(http.shutdown)
         http.server_close()
         await asyncio.to_thread(thread.join, 1)
         if channel:
             summary = {'complete': caught_up and (spans is None or not spans.incomplete and spans.count == 0),
                        'commit_revision': cursor.revision if cursor else None}
-            totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans','trace_sampled_out')}
+            totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans',
+                                           'trace_processed_spans','trace_processed_request_spans','trace_sampled_out','trace_unavailable')}
             for metric in registry.collect():
                 for sample in metric.samples:
                     if sample.name in {'perf_benchmark_trace_dropped_total','perf_benchmark_trace_export_failures_total',
-                                       'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_sampled_out_total'}:
+                                       'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_processed_spans_total',
+                                       'perf_benchmark_trace_processed_request_spans_total',
+                                       'perf_benchmark_trace_sampled_out_total','perf_benchmark_trace_unavailable_total'}:
                         key = sample.name + ':' + sample.labels.get('reason','')
                         summary[key] = sample.value
                         totals[sample.name.removeprefix('perf_benchmark_').removesuffix('_total')] += sample.value

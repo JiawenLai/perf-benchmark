@@ -108,7 +108,7 @@ def prepare_ours(
         "name": f"cross-tool-ours-c{concurrency}-{'stream' if stream else 'nonstream'}",
         "seed": 42,
         "logging": {"level": "WARNING", "stream": "stderr"},
-        "observation": {"enabled": False, "trace_enabled": False},
+        "observation": {"enabled": False, "trace_mode": "benchmark"},
         "pipeline": {
             "loader": {"plugin": "hf-datasets", "settings": {
                 "dataset": "json", "data_files": str(fixture), "split": "train",
@@ -269,7 +269,7 @@ def run_cli(command: list[str], output_dir: Path, *, request_count: int, timeout
             "HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TOKENIZERS_PARALLELISM", "NO_COLOR",
         )},
         "dependencies": dependencies, "warmup_requests": 0, "retries": 0,
-        "observation_enabled": False, "trace_enabled": False,
+        "observation_enabled": False, "trace_mode": "benchmark",
         "fixture_sha256": hashlib.sha256((output_dir / "fixture.jsonl").read_bytes()).hexdigest(),
         "config": "Run.yaml", "result_location": "results.sqlite",
         "measurement_entrypoint": "official production CLI: uv run perf-benchmark run",

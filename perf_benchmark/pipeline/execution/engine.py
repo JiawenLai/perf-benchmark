@@ -460,10 +460,10 @@ class TurnControl:
         occupied = admitted = ready_slot = pending = resource_slot = False
         trace_context = (
             TraceContext.create(
-                ctx.domain_run.id, turn.id, attempt, ctx.observation.sample_rate,
+                ctx.domain_run.id, turn.id, attempt, 1.0 if ctx.observation.trace_mode == "debug" else ctx.observation.sample_rate,
                 seed=ctx.seed, session_ordinal=self.session_ordinal, turn_ordinal=turn.ordinal,
             )
-            if ctx.observation.enabled and ctx.observation.trace_enabled else None
+            if ctx.observation.enabled and ctx.observation.trace_mode != "benchmark" else None
         )
         result_ready_ns = None
         fields = dict(

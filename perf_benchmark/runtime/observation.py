@@ -20,16 +20,13 @@ logger = logging.getLogger(__name__)
 
 
 class ObservationRuntime:
-    process: asyncio.subprocess.Process | None
-    channel: socket.socket | None
-    task: asyncio.Task[None] | None
-    degraded: bool
-
     def __init__(self, settings: ObservationSettings):
         self.settings = settings
         self.port: int | None = None
         self.registration = DiscoveryRegistration(settings.discovery_dir)
-        self.process = self.channel = self.task = None
+        self.process: asyncio.subprocess.Process | None = None
+        self.channel: socket.socket | None = None
+        self.task: asyncio.Task[None] | None = None
         self.sources: dict[str, DiagnosticSource] = {}
         self.dropped = 0
         self.degraded = False
@@ -42,22 +39,23 @@ class ObservationRuntime:
         if not settings.enabled:
             return
         try:
-            installed = all(find_spec(name) is not None for name in (
-                "prometheus_client", "opentelemetry.sdk", "psutil",
-                "opentelemetry.exporter.otlp.proto.http.trace_exporter",
-            ))
+            modules = ["prometheus_client", "psutil"]
+            if settings.trace_mode != "benchmark":
+                modules.append("opentelemetry.sdk")
+                if settings.trace_export:
+                    modules.append("opentelemetry.exporter.otlp.proto.http.trace_exporter")
+            installed = all(find_spec(name) is not None for name in modules)
         except ModuleNotFoundError:
             installed = False
         if not installed:
             raise ValueError("Observation requires: uv sync --extra observation")
 
     async def start(self, sink, saver_config, run, *, snapshot_socket=None, prometheus_url=None, display_pid=None):
+        await sink.write_run_measurement("observation", {
+            "clock": asdict(ClockAnchor.capture()), "settings": asdict(self.settings),
+        })
         if not self.settings.enabled:
             return
-        anchor = ClockAnchor.capture()
-        await sink.write_run_measurement("observation", {
-            "clock": asdict(anchor), "settings": asdict(self.settings),
-        })
         await sink.flush()
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         for channel in (parent, child):
@@ -104,6 +102,8 @@ class ObservationRuntime:
         self.notify({'commit_revision': receipt.revision})
 
     def sampled_output(self, sample):
+        if not self.settings.enabled or self.settings.trace_mode != "debug":
+            return
         if self.notify({'sampled_output': asdict(sample)}, maximum=32768):
             self.outputs_sent += 1
         else:

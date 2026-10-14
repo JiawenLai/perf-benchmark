@@ -39,7 +39,8 @@ def query_run(reader, run_id, operation, query):
         return {"items": items, "scope": "run_lifecycle", "overlapping": True,
                 "state": "recorded" if timings is not None else "not_recorded"}
     if operation == "run":
-        return {"items": [{**run_view(run), "trace_enabled": observation.get("settings", {}).get("trace_enabled", False),
+        return {"items": [{**run_view(run), "trace_mode": observation.get("settings", {}).get("trace_mode", "benchmark"),
+                           "trace_export": observation.get("settings", {}).get("trace_export", True),
                            "observation_enabled": observation.get("settings", {}).get("enabled", False),
                            "clock": {key: str(value) for key, value in observation.get("clock", {}).items()}}]}
     if operation == "trials":

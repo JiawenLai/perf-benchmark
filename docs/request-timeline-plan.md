@@ -9,7 +9,7 @@ perf-benchmark 的客户端统计展示：Prefill 标注为客户端 TTFT，Deco
 
 ## 数据责任与性能边界
 
-- `observation.trace_enabled` 关闭时，不保存新增的逐次输出诊断事件。
+- 只有 `observation.trace_mode: debug` 保存有界逐次输出诊断事件；benchmark/observe 不采集该序列。
 - 复用既有 Trace head sampling；只对采样 Attempt 保留前 512 个输出时间戳，重试分别保存。
 - 在公共 Metrics 后台批处理组装结果时，从既有完整样本提取时间戳。正式 ITL 计算仍使用
   原始完整样本，不改变公式、窗口、分母或测量点；不新增逐 chunk IPC、Hook 或响应正文。

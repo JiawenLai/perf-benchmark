@@ -114,7 +114,7 @@ uv run python -m benchmarks.result_storage --requests 5000 --streaming --identit
 uv run python -m benchmarks.result_storage --requests 100000 --streaming --identity-order prepared
 uv run python -m benchmarks.client_saturation --scenario full --identity-mode prepared \
   --concurrency 100 --chunks 4 --rate 20 --warmup 5 --duration 20 --repetitions 1 \
-  --observation --trace --results-refresh --live-tui --json
+  --observation --trace-mode observe --results-refresh --live-tui --json
 ```
 
 全部复测输出、文件布局、源码/native 哈希、测试日志和命令已保存到

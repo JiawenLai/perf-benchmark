@@ -48,7 +48,7 @@ async def store(tmp_path, stage_context, monkeypatch):
     await sink.write_session(session)
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": False, "targets": {
+        "settings": {"enabled": True, "trace_mode": "benchmark", "targets": {
             "engines": [{"address": "shared:8000", "service_name": "inference", "engine": "vllm"}], "gpu": [],
         }},
     })
@@ -235,7 +235,7 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
     async with TestServer(backend) as server, TestClient(TestServer(create_app(root, prometheus_url=str(server.make_url(""))))) as client:
         data = await (await client.get(f"/api/runs/{run.id}/coverage?from={BASE}&to={BASE+10000}")).json()
         states = {row["source"]: row["state"] for row in data["items"]}
-        assert states == {"客户端": "无样本", "推理服务": "采集失败", "DCGM": "未配置", "请求 Trace": "未启用"}
+        assert states == {"客户端": "无样本", "推理服务": "采集失败", "DCGM": "未配置", "请求 Trace": "Benchmark：仅正式结果"}
         old = await (await client.get(f"/api/runs/{run.id}/coverage?from=0&to=100")).json()
         assert old["items"][1]["state"] == "超出 7 天诊断保留期"
 
@@ -291,7 +291,7 @@ async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(stor
     import perf_benchmark.app.results.observation as module
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
     await sink.write_run_measurement("observation", {
-        "settings": {"enabled": True, "trace_enabled": True, "targets": {}},
+        "settings": {"enabled": True, "trace_mode": "observe", "targets": {}},
     })
     await sink.flush()
     queries = []
@@ -350,7 +350,7 @@ async def test_annotations_keep_only_owned_capture_and_confirmed_trace(store, mo
     import perf_benchmark.app.results.observation as module
     import orjson
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 100)
-    await sink.write_run_measurement("observation", {"settings": {"trace_enabled": True}})
+    await sink.write_run_measurement("observation", {"settings": {"enabled": True, "trace_mode": "observe"}})
     await sink.flush()
     backend = web.Application()
     async def loki(request):

@@ -6,7 +6,8 @@ from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, 
 
 
 @pytest.mark.parametrize("values", [
-    {"unknown": 1}, {"enabled": 1}, {"trace_enabled": 1}, {"sample_rate": -1}, {"sample_rate": float("nan")},
+    {"unknown": 1}, {"enabled": 1}, {"trace_mode": True}, {"trace_mode": "full"}, {"trace_export": 1},
+    {"sample_rate": -1}, {"sample_rate": float("nan")},
     {"poll_seconds": 0}, {"slow_seconds": float("inf")}, {"page_size": True},
     {"slow_spans_per_second": 0}, {"slow_spans_per_second": float("nan")},
     {"port": -1}, {"host": ""}, {"otlp_endpoint": "https://secret:password@host"},
@@ -20,11 +21,26 @@ def test_strict_settings(values):
 
 def test_defaults_and_frozen_configuration():
     settings = ObservationSettings.parse({})
-    assert settings.trace_enabled is False
+    assert settings.trace_mode == "benchmark"
+    assert settings.trace_export
     assert not settings.enabled
     assert (settings.poll_seconds, settings.sample_rate, settings.page_size) == (2, .01, 500)
     with pytest.raises(FrozenInstanceError):
         setattr(settings, "enabled", True)
+
+
+@pytest.mark.parametrize("mode", ["benchmark", "observe", "debug"])
+def test_trace_mode_preserves_observer_and_export_configuration(mode):
+    settings = ObservationSettings.parse({"enabled": True, "trace_mode": mode, "sample_rate": .25,
+                                          "trace_export": False})
+    assert settings.trace_mode == mode and settings.enabled
+    assert settings.sample_rate == .25
+    assert not settings.trace_export
+
+
+def test_retired_trace_boolean_is_rejected():
+    with pytest.raises(ValueError, match="unknown observation settings"):
+        ObservationSettings.parse({"trace_enabled": True})
 
 
 def test_trace_identity_is_stable_across_retries_and_replay():

@@ -294,7 +294,7 @@ async def test_timeline_buckets_do_not_create_prometheus_label_cardinality():
 async def test_trace_page_allows_sender_to_run_before_page_is_consumed():
     telemetry = Telemetry(CollectorRegistry())
     queue = SpanQueue(None, telemetry)
-    observer = ResultObserver(telemetry, queue, ObservationSettings(trace_enabled=True))
+    observer = ResultObserver(telemetry, queue, ObservationSettings(trace_mode="debug"))
     assert observer.builder is not None
     observer.builder.clock = CLOCK
     row = public_record("attempt", record())

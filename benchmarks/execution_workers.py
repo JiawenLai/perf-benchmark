@@ -151,7 +151,8 @@ def main():
     args.concurrency = args.concurrency[0]
     if args.concurrency < args.workers or min(args.warmup, args.duration, args.chunks, args.rate, args.repetitions) <= 0:
         parser.error("positive load and concurrency >= workers required")
-    if any((args.profile, args.cprofile, args.observation, args.live_tui, args.trace, args.results_refresh,
+    if any((args.profile, args.cprofile, args.observation, args.live_tui, args.trace_mode != "benchmark", args.results_refresh,
+            args.request_rate is not None,
             args.start_notifications, args.writer_diagnostics, args.fault != "none", args.result_owner != "threads",
             args.writer_capacity != 8192, args.writer_headroom is not None, args.writer_batch_size != 100,
             args.sqlite_checkpoint_pages, args.sqlite_cache_kib)):

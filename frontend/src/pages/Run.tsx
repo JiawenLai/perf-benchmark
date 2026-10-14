@@ -275,6 +275,12 @@ export default function Run({ settings }: { settings?: Settings }) {
       </div>
       <div className="status-line">
         <State value={row?.status} />
+        {row && (
+          <span>
+            Trace：{row.observation_enabled === false ? "未启用" : row.trace_mode === "debug" ? "Debug（全采样）" : row.trace_mode === "observe" ? "Observe（采样）" : "Benchmark"}
+            {row.trace_mode !== "benchmark" && row.trace_export === false ? " · 导出关闭" : ""}
+          </span>
+        )}
         <State value={values.data?.state} />
         <Updated time={values.dataUpdatedAt} stale={!!values.error} />
         <button onClick={() => void refresh()}>刷新</button>

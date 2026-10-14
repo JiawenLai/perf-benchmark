@@ -464,7 +464,7 @@
               "type": "string"
             },
             {
-              "selector": "trace_enabled",
+              "selector": "trace_mode",
               "text": "请求 Trace",
               "type": "string"
             },

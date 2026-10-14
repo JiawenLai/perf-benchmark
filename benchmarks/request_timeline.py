@@ -18,7 +18,6 @@ def main():
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--chunks", type=int, default=64)
     parser.add_argument("--rate", type=float, default=80)
-    parser.add_argument("--sample-rate", type=float, default=.01)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--duration", type=float, default=10)
     parser.add_argument("--warmup", type=float, default=3)
@@ -46,10 +45,9 @@ def main():
                        "--scenario", "full", "--transport", "native-rust", "--observation",
                        "--concurrency", str(args.concurrency), "--chunks", str(args.chunks),
                        "--rate", str(args.rate), "--warmup", str(args.warmup),
-                       "--duration", str(args.duration), "--repetitions", "1", "--json",
-                       "--trace-sample-rate", str(args.sample_rate)]
+                       "--duration", str(args.duration), "--repetitions", "1", "--json"]
             if variant != "trace-off":
-                command.append("--trace")
+                command.extend(("--trace-mode", "debug"))
             if variant == "timeline":
                 command.append("--results-refresh")
             result = subprocess.run(command, cwd=root, env={**os.environ, "PYTHONPATH": str(root)},

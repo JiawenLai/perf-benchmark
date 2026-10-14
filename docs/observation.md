@@ -38,7 +38,8 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 ```yaml
 observation:
   enabled: true
-  trace_enabled: false  # 诊断时显式开启
+  trace_mode: benchmark # benchmark / observe / debug
+  trace_export: true    # false 仅用于分离埋点与导出开销
   poll_seconds: 2
   page_size: 500
   sample_rate: 0.01
@@ -117,7 +118,7 @@ Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoin
 
 ## 时间线与指标
 
-显式开启 `trace_enabled` 后，每个实际执行 Turn 一个 Trace，Attempt 是独立子 Span。重试共享 Trace ID 和 Turn Parent Span ID，
+`trace_mode: observe` 或 `debug` 时，每个实际执行 Turn 一个 Trace，Attempt 是独立子 Span。重试共享 Trace ID 和 Turn Parent Span ID，
 使用不同 Attempt Span ID。身份包含 Run 和 Turn，跨 Trial 不会串联为一条超大 Trace。
 
 | 事件 | 所有者与含义 |
@@ -135,9 +136,11 @@ Observer 只在 Attempt Span 上把已提交的 model、实际报告的 prompt/c
 映射为适用的 `gen_ai.request.model`、`gen_ai.usage.*` 属性。请求画像没有协议及真实提供商身份，
 因此不猜测 `gen_ai.operation.name` 或 `gen_ai.provider.name`；不导出正文。
 非流式、非文本、缺 usage、单 token 等继续保留不可观测原因。ITL 仍来自既有 Metrics 统计；
-不持久化原始 chunk 或输出正文。Trace 开启且 head-sampled 时，公共 Metrics 后台处理
+不持久化原始 chunk 或输出正文。仅 `debug` 模式下，公共 Metrics 后台处理
 临时提取前 512 个输出时间戳并实时导出诊断后端；正式 ITL 仍使用完整原始样本。未采样请求
-不保存该序列，错误/慢概要也不能补造它；截断后不恢复尾部 ITL 细节。
+不保存该序列，错误/慢概要也不能补造它；截断后不恢复尾部 ITL 细节。`observe` 使用 `sample_rate` 确定 head sampling，并保留已有错误、重试及限速慢请求概要；`debug` 固定 100% head sampling。
+
+`benchmark` 是默认模式：不创建请求 TraceContext、不注入 Trace Header、不构造完整 Span、不加载 Trace SDK；正式 Metrics 和 SQLite 事实照常记录。`enabled` 独立控制基础 Observation 子进程。`trace_export: false` 保留 observe/debug 的身份与 SDK Span 构建，关闭 OTLP exporter 和网络导出，用于开销校准。三个模式均不采集 Prompt/Response 正文，后台采集仍存在 CPU、内存和竞争开销。
 
 ClockAnchor 保存单调/Unix 时钟配对及配对区间误差。请求 duration 继续使用客户端原始单调时间；
 Observer 仅把已有时间换算为 OTLP Unix nanoseconds。Run 内墙钟跳变不改变已有锚点或指标。

@@ -52,7 +52,8 @@ async def coverage(request):
                     "step": max(2, (end - start) / 200_000),
                 })
                 samples = payload["data"]["result"]
-                if settings.get("trace_enabled") and run.status in {"succeeded", "failed", "cancelled"}:
+                if (settings.get("enabled") and settings.get("trace_mode", "benchmark") != "benchmark"
+                        and settings.get("trace_export", True) and run.status in {"succeeded", "failed", "cancelled"}):
                     export_query = '{__name__=~"perf_benchmark_trace_(dropped|export_failures)_total",benchmark_run_id=' + orjson.dumps(run_id).decode() + '}'
                     finished = unix_ms(run.finished_at) or end
                     export_end = min(int(time() * 1000), finished + 15_000)
@@ -91,14 +92,19 @@ async def coverage(request):
     except (KeyError, IndexError, TypeError, ValueError):
         export_series, drops, failures = [], 0.0, 0.0
         export_error = "导出计数响应无效"
-    trace_enabled = settings.get("trace_enabled")
+    trace_mode = settings.get("trace_mode", "benchmark")
+    tracing = settings.get("enabled") and trace_mode != "benchmark"
+    trace_export = settings.get("trace_export", True)
     export_state = (
-        "未启用" if not trace_enabled else
+        "未启用" if not tracing else
+        "导出关闭（开销校准）" if not trace_export else
         "运行中：未查询聚合计数" if run.status not in {"succeeded", "failed", "cancelled"} else
         "超出保留期" if end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000) else
         export_error or error or ("已取得聚合计数" if export_series else "未取得导出计数样本")
     )
-    items.append({"source": "请求 Trace", "state": "已启用（采样）" if trace_enabled else "未启用",
+    mode_label = {"benchmark": "Benchmark：仅正式结果", "observe": "Observe：采样", "debug": "Debug：全采样及有界输出事件"}[trace_mode]
+    items.append({"source": "请求 Trace", "state": mode_label if settings.get("enabled") else "Observation 未启用",
+                  "trace_mode": trace_mode, "trace_export": trace_export,
                   "observed_targets": None, "export_scope": "Run 聚合，不能归因单个请求",
                   "export_state": export_state, "dropped_spans": drops if export_series else None,
                   "export_failures": failures if export_series else None})
@@ -133,8 +139,12 @@ async def server_trace_evidence(request):
     if page["total"] == 0:
         state["state"] = "未找到已提交 Attempt"
         return web.json_response({"items": [state]})
-    if not observation.get("settings", {}).get("trace_enabled"):
+    settings = observation.get("settings", {})
+    if not settings.get("enabled") or settings.get("trace_mode", "benchmark") == "benchmark":
         state["state"] = "Trace 未启用"
+        return web.json_response({"items": [state]})
+    if not settings.get("trace_export", True):
+        state["state"] = "Trace 导出关闭（开销校准）"
         return web.json_response({"items": [state]})
     contexts = [row["measurements"].get("trace_context") for row in page["items"]]
     contexts = [value for value in contexts if value]
@@ -261,7 +271,9 @@ async def annotations(request):
                 items.append({"time": row["start_ms"], "timeEnd": row["end_ms"],
                               "text": "Nsight " + row["diagnostic_id"], "tags": "diagnostic"})
         _, observation = await service.read(lambda: context(service, run_id))
-        if observation.get("settings", {}).get("trace_enabled"):
+        settings = observation.get("settings", {})
+        if (settings.get("enabled") and settings.get("trace_mode", "benchmark") != "benchmark"
+                and settings.get("trace_export", True)):
             start, end = time_range(request.query, run)
             query = '{ resource.service.name = "perf-benchmark" && span.benchmark.run_id = ' + orjson.dumps(run_id).decode()
             if selected:

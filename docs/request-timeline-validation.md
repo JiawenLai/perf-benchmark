@@ -47,6 +47,8 @@ chunk 对应多个 token：浏览器悬浮实际显示某段 ITL 56 ms、请求 
 
 ## 初版 1% 采样性能对照
 
+这是模式改造前的历史结果。当前 `benchmarks/request_timeline.py` 的 Trace 条件使用固定 100% 采样的 `debug`；这些历史数据不作为当前三模式的开销验收。
+
 运行 `benchmarks/request_timeline.py`，C256、64 chunks、80 events/s、1% Trace sampling，
 每种条件预热 3 秒、测量 10 秒，共五轮交错顺序配对。条件为 Trace off、Trace on、
 Trace on 加仪表盘查询；第三组每 5 秒执行已有仪表盘查询和四个时间线查询。
@@ -81,7 +83,7 @@ Attempt 查询通过主键关联已提交 Turn；Turn 尚未提交时保留该 A
 来源表中 Session 1 与 Session 7 都对应来源记录 #101，但保持两条独立执行泳道。
 此演示依然是 MOCK，不是实际数据集或真实模型结果。
 
-100% 采样使用已有 `observation.enabled: true`、`trace_enabled: true`、`sample_rate: 1.0`；
+100% 采样与有界输出事件使用 `observation.enabled: true`、`trace_mode: debug`；
 未修改默认开关、保留 512 上限。常开试验区分 Trace 开关的整体成本与相同 Trace 设置下
 新增持续只读查询的成本。后者才用于单独判断查询的资源干扰。
 

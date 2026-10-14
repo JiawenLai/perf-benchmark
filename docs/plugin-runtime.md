@@ -416,7 +416,7 @@ Hook 不控制 admission、retry、取消、持久化或指标公式。高频观
 
 正式类型从 `perf_benchmark.pipeline.contracts` 导出：ObservationSettings、TraceContext、ClockAnchor、
 ResultUpdateCursor、ResultUpdate、ResultUpdatePage、ResultCommit、SampledOutputTrace。公共目录是唯一显式导出清单，内部 Host 不保留另一套兼容导出。
-请求 Trace 默认关闭。`observation.trace_enabled=true` 时，HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
+请求 Trace 默认使用 `observation.trace_mode=benchmark`。`observe`/`debug` 时，HTTP Executor 复用公共 Trace Header 注入；`validate_observation()` 启动时校验本实现静态 Header 冲突，
 非 HTTP 实现可以保留默认验证。开启 Trace 时 AttemptInput 交接冻结 TraceContext；Engine 独占 result_ready_ns。
 关闭 Trace 不影响 Observation 时钟锚点、基础采集和 SQLite 请求事实。
 Saver Plugin 提供 `open_reader(location)`，自动 Observer 使用同一 catalog 绑定实现后打开只读 Reader；

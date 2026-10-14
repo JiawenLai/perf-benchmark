@@ -75,7 +75,7 @@ TTFT P99 52.32→52.30 ms，E2E P99 202.63→202.92 ms。没有明确吞吐或 C
 ```bash
 uv run python benchmarks/client_saturation.py --scenario full --concurrency 100 \
   --warmup 2 --duration 10 --chunks 4 --repetitions 1 --result-mode process \
-  --observation --live-tui --trace --trace-sample-rate 1 --json
+  --observation --live-tui --trace-mode debug --json
 ```
 
 

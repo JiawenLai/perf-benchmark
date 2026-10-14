@@ -92,7 +92,7 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert disabled["state"] == "trace_disabled" and disabled["items"] == []
         await sink.write_run_measurement("observation", {
             "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-            "settings": {"enabled": True, "trace_enabled": True, "sample_rate": .01},
+            "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": .01},
         })
         sink.write_results(ComputedResultBatch(attempts=(
             compute(attempt(False, identity="turn-002"), samples),
@@ -160,7 +160,7 @@ async def test_selected_turn_keeps_unsampled_retry_context_across_pages(store):
     root, _, sink, run, _ = store
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": .01},
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": .01},
     })
     sink.write_results(ComputedResultBatch(attempts=tuple(
         compute(attempt(number=number, sampled=number == 51, count=3))
@@ -185,7 +185,7 @@ async def test_server_evidence_requires_actual_parent_link(store):
     root, _, sink, run, _ = store
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": 1},
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
     })
     sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True, count=3)),)))
     run.status = "succeeded"
@@ -225,7 +225,7 @@ async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
     root, _, sink, run, _ = store
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": 1},
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
     })
     source = attempt(True, count=3)
     stamps = (MONO + 1_000_000, MONO + 1_000_000, MONO + 3_000_000)
@@ -250,7 +250,7 @@ async def test_timeline_pages_only_sampled_attempts(store):
     root, _, sink, run, _ = store
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": 1},
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
     })
     sampled = compute(attempt(True, count=2))
     unselected = compute(attempt(False, count=2))
@@ -275,7 +275,7 @@ async def test_replayed_source_keeps_distinct_execution_lanes(store):
     root, _, sink, run, trial = store
     await sink.write_run_measurement("observation", {
         "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
-        "settings": {"enabled": True, "trace_enabled": True, "sample_rate": 1},
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
     })
     backend = StandardMetricsBackend({}, seed=0)
     backend.open()
@@ -305,7 +305,7 @@ async def test_output_details_missing_or_backend_failure_are_not_restored_from_s
     root, path, sink, run, _ = store
     await sink.write_run_measurement('observation', {
         'clock':{'monotonic_ns':MONO,'unix_ns':BASE*1_000_000,'uncertainty_ns':7},
-        'settings':{'enabled':True,'trace_enabled':True,'sample_rate':1},
+        'settings':{'enabled':True,'trace_mode':'debug','sample_rate':1},
     })
     sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True,count=3)),)))
     await sink.flush()
@@ -321,3 +321,27 @@ async def test_output_details_missing_or_backend_failure_are_not_restored_from_s
     import sqlite3
     with sqlite3.connect(path) as db:
         assert all('timestamps' not in row[1] for row in db.execute('PRAGMA table_info(attempts)'))
+
+
+@pytest.mark.parametrize("mode,export,evidence", [
+    ("observe", True, "Observe：未采集逐输出细节"),
+    ("debug", False, "Trace 导出关闭（开销校准）"),
+])
+async def test_modes_without_exported_outputs_skip_diagnostic_backend(store, monkeypatch, mode, export, evidence):
+    root, _, sink, run, _ = store
+    import perf_benchmark.app.results.observation as observation
+
+    async def forbidden(*args):
+        pytest.fail("mode does not export output events")
+
+    monkeypatch.setattr(observation, "get_json", forbidden)
+    await sink.write_run_measurement("observation", {
+        "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
+        "settings": {"enabled": True, "trace_mode": mode, "trace_export": export, "sample_rate": 1},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True, count=3)),)))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        result = await (await client.get(f"/api/runs/{run.id}/timeline")).json()
+    assert result["outputs"] == []
+    assert result["coverage"][0]["output_evidence"] == evidence

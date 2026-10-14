@@ -11,7 +11,7 @@ from typing import cast
 
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run, StageMeasurements, now, require_metadata
-from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
+from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import (
     ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,
@@ -85,13 +85,10 @@ class _StageLifecycle:
 class _Results:
     """One result cluster shared by success and partial-result finalization."""
 
-    sink: SaverRuntime | None
-    metrics: MetricsRuntime | None
-    metrics_finalized: bool
-
-    def __init__(self, stages, observation):
+    def __init__(self, stages: _StageLifecycle, observation: ObservationRuntime):
         self.stages, self.observation = stages, observation
-        self.sink = self.metrics = None
+        self.sink: SaverRuntime | None = None
+        self.metrics: MetricsRuntime | None = None
         self.metrics_finalized = False
 
     async def finalize_metrics(self, run):
@@ -154,7 +151,7 @@ class Coordinator:
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
         ObservationRuntime.validate(observation.settings)
-        if observation.settings.enabled and observation.settings.trace_enabled:
+        if observation.settings.enabled and observation.settings.trace_mode != "benchmark":
             cast(ExecutorPlugin, bindings["executor"].plugin).validate_observation()
         configure_logging(config.get("logging"))
         async with AsyncExitStack() as resources:
@@ -206,10 +203,7 @@ class Coordinator:
                         "status": "observed" if fingerprints else "unknown"}, event="run.conditions")
                 await sink.write_run_measurement("evidence", evidence)
                 await sink.write_run_measurement("observation_mode", {"enabled": observation.settings.enabled,
-                    "trace_enabled": observation.settings.trace_enabled})
-                if not observation.settings.enabled:
-                    await sink.write_run_measurement("observation", {"clock": ClockAnchor.capture(),
-                        "settings": observation.settings})
+                    "trace_mode": observation.settings.trace_mode, "trace_export": observation.settings.trace_export})
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run,
@@ -219,7 +213,7 @@ class Coordinator:
 
                 metrics_plugin = cast(MetricsPlugin, await stages.start("metrics"))
                 metrics = results.metrics = await MetricsRuntime.create(
-                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed, run.id, observation.sampled_output if observation.settings.trace_enabled else None), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
+                    metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed, run.id, observation.sampled_output if observation.settings.enabled and observation.settings.trace_mode == "debug" else None), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
                 close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:

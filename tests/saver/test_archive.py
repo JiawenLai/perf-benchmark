@@ -32,7 +32,7 @@ def fixture(path, *, run_id='run', finished=FINISHED, status='succeeded', unit='
     trial = Trial(id='trial', run_id=run_id)
     backend = SQLiteSaver({'path': str(path)}).create_backend(_snapshot(RunRecord, run), SaverContext(path.parent, CancellationToken()))
     backend.open()
-    backend.write_batch((MeasurementRecord(run_id, "run", run_id, "observation_mode", {"enabled": False, "trace_enabled": False}),))
+    backend.write_batch((MeasurementRecord(run_id, "run", run_id, "observation_mode", {"enabled": False, "trace_mode": "benchmark"}),))
     backend.write_batch(tuple(_trial_records(trial, None)))
     # Deliberately collide dictionary IDs across Runs with different definitions.
     backend.write_batch((MetricPoint('run', run_id, 'overall', 'fixture', 'value', 2., unit, 'fixture-v1', 'available', None, 'fixture'),))

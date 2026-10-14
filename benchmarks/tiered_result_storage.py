@@ -92,9 +92,9 @@ def create(directory, count, variant):
                           'unix_ns': int(datetime.fromisoformat('2026-09-29T00:00:00+00:00').timestamp()) * 1_000_000_000,
                           'uncertainty_ns': 0}
                 backend.write_batch((
-                    MeasurementRecord(tag, 'run', tag, 'observation_mode', {'enabled': False, 'trace_enabled': False}),
+                    MeasurementRecord(tag, 'run', tag, 'observation_mode', {'enabled': False, 'trace_mode': 'benchmark'}),
                     MeasurementRecord(tag, 'run', tag, 'observation', {'clock': anchor,
-                        'settings': {'enabled': False, 'trace_enabled': False, 'targets': {}}}),
+                        'settings': {'enabled': False, 'trace_mode': 'benchmark', 'targets': {}}}),
                 ))
                 finished = archive.utc_now().isoformat()
                 backend.finalize(replace(prior._snapshot(prior.RunRecord, run), status='succeeded',

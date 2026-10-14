@@ -18,4 +18,4 @@ uv run --extra observation perf-benchmark observe examples/observation/results/o
 
 并发配置使用同一个 discovery_dir 和不同的 saver.settings.path；端口保留为 0，由系统分配。监控目标配置示例见 [deploy/run.yaml](../../deploy/run.yaml)。
 
-请求 Trace 默认关闭。诊断时在 Run YAML 明确设置 `observation.trace_enabled: true`；基础指标和 SQLite 查询不依赖此开关。
+请求 Trace 默认使用 `observation.trace_mode: benchmark`。日常采样使用 `observe`；完整请求诊断使用 `debug`。基础指标和 SQLite 查询不依赖 Trace 模式。`trace_export: false` 用于禁用 OTLP 导出的开销校准。

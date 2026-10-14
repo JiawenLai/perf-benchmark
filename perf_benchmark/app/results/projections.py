@@ -105,7 +105,7 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     selected = choice(query, "selected_turn")
     if detail and not selected:
         return {**empty, "state": "select_turn"}
-    if not settings.get("trace_enabled"):
+    if not settings.get("enabled") or settings.get("trace_mode", "benchmark") == "benchmark":
         return {**empty, "state": "trace_disabled"}
     clock = observation.get("clock")
     if not clock:
@@ -171,6 +171,8 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
         coverage.append({**common, "captured_outputs": captured,
                          "total_outputs": request["output_event_count"], "truncated": truncated,
                          "output_evidence": ("未创建 Trace" if trace is None else
+                                             "Observe：未采集逐输出细节" if settings.get("trace_mode") != "debug" else
+                                             "Trace 导出关闭（开销校准）" if not settings.get("trace_export", True) else
                                              "未采样：无逐输出细节" if not sampled else
                                              "未获得或已过期"),
                          "tpot": tpot_value if tpot.get("availability") == "available" else None,
@@ -185,7 +187,8 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     return {"items": sorted(items, key=lambda item: item["start"]),
             "outputs": outputs, "coverage": coverage,
             "state": "committed_turn_attempts" if detail else "sampled_committed_attempts",
-            "sample_rate": settings.get("sample_rate"), "clock_offset_ns": str(offset),
+            "trace_mode": settings.get("trace_mode"), "trace_export": settings.get("trace_export", True),
+            "sample_rate": 1.0 if settings.get("trace_mode") == "debug" else settings.get("sample_rate"), "clock_offset_ns": str(offset),
             "total": result["total"], "page": page,
             "pages": pages, "remaining_attempts": detail and page * PAGE_SIZE < result["total"]}
 

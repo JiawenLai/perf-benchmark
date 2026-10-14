@@ -28,7 +28,7 @@ def guard_errors(record):
         errors.append("writer_errors")
     if record.get("results_refresh", {}).get("errors"):
         errors.append("results_refresh_errors")
-    if (record.get("trace_enabled") and record.get("trace_sample_rate") == 1
+    if (record.get("trace_mode") == "debug" and record.get("trace_sample_rate") == 1
             and record.get("results_refresh")
             and not record["results_refresh"].get("max_timeline_outputs")):
         errors.append("timeline_without_output_samples")

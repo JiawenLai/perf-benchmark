@@ -182,7 +182,7 @@ uv run python -m benchmarks.client_saturation --scenario full --identity-mode pr
   --concurrency 1000 --chunks 4 --rate 20 --warmup 5 --duration 20 --repetitions 1 --json
 uv run python -m benchmarks.client_saturation --scenario full --identity-mode prepared \
   --concurrency 1000 --chunks 4 --rate 20 --warmup 5 --duration 20 --repetitions 1 \
-  --observation --trace --results-refresh --json
+  --observation --trace-mode observe --results-refresh --json
 ```
 
 脚本、原始记录、旧新源码快照和中间失败记录见[验收档案](../benchmarks/reports/result-process-separation-2026-09-30.json.gz)。

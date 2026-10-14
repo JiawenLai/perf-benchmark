@@ -56,4 +56,4 @@ pipeline:
   exporter: {}
 observation:
   enabled: false
-  trace_enabled: false
+  trace_mode: benchmark

@@ -39,7 +39,7 @@ PERF_BENCHMARK_OBSERVATION_STACK=trace uv run --extra observation pytest -q test
 uv run python -m benchmarks.client_saturation \
   --scenario full --concurrency 32 --chunks 64 \
   --warmup 5 --duration 20 --rate 20 --repetitions 1 \
-  --observation --trace --trace-sample-rate 1 --workbench-refresh \
+  --observation --trace-mode debug --workbench-refresh \
   --otlp-endpoint http://127.0.0.1:4318 --json
 ```
 

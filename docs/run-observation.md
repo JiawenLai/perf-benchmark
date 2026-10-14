@@ -27,7 +27,7 @@ Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://resu
 
 ## Trace 与 Nsight
 
-`observation.enabled: true` 启用基础观测，`observation.trace_enabled` 默认 `false`。关闭 Trace 时不创建请求 TraceContext、不传播请求 Trace Header、不构造或导出 Span；SQLite、时钟锚点与基础指标继续工作。诊断时显式设为 `true`，沿用原采样策略。已有结果无法补造当时没有的服务端 Span。
+`observation.enabled: true` 启用基础观测，`observation.trace_mode` 默认 `benchmark`，不创建请求 TraceContext、不传播请求 Trace Header、不构造或导出 Span；SQLite、时钟锚点与基础指标继续工作。`observe` 使用 `sample_rate` 采样概要，`debug` 固定全采样并采集前 512 个输出事件。`trace_export: false` 用于关闭 OTLP 导出的开销校准。三个模式均不保存正文；已有结果无法补造当时没有的服务端 Span。
 
 页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近7天的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
 
@@ -133,7 +133,7 @@ Attempt 已提交但 Turn 终态未提交时，显示 `Turn 未提交（内部 I
 ```yaml
 observation:
   enabled: true
-  trace_enabled: true
+  trace_mode: debug
   sample_rate: 1.0
 ```
 

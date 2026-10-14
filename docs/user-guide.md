@@ -354,11 +354,15 @@ Prometheus 不在默认地址时添加 `--prometheus-url http://HOST:9090`。详
 ```yaml
 observation:
   enabled: true
-  trace_enabled: false
+  trace_mode: benchmark
+  trace_export: true
 ```
 
 - `enabled: true`：启动每 Run Observer，读取已提交 SQLite，提供基础采集。
-- `trace_enabled: false`：默认不生成请求 TraceContext、不注入 `traceparent`、不导出 Span。
+- `trace_mode: benchmark`：默认不生成请求 TraceContext、不注入 `traceparent`、不导出 Span。
+- `trace_mode: observe`：按 `sample_rate` 采样概要，并保留错误、重试和限速慢请求概要。
+- `trace_mode: debug`：100% 采样；后台最多保留每请求前 512 个输出事件，不采集正文。
+- `trace_export: false`：保留身份与 SDK Span 构建，关闭 OTLP exporter/网络导出，仅用于开销校准。
 - 需要请求 Trace 时才改为 `true`，并配置可达的 `otlp_endpoint`。
 
 `sample_rate: 1.0` 表示普通 Trace 100% head sampling，不表示保存请求/响应正文，也不取消输出时间戳的有界保留上限。
@@ -570,7 +574,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### 为什么 Trace 为空
 
-确认 `observation.enabled: true`、`trace_enabled: true`、OTLP 地址可达，且该请求被 `sample_rate` 选中。共享服务没有服务端埋点时，客户端 `traceparent` 也不会自动产生引擎内部 Span。
+确认 `observation.enabled: true`、`trace_mode: observe` 或 `debug`、`trace_export: true`、OTLP 地址可达；observe 请求还需被 `sample_rate` 选中。共享服务没有服务端埋点时，客户端 `traceparent` 也不会自动产生引擎内部 Span。
 
 ### 为什么 TTFT/TPOT 不可用
 

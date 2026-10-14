@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field as dataclass_field
+from hashlib import blake2b
 import math
 from time import monotonic, time
 from typing import TypeGuard
@@ -17,6 +18,7 @@ from perf_benchmark.pipeline.contracts.results import (
     MeasurementRecord,
     MetricPoint,
     RunRecord,
+    SessionResultRecord,
     TrialResultRecord,
     TurnResultRecord,
 )
@@ -128,7 +130,7 @@ class Telemetry:
         self.progress = Gauge(PREFIX + "observer_revision", "Committed revision read progress", registry=registry)
         self.backlog = Gauge(PREFIX + "observer_pending_commits", "Revision difference, not unread requests", registry=registry)
         self.updated = Gauge(PREFIX + "observer_updated_unixtime", "Last successful read", registry=registry)
-        self.available = Gauge(PREFIX + "trace_available", "Persisted Trace context available", registry=registry)
+        self.available = Gauge(PREFIX + "trace_available", "Recorded clock available for diagnostic Trace reconstruction", registry=registry)
         self.status = Gauge(PREFIX + "status", "Latest recorded lifecycle state", ["run", "trial", "scope", "status"], registry=registry)
         labels = ["run", "trial", "scope", "status"]
         self.requests = Counter(PREFIX + "completed", "Committed terminal records", labels, registry=registry)
@@ -143,9 +145,12 @@ class Telemetry:
         ]
         self.final = Gauge(PREFIX + "metric_value", "Authoritative final metric point", final_labels, registry=registry)
         self.final_available = Gauge(PREFIX + "metric_available", "Final point availability", final_labels, registry=registry)
-        self.dropped = Counter(PREFIX + "trace_dropped", "Unexported diagnostic spans; only summaries can be replayed", ["reason"], registry=registry)
-        self.failures = Counter(PREFIX + "trace_export_failures", "OTLP export failures", registry=registry)
+        self.dropped = Counter(PREFIX + "trace_dropped", "Lost or unconfirmed diagnostic spans; only summaries can be replayed", ["reason"], registry=registry)
+        self.failures = Counter(PREFIX + "trace_export_failures", "Diagnostic sender or OTLP export/shutdown failures", registry=registry)
         self.exported = Counter(PREFIX + "trace_exported_spans", "Successfully exported diagnostic spans", registry=registry)
+        self.processed = Counter(PREFIX + "trace_processed_spans", "Processed spans, including construction without network export", registry=registry)
+        self.processed_requests = Counter(PREFIX + "trace_processed_request_spans", "Processed Attempt spans, including construction without network export", registry=registry)
+        self.trace_missing = Counter(PREFIX + "trace_unavailable", "Records without reconstructable Trace boundaries", ["reason"], registry=registry)
         self.sampled_out = Counter(PREFIX + "trace_sampled_out", "Intentional summary sampling", ["reason"], registry=registry)
         self.resources = Gauge(PREFIX + "resource", "Process and writer diagnostic sample", ["process", "metric"], registry=registry)
         self.load = Gauge(PREFIX + "load", "Latest absolute execution occupancy; not a rate", ["trial", "metric"], registry=registry)
@@ -185,29 +190,79 @@ def _number(value: object) -> TypeGuard[int | float]:
 
 
 class TraceBuilder:
-    def __init__(self, slow_seconds):
+    def __init__(self, slow_seconds, *, sample_rate=.01, reconstruct=False):
         from opentelemetry.sdk.resources import Resource
 
         self.clock = None
         self.formula_version = None
         self.slow_seconds = slow_seconds
+        self.sample_rate, self.reconstruct = sample_rate, reconstruct
         self.resource = Resource.create({"service.name": "perf-benchmark"})
+
+    def _sampled(self, run_id, identity):
+        # Replay has no original ordinal/seed sampling decision. Its stable ID
+        # selection is explicitly an offline choice and remains consistent across retries.
+        digest = blake2b(f"{len(run_id)}:{run_id}{identity}".encode(), digest_size=16).digest()
+        return int.from_bytes(digest) < int(self.sample_rate * (1 << 128))
+
+    def _session_context(self, run_id, session_id):
+        from opentelemetry.trace import SpanContext, TraceFlags
+
+        identity = f"{len(run_id)}:{run_id}:session:{session_id}".encode()
+        return SpanContext(int.from_bytes(blake2b(identity, digest_size=16).digest()),
+                           int.from_bytes(blake2b(identity + b":workflow", digest_size=8).digest()) or 1,
+                           False, TraceFlags(1))
+
+    def session(self, row: SessionResultRecord, run_id: str, trial_id: str):
+        from opentelemetry.sdk.trace import ReadableSpan
+        from opentelemetry.trace import SpanKind, Status, StatusCode
+
+        if self.clock is None or not self._sampled(run_id, row.id):
+            return None
+        lifecycle = row.measurements["lifecycle"]
+        start, end = lifecycle["started_ns"], lifecycle["completed_ns"]
+        if start is None or end is None or end < start:
+            return None
+        return ReadableSpan(name="benchmark.session", context=self._session_context(run_id, row.id),
+                            resource=self.resource, kind=SpanKind.INTERNAL,
+                            attributes={"benchmark.run_id": run_id, "benchmark.trial_id": trial_id,
+                                        "benchmark.session_id": row.id, "benchmark.status": row.status,
+                                        "benchmark.turn_count": row.turn_count,
+                                        "benchmark.evidence": "committed_session_lifecycle",
+                                        "sampling.reason": "workflow",
+                                        "clock.uncertainty_ns": self.clock.uncertainty_ns},
+                            status=Status(StatusCode.ERROR if row.status == "failed" else StatusCode.UNSET),
+                            start_time=self.clock.unix(start), end_time=self.clock.unix(end)), False
 
     def build(self, row: TurnResultRecord | AttemptResultRecord, run_id: str, trial_id: str):
         from opentelemetry.sdk.trace import Event, ReadableSpan
-        from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
+        from opentelemetry.trace import Link, SpanContext, SpanKind, Status, StatusCode, TraceFlags
 
         scope = "turn" if isinstance(row, TurnResultRecord) else "attempt"
         request = row.measurements["request"] if isinstance(row, TurnResultRecord) else row.measurements
-        if self.clock is None or not request.get("trace_context"):
+        if self.clock is None:
             return None
-        trace = TraceContext(**request["trace_context"])
+        recorded = request.get("trace_context")
+        turn_id = row.id if isinstance(row, TurnResultRecord) else row.turn_id
+        if recorded:
+            trace = TraceContext(**recorded)
+        elif self.reconstruct:
+            # Identity exactly matches live TraceContext.create; offline sampling
+            # never claims to reproduce a decision that was not recorded.
+            identity = f"{len(run_id)}:{run_id}{turn_id}".encode()
+            trace = TraceContext(blake2b(identity, digest_size=16).hexdigest(),
+                                 blake2b(identity + f":attempt:{request['attempts']}".encode(), digest_size=8).hexdigest(),
+                                 blake2b(identity + b":turn", digest_size=8).hexdigest(),
+                                 self._sampled(run_id, turn_id))
+        else:
+            return None
         metrics = row.metrics
         e2e_metric = metrics.get("e2e")
         e2e = e2e_metric.statistics.get("value") if e2e_metric is not None else None
         reason = (
             "error" if row.status in {"failed", "cancelled"} else
-            "retry" if request["attempts"] > 1 else "head" if trace.sampled else
+            "retry" if request["attempts"] > 1 else "head" if trace.sampled or (
+                self.reconstruct and self._sampled(run_id, turn_id)) else
             "slow" if e2e_metric is not None and e2e_metric.unit == "s" and _number(e2e) and e2e >= self.slow_seconds else None
         )
         if reason is None:
@@ -229,12 +284,16 @@ class TraceBuilder:
         )
         attributes = {
             "benchmark.run_id": run_id, "benchmark.trial_id": trial_id,
-            "benchmark.turn_id": row.id if isinstance(row, TurnResultRecord) else row.turn_id,
+            "benchmark.turn_id": turn_id,
             "benchmark.attempt": request["attempts"], "benchmark.status": row.status,
             "benchmark.observation_version": "observation-v2",
             "sampling.reason": reason, "sampling.server_details_may_be_missing": not trace.sampled,
             "clock.uncertainty_ns": self.clock.uncertainty_ns,
+            "benchmark.trace_origin": "recorded_context" if recorded else "offline_reconstructed",
+            "benchmark.evidence": "committed_request_facts",
         }
+        if not recorded:
+            attributes["benchmark.trace_propagated"] = False
         if row.session_id is not None:
             attributes["benchmark.session_id"] = row.session_id
         for name in ("prompt_tokens", "completion_tokens", "cached_tokens"):
@@ -284,7 +343,9 @@ class TraceBuilder:
         ) if timestamp is not None and start <= timestamp <= end]
         return ReadableSpan(
             name="benchmark." + scope, context=context, parent=parent, resource=self.resource,
-            attributes=attributes, events=events, kind=SpanKind.CLIENT if scope == "attempt" else SpanKind.INTERNAL,
+            attributes=attributes, events=events,
+            links=[Link(self._session_context(run_id, row.session_id))] if scope == "turn" and row.session_id is not None else [],
+            kind=SpanKind.CLIENT if scope == "attempt" else SpanKind.INTERNAL,
             status=Status(StatusCode.ERROR if row.status == "failed" else StatusCode.UNSET),
             start_time=self.clock.unix(start), end_time=self.clock.unix(end),
         ), reason != "head"
@@ -298,11 +359,16 @@ class SpanQueue:
         self.count = self.bytes = 0
         self.incomplete = False
         self.closing = False
+        self.inflight = []
         self.wake = asyncio.Event()
         self.slow_rate, self.tokens = slow_rate, max(1, slow_rate)
         self.refilled = monotonic()
 
     def offer(self, span, priority):
+        if self.closing:
+            self.incomplete = True
+            self.telemetry.dropped.labels("closed").inc()
+            return False
         if span.attributes.get("sampling.reason") == "slow":
             now = monotonic()
             self.tokens = min(max(1, self.slow_rate), self.tokens + (now - self.refilled) * self.slow_rate)
@@ -337,11 +403,55 @@ class SpanQueue:
         self.closing = True
         self.wake.set()
 
+    def abort(self, reason):
+        """Account for queued and in-flight delivery with an unknown outcome once."""
+        self.close()
+        if self.count:
+            self.incomplete = True
+            self.telemetry.dropped.labels(reason).inc(self.count)
+        self.normal.clear()
+        self.priority.clear()
+        self.inflight.clear()
+        self.count = self.bytes = 0
+
+    async def finish(self, sender, timeout=4):
+        self.close()
+        try:
+            async with asyncio.timeout(timeout):
+                await asyncio.shield(sender)
+        except TimeoutError:
+            self.abort("drain_timeout")
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
+        except Exception:
+            self.abort("sender_failed")
+            self.telemetry.failures.inc()
+        except asyncio.CancelledError:
+            self.abort("drain_cancelled")
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
+            raise
+        finally:
+            if self.exporter is not None:
+                try:
+                    await asyncio.to_thread(self.exporter.shutdown)
+                except Exception:
+                    self.incomplete = True
+                    self.telemetry.failures.inc()
+
     def _batch_ready(self):
         return self.count >= min(256, self.capacity) or self.bytes * 2 >= self.byte_limit
 
     async def run(self):
-        from opentelemetry.sdk.trace.export import SpanExportResult
+        try:
+            await self._run()
+        except asyncio.CancelledError:
+            self.abort("sender_cancelled")
+            raise
+
+    async def _run(self):
+        if self.exporter is not None:
+            from opentelemetry.sdk.trace.export import SpanExportResult
 
         while not self.closing or self.normal or self.priority:
             if not self.closing and not self.count:
@@ -360,26 +470,32 @@ class SpanQueue:
             while len(batch) < 256 and (self.normal or self.priority):
                 queue = self.normal if self.normal and (not self.priority or len(batch) % 4 == 3) else self.priority
                 batch.append(queue.popleft())
+            self.inflight = batch
             try:
                 # The SDK owns short retry within its timeout; Alloy owns downstream retry.
-                success = await asyncio.to_thread(self.exporter.export, tuple(item[0] for item in batch)) == SpanExportResult.SUCCESS
+                success = self.exporter is None or await asyncio.to_thread(
+                    self.exporter.export, tuple(item[0] for item in batch)) == SpanExportResult.SUCCESS
             except Exception:
                 success = False
             if success:
-                self.telemetry.exported.inc(len(batch))
+                self.telemetry.processed.inc(len(batch))
+                self.telemetry.processed_requests.inc(sum(span.name == "benchmark.attempt" for span, _ in batch))
+                if self.exporter is not None:
+                    self.telemetry.exported.inc(len(batch))
             if not success:
                 self.telemetry.failures.inc()
                 self.incomplete = True
                 self.telemetry.dropped.labels("export_failed").inc(len(batch))
             self.count -= len(batch)
             self.bytes -= sum(item[1] for item in batch)
+            self.inflight = []
 
 
 class ResultObserver:
-    def __init__(self, telemetry, traces, settings):
+    def __init__(self, telemetry, traces, settings, *, replay=False):
         self.telemetry, self.traces = telemetry, traces
-        self.builder = TraceBuilder(settings.slow_seconds) if settings.trace_enabled else None
-        self.trace_enabled = settings.trace_enabled
+        self.builder = TraceBuilder(settings.slow_seconds, sample_rate=1.0 if settings.trace_mode == "debug" else settings.sample_rate,
+                                    reconstruct=replay) if settings.trace_mode != "benchmark" else None
         self.position = (0, -1, 0)
         self.snapshot = LiveSnapshot()
 
@@ -398,7 +514,7 @@ class ResultObserver:
                     raise TypeError("observation measurement must be a mapping")
                 if self.builder is not None:
                     self.builder.clock = ClockAnchor(**row.value["clock"])
-                self.telemetry.available.set(self.trace_enabled and row.value["settings"]["trace_enabled"])
+                self.telemetry.available.set(self.builder is not None)
             elif isinstance(row, (RunRecord, TrialResultRecord)):
                 kind = "runs" if isinstance(row, RunRecord) else "trials"
                 trial = change.trial_id or ""
@@ -406,6 +522,13 @@ class ResultObserver:
                     self.telemetry.status.labels(change.run_id, trial, kind, status).set(status == row.status)
                 if isinstance(row, TrialResultRecord) and row.status in {"succeeded", "failed", "cancelled"}:
                     self.telemetry.retire.setdefault(trial, None)
+            elif isinstance(row, SessionResultRecord) and self.builder is not None and self.traces is not None:
+                if change.trial_id is None:
+                    raise ValueError("session result requires Trial identity")
+                trace = self.builder.session(row, change.run_id, change.trial_id)
+                if trace:
+                    self.traces.offer(*trace)
+                    await asyncio.sleep(0)
             elif isinstance(row, (TurnResultRecord, AttemptResultRecord)):
                 if change.trial_id is None:
                     raise ValueError("request result requires Trial identity")
@@ -414,8 +537,10 @@ class ResultObserver:
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
                 trace = self.builder.build(row, change.run_id, change.trial_id) if self.builder is not None else None
-                accepted = trace and self.traces.offer(*trace)
-                context = trace[0].context if accepted else None
+                if self.builder is not None and self.builder.clock is None:
+                    self.telemetry.trace_missing.labels("clock_not_recorded").inc()
+                accepted = trace and self.traces is not None and self.traces.offer(*trace)
+                context = trace[0].context if accepted and self.traces.exporter is not None else None
                 exemplar = {"trace_id": context.trace_id.to_bytes(16).hex()} if context is not None else None
                 for name, histogram in self.telemetry.histograms.items():
                     metric = row.metrics.get(name)

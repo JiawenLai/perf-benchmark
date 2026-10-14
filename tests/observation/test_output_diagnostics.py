@@ -49,7 +49,7 @@ def test_child_span_is_linked_precise_truncated_and_not_a_token():
 def test_datagram_limit_congestion_and_exit_are_diagnostic_only():
     samples = []
     compute(attempt(True), samples)
-    runtime = ObservationRuntime(ObservationSettings(enabled=True,trace_enabled=True))
+    runtime = ObservationRuntime(ObservationSettings(enabled=True,trace_mode="debug"))
     parent, child = socket.socketpair(socket.AF_UNIX,socket.SOCK_DGRAM)
     for channel in (parent, child):
         channel.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,32768)

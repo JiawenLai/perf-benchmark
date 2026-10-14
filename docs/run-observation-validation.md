@@ -6,7 +6,7 @@
 
 - 新增独立 `results serve` 进程；HTTP 正式结果只经过 ResultReader，最多 4 个读取线程、32 个在途/等待读取。Catalog 是 5 秒内存缓存，重启重新发现 SQLite，没有第二个结果数据库。
 - 请求每页 50 条；Count 和页数据在同一个 SQLite 读事务内获取。区间筛选为执行区间交集，只返回已提交 Turn；Attempt、画像、指标与不可用原因独立下钻。
-- 基础 Observation 和时钟锚点不依赖 Trace。`trace_enabled` 默认关闭，关闭时没有请求 TraceContext、Header 或 Span，也不加载可选 Trace SDK。
+- 基础 Observation 和时钟锚点不依赖 Trace。`trace_mode` 默认 `benchmark`，此时没有请求 TraceContext、Header 或 Span，也不加载可选 Trace SDK。
 - 修复在途与等待请求共用计数的旧问题，二者独立采样。附加负载快照每秒发送，未增加逐请求 Hook/IPC 或正式事实队列。
 - Grafana 11.6.11 与 Infinity 4.0.0 镜像已实际构建。Benchmark/结果查询镜像也已构建；默认 Go proxy 在本机超时，验证构建显式传入 `GO_MODULE_PROXY=https://goproxy.cn`，部署默认值和失败语义未改变。
 - Linux 查询容器以只读挂载读取 4 个已保存 Run，未出现读取错误。标准 Compose 将结果查询服务放在同一私有网络，不暴露宿主机端口，部署入口等待服务健康。

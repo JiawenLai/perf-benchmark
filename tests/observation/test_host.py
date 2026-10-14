@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -64,7 +65,14 @@ assert not any(name.startswith(('opentelemetry.sdk', 'prometheus_client', 'psuti
 
 async def test_disabled_runtime_allocates_no_process_socket_or_probe():
     runtime = ObservationRuntime(ObservationSettings())
-    await runtime.start(None, None, None)
+    sink = AsyncMock()
+    await runtime.start(sink, None, None)
+    sink.write_run_measurement.assert_awaited_once()
+    name, measurement = sink.write_run_measurement.await_args.args
+    assert name == "observation"
+    assert measurement["settings"]["enabled"] is False
+    assert measurement["settings"]["trace_mode"] == "benchmark"
+    assert measurement["clock"]["uncertainty_ns"] >= 0
     runtime.watch("metrics", lambda: pytest.fail("disabled observation must not sample"))
     assert not runtime.sources
     await runtime.close()
@@ -77,6 +85,49 @@ def test_missing_optional_dependencies_fail_explicitly(monkeypatch):
     monkeypatch.setattr(host, "find_spec", lambda name: None)
     with pytest.raises(ValueError, match="extra observation"):
         host.ObservationRuntime.validate(ObservationSettings(enabled=True))
+
+
+@pytest.mark.parametrize("mode,export,requires_sdk", [
+    ("benchmark", True, False), ("observe", False, True), ("debug", False, True),
+    ("observe", True, True), ("debug", True, True),
+])
+def test_trace_sdk_is_required_for_constructing_trace_modes(monkeypatch, mode, export, requires_sdk):
+    import perf_benchmark.runtime.observation as host
+    probed = []
+
+    def installed(name):
+        probed.append(name)
+        return None if name.startswith("opentelemetry") else object()
+
+    monkeypatch.setattr(host, "find_spec", installed)
+    settings = ObservationSettings(enabled=True, trace_mode=mode, trace_export=export)
+    if requires_sdk:
+        with pytest.raises(ValueError, match="extra observation"):
+            host.ObservationRuntime.validate(settings)
+    else:
+        host.ObservationRuntime.validate(settings)
+        assert probed == ["prometheus_client", "psutil"]
+
+
+def test_no_export_mode_does_not_require_otlp_exporter(monkeypatch):
+    import perf_benchmark.runtime.observation as host
+    probed = []
+
+    def installed(name):
+        probed.append(name)
+        return None if name.startswith("opentelemetry.exporter") else object()
+
+    monkeypatch.setattr(host, "find_spec", installed)
+    host.ObservationRuntime.validate(ObservationSettings(enabled=True, trace_mode="observe", trace_export=False))
+    assert probed == ["prometheus_client", "psutil", "opentelemetry.sdk"]
+
+
+@pytest.mark.parametrize("mode", ["benchmark", "observe"])
+def test_non_debug_modes_do_not_serialize_or_send_output_events(monkeypatch, mode):
+    runtime = ObservationRuntime(ObservationSettings(enabled=True, trace_mode=mode))
+    monkeypatch.setattr(runtime, "notify", lambda *a, **k: pytest.fail("output events must not enter IPC"))
+    runtime.sampled_output(object())
+    assert runtime.outputs_sent == runtime.outputs_dropped == 0
 
 
 def test_full_notification_socket_is_lossy_and_nonblocking():
@@ -176,3 +227,21 @@ async def test_cancel_sampler_releases_exit_waiter_without_stopping_child(monkey
         await task
     assert released.is_set()
     assert not runtime.degraded
+
+
+async def test_real_subprocess_sampler_keeps_one_exit_waiter():
+    runtime = ObservationRuntime(ObservationSettings(enabled=True))
+    runtime.process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(30)")
+    task = asyncio.create_task(runtime._sample(Run(name="bounded-process-waiter")))
+    try:
+        await asyncio.sleep(1.2)
+        # CPython keeps cancelled Process.wait() futures until child exit. Sampling
+        # must keep one persistent waiter instead of creating one each interval.
+        assert len(runtime.process._transport._exit_waiters) <= 1
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        if runtime.process.returncode is None:
+            runtime.process.terminate()
+        await asyncio.wait_for(runtime.process.wait(), 5)

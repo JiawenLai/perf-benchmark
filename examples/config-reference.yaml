@@ -17,7 +17,7 @@
 # 从仓库根目录验证实际运行（两个终端；mock 只做功能演示，usage 是虚构值）：
 #   uv run --extra observation python examples/scenarios/mock_server.py
 #   uv run --extra observation perf-benchmark run examples/config-reference.yaml
-# 这里的 OTLP 地址指向 mock 接收端，不保存 Trace；需把 trace_enabled 改为 true 才会导出。
+# 这里的 OTLP 地址指向 mock 接收端，不保存 Trace；需把 trace_mode 改为 observe/debug 才会导出。
 # 接 Alloy 时改为它的 4318/v1/traces；不要把 Grafana 网页地址填到 otlp_endpoint。
 # 真实服务：改 executor.base_url/model、tokenizer 与数据路径；API key 通过环境变量传入。
 # 普通路径相对本 YAML 的目录 examples/，支持绝对路径和 ~；metrics.temp_directory 例外见下文。
@@ -42,9 +42,10 @@ logging:                               # 可选对象；省略时等价于下面
 # =============================================================================
 observation:                           # 可选对象；即使 enabled=false，其余已填写字段仍接受校验。
   enabled: true                        # bool；默认 false。true 需安装 observation extra，启动时检查依赖/端口。
-  trace_enabled: false                 # bool；默认 false。请求 Trace 需单独显式开启，不跟随 enabled 自动开启。
-  # false 时仍保留 SQLite 请求事实、时钟锚点和基础采集，但不创建 TraceContext、不注入 Header/导出 Span。
-  # 只有 true 时 sample_rate/slow_seconds/slow_spans_per_second/otlp_endpoint 才实际控制 Trace 导出。
+  trace_mode: benchmark               # benchmark / observe / debug；默认 benchmark，不创建 TraceContext/Header/Span。
+  trace_export: true                  # bool；false 保留 Span 构建并关闭 OTLP 导出，用于开销校准。
+  # benchmark 保留 SQLite 请求事实、时钟锚点和基础采集；observe 按 sample_rate 采样，debug 全量采集。
+  # trace_export 仅控制网络导出；false 时 observe/debug 仍创建 TraceContext、注入 Header 并在 Observer 构建 Span。
   host: 0.0.0.0                        # 默认 "127.0.0.1"；本例为 Docker Alloy 监听宿主机地址。
   # Docker Desktop 的 Alloy 从 host.docker.internal 抓取时，可改为 "0.0.0.0"。
   port: 0                             # 默认 0；整数 [0,65535]；0 由系统分配，固定端口必须未占用。
@@ -216,7 +217,7 @@ pipeline:
       # retry 保持记录 headers 不变，API Key 仍独立采样；完整示例见 dataset-headers.yaml。
       # api_keys 非空时生成 Authorization: Bearer ...；extra_headers 不得包含 Authorization（大小写不敏感）。
       # api_keys 管理 Authorization、Trace 管理 traceparent/tracestate 时，记录 headers 同样不得设置这些字段。
-      # observation.trace_enabled=true 时，extra_headers 不得自行设置 traceparent/tracestate。
+      # observation.trace_mode=observe/debug 时，extra_headers 不得自行设置 traceparent/tracestate。
       cache_salt_enabled: false        # bool；默认 false；本例适合不支持 cache_salt 的普通服务。
       # true：Trial 正式首轮及每次 cycle 各有独立 cache_salt；同 cycle 的 Session 共享，Turn/重试不换盐。
       # 启用 application.preparation 时必须为 true；预热使用另一个盐，结束后不清空服务缓存。

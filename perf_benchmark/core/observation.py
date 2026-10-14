@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass, fields
 from hashlib import blake2b
-import math
 from pathlib import Path
 import re
 from time import perf_counter_ns, time_ns
 from urllib.parse import urlsplit
+
+from perf_benchmark.core.validation import positive_number
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +48,8 @@ class MonitoringTargets:
 @dataclass(frozen=True, slots=True)
 class ObservationSettings:
     enabled: bool = False
-    trace_enabled: bool = False
+    trace_mode: str = "benchmark"
+    trace_export: bool = True
     poll_seconds: float = 2.0
     page_size: int = 500
     sample_rate: float = 0.01
@@ -85,15 +87,14 @@ class ObservationSettings:
         if any(getattr(value["targets"], f.name) for f in fields(MonitoringTargets)) and directory is None:
             raise ValueError("observation.targets requires discovery_dir")
         result = cls(**value)
-        if any(type(getattr(result, name)) is not bool for name in ("enabled", "trace_enabled")):
-            raise TypeError("observation.enabled and trace_enabled must be boolean")
-        for name in ("poll_seconds", "sample_rate", "slow_seconds", "slow_spans_per_second"):
-            number = getattr(result, name)
-            if type(number) not in (int, float) or not math.isfinite(number):
-                raise ValueError(f"observation.{name} must be finite")
-        if (result.poll_seconds <= 0 or result.slow_seconds <= 0
-                or result.slow_spans_per_second <= 0 or not 0 <= result.sample_rate <= 1):
-            raise ValueError("invalid observation interval or sample rate")
+        if any(type(getattr(result, name)) is not bool for name in ("enabled", "trace_export")):
+            raise TypeError("observation.enabled and trace_export must be boolean")
+        if result.trace_mode not in ("benchmark", "observe", "debug"):
+            raise ValueError("observation.trace_mode must be benchmark, observe or debug")
+        for name in ("poll_seconds", "slow_seconds", "slow_spans_per_second"):
+            positive_number(getattr(result, name), f"observation.{name}")
+        if positive_number(result.sample_rate, "observation.sample_rate", allow_zero=True) > 1:
+            raise ValueError("observation.sample_rate must be at most 1")
         for name, maximum in (("page_size", 5000), ("port", 65535)):
             number = getattr(result, name)
             if type(number) is not int or not (0 if name == "port" else 1) <= number <= maximum:

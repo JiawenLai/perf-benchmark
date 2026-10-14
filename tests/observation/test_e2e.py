@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("cancel_last", [False, True])
-@pytest.mark.parametrize("trace_enabled", [False, True])
-async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tokenizer_path, cancel_last, trace_enabled):
+@pytest.mark.parametrize("trace_mode", ["benchmark", "observe", "debug"])
+async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tokenizer_path, cancel_last, trace_mode):
     headers, spans = [], []
     stack = os.getenv("PERF_BENCHMARK_OBSERVATION_STACK", "")
     second_started = asyncio.Event()
@@ -90,8 +90,10 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     path = tmp_path / "run.db"
     stages["saver"]["settings"]["path"] = str(path)
     config["observation"] = {
-        "enabled": True, "trace_enabled": trace_enabled, "port": 0, "discovery_dir": str(discovery),
-        "advertise_host": "host.docker.internal" if stack == "1" else "127.0.0.1", "sample_rate": 1, "host": "0.0.0.0" if stack == "1" else "127.0.0.1",
+        "enabled": True, "trace_mode": trace_mode, "port": 0, "discovery_dir": str(discovery),
+        "advertise_host": "host.docker.internal" if stack == "1" else "127.0.0.1",
+        "sample_rate": 0 if trace_mode == "debug" else 1,
+        "host": "0.0.0.0" if stack == "1" else "127.0.0.1",
         "otlp_endpoint": str(server.make_url("/v1/traces")),
     }
     task = asyncio.create_task(Coordinator().execute(config, base_dir=base, cancellation=cancellation))
@@ -159,7 +161,7 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     attempts = await asyncio.to_thread(lambda: tuple(reader.iter_attempt_records(run.id)))
     assert len(attempts) == 3
     assert sum(row["status"] == "cancelled" for row in attempts) == int(cancel_last)
-    if not trace_enabled:
+    if trace_mode == "benchmark":
         assert headers == [None, None, None] and spans == []
         assert all(row["measurements"]["trace_context"] is None for row in attempts)
         observation = await asyncio.to_thread(reader.measurements, run.id, scope="run", scope_id=run.id)
@@ -176,8 +178,13 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
     assert headers[0].split("-")[2] != headers[1].split("-")[2]
     exported = {span.span_id.hex(): span for span in spans}
     outputs = [span for span in spans if span.name == "benchmark.output_events"]
-    assert len(exported) == 5 + len(outputs)
-    assert len(outputs) == (1 if cancel_last else 2)
+    assert len(exported) == 7 + len(outputs)
+    session_spans = [span for span in spans if span.name == "benchmark.session"]
+    turn_spans = [span for span in spans if span.name == "benchmark.turn"]
+    assert len(session_spans) == len(turn_spans) == 2
+    session_ids = {span.span_id.hex() for span in session_spans}
+    assert all(len(span.links) == 1 and span.links[0].span_id.hex() in session_ids for span in turn_spans)
+    assert len(outputs) == ((1 if cancel_last else 2) if trace_mode == "debug" else 0)
     assert all(span.parent_span_id.hex() in exported for span in outputs)
     assert all(event.name == "output.event" for span in outputs for event in span.events)
     for attempt in attempts:
@@ -210,7 +217,9 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
             for trace_id in {span.trace_id.hex() for span in spans}:
                 async with client.get(f"http://127.0.0.1:3200/api/traces/{trace_id}") as response:
                     assert response.status == 200
-                    assert b"benchmark.attempt" in await response.read()
+                    payload = await response.read()
+                    expected_names = {span.name for span in spans if span.trace_id.hex() == trace_id}
+                    assert all(name.encode() in payload for name in expected_names)
         # Exercise the production ResultReader -> Tempo -> HTTP projection too.
         # OTLP acceptance alone cannot prove that output events are queryable.
         from perf_benchmark.app.results import create_app
@@ -226,7 +235,8 @@ async def test_subprocess_exports_persisted_spans_and_live_metrics(tmp_path, tok
             fact = by_attempt[row["turn_id"], row["attempt"]]["measurements"]
             captured = [item for item in timeline["outputs"]
                         if (item["turn_id"], item["attempt"]) == (row["turn_id"], row["attempt"])]
-            assert row["captured_outputs"] == len(captured) == fact["output_event_count"]
+            assert row["captured_outputs"] == len(captured)
+            assert len(captured) == (fact["output_event_count"] if trace_mode == "debug" else 0)
             if captured:
                 assert row["output_evidence"] == "可用"
                 assert int(captured[0]["timestamp_ns"]) == fact["first_output_ns"]

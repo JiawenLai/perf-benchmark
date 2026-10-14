@@ -146,6 +146,7 @@ class Result:
     http_ns: int = 0
     http_requests: int = 0
     requests: int = 0
+    request_starts: int = 0
     succeeded: int = 0
     failed: int = 0
     cancelled: int = 0
@@ -156,6 +157,7 @@ class Result:
     fatal: str | None = None
     lag: list = field(default_factory=list)
     ttft: list = field(default_factory=list)
+    tpot: list = field(default_factory=list)
     e2e: list = field(default_factory=list)
     peaks: dict = field(default_factory=dict)
     rss_samples: list = field(default_factory=list)
@@ -189,6 +191,8 @@ class Result:
 
     def turn(self, turn, expected, streaming):
         self.last_final_turn_response_ns = max(self.last_final_turn_response_ns, turn.measurements.request.response_completed_ns or 0)
+        if self.contains(turn.measurements.request.started_ns or 0):
+            self.request_starts += 1
         status = turn.status
         if status == "succeeded":
             self.succeeded += 1
@@ -206,6 +210,10 @@ class Result:
                 self.e2e.append((request.response_completed_ns - request.started_ns) / 1e6)
                 if request.first_output_ns is not None:
                     self.ttft.append((request.first_output_ns - request.started_ns) / 1e6)
+                    tokens = turn.usage.get("completion_tokens")
+                    if (streaming and isinstance(tokens, int) and tokens > 1
+                            and request.last_output_ns is not None):
+                        self.tpot.append((request.last_output_ns - request.first_output_ns) / (tokens - 1) / 1e6)
         elif status == "cancelled":
             self.cancelled += 1
         else:
@@ -352,7 +360,8 @@ def fixture_servers(args):
     # The inference peer and OTLP sink must not share an event loop or GC heap.
     peers = {}
     with ExitStack() as resources:
-        for mode in (("inference", "otlp") if args.observation else ("inference",)):
+        export = args.observation and args.trace_mode != "benchmark" and args.trace_export and args.otlp_endpoint is None
+        for mode in (("inference", "otlp") if export else ("inference",)):
             process = resources.enter_context(subprocess.Popen(
                 [args.correlated_fixture_binary if args.correlate_requests and mode == "inference" else args.fixture_binary,
                  "-mode", mode, "-chunks", str(args.chunks),
@@ -420,9 +429,11 @@ def context(root, run, args, url):
         ),
         "scheduler": registry.bind(
             "scheduler",
-            "single-turn-closed-loop",
+            "single-turn-open-loop" if args.request_rate is not None else "single-turn-closed-loop",
             {
                 "max_concurrency": args.concurrency,
+                **({"request_rate": args.request_rate, "max_pending_requests": args.concurrency}
+                   if args.request_rate is not None else {}),
                 "validity": {"window": "overall", "min_duration_s": args.duration,
                              "max_scheduler_lag_ms": 10, "load_tolerance_ratio": .05},
                 "stop": {"duration_s": args.warmup + args.duration + 5},
@@ -555,8 +566,8 @@ async def client(args, url, *, start_window=None, samples=None):
                     reservation.bind(("127.0.0.1", 0))
                     port = reservation.getsockname()[1]
                 ctx.observation = ObservationSettings(
-                    enabled=True, port=port, otlp_endpoint=args.otlp_endpoint + "/v1/traces",
-                    trace_enabled=args.trace, sample_rate=args.trace_sample_rate,
+                    enabled=True, port=port, otlp_endpoint=(args.otlp_endpoint or "http://127.0.0.1:4318") + "/v1/traces",
+                    trace_mode=args.trace_mode, trace_export=args.trace_export, sample_rate=args.trace_sample_rate,
                 )
                 observation = ObservationRuntime(ctx.observation)
                 resources.push_async_callback(close_resource, observation)
@@ -652,7 +663,7 @@ async def client(args, url, *, start_window=None, samples=None):
                 if owner is None:
                     metrics_runtime = await MetricsRuntime.create(
                         cast(MetricsPlugin, ctx.binding("metrics").plugin), MetricsContext(ctx.cancellation, ctx.seed, run.id,
-                            observation.sampled_output if observation and args.trace else None),
+                            observation.sampled_output if observation and ctx.observation.trace_mode == "debug" else None),
                         publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                     )
                 resources.push_async_callback(close_resource, metrics_runtime)
@@ -897,8 +908,11 @@ async def client(args, url, *, start_window=None, samples=None):
             session_ordinals = count()
 
             def next_session(live=False):
-                return make_session(ref, trial.id, args.chunks, live,
-                    session_ordinal=next(session_ordinals) if args.identity_mode == "prepared" else None)
+                ordinal = next(session_ordinals)
+                session = make_session(ref, trial.id, args.chunks, live,
+                    session_ordinal=ordinal if args.identity_mode == "prepared" else None)
+                session.ordinal = ordinal
+                return session
 
             async def sessions():
                 while (
@@ -1214,7 +1228,7 @@ async def client(args, url, *, start_window=None, samples=None):
     cpu = max(0, result.cpu_end - result.cpu_start) / 1e9
     probe_stats = process_probe.stats if process_probe else None
     if samples is not None:
-        samples.update(ttft=result.ttft, e2e=result.e2e, loop_lag=result.lag)
+        samples.update(ttft=result.ttft, tpot=result.tpot, e2e=result.e2e, loop_lag=result.lag)
     return {
         "window_ns": {"start": result.start, "end": result.end},
         "last_final_turn_response_ns": result.last_final_turn_response_ns,
@@ -1236,8 +1250,10 @@ async def client(args, url, *, start_window=None, samples=None):
         "notification_lag_max_ms": result.notification_lag_max_ns / 1e6,
         "notification_phases": {key: {"count": value["count"], "max_lag_ms": value["max_lag_ns"] / 1e6}
                                 for key, value in result.notification_phases.items()},
-        "trace_enabled": args.trace,
-        "trace_sample_rate": args.trace_sample_rate,
+        "trace_mode": args.trace_mode,
+        "trace_export": args.trace_export,
+        "trace_sample_rate": (0.0 if not observation or ctx.observation.trace_mode == "benchmark"
+                              else 1.0 if ctx.observation.trace_mode == "debug" else ctx.observation.sample_rate),
         "observation_degraded": observation.degraded if observation else False,
         "output_diagnostics": ({"sent": observation.outputs_sent, "dropped": observation.outputs_dropped,
                                 "observer": observation.summary} if observation else None),
@@ -1263,6 +1279,10 @@ async def client(args, url, *, start_window=None, samples=None):
         "capacity_history": [dict(row, since_start_s=(row["at_ns"] - result.start) / 1e9)
                              for row in result.capacity_history],
         "requests_s": result.requests / duration,
+        "started_requests_s": result.request_starts / duration,
+        "offered_request_rate": args.request_rate,
+        "request_rate_error_percent": (abs(result.request_starts / duration - args.request_rate)
+                                       / args.request_rate * 100 if args.request_rate is not None else None),
         "events_s": result.events / duration,
         "network_reads_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.reads / duration,
         "bytes_s": None if args.transport == "native-rust" and args.scenario != "raw" else result.bytes / duration,
@@ -1283,6 +1303,8 @@ async def client(args, url, *, start_window=None, samples=None):
         "rss_before_mib": result.rss_initial,
         "rss_after_cleanup_mib": resident_mib(),
         "ttft_p99_ms": percentile(result.ttft),
+        "tpot_p99_ms": percentile(result.tpot) if result.tpot else None,
+        "tpot_availability": "measured" if result.tpot else "unknown",
         "e2e_p99_ms": percentile(result.e2e),
         "output_event_gap_p99_ms": percentile(result.profile_samples.get("output_event_gap_ms", [])),
         "queue_peaks": result.peaks,
@@ -1406,6 +1428,7 @@ def argument_parser():
     parser.add_argument("--duration", type=float, default=20)
     parser.add_argument("--chunks", type=int, default=64)
     parser.add_argument("--rate", type=float, default=20)
+    parser.add_argument("--request-rate", type=float, help="offered requests per second through the production open-loop scheduler")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--payload-bytes", type=int, default=4096)
     parser.add_argument("--framing", choices=("normal", "split", "coalesced"), default="normal")
@@ -1415,7 +1438,8 @@ def argument_parser():
     parser.add_argument("--live-tui", action="store_true", help="render observer snapshots in an isolated PTY process")
     parser.add_argument("--observation", action="store_true", help="enable production observer in full scenario")
     parser.add_argument("--start-notifications", action="store_true", help="enable reliable Rust request-start notifications in production execution scenarios")
-    parser.add_argument("--trace", action="store_true", help="enable sampled production Trace diagnostics")
+    parser.add_argument("--trace-mode", choices=("benchmark", "observe", "debug"), default="benchmark")
+    parser.add_argument("--no-trace-export", action="store_false", dest="trace_export", help="retain Trace construction without OTLP export for overhead calibration")
     parser.add_argument("--trace-sample-rate", type=float, default=.01)
     parser.add_argument("--otlp-endpoint", help="diagnostic-only real OTLP backend base URL; otherwise use the isolated Go sink")
     parser.add_argument("--correlate-requests", action="store_true", help="intrusive per-request client/server timing; not qualification")
@@ -1463,12 +1487,14 @@ def main():
     args = parser.parse_args()
     if args.start_notifications and (args.transport != "native-rust" or args.scenario in {"raw", "native", "all"}):
         parser.error("--start-notifications requires a native-rust execution scenario")
-    if args.trace and not args.observation:
-        parser.error("--trace requires --observation")
+    if args.trace_mode != "benchmark" and not args.observation:
+        parser.error("--trace-mode observe/debug requires --observation")
     if args.correlate_requests and (args.scenario != "full" or args.non_stream or args.framing != "normal" or args.fault != "none"):
         parser.error("--correlate-requests requires full, normal, successful streaming requests")
-    if args.otlp_endpoint and not (args.observation and args.trace):
-        parser.error("--otlp-endpoint requires --observation --trace")
+    if args.otlp_endpoint and not (args.observation and args.trace_mode != "benchmark" and args.trace_export):
+        parser.error("--otlp-endpoint requires --observation, observe/debug mode and Trace export")
+    if args.request_rate is not None and (not 0 < args.request_rate < float("inf") or args.scenario != "full"):
+        parser.error("--request-rate requires a finite positive rate and --scenario full")
     if not 0 <= args.trace_sample_rate <= 1:
         parser.error("--trace-sample-rate must be in [0,1]")
     if (args.results_refresh or args.workbench_refresh) and not args.observation:

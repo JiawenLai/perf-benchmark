@@ -110,13 +110,40 @@ def test_latency_cohort_uses_request_start_independently_of_throughput_window():
 
     result.turn(turn(150, 250), expected=1, streaming=True)
     assert result.requests == 0
+    assert result.request_starts == 1
     assert result.ttft == [10 / 1e6]
     assert result.e2e == [100 / 1e6]
 
     result.turn(turn(50, 150), expected=1, streaming=True)
     assert result.requests == 1
+    assert result.request_starts == 1
     assert result.ttft == [10 / 1e6]
     assert result.e2e == [100 / 1e6]
+
+
+def test_tpot_uses_measured_output_boundaries_and_server_token_usage():
+    result = BENCH.Result(start=100, end=200)
+    request = SimpleNamespace(started_ns=110, first_output_ns=120, last_output_ns=180,
+                              response_completed_ns=210, output_chars=4 * len(BENCH.TEXT), output_event_count=4)
+    turn = SimpleNamespace(status="succeeded", usage={"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12},
+                           measurements=SimpleNamespace(request=request))
+    result.turn(turn, expected=4, streaming=True)
+    assert result.tpot == [20 / 1e6]
+    assert result.request_starts == 1
+    result.turn(turn, expected=4, streaming=False)
+    assert result.tpot == [20 / 1e6]
+
+
+def test_request_rate_selects_production_open_loop_plan(tmp_path):
+    from perf_benchmark.core.models import Run
+    args = BENCH.argument_parser().parse_args(["--scenario", "full", "--request-rate", "100", "--concurrency", "8"])
+    args.concurrency = args.concurrency[0]
+    ctx = BENCH.context(tmp_path, Run(name="open-loop fixture"), args, "http://127.0.0.1:8000")
+    plan, = ctx.binding("scheduler").plugin.trial_plans()
+    assert plan.load_profile.mode == "single-turn-open-loop"
+    assert plan.load_profile.target_request_rate == 100
+    assert plan.resources.ready_capacity == plan.resources.max_pending_requests == 8
+    ctx.payloads.close()
 
 
 def test_fixture_payload_size_and_live_shape():
@@ -138,7 +165,8 @@ def test_reference_peer_isolates_otlp_and_closes_both_processes(tmp_path, monkey
         cwd=ROOT / "benchmarks", check=True, capture_output=True,
     )
     args = SimpleNamespace(
-        fixture_binary=str(binary), observation=True, correlate_requests=False, chunks=4, rate=40,
+        fixture_binary=str(binary), observation=True, trace_mode="observe", trace_export=True, otlp_endpoint=None,
+        correlate_requests=False, chunks=4, rate=40,
         framing="split", fault="none",
     )
     with BENCH.fixture_servers(args) as peers:

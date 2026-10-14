@@ -99,6 +99,6 @@ targets 会撤销，但后端数据按自身保留策略过期。清理按block/
 
 真实平台集成需要运行 Docker daemon 和整个 Compose；仅 YAML 解析与单元测试不能证明真实后端可用。已有性能证据见 [Observation 文档](../../docs/observation.md)，新机器需做独立负载对照。
 
-请求 Trace 默认关闭。诊断时在 Run YAML 明确设置 `observation.trace_enabled: true`；基础指标和 SQLite 查询不依赖此开关。
+请求 Trace 默认使用 `observation.trace_mode: benchmark`。日常采样使用 `observe`；完整请求诊断使用 `debug`。基础指标和 SQLite 查询不依赖 Trace 模式。`trace_export: false` 用于禁用 OTLP 导出的开销校准。
 
 Grafana 只保留 Run 列表与 Run 单页。五个来源分区、完整统计与均值口径表、10 秒已提交时间桶和统计切换，见 [Run 统一观测](../../docs/run-observation.md#单页五个来源分区与已提交时间桶)。
