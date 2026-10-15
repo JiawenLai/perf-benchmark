@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -12,6 +13,8 @@ def measurements():
             rows.append({
                 "offered_request_rate": 20, "variant": variant, "round": repetition,
                 "formal_result_claim": True, "loop_lag_p99_ms": .5,
+                "trial_scheduling": {"admitted_sessions": 100, "completed_sessions": 100},
+                "formal_records_after": {"sessions": 100, "terminal_sessions": 100},
                 "trial_validity": {"status": "pass", "reasons": []},
                 "request_rate_error_percent": 0, "started_requests_s": 20, "requests_s": 20,
                 "ttft_p99_ms": 10, "tpot_p99_ms": 2, "e2e_p99_ms": 25, "cpu_seconds": 1,
@@ -25,6 +28,27 @@ def measurements():
                     "trace_exported_spans": 2 if variant == "export" else 0}},
             })
     return rows
+
+
+def test_single_load_point_runs_all_three_variants_and_original_gates(tmp_path, monkeypatch):
+    rows = {row["variant"]: row for row in measurements()[:3]}
+    calls = []
+
+    def run_case(command, root, timeout):
+        mode = command[command.index("--trace-mode") + 1]
+        variant = "off" if mode == "benchmark" else "construct" if "--no-trace-export" in command else "export"
+        calls.append(variant)
+        return 0, json.dumps(rows[variant]), ""
+
+    monkeypatch.setattr("benchmarks.observer_overhead.run_case", run_case)
+    output = tmp_path / "single-load.json"
+    assert main(["--output", str(output), "--request-rates", "20", "--sample-rate", ".1"]) == 0
+    report = json.loads(output.read_text())
+    assert report["settings"]["request_rates"] == [20]
+    assert len(report["rounds"]) == 15
+    assert all(calls.count(variant) == 5 for variant in ("off", "construct", "export"))
+    assert len(report["comparisons"]) == 3
+    assert all(item["pairs"] == 5 and item["verdict"] == "passed" for item in report["comparisons"])
 
 
 def test_three_way_comparison_does_not_accept_missing_tpot_or_missed_load():
@@ -98,3 +122,16 @@ def test_only_session_spans_do_not_prove_request_trace_export():
     row = measurements()[2]
     row["output_diagnostics"]["observer"]["trace_processed_request_spans"] = 0
     assert "no_request_spans_processed" in invalid_reasons(row)
+
+
+@pytest.mark.parametrize("field", ["sessions", "terminal_sessions"])
+def test_scheduler_counts_must_match_committed_sessions(field):
+    row = measurements()[0]
+    row["formal_records_after"][field] -= 1
+    assert "formal_session_coverage_missing_or_mismatch" in invalid_reasons(row)
+
+
+def test_missing_session_coverage_cannot_establish_formal_execution():
+    row = measurements()[0]
+    del row["formal_records_after"]
+    assert "formal_session_coverage_missing_or_mismatch" in invalid_reasons(row)

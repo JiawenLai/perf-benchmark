@@ -20,6 +20,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
     StandardTurnStrategy,
     SchedulerBase,
     parse_common_settings,
+    run_workload,
 )
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
@@ -322,6 +323,44 @@ async def test_rate_clock_preserves_absolute_targets_when_late():
     assert clock.late_arrivals >= 1
 
 
+async def test_rate_clock_rechecks_target_after_early_timer_wakeup(monkeypatch):
+    from perf_benchmark.pipeline.scheduling import mechanics
+
+    now, waits = 0, []
+
+    async def sleep(delay):
+        nonlocal now
+        waits.append(delay)
+        now += 750_000 if len(waits) == 1 else round(delay * 1e9)
+
+    monkeypatch.setattr(mechanics, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(mechanics.asyncio, "sleep", sleep)
+    clock = RateClock(1000, "constant", 0, started_ns=1_000_000)
+    arrival = await clock.arrive(None)
+    assert arrival.target_ns == 1_000_000
+    assert arrival.offered_ns >= arrival.target_ns
+    assert len(waits) == 2 and min(waits) >= .001
+    assert clock.next_ns == 2_000_000
+
+
+async def test_rate_clock_stops_if_deadline_passes_during_timer_wait(monkeypatch):
+    from perf_benchmark.pipeline.scheduling import mechanics
+    from perf_benchmark.pipeline.contracts.scheduler import SchedulingStopped
+
+    now = 0
+
+    async def sleep(delay):
+        nonlocal now
+        now += round(delay * 1e9)
+
+    monkeypatch.setattr(mechanics, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(mechanics.asyncio, "sleep", sleep)
+    clock = RateClock(1000, "constant", 0, started_ns=500_000)
+    with pytest.raises(SchedulingStopped, match="duration_elapsed"):
+        await clock.arrive(800_000)
+    assert clock.next_ns == 500_000
+
+
 async def test_poisson_seed_reproduces_intervals():
     left, right = RateClock(100000, "poisson", 7), RateClock(100000, "poisson", 7)
     assert [left.interval_ns() for _ in range(4)] == [right.interval_ns() for _ in range(4)]
@@ -452,3 +491,261 @@ async def test_cancellation_interrupts_long_arrival_wait_without_admission():
     await asyncio.wait_for(task, 1)
     assert trial.scheduling[0].offered_sessions == 1
     assert trial.scheduling[0].termination_reason == 'user_stop'
+
+
+class _TrackedEvent(asyncio.Event):
+    def __init__(self):
+        super().__init__()
+        self.calls = self.active = 0
+
+    async def wait(self):
+        self.calls += 1
+        self.active += 1
+        try:
+            return await super().wait()
+        finally:
+            self.active -= 1
+
+
+@pytest.mark.parametrize("stop_early", [False, True])
+async def test_workload_owns_one_guard_per_event_and_releases_both(stop_early):
+    token, trial = CancellationToken(), _Trials(3, delay=0)
+    token._event = cancellation = _TrackedEvent()
+    scheduler = _plugin("single-turn-open-loop", {
+        "request_rate": .001 if stop_early else 1000,
+        "max_concurrency": 1, "max_pending_requests": 1,
+    })
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    strategy.attempts.failed = failure = _TrackedEvent()
+    async with trial.open(plan, strategy) as execution:
+        task = asyncio.create_task(run_workload(execution, strategy, plan, SchedulerContext(token), expected_turns=1))
+        if stop_early:
+            while not trial.session_admissions:
+                await asyncio.sleep(0)
+            token.cancel("user_stop")
+        await asyncio.wait_for(task, 1)
+    assert (cancellation.calls, failure.calls) == (1, 1)
+    assert cancellation.active == failure.active == 0
+    assert trial.scheduling[0].termination_reason == ("user_stop" if stop_early else "source_exhausted")
+    assert trial.scheduling[0].completed_sessions == (1 if stop_early else 3)
+
+
+@pytest.mark.parametrize("cancel_too", [False, True])
+async def test_workload_attempt_overflow_interrupts_arrival_but_drains_accepted_ticket(cancel_too):
+    from perf_benchmark.pipeline.contracts.scheduler import SchedulingStopped
+
+    trial, waiting, completed = _Trials(2, delay=0), asyncio.Event(), []
+    scheduler = _plugin("single-turn-open-loop", {
+        "request_rate": .001, "max_concurrency": 1, "max_pending_requests": 1,
+    })
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    ctx = _ctx()
+    arrive = strategy.session_clock.arrive
+    arrivals = 0
+
+    async def entered_arrival(deadline):
+        nonlocal arrivals
+        arrivals += 1
+        if arrivals == 2:
+            waiting.set()
+        return await arrive(deadline)
+
+    strategy.session_clock.arrive = entered_arrival
+
+    async def run(session, admission):
+        await waiting.wait()
+        ticket = await strategy.attempts.offer(admission)
+        with pytest.raises(SchedulingStopped, match="attempt_pending_overflow"):
+            await strategy.attempts.offer(admission)
+        if cancel_too:
+            ctx.cancellation.cancel("writer_failure")
+        lease = await strategy.attempts.admit(ticket)
+        lease.release()
+        completed.append(session.id)
+
+    async with trial.open(plan, strategy) as execution:
+        execution.runner.run = run
+        with pytest.raises(SchedulerOverloaded, match="Attempt pending queue"):
+            await asyncio.wait_for(run_workload(execution, strategy, plan, ctx, expected_turns=1), 1)
+    fact, = trial.scheduling
+    assert completed == ["s0"]
+    assert fact.termination_reason == ("writer_failure" if cancel_too else "attempt_pending_overflow")
+    assert (fact.offered_sessions, fact.admitted_sessions, fact.completed_sessions) == (1, 1, 1)
+    assert (fact.offered_attempts, fact.admitted_attempts, fact.completed_attempts) == (1, 1, 1)
+
+
+async def test_workload_cancel_guard_does_not_interrupt_full_queue_stop_delivery():
+    token, trial = CancellationToken(), _Trials(1, delay=0)
+    blocked, release, cancelled = asyncio.Event(), asyncio.Event(), []
+    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+
+    async def worker_started(index):
+        blocked.set()
+        await release.wait()
+
+    async def cancel(session, reason):
+        cancelled.append((session.id, reason))
+
+    async with trial.open(plan, strategy) as execution:
+        execution.runner.worker_started = worker_started
+        execution.runner.cancel = cancel
+        task = asyncio.create_task(run_workload(execution, strategy, plan, SchedulerContext(token), expected_turns=1))
+        await asyncio.wait_for(blocked.wait(), 1)
+        # The one pending Session fills the queue, so producer finally must wait
+        # to deliver its stop marker. Cancelling that wait would strand the worker.
+        token.cancel("user_stop")
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(task, 1)
+    assert cancelled == [("s0", "user_stop")]
+    assert trial.scheduling[0].offered_sessions == 1
+    assert trial.scheduling[0].completed_sessions == 0
+
+
+@pytest.mark.parametrize("token_cancelled", [False, True])
+async def test_workload_external_cancel_does_not_send_stop_to_cancelled_workers(token_cancelled):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    third, closed = asyncio.Event(), asyncio.Event()
+    token = CancellationToken()
+    token._event = cancellation = _TrackedEvent()
+    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    strategy.attempts.failed = failure = _TrackedEvent()
+    producer = None
+    offer = strategy.offer_session
+
+    async def offering(session):
+        nonlocal producer
+        producer = asyncio.current_task()
+        return await offer(session)
+
+    strategy.offer_session = offering
+
+    async def sessions():
+        async for session in _sessions(3):
+            if session.id == "s2":
+                third.set()
+            yield session
+
+    async def run(session, admission):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    facts = []
+    runner = SimpleNamespace(run=run, cancel=AsyncMock(), worker_started=AsyncMock(),
+                             worker_stopped=AsyncMock(), record_queue=lambda *args: None,
+                             record_scheduling=facts.append)
+    execution = TrialExecution(sessions(), runner)
+    task = asyncio.create_task(run_workload(execution, strategy, plan, SchedulerContext(token), expected_turns=1))
+    await asyncio.wait_for(third.wait(), 1)
+    if token_cancelled:
+        token.cancel("user_stop")
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=.3)
+    if not done:
+        producer.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert done, "external cancellation must abort stop delivery"
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed.is_set()
+    assert cancellation.active == failure.active == 0
+    assert facts[0].offered_sessions == 2
+    assert facts[0].admitted_sessions == 1
+
+
+async def test_workload_joins_guard_cleanup_under_repeated_external_cancel():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    cleaning, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class SlowGuard(asyncio.Event):
+        async def wait(self):
+            try:
+                await super().wait()
+            finally:
+                cleaning.set()
+                await release.wait()
+                cleaned.set()
+
+    token = CancellationToken()
+    token._event = SlowGuard()
+    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    runner = SimpleNamespace(run=AsyncMock(), cancel=AsyncMock(), worker_started=AsyncMock(),
+                             worker_stopped=AsyncMock(), record_queue=lambda *args: None,
+                             record_scheduling=lambda fact: None)
+    execution = TrialExecution(_sessions(1), runner)
+    task = asyncio.create_task(run_workload(execution, strategy, plan, SchedulerContext(token), expected_turns=1))
+    await asyncio.wait_for(cleaning.wait(), 1)
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1)
+    assert cleaned.is_set()
+
+
+async def test_workload_guard_stop_keeps_producer_cancellable_during_worker_failure():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    third, fail_worker = asyncio.Event(), asyncio.Event()
+    token = CancellationToken()
+    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    primary = ValueError("writer rejected active Session")
+    producer = None
+    offer = strategy.offer_session
+
+    async def offering(session):
+        nonlocal producer
+        producer = asyncio.current_task()
+        if session.id == "s2":
+            third.set()
+        return await offer(session)
+
+    strategy.offer_session = offering
+
+    async def run(session, admission):
+        await fail_worker.wait()
+        raise primary
+
+    facts = []
+    runner = SimpleNamespace(run=run, cancel=AsyncMock(), worker_started=AsyncMock(),
+                             worker_stopped=AsyncMock(), record_queue=lambda *args: None,
+                             record_scheduling=facts.append)
+    execution = TrialExecution(_sessions(3), runner)
+    task = asyncio.create_task(run_workload(execution, strategy, plan, SchedulerContext(token), expected_turns=1))
+    await asyncio.wait_for(third.wait(), 1)
+    token.cancel("writer_failure")
+    # Deliver the guard callback and let producer enter stop delivery while
+    # the pending Session still fills its queue and the worker remains active.
+    for _ in range(4):
+        await asyncio.sleep(0)
+    fail_worker.set()
+    done, _ = await asyncio.wait({task}, timeout=.3)
+    if not done:
+        producer.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert done, "consumed guard cancellation prevented producer drain"
+    with pytest.raises(ValueError) as retained:
+        await task
+    assert retained.value is primary
+    assert facts[0].termination_reason == "writer_failure"
+    assert (facts[0].offered_sessions, facts[0].admitted_sessions) == (2, 1)

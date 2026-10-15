@@ -37,10 +37,8 @@ class TimelineStrategy(StandardTurnStrategy):
         target = self.origin_ns + round(elapsed * 1e9)
         if self.attempts.failed.is_set():
             raise SchedulingStopped("attempt_pending_overflow")
-        async def arrival():
-            await asyncio.sleep(max(0, (target - perf_counter_ns()) / 1e9))
-            return SessionAdmission(target, perf_counter_ns())
-        return await self.wait_arrival(arrival())
+        await asyncio.sleep(max(0, (target - perf_counter_ns()) / 1e9))
+        return SessionAdmission(target, perf_counter_ns())
 
 
 @register_plugin(stage="scheduler", name="trace-timeline", settings_parser=parse_settings,

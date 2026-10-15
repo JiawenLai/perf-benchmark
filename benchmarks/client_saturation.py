@@ -31,6 +31,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from threading import get_ident
 from time import perf_counter_ns, process_time_ns, thread_time_ns
 from typing import cast
 from collections.abc import Mapping
@@ -66,7 +67,7 @@ from benchmarks.raw_http import HttpTransport
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.pipeline.execution.engine import emit_attempt_observations
-from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, run_workload
+from perf_benchmark.pipeline.scheduling.mechanics import run_workload
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -90,7 +91,8 @@ def overlap_ns(start, end, window_start, window_end):
 
 def resident_mib():
     # Called only before the measurement window and after resource cleanup.
-    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+    from psutil import Process
+    return Process().memory_info().rss / 1024**2
 
 
 class RawFramer:
@@ -153,9 +155,17 @@ class Result:
     accuracy_errors: int = 0
     committed: int = 0
     committed_after: int = 0
+    formal_records_after: dict = field(default_factory=dict)
     last_final_turn_response_ns: int = 0
     fatal: str | None = None
     lag: list = field(default_factory=list)
+    loop_lag_diagnostics: dict = field(default_factory=lambda: {
+        "sample_count": 0, "max_ms": None, "max_sample": None, "last_sample": None,
+    })
+    scheduler_lag_phases: dict = field(default_factory=lambda: {
+        phase: {"count": 0, "max_ms": None, "max_sample": None}
+        for phase in ("warmup", "measurement", "drain")
+    })
     ttft: list = field(default_factory=list)
     tpot: list = field(default_factory=list)
     e2e: list = field(default_factory=list)
@@ -188,6 +198,40 @@ class Result:
 
     def contains(self, at):
         return self.start <= at < self.end
+
+    def record_loop_lag(self, expected, observed):
+        # The terminal wake is evidence, but its post-window delay is not part
+        # of measurement lag or the existing P99 cohort.
+        lag = max(0, min(observed, self.end) - expected) / 1e6
+        sample = {
+            "expected_ns": expected, "observed_ns": observed,
+            "measurement_lag_ms": lag, "crossed_end": observed >= self.end,
+            "after_end_ms": max(0, observed - self.end) / 1e6,
+        }
+        diagnostics = self.loop_lag_diagnostics
+        diagnostics["sample_count"] += 1
+        diagnostics["last_sample"] = sample
+        if diagnostics["max_ms"] is None or lag > diagnostics["max_ms"]:
+            diagnostics["max_ms"], diagnostics["max_sample"] = lag, sample
+
+    def record_scheduler_lag(self, turn, result):
+        request = result.request
+        target, offered = request.target_ns, request.offered_ns
+        if target is None or offered is None:
+            return
+        phase = "warmup" if offered < self.start else "measurement" if offered < self.end else "drain"
+        values = self.scheduler_lag_phases[phase]
+        values["count"] += 1
+        # TrialValidity uses offered-target and an offered-time cohort; public
+        # window metrics use admitted time, so these phases do not replace them.
+        lag = (offered - target) / 1e6
+        if values["max_ms"] is None or lag > values["max_ms"]:
+            values["max_ms"] = lag
+            values["max_sample"] = {
+                "turn_id": turn.id, "attempt": result.attempt,
+                "target_ns": target, "offered_ns": offered,
+                "started_ns": request.started_ns,
+            }
 
     def turn(self, turn, expected, streaming):
         self.last_final_turn_response_ns = max(self.last_final_turn_response_ns, turn.measurements.request.response_completed_ns or 0)
@@ -254,6 +298,7 @@ class Recorder:
         )
 
     def record_attempt(self, turn, result):
+        self.result.record_scheduler_lag(turn, result)
         self._record("record_attempt", turn, result)
 
     def record_turn(self, turn, trace=None):
@@ -512,14 +557,30 @@ def observe(runtime, result, args, raw_transport):
     raw_transport.request = observed_post
 
 
-async def monitor(result, queues):
-    await asyncio.sleep(max(0, (result.start - perf_counter_ns()) / 1e9))
+async def monitor(result, queues, probe=None):
+    if probe is not None:
+        now = perf_counter_ns()
+        probe.loop_tick(now, now, thread_time_ns())
+        expected = now + 10_000_000
+        while now < result.start:
+            await asyncio.sleep(max(0, (min(expected, result.start) - perf_counter_ns()) / 1e9))
+            now = perf_counter_ns()
+            probe.loop_tick(min(expected, result.start), now, thread_time_ns())
+            expected = now + 10_000_000
+    else:
+        await asyncio.sleep(max(0, (result.start - perf_counter_ns()) / 1e9))
     result.cpu_start = process_time_ns()
     result.loop_cpu_start = thread_time_ns()
+    if probe is not None:
+        now = perf_counter_ns()
+        probe.loop_tick(now, now, thread_time_ns())
     expected = perf_counter_ns() + 10_000_000
     while perf_counter_ns() < result.end:
         await asyncio.sleep(max(0, (min(expected, result.end) - perf_counter_ns()) / 1e9))
         now = perf_counter_ns()
+        if probe is not None:
+            probe.loop_tick(min(expected, result.end), now, thread_time_ns())
+        result.record_loop_lag(min(expected, result.end), now)
         if now < result.end:
             result.lag.append(max(0, now - expected) / 1e6)
             for name, queue in queues.items():
@@ -710,11 +771,7 @@ async def client(args, url, *, start_window=None, samples=None):
             raw_transport = None
             if sink:
                 assert metrics_runtime is not None
-                strategy = StandardTurnStrategy(
-                    scheduler_binding.settings,
-                    plan,
-                    perf_counter_ns(), seed=ctx.seed, reuse_session_arrival=False,
-                )
+                strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
                 engine = ExecutionEngine(
                     run,
                     runtime,
@@ -774,9 +831,11 @@ async def client(args, url, *, start_window=None, samples=None):
                 def measured_gc(phase, info):
                     generation = info["generation"]
                     if phase == "start":
-                        gc_starts[generation] = perf_counter_ns()
+                        gc_starts[generation] = (perf_counter_ns(), thread_time_ns(), get_ident())
                     elif generation in gc_starts:
-                        start, end = gc_starts.pop(generation), perf_counter_ns()
+                        start, cpu, thread_id = gc_starts.pop(generation)
+                        end = perf_counter_ns()
+                        execution_probe.record_gc(generation, start, end, thread_time_ns() - cpu, thread_id)
                         result.profile_samples.setdefault(f"gc_{generation}_us", []).append(
                             (end - start) / 1000
                         )
@@ -896,12 +955,14 @@ async def client(args, url, *, start_window=None, samples=None):
                             counts["written"] += len(items)
                             return value
                         finally:
+                            end, cpu_delta = perf_counter_ns(), thread_time_ns() - cpu
                             result.profile_samples[label + "_batch_cpu_us"].append(
-                                (thread_time_ns() - cpu) / 1000
+                                cpu_delta / 1000
                             )
                             result.profile_samples[label + "_batch_wall_us"].append(
-                                (perf_counter_ns() - before) / 1000
+                                (end - before) / 1000
                             )
+                            execution_probe.record_batch(label, before, end, cpu_delta, get_ident())
 
                     writer.backend.write_batch = measured_batch
 
@@ -954,15 +1015,18 @@ async def client(args, url, *, start_window=None, samples=None):
                 from benchmarks.native_driver import driver
                 native_worker = driver(runtime, raw_template, result, args)
             stream = sessions() if engine else None
-            async with aiohttp.ClientSession() as control:
+            from benchmarks.startup_connection_probe import make_socket_factory, request_start_window
+            control_sockets = []
+            async with aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(socket_factory=make_socket_factory(control_sockets)),
+            ) as control:
                 if correlation:
                     await correlation.check_clock(control, url)
                 result.rss_initial = resident_mib()
                 if start_window is None:
-                    async with control.post(
-                        url + "/control/start", json={"warmup": args.warmup, "duration": args.duration}
-                    ) as response:
-                        window = await response.json()
+                    window = await request_start_window(
+                        control, url, warmup=args.warmup, duration=args.duration, sockets=control_sockets,
+                    )
                 else:
                     window = await start_window()
                 result.start, result.end = window["start"], window["end"]
@@ -973,11 +1037,20 @@ async def client(args, url, *, start_window=None, samples=None):
                     assert metrics_runtime is not None
                     queues.update(metrics=lambda: metrics_runtime.writer.queue.unfinished_tasks,
                                   saver=lambda: sink.writer.queue.unfinished_tasks)
-                monitor_task = asyncio.create_task(monitor(result, queues))
+                monitor_task = asyncio.create_task(monitor(result, queues, execution_probe))
 
                 def count_committed():
                     with sqlite3.connect(root / "results.db") as db:
                         return db.execute("SELECT count(*) FROM turns").fetchone()[0]
+
+                def count_formal_records():
+                    with sqlite3.connect(root / "results.db") as db:
+                        counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                                  for table in ("sessions", "turns", "attempts")}
+                        counts["terminal_sessions"] = db.execute(
+                            "SELECT count(*) FROM sessions WHERE status IN ('succeeded','failed','cancelled')"
+                        ).fetchone()[0]
+                        return counts
 
                 async def persistence_sample():
                     await asyncio.sleep(
@@ -1127,8 +1200,7 @@ async def client(args, url, *, start_window=None, samples=None):
                         self.engine = engine
 
                     async def run(self, session, admission):
-                        if perf_counter_ns() < result.end:
-                            await self.engine.run(session, admission)
+                        await self.engine.run(session, admission)
 
                     async def cancel(self, session, reason):
                         await self.engine.cancel(session, reason)
@@ -1219,6 +1291,9 @@ async def client(args, url, *, start_window=None, samples=None):
                             observation_metrics = await response.text()
                     except Exception as exc:
                         observation_metrics = f"unavailable: {type(exc).__name__}"
+        if sink:
+            result.formal_records_after = await asyncio.to_thread(count_formal_records)
+            result.committed_after = result.formal_records_after["turns"]
         database_bytes = sum(path.stat().st_size for path in root.glob("results.db*"))
         database_pages = None
         if args.writer_diagnostics and (root / "results.db").exists():
@@ -1241,6 +1316,8 @@ async def client(args, url, *, start_window=None, samples=None):
         "sqlite_checkpoint_pages": args.sqlite_checkpoint_pages,
         "identity_mode": args.identity_mode,
         "formal_result_claim": args.scenario == "full" and not args.discard_results and args.result_owner == "threads" and not (args.profile or args.cprofile),
+        "formal_records_after": result.formal_records_after,
+        "trial_scheduling": asdict(engine.scheduling_fact) if engine is not None and engine.scheduling_fact is not None else None,
         "result_process_diagnostics": owner.stats if args.result_owner == "process" else None,
         "request_errors": result.request_errors,
         "request_preparation": "trial-fixture" if args.scenario in ("raw", "native") else "per-attempt",
@@ -1290,6 +1367,8 @@ async def client(args, url, *, start_window=None, samples=None):
         "target_pct": result.events / duration / (args.concurrency * args.rate),
         "average_in_flight": result.http_ns / (result.end - result.start),
         "loop_lag_p99_ms": percentile(result.lag),
+        "loop_lag_diagnostics": result.loop_lag_diagnostics,
+        "scheduler_lag_phases": result.scheduler_lag_phases,
         "cpu_seconds": cpu,
         "event_loop_thread_cpu_seconds": max(0, result.loop_cpu_end - result.loop_cpu_start) / 1e9,
         "cpu_cores": cpu / duration,
@@ -1381,7 +1460,8 @@ def _client_entry(args, url, pipe):
     except BaseException as exc:
         import traceback
 
-        pipe.send({"fatal": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()})
+        pipe.send({"fatal": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(),
+                   "startup_connection": getattr(exc, "benchmark_startup_connection", None)})
     finally:
         pipe.close()
 

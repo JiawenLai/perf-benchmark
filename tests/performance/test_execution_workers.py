@@ -58,7 +58,7 @@ async def test_refill_probe_correlates_across_tasks_without_crossing_workers():
     async def wait():
         await asyncio.sleep(0)
     runtime = SimpleNamespace(prepare_attempt=prepare, execute_attempt=execute, release=release)
-    engine = SimpleNamespace(strategy=SimpleNamespace(attempts=SimpleNamespace(admit=admit)),
+    engine = SimpleNamespace(strategy=SimpleNamespace(session_clock=None, attempts=SimpleNamespace(admit=admit)),
                              metrics=SimpleNamespace(wait_for_headroom=wait))
     result = SimpleNamespace(profile_samples={}, start=0, end=1 << 62)
     probe = ExecutionProbe(result, sample_every=1).install(runtime, engine)
@@ -121,3 +121,202 @@ async def test_probe_preserves_failure_and_release(failure):
         await runtime.release(prepared)
     assert releases == [prepared] and not probe.active and not probe.current
     assert not probe.rows
+
+
+def test_probe_timeline_correlates_gc_cpu_and_loop_gap():
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}), limit=1)
+    probe.record_gc(2, 100, 20_000_100, 15_000_000, 7)
+    probe.loop_tick(10_000_100, 10_000_100, 10)
+    probe.loop_tick(30_000_100, 40_000_100, 5_000_010)
+    timeline = probe.report()["runtime_timeline"]
+    assert timeline["gc_collections"][0]["wall_ns"] == 20_000_000
+    assert timeline["gc_collections"][0]["thread_cpu_ns"] == 15_000_000
+    assert timeline["gc_collections"][0]["thread_id"] == 7
+    assert timeline["loop_gaps"][0]["lag_ns"] == 10_000_000
+    assert timeline["loop_gaps"][0]["interval_wall_ns"] == 30_000_000
+    assert timeline["loop_gaps"][0]["interval_thread_cpu_ns"] == 5_000_000
+    assert probe.report()["formal_result_claim"] is False
+
+
+def test_probe_timeline_bounds_each_lane_and_counts_drops():
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}), limit=1)
+    for index in range(2):
+        probe.record_gc(index, 0, 2_000_000, 1_000_000, 7)
+        probe.record_batch("metrics", 0, 2_000_000, 1_000_000, 8)
+        probe.loop_tick(0, 6_000_000 + index, index)
+    timeline = probe.report()["runtime_timeline"]
+    for lane in ("gc_collections", "writer_batches", "loop_gaps"):
+        assert len(timeline[lane]) == 1 and timeline["dropped"][lane] == 1
+    assert timeline["writer_batches"][0]["kind"] == "metrics"
+    assert timeline["writer_batches"][0]["wall_ns"] == 2_000_000
+    assert timeline["writer_batches"][0]["thread_cpu_ns"] == 1_000_000
+
+
+def test_probe_timeline_keeps_first_loop_cpu_unknown_and_omits_small_events():
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.record_batch("saver", 0, 999_999, 2, 8)
+    probe.loop_tick(0, 4_999_999, 10)
+    assert not probe.report()["runtime_timeline"]["writer_batches"]
+    assert not probe.report()["runtime_timeline"]["loop_gaps"]
+    fresh = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    fresh.loop_tick(0, 5_000_000, 10)
+    row = fresh.report()["runtime_timeline"]["loop_gaps"][0]
+    assert row["interval_wall_ns"] is None and row["interval_thread_cpu_ns"] is None
+
+
+def test_probe_captures_gc_policy_at_install(monkeypatch):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics.gc, "isenabled", lambda: False)
+    monkeypatch.setattr(diagnostics, "perf_counter_ns", lambda: 123)
+    runtime = SimpleNamespace(prepare_attempt=None, execute_attempt=None, release=None)
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={})).install(runtime, None)
+    timeline = probe.report()["runtime_timeline"]
+    assert timeline["gc_enabled_at_install"] is False
+    assert timeline["gc_policy_observed_ns"] == 123
+
+
+def test_probe_linux_schedstat_correlates_raw_counters_and_interval_deltas(monkeypatch):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "linux")
+    readings = iter(["100 20 3\n", "130 40 5\n", "140 42 6\n"])
+    observed_paths = []
+
+    def read_text(path):
+        observed_paths.append(str(path))
+        return next(readings)
+
+    monkeypatch.setattr(diagnostics.Path, "read_text", read_text)
+    stamps = iter([10, 11, 20, 21, 30, 31])
+    monkeypatch.setattr(diagnostics, "perf_counter_ns", lambda: next(stamps))
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}), limit=1)
+    probe.loop_tick(0, 0, 10)
+    probe.loop_tick(10_000_000, 20_000_000, 15)
+    probe.loop_tick(30_000_000, 40_000_000, 20)
+    timeline = probe.report()["runtime_timeline"]
+    row = timeline["loop_schedstat"][0]
+    assert row == {
+        "expected_ns": 10_000_000, "observed_ns": 20_000_000,
+        "availability": "available", "read_start_ns": 20, "read_end_ns": 21,
+        "previous_read_start_ns": 10, "previous_read_end_ns": 11,
+        "runtime_ns": 130, "runqueue_wait_ns": 40, "timeslices": 5,
+        "interval_delta": {"availability": "available", "runtime_ns": 30,
+                           "runqueue_wait_ns": 20, "timeslices": 2},
+    }
+    assert observed_paths == ["/proc/thread-self/schedstat"] * 3
+    assert timeline["loop_schedstat_status"]["availability"] == "available"
+    assert timeline["dropped"]["loop_schedstat"] == 1
+    assert probe.report()["formal_result_claim"] is False
+
+
+def test_probe_schedstat_preserves_previous_read_overrunning_next_deadline(monkeypatch):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "linux")
+    readings = iter(["100 20 3", "130 40 5"])
+    monkeypatch.setattr(diagnostics.Path, "read_text", lambda _path: next(readings))
+    stamps = iter([0, 25_000_000, 25_000_000, 25_000_100])
+    monkeypatch.setattr(diagnostics, "perf_counter_ns", lambda: next(stamps))
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.loop_tick(0, 0, 10)
+    probe.loop_tick(10_000_000, 25_000_000, 15)
+    timeline = probe.report()["runtime_timeline"]
+    row = timeline["loop_schedstat"][0]
+    assert (row["previous_read_start_ns"], row["previous_read_end_ns"]) == (0, 25_000_000)
+    assert row["previous_read_end_ns"] > row["expected_ns"]
+    assert (row["read_start_ns"], row["read_end_ns"]) == (25_000_000, 25_000_100)
+    assert timeline["loop_gaps"][0]["interval_wall_ns"] == 25_000_000
+    assert row["interval_delta"] == {
+        "availability": "available", "runtime_ns": 30, "runqueue_wait_ns": 20, "timeslices": 2,
+    }
+    assert "not loop intervals" in timeline["loop_schedstat_scope"]
+
+
+@pytest.mark.parametrize("reading,reason", [
+    (PermissionError("denied"), "read_failed"),
+    (FileNotFoundError("missing"), "read_failed"),
+    ("1 2\n", "invalid_counters"),
+    ("1 nope 3\n", "invalid_counters"),
+    ("1 -2 3\n", "invalid_counters"),
+    ("0 0 0\n", "inactive_counters"),
+])
+def test_probe_schedstat_unavailable_preserves_loop_evidence(monkeypatch, reading, reason):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "linux")
+
+    def read_text(_path):
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    monkeypatch.setattr(diagnostics.Path, "read_text", read_text)
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.loop_tick(0, 6_000_000, 10)
+    timeline = probe.report()["runtime_timeline"]
+    assert timeline["loop_gaps"][0]["lag_ns"] == 6_000_000
+    row = timeline["loop_schedstat"][0]
+    assert row["availability"] == "unavailable" and row["reason"] == reason
+    assert "interval_delta" not in row
+    assert timeline["loop_schedstat_status"]["reason"] == reason
+
+
+def test_probe_schedstat_darwin_is_explicitly_unavailable_without_proc_reads(monkeypatch):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "darwin")
+
+    def read_text(_path):
+        raise AssertionError("unsupported platform must not read proc")
+
+    monkeypatch.setattr(diagnostics.Path, "read_text", read_text)
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.loop_tick(0, 0, 10)
+    assert probe.report()["runtime_timeline"]["loop_schedstat_status"] == {
+        "availability": "unavailable", "reason": "unsupported_platform",
+    }
+
+
+def test_probe_schedstat_accepts_measured_zero_runqueue_wait(monkeypatch):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "linux")
+    readings = iter(["100 0 3", "130 0 4"])
+    monkeypatch.setattr(diagnostics.Path, "read_text", lambda _path: next(readings))
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.loop_tick(0, 0, 10)
+    probe.loop_tick(10_000_000, 20_000_000, 15)
+    row = probe.report()["runtime_timeline"]["loop_schedstat"][0]
+    assert row["availability"] == "available"
+    assert row["interval_delta"] == {
+        "availability": "available", "runtime_ns": 30, "runqueue_wait_ns": 0, "timeslices": 1,
+    }
+
+
+@pytest.mark.parametrize("middle,reason", [
+    ("90 19 2", "counters_regressed"),
+    ("0 0 0", "previous_sample_unavailable"),
+    (PermissionError("denied"), "previous_sample_unavailable"),
+])
+def test_probe_schedstat_never_subtracts_regressed_or_missing_sample(monkeypatch, middle, reason):
+    import benchmarks.execution_diagnostics as diagnostics
+
+    monkeypatch.setattr(diagnostics, "platform", "linux")
+    readings = iter(["100 20 3", middle, "110 30 4"])
+    def read_text(_path):
+        reading = next(readings)
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    monkeypatch.setattr(diagnostics.Path, "read_text", read_text)
+    probe = ExecutionProbe(SimpleNamespace(profile_samples={}))
+    probe.loop_tick(0, 0, 10)
+    probe.loop_tick(10_000_000, 20_000_000, 15)
+    if reason == "counters_regressed":
+        row = probe.report()["runtime_timeline"]["loop_schedstat"][0]
+    else:
+        probe.loop_tick(30_000_000, 40_000_000, 20)
+        row = probe.report()["runtime_timeline"]["loop_schedstat"][1]
+    assert row["interval_delta"] == {"availability": "unavailable", "reason": reason}

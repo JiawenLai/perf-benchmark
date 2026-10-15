@@ -31,7 +31,6 @@ from perf_benchmark.pipeline.contracts.scheduler import (
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 from perf_benchmark.pipeline.scheduling.scenarios import cancellation_trigger, parse_scenarios, selected
-from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 class SchedulerOverloaded(RuntimeError):
@@ -156,8 +155,13 @@ class RateClock:
                 self.late_arrivals += 1
             if deadline_ns is not None and target >= deadline_ns:
                 raise SchedulingStopped("duration_elapsed")
-            if target > now:
-                await asyncio.sleep((target - now) / 1e9)
+            while target > now:
+                # Recheck early timer wakes; uvloop rounds sub-millisecond waits
+                # to zero, so wait at least one timer tick without busy polling.
+                await asyncio.sleep(max((target - now) / 1e9, .001))
+                now = perf_counter_ns()
+            if deadline_ns is not None and now >= deadline_ns:
+                raise SchedulingStopped("duration_elapsed")
             self.next_ns = target + self.interval_ns()
             return SessionAdmission(target, perf_counter_ns())
 
@@ -275,7 +279,6 @@ class StandardTurnStrategy:
             else None
         )
         self.seed = seed
-        self.cancellation: CancellationToken | None = None
         distribution = str(settings.get("arrival_distribution", "constant"))
         gamma_shape = float(cast(float, settings.get("gamma_shape", 1.0)))
         ramp = cast(Mapping[str, float] | None, settings.get("arrival_ramp"))
@@ -314,28 +317,7 @@ class StandardTurnStrategy:
         if self.session_clock is None:
             now = perf_counter_ns()
             return SessionAdmission(now, now)
-        return await self.wait_arrival(self.session_clock.arrive(self.deadline_ns))
-
-    async def wait_arrival(self, arrival):
-        arrival_task = asyncio.create_task(arrival)
-        failure_task = asyncio.create_task(self.attempts.failed.wait())
-        cancel_task = asyncio.create_task(self.cancellation.wait()) if self.cancellation is not None else None
-        tasks = [arrival_task, failure_task, *([cancel_task] if cancel_task is not None else [])]
-        try:
-            done, _ = await asyncio.wait(
-                tasks, return_when=asyncio.FIRST_COMPLETED
-            )
-            if cancel_task in done:
-                assert self.cancellation is not None
-                raise SchedulingStopped(self.cancellation.reason)
-            if failure_task in done:
-                raise SchedulingStopped("attempt_pending_overflow")
-            return arrival_task.result()
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        return await self.session_clock.arrive(self.deadline_ns)
 
     async def wait_turn(self, turn: Turn) -> TurnEligibility:
         raise ValueError("causal input requires a causal Scheduler")
@@ -421,7 +403,6 @@ async def run_workload(
     )
     offering_started_ns = perf_counter_ns()
     strategy.start_clock(offering_started_ns)
-    strategy.cancellation = ctx.cancellation
     queue: asyncio.Queue = asyncio.Queue(maxsize=pending_limit)
     stop = object()
     producer_failure: BaseException | None = None
@@ -433,7 +414,7 @@ async def run_workload(
 
     async def produce() -> None:
         nonlocal producer_failure, producer_done_ns, offered_sessions
-        nonlocal demand_exhausted, termination_reason
+        nonlocal demand_exhausted, termination_reason, aborting
         try:
             async for session in execution.sessions:
                 if ctx.cancellation.is_cancelled():
@@ -471,6 +452,18 @@ async def run_workload(
                     if plan.stop.session_count is not None
                     else "source_exhausted"
                 )
+        except asyncio.CancelledError:
+            if ctx.cancellation.is_cancelled():
+                termination_reason = ctx.cancellation.reason
+            elif strategy.attempts.failed.is_set():
+                termination_reason = "attempt_pending_overflow"
+            else:
+                aborting = True
+                raise
+            # Consuming the guard must leave stop delivery cancellable by drain.
+            if producer.uncancel():
+                aborting = True
+                raise
         except SchedulingStopped as exc:
             termination_reason = exc.reason
         except BaseException as exc:
@@ -507,6 +500,15 @@ async def run_workload(
             await execution.runner.worker_stopped(index)
 
     producer = asyncio.create_task(produce())
+    guards = [asyncio.create_task(ctx.cancellation.wait()), asyncio.create_task(strategy.attempts.failed.wait())]
+
+    def interrupt_producer(guard):
+        # Once offering ends, producer owns stop delivery even if its queue is full.
+        if not guard.cancelled() and producer_done_ns is None and not aborting and not producer.cancelling():
+            producer.cancel()
+
+    for guard in guards:
+        guard.add_done_callback(interrupt_producer)
     tasks = [producer]
     workers: list[asyncio.Task] = []
     failure: BaseException | None = None
@@ -542,6 +544,10 @@ async def run_workload(
             await asyncio.gather(*tasks, *workers, return_exceptions=True)
 
         await finish_task(asyncio.create_task(drain()))
+    finally:
+        for guard in guards:
+            guard.cancel()
+        await finish_task(asyncio.gather(*guards, return_exceptions=True))
     drain_ms = (perf_counter_ns() - producer_done_ns) / 1e6 if producer_done_ns else 0.0
     execution.runner.record_scheduling(
         TrialSchedulingFact(

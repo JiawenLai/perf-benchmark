@@ -37,6 +37,12 @@ def invalid_reasons(row):
         reasons.append("subprocess_failed")
     if not row.get("formal_result_claim"):
         reasons.append("formal_path_not_used")
+    scheduling, records = row.get("trial_scheduling"), row.get("formal_records_after")
+    if (not isinstance(scheduling, dict) or not isinstance(records, dict) or any(
+            type(scheduling.get(name)) is not int or type(records.get(column)) is not int
+            or scheduling[name] != records[column]
+            for name, column in (("admitted_sessions", "sessions"), ("completed_sessions", "terminal_sessions")))):
+        reasons.append("formal_session_coverage_missing_or_mismatch")
     validity = row.get("trial_validity")
     if not isinstance(validity, dict) or validity.get("status") != "pass":
         reasons.append("load_not_qualified")
@@ -155,10 +161,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.rounds < 5 or args.chunks < 2 or args.concurrency < 1:
         parser.error("require at least five paired rounds, two output tokens and positive concurrency")
-    if (len(args.request_rates) < 2 or len(set(args.request_rates)) != len(args.request_rates)
+    if (len(set(args.request_rates)) != len(args.request_rates)
             or any(not math.isfinite(rate) or rate <= 0 for rate in args.request_rates)
             or any(not math.isfinite(value) or value <= 0 for value in (args.duration, args.warmup, args.output_rate))):
-        parser.error("require at least two unique positive request rates and positive finite durations/output rate")
+        parser.error("require unique positive request rates and positive finite durations/output rate")
     if not math.isfinite(args.sample_rate) or not 0 < args.sample_rate <= 1:
         parser.error("sample-rate must be finite and in (0,1] to exercise the Trace export path")
     if args.output.exists():
@@ -166,7 +172,7 @@ def main(argv=None):
     root = Path(__file__).resolve().parents[1]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     report = {"command": sys.argv, "scope": "client production execution + metrics + SQLite + observer; independent Go fixture",
-              "load_semantics": {"request_rates": "open-loop offered requests/s", "output_rate": "fixture output events/s/request",
+              "load_semantics": {"request_rates": "open-loop offered requests/s; claims cover only the selected rates", "output_rate": "fixture output events/s/request",
                                  "capacity": "highest offered rate requires independent capacity calibration"},
               "observation_baseline": "basic observer enabled in every variant; comparisons isolate incremental Trace cost",
               "cpu_gate": "main benchmark process CPU-seconds relative increase <=5% in an identical measurement duration",

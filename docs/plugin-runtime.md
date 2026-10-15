@@ -442,6 +442,8 @@ Saver Plugin 提供 `open_reader(location)`，自动 Observer 使用同一 catal
 使用 `SchedulerBase` 的 Plugin 必须实现 `create_strategy(plan, started_ns)`，由 Plugin 选择和构造策略。
 `StandardTurnStrategy` 要求显式传入 `reuse_session_arrival`；单轮 open-loop 选择 True，其他内置模型
 选择 False。公共机制不根据 `LoadProfile.mode` 字符串选择策略，mode 只描述负载事实。
+`run_workload` 每个 Trial 只监视一次取消和 Attempt 过载；策略直接等待到达时钟。
+停止提供 Session 后，监视任务不再中断 stop 投递，Host 等待已接纳任务完成并释放监视任务。
 独立 Scheduler 仍可直接实现 `schedule()`，复用公开的 rate clock、admission、gate 和 worker。
 
 Metrics/Saver Host 的 `enable_diagnostics()` 返回 `DiagnosticSource`，调用后获得冻结的

@@ -111,7 +111,6 @@ class TraceCausalScheduler(SchedulerPlugin):
         strategy = CausalStrategy(plan, settings, ctx.seed)
         async with trials.open(plan, strategy) as execution:
             strategy.start_clock(perf_counter_ns())
-            strategy.cancellation = ctx.cancellation
             await self._run(execution, strategy, ctx)
 
     async def _run(self, execution, strategy, ctx):

@@ -134,6 +134,147 @@ def test_tpot_uses_measured_output_boundaries_and_server_token_usage():
     assert result.tpot == [20 / 1e6]
 
 
+@pytest.mark.parametrize("end,wakes,lag,count,maximum,expected", [
+    (130_000_000, [100_000_000, 115_000_000, 150_000_000], [5.0], 2, 5.0, 125_000_000),
+    (110_000_000, [100_000_000, 150_000_000], [], 1, 0.0, 110_000_000),
+])
+async def test_loop_diagnostics_keep_cross_end_wake_without_changing_p99_cohort(
+    monkeypatch, end, wakes, lag, count, maximum, expected,
+):
+    now = 100_000_000
+    wake_times = iter(wakes)
+
+    async def sleep(_delay):
+        nonlocal now
+        now = next(wake_times)
+
+    monkeypatch.setattr(BENCH, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(BENCH.asyncio, "sleep", sleep)
+    result = BENCH.Result(start=100_000_000, end=end)
+    await BENCH.monitor(result, {})
+
+    assert result.lag == lag
+    assert result.loop_lag_diagnostics["sample_count"] == count
+    assert result.loop_lag_diagnostics["max_ms"] == maximum
+    assert result.loop_lag_diagnostics["last_sample"] == {
+        "expected_ns": expected,
+        "observed_ns": 150_000_000,
+        "measurement_lag_ms": (end - expected) / 1e6,
+        "crossed_end": True,
+        "after_end_ms": (150_000_000 - end) / 1e6,
+    }
+
+
+@pytest.mark.parametrize("profile", [False, True])
+async def test_monitor_profile_covers_warmup_without_changing_measurement_cohorts(
+    monkeypatch, profile,
+):
+    now = 0
+    ticks, queue_samples = [], []
+
+    async def sleep(delay):
+        nonlocal now
+        target = now + round(delay * 1e9)
+        now = 70_000_000 if target == 20_000_000 else 150_000_000 if target == 140_000_000 else target
+
+    def queue_size():
+        queue_samples.append(now)
+        return 3
+
+    monkeypatch.setattr(BENCH, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(BENCH, "process_time_ns", lambda: now * 2)
+    monkeypatch.setattr(BENCH, "thread_time_ns", lambda: now * 3)
+    monkeypatch.setattr(BENCH.asyncio, "sleep", sleep)
+    probe = SimpleNamespace(loop_tick=lambda *tick: ticks.append(tick)) if profile else None
+    result = BENCH.Result(start=100_000_000, end=140_000_000)
+    await BENCH.monitor(result, {"metrics": queue_size}, probe)
+
+    assert (result.cpu_start, result.cpu_end) == (200_000_000, 300_000_000)
+    assert (result.loop_cpu_start, result.loop_cpu_end) == (300_000_000, 450_000_000)
+    assert result.lag == [0, 0, 0]
+    assert result.loop_lag_diagnostics["sample_count"] == 4
+    assert result.loop_lag_diagnostics["max_ms"] == 0
+    assert queue_samples == [110_000_000, 120_000_000, 130_000_000]
+    assert result.peaks == {"metrics": 3}
+    if profile:
+        assert (20_000_000, 70_000_000, 210_000_000) in ticks
+        assert ticks[-1] == (140_000_000, 150_000_000, 450_000_000)
+    else:
+        assert ticks == []
+
+
+@pytest.mark.parametrize("profile", [False, True])
+async def test_monitor_warmup_wake_crosses_start_without_reassigning_measurements(
+    monkeypatch, profile,
+):
+    from benchmarks.execution_diagnostics import ExecutionProbe
+
+    now = 85_000_000
+    queue_samples = []
+
+    async def sleep(delay):
+        nonlocal now
+        target = now + round(delay * 1e9)
+        now = 110_000_000 if target in (95_000_000, 100_000_000) else 155_000_000 if target == 145_000_000 else target
+
+    def queue_size():
+        queue_samples.append(now)
+        return 3
+
+    monkeypatch.setattr(BENCH, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(BENCH, "process_time_ns", lambda: now * 2)
+    monkeypatch.setattr(BENCH, "thread_time_ns", lambda: now * 3)
+    monkeypatch.setattr(BENCH.asyncio, "sleep", sleep)
+    result = BENCH.Result(start=100_000_000, end=145_000_000)
+    probe = ExecutionProbe(result) if profile else None
+    await BENCH.monitor(result, {"metrics": queue_size}, probe)
+
+    assert (result.cpu_start, result.cpu_end) == (220_000_000, 310_000_000)
+    assert (result.loop_cpu_start, result.loop_cpu_end) == (330_000_000, 465_000_000)
+    assert result.lag == [0, 0, 0]
+    assert result.loop_lag_diagnostics["sample_count"] == 4
+    assert result.loop_lag_diagnostics["max_ms"] == 0
+    assert queue_samples == [120_000_000, 130_000_000, 140_000_000]
+    assert result.peaks == {"metrics": 3}
+    if probe is not None:
+        assert probe.report()["runtime_timeline"]["loop_gaps"][0] == {
+            "expected_ns": 95_000_000, "observed_ns": 110_000_000, "lag_ns": 15_000_000,
+            "interval_start_ns": 85_000_000, "interval_wall_ns": 25_000_000,
+            "interval_thread_cpu_ns": 75_000_000,
+        }
+        assert probe.report()["formal_result_claim"] is False
+
+
+def test_attempt_scheduler_lag_phases_use_offered_minus_target_and_keep_boundaries():
+    result = BENCH.Result(start=100_000_000, end=200_000_000)
+    recorder = BENCH.Recorder(result, SimpleNamespace(), None)
+    turn = SimpleNamespace(id="turn")
+
+    def record(target, offered, started):
+        request = SimpleNamespace(target_ns=target, offered_ns=offered, started_ns=started)
+        recorder.record_attempt(turn, SimpleNamespace(attempt=1, request=request))
+
+    record(95_000_000, 90_000_000, 97_000_000)
+    assert result.scheduler_lag_phases["warmup"]["max_ms"] == -5.0
+    record(90_000_000, 95_000_000, 99_000_000)
+    record(99_000_000, 100_000_000, 105_000_000)
+    record(189_000_000, 200_000_000, None)
+    record(None, 110_000_000, 115_000_000)
+
+    phases = result.scheduler_lag_phases
+    assert {name: value["count"] for name, value in phases.items()} == {
+        "warmup": 2, "measurement": 1, "drain": 1,
+    }
+    assert {name: value["max_ms"] for name, value in phases.items()} == {
+        "warmup": 5.0, "measurement": 1.0, "drain": 11.0,
+    }
+    assert phases["measurement"]["max_sample"] == {
+        "turn_id": "turn", "attempt": 1,
+        "target_ns": 99_000_000, "offered_ns": 100_000_000, "started_ns": 105_000_000,
+    }
+    assert phases["drain"]["max_sample"]["started_ns"] is None
+
+
 def test_request_rate_selects_production_open_loop_plan(tmp_path):
     from perf_benchmark.core.models import Run
     args = BENCH.argument_parser().parse_args(["--scenario", "full", "--request-rate", "100", "--concurrency", "8"])
@@ -144,6 +285,74 @@ def test_request_rate_selects_production_open_loop_plan(tmp_path):
     assert plan.load_profile.target_request_rate == 100
     assert plan.resources.ready_capacity == plan.resources.max_pending_requests == 8
     ctx.payloads.close()
+
+
+async def test_full_client_uses_scheduler_strategy_factory(monkeypatch):
+    from perf_benchmark.plugins.scheduler.single_turn_open_loop import SingleTurnOpenLoopScheduler
+
+    strategies = []
+    original = SingleTurnOpenLoopScheduler.create_strategy
+
+    def create_strategy(self, *args, **kwargs):
+        strategy = original(self, *args, **kwargs)
+        strategies.append(strategy)
+        return strategy
+
+    class EngineBoundary(Exception):
+        pass
+
+    def engine_boundary(*args, **kwargs):
+        assert len(strategies) == 1
+        assert args[5] is strategies[0]
+        assert strategies[0].attempts.reuse_session_arrival
+        assert strategies[0].attempts.clock is strategies[0].session_clock
+        raise EngineBoundary
+
+    monkeypatch.setattr(SingleTurnOpenLoopScheduler, "create_strategy", create_strategy)
+    monkeypatch.setattr(BENCH, "ExecutionEngine", engine_boundary)
+    args = BENCH.argument_parser().parse_args(["--scenario", "full", "--request-rate", "1000", "--concurrency", "64"])
+    args.concurrency = args.concurrency[0]
+    with pytest.raises(EngineBoundary):
+        await BENCH.client(args, "http://127.0.0.1:8000")
+
+
+async def test_full_client_executes_admitted_session_after_measurement_end(monkeypatch):
+    admitted, executed = object(), []
+
+    class ControlBoundary(Exception):
+        pass
+
+    class Control:
+        def __init__(self, *, connector):
+            self.connector = connector
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            await self.connector.close()
+
+        def get(self, *args):
+            raise ControlBoundary
+
+    async def ended_window():
+        end = BENCH.perf_counter_ns() - 1_000_000
+        return {"start": end - 10_000_000, "end": end}
+
+    async def run_session(self, session, admission):
+        executed.append(session)
+
+    async def workload(execution, *args, **kwargs):
+        await execution.runner.run(admitted, None)
+
+    monkeypatch.setattr(BENCH.aiohttp, "ClientSession", Control)
+    monkeypatch.setattr(BENCH.ExecutionEngine, "run", run_session)
+    monkeypatch.setattr(BENCH, "run_workload", workload)
+    args = BENCH.argument_parser().parse_args(["--scenario", "full", "--request-rate", "1000", "--concurrency", "1"])
+    args.concurrency = args.concurrency[0]
+    with pytest.raises(ControlBoundary):
+        await BENCH.client(args, "http://127.0.0.1:8000", start_window=ended_window)
+    assert executed == [admitted]
 
 
 def test_fixture_payload_size_and_live_shape():
@@ -618,3 +827,42 @@ def test_prepared_identity_matches_production_materialization():
         assert all(turn.session_id == session.id for turn in session.turns)
         assert session.id not in seen
         seen.add(session.id)
+
+
+def test_isolated_client_retains_startup_connection_failure(monkeypatch):
+    from benchmarks import startup_connection_probe as startup
+
+    original = OSError(49, "Can't assign requested address")
+    requests = []
+    records, closed = [], []
+    snapshot = {"process_fd_count": 11, "system_tcp_states": {"TIME_WAIT": 3}}
+    monkeypatch.setattr(startup, "error_snapshot", lambda: snapshot)
+
+    class FailedRequest:
+        async def __aenter__(self):
+            raise original
+
+        async def __aexit__(self, *args):
+            return False
+
+    class Control:
+        def post(self, url, **kwargs):
+            requests.append((url, kwargs))
+            return FailedRequest()
+
+    async def failed_client(args, url):
+        await startup.request_start_window(
+            Control(), url, warmup=1, duration=60, sockets=[],
+        )
+
+    monkeypatch.setattr(BENCH, "client", failed_client)
+    pipe = SimpleNamespace(send=records.append, close=lambda: closed.append(True))
+    BENCH._client_entry(SimpleNamespace(cprofile=False), "http://127.0.0.1:12345", pipe)
+
+    assert len(requests) == len(records) == 1
+    assert records[0]["fatal"] == "OSError: [Errno 49] Can't assign requested address"
+    evidence = records[0]["startup_connection"]
+    assert evidence["original_errno"] == 49
+    assert evidence["operation"] == "POST /control/start"
+    assert evidence["snapshot"] == snapshot
+    assert closed == [True]

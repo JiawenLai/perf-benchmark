@@ -1,0 +1,260 @@
+# 调度停顿与启动连接失败继续排查
+
+本轮目标是定位上一轮20 RPS的27.138 ms调度迟发与测量前的Errno 49连接失败，先验证环境，再按原门槛复测。全部历史失败保留，不commit、push。
+
+## 排查假设和已有证据
+
+1. loop同步工作：若成立，迟醒区间loop线程CPU应接近wall；保留原计时边界，不通过改timer或忙等规避。
+2. writer/GIL竞争：若成立，应在同一perf时钟上观察低loop CPU与相关线程工作；时间重叠只能支持候选原因，不等于GIL实锤。
+3. 主机调度竞争：需要线程runnable排队等待或系统调度证据，总CPU和桌面进程名不足以唯一归因。
+4. 源地址/临时端口状态异常：真实连接失败时应保留原errno、socket状态和资源现场，不自动重试或替换失败轮次。
+
+旧27.138 ms迟发与同一次30.504 ms loop迟醒对应，loop恢复后约62.334微秒完成offer，随后约1.297 ms进入HTTP。它支持producer和monitor共同迟醒；原非profile结果缺少该区间线程CPU与writer时间线，不能仅据旧报告修改Scheduler。
+
+## 本轮macOS诊断
+
+在原暂停环境中固定两轮off、20 RPS、1秒预热、60秒测量，开启既有profile，明确不用于正式验收。
+
+第一轮最大loop采样间隔25.255 ms，其中迟醒15.255 ms、loop线程CPU0.244 ms；同段metrics批次wall47.026 ms、线程CPU13.819 ms。第二轮最大间隔20.747 ms，其中迟醒10.747 ms、loop线程CPU0.859 ms，完全没有≥1 ms writer批次重叠。全部10个≥5 ms迟醒中仅3个与长writer重叠，GC均为0，诊断无样本丢失。旧环境审计记录的部分scan区间内未见重叠，但后续核查发现其遗漏前后工作，不能据此排除完整环境扫描的干扰。
+
+因此低loop CPU削弱持续忙算的解释，但writer仍不能统一解释全部停顿；不能把无批次重叠直接等同OS问题。两轮整体最大请求调度延迟分别6.083、4.548 ms，也说明monitor迟醒不一定恰好覆盖50 ms间隔的请求目标。
+
+## 启动连接现场与反馈信号
+
+独立最小探针保持原Go fixture监听，uvloop与asyncio各128次fresh `POST /control/start`全部成功，无重试，未复现历史Errno 49。关闭自有listener后，首次连接立即失败，原始errno为ECONNREFUSED 61，不能直接解释历史49。没有制造端口耗尽或无效source bind来冒充历史故障。
+
+新增探针不设置source bind或socket选项，不读取会消费状态的SO_ERROR。实际harness的启动控制请求复用同一连接seam；仅失败后在线程采集FD数、IPv4源地址和TCP状态汇总，附到原异常并原样抛出。socket/现场采集失败明确记录，不覆盖原错误。独立worker现在可靠转交结构化`startup_connection`，保留原fatal与traceback；没有自动重试。新测试先复现worker丢失该字段，再验证修复。
+
+Linux的连接汇总使用既有psutil；Darwin使用原生netstat。采集不可用有明确原因，不能当零连接。
+
+## Linux诊断和隔离准备
+
+现有本地Colima为ARM64 Linux、4 CPU、约4 GiB，仍与macOS共享物理硬件；已有Ollama/k3d容器，不宣称专机。旧benchmark镜像缺少当前原生扩展，不能直接复用其性能结果。
+
+新增benchmark专用Dockerfile从当前源码和锁文件构建editable Linux原生扩展，明确Python/Rust/uv/Go版本，不打包报告、缓存、宿主机动态库或Git对象。运行时只读挂载当前真实Git元数据，保留既有source_identity算法；源码从镜像冻结副本读取。构建期验证原生模块路径，并验证非root离线编译fixture。没有修改生产Dockerfile、系统QoS、功耗策略或现有容器。
+
+profile-only `ExecutionProbe`增加Linux当前线程`schedstat`原始runtime、runqueue等待、timeslices及相邻差值，关联既有loop gap，保留读取前后时间边界。正式profile=None不读取这些文件；Darwin和采集失败明确unavailable。低runqueue等待不证明GIL，高runqueue等待支持runnable时等CPU，仍可能与其他等待并存。没有开启全局统计开关。ABI依据[Linux内核文档](https://docs.kernel.org/scheduler/sched-stats.html#proc-pid-schedstat)。
+
+## 预先固定的环境预检与正式门槛
+
+准备完成后先固定3次off基线：20 RPS、并发/pending64、4096 bytes、8个输出事件、200 events/s/request、1秒预热、60秒测量，正式profile关闭。保留3次全部结果；任一次出现原10 ms整体scheduler门槛失败、连接错误或事实缺失，就不启动长矩阵，先定位该现场。
+
+只有预检全部合格才冻结正式off/construct/export各12轮、60秒测量的三组矩阵，沿用轮换配对顺序及Observe10%采样。全部轮次保留，不能提前停在通过或补样替换失败。
+
+原门槛不变：实际RPS偏差≤1%，吞吐下降≤1%，TTFT/TPOT/E2E P99增加≤2%，主进程CPU-seconds增加≤5%，loop P99≤10 ms，TrialValidity整体最大scheduler lag≤10 ms且包含预热；请求/正式事实完整、无writer错误、无Trace丢失/导出失败。原2000次paired bootstrap和95%区间不变，区间跨线或任一负载资格失效仍inconclusive。不同操作系统的结果不混成配对样本，也不用于证明历史macOS唯一根因。
+
+## 本地证据
+
+原始数据仅在被忽略的`benchmarks/reports/`中保留：
+
+- `startup-control-fresh-uvloop-2026-10-15.json`、`startup-control-fresh-asyncio-2026-10-15.json`、`startup-control-closed-fixture-2026-10-15.json`：真实控制连接探针及拒连负例。
+- `trace-gap-profile-off-2026-10-15.jsonl`和`trace-gap-profile-off-env-2026-10-15.json`：两轮macOS profile及环境审核。
+- `startup-carrier-red-2026-10-15.log`、`trace-startup-schedstat-focused-2026-10-15.log`：worker证据丢失的red及31项针对性验证通过。
+- `trace-linux-image-build-vm-2026-10-15.log`：从当前源码构建Linux镜像的记录。
+
+## Linux实际预检结果
+
+从当前源码构建的不可变镜像为`sha256:fe2f475bda998c770944065395411263ea6e43a291d9b82e2b118dea72d3fc92`。离线Cargo vendor的193个包与原锁文件及包校验值完全相符，未修改锁文件。准备期网络故障不进入测试窗口。精简Linux镜像第一次启动暴露benchmark的RSS辅助函数依赖外部`ps`，现改为已有psutil读取当前RSS；它仍只在窗口前与清理后调用。失败smoke与修复后smoke分别保留，未替换正式样本。
+
+测试以非root UID10001运行，源码不可写，运行期禁网；使用CPU集合1–3、1536MiB内存、禁swap、无本cgroup CPU配额。SQLite与临时文件位于普通容器磁盘，不改用tmpfs。这不是独占CPU环境，也不能排除虚拟机宿主或不可见祖先cgroup的影响。
+
+原定三轮off预检全部保留：
+
+| 轮次 | 实际RPS | 预热最大调度延迟ms | 测量最大调度延迟ms | loop P99 ms | 原资格 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 20 | 3.526 | 12.439 | 2.704 | indeterminate |
+| 2 | 20 | 2.273 | 5.116 | 2.742 | pass |
+| 3 | 20 | 2.130 | 6.494 | 2.845 | pass |
+
+三轮均无启动连接错误。首轮请求目标落在同一次23.536ms loop额外迟醒中，loop恢复后0.194ms即记录offered，随后4.460ms进入native。loop P99合格不能抵消整体最大调度延迟超限。按预先规则，**不启动正式off/construct/export长矩阵**。
+
+整次237.623秒cgroup首尾审计显示：本cgroup节流计数/时间未增加，内存峰值426.609MiB，内存事件均为零，swap为零。CPU pressure累计some增加4.820秒、full增加1.386秒，但包含启动和收尾，不能定位到该尖峰。
+
+## Linux三轮profile进一步定位
+
+另固定三轮相同负载的off profile，均明确`formal_result_claim=false`。最大整体调度延迟分别为12.376、20.651、4.617ms；实际速率均20RPS。三轮各1221个Session/Turn/Attempt事实、1200个测量期请求，无failed/cancelled/unresolved/writer错误，源码和native哈希一致。
+
+共18个≥5ms loop额外迟醒，全部kernel差值可用，四类timeline与refill均无丢失，GC为零。第二轮20.651ms请求迟发时，loop完整采样间隔26.440ms（含原定10ms睡眠）、loop线程CPU2.279ms、kernel runtime2.251ms、runqueue等待0、切片1次，前后proc读取各0.526/0.548ms，未与≥1ms writer批次重叠。arrival等待覆盖主要延迟，offer后约0.050ms就返回wrapper，不能把20.651ms归给offer后的组装代码。
+
+另一些gap确有loop线程CPU忙或metrics高CPU批次重叠，因此不能统一归因writer、GIL或OS。第三轮请求调度虽然合格，仍有14.303ms loop额外迟醒，只是没有落在请求目标附近，不能据此宣布环境稳定。
+
+Linux 6.8的该`/proc/.../schedstat`运行队列字段由`CONFIG_SCHED_INFO`维护，不能因`kernel.sched_schedstats=0`将其当作无效。低runqueue表示已记录的runnable排队等待较低，仍不能区分GIL/锁、timer等待或虚拟机不可见暂停。
+
+本轮原始证据在`benchmarks/reports/trace-linux-20261015-01a1382b/`：`preflight.jsonl`、`preflight-cgroup.json`、`profile.jsonl`、`profile-cgroup.json`，以及对应宿主环境审计。历史Errno49仍未复现，不能声称根因已解决。正式三组验收尚未完成。
+
+## 系统调用跟踪的结果与局限
+
+单独派生debug镜像`sha256:4b991932534b98ec1232bd8c1ace47ffbd7b54c21424cf8c66daf23b99303686`只添加Debian strace6.1与本地launcher；独立核对其前20层与原fe2f镜像完全相同。没有改glibc、Python、原生扩展或生产源码，也未添加系统权限。标准multiprocessing executable wrapper仅跟踪直系Python子进程主线程的epoll/futex等调用，不跟踪writer/Rust/Go线程。日志文件后缀是tracer PID，实际以`getpid()`返回值匹配profile的loop native thread ID。
+
+短smoke成功后，固定三轮60秒独立容器诊断，每容器只跑一轮，全部结果保留。strace6.1没有`--kill-on-exit`，因此以私有PID namespace、GNU timeout及每轮确认容器已消失来限定清理边界。没有把同容器重启当成失败后的重试。
+
+三轮最大调度迟发分别12.257、20.148、54.165ms，全部20RPS、无请求/writer错误、资源清理完成。realtime与perf使用原始整数和前后读取边界映射，端点包络分别约1.000、1.625、0.875微秒；trace另有微秒量化，不能宣称纳秒准确或完全排除中途墙钟调整。
+
+没有一轮最大请求迟发被一个长epoll或重复同址futex WAIT完整覆盖。r1目标附近metrics长批次重叠，r2对应63.148ms loop区间的线程CPU仅3.970ms；r3另一个33.408ms区间却有31.604ms线程CPU。未被选择syscall覆盖的时间包括未选择调用、用户代码、诊断工作及ptrace-stop等待，不能当成纯用户态或VM暂停。工具本身引入明显扰动，**这三轮未能唯一分类根因，不用作正式验收，也不足以据此调整GIL、timer或Scheduler**。
+
+原始诊断保存在上述证据目录的`syscall-smoke/`、`syscall-r1/`、`syscall-r2/`、`syscall-r3/`；工具层、launcher和构建日志同样仅本地保留，不纳入Git。
+
+## 独立进程时钟对照
+
+回到原fe2f镜像，仅固定一次相同60秒off profile，同时启动不共享客户端Python GIL的独立100Hz sleeping timer witness。没有busyspin；witness只在停止后一次写出有界样本，仍明确是诊断成本，不能用于正式开销验收。整轮容器有超时与独立进程组清理，最终确认容器已消失。
+
+两次客户端≥5ms loop额外迟醒都出现独立进程共同迟醒、近同时恢复：
+
+| 测量后恢复时间s | 客户端额外迟醒ms | witness额外迟醒ms | 恢复相差ms | 客户端/witness线程CPU ms | 客户端/witness runqueue ms |
+| --- | ---: | ---: | ---: | --- | --- |
+| 12.681 | 8.162 | 10.634 | 0.042 | 0.949 / 0.154 | 0.021 / 0.090 |
+| 48.058 | 16.348 | 19.912 | 0.269 | 0.622 / 0.304 | 0.016 / 0.499 |
+
+这两段均无GC或已记录的≥1ms writer批次重叠，proc读取远短于共同迟醒；独立进程在客户端迟醒区间内也没有另一次及时tick。第二段对应turn981：目标为测量后48.050340秒，48.059229秒offered，调度迟发8.889ms。因此请求最大值偶然低于10ms，不表示loop已消除16ms停顿。
+
+**当前证据不支持仅用客户端自身GIL阻塞解释这两次事件，更支持共享guest/VM调度或timer效应。** 仍不能区分guest timer、宿主调度或共同CPU压力，不能证明宿主暂停，也不排除客户端同时存在其他GIL/锁等待。另一次witness5.533ms迟醒没有对应客户端≥5ms gap，不能强行合并成共同事件。
+
+witness共7767个样本，无丢失/采集错误，schedstat全部可用，正常SIGTERM停止；测量期内有5711个完整样本、3个≥5ms迟醒。全局29.956ms极值发生在测量前，不用于测量期归因。两次共同事件无witness GC重叠。测量期完整相邻区间线程CPU合计1.276秒，约占60秒一核CPU的2.13%，不能称为零开销。benchmark与witness均退出0、无timeout，宿主环境审计无错误或丢样。
+
+证据在`trace-linux-20261015-01a1382b/witness/`，包括`result.jsonl`、`witness.json`、`driver.json`、`cgroup.json`和`host-env.json`。本次客户端仍为20RPS，无启动连接错误，最大调度8.889ms但`formal_result_claim=false`。保留此前预检超限，**环境尚未达到正式复测的前置条件，off/construct/export三组仍未重跑**。需要进一步可观测的调度环境或独占Linux节点来完成剩余定位与原门槛验收，不以重复尝试碰到通过轮次替代解决。
+
+## 回归验证
+
+`uv lock --check`通过；完整测试1796项通过、47项按条件跳过，用时352.58秒，无warning；相关benchmark和测试文件Ruff通过，差异空白检查通过。修复了新增control connector使既有测试mock不再接受参数的问题，并由完整测试覆盖。完整日志为`benchmarks/reports/trace-investigation-full-tests-2026-10-15.log`。
+
+未暂存、commit或push，保留原有`AGENTS.md`等无关修改。
+
+## 继续本机定位的预先固定对照
+
+用户确认暂无独占Linux节点，继续本机定位。下一组先移除被测请求、Trace、Metrics与SQLite，仅保留timer，避免在没有因果依据时修改生产调度。
+
+固定顺序为A–B–B–A，每轮计划测量60秒，全部结果保留，不按好坏补轮：A沿用宿主`QuietEnvironment(interval=1)`；B复用已有`interval=3600`，初始暂停与结束恢复相同，仅不在60秒内周期扫描。B首尾身份审计若发现watcher新增、消失或状态变化，记录混杂；首尾检查不能证明中间从无短命进程。宿主每次扫描现有部分边界约26–33ms，但不是完整扫描边界，不能据此直接归因；本组在本地driver包裹完整`_sample`起止与线程CPU，内存记录、收尾写出。
+
+每轮在同一冻结fe2f镜像、同样CPU集合1–3/内存1536MiB/禁swap/运行期禁网/私有PID namespace中运行两个独立guest探针：原10ms相对timer，以及7ms固定初始相位timer。后者跳过已错过tick，不追赶、不busyspin。另有宿主10ms相对timer。只读取timer slack、CPU位置/亲和性及现有schedstat；不修改timer slack、GIL、QoS、功耗或全局内核参数。相位负对照用于检验两个相对10ms探针因共同晚醒而重新同步的解释，不能把近同时恢复自动解释为整台VM暂停。
+
+host与guest的perf时钟不能直接相减。计划通过同一持久`docker exec`管道在热段前后各20次四时间戳探测，保存全部原始值。若offset定义为guest−host，每次边界为`[guest_sent-host_received, guest_received-host_sent]`；取交集只校验该短探测内固定offset的一致性。前后边界不交时跨平台关联为indeterminate，不强行平均；guest内两个探针同CLOCK_MONOTONIC的比较仍可用。热段无RPC，不写报告文件。
+
+同一guest内候选共同迟醒预先定义为两个探针均≥5ms、迟醒区间相交且恢复时间差≤2ms；它只用于事件归类。记录≥5ms及≥10ms迟醒数、max/P99、CPU/runqueue、采样CPU位置变化（不声称完整迁移次数）、GC/proc读取及全部丢样。跨host/guest只在时间映射有效且不确定性允许时关联完整scan区间。任何工具失效/超时/清理错误均保留并明确标记，不当成零迟醒。
+
+这四轮仅是诊断对照，不能替代正式20RPS/off/construct/export验收；原门槛与此前失败保持不变。
+
+## 本机ABBA实际结果
+
+预先固定的四轮全部完成，顺序未改、没有补轮。先前短smoke因Docker不接受`--pid=private`失败，原失败日志与正常恢复审计保留；改为Docker默认私有PID namespace并检查`PidMode`为空后，独立smoke-v2通过，才开始四轮。这是工具接线修复，不是替换失败的测量轮。
+
+timer事件统一统计`expected>=planned_start && observed<=planned_end`；线程CPU另外使用`previous>=planned_start && observed<=planned_end`，两者分母不能混用。P99沿用既有floor(n×0.99)排序位置，以下不是正式性能验收指标。
+
+| 轮次 | 热段完整scan次数 | 10ms relative样本 / ≥5ms迟醒 / max ms | 7ms absolute样本 / ≥5ms迟醒 / max ms | 候选共同迟醒对数 | 质量 |
+| --- | ---: | --- | --- | ---: | --- |
+| A1 | 57 | 5280 / 108 / 9.607 | 8566 / 4 / 16.835 | 2 | collected |
+| B1 | 0 | 5295 / 120 / 11.839 | 8563 / 7 / 14.424 | 4 | collected |
+| B2 | 0 | 5287 / 93 / 24.161 | 8565 / 2 / 29.138 | 1 | collected |
+| A2 | 57 | 5282 / 99 / 6.859 | 8569 / 2 / 8.182 | 1 | watcher身份变化，confounded，保留 |
+
+7ms absolute的格点账本为34286=34263次窗口内观测+21次跳过+2次在end后才观测，未将跳过当成成功或丢样。420次relative迟醒中，259次区间内有absolute低于5ms的实际醒来，不能统称整个guest停止执行。固定相位下仍有8对候选共同迟醒，削弱“仅两个100Hz相对timer重新同步”作为完整解释。两个guest起止timer slack均50000ns（0.05ms）、允许CPU均1–3；采样位置不能恢复完整CPU迁移历史。
+
+四轮各40个桥接样本均校验通过，前后offset总交集宽分别188.219/257.878/250.203/274.384微秒。完整scan无丢样，热段A轮wall中位约40ms；A1的108个relative迟醒与scan在所有允许offset下均不重叠。**B2没有周期scan，仍有24.161/29.138ms共同迟醒，因此扫描不是统一必要原因。** A2有少量重叠但身份混杂，不能据此宣布停用监控或IDE解决了问题。
+
+B2关键事件中，absolute在测量后20.367455秒恢复，relative在20.367878秒恢复，差423微秒；线程CPU分别1.538/1.250ms，runqueue分别0.016/0.450ms，无GC重叠。两个严格映射的guest迟醒区间内部都有一次host实际醒来：约20.363秒，host自身迟醒17.433ms、线程CPU0.070ms。它排除这整段24–29ms内host完全停止执行，但不能排除更短host停顿或仅延迟VM。host相对timer本身大量约5ms迟醒，不能将任意≥5ms重合自动当成共同故障。
+
+8份guest报告同源、全部kernel/CPU字段可用、采样和GC均无丢失；全部进程正常退出，容器消失确认成功。两guest四轮线程CPU合计6.325/9.331秒，即每60秒平均约一核6.5%的额外观测成本；部分proc读取本身超过7ms周期，所以继续采用低开销原生timer验证，不把这些诊断成本当零。
+
+原始数据与预先保存的`protocol.json`在`benchmarks/reports/trace-local-timer-control-20261015/`，失败/成功短smoke分别在`...-smoke/`、`...-smoke-v2/`。原始报告、临时脚本与桥接工具均被Git忽略。
+
+## CPU计时与版本边界
+
+本机版本为Colima0.8.1、Lima/guestagent1.0.7、macOS26.6.2，guest kernel6.8.0-50-generic。未找到与版本及短时迟醒症状同时匹配、已确认根因的官方问题，不能直接套用旧版整机冻结或新版guestagent高CPU问题。
+
+Linux6.8 ARM64的默认steal clock返回零，PVtime需要hypervisor功能探测成功才启用；本机`CONFIG_PARAVIRT=y`、`clocksource=arch_sys_counter`、累计steal为零，但尚未确认VZ提供有效PVtime。因此steal零不证明host从未让出vCPU。guest线程CPU与schedstat runtime都来自guest调度记账，若host暂停vCPU而guest未扣steal，计时器增量可能记入guest runtime；CPU≈wall不能直接写成物理CPU持续忙，二者也不是独立物理证据。[ARM64实现](https://github.com/torvalds/linux/blob/v6.8/arch/arm64/kernel/paravirt.c)、[调度计时](https://github.com/torvalds/linux/blob/v6.8/kernel/sched/core.c)。
+
+nice/PRI不能推导QoS或App Nap。精确Lima版本引用的vz3.6.0控制队列没有显式QoS设置，只能说明该控制队列的配置，不能据此判断vCPU线程实际优先级。[精确版本源码](https://github.com/Code-Hex/vz/blob/v3.6.0/virtualization_11.m#L945-L950)。未修改这些系统策略。
+
+## 下一次低开销验证的固定范围
+
+只固定一次B条件60秒原生timer验证，另有独立2秒工具smoke，均保留。沿用两线程10ms relative/7ms absolute，热路径仅成熟POSIX clock/pthread接口、当前CPU读取和预分配数组，无Python/proc/GC/磁盘采样；不设置实时策略、affinity、slack、mlock或latency target。当前环境无cyclictest，已核实rt-tests2.4与2.10启动均会无条件尝试SCHED_FIFO权限，不能为运行成熟工具而临时改变调度策略或添加CAP。[2.10启动逻辑](https://sources.debian.org/data/main/r/rt-tests/2.10-1/src/cyclictest/cyclictest.c)、[权限探测实现](https://sources.debian.org/data/main/r/rt-tests/2.10-1/src/lib/rt-utils.c)。
+
+该最小原生探针仅用于排除Python观察成本，不能据一次低迟醒轮替换此前失败，也不作为正式Trace验收。正式三组仍待定位和稳定环境后按原门槛重跑。
+
+## 原生低开销复核结果
+
+严格O2编译首先发现errno失败路径可能返回零、导致输出未初始化的告警；修复为失败必定返回非零错误，未用零初始化掩盖失败。最终源码SHA256为`299229d71d69370ac302a06333dfb3c4f879df18fcafbe2f5f77028eaacac56d`，二进制SHA256为`88263b7571f49db95345993099be7e75b066e7b74562493c0dd28521b62186a6`。原生工具镜像`sha256:308ed2b443d8f42ca118e67b3b74419d8a31f67328da81b16f4d57fe87d2f3b7`前20层与原fe2f完全相同，仅添加二进制，没有升级运行库。
+
+独立2秒smoke通过后，唯一一次预定B条件60秒复核正常完成，无failure/confound/drop，所有资源清理完成。窗口内无周期扫描，热路径没有Python、proc、GC、磁盘或动态分配。
+
+| 原生探针 | 窗口内样本 | ≥5ms迟醒 | max / P99 ms | 完整相邻区间guest线程CPU记账ms |
+| --- | ---: | ---: | --- | ---: |
+| 10ms relative | 5313 | 144 | 23.265 / 5.150 | 223.787 |
+| 7ms absolute | 8556 | 8 | 29.170 / 3.531 | 339.237 |
+
+合计约一核guest CPU记账的0.938%，显著低于Python/proc两探针约6.5%，仍非零，也不等于独立物理hostCPU测量。absolute格点守恒8556+14跳过+1跨end=8571，trailing skip为0。共同迟醒按原判据有5对，最大29.170ms与22.522ms的一对恢复仅差10.875微秒；最大relative23.265ms与absolute27.246ms一对仅差3.834微秒。93个relative迟醒窗口内absolute仍实际及时醒来，且一个共同恢复事件前relative已在对方迟醒窗内执行过，不能统称全VM停顿。
+
+桥接40组全部校验通过，offset总交集宽248.039微秒。两个最大事件的严格映射窗口内部各有两次host实际醒来，均无host GC重叠，因此不能称整段host完全暂停。**移除Python、逐tick proc读取和GC后迟醒仍存在，这些开销不是残留迟醒的必要条件。** 当前更需区分guest timer到期派发、线程唤醒与实际调度运行的阶段，而不是据此更改生产代码。
+
+两线程起止slack均50000ns、affinity均1–3、policy均SCHED_OTHER；CPU只记录观测端点。每行MONO与线程CPU读取不同界，guest CPU记账也未确认扣除host steal，不能据某行CPU≈wall推断物理CPU忙。数据位于`benchmarks/reports/trace-native-timer-control-20261015/`与独立`...-smoke/`。
+
+公共`proc_pid_rusage(V4)`对VM XPC进程的前后快照成功，同一PID/启动身份未变；内侧快照间仅legacy桶增加raw268910393，其余桶增量为零。这是累计QoS记账，不暴露App Nap或瞬时线程状态，不据此修改优先级。快照保存在原生轮`protocol.json`/`summary.json`。
+
+## guest timer运行状态进一步核查
+
+仅只读内核状态，未改变配置：4个CPU的`hres_active=1`，每CPU Clock Event Device均为`arch_sys_timer`，`min_delta_ns=1000`，Tick Device mode=1、clockevent mode=3；clocksource为`arch_sys_counter`。因此当前不是low-res timer模式，约5ms分布不能归因于未开启高精度timer。
+
+实际配置为HIGH_RES_TIMERS=y、HZ=1000、NO_HZ_FULL=y但没有配置nohz_full CPU集合、PREEMPT_DYNAMIC=y；运行时preempt选择`voluntary`。更关键的是`CONFIG_PARAVIRT_TIME_ACCOUNTING`未启用，之前讨论的调度steal扣除分支没有编入该kernel，进一步限制guest CPU记账的物理解释。没有修改preempt模式、timer配置或其他全局参数。
+
+下一步仅检查已有tracefs及私有instance能力，拟用受控内核事件把timer到期→目标线程wakeup→sched_switch分开。尚未取得事件证据，不能写成已定位或已修复。原20RPS三组验收仍未重跑，历史失败与全部门槛保留。
+
+## 预先固定的私有内核事件验证
+
+已有tracefs已挂载、所需事件存在，计划固定一次B条件60秒原生探针追踪，另用独立2秒smoke验证接线与清理，不按结果补轮。仅创建本次owner UUID对应的tracefs instance，使用instance自己的`trace_clock=mono`、每CPU16384KiB有界buffer和5个事件；不修改顶层tracing、clock、tracer、trace_options或其他实例。启用tracepoint仍会增加共享内核回调/过滤开销，因此本轮只能诊断。
+
+通过owned容器`State.Pid`和`/proc/.../task/.../status`核验真实VM PID/TID及NSpid、UID10001、native二进制hash。`hrtimer_start`按真实common_pid过滤，`sched_wakeup`按目标pid过滤，`sched_switch`按prev/next pid过滤；expire_entry/exit在IRQ中可能不带目标current PID，先记录这两类timer元数据，结束后按timer地址与启动代次关联。原始内核数据仅写本地0600、被Git忽略的文件，不采请求正文。
+
+准备和导出都在热窗外。收尾读取每CPU overrun/lost统计，关闭本次事件与实例，关闭文件后只删除精确owned instance；异常也执行同样清理，并比较顶层配置前后。任何丢失、映射不明确或清理失败都保留为不可判定/失败，不能补零。
+
+计划将原生deadline与`softexpires/expires → expire_entry事件时间戳 → sched_wakeup → switch-in → native observed`对齐。Linux 6.8的`expire_entry.now`来自该批timer处理的`basenow`快照，不是callback入口重新读取的时钟，单独保留而不用于代替事件时间戳；远端wake-list也允许wakeup发生在expire_exit之后。文本时间戳按整数解析并保留打印量化界，不伪造纳秒精度。[hrtimer实现](https://github.com/torvalds/linux/blob/v6.8/kernel/time/hrtimer.c)、[调度器实现](https://github.com/torvalds/linux/blob/v6.8/kernel/sched/core.c)。缺事件、地址复用或窗口不一致不能强行分账，也不以带追踪的延迟替代无追踪性能结果。
+
+第一次独立smoke在启用事件前因buffer大小精确校验失败，owner为`bb48444b6fa640c488952bc97bff423b`；没有进入热窗，不能记为timer结果。失败回执和重复cleanup均确认owned instance已删除、顶层配置未变。保留`trace-kernel-timer-control-20261015-smoke/`，不覆盖失败记录，先核对内核的buffer分配规则。
+
+独立`...-smoke-v2/`确认每CPU请求16384KiB，实际读回16387KiB，总65548KiB。校验限定4KiB页下`16384 ≤ actual < 16388`，并要求四CPU一致、total等于perCPU之和；实际值先持久化，越界仍在enable前失败。这只是诊断buffer的页取整容量界，不改变性能门槛。Linux 6.8 `trace.c`显示每CPU容量以字节右移10位读出、total累加各CPU读值；ring_buffer.c本次取源失败，不声称已核对其完整实现。[容量读写实现](https://github.com/torvalds/linux/blob/v6.8/kernel/trace/trace.c)。
+
+v2短smoke正常收集9196条事件，四CPU的overrun、commit overrun、dropped events均为零；退出及导出正常，owned instance已删除，顶层配置未变。现在按原预定只执行一轮60秒B条件内核诊断，短smoke不作为性能结果。
+
+同阶段只读检查发现VM仍有`k3d-local-server-0`与`perf-benchmark-e2e-ollama`两个自2026-10-13运行的容器，均未限制CPU集合或配额。一次`docker stats`快照分别为8.20%与0.00%的一核CPU、112与13个任务；这是单次负载快照，不能证明此前迟醒时的竞争，也不能称benchmark的CPU 1–3为独占资源。未暂停、停止或改配这些服务。
+
+## 私有内核事件的单轮结果
+
+预定60秒B条件收集正常完成，failure/confound为空，native与host正常退出；212029条事件、28435888字节原始trace，四CPU的overrun、commit overrun、dropped events均为零，导出hash与VM manifest一致。finish和cleanup均确认owned instance已删除、顶层配置未变；原始trace为0600且被Git忽略。`collected`仅表示收集完成，不是性能验收通过。
+
+| 原生探针 | 窗口内样本 | ≥5ms / >10ms | max / P99 ms |
+| --- | ---: | ---: | --- |
+| 10ms relative | 5572 | 5 / 2 | 15.836748 / 2.643823 |
+| 7ms absolute | 8568 | 7 / 1 | 14.134433 / 1.849624 |
+
+absolute格点账本为8568观测+3跳过=8571，无endcross或trailing skip，样本无丢失。带内核追踪的分布不能替代之前无追踪结果，也不能把本轮较低P99称作环境已稳定。
+
+两个最严重样本具有唯一的真实TID、`softexpires==native expected`、timer地址及启动代次匹配。下表均为墙钟区间，事件打印量化按每个时间戳±1微秒保守处理；不是物理CPU耗时。
+
+| 阶段 | relative tick1395 / ms | absolute tick2150 / ms |
+| --- | ---: | ---: |
+| native迟醒：observed−expected | 15.836748 | 14.134433 |
+| soft到hard期限：expires−softexpires | 0.050000 | 0.050000 |
+| hard期限到callback入口：C−H | 15.729990 | 13.994260 |
+| callback入口到成功wakeup：W−C | 0.003000 | 0.043000 |
+| wakeup到首次switch-in：S−W | 0.046000 | 0.028000 |
+| switch-in到native observed：O−S | 0.007758 | 0.019173 |
+
+两个恢复时间相差26.585微秒；主要迟发发生在timer期限已到、callback尚未进入的阶段，不是此次样本唤醒后的长时间可运行等待。absolute的wakeup晚于expire_exit，与远端wake-list语义一致，不强行归入callback内部。
+
+批处理基准`N`本身已分别晚于hard期限15.719161/13.977178ms，随后`C−N`仅10.829/17.082微秒。这进一步表明这两次主要迟发在该批timer基准取时前已经形成，不能把15ms归为记录到的callback内部处理耗时。其他尾部保留独立解释：例如absolute tick646总迟醒5.819464ms，其中wakeup到switch-in为3.304ms；不把所有尾部统称同一原因。
+
+同一时段四CPU已启用的事件流在`171488106813000→171488122674000 ns`之间有15.861ms共同空白，随后多个CPU记录highres tick callback。这与timer派发迟到相符，但只记录5类事件，不能由“所选事件为空”证明整个VM停止执行，也不能区分宿主vCPU派发与guest中断延迟。切入relative线程前的任务名为k3s，但该段wakeup到switch-in仅46微秒，不能据此把前面的15.7ms归因给k3d。
+
+本轮40个时钟桥样本各自有效，但before offset区间`[-983204164430486,-983204164166503] ns`与after区间`[-983204161864262,-983204161476042] ns`分离2.302241ms，固定offset总交集为空。driver保留`valid=false`及`cross_clock_correlation=indeterminate`；不能平均、插值补配宿主事件，宿主实际醒来/GC是否覆盖关键gap保持不可判定。guest native与instance mono事件仍可在guest同钟分析；instance clock依据是冻结helper写mono后读回`[mono]`的成功检查，manifest未独立保存该读回文本。
+
+证据在`benchmarks/reports/trace-kernel-timer-control-20261015/`。本轮没有修复生产调度，也没有新的环境稳定性通过证据；20RPS正式off/construct/export三组仍未启动，原门槛及历史失败全部保留。
+
+## 跨时钟限制与本机下一层证据边界
+
+只读核查确认宿主CPython 3.12.9的perf_counter/monotonic使用`mach_absolute_time()`，Linux使用`CLOCK_MONOTONIC`。Linux的MONOTONIC仍受NTP drift/phase校正影响，`adjustable=false`不意味着两台系统间具有固定offset。实验后一次无特权`adjtimex(modes=0)`读取显示freq为+7.271759ppm、status为STA_PLL|STA_NANO、残余offset为3.103326ms；已核对aarch64 UAPI/glibc结构体尺寸和偏移，仅查询，没有设置时钟。频率项单独约0.436ms/60s，当前残余相位也参与tick校正；这些是机制与当前状态证据，不能反推本轮历史2.302241ms分离的精确成因。[CPython实现](https://github.com/python/cpython/blob/v3.12.9/Python/pytime.c)、[Linux时间接口](https://docs.kernel.org/6.8/core-api/timekeeping.html)、[NTP相位校正](https://github.com/torvalds/linux/blob/v6.8/kernel/time/ntp.c)。未关闭NTP、切换正式测量时钟或用拟合offset补造关联。
+
+宿主仅有CommandLineTools，Xcode.app不存在，`xcrun --find xctrace`失败，不能使用已验证的Instruments System Trace。普通`ktrace info`失败；进一步仅执行`sudo -n /usr/bin/ktrace info`返回`sudo: a password is required`，没有输入密码、采集、enable/init或改配置。该工具的潜在采集使用全局Kdebug且Mach调度事件不受PID过滤限制，不能把它当成与Linux私有instance相同的无关进程隔离。guest可用tracer中没有irqsoff/preemptoff；timerlat/osnoise等会改变探测负载或调度语义，不直接作为原门槛替代验证。
+
+因此已定位到guest timer callback进入前的墙钟迟发，但尚不能在当前证据下区分host vCPU派发、guest中断派发及其具体触发因素。k3d仍是待检验的共享负载候选；其服务状态尚未改动，不将存在该服务本身当作因果证明。
+
+离线解析v2在`analysis-agent-v2-final/analysis.json`保存输入hash、逐样本timer代次、睡眠切出、成功wakeup与首次有效切入证据；14140条native样本均建立唯一链，两个最坏样本由独立原始行核对一致。解析器对缺少S睡眠切出、提前切入、跨CPU同量化时间首切入顺序不明、exit/rearm顺序不明分别保留不可用，不靠最近时间补配。self-test、smoke/完整离线分析与Ruff通过，v1证据保持原样。当前解析器SHA256为`bcfcd463801c5dbc059925691374b7d50b21455b502a6c62ca4cb2c66e947ac7`。
+
+本次新增工作限于诊断工具和报告；此前普通验证为`uv lock --check`通过、pytest 1796 passed / 47 skipped且无warning。后续提交授权前，末次`git diff --check`通过，无暂存内容，HEAD为`2e32a12cf09f19f2cb200b88d533d41e4462ba00`，当时按用户要求未commit、push。性能验收仍未完成。
