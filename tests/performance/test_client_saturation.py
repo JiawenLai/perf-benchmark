@@ -390,7 +390,8 @@ def test_reference_peer_isolates_otlp_and_closes_both_processes(tmp_path, monkey
             assert response.status == 200
         with pytest.raises(HTTPError) as error:
             urlopen(Request(server + "/v1/traces", data=b"not an inference request"), timeout=5)
-        assert error.value.code == 404
+        with error.value:
+            assert error.value.code == 404
         for name, (url, pid) in peers.items():
             with urlopen(url + "/control/stats", timeout=5) as response:
                 stats = json.load(response)

@@ -107,7 +107,6 @@ async def analyze_source(config, base, consume):
             loader = LoaderHost(loader_plugin, events=events)
             normalizer = NormalizationHost(
                 normalization_plugin,
-                run_id=run.id,
                 payloads=payloads,
                 events=events,
             )

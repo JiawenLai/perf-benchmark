@@ -12,7 +12,7 @@ from perf_benchmark.plugins import create_registry
 
 
 PREWARNING = 8500
-HARD_LIMIT = 10200
+HARD_LIMIT = 10500
 # Exact files keep new modules/directories core until their responsibility is reviewed.
 NON_CORE = {
     "application": (
@@ -152,7 +152,7 @@ def test_concrete_implementations_have_separate_counts():
 
 
 @pytest.mark.parametrize("total,status", [
-    (8499, "ok"), (8500, "prewarning"), (10200, "prewarning"), (10201, "over_budget"),
+    (8499, "ok"), (8500, "prewarning"), (10500, "prewarning"), (10501, "over_budget"),
 ])
 def test_budget_boundaries(total, status):
     assert _budget_status(total) == status

@@ -135,7 +135,6 @@ async def _normalize_first(
     )
     stream = NormalizationHost(
         normalizer(parser(normalization_settings)),
-        run_id=run.id,
         payloads=payloads,
         events=events,
     ).transform(source, normalization_ctx)

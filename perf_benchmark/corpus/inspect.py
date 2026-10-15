@@ -78,7 +78,7 @@ async def _preparation_audit(source, base_dir: Path) -> dict[str, object]:
         scope.callback(payloads.close)
         loaded = await LoaderHost(loader, events=events).open(LoaderContext(base_dir, cancellation))
         scope.push_async_callback(loaded.close)
-        normalized = NormalizationHost(normalizer, run_id="dataset-inspect", payloads=payloads, events=events).transform(
+        normalized = NormalizationHost(normalizer, payloads=payloads, events=events).transform(
             loaded, NormalizationContext(base_dir, cancellation))
         scope.push_async_callback(normalized.aclose)
         before = _Distribution()

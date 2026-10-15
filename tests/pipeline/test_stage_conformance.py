@@ -1,6 +1,7 @@
 """Public-contract conformance and replaceability test for all eight Stages."""
 
 from operator import setitem
+from hashlib import sha256
 from typing import Any, cast
 from perf_benchmark.pipeline.contracts.executor import PreparedAttempt
 
@@ -53,6 +54,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, p
 
 class _RawSource:
     schema = pa.schema([pa.field("prompt", pa.string(), nullable=False)])
+    fingerprint = sha256(pa.RecordBatch.from_pylist([{"prompt": "hello"}], schema=schema).serialize().to_pybytes()).hexdigest()
 
     def batches(self):
         yield pa.RecordBatch.from_pylist([{"prompt": "hello"}], schema=self.schema)

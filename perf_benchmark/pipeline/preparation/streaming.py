@@ -9,12 +9,12 @@ from dataclasses import asdict, dataclass, fields, replace
 import json
 from itertools import chain, groupby
 from functools import cached_property
-import sys
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol, cast
 
 import pyarrow as pa
+from filelock import AsyncFileLock
 
 from perf_benchmark.core.causal import CausalNode, validate_graph
 from perf_benchmark.core.models import (
@@ -61,6 +61,7 @@ from perf_benchmark.pipeline.contracts.selector import (
     SelectorPlugin,
 )
 from perf_benchmark.pipeline.preparation.datasets import LoaderHost
+from perf_benchmark.pipeline.preparation.cache import PreparedCache, cache_key, in_worker
 from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.resources import own
 
@@ -86,12 +87,10 @@ class NormalizationHost:
         self,
         plugin: NormalizationPlugin,
         *,
-        run_id: str,
         payloads: BlobStore,
         events: _EventSink,
     ) -> None:
         self._plugin = plugin
-        self._run_id = run_id
         self._payloads = payloads
         self._events = events
 
@@ -112,7 +111,6 @@ class NormalizationHost:
                     batch,
                     tokenizer,
                     self._payloads,
-                    self._run_id,
                 )
             except RecordNormalizationError as exc:
                 await self._events.emit(
@@ -140,7 +138,6 @@ def _prepare_normalized_batch(
     batch: pa.RecordBatch,
     tokenizer: _TokenizerState,
     payloads: BlobStore,
-    run_id: str,
 ) -> list[dict[str, object]]:
     if SOURCE_ORDER_COLUMN not in batch.schema.names:
         raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
@@ -162,7 +159,7 @@ def _prepare_normalized_batch(
     for draft in resolved:
         assert draft.source_order is not None
         try:
-            rows.append(_normalized_row(draft, run_id, payloads))
+            rows.append(_normalized_row(draft, payloads))
         except BaseException as exc:
             raise RecordNormalizationError(draft.source_order, exc) from exc
     return rows
@@ -235,7 +232,6 @@ def _resolve_draft_tokens(
 
 def _normalized_row(
     draft: TurnDraft,
-    run_id: str,
     payloads: BlobStore,
 ) -> dict[str, object]:
     assert draft.source_order is not None
@@ -247,8 +243,8 @@ def _normalized_row(
     }
     row = {
         "source_order": draft.source_order,
-        "session_id": f"{run_id}:{draft.session_id}",
-        "turn_id": f"{run_id}:{draft.turn_id}",
+        "session_id": draft.session_id,
+        "turn_id": draft.turn_id,
         "turn_order_key": draft.turn_order_key,
         "input_kind": draft.input_kind,
         "context_mode": draft.context_mode,
@@ -518,47 +514,60 @@ class PreparedCorpus:
         ctx: RunContext,
         lifecycle,
     ) -> None:
-        resources = AsyncExitStack()
-        try:
-            plugins = {stage: ctx.binding(stage).plugin for stage in _DATA_STAGES}
-            for stage, contract in zip(_DATA_STAGES, (LoaderPlugin, NormalizationPlugin, SelectorPlugin)):
-                if not isinstance(plugins[stage], contract):
-                    raise TypeError(f"bound {stage} does not implement {contract.__name__}")
-            loader = LoaderHost(cast(LoaderPlugin, plugins["loader"]), events=ctx.events)
-            normalizer = NormalizationHost(
-                cast(NormalizationPlugin, plugins["normalization"]),
-                run_id=run.id,
-                payloads=ctx.payloads,
-                events=ctx.events,
-            )
-            selector = SelectorHost(cast(SelectorPlugin, plugins["selector"]), events=ctx.events)
-            await lifecycle.start("loader")
-            source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
-            own(resources, source.close)
-            await lifecycle.start("normalization")
-            normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation, ctx.seed))
-            own(resources, normalized.aclose)
-            await lifecycle.start("selector")
-            selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
-            run.counts.update(selected.counts)
-            run.counts["source_rows"] = source.rows_read
-            ctx.payloads.seal()
-            plans: tuple[_SessionPlan, ...] = ()
-            if not ctx.cancellation.is_cancelled():
-                plans = await asyncio.to_thread(
-                    _decode_session_plans,
-                    selected.batches,
+        async with AsyncExitStack() as resources:
+            try:
+                plugins = {stage: ctx.binding(stage).plugin for stage in _DATA_STAGES}
+                for stage, contract in zip(_DATA_STAGES, (LoaderPlugin, NormalizationPlugin, SelectorPlugin)):
+                    if not isinstance(plugins[stage], contract):
+                        raise TypeError(f"bound {stage} does not implement {contract.__name__}")
+                loader = LoaderHost(cast(LoaderPlugin, plugins["loader"]), events=ctx.events)
+                normalizer = NormalizationHost(
+                    cast(NormalizationPlugin, plugins["normalization"]),
+                    payloads=ctx.payloads,
+                    events=ctx.events,
                 )
-            await lifecycle.finish(*_DATA_STAGES,
-                                   outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
-            self.plans = plans
-            self.turn_count = sum(len(plan.turns) for plan in plans)
-            self.max_graph_branches = _validate_causal_plans(plans)
-        except BaseException as exc:
-            await lifecycle.finish(*_DATA_STAGES, outcome="failed", error=f"{type(exc).__name__}: {exc}")
-            raise
-        finally:
-            await resources.__aexit__(*sys.exc_info())
+                selector = SelectorHost(cast(SelectorPlugin, plugins["selector"]), events=ctx.events)
+                await lifecycle.start("loader")
+                source = await loader.open(LoaderContext(ctx.base_dir, ctx.cancellation))
+                own(resources, source.close)
+                await lifecycle.start("normalization")
+                await lifecycle.start("selector")
+                if ctx.cancellation.is_cancelled():
+                    ctx.payloads.seal()
+                    await lifecycle.finish(*_DATA_STAGES, outcome="cancelled")
+                    return
+                key = await in_worker(cache_key, ctx, source)
+                cache = PreparedCache(key)
+                await in_worker(lambda: cache.path.parent.mkdir(parents=True, exist_ok=True))
+                async with AsyncFileLock(str(cache.path) + ".lock"):
+                    cached = await in_worker(cache.read)
+                    run.metadata["preparation_cache"] = {"hit": cached is not None}
+                    if cached is not None:
+                        await in_worker(ctx.payloads.restore, cache.path / "payloads.blob")
+                        selected = SelectedDataset(*cached)
+                    else:
+                        normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation, ctx.seed))
+                        own(resources, normalized.aclose)
+                        selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
+                        run.counts["source_rows"] = source.rows_read
+                        ctx.payloads.seal()
+                    run.counts.update(selected.counts)
+                    plans: tuple[_SessionPlan, ...] = ()
+                    if not ctx.cancellation.is_cancelled():
+                        plans = await in_worker(_decode_session_plans, selected.batches)
+                    self.max_graph_branches = _validate_causal_plans(plans)
+                    if cached is None and not ctx.cancellation.is_cancelled():
+                        if await in_worker(cache_key, ctx, source) != key:
+                            raise ValueError("preparation inputs changed while building the cache")
+                        await in_worker(cache.publish, ctx.payloads, selected.batches, run.counts, ctx.cancellation)
+                await lifecycle.finish(*_DATA_STAGES,
+                                       outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
+                self.plans = plans
+                self.turn_count = sum(len(plan.turns) for plan in plans)
+            except BaseException as exc:
+                outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) and ctx.cancellation.is_cancelled() else "failed"
+                await lifecycle.finish(*_DATA_STAGES, outcome=outcome, error=f"{type(exc).__name__}: {exc}")
+                raise
 
     @property
     def session_count(self) -> int:

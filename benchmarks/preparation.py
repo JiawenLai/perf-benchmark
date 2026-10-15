@@ -35,6 +35,7 @@ class TimedSource:
     def __init__(self, source):
         self.source = source
         self.schema = source.schema
+        self.fingerprint = source.fingerprint
         self.read_seconds = 0.0
 
     async def close(self):
@@ -104,10 +105,37 @@ async def measure(args):
     source = None
     started = perf_counter()
     try:
+        if args.prepared_cache_dir is not None:
+            from perf_benchmark.pipeline.preparation import cache
+
+            cache.cache_root = lambda: args.prepared_cache_dir.resolve()
+
+            class Lifecycle:
+                async def start(self, stage):
+                    pass
+
+                async def finish(self, *stages, **data):
+                    pass
+
+            corpus = PreparedCorpus(ctx.payloads)
+            await corpus.prepare(run, ctx, Lifecycle())
+            prepared_at = perf_counter()
+            sessions = corpus.materialize_sessions(Trial(id=run.id + ":benchmark-trial"))
+            finished = perf_counter()
+            return {
+                "cache_hit": run.metadata["preparation_cache"]["hit"],
+                "counts": run.counts,
+                "selected_sessions": len(sessions),
+                "selected_turns": sum(len(session.turns) for session in sessions),
+                "prepare_s": prepared_at - started,
+                "materialize_s": finished - prepared_at,
+                "total_s": finished - started,
+                "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                / (1024**2 if sys.platform == "darwin" else 1024),
+            }
         loader = LoaderHost(loader_plugin, events=events)
         normalizer = NormalizationHost(
             normalization_plugin,
-            run_id=run.id,
             payloads=ctx.payloads,
             events=events,
         )
@@ -169,4 +197,6 @@ if __name__ == "__main__":
     parser.add_argument("--cache-state", required=True, choices=("miss", "hit"))
     parser.add_argument("--batch-rows", type=int, default=32)
     parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--prepared-cache-dir", type=Path,
+                        help="Measure the production PreparedCorpus path using this persistent cache")
     print(json.dumps(asyncio.run(measure(parser.parse_args()))))

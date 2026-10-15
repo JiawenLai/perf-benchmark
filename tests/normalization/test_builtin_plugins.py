@@ -3,6 +3,7 @@ from __future__ import annotations
 from perf_benchmark.pipeline.context import NormalizationContext
 
 import json
+from hashlib import sha256
 
 import pyarrow as pa
 import pytest
@@ -55,6 +56,7 @@ _PARSERS = {
 class _Source:
     def __init__(self, records):
         self.records = records
+        self.fingerprint = sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
 
     @property
     def schema(self):
@@ -80,7 +82,6 @@ async def _normalize(plugin_type, records, run_context, tokenizer_path=None, set
     rows = []
     host = NormalizationHost(
         plugin,
-        run_id=run.id,
         payloads=ctx.payloads,
         events=ctx.events,
     )

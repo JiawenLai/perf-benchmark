@@ -33,6 +33,7 @@ class _HostedDatasetSource:
         self._ctx = ctx
         self._events = events
         self._raw_schema = raw.schema
+        self._fingerprint = raw.fingerprint
         self._consumed = False
         self._closed = False
         self.rows_read = 0
@@ -40,6 +41,10 @@ class _HostedDatasetSource:
     @property
     def schema(self) -> pa.Schema:
         return self._raw_schema.append(pa.field(SOURCE_ORDER_COLUMN, pa.int64(), False))
+
+    @property
+    def fingerprint(self) -> str:
+        return self._fingerprint
 
     async def batches(self) -> AsyncIterator[pa.RecordBatch]:
         if self._consumed:
@@ -94,6 +99,8 @@ class LoaderHost:
                 raise ValueError(
                     f"loader data contains reserved column {SOURCE_ORDER_COLUMN}"
                 )
+            if not isinstance(raw.fingerprint, str) or not raw.fingerprint.strip():
+                raise TypeError("loader source fingerprint must be a non-empty string")
         except BaseException:
             await raw.close()
             raise

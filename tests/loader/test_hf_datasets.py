@@ -81,6 +81,33 @@ async def test_hf_cache_refreshes_after_local_source_change(tmp_path, run_contex
     assert second[0]["question"] == "second"
 
 
+async def test_hf_fingerprint_is_available_before_reading_and_tracks_source(tmp_path, run_context) -> None:
+    path = tmp_path / "data.jsonl"
+    settings = {
+        "dataset": "json", "data_files": [str(path)], "split": "train",
+        "cache_dir": str(tmp_path / "cache"),
+    }
+
+    async def fingerprint(batch_rows):
+        selected = {**settings, "batch_rows": batch_rows}
+        run_ctx = run_context("loader", selected, Run(name="fingerprint"))
+        source = await LoaderHost(
+            HFDatasetsLoader(parse_settings(selected)), events=run_ctx.events,
+        ).open(LoaderContext(run_ctx.base_dir, run_ctx.cancellation))
+        try:
+            assert source.rows_read == 0
+            assert isinstance(source.fingerprint, str) and source.fingerprint
+            return source.fingerprint
+        finally:
+            await source.close()
+
+    path.write_text('{"question":"first"}\n')
+    first = await fingerprint(1)
+    assert await fingerprint(128) == first
+    path.write_text('{"question":"changed source"}\n')
+    assert await fingerprint(1) != first
+
+
 async def test_hf_datasets_caches_multiline_json_objects_with_mixed_content(
     tmp_path, run_context, monkeypatch
 ) -> None:

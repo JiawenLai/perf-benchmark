@@ -88,7 +88,7 @@ selected rows 一次性解码、校验为不可变 `SessionPlan/TurnPlan`，随�
 
 ## BlobStore 与 PreparedCorpus
 
-BlobStore 是一次性 append-only 临时存储：
+BlobStore 在首次准备时是 append-only 临时存储，缓存命中时直接绑定已发布文件的只读 mmap：
 
 ```text
 append(bytes) -> PayloadRef(offset, length)
@@ -98,7 +98,10 @@ close()        -> close mmap and temporary file
 ```
 
 它没有异步 writer、response writer、temporary writer、per-session release、分块协议或 `fsync`。
-文件数量不是外部契约；当前实现使用系统临时文件。请求和 recorded response 可以位于同一 blob。
+文件数量不是外部契约；首次构建使用系统临时文件。请求和 recorded response 可以位于同一 blob。
+完整准备成功后将 selected Arrow metadata 与 sealed 正文原子发布为设备本地缓存。不同 Run
+命中时不重新规范化或计算 token，分别打开自己的只读 mmap；close 只关闭当前句柄，不删除
+共享缓存。缓存身份、失效和生命周期见[跨 Run 准备缓存](prepared-input-cache.md)。
 
 `PreparedCorpus` 是 preparation 的公开边界，持有 sealed BlobStore 和不可变 plans。每个 Trial
 从同一组 plans 获取可重放的 `SessionStream`，在 Scheduler 取值时才构造当前轻量

@@ -3,6 +3,7 @@ from __future__ import annotations
 from perf_benchmark.pipeline.context import NormalizationContext
 
 import json
+from hashlib import sha256
 from collections.abc import Iterator
 from unittest.mock import AsyncMock
 
@@ -24,6 +25,7 @@ from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
 class _Source:
     def __init__(self, rows):
         self.rows = rows
+        self.fingerprint = sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
     @property
     def schema(self):
@@ -58,7 +60,7 @@ async def test_normalization_emits_metadata_and_appends_bodies(run_context) -> N
         ]
     )
     host = NormalizationHost(
-        Normalization({}), run_id=run.id, payloads=run_ctx.payloads, events=run_ctx.events
+        Normalization({}), payloads=run_ctx.payloads, events=run_ctx.events
     )
     batches = [batch async for batch in host.transform(source, ctx)]
 
@@ -90,7 +92,7 @@ async def test_normalization_reports_bad_source_record(run_context) -> None:
     run_ctx = run_context("normalization", {}, run)
     ctx = NormalizationContext(run_ctx.base_dir, run_ctx.cancellation)
     stream = NormalizationHost(
-        Normalization({}), run_id=run.id, payloads=run_ctx.payloads, events=run_ctx.events
+        Normalization({}), payloads=run_ctx.payloads, events=run_ctx.events
     ).transform(
         _Source([{"value": "bad", SOURCE_ORDER_COLUMN: 7}]), ctx
     )
@@ -108,7 +110,7 @@ async def test_invalid_draft_integer_reports_source_record(turn_order, run_conte
     run = Run(name="invalid-draft-integer")
     run_ctx = run_context("normalization", {}, run)
     events = AsyncMock()
-    host = NormalizationHost(Normalization({}), run_id=run.id,
+    host = NormalizationHost(Normalization({}),
                              payloads=run_ctx.payloads, events=events)
     with pytest.raises(ValueError, match="turn_order_key must be a non-negative integer"):
         _ = [batch async for batch in host.transform(
@@ -135,7 +137,7 @@ async def test_source_headers_are_separate_payloads_and_not_plugin_records(run_c
     ]
     run = Run(name="source-headers")
     run_ctx = run_context("normalization", {}, run)
-    host = NormalizationHost(Normalization({}), run_id=run.id,
+    host = NormalizationHost(Normalization({}),
                              payloads=run_ctx.payloads, events=run_ctx.events)
     batches = [batch async for batch in host.transform(
         _Source(rows), NormalizationContext(run_ctx.base_dir, run_ctx.cancellation))]

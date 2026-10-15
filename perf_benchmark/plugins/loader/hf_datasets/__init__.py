@@ -127,6 +127,7 @@ class HFDatasetsLoader(LoaderPlugin):
 
 class _HFDatasetSource:
     def __init__(self, dataset, batch_rows: int) -> None:
+        self._fingerprint = dataset._fingerprint
         self._dataset = dataset.with_format("arrow")
         self._batch_rows = batch_rows
         self._schema = dataset.features.arrow_schema
@@ -135,6 +136,10 @@ class _HFDatasetSource:
     @property
     def schema(self) -> pa.Schema:
         return self._schema
+
+    @property
+    def fingerprint(self) -> str:
+        return self._fingerprint
 
     def batches(self) -> Iterator[pa.RecordBatch]:
         for value in self._dataset.iter(batch_size=self._batch_rows):

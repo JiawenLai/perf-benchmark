@@ -1,5 +1,6 @@
 from typing import Any, cast
 from collections import Counter
+from hashlib import sha256
 
 import pyarrow as pa
 import pytest
@@ -38,6 +39,7 @@ def pipeline_resources(*, fail=None, cancel=None):
 
     class Source:
         schema = pa.schema([pa.field("value", pa.int64(), nullable=False)])
+        fingerprint = sha256(pa.RecordBatch.from_pylist([{"value": 1}], schema=schema).serialize().to_pybytes()).hexdigest()
 
         def batches(self):
             yield pa.RecordBatch.from_pylist([{"value": 1}], schema=self.schema)

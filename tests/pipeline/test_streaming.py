@@ -213,6 +213,7 @@ async def test_preparation_failure_closes_blob_store(run_context) -> None:
 
     class Source:
         schema = pa.schema([pa.field("value", pa.string())])
+        fingerprint = "test-failing-source"
 
         def batches(self):
             yield pa.record_batch([["bad"]], schema=self.schema)

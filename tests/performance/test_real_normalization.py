@@ -120,7 +120,6 @@ async def _consume(
         loader = LoaderHost(loader_plugin, events=events)
         normalizer = NormalizationHost(
             normalization_plugin,
-            run_id=run.id,
             payloads=context.payloads,
             events=events,
         )

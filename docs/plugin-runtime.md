@@ -79,6 +79,13 @@ class LoaderPlugin:
     async def open(self, ctx: LoaderContext) -> RawBatchSource: ...
 ```
 
+`RawBatchSource` 和 Host 暴露的 `DatasetSource` 必须提供非空字符串 `fingerprint`，表示当前
+打开的源数据快照；源数据、顺序或解释方式变化必须改变身份。HF Loader 直接使用已准备
+Dataset 的指纹，不自行推断 Hub 版本。Host 启动时验证该值。完整数据准备按此身份、三个
+Stage 配置、seed、tokenizer 资产和实现身份跨 Run 缓存；命中时不调用 Normalization 的
+`prepare/normalize_batch` 或 Selector。Normalization/Selected 的 session_id、turn_id 是源身份，
+实际执行身份仍由当前 Trial 构造。扩展必须使这些转换只依赖显式配置、源快照和 seed。
+
 Plugin 拥有具体数据源、文件/Hub 解析、cache、split 和 `batch_rows`。返回的同步
 `RawBatchSource` 提供 `schema`、`batches()` 和 `close()`。
 

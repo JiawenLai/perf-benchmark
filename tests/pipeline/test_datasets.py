@@ -1,3 +1,4 @@
+from hashlib import sha256
 from pathlib import Path
 
 import pyarrow as pa
@@ -25,6 +26,7 @@ class _RawSource:
             pa.record_batch([["a", "b"]], schema=self.schema),
             pa.record_batch([["c"]], schema=self.schema),
         )
+        self.fingerprint = sha256(b"".join(batch.serialize().to_pybytes() for batch in self._batches)).hexdigest()
         self.closed = False
 
     def batches(self):
@@ -66,6 +68,7 @@ async def test_loader_host_adds_global_source_order_and_consumes_once(
     events = _Events()
     raw = _RawSource()
     source = await LoaderHost(_Loader(raw), events=events).open(_context())
+    assert source.fingerprint == raw.fingerprint
 
     batches = [batch async for batch in source.batches()]
 
@@ -81,6 +84,31 @@ async def test_loader_host_adds_global_source_order_and_consumes_once(
         await anext(source.batches())
     await source.close()
     assert raw.closed
+
+
+@pytest.mark.parametrize("fingerprint", [None, "", "  ", 1, b"digest"])
+async def test_loader_host_rejects_invalid_fingerprint_and_closes_source(fingerprint) -> None:
+    raw = _RawSource()
+    raw.fingerprint = fingerprint
+    with pytest.raises(TypeError, match="fingerprint must be a non-empty string"):
+        await LoaderHost(_Loader(raw), events=_Events()).open(_context())
+    assert raw.closed
+
+
+async def test_loader_host_requires_fingerprint_and_closes_source() -> None:
+    raw = _RawSource()
+    del raw.fingerprint
+    with pytest.raises(AttributeError, match="fingerprint"):
+        await LoaderHost(_Loader(raw), events=_Events()).open(_context())
+    assert raw.closed
+
+
+def test_raw_source_fingerprint_tracks_arrow_content() -> None:
+    first = _RawSource()
+    same = _RawSource()
+    changed = _RawSource((pa.record_batch([["different"]], schema=first.schema),))
+    assert first.fingerprint == same.fingerprint
+    assert first.fingerprint != changed.fingerprint
 
 
 async def test_loader_host_rejects_reserved_column_and_schema_drift() -> None:

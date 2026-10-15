@@ -113,6 +113,12 @@ request_parameters，并发与重试仍由 Scheduler 管理。其余事件通过
 
 本地结构化文件默认由 Hugging Face Datasets 在 benchmark 开始前完成解析和 Arrow cache
 构建。第二次读取相同文件和 loader settings 时复用 HF cache；本地文件 prepare 不联网。
+同一设备的不同 Run 还会自动复用准备缓存：数据源、Loader/Normalization/Selector 配置、seed、
+tokenizer 资产及实现未变化时，直接读取已选 metadata 并以只读 mmap 打开正文，跳过逐条读取、
+规范化、tokenizer 初始化和选择。命中情况记录在 Run metadata 的 `preparation_cache.hit`。
+源数据身份仍通过 Loader 打开后取得，不会缓存实际请求结果或服务端指标。
+缓存目录为系统用户缓存下的 `perf-benchmark/prepared/v1`，不随 Run 结束删除；详见
+[跨 Run 准备缓存](docs/prepared-input-cache.md)。
 Loader 可以指定唯一的缓存目录：
 
 ```yaml

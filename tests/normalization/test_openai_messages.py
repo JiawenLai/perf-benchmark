@@ -3,6 +3,7 @@ from __future__ import annotations
 from perf_benchmark.pipeline.context import NormalizationContext, SelectorContext
 
 import json
+from hashlib import sha256
 
 import pyarrow as pa
 import pytest
@@ -26,6 +27,7 @@ from perf_benchmark.plugins.selector.token_length import (
 class _Source:
     def __init__(self, batches):
         self.values = batches
+        self.fingerprint = sha256(json.dumps(batches, sort_keys=True).encode()).hexdigest()
 
     @property
     def schema(self):
@@ -62,7 +64,6 @@ async def _normalize(records, run_context, settings=None, *, batches=False):
     rows = []
     host = NormalizationHost(
         OpenAIMessagesNormalization(parse_settings(values)),
-        run_id=run.id,
         payloads=ctx.payloads,
         events=ctx.events,
     )

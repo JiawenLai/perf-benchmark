@@ -11,14 +11,30 @@ import logging
 from pathlib import Path
 
 
+def resolve_tokenizer_path(path, *, base_dir=Path(".")):
+    if not path:
+        raise ValueError("tokenizer path is required")
+    path = Path(path).expanduser()
+    resolved = (path if path.is_absolute() else Path(base_dir) / path).resolve()
+    if not resolved.is_dir():
+        raise ValueError("tokenizer path must be an existing local directory")
+    return resolved
+
+
+def tokenizer_assets(path, *, base_dir=Path(".")):
+    """Identify local tokenizer files without loading the tokenizer runtime."""
+    path = resolve_tokenizer_path(path, base_dir=base_dir)
+    files = {}
+    for item in sorted(path.rglob("*")):
+        if item.is_file() and item.suffix in {".json", ".jinja", ".model", ".txt"}:
+            with item.open("rb") as stream:
+                files[str(item.relative_to(path))] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"path": str(path), "files": files}
+
+
 class ModelTokenizer:
     def __init__(self, path, *, base_dir=Path("."), template_options=None):
-        if not path:
-            raise ValueError("tokenizer path is required")
-        path = Path(path).expanduser()
-        self.path = (path if path.is_absolute() else Path(base_dir) / path).resolve()
-        if not self.path.is_dir():
-            raise ValueError("tokenizer path must be an existing local directory")
+        self.path = resolve_tokenizer_path(path, base_dir=base_dir)
         self.options = dict(template_options or {})
         if set(self.options) - {"add_generation_prompt", "enable_thinking"} or not all(isinstance(value, bool) for value in self.options.values()):
             raise ValueError("template_options supports only boolean add_generation_prompt/enable_thinking")
@@ -98,11 +114,7 @@ class ModelTokenizer:
 
     @cached_property
     def identity(self):
-        files = {}
-        for item in sorted(self.path.rglob("*")):
-            if item.is_file() and item.suffix in {".json", ".jinja", ".model", ".txt"}:
-                with item.open("rb") as stream:
-                    files[str(item.relative_to(self.path))] = hashlib.file_digest(stream, "sha256").hexdigest()
+        files = tokenizer_assets(self.path)["files"]
         template = hashlib.sha256(self.template.encode()).hexdigest() if self._tokenizer.chat_template else None
         return {"files": files, "template": template, "template_options": self.options}
 

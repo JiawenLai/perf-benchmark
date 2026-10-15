@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import mmap
+import os
+import shutil
 import tempfile
 import weakref
 
@@ -55,6 +58,35 @@ class BlobStore:
             )
         if self._mapping is not None:
             _sealed_mappings.add(self._mapping)
+        self._sealed = True
+
+    def export(self, path: str | os.PathLike[str]) -> None:
+        """Copy sealed payloads to a persistent file with bounded memory."""
+        self._ensure_open()
+        if not self._sealed:
+            raise RuntimeError("blob store is not sealed")
+        self._stream.seek(0)
+        with open(path, "wb") as destination:
+            shutil.copyfileobj(self._stream, destination, length=1024 * 1024)
+
+    def restore(self, path: str | os.PathLike[str]) -> None:
+        """Bind a new empty store to an existing immutable payload file."""
+        self._ensure_open()
+        if self._size or self._sealed:
+            raise RuntimeError("blob store must be empty and unsealed")
+        with ExitStack() as resources:
+            stream = resources.enter_context(open(path, "rb"))
+            size = os.fstat(stream.fileno()).st_size
+            mapping = None
+            if size:
+                mapping = mmap.mmap(stream.fileno(), size, access=mmap.ACCESS_READ)
+                resources.callback(mapping.close)
+                _sealed_mappings.add(mapping)
+            self._stream.close()
+            resources.pop_all()
+        self._stream = stream
+        self._size = size
+        self._mapping = mapping
         self._sealed = True
 
     def view(self, ref: PayloadRef) -> memoryview:

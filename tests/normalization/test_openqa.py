@@ -1,6 +1,7 @@
 
 from perf_benchmark.pipeline.context import NormalizationContext
 import json
+from hashlib import sha256
 
 import pyarrow as pa
 
@@ -18,6 +19,7 @@ from perf_benchmark.plugins.normalization.openqa import (
 class _Source:
     def __init__(self, records):
         self.records = records
+        self.fingerprint = sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
 
     @property
     def schema(self):
@@ -65,7 +67,6 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
 
     host = NormalizationHost(
         OpenQANormalization(parse_settings({"tokenizer_path": str(tokenizer_path)})),
-        run_id=run.id,
         payloads=ctx.payloads,
         events=ctx.events,
     )
@@ -82,7 +83,7 @@ async def test_normalization_reads_one_source_ref_and_writes_canonical_payload(
     )
 
     assert batches[0].schema.equals(NORMALIZED_SCHEMA)
-    assert rows[0]["session_id"] == f"{run.id}:sample"
+    assert rows[0]["session_id"] == "sample"
     assert rows[0]["estimated_input_tokens"] == 3
     assert rows[0]["reference_output_tokens"] == 2
     assert json.loads(first) == {
