@@ -59,20 +59,65 @@ def error_snapshot():
             if address.family == socket.AF_INET})
     except Exception as error:
         value["source_inspection_error"] = type(error).__name__
+    port_range = None
     try:
         if sys.platform == "linux":
-            states = Counter(item.status for item in psutil.net_connections(kind="tcp"))
+            raw_range = Path("/proc/sys/net/ipv4/ip_local_port_range").read_text()
+        elif sys.platform == "darwin":
+            raw_range = subprocess.run(
+                ["sysctl", "-n", "net.inet.ip.portrange.first", "net.inet.ip.portrange.last"],
+                check=True, capture_output=True, text=True, timeout=2).stdout
+        else:
+            raise NotImplementedError("Ephemeral port range supports Darwin and Linux")
+        first, last = map(int, raw_range.split())
+        if not 1 <= first <= last <= 65535:
+            raise ValueError("invalid ephemeral port range")
+        port_range = first, last
+        value["ephemeral_port_range"] = [first, last]
+    except Exception as error:
+        value["ephemeral_port_usage_error"] = type(error).__name__
+    try:
+        sample_started = perf_counter_ns()
+        ipv4_ports = []
+        if sys.platform == "linux":
+            connections = psutil.net_connections(kind="tcp")
+            states = Counter(item.status for item in connections)
+            ipv4_ports = [(item.laddr.port, item.status) for item in connections
+                          if item.family == socket.AF_INET and item.laddr]
         elif sys.platform == "darwin":
             result = subprocess.run(["netstat", "-an", "-p", "tcp"], check=True,
                                     capture_output=True, text=True, timeout=2)
             states = Counter()
             for line in result.stdout.splitlines():
                 fields = line.split()
-                if len(fields) >= 6 and fields[0] in {"tcp4", "tcp6"}:
+                if fields and fields[0] in {"tcp4", "tcp6"}:
+                    if len(fields) < 6:
+                        raise ValueError("incomplete TCP snapshot row")
                     states[fields[5]] += 1
+                    if fields[0] == "tcp4":
+                        _, separator, port = fields[3].rpartition(".")
+                        if not separator:
+                            raise ValueError("invalid local TCP endpoint")
+                        if port != "*":
+                            number = int(port)
+                            if not 0 <= number <= 65535:
+                                raise ValueError("invalid local TCP port")
+                            ipv4_ports.append((number, fields[5]))
         else:
             raise NotImplementedError("TCP snapshot supports Darwin and Linux")
         value["system_tcp_states"] = dict(states)
+        if port_range is not None:
+            first, last = port_range
+            selected = [(port, state) for port, state in ipv4_ports if first <= port <= last]
+            distinct = len({port for port, _ in selected})
+            value["system_tcp_ipv4_ephemeral_ports"] = {
+                "scope": "system TCP/IPv4 local-port visibility, not allocator availability",
+                "sample_started_ns": sample_started, "sample_finished_ns": perf_counter_ns(),
+                "range": [first, last], "range_size": last - first + 1,
+                "tcp_entries_in_range": len(selected), "distinct_local_ports": distinct,
+                "distinct_local_port_fraction": distinct / (last - first + 1),
+                "states": dict(Counter(state for _, state in selected)),
+            }
     except Exception as error:
         value["socket_counts_error"] = type(error).__name__
     return value

@@ -364,3 +364,115 @@ timer 代次、整数时间解析、唯一事件链、正式指标及门槛仍�
 
 原始性能失败、预热资格、置信区间和数值门槛全部保留；本次没有更改共享服务、系统权限或调度配置，
 没有 commit、push。
+
+## 2026-10-16：固定预算复查与失败现场补齐
+
+本轮从 `6e9860fa` 继续，只修改失败后的连接诊断与对应测试，不修改生产 Scheduler、
+Executor、正式计时或指标公式。全部失败保留，原数值门槛不变；没有自动重试或补样。
+
+### Errno 49：固定连接探针与现场证据
+
+预先固定 uvloop 256 次、asyncio 256 次 fresh `POST /control/start`，使用同一个本轮独占
+Go fixture，每次创建新客户端，组内遇首个错误即停止并保留。实际两组各 256/256 成功，
+各有 256 个不同源端口；512 个 socket 初态均为 `0.0.0.0:0`，未设置 source bind，
+没有复现历史 Errno 49。fixture 的 source/binary hash、PID、启动 URL、退出与清理均有记录。
+本次 512 个成功不能解释历史单次失败，也不覆盖所有 fixture 启动或系统压力状态。
+
+已有失败快照只保存 FD、源地址和 TCP 状态总数，缺少临时端口范围及去重端口压力。
+新增证据只在原请求失败后通过已有后台线程采集：
+
+- Darwin 读取默认端口范围与原生 netstat；Linux 复用 proc 和已有 psutil。
+- 范围独立保存；socket 列表采集失败不会丢弃已经取得的范围。
+- 保存采样起止、范围内 TCP/IPv4 条目数、不同本地端口数及状态，不把重复端口或 IPv6 条目
+  混为不同 IPv4 端口。失败、格式异常和权限不足明确保留错误，不填零。
+
+先以反例复现缺字段，再验证修复；22 项 startup 严格警告检查及 1 项真实 worker 转交检查通过。
+真实 read-timeout 还确认原有 OSError 分支已经覆盖 TimeoutError，没有新增冗余捕获分支。
+
+单次关闭自有 listener 的负例保留 `ECONNREFUSED / errno 61`，没有冒充历史 errno 49。
+其失败后的真实快照读到默认范围 49152–65535、16384 个端口，范围内可见 159 条 IPv4 TCP、
+158 个不同本地端口（约 0.9644%）。该次采样约 6.08 ms，表示后置的全局可见端口压力，
+不表示同目标四元组的 allocator 可用数，不能据此确认或排除历史端口耗尽。
+原始 errno、异常对象和 worker 结构化交接均保留；生产成功路径没有新增采集。
+
+### 60 秒 native 双钟诊断
+
+固定一次 60 秒采集，先完成独立 2 秒接线 smoke、13 个确定性区间反例检查及严格 C 编译。
+复用原 native 10 ms relative、7 ms absolute、宿主 10 ms witness、容器与资源清理边界；
+保留 MONO 睡眠、deadline 和迟发公式。每个 guest 观测新增 `RAW_before -> MONO -> RAW_after`，
+预分配保存原值，收尾写出，不对 MONO deadline 伪造 RAW 时间。
+热窗前后各 20 次同一持久管道的双钟四时间戳，窗口内不增加桥接 RPC。
+
+| native 探针 | 窗口内完整样本 | 迟发 >=5 ms | 最大迟发 / ms | P99 / ms | 最宽 RAW 夹读 / 微秒 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| relative 10 ms | 5568 | 16 | 19.683148 | 2.663856 | 64.667 |
+| absolute 7 ms | 8546 | 21 | 25.871801 | 1.894014 | 634.834 |
+
+MONO、RAW 首尾 combined offset 区间均有交集，宽度分别 81.595、244.708 微秒，
+只记为 `consistency-qualified`。逐点 MONO−RAW 夹读变化约 0.302 ms；这次不能证明 RAW
+优于 MONO，更不能补回历史缺少 RAW 的事件。端点一致不能排除热窗内部 offset excursion；
+没有拟合、插值或取中点消除歧义。
+
+在额外假设固定 offset 的条件下，relative 最坏样本的相邻实际观测安全内区间内有 1 个
+host wake，absolute 最坏样本有 3 个。对应最坏样本自身 RAW 夹读仅 167/250 ns，
+但关联区间包含计划睡眠，不能称为纯迟发段或 timer callback 前段。
+两者相邻观测墙钟间隔分别为 29.683148/31.737662 ms，线程 CPU 增量仅
+0.028834/0.123209 ms，不支持目标线程全程持续忙算；native 热路径没有 proc 读取，
+本轮未采 runqueue delta，低 CPU 不能直接归因为 OS、IRQ 或宿主等待。
+宿主 witness 测量窗最大迟醒 27.592167 ms 同样保留；它包含 Python/proc 采样开销，
+不能当作纯 OS 调度等待，不同最大值也不能直接当作同一事件。
+这些证据仍不足以区分宿主 vCPU 派发、guest 中断延迟或共享环境压力。
+
+本轮 status 为 **confounded**：首审计暂停的 watcher PID 40056 在末审计已消失，
+保留 `matched_watcher_identity_or_visibility_changed`，不改判为无混杂。
+采集 failure 为空，host/guest 正常退出、owned 容器确认消失、guard 无错误；
+独立原始数据复核的 14137 项断言一致，包含全部条件 host tick 与最宽夹读样本。
+这仍是侵入式诊断，不能成为环境稳定或正式性能通过证据。
+
+新 source SHA256 `3c834409eb0a9208564ce461139acfc1d0a32e37e6c7d889da8e306ca32d531f`，
+binary SHA256 `c0db6ae187f719040bfca811cdab575a16e91e0d329aa7e885b9f26af69136fc`，
+image `sha256:f911c8efb316b5a2f8607cd82145cd7d4c726ca7d99e474d58586649413abcea`；
+前 20 层与原冻结基础镜像一致。旧 QoS helper 的固定历史 PID 未复用。
+
+### 当前本机生产路径三轮预检
+
+预先固定三轮，均为 Trace-off、20 RPS、并发/pending 64、4096 bytes/request、
+8 output events/request、200 events/s/request、1 秒预热与 60 秒测量，无 profile。
+使用当前生产 Scheduler 工厂、Engine、Rust HTTP、Metrics、SQLite 与基础 Observer。
+每轮 QuietEnvironment 只做首尾两次扫描，interval=3600；没有周期扫描或修改系统调度配置。
+
+| 轮次 | 实际开始/完成 RPS | 预热最大迟发 / ms | 测量最大迟发 / ms | loop P99 / ms | 原资格 |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1 | 20 / 20 | 1.846042 | 17.521584 | 1.917292 | indeterminate |
+| 2 | 20 / 20 | 1.234917 | 11.347709 | 1.761958 | indeterminate |
+| 3 | 20 / 20 | 1.319375 | 17.972625 | 1.833708 | indeterminate |
+
+三轮唯一失败原因为 `max_scheduler_lag_ms_violated`，唯一 guard 为 `load_not_qualified`。
+overall 最大值均来自 measurement，超过原 10 ms 门槛；平均 RPS 和 loop P99 正常不能覆盖该失败。
+每轮正式 Session、Turn、Attempt、终态 Session 均为 1221，与 offered/admitted/completed
+Session/Attempt 完全一致：20 次预热、1200 次测量、1 次 drain。`validity.started_requests=1220`
+采用其原发压窗口分母，不能与包含 drain 的全生命周期总数混写。
+
+三轮均无失败、取消、accuracy error、request error、fatal、writer error、观察降级/丢失、
+Errno 49 或其他启动连接错误；stderr 为空，子进程正常退出，无强制清理，pending/ready 均清空。
+三轮源码、native、harness、fixture、正文指纹一致，且每轮前后源码身份相同。
+每轮 watcher 暂停与恢复身份准确，无采样/审核丢失或错误；该条件仍不是全系统清静或 CPU 独占证明。
+
+三轮全部保留，没有补轮、筛选好结果或删去预热。最终为 **off_preflight_rejected**，
+`matrix_started=false`、`trace_acceptance_claim=false`。纯 timer 与 Trace-off 路径都能复现迟发；
+当前证据支持继续定位本机调度/定时器和共享环境，尚不能唯一归因或声称已修复。
+
+本轮原始证据均在被 Git 忽略的 `benchmarks/reports/trace-local-followup-20261016/`：
+`errno49-*`、`timer-dual/{smoke,fixed60}/`、`preflight-original-gates/`，没有覆盖旧记录。
+
+### 本轮代码验证与剩余边界
+
+最终冻结代码执行 `uv run pytest -q -rN`：**1877 passed、47 skipped、无 warning**，
+481.37 秒；`-rN` 只关闭跳过项展开。`uv lock --check`、修改文件 Ruff 与差异检查通过，
+核心代码仍为 10390 行、相对 HEAD 增量为零，门槛和测试跳过条件未改。
+
+本轮完成的是可复现的本机诊断、当前负载资格验证和失败现场取证补齐，尚未修复根因。
+迟发仍需关键时段的宿主 vCPU/guest IRQ 证据才能进一步分类；Errno 49 需要再次真实发生时
+取得连接资源现场，已有成功样本和 errno 61 负例不能替代它。没有据此修改生产调度、GIL、
+timer、fixture 延迟或重试，也没有将平均 RPS 正常改判为完整通过。
+本轮变更保持未提交，原始诊断数据与原有 AGENTS.md 改动继续保留在本地。

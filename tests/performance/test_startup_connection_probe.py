@@ -1,8 +1,9 @@
+import asyncio
 import errno
 import socket
 from types import SimpleNamespace
 
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, web
 import pytest
 
 from benchmarks.startup_connection_probe import (
@@ -29,16 +30,132 @@ def test_socket_close_inspection_is_best_effort(monkeypatch):
 def test_linux_socket_snapshot_uses_psutil_without_netstat(monkeypatch):
     monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "linux")
     monkeypatch.setattr("benchmarks.startup_connection_probe.psutil.net_connections",
-                        lambda *, kind: [SimpleNamespace(status="TIME_WAIT"),
-                                         SimpleNamespace(status="ESTABLISHED")])
+                        lambda *, kind: [SimpleNamespace(status="TIME_WAIT", family=socket.AF_INET,
+                                                         laddr=SimpleNamespace(port=49152)),
+                                         SimpleNamespace(status="ESTABLISHED", family=socket.AF_INET,
+                                                         laddr=SimpleNamespace(port=49153))])
 
     def unexpected(*args, **kwargs):
         raise AssertionError("Linux must not use Darwin netstat options")
 
     monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", unexpected)
+    monkeypatch.setattr("benchmarks.startup_connection_probe.Path", lambda path:
+                        SimpleNamespace(read_text=lambda: "49152 65535\n"))
     snapshot = error_snapshot()
     assert snapshot["system_tcp_states"] == {"TIME_WAIT": 1, "ESTABLISHED": 1}
     assert "socket_counts_error" not in snapshot
+    assert snapshot["system_tcp_ipv4_ephemeral_ports"]["distinct_local_ports"] == 2
+
+
+def test_darwin_port_snapshot_counts_distinct_ipv4_ports_not_connections(monkeypatch):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+    calls = []
+
+    def collect(command, **kwargs):
+        calls.append(command)
+        if command[0] == "sysctl":
+            return SimpleNamespace(stdout="49152\n65535\n")
+        return SimpleNamespace(stdout="""Active Internet connections (including servers)
+Proto Recv-Q Send-Q Local Address Foreign Address (state)
+tcp4 0 0 127.0.0.1.49152 127.0.0.1.12345 TIME_WAIT
+tcp4 0 0 192.0.2.1.49152 192.0.2.2.12345 ESTABLISHED
+tcp4 0 0 127.0.0.1.65535 127.0.0.1.12345 SYN_SENT
+tcp4 0 0 *.12345 *.* LISTEN
+tcp6 0 0 ::1.49153 ::1.12345 ESTABLISHED
+""")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot()
+    ports = snapshot["system_tcp_ipv4_ephemeral_ports"]
+    assert ports["range"] == [49152, 65535]
+    assert ports["range_size"] == 16384
+    assert ports["tcp_entries_in_range"] == 3
+    assert ports["distinct_local_ports"] == 2
+    assert ports["distinct_local_port_fraction"] == 2 / 16384
+    assert ports["states"] == {"TIME_WAIT": 1, "ESTABLISHED": 1, "SYN_SENT": 1}
+    assert ports["sample_finished_ns"] >= ports["sample_started_ns"]
+    assert snapshot["system_tcp_states"]["ESTABLISHED"] == 2
+    assert len(calls) == 2
+
+
+def test_port_range_survives_tcp_table_collection_failure(monkeypatch):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+
+    def collect(command, **kwargs):
+        if command[0] == "sysctl":
+            return SimpleNamespace(stdout="49152\n65535\n")
+        raise PermissionError("TCP table unavailable")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot()
+    assert snapshot["ephemeral_port_range"] == [49152, 65535]
+    assert snapshot["socket_counts_error"] == "PermissionError"
+    assert "system_tcp_ipv4_ephemeral_ports" not in snapshot
+
+
+@pytest.mark.parametrize("range_output", ["", "49152\n", "65535\n49152\n", "0\n65535\n"])
+def test_port_range_unavailable_never_reports_zero_usage(monkeypatch, range_output):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+
+    def collect(command, **kwargs):
+        return SimpleNamespace(stdout=range_output if command[0] == "sysctl" else
+                               "tcp4 0 0 127.0.0.1.49152 127.0.0.1.12345 TIME_WAIT\n")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot()
+    assert snapshot["system_tcp_states"] == {"TIME_WAIT": 1}
+    assert snapshot["ephemeral_port_usage_error"] == "ValueError"
+    assert "system_tcp_ipv4_ephemeral_ports" not in snapshot
+
+
+@pytest.mark.parametrize("row", ["tcp4 0 0 unrecognized-endpoint *.* TIME_WAIT",
+                                  "tcp4 0 0 127.0.0.1.70000 *.* TIME_WAIT",
+                                  "tcp4 incomplete"])
+def test_malformed_local_port_is_unavailable_not_zero(monkeypatch, row):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+
+    def collect(command, **kwargs):
+        return SimpleNamespace(stdout="49152\n65535\n" if command[0] == "sysctl" else
+                               row + "\n")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot()
+    assert snapshot["socket_counts_error"] == "ValueError"
+    assert "system_tcp_ipv4_ephemeral_ports" not in snapshot
+
+
+async def test_real_http_timeout_keeps_existing_startup_evidence(monkeypatch):
+    release = asyncio.Event()
+    calls = []
+    snapshot = {"process_fd_count": 3}
+
+    async def start(request):
+        calls.append(request.path)
+        await release.wait()
+        return web.json_response({"start": 1, "end": 2})
+
+    app = web.Application()
+    app.router.add_post("/control/start", start)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    monkeypatch.setattr("benchmarks.startup_connection_probe.error_snapshot", lambda: snapshot)
+    sockets = []
+    try:
+        async with ClientSession(connector=TCPConnector(socket_factory=make_socket_factory(sockets)),
+                                 timeout=ClientTimeout(total=.02)) as client:
+            with pytest.raises(TimeoutError) as raised:
+                await request_start_window(client, f"http://127.0.0.1:{runner.addresses[0][1]}",
+                                           warmup=1, duration=60, sockets=sockets)
+        evidence = raised.value.benchmark_startup_connection
+        assert evidence["original_errno"] is None
+        assert evidence["snapshot"] is snapshot
+        assert evidence["sockets"][0]["initial_local"] == ("0.0.0.0", 0)
+        assert calls == ["/control/start"]
+    finally:
+        release.set()
+        await runner.cleanup()
 
 
 def test_socket_snapshot_failure_is_unavailable_not_zero(monkeypatch):
