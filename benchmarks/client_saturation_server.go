@@ -37,6 +37,51 @@ type fixture struct {
 	chunks                                                 int
 	rate                                                   float64
 	framing, fault, mode                                   string
+	otlpBodies                                             []otlpBody
+	otlpBytes, otlpDropped, otlpReadErrors                 int64
+}
+
+// This independent process retains bounded wire evidence. Decoding happens in
+// Python after Observer shutdown, using its already installed official schema.
+const otlpCaptureBytes = 64 << 20
+const otlpCaptureRequests = 4096
+
+type otlpBody struct {
+	Body            []byte `json:"body"`
+	ContentType     string `json:"content_type"`
+	ContentEncoding string `json:"content_encoding"`
+}
+
+func (f *fixture) receiveOTLP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+	f.Lock()
+	defer f.Unlock()
+	if err != nil {
+		f.otlpReadErrors++
+		http.Error(w, "invalid OTLP body", http.StatusBadRequest)
+		return
+	}
+	f.requests++
+	f.bytes += int64(len(body))
+	if f.otlpBytes+int64(len(body)) <= otlpCaptureBytes && len(f.otlpBodies) < otlpCaptureRequests {
+		contentType, encoding := r.Header.Get("Content-Type"), r.Header.Get("Content-Encoding")
+		f.otlpBodies = append(f.otlpBodies, otlpBody{body, contentType[:min(128, len(contentType))], encoding[:min(128, len(encoding))]})
+		f.otlpBytes += int64(len(body))
+	} else {
+		f.otlpDropped++
+	}
+	w.Header().Set("Content-Type", "application/x-protobuf")
+}
+
+func (f *fixture) otlpCapture(w http.ResponseWriter, r *http.Request) {
+	f.Lock()
+	value := map[string]any{"requests": f.requests, "bytes": f.bytes,
+		"bodies": append([]otlpBody{}, f.otlpBodies...), "captured_bytes": f.otlpBytes,
+		"dropped_requests": f.otlpDropped, "read_errors": f.otlpReadErrors,
+		"byte_limit": otlpCaptureBytes, "request_limit": otlpCaptureRequests}
+	f.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
 }
 
 func cpuSeconds() float64 {
@@ -227,18 +272,8 @@ func main() {
 	if f.mode == "inference" {
 		mux.HandleFunc("POST /v1/chat/completions", f.complete)
 	} else {
-		mux.HandleFunc("POST /v1/traces", func(w http.ResponseWriter, r *http.Request) {
-			n, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 16<<20))
-			if err != nil {
-				http.Error(w, "invalid OTLP body", http.StatusBadRequest)
-				return
-			}
-			f.Lock()
-			f.requests++
-			f.bytes += n
-			f.Unlock()
-			w.Header().Set("Content-Type", "application/x-protobuf")
-		})
+		mux.HandleFunc("POST /v1/traces", f.receiveOTLP)
+		mux.HandleFunc("GET /control/otlp", f.otlpCapture)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

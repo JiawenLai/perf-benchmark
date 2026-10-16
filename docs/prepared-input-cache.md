@@ -116,3 +116,10 @@ Loader 打开和 plans 构造等开销。原始测量保留在本地
 `uv lock --check`、Ruff 和差异检查通过；核心规模检查为 10,390 行，低于 10,500 行。
 全量 XML 和 coverage JSON 保留于本地同目录的 `simplification-final-suite.xml`、
 `simplification-final-coverage.json`。
+
+2026-10-16 继续独立核对 CSV 严格检查：当前锁定的 datasets 5.0.1、pandas 3.0.5 仍可在
+未导入本项目时复现文件 owner 警告；直接由 pandas 打开路径或由调用方管理 buffer
+均无此警告。警告发生在 `load_dataset()` 准备 CSV 期间，早于 Loader 取得返回的
+Dataset；该对象没有公共 `close()` API，项目的 source 收尾无法取得已丢失的文件 owner。
+因此此项仍需依赖侧修复，未改写 CSV 加载路径或依赖锁。Loader 文件普通回归为
+12 passed、无 warning summary；CSV 定点的 `-W error` 仍为 1 failed，不能记为已解决。

@@ -600,6 +600,7 @@ async def client(args, url, *, start_window=None, samples=None):
     execution_probe = None
     process_probe = None
     observation_metrics = None
+    trace_receiver_expected = None
     refresh_stats = {}
     tui_process = None
     async def close_resource(resource):
@@ -1294,6 +1295,10 @@ async def client(args, url, *, start_window=None, samples=None):
         if sink:
             result.formal_records_after = await asyncio.to_thread(count_formal_records)
             result.committed_after = result.formal_records_after["turns"]
+            if observation and args.trace_mode != "benchmark" and args.trace_export:
+                from benchmarks.trace_receiver import sqlite_sampled_requests
+
+                trace_receiver_expected = await asyncio.to_thread(sqlite_sampled_requests, root / "results.db", run.id)
         database_bytes = sum(path.stat().st_size for path in root.glob("results.db*"))
         database_pages = None
         if args.writer_diagnostics and (root / "results.db").exists():
@@ -1329,6 +1334,7 @@ async def client(args, url, *, start_window=None, samples=None):
                                 for key, value in result.notification_phases.items()},
         "trace_mode": args.trace_mode,
         "trace_export": args.trace_export,
+        "trace_receiver_expected": trace_receiver_expected,
         "trace_sample_rate": (0.0 if not observation or ctx.observation.trace_mode == "benchmark"
                               else 1.0 if ctx.observation.trace_mode == "debug" else ctx.observation.sample_rate),
         "observation_degraded": observation.degraded if observation else False,
@@ -1485,6 +1491,14 @@ def run_isolated(args):
                 scenario=args.scenario, concurrency=args.concurrency, rate=args.rate,
                 repetition=args.repetition, fixture_processes={name: peer[1] for name, peer in peers.items()},
             )
+            if args.observation and args.trace_mode != "benchmark" and args.trace_export:
+                from benchmarks.trace_receiver import receiver_evidence
+
+                record["trace_receiver"] = receiver_evidence(
+                    peers["otlp"][0] if "otlp" in peers else None,
+                    record.get("trace_receiver_expected"),
+                    (record.get("output_diagnostics") or {}).get("observer"),
+                )
             return record
         finally:
             if worker.pid is not None:

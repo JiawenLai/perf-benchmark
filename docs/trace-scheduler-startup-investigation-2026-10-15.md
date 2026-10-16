@@ -258,3 +258,109 @@ absolute格点账本为8568观测+3跳过=8571，无endcross或trailing skip，�
 离线解析v2在`analysis-agent-v2-final/analysis.json`保存输入hash、逐样本timer代次、睡眠切出、成功wakeup与首次有效切入证据；14140条native样本均建立唯一链，两个最坏样本由独立原始行核对一致。解析器对缺少S睡眠切出、提前切入、跨CPU同量化时间首切入顺序不明、exit/rearm顺序不明分别保留不可用，不靠最近时间补配。self-test、smoke/完整离线分析与Ruff通过，v1证据保持原样。当前解析器SHA256为`bcfcd463801c5dbc059925691374b7d50b21455b502a6c62ca4cb2c66e947ac7`。
 
 本次新增工作限于诊断工具和报告；此前普通验证为`uv lock --check`通过、pytest 1796 passed / 47 skipped且无warning。后续提交授权前，末次`git diff --check`通过，无暂存内容，HEAD为`2e32a12cf09f19f2cb200b88d533d41e4462ba00`，当时按用户要求未commit、push。性能验收仍未完成。
+
+## 2026-10-16：可执行遗留核对
+
+本次从已合入的 `de23dcc4` 继续，保留原有 AGENTS.md 工作区改动。
+启动控制连接的现场采集和 worker 结构化转交此前已经接通，本次独立执行
+`tests/performance/test_startup_connection_probe.py`，12 passed；历史 Errno 49
+仍未复现，不能将现场采集能力等同于连接错误已解决。
+
+### 无特权跨时钟能力核查
+
+预先固定一次独占 SSH 子进程：before 20 次 RTT bracket、空闲 12 秒、after 20 次，
+每次保存宿主 send/receive 与 guest MONO receive、RAW receive、RAW send、MONO send。
+总 deadline 28 秒，不重试、不按结果增加样本；没有运行压测、调整系统时钟或暂停共享服务。
+单轮实际 12.512216375 秒，40/40 样本、failure=null、子进程正常退出，结构与区间复算一致。
+
+- RAW 全体 offset 区间交集宽 118.042 微秒；MONO 同窗也有交集，宽 117.833 微秒。
+- 只确认无特权 RAW 接口可用，以及这个短窗的关联初步资格，尚未实证 RAW 优于 MONO。
+- 不能据此恢复历史 60 秒跨钟 gap，也不能证明 VM 稳定或区分宿主 vCPU 派发与 guest 中断延迟。
+  `/proc` 累计计数不能补造历史现场。
+
+未来现场可保留正式 MONO 测量，另加 RAW 诊断见证及同点双钟读取界；不能替换正式计时或
+用拟合关联恢复旧事件。[Linux 6.8 时钟说明](https://docs.kernel.org/6.8/core-api/timekeeping.html)
+解释 RAW 不受 NTP drift 校正，但并不保证两系统之间固定 offset。
+
+原始产物与独立 helper 保留在被 Git 忽略的
+`benchmarks/reports/trace-raw-clock-capability-20261016.{json,py}`；JSON SHA256 为
+`54f8fdc2e4f35f5860bfae2ee0546871d256ca49cfc46eb12cdecc5d641e312f`。
+
+### 独立 OTLP 实收核对
+
+原有 Go sink 只统计 HTTP 请求和字节数，不能证明 SDK 声称导出的 Span 身份正确。
+现在由独立 Go 进程有界保存实际收到的 OTLP wire bytes，Observer 关闭后再取回，
+使用已有 observation 依赖中的官方 protobuf decoder 解析；没有新增依赖或手写 protobuf parser。
+每请求上限 16 MiB、累计上限 64 MiB、最多 4096 个请求，超限和读取失败明确计数，
+不会丢弃后继续声称完整。原始 wire bytes 只在本次夹具内存中保留，不写入正式结果或 Git。
+
+`trace_receiver` 同时核对：
+
+- 全部已提交 Attempt 的 Trace 决策覆盖率；缺失、非法 JSON、非布尔 sampled 或非法 ID 均失效。
+  合法 `sampled=False` 计入覆盖总数，不加入 sampled 身份摘要。
+- 接收端总 Span 数与 SDK 导出数、Attempt Span 数与 SDK 处理请求数一致。
+- trace/span ID 长度与非零约束、身份属性、Run 归属和重复身份。
+- SQLite 已提交的 sampled Attempt 身份摘要与接收端一致，摘要包含 Run/Trial/Session/Turn、
+  Attempt 序号、trace/span/parent ID；强制保留的未采样诊断 Span 不混入 head-sampled 分母。
+
+export 组只有在 `trace_receiver.status=matched` 时才满足此项证据要求。
+外部 OTLP endpoint 没有本夹具的独立接收记录时明确 unavailable，不能只凭 SDK 成功计数判通过。
+off/construct 不需要导出证据。JSON、protobuf、重复身份、错误身份及完整性错误都会保留失败状态。
+所有解码和 SQLite 对照均在测量收尾后完成；请求计时点、正式指标及数值门槛未改。
+接收夹具行为与 harness 指纹已变化，历史矩阵不能作为新版本的性能验收结果。
+
+独立复核曾发现初版以 `trace_json IS NOT NULL` 过滤缺失决策，导致分母不完整仍可能 matched。
+新反例先复现失败，再改为遍历本 Run 全部 Attempt，包含缺失 fact 的 LEFT JOIN。
+NULL、非法采样决策及合法未采样记录均有回归覆盖；修复后定点 49 passed、无 warning。
+
+功能 smoke 使用 20 RPS、并发 8、每请求 4 个输出事件（200 events/s/request）、0.1 秒预热、
+1 秒窗口，每组成功 23 个请求，计数包含预热和 drain，
+不能当作 1 秒窗口中的 23 RPS。off/construct 功能正常；最终覆盖修复后再次检查 Observe 10%
+与 Debug 100%，两组均覆盖 23 个 Attempt、缺失/非法决策为零：
+
+| 模式 | 接收端实收 Span | SDK 导出 Span | 与 SQLite 匹配的 sampled Attempt | 结果 |
+| --- | ---: | ---: | ---: | --- |
+| Observe 10% | 7 | 7 | 2 | matched |
+| Debug 100% | 92 | 92 | 23 | matched，含 23 个 output_events 的 Parent 关联 |
+
+两组均无请求失败、stderr、清理错误、capture 丢弃、decode 错误、非法或重复 Span。
+Go capture 的 `-race` 与 gofmt 检查通过；禁用可选 schema 导入的探针确认普通路径仍可导入运行。
+短 smoke 仅证明功能闭环，未用于正式配对或开销判定。
+验证摘要位于被 Git 忽略的 `benchmarks/reports/trace-followup-20261016/`；
+原始 smoke stdout/OTLP 未持久化，摘要明确标记 derived summary，不将其冒充原始证据。
+首个 Debug 失配摘要及修复后的新摘要分别保存，没有覆盖或倒造旧原始数据。
+
+### 缓存与智能判断边界
+
+CSV 严格资源警告已由纯依赖调用独立复现，归属于锁定的 datasets/pandas 准备路径；
+本项目取得 Dataset 前文件 owner 已丢失，返回对象没有公共 close API。
+没有新增 CSV 解析分支或屏蔽警告。普通 Loader 回归 12 passed，严格 CSV 定点仍失败；
+详见 [缓存验证记录](prepared-input-cache.md)。
+
+按 TypeSafe 技能探索后，可用的一个离线机会是：由确定性解析器提供事实、来源行和候选主张，
+以 Choice 将报告归因主张分为“证据支持／证据不足／与证据矛盾”，供人工复核。
+[官方 citation check 模式](https://docs.typesafe.ai/cookbooks/citation_check.md)适用于这种证据检查。
+timer 代次、整数时间解析、唯一事件链、正式指标及门槛仍由代码决定；智能判断不能替代缺失现场、
+成为正式因果证据或将 inconclusive 改为通过。本次未接入 TypeSafe 运行依赖。
+
+### 最终代码验证
+
+最终冻结代码执行 `uv run pytest -q -rN`：**1867 passed、47 skipped、无 warning**，
+527.98 秒。`-rN` 只关闭跳过项的展开输出，没有过滤测试或增加跳过。
+核心代码为 10390 物理行、相对当前 HEAD 增量为零，原 10500 硬门槛未改。
+`uv lock --check`、本轮 Python 文件 Ruff、Go capture `-race`、gofmt 与差异检查均通过。
+
+本轮修改限于 benchmark 夹具/核对器、对应测试和说明；正式 Executor、Rust transport、
+请求准备、Metrics 与 Saver 实现未变。现有 AGENTS.md 改动保留，原始诊断产物继续留在本地。
+
+### 尚未完成的事项
+
+- 历史 15 ms 级 timer 入口前迟发的具体触发源：仍缺关键时段的宿主/guest 同期证据。
+  短时双钟能力核查不能代替现场采集，也不能解除原先环境预检失败。
+- 历史 Errno 49 的现场根因：尚未复现，现有连接诊断只保证再次失败时保留证据。
+- 新指纹下满足全部原门槛的完整 Trace 开销矩阵，以及真实 vLLM/SGLang SERVER Span 父子链验收：
+  本次未运行，不将短 smoke 或旧版本矩阵记为新验收。
+- datasets CSV 严格资源警告：依赖侧归属已独立确认，问题仍存在。
+
+原始性能失败、预热资格、置信区间和数值门槛全部保留；本次没有更改共享服务、系统权限或调度配置，
+没有 commit、push。

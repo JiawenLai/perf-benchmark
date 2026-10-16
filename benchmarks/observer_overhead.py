@@ -70,6 +70,10 @@ def invalid_reasons(row):
             reasons.append("no_request_spans_processed")
         if row.get("trace_export") and (not summary or not summary.get("trace_exported_spans", 0)):
             reasons.append("no_spans_exported")
+        if row.get("trace_export"):
+            receiver = row.get("trace_receiver") or {}
+            if receiver.get("status") != "matched":
+                reasons.append("trace_receiver_" + ("mismatch" if receiver.get("status") == "mismatch" else "unavailable"))
     if (row.get("output_diagnostics") or {}).get("dropped", 0):
         reasons.append("output_diagnostic_loss")
     return reasons

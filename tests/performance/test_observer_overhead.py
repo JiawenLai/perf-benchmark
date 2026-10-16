@@ -22,6 +22,7 @@ def measurements():
                 "trace_mode": "benchmark" if variant == "off" else "observe",
                 "trace_sample_rate": 0 if variant == "off" else .1,
                 "trace_export": variant != "construct",
+                "trace_receiver": {"status": "matched"} if variant == "export" else None,
                 "output_diagnostics": {"observer": {"complete": True, "trace_dropped": 0,
                     "trace_processed_spans": 0 if variant == "off" else 2,
                     "trace_processed_request_spans": 0 if variant == "off" else 1,
@@ -135,3 +136,20 @@ def test_missing_session_coverage_cannot_establish_formal_execution():
     row = measurements()[0]
     del row["formal_records_after"]
     assert "formal_session_coverage_missing_or_mismatch" in invalid_reasons(row)
+
+
+@pytest.mark.parametrize("receiver,reason", [
+    (None, "trace_receiver_unavailable"),
+    ({"status": "unavailable", "reason": "external_endpoint_has_no_independent_receiver_capture"}, "trace_receiver_unavailable"),
+    ({"status": "mismatch", "errors": ["sdk_exported_count_mismatch"]}, "trace_receiver_mismatch"),
+])
+def test_sdk_export_success_requires_independent_receiver_evidence(receiver, reason):
+    row = measurements()[2]
+    row["trace_receiver"] = receiver
+    assert reason in invalid_reasons(row)
+
+
+def test_construction_without_export_does_not_require_receiver():
+    row = measurements()[1]
+    assert row["trace_receiver"] is None
+    assert invalid_reasons(row) == []
