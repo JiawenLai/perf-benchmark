@@ -837,7 +837,7 @@ def test_isolated_client_retains_startup_connection_failure(monkeypatch):
     requests = []
     records, closed = [], []
     snapshot = {"process_fd_count": 11, "system_tcp_states": {"TIME_WAIT": 3}}
-    monkeypatch.setattr(startup, "error_snapshot", lambda: snapshot)
+    monkeypatch.setattr(startup, "error_snapshot", lambda sockets: snapshot)
 
     class FailedRequest:
         async def __aenter__(self):

@@ -476,3 +476,187 @@ Errno 49 或其他启动连接错误；stderr 为空，子进程正常退出，�
 取得连接资源现场，已有成功样本和 errno 61 负例不能替代它。没有据此修改生产调度、GIL、
 timer、fixture 延迟或重试，也没有将平均 RPS 正常改判为完整通过。
 本轮变更保持未提交，原始诊断数据与原有 AGENTS.md 改动继续保留在本地。
+
+## 2026-10-16：宿主 vCPU 与 guest IRQ 同窗取证
+
+### 采集边界与有效性
+
+本次沿用已冻结的 native MONOTONIC/RAW 探针、镜像和负载，新增宿主公开
+`proc_pidinfo` / `proc_pid_rusage` 采样与 guest IRQ10 action entry/exit。
+纯 timer 诊断仍不构成生产 Scheduler 或 Trace overhead 验收；原资格门槛不变。
+宿主采样先完成 2 秒自检，再用四轮固定短校准检验 guest CPU 与宿主线程的对应关系，
+随后完成一次 60 秒配对窗口。没有替换失败样本或挑选通过轮次。
+
+宿主目标通过当前 UID、创建时间及其持有的 Colima VM 文件核对，未直接复用旧 PID。
+`PROC_PIDLISTTHREADS` 返回的句柄是 `cthread_self` 地址，不能称为内核 TID。
+四轮分别在独立、无网络的自有容器内，对 guest CPU0..3 运行两秒单线程忙循环；
+相应宿主 `cpu-0..3` 的三秒 CPU 累计增量分别为 1778.086、2044.654、2246.422、1850.206 ms，
+同轮其他线程为 131.428–283.217 ms。这支持同号映射，未修改生产 affinity、优先级或服务。
+
+guest 为 Linux 6.8.0-50-generic/aarch64，`/proc/interrupts` 的 IRQ10 是 GICv3 PPI27
+`arch_timer`。只创建带 owner UUID 的私有 trace instance，保留原五个 hrtimer/sched 事件，
+新增过滤为 IRQ10 的 entry/exit。实例中采用 mono 时钟；四 CPU 的 dropped、overrun、
+commit-overrun 均为零，316477 个事件全部解析，62300 对 IRQ10 完整且无配对错误。
+顶层 trace 设置前后完全相同，自有实例和容器均确认删除。
+
+原生 relative 5350、absolute 8567 个完成样本全部关联到唯一 TID/deadline 的 timer generation、
+同 CPU 的严格嵌套 IRQ10 parent 与 callback，不以最近 IRQ 代替。absolute 一条低于 5 ms
+的样本因 switch/wakeup 次序不确定，三项 scheduler 分段保留 unavailable。
+另一个独立分析器从原始 trace 与 native JSON 核对 111337 处引用、分段和 source hash，
+未发现解析、配对、加总或分类错误。七项可失败的自检包含缺失 IRQ parent、跨 CPU、错误 pointer、
+缺 exit、交叉上下文和不完整 coverage，不会把缺证据填成零。
+
+窗口状态为 **confounded**，原因仍为 `matched_watcher_identity_or_visibility_changed`；
+源码与二进制在采集前后相同，采集、关闭及清理错误均为空。该状态没有改判为通过。
+
+### 迟发位置已经细分，原因仍有限定
+
+relative 最大迟发 8.576714 ms，absolute 最大迟发 16.050122 ms。
+13917 个样本中共 122 个达到 5 ms；该阈值仅用于诊断分类，未替换原 10 ms 资格门槛。
+分类按某段下界严格大于其他段上界判定；五段加 soft→hard slack 能精确重建每条 native lateness，
+没有把重叠的 handler/callback span 再相加。
+
+| 最大耗时位置 | relative | absolute | 合计 |
+| --- | ---: | ---: | ---: |
+| hard deadline 到 IRQ action entry | 113 | 6 | 119 |
+| IRQ action entry 到目标 timer callback | 1 | 1 | 2 |
+| callback 到目标线程 wakeup | 1 | 0 | 1 |
+
+absolute tick994 的 16.050122 ms 中，hard deadline→IRQ action entry 为 15.963970 ms，
+IRQ entry→callback 仅 0.003 ms。absolute tick526 则在 IRQ entry→callback 段达到
+11.787 ms，整个 IRQ handler span 为 11.834 ms；relative tick4523 同段为 4.192 ms。
+relative tick334 的 callback 位于 CPU3，目标 wakeup 位于 CPU2，间隔 5.970 ms，
+且 wakeup 在该 callback/IRQ 结束之后，不能将其全部计作 callback 执行。
+
+这里的 IRQ entry 是 generic action handler 入口，不是 timer 物理触发、异常入口或之前的 GIC dispatch。
+[Linux v6.8 GICv3 映射](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/irqchip/irq-gic-v3.c?h=v6.8#n1538)、
+[per-CPU IRQ action](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/irq/chip.c?h=v6.8#n924)
+和 [ARM timer handler](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/clocksource/arm_arch_timer.c?h=v6.8#n665)
+支持该入口边界；这不是对 Ubuntu 运行二进制逐位审计。当前没有 irq_disable/irq_enable tracepoint，
+所以 119 条只能定位到 action entry 之前，仍无法区分宿主未调度、虚拟中断交付、guest IRQ masking
+或更早 dispatch。handler 内的 wall span 也可能包含宿主暂停 vCPU，不能直接称为 guest 代码耗时。
+
+### 宿主侧可见性与本轮时钟拒绝条件
+
+宿主以 1 kHz 目标周期在预分配数组中记录四线程的逐次读取包络、累计 user/system、状态、句柄，
+以及进程 aggregate runnable raw counter；每 100 ms 复核身份和句柄。热窗不写盘，收到停止请求后
+才写 CSV。60 秒保存 59901 个采样批次，自身 CPU 为 1.161803 秒 / 60.005881375 秒，
+约占单核 1.94%；批次 P99 45 µs、最大 3.765 ms，最大批次间隔 10.774 ms，所有空洞均保留。
+该采样器有可测开销，不能作为无干扰的性能验收。
+
+受控校准已经观察到，短区间累计 CPU 增量可以超过其读取时间包络，不能用 1 ms 内零增量证明 off-CPU，
+也不能据此建立短窗口的严格 CPU 时间上下界。`TH_RUN` 包含 runnable，不等同于正在占用 CPU；
+进程 aggregate runnable 更不能归给某一 vCPU 或当作纯 runqueue wait。运行 Darwin 内核精确公开 tag
+未取得，Apple 公开 main 的 recount/rusage 实现只作为解释该限制的参考，不冒充运行内核证明。
+
+本次 MONOTONIC 的 before offset 为 [-983204122843733, -983204122570733] ns，
+after 为 [-983204123407319, -983204122853346] ns，交集为空，最小分离 9.613 µs。
+因此 **MONO guest IRQ/deadline→host 对齐 unavailable**，即使聚合 bridge 的 `valid=true` 也不能越过
+`per_clock_qualification.mono=indeterminate`。RAW 交集宽度为 272.709 µs，但不能拿 RAW offset
+去映射 MONO IRQ 或构造 RAW deadline。未拟合、插值或放宽时钟门槛。
+RAW 仅允许在固定 offset 假设下观察相邻真实 native RAW observation 的宿主上下文；该区间含计划 sleep，
+不是纯迟发区间，端点一致也不能排除内部 drift。
+
+### Errno 49：补齐真实失败后的目标范围现场
+
+仅在原 control 请求真实失败后，后台快照补充 requested-peer IPv4 地址/端口的 TCP 状态计数
+（含 TIME_WAIT）、可观测 source 的同目标端口计数及 source/wildcard 本地占用，
+以及该目标的 route、相关接口 IPv4/up 状态、Darwin allocator sysctl。
+记录采样起止和距异常捕获记录点的时间；不声称测得内核失败瞬间。
+TCP/route 读取失败保持 unavailable/error，不填零。
+仍保留原异常身份、errno、socket 初始未绑定状态和关闭前地址，不增加 retry、等待或连接参数修改。
+这些是失败之后的可见性，不是失败瞬间 allocator 余量，也不保存无关连接明细。
+
+固定 16 轮 fresh fixture 生命周期，每轮使用不同 PID/监听端口，收到真实 readiness 后只发一次
+`/control/start`，全部成功、stderr 为空，未补轮，因此本次仍为 **0 次 Errno 49 复现**。
+另一次 owned closed-listener 真实负例原 errno61 保留，快照从异常捕获记录点后 0.237375 ms 开始，
+18.442167 ms 结束；目标 tuple 为零条、lo0 up 且有 127.0.0.1。它只验证失败留证链，不能解释历史 49。
+
+Apple 官方运行 tag `xnu-12377.161.14` 查询为 404；固定的
+[公开 main in_pcbbind](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/netinet/in_pcb.c#L846)
+可见空 IPv4 地址表、显式非本地地址和自动端口扫描用尽等 EADDRNOTAVAIL 分支，
+其候选限制不只取决于全局 TCP 端口计数。
+[tcp_connect](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/netinet/tcp_usrreq.c#L1493)
+的分支模型也不能替代运行内核失败现场。没有把未复现写成已修复，历史失败记录保留。
+
+本次原始 trace、CSV、native JSON、脚本、冻结指纹、独立审查和失败现场均保存在被 Git 忽略的
+`benchmarks/reports/trace-vcpu-irq-20261016/`，没有覆盖前轮数据。
+
+本次失败留证代码执行 `uv run pytest -q -rN`：**1880 passed、47 skipped、无 warning**，
+492.83 秒；`uv lock --check`、三个修改 Python 文件 Ruff 与差异检查通过。
+核心代码 10390 行、相对 HEAD 增量零。没有修改生产 Executor、Scheduler、计时、retry/timeout、
+验收门槛或真实 E2E 的启用条件。
+
+### 独立 RAW 实际事件协议：进一步支持宿主 vCPU 执行机会不足
+
+为解决上述 MONO 对齐失败，随后采用新的、独立冻结的采集协议：仅将自有 trace instance 的
+clock 改为 `mono_raw`，保留原 native 二进制、镜像、负载与宿主采样器。旧 MONO 失败窗口原样保留，
+没有替换为新结果。Linux v6.8 的
+[trace clock 实现](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/trace/trace.c?h=v6.8)
+将 `mono_raw` 接到 `ktime_get_raw_fast_ns`；实际 setup/finish 两次 readback 均确认选中它。
+这只允许对齐已发生的 IRQ、callback、wakeup、switch 事件；soft/hard deadline 保持 MONO 身份字段，
+不与 RAW 事件相减，RAW deadline 与 RAW pre-IRQ lateness 始终 unavailable。
+
+2 秒自检完整关联 465 个样本；随后只执行一次新协议的 60 秒窗口，状态为 **collected**，
+confounds、采集及清理错误均为空，源码在前后相同，顶层 tracing 未改且私有实例已删除。
+341444 个事件完整解析、无已报告丢失，relative 5573 与 absolute 8548 条链全部完整，missing=0。
+RAW 校准重新从 40 个原始区间求交，宽度 232.042 µs；仍只是端点固定 offset 一致性，
+不声称给内部 drift 或 fast-clock 误差建立了绝对上界。红能自检拒绝实际 clock 错误、
+RAW 无交集、缺失/丢失 trace 和 MONO/RAW 混域运算，并保留原七项结构检查。
+
+新窗口 native MONO 最大迟发为 relative tick921 的 **110.749913 ms** 和
+absolute tick1414 的 **113.090109 ms**；全部保留，没有据此重试。
+二者目标 IRQ entry→callback 都只有 4 µs。整个窗口中目标链的实际 RAW IRQ→callback 最大 81 µs，
+callback→wakeup 最大 6.086 ms，wakeup→switch 最大 1.363 ms；这些段有重叠，不能相加重建 MONO lateness。
+该结果不能作为新旧协议的性能优劣比较，更不能改判此前生产路径预检通过。
+
+从每 CPU 原始 IRQ10 序列独立核对，巨大迟发附近四 CPU 均出现相邻 action-entry 长间隙：
+
+| guest CPU | 前后 trace line | 相邻 IRQ10 entry 间隙 / ms |
+| --- | --- | ---: |
+| 0 | 58904 → 58934 | 124.712 |
+| 1 | 58920 → 58937 | 117.490 |
+| 2 | 58912 → 58944 | 120.723 |
+| 3 | 58908 → 58928 | 123.582 |
+
+四组无新 entry 间隙的名义共同交集为 116.989 ms；计入每端 ±1 µs 量化后，保守共同交集为
+116.987 ms。CPU0/3 的长间隙在目标 native observation 前约 98/501 µs 已结束；
+只取 observation 最近前后 IRQ 会误选其正常后继间隙。因此固定原始 line 身份核对，
+旧 bracket 产物保留，新窄输入单独发布，未覆盖证据。这是 generic IRQ10 action-entry 空窗，
+本身不证明 IRQ disabled 或 VM 被暂停。
+这四组前一 IRQ10 的完整 handler 仅持续 11/16/11/9 µs，exit→后继 entry 间隙分别为
+124.701/117.474/120.712/123.573 ms，排除了“前一个 IRQ10 handler 自身延续百毫秒”这一解释。
+
+将共同 RAW entry 空窗按合格 offset 区间条件性映射到宿主，包络为 117.223042 ms；同时检查原窗口、
+前后各扩展 20 ms、最近左右 WAITING 快照端点，得到：
+
+| 对应宿主线程 | 共同空窗端点 CPU 增量 | 前后各扩 20 ms 后增量 | 原窗 state1 / state3 快照 |
+| --- | ---: | ---: | ---: |
+| cpu-0 | user 426 + system 58 = 484 µs | 762 µs | 85 / 4 |
+| cpu-1 | user 363 + system 80 = 443 µs | 1120 µs | 85 / 4 |
+| cpu-2 | user 122 + system 25 = 147 µs | 818 µs | 82 / 7 |
+| cpu-3 | user 551 + system 77 = 628 µs | 1866 µs | 88 / 1 |
+
+四线程最近左右 WAITING 端点的 CPU 增量与原窗完全相同，距离起点约
+0.389/1.829/0.387/0.386 ms、距终点约 0.934/0.938/0.939/0.939 ms；
+没有观察到在窗口后补记约 100 ms 的 CPU 时间。宿主采样器本轮最大批次间隔
+仅 6.806958 ms，共同上下文内最大读取间隔约 6.313 ms，单次线程读取最大仅 10.750 µs，
+故不能将百毫秒级 guest 空窗解释成同长的宿主采样空洞或一次 proc 调用卡住。
+自采样 CPU 为 1.237445 秒 / 60.007290 秒，约占单核 2.06%，开销仍不计作无干扰。
+最终窄输入与宿主关联为 `raw-event-intervals-v3.json` / `host-raw-events-v3.json`，
+旧版本保留，结论只使用这组修正后的实际 event line 身份。
+
+这些观测更支持“宿主 vCPU 处于可运行状态却很少获得执行机会”的假说。
+四轮受控忙循环已证明本机该计数能反映持续 guest 执行；若将整段解释为 guest 持续执行并屏蔽中断，
+还需解释窗口及扩展区间中未出现相应 CPU 累计增量。该判断仍不是严格驻留时间或唯一根因证明：
+state1 包含 running/runnable，累计计数可滞后，WAITING 与计数读取未证明原子，且跨系统对齐有固定 offset 假设。
+本机 SDK 中 state2 才是 STOPPED，state4 是 UNINTERRUPTIBLE；这两个巨大样本上下文两者均为零，
+没有将编号 4 错当暂停。当前仍缺宿主逐 vCPU 的真实 context-switch/runqueue 轨迹、运行内核精确实现证据，
+以及 guest IRQ-mask 时间线，不能进一步唯一定位 macOS 调度、虚拟化调度或中断交付的具体责任点。
+
+RAW 独立审查从 341444 条原始事件核对 14121 个完成样本、84726 个事件引用与 12 个冻结依赖，
+未发现解析、嵌套、hash 或区间计算错误；24 项 switch/native-observation 量化或 bracket 重叠仍未标为
+proven。将单个 soft identity 在内存中偏移 1 ns 的负例会触发 missing-chain 拒绝，封存文件未改。
+
+本协议和前一协议的全部样本均不构成 Trace 正式验收。原 10 ms 最大调度迟发门槛、完整事实与
+生产 Scheduler 路径要求保持原样；没有修改生产行为，也没有声称性能问题已修复。

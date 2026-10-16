@@ -46,7 +46,84 @@ class RecordedSocket(socket.socket):
         super().close()
 
 
-def error_snapshot():
+def _ipv4_endpoint(value):
+    address, separator, port = value.rpartition(".")
+    if not separator:
+        raise ValueError("invalid TCP endpoint")
+    if address != "*":
+        socket.inet_pton(socket.AF_INET, address)
+    number = 0 if port == "*" else int(port)
+    if not 0 <= number <= 65535:
+        raise ValueError("invalid TCP port")
+    return address, number
+
+
+def _port_visibility(rows, port_range):
+    value = {"tcp_entries": len(rows), "states": dict(Counter(row[4] for row in rows)),
+             "distinct_local_ports": len({row[1] for row in rows})}
+    if port_range is not None:
+        first, last = port_range
+        selected = [row for row in rows if first <= row[1] <= last]
+        value["ephemeral_range"] = [first, last]
+        value["tcp_entries_in_range"] = len(selected)
+        value["distinct_local_ports_in_range"] = len({row[1] for row in selected})
+    return value
+
+
+def _peer_snapshot(sockets, rows, port_range):
+    """Post-failure visibility cannot prove allocator availability at connect time."""
+    peers = sorted({tuple(item["requested_peer"][:2]) for item in sockets
+                    if item.get("family") == socket.AF_INET and item.get("requested_peer")})
+    value = []
+    for address, port in peers:
+        item = {"requested_peer": [address, port], "sample_started_ns": perf_counter_ns(),
+                "scope": "post-failure TCP/IPv4 visibility; not allocator availability or selected source"}
+        sources = {row[0] for row in rows or () if row[2:4] == (address, port)}
+        for observed in sockets:
+            if tuple(observed.get("requested_peer", ())[:2]) == (address, port):
+                for key in ("initial_local", "local_before_close", "connected_local"):
+                    local = observed.get(key)
+                    if local and local[0] != "0.0.0.0":
+                        sources.add(local[0])
+        if sys.platform == "darwin":
+            try:
+                route = subprocess.run(["route", "-n", "get", "-inet", address],
+                                       check=True, capture_output=True, text=True, timeout=2)
+                fields = {}
+                for line in route.stdout.splitlines():
+                    key, separator, text = line.strip().partition(":")
+                    if separator and key in {"destination", "gateway", "interface", "flags", "ifscope", "ifa"}:
+                        fields[key] = text.strip()
+                item["route"] = fields
+                interface = fields.get("interface")
+                if interface:
+                    addresses = [entry.address for entry in psutil.net_if_addrs().get(interface, ())
+                                 if entry.family == socket.AF_INET]
+                    status = psutil.net_if_stats().get(interface)
+                    item["route_interface"] = {"name": interface, "ipv4_addresses": addresses,
+                                               "is_up": status.isup if status is not None else None}
+                    sources.update(addresses)
+            except Exception as error:
+                item["route_inspection_error"] = type(error).__name__
+        else:
+            item["route_inspection_unavailable"] = "only Darwin route collection is implemented"
+        if rows is None:
+            item["tcp_visibility_unavailable"] = "TCP table collection failed"
+        else:
+            item["same_destination"] = _port_visibility(
+                [row for row in rows if row[2:4] == (address, port)], port_range)
+            item["source_visibility"] = [{"address": source,
+                "same_destination": _port_visibility(
+                    [row for row in rows if row[0] == source and row[2:4] == (address, port)], port_range),
+                "local_and_wildcard": _port_visibility(
+                    [row for row in rows if row[0] in {source, "*", "0.0.0.0"}], port_range)}
+                for source in sorted(sources)]
+        item["sample_finished_ns"] = perf_counter_ns()
+        value.append(item)
+    return value
+
+
+def error_snapshot(sockets=()):
     """Keep local availability and counts, never unrelated connection details."""
     value = {"at_ns": perf_counter_ns()}
     try:
@@ -76,14 +153,20 @@ def error_snapshot():
         value["ephemeral_port_range"] = [first, last]
     except Exception as error:
         value["ephemeral_port_usage_error"] = type(error).__name__
+    ipv4_rows = None
     try:
         sample_started = perf_counter_ns()
         ipv4_ports = []
+        ipv4_rows = []
         if sys.platform == "linux":
             connections = psutil.net_connections(kind="tcp")
             states = Counter(item.status for item in connections)
             ipv4_ports = [(item.laddr.port, item.status) for item in connections
                           if item.family == socket.AF_INET and item.laddr]
+            ipv4_rows = [(item.laddr.ip, item.laddr.port,
+                          item.raddr.ip if item.raddr else "*", item.raddr.port if item.raddr else 0,
+                          item.status) for item in connections
+                         if item.family == socket.AF_INET and item.laddr and hasattr(item.laddr, "ip")]
         elif sys.platform == "darwin":
             result = subprocess.run(["netstat", "-an", "-p", "tcp"], check=True,
                                     capture_output=True, text=True, timeout=2)
@@ -95,13 +178,10 @@ def error_snapshot():
                         raise ValueError("incomplete TCP snapshot row")
                     states[fields[5]] += 1
                     if fields[0] == "tcp4":
-                        _, separator, port = fields[3].rpartition(".")
-                        if not separator:
-                            raise ValueError("invalid local TCP endpoint")
-                        if port != "*":
-                            number = int(port)
-                            if not 0 <= number <= 65535:
-                                raise ValueError("invalid local TCP port")
+                        local, number = _ipv4_endpoint(fields[3])
+                        remote, remote_port = _ipv4_endpoint(fields[4])
+                        ipv4_rows.append((local, number, remote, remote_port, fields[5]))
+                        if number:
                             ipv4_ports.append((number, fields[5]))
         else:
             raise NotImplementedError("TCP snapshot supports Darwin and Linux")
@@ -119,7 +199,22 @@ def error_snapshot():
                 "states": dict(Counter(state for _, state in selected)),
             }
     except Exception as error:
+        ipv4_rows = None
         value["socket_counts_error"] = type(error).__name__
+    if sockets:
+        try:
+            value["requested_peer_visibility"] = _peer_snapshot(sockets, ipv4_rows, port_range)
+        except Exception as error:
+            value["requested_peer_inspection_error"] = type(error).__name__
+    if sockets and sys.platform == "darwin":
+        try:
+            result = subprocess.run(["sysctl", "net.inet.ip.portrange", "net.inet.tcp.randomize_ports",
+                                     "net.inet.tcp.msl"], check=True, capture_output=True,
+                                    text=True, timeout=2)
+            value["allocator_settings"] = dict(line.split(": ", 1) for line in result.stdout.splitlines())
+        except Exception as error:
+            value["allocator_settings_error"] = type(error).__name__
+    value["finished_ns"] = perf_counter_ns()
     return value
 
 
@@ -152,7 +247,10 @@ async def request_start_window(control, url, *, warmup, duration, sockets):
                     "at_ns": perf_counter_ns(), "sockets": list(sockets),
                     "original_errno": getattr(original, "errno", None)}
         try:
-            evidence["snapshot"] = await asyncio.to_thread(error_snapshot)
+            evidence["snapshot"] = await asyncio.to_thread(error_snapshot, list(sockets))
+            for name, key in (("started", "at_ns"), ("finished", "finished_ns")):
+                if key in evidence["snapshot"]:
+                    evidence[f"snapshot_{name}_after_error_ns"] = evidence["snapshot"][key] - evidence["at_ns"]
         except Exception as snapshot_error:
             evidence["snapshot"] = {"collection_error": type(snapshot_error).__name__}
         error.benchmark_startup_connection = evidence

@@ -140,7 +140,7 @@ async def test_real_http_timeout_keeps_existing_startup_evidence(monkeypatch):
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    monkeypatch.setattr("benchmarks.startup_connection_probe.error_snapshot", lambda: snapshot)
+    monkeypatch.setattr("benchmarks.startup_connection_probe.error_snapshot", lambda sockets: snapshot)
     sockets = []
     try:
         async with ClientSession(connector=TCPConnector(socket_factory=make_socket_factory(sockets)),
@@ -219,7 +219,8 @@ async def test_start_preserves_original_errno_and_exception_identity(monkeypatch
             calls.append(url)
             raise failure
 
-    def snapshot():
+    def snapshot(observed_sockets):
+        assert observed_sockets == sockets
         if snapshot_fails:
             raise RuntimeError("diagnostic failed")
         return {"ipv4_source_addresses": ["127.0.0.1"]}
@@ -236,6 +237,95 @@ async def test_start_preserves_original_errno_and_exception_identity(monkeypatch
     assert evidence["sockets"] == sockets
     assert evidence["snapshot"] == ({"collection_error": "RuntimeError"} if snapshot_fails
                                     else {"ipv4_source_addresses": ["127.0.0.1"]})
+
+
+def test_darwin_failure_snapshot_limits_peer_counts_and_keeps_time_wait(monkeypatch):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+    monkeypatch.setattr("benchmarks.startup_connection_probe.psutil.net_if_addrs", lambda: {
+        "lo0": [SimpleNamespace(family=socket.AF_INET, address="127.0.0.1")],
+        "en0": [SimpleNamespace(family=socket.AF_INET, address="192.0.2.1")]})
+    monkeypatch.setattr("benchmarks.startup_connection_probe.psutil.net_if_stats", lambda: {
+        "lo0": SimpleNamespace(isup=True)})
+
+    def collect(command, **kwargs):
+        if command[:2] == ["sysctl", "-n"]:
+            return SimpleNamespace(stdout="49152\n65535\n")
+        if command[0] == "sysctl":
+            return SimpleNamespace(stdout="net.inet.ip.portrange.first: 49152\nnet.inet.tcp.randomize_ports: 0\n")
+        if command[0] == "route":
+            assert command == ["route", "-n", "get", "-inet", "127.0.0.1"]
+            return SimpleNamespace(stdout="destination: 127.0.0.1\ninterface: lo0\nflags: <UP,HOST,LOCAL>\n")
+        return SimpleNamespace(stdout="""tcp4 0 0 127.0.0.1.49152 127.0.0.1.12345 TIME_WAIT
+tcp4 0 0 127.0.0.1.49153 127.0.0.1.12345 SYN_SENT
+tcp4 0 0 127.0.0.1.49154 127.0.0.1.54321 ESTABLISHED
+tcp4 0 0 192.0.2.1.49152 127.0.0.1.12345 ESTABLISHED
+tcp4 0 0 *.49155 *.* LISTEN
+tcp6 0 0 ::1.49152 ::1.12345 TIME_WAIT
+""")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot([{"family": socket.AF_INET,
+        "requested_peer": ("127.0.0.1", 12345), "initial_local": ("0.0.0.0", 0)}])
+    peer, = snapshot["requested_peer_visibility"]
+    assert peer["same_destination"]["tcp_entries"] == 3
+    assert peer["same_destination"]["distinct_local_ports"] == 2
+    assert peer["same_destination"]["states"] == {"TIME_WAIT": 1, "SYN_SENT": 1, "ESTABLISHED": 1}
+    loopback = next(row for row in peer["source_visibility"] if row["address"] == "127.0.0.1")
+    assert loopback["same_destination"]["distinct_local_ports_in_range"] == 2
+    assert loopback["local_and_wildcard"]["distinct_local_ports_in_range"] == 4
+    assert peer["route_interface"] == {"name": "lo0", "ipv4_addresses": ["127.0.0.1"], "is_up": True}
+    assert peer["sample_finished_ns"] >= peer["sample_started_ns"] >= snapshot["at_ns"]
+    assert snapshot["finished_ns"] >= peer["sample_finished_ns"]
+    assert snapshot["allocator_settings"]["net.inet.tcp.randomize_ports"] == "0"
+    assert "54321" not in str(snapshot)
+
+
+def test_peer_route_failure_preserves_tcp_visibility(monkeypatch):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+
+    def collect(command, **kwargs):
+        if command[0] == "route":
+            raise OSError("route unavailable")
+        if command[:2] == ["sysctl", "-n"]:
+            return SimpleNamespace(stdout="49152\n65535\n")
+        if command[0] == "sysctl":
+            raise OSError("allocator unavailable")
+        return SimpleNamespace(stdout="tcp4 0 0 127.0.0.1.49152 127.0.0.1.12345 TIME_WAIT\n")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot([{"family": socket.AF_INET, "requested_peer": ("127.0.0.1", 12345)}])
+    peer, = snapshot["requested_peer_visibility"]
+    assert peer["same_destination"]["states"] == {"TIME_WAIT": 1}
+    assert peer["route_inspection_error"] == "OSError"
+    assert "route_interface" not in peer
+    assert snapshot["allocator_settings_error"] == "OSError"
+    assert "allocator_settings" not in snapshot
+
+
+def test_peer_route_survives_missing_tcp_table_without_zero_counts(monkeypatch):
+    monkeypatch.setattr("benchmarks.startup_connection_probe.sys.platform", "darwin")
+    monkeypatch.setattr("benchmarks.startup_connection_probe.psutil.net_if_addrs", lambda: {
+        "lo0": [SimpleNamespace(family=socket.AF_INET, address="127.0.0.1")]})
+    monkeypatch.setattr("benchmarks.startup_connection_probe.psutil.net_if_stats", lambda: {
+        "lo0": SimpleNamespace(isup=True)})
+
+    def collect(command, **kwargs):
+        if command[:2] == ["sysctl", "-n"]:
+            return SimpleNamespace(stdout="49152\n65535\n")
+        if command[0] == "sysctl":
+            return SimpleNamespace(stdout="net.inet.tcp.randomize_ports: 0\n")
+        if command[0] == "route":
+            return SimpleNamespace(stdout="interface: lo0\n")
+        raise PermissionError("TCP table unavailable")
+
+    monkeypatch.setattr("benchmarks.startup_connection_probe.subprocess.run", collect)
+    snapshot = error_snapshot([{"family": socket.AF_INET, "requested_peer": ("127.0.0.1", 12345)}])
+    peer, = snapshot["requested_peer_visibility"]
+    assert snapshot["socket_counts_error"] == "PermissionError"
+    assert peer["route_interface"]["is_up"] is True
+    assert peer["tcp_visibility_unavailable"] == "TCP table collection failed"
+    assert "same_destination" not in peer
+    assert "source_visibility" not in peer
 
 
 async def test_probe_retains_fresh_control_socket_identities():
@@ -284,7 +374,7 @@ async def test_probe_preserves_errno_and_does_not_retry_failure(monkeypatch):
 
     monkeypatch.setattr("benchmarks.startup_connection_probe.aiohttp.ClientSession", FailedClient)
     monkeypatch.setattr("benchmarks.startup_connection_probe.error_snapshot",
-                        lambda: {"process_fd_count": 3, "ipv4_source_addresses": ["127.0.0.1"]})
+                        lambda sockets: {"process_fd_count": 3, "ipv4_source_addresses": ["127.0.0.1"]})
     report = await probe_startup("http://127.0.0.1:56567", 3)
     assert not report["success"]
     assert len(report["attempts"]) == len(posts) == 1
@@ -310,6 +400,11 @@ async def test_closed_listener_is_retained_as_refused_without_retry():
     assert "local_before_close" in row["sockets"][0]
     assert "127.0.0.1" in row["startup_connection"]["snapshot"]["ipv4_source_addresses"]
     assert row["startup_connection"]["snapshot"]["process_fd_count"] > 0
+    evidence = row["startup_connection"]
+    assert evidence["snapshot_finished_after_error_ns"] >= evidence["snapshot_started_after_error_ns"] >= 0
+    peer, = evidence["snapshot"]["requested_peer_visibility"]
+    assert peer["requested_peer"] == ["127.0.0.1", port]
+    assert "states" in peer["same_destination"]
 
 
 @pytest.mark.parametrize("attempts", [0, 513])
