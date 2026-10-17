@@ -1,0 +1,452 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { numeric, path, text, useRead, type Row } from "./api";
+import { ChartBoundary, ErrorMessage, State, Updated } from "./components";
+import { metricHelp, metricLabel, reasonLabel, statisticLabel } from "./labels";
+import {
+  displayUnit,
+  displayValue,
+  formatResultNumber,
+} from "./result-dashboard-model";
+import type { ScenePlayhead } from "./Plot";
+import { useScenePlayback } from "./ScenePlayback";
+import "./run-scene.css";
+
+const Plot = lazy(() => import("./Plot"));
+const scalarSeries = new Set([
+  "workload_prompt",
+  "workload_completion",
+  "workload_total",
+  "actual_in_flight_concurrency",
+]);
+const chartGroups = [
+  { id: "latency", label: "请求延迟", metrics: ["ttft", "tpot", "itl", "e2e"] },
+  {
+    id: "tokens",
+    label: "Token 与吞吐",
+    metrics: [
+      "input_tokens",
+      "output_tokens",
+      "workload_prompt",
+      "workload_completion",
+      "workload_total",
+    ],
+  },
+  {
+    id: "throughput",
+    label: "执行速度与并发",
+    metrics: [
+      "prefill_throughput",
+      "decode_throughput",
+      "actual_in_flight_concurrency",
+    ],
+  },
+  {
+    id: "cache",
+    label: "缓存与投机 · 代理估算",
+    metrics: [
+      "output_tokens_per_event_estimate",
+      "speculative_acceptance_proxy",
+    ],
+  },
+] as const;
+
+interface SeriesProps {
+  id: string;
+  params: URLSearchParams;
+  scopeLabels?: Record<string, string>;
+  onRange?: (from: number, to: number) => void;
+}
+
+function MetricSelect({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (metric: string) => void;
+  label: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {chartGroups.map((group) => (
+        <optgroup key={group.id} label={group.label}>
+          {group.metrics.map((metric) => (
+            <option key={metric} value={metric}>
+              {metricLabel(metric)}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+function StatisticsSelect({
+  value,
+  onChange,
+  label,
+  scalar = false,
+}: {
+  value: string;
+  onChange: (statistics: string) => void;
+  label: string;
+  scalar?: boolean;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={scalar ? "value" : value}
+      disabled={scalar}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {scalar && <option value="value">数值</option>}
+      <option value="am,p99">Mean + P99</option>
+      <option value="am,p50,p90,p95,p99">全部分位</option>
+      <option value="am">Mean</option>
+      <option value="p90">P90</option>
+      <option value="p99">P99</option>
+    </select>
+  );
+}
+
+function recordedTime(times: number[], at: number) {
+  let low = 0;
+  let high = times.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (times[middle] <= at) low = middle + 1;
+    else high = middle;
+  }
+  return low ? times[low - 1] : null;
+}
+
+function briefStatistic(value: string) {
+  return value === "am"
+    ? "Mean"
+    : /^p\d+$/.test(value)
+      ? value.toUpperCase()
+      : statisticLabel(value);
+}
+
+function MetricPanel({
+  id,
+  params,
+  scopeLabels,
+  onRange,
+  metric,
+  onMetric,
+  statistics,
+  onStatistics,
+  index,
+  preview = false,
+  playhead,
+}: SeriesProps & {
+  metric: string;
+  onMetric: (metric: string) => void;
+  statistics: string;
+  onStatistics?: (statistics: string) => void;
+  index?: number;
+  preview?: boolean;
+  playhead?: ScenePlayhead;
+}) {
+  const container = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!container.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { rootMargin: "160px" },
+    );
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
+  const scalar = scalarSeries.has(metric);
+  const statistic = scalar ? "value" : statistics;
+  const result = useRead(
+    visible
+      ? path(id, "series", {
+          trial: params.get("trial") || undefined,
+          from: params.get("from") || undefined,
+          to: params.get("to") || undefined,
+          metric,
+          statistics: statistic,
+        })
+      : null,
+    visible,
+  );
+  const rows = useMemo<Row[]>(
+    () =>
+      (result.data?.items ?? []).map((row) => ({
+        ...row,
+        value: displayValue(row),
+        unit: displayUnit(row),
+      })),
+    [result.data?.items],
+  );
+  const buckets = useMemo(() => {
+    const byTime = new Map<number, Row[]>();
+    for (const row of rows) {
+      const time = numeric(row.time);
+      if (time === null) continue;
+      if (!byTime.has(time)) byTime.set(time, []);
+      byTime.get(time)!.push(row);
+    }
+    return { byTime, times: [...byTime.keys()].sort((a, b) => a - b) };
+  }, [rows]);
+  const cutoff =
+    playhead?.mode === "replay"
+      ? recordedTime(buckets.times, playhead.at)
+      : null;
+  const plottedRows = useMemo(
+    () =>
+      playhead?.mode === "replay"
+        ? rows.filter((row) => {
+            const time = numeric(row.time);
+            return time === null
+              ? row.availability !== "available"
+              : cutoff !== null && time <= cutoff;
+          })
+        : rows,
+    [rows, playhead?.mode, cutoff],
+  );
+  const cursorTime = playhead ? recordedTime(buckets.times, playhead.at) : null;
+  const currentRows =
+    playhead && cursorTime !== null
+      ? (buckets.byTime.get(cursorTime) ?? []).filter((row) => {
+          const end = numeric(row.end_time);
+          return end !== null && playhead.at < end;
+        })
+      : [];
+  const currentTime = currentRows.length ? cursorTime : null;
+  const bucketed = metric.startsWith("workload_");
+  const title = metricLabel(metric);
+  const basis = bucketed
+    ? "响应完成时间 · 10 秒桶"
+    : metric === "actual_in_flight_concurrency"
+      ? "时间加权并发 · 10 秒桶"
+      : "请求开始时间 · 10 秒桶";
+  return (
+    <section
+      ref={container}
+      className={preview ? "scene-metric-preview" : "scene-monitor-card"}
+      aria-label={preview ? "更多性能趋势" : title + "监控"}
+      data-metric={metric}
+      data-visible={visible}
+    >
+      <div className="scene-preview-controls">
+        <label>
+          <span>
+            {preview ? "指标" : String((index ?? 0) + 1).padStart(2, "0")}
+          </span>
+          <MetricSelect
+            label={preview ? "现场指标" : "监控指标 " + ((index ?? 0) + 1)}
+            value={metric}
+            onChange={onMetric}
+          />
+        </label>
+        {onStatistics && (
+          <label>
+            统计
+            <StatisticsSelect
+              label="分布曲线"
+              value={statistics}
+              onChange={onStatistics}
+              scalar={scalar}
+            />
+          </label>
+        )}
+        <details className="scene-preview-notes">
+          <summary aria-label={title + "口径"}>口径</summary>
+          <div>
+            <strong>{title}</strong>
+            <State value={result.data?.state ?? "未取得"} />
+            <p>{basis}</p>
+            <p>
+              {bucketed
+                ? "按响应完成时间归桶，每个固定 10 秒桶内已完成请求的 Token 总量 / 10 秒；不是逐 Token 到达速率。"
+                : metric === "actual_in_flight_concurrency"
+                  ? "已记录的请求占用事实在每个 10 秒桶中的时间加权均值，不代表瞬时峰值。"
+                  : metricHelp(metric)}
+            </p>
+            <p>框选只筛选时段，不重算正式汇总。缓存汇总和代理估算分别查看。</p>
+            <Updated time={result.dataUpdatedAt} stale={!!result.error} />
+          </div>
+        </details>
+      </div>
+      {playhead && (
+        <div
+          className="scene-cursor-values"
+          role="group"
+          aria-label={title + "游标采样值"}
+          data-mode={playhead.mode}
+          data-playing={playhead.playing}
+        >
+          <span className="scene-cursor-bucket">
+            {playhead.mode === "replay" ? "回放桶" : "记录桶"}
+            {currentTime !== null && (
+              <time dateTime={new Date(currentTime).toISOString()}>
+                {new Date(currentTime).toISOString().slice(11, 19)} UTC
+              </time>
+            )}
+          </span>
+          {currentRows.length ? (
+            currentRows.map((row) => (
+              <span
+                className="scene-cursor-value"
+                key={[row.series, row.time, row.value, row.availability].join(
+                  "-",
+                )}
+                title={
+                  (scopeLabels?.[text(row.scope_id)] ?? text(row.scope_id)) +
+                  " · " +
+                  statisticLabel(text(row.statistic))
+                }
+              >
+                <small>
+                  {scopeLabels?.[text(row.scope_id)] ?? text(row.scope_id)} ·{" "}
+                  {briefStatistic(text(row.statistic))}
+                </small>
+                {row.availability === "available" &&
+                numeric(row.value) !== null ? (
+                  <strong>
+                    {formatResultNumber(numeric(row.value)!)}{" "}
+                    <i>{text(row.unit)}</i>
+                  </strong>
+                ) : (
+                  <strong
+                    title={reasonLabel(row.reason ?? row.unavailable_reason)}
+                    aria-label={
+                      "N/A，" +
+                      reasonLabel(row.reason ?? row.unavailable_reason)
+                    }
+                  >
+                    N/A
+                  </strong>
+                )}
+              </span>
+            ))
+          ) : (
+            <span className="scene-cursor-missing">该 10 秒桶无记录</span>
+          )}
+        </div>
+      )}
+      <ErrorMessage error={result.error} />
+      {!visible ? (
+        <div className="scene-preview-empty" aria-hidden="true">
+          滚动至此处读取趋势
+        </div>
+      ) : result.isPending ? (
+        <div className="scene-preview-empty" role="status">
+          正在读取已采集的趋势…
+        </div>
+      ) : (
+        <ChartBoundary>
+          <Suspense
+            fallback={
+              <div className="scene-preview-empty" role="status">
+                正在加载图表…
+              </div>
+            }
+          >
+            <Plot
+              rows={plottedRows}
+              title={title}
+              identity={[
+                id,
+                metric,
+                params.get("trial"),
+                params.get("from"),
+                params.get("to"),
+                statistic,
+              ].join("-")}
+              chartType={bucketed ? "bar" : "line"}
+              height={preview ? 170 : 195}
+              onRange={onRange}
+              scopeLabels={scopeLabels}
+              playhead={playhead}
+            />
+          </Suspense>
+        </ChartBoundary>
+      )}
+    </section>
+  );
+}
+
+export function SceneMonitoring({
+  active = false,
+  ...props
+}: SeriesProps & { active?: boolean }) {
+  const playback = useScenePlayback({
+    id: props.id,
+    params: props.params,
+    scopeLabels: props.scopeLabels,
+    active,
+  });
+  const [metrics, setMetrics] = useState([
+    "ttft",
+    "tpot",
+    "itl",
+    "e2e",
+    "workload_completion",
+    "actual_in_flight_concurrency",
+  ]);
+  const [statistics, setStatistics] = useState("am,p99");
+  return (
+    <section
+      className="scene-monitoring"
+      aria-label="测试过程监控"
+      ref={playback.ref}
+    >
+      {playback.panel}
+      <div className="scene-monitor-toolbar">
+        <label>
+          分布曲线
+          <StatisticsSelect
+            label="监控分布曲线"
+            value={statistics}
+            onChange={setStatistics}
+          />
+        </label>
+        <span>10 秒桶 · 框选联动时段</span>
+      </div>
+      <div className="scene-monitor-grid">
+        {metrics.map((metric, index) => (
+          <MetricPanel
+            key={index}
+            {...props}
+            metric={metric}
+            statistics={statistics}
+            index={index}
+            playhead={playback.playhead}
+            onMetric={(next) =>
+              setMetrics((current) =>
+                current.map((value, item) => (item === index ? next : value)),
+              )
+            }
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function SceneMetricPreview(props: SeriesProps) {
+  const [metric, setMetric] = useState("input_tokens");
+  const [statistics, setStatistics] = useState("am,p99");
+  return (
+    <MetricPanel
+      {...props}
+      metric={metric}
+      onMetric={setMetric}
+      statistics={statistics}
+      onStatistics={setStatistics}
+      preview
+    />
+  );
+}

@@ -18,6 +18,7 @@ import { api, queryClient, type Settings } from "./api";
 import { ErrorMessage } from "./components";
 import Runs from "./pages/Runs";
 import Run from "./pages/Run";
+import RunDetail from "./pages/RunDetail";
 import Requests from "./pages/Requests";
 import Compare from "./pages/Compare";
 import Control from "./pages/Control";
@@ -29,6 +30,10 @@ function App() {
     queryFn: ({ signal }) => api<Settings>("/api/workbench", signal),
   });
   const location = useLocation();
+  const focusedRun =
+    /^\/runs\/[^/]+(?:\/(?:requests|results|trace|diagnostics))?$/.test(
+      location.pathname,
+    );
   const client = useQueryClient();
   useEffect(() => {
     const run = location.pathname.match(/^\/runs\/([^/]+)/)?.[1];
@@ -44,24 +49,36 @@ function App() {
     });
   }, [client, location.pathname]);
   return (
-    <div className="shell">
+    <div className={focusedRun ? "shell shell-run" : "shell"}>
       <aside className="sidebar">
-        <Link className="brand" to="/runs">
+        <Link className="brand" to="/runs" title="perf-benchmark 压测工作台">
           <span className="brand-mark">p/</span>
           <span>
             perf-benchmark<small>压测工作台</small>
           </span>
         </Link>
         <div className="nav-label">测试工作台</div>
-        <nav>
-          <NavLink to="/runs">
-            测试记录 <span>01</span>
+        <nav aria-label="主导航">
+          <NavLink to="/runs" title="测试中心">
+            <svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M5 5h14v14H5zM8 9h8M8 13h8M8 16h4" />
+            </svg>
+            <span className="nav-text">测试中心</span>
+            <span className="nav-index">01</span>
           </NavLink>
-          <NavLink to="/compare">
-            结果对比 <span>02</span>
+          <NavLink to="/compare" title="结果对比">
+            <svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M7 4v16M17 4v16M4 8l3-3 3 3M14 16l3 3 3-3" />
+            </svg>
+            <span className="nav-text">结果对比</span>
+            <span className="nav-index">02</span>
           </NavLink>
-          <NavLink to="/control">
-            启动测试 <span>03</span>
+          <NavLink to="/control" title="启动测试">
+            <svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="m8 5 11 7-11 7z" />
+            </svg>
+            <span className="nav-text">启动测试</span>
+            <span className="nav-index">03</span>
           </NavLink>
         </nav>
         <div className="sidebar-foot">
@@ -91,6 +108,36 @@ function App() {
             path="/runs/:runId/requests"
             element={
               <Requests key={location.pathname} settings={settings.data} />
+            }
+          />
+          <Route
+            path="/runs/:runId/results"
+            element={
+              <Run
+                key={location.pathname}
+                fullResults
+                settings={settings.data}
+              />
+            }
+          />
+          <Route
+            path="/runs/:runId/trace"
+            element={
+              <RunDetail
+                key={location.pathname}
+                kind="trace"
+                settings={settings.data}
+              />
+            }
+          />
+          <Route
+            path="/runs/:runId/diagnostics"
+            element={
+              <RunDetail
+                key={location.pathname}
+                kind="diagnostics"
+                settings={settings.data}
+              />
             }
           />
           <Route path="/compare" element={<Compare />} />

@@ -242,9 +242,12 @@ class SQLiteResultReader:
                                for row in rows), "total": total}
 
     def request_page(self, run_id, *, scope="turn", trial_id=None, turn_id=None, status=None,
-                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False, session_id=None, detail=True):
+                     offset=0, limit=50, from_ms=None, to_ms=None, sampled_only=False, session_id=None, detail=True,
+                     order_by="ordinal"):
         if scope not in {"turn", "attempt"}:
             raise ValueError("request scope must be turn or attempt")
+        if order_by not in {"ordinal", "e2e_desc"} or (order_by == "e2e_desc" and scope != "turn"):
+            raise ValueError("request ordering must be ordinal or final-Turn e2e_desc")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("invalid request page bounds")
         if any(value is not None and type(value) is not int for value in (from_ms, to_ms)):
@@ -316,7 +319,18 @@ class SQLiteResultReader:
             else:
                 total = db.execute("SELECT count(*) " + joins + where, params).fetchone()[0]
             keys = []
-            if offset < total:
+            if order_by == "e2e_desc" and offset < total:
+                from .ranking import saved_e2e_seconds
+                db.create_function("saved_e2e_seconds", 4, saved_e2e_seconds, deterministic=True)
+                ranked = (joins + ' JOIN metric_definitions d ON d.id=json_extract(q.metrics_json,\'$[0]\')'
+                          ' LEFT JOIN attempts a ON a.id=q.final_attempt_id'
+                          ' LEFT JOIN metric_definitions b ON b.id=json_extract(a.metrics_json,\'$[0]\')')
+                score = 'saved_e2e_seconds(q.metrics_json,d.payload,a.metrics_json,b.payload)'
+                keys = [row[0] for row in db.execute(
+                    'SELECT q.id,' + score + ' AS e2e_rank ' + ranked + where +
+                    ' AND ' + score + ' IS NOT NULL ORDER BY e2e_rank DESC,' + order + ' LIMIT ? OFFSET ?',
+                    [*params, limit, offset])]
+            elif offset < total:
                 trials = db.execute('SELECT trial_id FROM trials WHERE run_id=?' +
                                     (' AND trial_id=?' if trial_id is not None else ''),
                                     [run_id, *([trial_id] if trial_id is not None else [])]).fetchall()

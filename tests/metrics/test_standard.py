@@ -379,6 +379,8 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
     assert computed["tpot"].availability == "unavailable"
     assert computed["tpot"].unavailable_reason == ("decode_interval_not_observable")
     assert computed["decode_throughput"].unavailable_reason == ("decode_interval_not_observable")
+    assert computed["itl"].statistics == {"am": 0.0}
+    assert computed["itl"].availability == "available"
     overall = {
         (point.metric, point.statistic): point for point in points if point.window == "overall"
     }

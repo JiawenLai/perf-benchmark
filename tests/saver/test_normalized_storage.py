@@ -316,7 +316,6 @@ def test_list_projection_preserves_scalars_without_loading_extensions(store):
         assert 'profile' not in row['measurements']['request']
         assert 'metadata' not in row and 'plugin_extra' not in row['measurements']
         assert complete['measurements']['plugin_extra'] == {'value':123}
-        assert row['metrics'] == {name:value for name,value in complete['metrics'].items()
-                                  if name in {'ttft','tpot','e2e'}}
+        assert row['metrics'] == complete['metrics']
     attempts = reader.request_page('run', scope='attempt',detail=False)['items']
     assert all('plan' not in row for row in attempts)

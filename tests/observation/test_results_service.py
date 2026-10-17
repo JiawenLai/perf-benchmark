@@ -63,11 +63,17 @@ async def store(tmp_path, stage_context, monkeypatch):
             id=f"turn-{i:03}", session_id=session.id, ordinal=i, status=status, started_at=iso(BASE + i * 2000),
             finished_at=iso(BASE + (end - MONO) // 1_000_000), error="SENSITIVE" if status != "succeeded" else None,
             estimated_input_tokens=100, reference_output_tokens=None, requested_output_tokens=20,
-            usage={"prompt_tokens": 102, "completion_tokens": 20},
+            usage={"prompt_tokens": 102, "completion_tokens": 20, **({"cached_tokens": 0} if i == 0 else {})},
             measurements=TurnMeasurements(LifecycleMeasurements(start, end), request, start,
                                           eligibility_started_ns=start-10, eligibility_finished_ns=start,
                                           eligibility_target_ns=start-5, dependency_ready_ns=start-2),
-            metrics={"ttft": ScalarMetricRecord("s", "available", None, "transport", {"value": .123})},
+            metrics={
+                "ttft": ScalarMetricRecord("s", "available", None, "transport", {"value": .123}),
+                "tpot": ScalarMetricRecord("ms", "available", None, "protocol_output_event+server_usage", {"value": 12.5}),
+                "input_tokens": ScalarMetricRecord("tokens", "available", None, "server_usage", {"value": 102}),
+                "output_tokens": ScalarMetricRecord("tokens", "available", None, "server_usage", {"value": 20}),
+                "itl": ScalarMetricRecord("ms", "unavailable", "insufficient_output_events", None, {"am": None}),
+            },
             metadata={"private": "SENSITIVE", "source_order": i // 2,
                       "source_session_id": f"dataset-session-{i // 2}", "source_turn_id": str(i % 2)},
         ))
@@ -141,6 +147,111 @@ async def test_http_run_catalog_paging_interval_overlap_and_attempt_separation(s
         assert (await client.get("/api/runs/not-a-path")).status == 404
         trials = await (await client.get(f"/api/runs/{run.id}/trials")).json()
         assert trials["items"][0]["trial_id"] == trial.id
+        assert all(trials["items"][0][key] is None for key in (
+            "load_profile", "resource_limits", "comparison", "repetition", "validity", "execution_status",
+        ))
+
+
+async def test_run_catalog_groups_and_page_size_are_explicit_and_bounded(store):
+    root, _, _, _, _ = store
+    async with TestClient(TestServer(create_app(root))) as client:
+        active = await (await client.get("/api/runs?group=active&page_size=6")).json()
+        assert active["total"] == 1
+        assert active["counts"] == {"active": 1, "history": 0, "total": 1}
+        assert active["items"][0]["succeeded_turns"] is None
+        history = await (await client.get("/api/runs?group=history")).json()
+        assert history["items"] == [] and history["total"] == 0
+        assert history["counts"] == active["counts"]
+        empty = await (await client.get("/api/runs?group=active&search=missing")).json()
+        assert empty["total"] == 0 and empty["counts"] == active["counts"]
+        for query in ("group=unknown", "page_size=0", "page_size=51", "page_size=bad"):
+            assert (await client.get(f"/api/runs?{query}")).status == 400
+
+
+def test_run_catalog_groups_keep_paging_counts_and_statuses_independent(tmp_path, monkeypatch):
+    catalog = Catalog(tmp_path)
+    monkeypatch.setattr(catalog, "refresh", lambda: None)
+    catalog.rows = tuple(
+        {"id": f"run-{i}", "name": "same", "start_ms": i,
+         "status": ("created", "preparing", "running", "succeeded", "failed", "cancelled")[i % 6]}
+        for i in range(120)
+    )
+    active = catalog.runs({"group": "active", "page_size": "6", "page": "2"})
+    assert active["total"] == 60 and len(active["items"]) == 6
+    assert [row["id"] for row in active["items"]] == [f"run-{i}" for i in (104, 103, 102, 98, 97, 96)]
+    assert active["counts"] == {"active": 60, "history": 60, "total": 120}
+    history = catalog.runs({"group": "history", "status": "failed"})
+    assert history["total"] == 20 and all(row["status"] == "failed" for row in history["items"])
+    assert history["counts"] == active["counts"]
+    assert len(catalog.runs({})["items"]) == 50
+    assert catalog.runs({})["items"][0]["id"] == "run-119"
+
+
+async def test_request_cards_receive_persisted_metrics_and_usage_in_one_page(store, monkeypatch):
+    root, _, _, run, _ = store
+    calls = []
+    original = SQLiteResultReader.request_page
+
+    def record_page(self, *args, **kwargs):
+        calls.append(kwargs)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SQLiteResultReader, "request_page", record_page)
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/requests?page_size=6")
+        assert response.status == 200
+        page = await response.json()
+        assert len(calls) == 1 and calls[0]["detail"] is False and calls[0]["limit"] == 6
+        first, second = page["items"][:2]
+        assert (first["input_tokens"], first["output_tokens"], first["cached_tokens"]) == (102, 20, 0)
+        assert second["cached_tokens"] is None
+        metrics = {row["metric"]: row for row in first["metrics"]}
+        assert (metrics["tpot"]["value"], metrics["tpot"]["unit"]) == (12.5, "ms")
+        assert metrics["input_tokens"]["source"] == metrics["output_tokens"]["source"] == "server_usage"
+        assert metrics["itl"] == {
+            "metric": "itl", "statistic": "am", "value": None, "unit": "ms",
+            "availability": "unavailable", "reason": "insufficient_output_events",
+            "source": None, "formula_version": None,
+        }
+        assert first["profile"] == {} and "SENSITIVE" not in str(page)
+        detail = await (await client.get(f"/api/runs/{run.id}/turn?turn_id={first['turn_id']}")).json()
+        assert first["metrics"] == detail["items"][0]["metrics"]
+
+
+@pytest.mark.parametrize("mode", ["single-turn-closed-loop", "single-turn-open-loop"])
+async def test_trials_expose_stored_load_axes_and_validity_without_reading_names(store, mode):
+    from dataclasses import asdict
+
+    from perf_benchmark.pipeline.contracts.facts import (
+        ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
+    )
+    from perf_benchmark.pipeline.contracts.sweep import TrialValidity
+
+    root, _, sink, run, trial = store
+    closed_loop = mode == "single-turn-closed-loop"
+    profile = (LoadProfile(mode, target_concurrency=4, max_concurrency=4)
+               if closed_loop else LoadProfile(mode, target_request_rate=12.5, max_concurrency=4,
+                                               ramp_duration_s=20, ramp_end_multiplier=2))
+    comparison = ComparisonPoint("load-point", "max_concurrency", 4, "requests") if closed_loop else None
+    validity = TrialValidity(trial.id, "succeeded", "indeterminate", ("min_duration_s_not_configured",))
+    fact = TrialFact(trial.id, "succeeded", profile, ResourceLimits(4, 8, 16), comparison,
+                     RepetitionPlan(2, 3), TrialSchedulingFact(), validity=validity, execution_status="succeeded")
+    trial.name = "unrelated-name-999"
+    trial.status, trial.finished_at = "succeeded", iso(BASE + 600000)
+    await sink.write_trial(trial, fact)
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/trials")
+        assert response.status == 200
+        row = (await response.json())["items"][0]
+    assert row["load_profile"] == asdict(profile)
+    assert row["resource_limits"] == {"ready_capacity": 4, "max_pending_sessions": 8, "max_pending_requests": 16}
+    assert row["comparison"] == (asdict(comparison) if comparison else None)
+    assert row["repetition"] == {"index": 2, "expected": 3}
+    assert row["validity"]["status"] == "indeterminate"
+    assert row["validity"]["reasons"] == ["min_duration_s_not_configured"]
+    assert row["execution_status"] == "succeeded"
+    assert "parameters" not in row and "metadata" not in row
 
 
 async def test_formal_points_and_groups_do_not_recompute_when_time_range_changes(store):

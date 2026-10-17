@@ -1,0 +1,413 @@
+.run-scene {
+  min-width: 0;
+  color: var(--wb-ink, #ddd);
+  font-variant-numeric: tabular-nums;
+}
+.run-scene *,
+.run-scene *::before,
+.run-scene *::after {
+  box-sizing: border-box;
+}
+.run-scene :is(h2, h3, p) {
+  margin: 0;
+}
+.run-scene :is(button, select, summary):focus-visible,
+.scene-monitoring :is(select, summary):focus-visible,
+.scene-metric-preview :is(select, summary):focus-visible {
+  outline: 2px solid var(--wb-accent, #6ad5ae);
+  outline-offset: 2px;
+}
+.run-scene :is(button, select, input) {
+  font: inherit;
+  font-size: 10px;
+}
+.run-scene button {
+  cursor: pointer;
+}
+.run-scene :is(select, input),
+.scene-monitoring select,
+.scene-metric-preview select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  color: var(--wb-ink, #ddd);
+  background: var(--wb-bg, #000);
+  border: 1px solid var(--wb-line, #444);
+  border-radius: 0;
+  padding: 3px 6px;
+}
+.scene-overview {
+  border-bottom: 1px solid var(--wb-line, #444);
+}
+.scene-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  min-height: 34px;
+  padding: 4px 10px;
+}
+.scene-totals > div:not(.scene-metric-controls) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.scene-totals > div > span:first-child {
+  color: var(--wb-muted, #999);
+  font-size: 10px;
+}
+.scene-totals strong {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--wb-accent, #6ad5ae);
+}
+.scene-totals small {
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+}
+.scene-totals .scene-no-value {
+  font-size: 11px;
+  color: var(--wb-muted, #999);
+}
+.scene-scope {
+  color: var(--wb-muted, #999);
+  font-size: 10px;
+}
+.scene-metric-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scene-metric-controls label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.scene-metric-controls .muted {
+  display: none;
+}
+.scene-metric-controls .state {
+  font-size: 9px;
+  padding: 1px 4px;
+}
+.scene-trial-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--wb-muted, #999);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.scene-trial-select select {
+  max-width: 145px;
+}
+.scene-time-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+}
+.scene-time-controls :is(button, summary, label, .muted) {
+  font-size: 9px;
+}
+.scene-time-controls label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.scene-time-controls input {
+  width: 115px;
+}
+.scene-monitor-link {
+  border: 0;
+  background: transparent;
+  color: var(--wb-accent, #6ad5ae);
+  font-size: 10px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+.scene-metric-preview,
+.scene-monitor-card {
+  position: relative;
+  min-width: 0;
+  color: var(--wb-ink, #ddd);
+}
+.scene-monitor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--wb-line, #444);
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+}
+.scene-monitor-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.scene-monitor-toolbar select {
+  font: inherit;
+  font-size: 10px;
+  min-height: 22px;
+  padding-block: 1px;
+}
+.scene-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--wb-line, #444);
+}
+.scene-monitor-card {
+  background: var(--wb-bg, #000);
+}
+.scene-monitor-card .scene-preview-controls > label {
+  flex: 1;
+  min-width: 0;
+}
+.scene-monitor-card .scene-preview-controls select {
+  width: 100%;
+}
+.scene-monitor-card .plot {
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.scene-monitor-card .plot.empty,
+.scene-monitor-card .scene-preview-empty {
+  min-height: 195px;
+}
+.scene-cursor-values {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  height: 40px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--wb-line, #444);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+}
+.scene-cursor-values > span {
+  flex-shrink: 0;
+}
+.scene-cursor-bucket {
+  display: grid;
+  gap: 2px;
+  font-size: 8px;
+}
+.scene-cursor-bucket time {
+  white-space: nowrap;
+}
+.scene-cursor-value {
+  display: grid;
+  gap: 2px;
+  padding: 2px;
+  line-height: 1.2;
+  animation: scene-value-change 180ms var(--wb-ease-out);
+}
+.scene-cursor-value small {
+  font-size: 8px;
+}
+.scene-cursor-value strong {
+  color: var(--wb-accent, #6ad5ae);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.scene-cursor-value i {
+  font-size: 8px;
+  font-weight: 400;
+  font-style: normal;
+}
+.scene-cursor-values[data-playing="false"] .scene-cursor-value {
+  animation: none;
+}
+.plot-figure {
+  position: relative;
+  min-width: 0;
+}
+.plot-cursor-track {
+  position: absolute;
+  top: 66px;
+  right: 20px;
+  bottom: 50px;
+  left: 60px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.plot-time-cursor {
+  position: absolute;
+  inset: 0;
+  border-left: 1px solid var(--wb-accent, #6ad5ae);
+}
+.plot-time-cursor::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: linear-gradient(90deg, #6ad5ae24, transparent);
+}
+.plot-time-cursor[data-playing="true"] {
+  transition: transform 200ms linear;
+  will-change: transform;
+}
+@keyframes scene-value-change {
+  from {
+    background: #6ad5ae2a;
+  }
+  to {
+    background: transparent;
+  }
+}
+.scene-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--wb-line, #444);
+}
+.scene-preview-controls > label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.scene-preview-controls select {
+  min-height: 22px;
+  height: 22px;
+  padding: 1px 4px;
+  font: inherit;
+  font-size: 9px;
+}
+.scene-preview-controls select[aria-label="现场指标"] {
+  width: 210px;
+}
+.scene-preview-controls select[aria-label="分布曲线"] {
+  width: 112px;
+}
+.scene-preview-notes {
+  position: relative;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  color: var(--wb-muted, #999);
+  font-size: 9px;
+}
+.scene-preview-notes summary {
+  cursor: pointer;
+  padding: 0;
+}
+.scene-preview-notes > div {
+  position: absolute;
+  right: 0;
+  top: 20px;
+  z-index: 3;
+  width: min(300px, 78vw);
+  max-height: 170px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--wb-line, #444);
+  background: var(--wb-bg, #000);
+  box-shadow: 0 4px 20px #000b;
+  font-size: 10px;
+}
+.scene-preview-notes .state {
+  margin-left: 7px;
+  font-size: 9px;
+}
+.scene-preview-notes p {
+  margin: 7px 0;
+  font-size: 9px;
+  line-height: 1.7;
+}
+.scene-preview-notes .muted {
+  font-size: 9px;
+}
+.scene-metric-preview .plot {
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.scene-metric-preview .plot.empty,
+.scene-preview-empty {
+  display: grid;
+  align-content: center;
+  min-height: 170px;
+  padding: 15px;
+  gap: 5px;
+  color: var(--wb-muted, #999);
+  font-size: 10px;
+  line-height: 1.7;
+}
+@media (max-width: 700px) {
+  .scene-totals {
+    gap: 6px 12px;
+    padding-block: 7px;
+  }
+  .scene-metric-controls {
+    margin-left: 0;
+  }
+  .scene-time-controls {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 1100px) {
+  .scene-monitor-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .scene-monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scene-monitor-toolbar {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 450px) {
+  .scene-preview-controls {
+    gap: 6px;
+    padding-inline: 5px;
+  }
+  .scene-preview-controls select[aria-label="现场指标"] {
+    width: 145px;
+  }
+  .scene-preview-controls select[aria-label="分布曲线"] {
+    width: 95px;
+  }
+  .scene-preview-notes > div {
+    right: -1px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-scene *,
+  .scene-metric-preview * {
+    transition: none;
+    animation: none;
+    scroll-behavior: auto;
+  }
+  .plot-time-cursor {
+    transition: none;
+  }
+}

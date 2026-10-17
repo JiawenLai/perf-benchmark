@@ -169,7 +169,7 @@ describe("bounded HTTP and exact presentation", () => {
       path("中文/a", "requests", { session_id: "x?&y", offset: 500000 }),
     ).toContain("session_id=x%3F%26y");
   });
-  it("revokes cached Turn and Attempt facts with an expired request page and resumes only explicitly", async () => {
+  it("revokes cached Turn, Attempt and timeline facts with an expired request page and resumes only explicitly", async () => {
     let expired = false;
     vi.stubGlobal(
       "fetch",
@@ -187,6 +187,9 @@ describe("bounded HTTP and exact presentation", () => {
         page: useRead("/api/runs/family/requests?offset=0"),
         turn: useRead("/api/runs/family/turn?turn_id=old"),
         attempts: useRead("/api/runs/family/attempts?turn_id=old"),
+        timeline: useRead(
+          "/api/runs/family/timeline?selected_turn=old&detail=1",
+        ),
         summary: useRead("/api/runs/family/metrics?"),
       }),
       {
@@ -196,6 +199,7 @@ describe("bounded HTTP and exact presentation", () => {
       },
     );
     await waitFor(() => expect(result.current.attempts.data?.total).toBe(1));
+    await waitFor(() => expect(result.current.timeline.data?.total).toBe(1));
     expired = true;
     await act(async () => {
       await result.current.page.refetch();
@@ -204,10 +208,17 @@ describe("bounded HTTP and exact presentation", () => {
       expect(result.current.page.data).toBeUndefined();
       expect(result.current.turn.data).toBeUndefined();
       expect(result.current.attempts.data).toBeUndefined();
+      expect(result.current.timeline.data).toBeUndefined();
     });
     expect(result.current.summary.data?.total).toBe(1);
     expect(
       client.getQueryData(["api", "/api/runs/family/turn?turn_id=old"]),
+    ).toBeUndefined();
+    expect(
+      client.getQueryData([
+        "api",
+        "/api/runs/family/timeline?selected_turn=old&detail=1",
+      ]),
     ).toBeUndefined();
     expired = false;
     await act(async () => {

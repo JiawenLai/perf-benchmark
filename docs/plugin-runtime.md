@@ -341,6 +341,11 @@ Backend 通过公开的 `ScalarMetricRecord` 构造指标值；Host 校验类型
 批次直接包含 `TurnResultRecord`、`SessionResultRecord`、`AttemptResultRecord`。Saver 复用同一记录，
 不恢复可变领域对象，也不对已冻结请求结果再次 snapshot。Run/Trial/Session 启动态仍由 Saver Host 冻结。
 
+Standard Metrics 在同一个 owner thread 中复用正式原始输出事件间隔，为每个最终 Turn 保存
+`itl` 的 `am`（ms，`protocol_output_event`）。它只增加单请求均值，Trial/Run 分布仍使用全部
+原始间隔，不对各 Turn 均值再平均。失败/取消 Turn 可以保留已观测部分的 ITL 均值，但不改变
+成功请求聚合的资格。非流式、非文本、输出不足或样本缺失保留不可用原因；不从 Trace 补造。
+
 余量等待通过 `wait_for_results` 检查下游 Saver，再检查 Metrics。Session 启动及请求准入等待可取消，
 不在 HTTP 收流路径等待写库。两个 writer 各自单线程拥有 backend；容量计入排队与正在处理的记录。
 完成、故障或关闭通过事件唤醒等待者，唤醒后复查原来的四分之一容量阈值。

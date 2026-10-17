@@ -20,6 +20,7 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
     request_values,
     request_metrics,
     itl_values,
+    request_itl,
 )
 from perf_benchmark.plugins.metrics.standard.windows import measurement_windows
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
@@ -181,8 +182,10 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
                     output.append(MetricUpdate("attempt", fact.id, metrics, fact.attempts))
                 else:
                     turns.append(turn_row(fact, values, metrics))
+                    request_intervals = tuple(itl_values(fact))
+                    metrics["itl"] = request_itl(fact, request_intervals)
                     intervals.extend(
-                        (fact.trial_id, fact.id, value) for value in itl_values(fact)
+                        (fact.trial_id, fact.id, value) for value in request_intervals
                     )
                     output.append(MetricUpdate("turn", fact.id, metrics))
         for table, rows in (

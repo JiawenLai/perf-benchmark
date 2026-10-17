@@ -9,17 +9,34 @@ import {
 } from "@testing-library/react";
 import Plot from "../src/Plot";
 
+const graphRenders = vi.hoisted(
+  () =>
+    [] as {
+      data: unknown;
+      layout: unknown;
+      config: unknown;
+      onRelayout: (event: Record<string, unknown>) => void;
+    }[],
+);
+
 vi.mock("react-plotly.js/factory", () => ({
-  default:
-    () =>
-    ({ data }: { data: unknown }) => (
-      <div data-testid="plotly-graph">{JSON.stringify(data)}</div>
-    ),
+  default: () => (props: (typeof graphRenders)[number]) => {
+    graphRenders.push(props);
+    return (
+      <div
+        data-testid="plotly-graph"
+        data-layout={JSON.stringify(props.layout)}
+      >
+        {JSON.stringify(props.data)}
+      </div>
+    );
+  },
 }));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  graphRenders.length = 0;
 });
 
 describe("truthful empty chart presentation", () => {
@@ -93,5 +110,187 @@ describe("truthful empty chart presentation", () => {
     const graph = await screen.findByTestId("plotly-graph");
     expect(JSON.parse(graph.textContent!)[0].y).toEqual([0, null]);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a readable time context for one observed instant without inventing samples or a negative latency scale", async () => {
+    vi.stubGlobal("Plotly", {});
+    render(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={[
+            {
+              series: "ttft",
+              availability: "available",
+              time: 1790639999000,
+              value: 0.05,
+              unit: "s",
+            },
+          ]}
+          title="single observed latency"
+          identity="single"
+        />
+      </Suspense>,
+    );
+    const script = document.head.querySelector("script[src]");
+    if (script) fireEvent.load(script);
+    const graph = await screen.findByTestId("plotly-graph");
+    const data = JSON.parse(graph.textContent!);
+    const layout = JSON.parse(graph.getAttribute("data-layout")!);
+    expect(data[0].x).toEqual(["2026-09-28T23:59:59.000Z"]);
+    expect(data[0].y).toEqual([0.05]);
+    expect(layout.xaxis.range).toEqual([
+      "2026-09-28T23:59:54.000Z",
+      "2026-09-29T00:00:04.000Z",
+    ]);
+    expect(layout.yaxis.rangemode).toBe("tozero");
+    expect(
+      screen.getByText("仅有一个采样时刻，暂时无法观察趋势。"),
+    ).toBeTruthy();
+  });
+
+  it("retains unchanged figures during request selection and uses the latest range callback", async () => {
+    vi.stubGlobal("Plotly", {});
+    const rows = [
+      {
+        series: "ttft",
+        scope_id: "trial",
+        statistic: "p99",
+        availability: "available",
+        time: 1790639999000,
+        value: 0.05,
+        unit: "s",
+      },
+    ];
+    const scopeLabels = { trial: "真实轮次" };
+    const firstRange = vi.fn();
+    const latestRange = vi.fn();
+    const view = render(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={rows}
+          scopeLabels={scopeLabels}
+          title="TTFT"
+          identity="trial"
+          onRange={firstRange}
+        />
+      </Suspense>,
+    );
+    const script = document.head.querySelector("script[src]");
+    if (script) fireEvent.load(script);
+    await screen.findByTestId("plotly-graph");
+    const first = graphRenders.at(-1)!;
+    view.rerender(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={rows}
+          scopeLabels={scopeLabels}
+          title="TTFT"
+          identity="trial"
+          onRange={latestRange}
+        />
+      </Suspense>,
+    );
+    const unchanged = graphRenders.at(-1)!;
+    expect(unchanged.data).toBe(first.data);
+    expect(unchanged.layout).toBe(first.layout);
+    expect(unchanged.config).toBe(first.config);
+    expect(unchanged.onRelayout).toBe(first.onRelayout);
+    first.onRelayout({
+      "xaxis.range": ["2026-09-28 23:59:58.000", "2026-09-29 00:00:00.000"],
+    });
+    expect(firstRange).not.toHaveBeenCalled();
+    expect(latestRange).toHaveBeenCalledWith(1790639998000, 1790640000000);
+
+    view.rerender(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={[{ ...rows[0], value: 0.09 }]}
+          scopeLabels={scopeLabels}
+          title="TTFT"
+          identity="trial"
+          onRange={latestRange}
+        />
+      </Suspense>,
+    );
+    expect(graphRenders.at(-1)!.data).not.toBe(first.data);
+    expect(
+      JSON.parse(screen.getByTestId("plotly-graph").textContent!)[0].y,
+    ).toEqual([0.09]);
+  });
+  it("moves the shared cursor without rendering Plotly again and preserves its fixed time window", async () => {
+    vi.stubGlobal("Plotly", {});
+    const rows = [
+      {
+        series: "ttft",
+        scope_id: "trial",
+        statistic: "p99",
+        availability: "available",
+        time: 100,
+        value: 10,
+        unit: "ms",
+      },
+    ];
+    const head = {
+      mode: "replay" as const,
+      at: 100,
+      from: 0,
+      to: 1000,
+      playing: true,
+    };
+    const view = render(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={rows}
+          title="TTFT"
+          identity="cursor"
+          height={195}
+          playhead={head}
+        />
+      </Suspense>,
+    );
+    const script = document.head.querySelector("script[src]");
+    if (script) fireEvent.load(script);
+    const graph = await screen.findByTestId("plotly-graph");
+    const count = graphRenders.length;
+    expect(
+      screen.queryByText("仅有一个采样时刻，暂时无法观察趋势。"),
+    ).toBeNull();
+    expect(JSON.parse(graph.getAttribute("data-layout")!).xaxis.range).toEqual([
+      "1970-01-01T00:00:00.000Z",
+      "1970-01-01T00:00:01.000Z",
+    ]);
+    view.rerender(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={rows}
+          title="TTFT"
+          identity="cursor"
+          height={195}
+          playhead={{ ...head, at: 200 }}
+        />
+      </Suspense>,
+    );
+    expect(graphRenders).toHaveLength(count);
+    expect(
+      view.container.querySelector<HTMLElement>(".plot-time-cursor")?.style
+        .transform,
+    ).toBe("translateX(20%)");
+    view.rerender(
+      <Suspense fallback={<div>加载图表</div>}>
+        <Plot
+          rows={rows}
+          title="TTFT"
+          identity="cursor"
+          height={195}
+          playhead={{ ...head, at: 400, playing: false }}
+        />
+      </Suspense>,
+    );
+    expect(graphRenders).toHaveLength(count);
+    expect(
+      view.container
+        .querySelector(".plot-time-cursor")
+        ?.getAttribute("data-playing"),
+    ).toBe("false");
   });
 });

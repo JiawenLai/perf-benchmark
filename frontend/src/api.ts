@@ -6,6 +6,7 @@ export interface Document {
   items?: Row[];
   total?: number;
   page?: number;
+  counts?: { active: number; history: number; total: number };
   state?: string;
   errors?: Row[];
   duplicate_run_ids?: string[];
@@ -182,7 +183,7 @@ export const queryClient = new QueryClient({
 function detailScope(path: unknown) {
   return typeof path === "string"
     ? path.match(
-        /^(\/api\/runs\/[^/]+)\/(requests|turn|attempts|server-evidence)(\?|$)/,
+        /^(\/api\/runs\/[^/]+)\/(requests|request-top|turn|attempts|timeline|server-evidence)(\?|$)/,
       )?.[1]
     : undefined;
 }

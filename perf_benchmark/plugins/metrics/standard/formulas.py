@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from statistics import fmean
 
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 
@@ -113,6 +114,24 @@ def itl_values(fact):
     samples = sorted(fact.response_samples, key=lambda sample: sample[0])
     for previous, current in zip(samples, samples[1:]):
         yield (current[1] - previous[1]) / 1e6
+
+
+def request_itl(fact, intervals):
+    """Summarize the same observed event intervals used by Trial/Run ITL."""
+    reason = (
+        "non_streaming_response" if fact.response_mode == "non_stream" else
+        "response_mode_not_observed" if fact.response_mode != "stream" else
+        "non_text_output" if fact.output_kind != "text" else
+        "insufficient_output_events" if fact.output_event_count < 2 else
+        "no_samples" if not intervals else None
+    )
+    return ScalarMetricRecord(
+        unit=METRIC_CATALOG["itl"].unit,
+        availability="unavailable" if reason else "available",
+        unavailable_reason=reason,
+        source=None if reason else "protocol_output_event",
+        statistics={"am": None if reason else fmean(intervals)},
+    )
 
 
 def request_metrics(turn, derived):

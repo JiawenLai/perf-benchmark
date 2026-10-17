@@ -12,6 +12,8 @@ from .projections import PAGE_SIZE, choice, dashboard, integer, metric_rows, req
 from .statistics import exact_value, result_state, result_summary, statistics_table, window_records
 
 def query_run(reader, run_id, operation, query):
+    if operation == "request-top" and set(query) - {"trial", "from", "to"}:
+        raise ValueError("request-top accepts only trial/from/to")
     run = reader.run_record(run_id)
     measurements = reader.measurements(run_id, scope="run", scope_id=run_id)
     observation = measurements.get("observation", {})
@@ -46,6 +48,7 @@ def query_run(reader, run_id, operation, query):
     if operation == "trials":
         return {"items": [{key: row[key] for key in (
             "trial_id", "name", "ordinal", "status", "started_at", "finished_at", "turn_count",
+            "load_profile", "resource_limits", "comparison", "repetition", "validity", "execution_status",
         )} for row in reader.trials(run_id)]}
     trial = choice(query, "trial")
     if trial and trial not in {row["trial_id"] for row in reader.trials(run_id)}:
@@ -116,6 +119,8 @@ def query_run(reader, run_id, operation, query):
         return result
     offset = integer(query, "offset", 0)
     page_size = integer(query, "page_size", PAGE_SIZE, minimum=1)
+    if operation == "request-top":
+        offset, page_size = 0, 5
     if page_size > 1000:
         raise ValueError("page_size must be at most 1000")
     turn_id = choice(query, "turn_id")
@@ -125,8 +130,11 @@ def query_run(reader, run_id, operation, query):
     scope = "attempt" if operation == "attempts" else "turn"
     result = reader.request_page(
         run_id, scope=scope, trial_id=trial, turn_id=turn_id, status=choice(query, "status"),
-        offset=offset, limit=page_size, session_id=choice(query, "session_id"), detail=operation != "requests",
-        from_ms=start if operation == "requests" else None, to_ms=end if operation == "requests" else None,
+        offset=0 if operation == "request-top" else offset, limit=5 if operation == "request-top" else page_size,
+        session_id=choice(query, "session_id"), detail=operation not in {"requests", "request-top"},
+        from_ms=start if operation in {"requests", "request-top"} else None,
+        to_ms=end if operation in {"requests", "request-top"} else None,
+        **({"order_by": "e2e_desc"} if operation == "request-top" else {}),
     )
     if operation == "turn" and not result["items"]:
         raise web.HTTPNotFound(text="Committed Turn not found")

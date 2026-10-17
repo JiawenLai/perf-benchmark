@@ -9,7 +9,7 @@ from typing import cast
 from aiohttp import web
 from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 from perf_benchmark.plugins import create_registry
-from .projections import PAGE_SIZE, choice, integer, run_view
+from .projections import PAGE_SIZE, TERMINAL, choice, integer, run_view
 from .queries import query_run
 
 SERVICE = web.AppKey("results", object)
@@ -70,13 +70,23 @@ class Catalog:
         self.refresh()
         search = query.get("search", "").casefold()
         status = choice(query, "status")
+        group = choice(query, "group")
+        if group not in {None, "active", "history"}:
+            raise ValueError("group must be active or history")
+        page_size = integer(query, "page_size", PAGE_SIZE, minimum=1)
+        if page_size > PAGE_SIZE:
+            raise ValueError(f"page_size must be at most {PAGE_SIZE}")
+        counts = {"active": sum(row["status"] not in TERMINAL for row in self.rows),
+                  "history": sum(row["status"] in TERMINAL for row in self.rows),
+                  "total": len(self.rows)}
         rows = sorted((row for row in self.rows
                        if search in (row["id"] + " " + row["name"]).casefold()
-                       and (status is None or row["status"] == status)),
+                       and (status is None or row["status"] == status)
+                       and (group is None or (row["status"] in TERMINAL) == (group == "history"))),
                       key=lambda row: (row["start_ms"], row["id"]), reverse=True)
         page = integer(query, "page", 1, minimum=1)
-        start = (page - 1) * PAGE_SIZE
-        return {"items": rows[start:start + PAGE_SIZE], "total": len(rows), "page": page,
+        start = (page - 1) * page_size
+        return {"items": rows[start:start + page_size], "total": len(rows), "page": page, "counts": counts,
                 "errors": self.errors, "duplicate_run_ids": [key for key, paths in self.locations.items() if len(paths) > 1]}
 class ResultsService:
     def __init__(self, root):

@@ -10,7 +10,7 @@ function Frame({ url, title }: { url: string; title: string }) {
   return (
     <>
       {state !== "loaded" && (
-        <p role="status" className="muted">
+        <p role="status" className="diagnostic-status muted">
           {state === "slow"
             ? "监控页面仍在加载，可稍候或重新加载。"
             : "正在加载运行监控…"}
@@ -44,19 +44,18 @@ export default function DiagnosticFrame({
   }, []);
   if (!url)
     return (
-      <p className="empty" role="status">
+      <p className="diagnostic-empty empty" role="status">
         {unavailable}
       </p>
     );
   const embedded = new URL(url, window.location.href);
   embedded.searchParams.set("kiosk", "1");
+  embedded.searchParams.set("theme", "dark");
   return (
     <div className="diagnostic-view">
-      <div className="toolbar">
-        <span className="muted">
-          查看
-          CPU、内存、GPU、请求链路、日志和性能分析。首次打开请使用管理员提供的
-          Grafana 账号在下方登录。
+      <div className="diagnostic-toolbar toolbar">
+        <span className="diagnostic-login-note muted">
+          首次打开请使用管理员提供的 Grafana 账号在下方登录。
         </span>
         <button onClick={() => setRevision((value) => value + 1)}>
           重新加载监控页面
@@ -69,7 +68,7 @@ export default function DiagnosticFrame({
           title={title}
         />
       ) : (
-        <p role="status" className="muted">
+        <p role="status" className="diagnostic-status muted">
           页面暂未显示，已暂停加载监控。
         </p>
       )}

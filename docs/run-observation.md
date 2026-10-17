@@ -1,6 +1,6 @@
 # Run 统一观测
 
-正式结果与 “监控与排查”在同一个[React 压测工作台](workbench.md)内切换，保留 Run、Trial、时间与请求身份。诊断视图按需加载，返回结果或隐藏页面后卸载，不打开新的网页。
+[React 压测工作台](workbench.md)中央切换测试过程与正式结果，运行中默认过程、终态默认结果。过程展示多指标曲线和由已保存统计桶驱动的并发流，下方提供请求 Top 与资源诊断摘要。完整结果、请求与 Trace、监控与排查各有独立页面，跳转保留 Run、Trial、时间与请求身份；选择请求后按需读取已提交区间与 Trace 覆盖。Grafana 仅在完整诊断页按需加载，离开或隐藏页面后卸载。
 
 工作台从 `/#/runs` 进入；内嵌 Grafana 的列表路径为 `/grafana/d/perf-runs`。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 
@@ -45,6 +45,8 @@ HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL
 | `/api/runs/{id}/stages` | 八个 Stage 的 Run 级起止事件、状态与单调时钟耗时；不受 Trial/时间筛选裁切 |
 | `/api/runs/{id}/metrics` | 原有正式指标，`trial` 可选 |
 | `/api/runs/{id}/requests` | `trial`、`status`、`turn_id`、`from`/`to` Unix 毫秒、`offset`、`page_size` |
+| `/api/runs/{id}/request-top` | 仅接受 `trial`、`from`/`to`；对完整筛选范围按已保存的最终 Turn E2E 降序取前 5 条 |
+| `/api/runs/{id}/monitor` | 仅接受 `trial`、`from`/`to`；所选范围末五分钟的工具、服务与 GPU 诊断样本预览 |
 | `/api/runs/{id}/turn` | `turn_id`，Turn 详情 |
 | `/api/runs/{id}/attempts` | `turn_id`、`offset`、`page_size`，所有 Attempt 分页 |
 | `/api/runs/{id}/groups` | 已持久化画像分组，`trial` 可选 |
@@ -54,6 +56,20 @@ HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL
 | `/api/runs/{id}/annotations` | Trial/准备阶段，`diagnostics=true` 增加本 Run 采集区间与最多 50 条已导出 Trace 标记 |
 
 Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader 返回原有指标与 unavailable/reason，HTTP 层不复制公式。接口对元数据使用白名单，不返回鉴权 Header、请求/响应正文或原始错误。
+
+### 单页请求 Top 与资源摘要
+
+`request-top` 排名使用 `ResultReader.request_page(order_by="e2e_desc")`。SQLite 在同一只读事务内恢复已保存的最终 Turn 指标及其相对最终 Attempt 的补丁，再执行全筛选排序与 `LIMIT 5`，只解码返回的五条完整请求。它不对某个 ordinal 分页排序冒充全局 Top，不要求请求被 Trace 采样，也不使用 Attempt 值覆盖 Turn 的显式 null 或 unavailable。仅 E2E `value` 可用且单位属于 `s/ms/us/ns` 的记录参与排序；单位换算只用于排序与显示，返回保留正式原值、单位和可用性。`total` 是筛选范围内已提交请求总数，包含 E2E 不可用的记录，不是排名可用样本数。
+
+当前没有新增排名索引、缓存或持久化副本。全范围排名需要 O(N) 读取成本；单页以快照展示，首次进入视野或切换到未读取的筛选范围时查询一次，后续由“刷新 Top”显式更新，显示查询时间。它不进入 Run 的五秒自动轮询，滚动离开再回来不会反复扫描。请求明细的七天保留期、身份冲突和 404/410 失效规则同样适用于 Top；查询失败不保留旧表格冒充最新快照。
+
+2026-10-17 本地读取成本诊断使用真实 SQLite schema 和 Reader 生成十万条 Turn（数据库 90,472,448 bytes），三次全范围 Top 查询分别为 2.842、2.785、2.615 秒，每次返回五条。该样本说明排名成本不能放入五秒轮询，不是百万行、真实模型服务或测量开销验收。原始诊断和数据库保留在 `/tmp/workbench-desk-top-cost-20261017.json` 与 `/tmp/workbench-desk-top-cost-20261017/results.db`，不纳 Git。
+
+`monitor` 使用与既有 Observation 仪表一致的固定白名单：`perf_benchmark_resource` 中 CPU、RSS、event-loop lag、Writer queued/processing、state age；vLLM/SGLang 运行与等待请求数；DCGM 利用率和显存使用。不接受用户 PromQL、任意指标名或数据源地址，不创建新采集器，不写入正式结果。
+
+每次最多并发查询三组 Prometheus 数据，每次后台请求超时四秒，每份响应在解码前限制为 4 MiB。工具、服务、GPU 组分别最多返回 10、6、4 条系列，每系列最多 60 个点；系列截断在响应中显式标记。摘要只展示部分系列，并提供独立完整监控页入口。选择长时段时，响应明确给出所选时段与实际末五分钟的不同起止时间。
+
+资源系列按 Run 标签关联；`trial` 只保留界面选择语境，不宣称工具或共享服务/GPU 资源由该 Trial 独占，也不从资源 Gauge 推导正式请求指标。系列保留 process、instance、model、engine 或 GPU 标识，不能把不同进程的 RSS 相加声称独立物理内存。前端空状态区分未配置、无样本、保留期外、后端不可达、响应无效；样本落后所选结束时间超过 30 秒时标记落后，不称为实时。缺失值不补零，实际观测到的零值仍显示零。短趋势每条独立纵轴，不用于跨系列比较幅度。
 
 ## 验证边界
 

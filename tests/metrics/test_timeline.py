@@ -16,8 +16,9 @@ def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals
                         last_ns=2_110_000_000, response_completed_ns=3_000_000_000,
                         output_event_count=3,
                         response_samples=((1,2_000_000_000,1),(2,2_010_000_000,1),(3,2_110_000_000,1)))
-        backend.consume((first, OccupancyFact('trial','in_flight',1_000_000_000,1),
-                         OccupancyFact('trial','in_flight',3_000_000_000,0)))
+        updates = backend.consume((first, OccupancyFact('trial','in_flight',1_000_000_000,1),
+                                   OccupancyFact('trial','in_flight',3_000_000_000,0)))
+        assert updates[0].metrics['itl'].statistics == {'am': 55}
         initial = backend.timeline.emit(backend, force=True)[0]
         def values(series, metric):
             return {p.statistic:p.value for p in series.points if p.metric==metric}
@@ -32,7 +33,8 @@ def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals
         late = replace(first, id='late', response_completed_ns=21_000_000_000,
                        first_ns=3_000_000_000, last_ns=3_050_000_000, output_event_count=2,
                        response_samples=((1,3_000_000_000,1),(2,3_050_000_000,1)))
-        backend.consume((late,))
+        late_updates = backend.consume((late,))
+        assert late_updates[0].metrics['itl'].statistics == {'am': 50}
         series = backend.timeline.emit(backend, force=True)
         assert [s.window.window for s in series] == ['timeline:0','timeline:20000000000']
         updated = series[0]

@@ -413,9 +413,6 @@ def decode_entities(db, table, rows, *, detail=True):
                 base_values=base_metrics[1] if b else [])
         else:
             value['metrics'] = restore_metrics(layout, stored[1])
-        if not detail:
-            value['metrics'] = {name: metric for name, metric in value['metrics'].items()
-                                if name in {'ttft', 'tpot', 'e2e'}}
         output.append(value)
     return output
 

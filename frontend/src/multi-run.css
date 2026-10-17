@@ -1,0 +1,133 @@
+.compare-workspace {
+  min-width: 0;
+}
+.compare-roster {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.compare-run {
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-surface);
+  padding: 12px;
+  min-width: 0;
+}
+.compare-run strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.compare-run .identity {
+  margin: 4px 0 12px;
+}
+.compare-run-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.compare-color {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.compare-run button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.compare-roster-empty {
+  color: var(--wb-muted);
+  padding: 16px 0;
+}
+.compare-picker {
+  margin-top: 12px;
+}
+.compare-form-section {
+  margin-top: 24px;
+}
+.compare-form-section > summary {
+  cursor: pointer;
+  font-size: 17px;
+  font-weight: 650;
+  padding: 12px 0;
+}
+.compare-workspace .compare-sides {
+  margin-top: 4px;
+}
+.compare-workspace .compare-sides select {
+  max-width: 100%;
+}
+.multi-run-charts .panel-head {
+  align-items: flex-start;
+}
+.multi-run-charts .panel-head p {
+  margin: 6px 0 0;
+}
+.multi-run-window {
+  font-size: 12px;
+  color: var(--wb-muted);
+  white-space: nowrap;
+}
+.multi-run-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  border-top: 1px solid var(--wb-line-soft);
+  border-bottom: 1px solid var(--wb-line-soft);
+  padding: 12px 0;
+}
+.multi-run-controls label {
+  min-width: 150px;
+}
+.multi-run-controls select {
+  width: 100%;
+}
+.multi-run-note,
+.multi-run-missing {
+  color: var(--wb-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.multi-run-figure {
+  min-width: 0;
+}
+.multi-run-data {
+  border-top: 1px solid var(--wb-line-soft);
+  padding-top: 12px;
+}
+.multi-run-data summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--wb-accent);
+}
+.multi-run-data td small {
+  display: block;
+  margin-top: 4px;
+  color: var(--wb-muted);
+}
+@media (max-width: 1050px) {
+  .compare-roster {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .compare-roster {
+    grid-template-columns: 1fr;
+  }
+  .multi-run-window {
+    white-space: normal;
+  }
+  .multi-run-controls {
+    align-items: stretch;
+  }
+  .multi-run-controls label {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+  .multi-run-charts .panel-head {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

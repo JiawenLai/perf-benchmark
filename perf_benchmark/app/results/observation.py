@@ -292,11 +292,13 @@ async def annotations(request):
 
 
 def add_routes(app, prometheus_url, loki_url, tempo_url):
+    from .monitor import monitor
     app[BACKENDS] = {"prometheus": prometheus_url.rstrip("/"), "loki": loki_url.rstrip("/"), "tempo": tempo_url.rstrip("/")}
     app.router.add_get("/api/runs/{run_id}/coverage", coverage)
     app.router.add_get("/api/runs/{run_id}/server-evidence", server_trace_evidence)
     app.router.add_get("/api/runs/{run_id}/diagnostics", diagnostics)
     app.router.add_get("/api/runs/{run_id}/annotations", annotations)
+    app.router.add_get("/api/runs/{run_id}/monitor", monitor)
 
 
 async def enrich_timeline(request, result):

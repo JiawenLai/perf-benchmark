@@ -140,3 +140,11 @@ PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定
 
 随后精简缓存的重复状态、metadata 转换和资源管理，核心降至 10,390 行，较精简前减少
 15 行、较 HEAD 增加 201 行。分类、8,500 行预警和 10,500 行硬门槛保持不变。
+
+## 2026-10-17 Desk 诊断摘要
+
+新增 `app/results/monitor.py` 只将已有 Prometheus 服务、GPU 与客户端样本转换为有界的展示摘要，
+沿用 `app/results/observation.py` 的外部集成职责，按精确路径登记为 integration。
+它不产生正式指标、不写入结果、不管理压测执行或公共资源生命周期；没有移动既有公共代码。
+ResultReader 新增的请求排序契约仍计入核心，SQLite 内的正式指标还原与排名属于具体 Saver Plugin。
+预警与 10,500 行硬门槛保持不变。

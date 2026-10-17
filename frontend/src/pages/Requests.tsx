@@ -291,7 +291,7 @@ export default function Requests({ settings }: { settings?: Settings }) {
     <>
       <RunTitle id={id} title="请求与执行记录" />
       <Link to={`/runs/${encodeURIComponent(id)}?${params}`}>
-        ← 返回测试结果（保留筛选）
+        ← 返回工作台（保留筛选）
       </Link>
       <div className="notice">
         查看在所选时间段内执行过的请求，点击“详情”可查看每次执行和重试。

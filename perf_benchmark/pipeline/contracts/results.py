@@ -195,7 +195,8 @@ class ResultReader(Protocol):
     def request_page(self, run_id: str, *, scope: str = "turn", trial_id: str | None = None,
                      turn_id: str | None = None, status: str | None = None, offset: int = 0,
                      limit: int = 50, from_ms: int | None = None, to_ms: int | None = None,
-                     sampled_only: bool = False, session_id: str | None = None, detail: bool = True) -> RecordPage: ...
+                     sampled_only: bool = False, session_id: str | None = None, detail: bool = True,
+                     order_by: str = "ordinal") -> RecordPage: ...
 
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]: ...
 

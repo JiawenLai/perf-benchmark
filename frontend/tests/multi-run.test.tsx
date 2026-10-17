@@ -1,0 +1,352 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import Compare from "../src/pages/Compare";
+import MultiRunCharts from "../src/MultiRunCharts";
+import {
+  multiRunChart,
+  replaceRuns,
+  selectedRuns,
+  type ComparedRun,
+} from "../src/multi-run-model";
+import type { Row } from "../src/api";
+
+vi.mock("../src/PlotlyGraph", () => ({
+  default: ({ data, layout }: { data: unknown; layout: unknown }) => (
+    <div
+      data-testid="multi-chart"
+      data-figure={JSON.stringify({ data, layout })}
+    />
+  ),
+}));
+vi.mock("../src/RunPicker", () => ({
+  default: ({ onSelect }: { onSelect: (row: Row) => void }) => (
+    <button onClick={() => onSelect({ id: "c", name: "模型 C" })}>
+      选择模型 C
+    </button>
+  ),
+}));
+const metric = (
+  scope_id: string,
+  value: number | null,
+  extra: Row = {},
+): Row => ({
+  scope: "trial",
+  scope_id,
+  metric: "ttft",
+  statistic: "p90",
+  availability: "available",
+  value,
+  unit: "s",
+  state: "final",
+  ...extra,
+});
+const runs: ComparedRun[] = [
+  {
+    id: "a",
+    label: "模型 A",
+    trials: [
+      {
+        trial_id: "a1",
+        name: "重复1",
+        load_profile: { target_concurrency: 2 },
+      },
+      {
+        trial_id: "a2",
+        name: "重复2",
+        load_profile: { target_concurrency: 2 },
+      },
+    ],
+    metrics: [metric("a1", 0), metric("a2", 0.03)],
+  },
+  {
+    id: "b",
+    label: "模型 B",
+    trials: [
+      {
+        trial_id: "b1",
+        name: "并发999",
+        load_profile: { target_request_rate: 5, max_concurrency: 9 },
+      },
+    ],
+    metrics: [metric("b1", 0.04)],
+  },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("multi Run final statistics", () => {
+  it("keeps every repetition and zero value and never infers target load from a name/cap", () => {
+    const chart = multiRunChart(runs, "concurrency", "ttft", "p90");
+    expect(chart.cells).toHaveLength(3);
+    expect(chart.missing).toHaveLength(1);
+    expect(chart.figures[0].traces[0]).toMatchObject({
+      type: "scatter",
+      mode: "markers",
+      x: [2, 2],
+      y: [0, 30],
+    });
+    expect(chart.missing[0]).toMatchObject({
+      runId: "b",
+      x: null,
+      reason: "未记录此目标负载",
+    });
+    expect(
+      multiRunChart(runs, "request_rate", "ttft", "p90").figures[0].traces[0],
+    ).toMatchObject({ x: [5], y: [40] });
+  });
+  it("separates incompatible units and ignores unavailable numbers", () => {
+    const all = [
+      runs[0],
+      {
+        ...runs[1],
+        trials: [
+          { trial_id: "b1", load_profile: { target_concurrency: 2 } },
+          { trial_id: "b2", load_profile: { target_concurrency: 3 } },
+        ],
+        metrics: [
+          metric("b1", 7, { unit: "tokens" }),
+          metric("b2", 99, {
+            availability: "unavailable",
+            reason: "metric_unavailable",
+          }),
+        ],
+      },
+    ];
+    const chart = multiRunChart(all, "concurrency", "ttft", "p90");
+    expect(chart.figures.map((figure) => figure.unit)).toEqual([
+      "ms",
+      "tokens",
+    ]);
+    expect(chart.cells.at(-1)?.value).toBeNull();
+    expect(chart.missing).toHaveLength(1);
+  });
+  it("bounds and deduplicates URL choices and clears only replaced Trial selections", () => {
+    const params = new URLSearchParams(
+      "runs=a,b,c,d,e&baseline=b&candidate=a&baseline_trial=b1&candidate_trial=a1&rules=keep",
+    );
+    expect(selectedRuns(params)).toEqual(["a", "b", "c", "d"]);
+    const next = replaceRuns(params, ["b", "c", "d"]);
+    expect(next.get("baseline")).toBe("b");
+    expect(next.get("baseline_trial")).toBe("b1");
+    expect(next.get("candidate")).toBe("c");
+    expect(next.has("candidate_trial")).toBe(false);
+    expect(next.get("rules")).toBe("keep");
+  });
+  it("switches load axis without requesting time series and explains absent load", async () => {
+    render(
+      <MemoryRouter>
+        <MultiRunCharts runs={runs} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/1 个轮次缺少目标负载/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("对照图目标负载"), {
+      target: { value: "request_rate" },
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/2 个轮次缺少目标负载/)).toBeTruthy(),
+    );
+    const figure = JSON.parse(
+      screen.getByTestId("multi-chart").getAttribute("data-figure")!,
+    );
+    expect(figure.layout.xaxis.type).toBe("linear");
+    expect(figure.data[0].x).toEqual([5]);
+  });
+  it("keeps implicit pair Trial selections when adding or reordering the roster", () => {
+    const params = new URLSearchParams(
+      "runs=a,b&baseline_trial=a1&candidate_trial=b1",
+    );
+    const next = replaceRuns(params, ["c", "a", "b"]);
+    expect(next.get("baseline")).toBe("a");
+    expect(next.get("candidate")).toBe("b");
+    expect(next.get("baseline_trial")).toBe("a1");
+    expect(next.get("candidate_trial")).toBe("b1");
+    const removed = replaceRuns(params, ["b", "c"]);
+    expect(removed.get("baseline")).toBe("b");
+    expect(removed.get("candidate")).toBe("c");
+    expect(removed.has("baseline_trial")).toBe(false);
+    expect(removed.has("candidate_trial")).toBe(false);
+  });
+});
+
+function setup(url: string, rejectRun = "") {
+  const calls: string[] = [];
+  const posts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      if (url.pathname === "/api/compare") {
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response(
+          JSON.stringify({
+            conditions: [],
+            metrics: [],
+            load_qualified: [false, false],
+            repetitions: [],
+            quality: [],
+            source_content: "未知来源",
+            directly_comparable: false,
+          }),
+          { status: 200 },
+        );
+      }
+      const match = url.pathname.match(/\/runs\/(\w+)\/(trials|metrics)/);
+      if (!match) throw new Error("unexpected URL " + url);
+      if (match[1] === rejectRun)
+        return new Response(JSON.stringify({ reason: "missing" }), {
+          status: 404,
+        });
+      const run = runs.find((r) => r.id === match[1]) || {
+        ...runs[0],
+        id: "c",
+      };
+      return new Response(
+        JSON.stringify({
+          items: match[2] === "trials" ? run.trials : run.metrics,
+          state: "final",
+        }),
+        { status: 200 },
+      );
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}>
+        <Compare />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { calls, posts, client };
+}
+
+describe("comparison workspace", () => {
+  it.each([
+    [
+      "基准结果测试任务",
+      "待比较结果测试任务",
+      "baseline",
+      "candidate",
+      "a1",
+      "b1",
+    ],
+    [
+      "待比较结果测试任务",
+      "基准结果测试任务",
+      "candidate",
+      "baseline",
+      "b1",
+      "a1",
+    ],
+  ])(
+    "keeps the other implicit role and its Trial when changing %s",
+    async (
+      changedLabel,
+      retainedLabel,
+      changedRole,
+      retainedRole,
+      oldTrial,
+      retainedTrial,
+    ) => {
+      const { posts } = setup(
+        "/compare?runs=a,b,c&baseline_trial=a1&candidate_trial=b1",
+      );
+      await screen.findByTestId("multi-chart");
+      const retainedId = retainedRole === "baseline" ? "a" : "b";
+      fireEvent.change(screen.getByLabelText(changedLabel), {
+        target: { value: "c" },
+      });
+      expect(
+        (screen.getByLabelText(retainedLabel) as HTMLSelectElement).value,
+      ).toBe(retainedId);
+      fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]).toMatchObject({
+        [changedRole]: "c",
+        [retainedRole]: retainedId,
+        specification: { [retainedRole + "_trial"]: retainedTrial },
+      });
+      const specification = (
+        posts[0] as { specification: Record<string, unknown> }
+      ).specification;
+      expect(specification[changedRole + "_trial"]).toBeUndefined();
+      expect(Object.values(specification)).not.toContain(oldTrial);
+    },
+  );
+  it("loads exactly two final-result resources per selected Run and submits one explicit pair", async () => {
+    const { calls, posts } = setup(
+      "/compare?runs=a,b&baseline_trial=a1&candidate_trial=b1",
+    );
+    await screen.findByTestId("multi-chart");
+    expect(calls.sort()).toEqual(
+      [
+        "/api/runs/a/metrics?window=overall",
+        "/api/runs/a/trials",
+        "/api/runs/b/metrics?window=overall",
+        "/api/runs/b/trials",
+      ].sort(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      baseline: "a",
+      candidate: "b",
+      specification: { baseline_trial: "a1", candidate_trial: "b1" },
+    });
+    expect(
+      await screen.findByText(/测试条件尚未满足直接比较要求/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "交换基准与候选" }));
+    expect(screen.queryByText(/测试条件尚未满足直接比较要求/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({
+      baseline: "b",
+      candidate: "a",
+      specification: { baseline_trial: "b1", candidate_trial: "a1" },
+    });
+  });
+  it("adds an existing Run through selection and makes it a selectable formal candidate", async () => {
+    const { calls } = setup("/compare?runs=a,b");
+    await screen.findByTestId("multi-chart");
+    fireEvent.click(screen.getByRole("button", { name: /添加测试/ }));
+    fireEvent.click(screen.getByRole("button", { name: "选择模型 C" }));
+    await screen.findByRole("button", { name: "移除测试 c" });
+    fireEvent.change(screen.getByLabelText("待比较结果测试任务"), {
+      target: { value: "c" },
+    });
+    expect(
+      (screen.getByLabelText("待比较结果测试任务") as HTMLSelectElement).value,
+    ).toBe("c");
+    await waitFor(() =>
+      expect(calls.filter((url) => url.includes("/c/"))).toHaveLength(2),
+    );
+    expect(calls.some((url) => url.includes("series"))).toBe(false);
+  });
+  it("does not show partial or cached charts when a selected Run fails", async () => {
+    setup("/compare?runs=a,b", "b");
+    await screen.findByRole("button", { name: "重新加载对照数据" });
+    expect(screen.queryByTestId("multi-chart")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+});
