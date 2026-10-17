@@ -1,0 +1,22 @@
+{
+  "id": "rerank-usage-1",
+  "model": "target-model",
+  "usage": {
+    "prompt_tokens": 48,
+    "total_tokens": 48
+  },
+  "results": [
+    {
+      "index": 0,
+      "relevance_score": 0.91
+    },
+    {
+      "index": 2,
+      "relevance_score": 0.44
+    },
+    {
+      "index": 1,
+      "relevance_score": 0.12
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "id": "resp_reasoning_1",
+  "object": "response",
+  "status": "completed",
+  "output": [
+    {
+      "type": "reasoning",
+      "id": "reasoning-1",
+      "summary": [],
+      "status": "completed",
+      "content": [
+        {
+          "type": "reasoning_text",
+          "text": "Let me think."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "id": "msg-1",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "42"
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 8,
+    "total_tokens": 19,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    }
+  }
+}

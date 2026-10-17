@@ -1,0 +1,202 @@
+[
+  {
+    "type": "response.created",
+    "sequence_number": 1
+  },
+  {
+    "type": "response.in_progress",
+    "sequence_number": 2
+  },
+  {
+    "type": "response.output_item.added",
+    "sequence_number": 3,
+    "output_index": 0,
+    "item": {
+      "type": "reasoning",
+      "id": "reasoning-1",
+      "summary": [],
+      "status": "in_progress"
+    }
+  },
+  {
+    "type": "response.reasoning_part.added",
+    "sequence_number": 4,
+    "output_index": 0,
+    "item_id": "reasoning-1",
+    "content_index": 0,
+    "part": {
+      "type": "reasoning_text",
+      "text": ""
+    }
+  },
+  {
+    "type": "response.reasoning_text.delta",
+    "sequence_number": 5,
+    "output_index": 0,
+    "item_id": "reasoning-1",
+    "content_index": 0,
+    "delta": "Let"
+  },
+  {
+    "type": "response.reasoning_text.delta",
+    "sequence_number": 6,
+    "output_index": 0,
+    "item_id": "reasoning-1",
+    "content_index": 0,
+    "delta": " me think."
+  },
+  {
+    "type": "response.reasoning_text.done",
+    "sequence_number": 7,
+    "output_index": 0,
+    "item_id": "reasoning-1",
+    "content_index": 0,
+    "text": "Let me think."
+  },
+  {
+    "type": "response.reasoning_part.done",
+    "sequence_number": 8,
+    "output_index": 0,
+    "item_id": "reasoning-1",
+    "content_index": 0,
+    "part": {
+      "type": "reasoning_text",
+      "text": "Let me think."
+    }
+  },
+  {
+    "type": "response.output_item.done",
+    "sequence_number": 9,
+    "output_index": 0,
+    "item": {
+      "type": "reasoning",
+      "id": "reasoning-1",
+      "summary": [],
+      "status": "completed",
+      "content": [
+        {
+          "type": "reasoning_text",
+          "text": "Let me think."
+        }
+      ]
+    }
+  },
+  {
+    "type": "response.output_item.added",
+    "sequence_number": 10,
+    "output_index": 1,
+    "item": {
+      "type": "message",
+      "id": "msg-1",
+      "role": "assistant",
+      "status": "in_progress",
+      "content": []
+    }
+  },
+  {
+    "type": "response.content_part.added",
+    "sequence_number": 11,
+    "output_index": 1,
+    "item_id": "msg-1",
+    "content_index": 0,
+    "part": {
+      "type": "output_text",
+      "text": ""
+    }
+  },
+  {
+    "type": "response.output_text.delta",
+    "sequence_number": 12,
+    "output_index": 1,
+    "item_id": "msg-1",
+    "content_index": 0,
+    "delta": "4"
+  },
+  {
+    "type": "response.output_text.delta",
+    "sequence_number": 13,
+    "output_index": 1,
+    "item_id": "msg-1",
+    "content_index": 0,
+    "delta": "2"
+  },
+  {
+    "type": "response.output_text.done",
+    "sequence_number": 14,
+    "output_index": 1,
+    "item_id": "msg-1",
+    "content_index": 0,
+    "text": "42"
+  },
+  {
+    "type": "response.content_part.done",
+    "sequence_number": 15,
+    "output_index": 1,
+    "item_id": "msg-1",
+    "content_index": 0,
+    "part": {
+      "type": "output_text",
+      "text": "42"
+    }
+  },
+  {
+    "type": "response.output_item.done",
+    "sequence_number": 16,
+    "output_index": 1,
+    "item": {
+      "type": "message",
+      "id": "msg-1",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "42"
+        }
+      ]
+    }
+  },
+  {
+    "type": "response.completed",
+    "sequence_number": 17,
+    "response": {
+      "id": "resp_reasoning_1",
+      "object": "response",
+      "status": "completed",
+      "output": [
+        {
+          "type": "reasoning",
+          "id": "reasoning-1",
+          "summary": [],
+          "status": "completed",
+          "content": [
+            {
+              "type": "reasoning_text",
+              "text": "Let me think."
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "id": "msg-1",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "42"
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 11,
+        "output_tokens": 8,
+        "total_tokens": 19,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    }
+  }
+]

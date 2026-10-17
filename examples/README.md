@@ -18,6 +18,7 @@
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
 | 离线数据集工具 | `corpus/` | `dataset stats/generate/compare`，不是 Run Pipeline |
+| Responses reasoning 与 Rerank usage 协议样本 | `protocol/` | 流式/非流式 reasoning 事件和 `/v1/rerank` usage；先读 `protocol/README.md` |
 
 正式命令始终是：
 

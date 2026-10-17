@@ -1,0 +1,3 @@
+{"id": "rerank-1", "query": "Where are request measurements stored?", "documents": ["Request facts are committed to SQLite.", "A tokenizer estimates input length.", "HTML reports are derived from ResultReader."]}
+{"id": "rerank-2", "query": "Which streamed event starts token latency?", "documents": ["A reasoning text delta is emitted while the server is decoding.", "Structural lifecycle events carry no generated text."]}
+{"id": "rerank-3", "query": "How is rerank usage recorded?", "documents": ["The service may return prompt_tokens.", "total_tokens is stored when it is an explicit non-negative integer.", "A missing usage object leaves token facts unknown.", "Local text length is only an estimate."]}

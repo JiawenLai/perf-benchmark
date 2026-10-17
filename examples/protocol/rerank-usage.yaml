@@ -1,0 +1,43 @@
+# /v1/rerank random-rerank style rows. The executor reads a single JSON
+# body and keeps explicit non-negative prompt_tokens and total_tokens.
+# See protocol/README.md. Set the endpoint, model and tokenizer first.
+name: rerank-usage
+seed: 7
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files:
+      - data/rerank-random.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: rerank
+    settings:
+      tokenizer_path: /path/to/target-tokenizer
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: rerank
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: target-model
+      connection_scope: trial
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/rerank-usage.sqlite
+  exporter:
+    plugins:
+    - plugin: html
+      settings:
+        output: results/rerank-usage.html
