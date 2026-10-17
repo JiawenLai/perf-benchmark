@@ -90,6 +90,12 @@ Goodput 按 request-start cohort 聚合，与延迟和成功率使用同一窗�
 `slo_not_configured` 标记为 unavailable。自适应搜索如需要以 goodput 为边界，再在
 `scheduler.settings.sweep.slo.rules` 中对 `goodput_rate` 或 `goodput_percentage` 设置 Trial 级目标。
 
+`goodput_rate` 对应 vLLM bench serve 的 request goodput：达标请求数除以时长。vLLM 只统计成功
+请求，`output_tokens <= 1` 时把该请求的 TPOT 当作 0 再参加 SLO；失败请求不进入分子。本项目的
+必需指标缺失或 TPOT 不可观测则该请求不合格，且 `goodput_percentage` 的分母保留失败和取消。
+SLO 名称 `e2el` 对应该处的 `e2e`，结束点仍是本项目的协议完成时钟。完整对照见
+[服务压测指标对照](serving-benchmark-metrics.md)。
+
 ## 窗口与判定
 
 `window` 默认 `overall`，可显式选择 Metrics 提供的其他窗口；不存在自动窗口回退。

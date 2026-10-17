@@ -257,6 +257,8 @@ typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 完整责任边界见 [docs/architecture.md](docs/architecture.md)。
 
 SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md)，支持 `1s`、`50ms`、`1m` 等阈值。
+TTFT / ITL / TPOT / goodput 的计时点，以及与 vLLM bench serve、SGLang bench_serving 的差异，见
+[服务压测指标对照](docs/serving-benchmark-metrics.md)。
 
 ### 离线请求分析
 

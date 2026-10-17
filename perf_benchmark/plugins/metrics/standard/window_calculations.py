@@ -236,6 +236,12 @@ class WindowCalculations:
                 int(completed_succeeded),
             )
         )
+        # goodput_rate = qualified / window duration (req/s), the same shape as
+        # vLLM bench serve request goodput (good_completed / benchmark duration).
+        # goodput_percentage = qualified / admitted, and admitted keeps failures
+        # and cancellations. A missing TTFT/TPOT/E2E fails the request; TPOT is
+        # never treated as 0 when completion_tokens <= 1. Thresholds use public
+        # units (ttft/e2e in s, tpot in ms).
         goodput_qualified = goodput_missing = None
         if self.goodput_rules:
             predicates = []

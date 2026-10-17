@@ -1,0 +1,138 @@
+"""Lock TTFT / ITL / TPOT timing points against serving-benchmark formulas.
+
+vLLM bench serve and SGLang bench_serving write TPOT as
+``(latency - ttft) / (output_tokens - 1)``. Their latency end clock is not this
+project's protocol completion. The content span stays the TPOT numerator.
+"""
+
+from dataclasses import replace
+
+import pytest
+
+from perf_benchmark.plugins.metrics.standard.formulas import (
+    itl_values,
+    request_itl,
+    request_metrics,
+    request_values,
+)
+from tests.metrics.test_groups import fact
+
+_NS = 1_000_000
+
+
+def _stream(**overrides):
+    start = 1_000_000_000
+    item = fact("serving", prompt=32, completion=8, start=start)
+    return replace(item, request_ns=start, **overrides)
+
+
+def test_tpot_uses_content_span_not_protocol_completion():
+    start = 1_000_000_000
+    first = start + 180 * _NS
+    samples = tuple((index + 1, first + index * 40 * _NS, 1) for index in range(8))
+    last = samples[-1][1]
+    done = start + 580 * _NS
+    item = _stream(
+        first_ns=first,
+        last_ns=last,
+        response_completed_ns=done,
+        output_event_count=8,
+        response_samples=samples,
+    )
+
+    values = request_values(item)
+    intervals = tuple(itl_values(item))
+
+    assert values["ttft"] == pytest.approx(180.0)
+    assert values["time_to_last_output"] == pytest.approx(460.0)
+    assert values["response_drain"] == pytest.approx(120.0)
+    assert values["e2e"] == pytest.approx(580.0)
+    assert values["tpot"] == pytest.approx((460.0 - 180.0) / 7)
+    assert values["tpot"] == pytest.approx(40.0)
+    protocol_tpot = (values["e2e"] - values["ttft"]) / 7
+    assert protocol_tpot == pytest.approx(400.0 / 7)
+    assert values["tpot"] != pytest.approx(protocol_tpot)
+    assert intervals == pytest.approx((40.0,) * 7)
+    assert request_itl(item, intervals).statistics == {"am": pytest.approx(40.0)}
+
+    public = request_metrics(item, values)
+    assert public["ttft"].statistics["value"] == pytest.approx(0.180)
+    assert public["ttft"].unit == "s"
+    assert public["e2e"].statistics["value"] == pytest.approx(0.580)
+    assert public["tpot"].statistics["value"] == pytest.approx(40.0)
+    assert public["tpot"].unit == "ms"
+    assert public["tpot"].source == "protocol_output_event+server_usage"
+
+
+def test_non_streaming_does_not_copy_total_latency_into_ttft():
+    start = 1_000_000_000
+    item = replace(
+        fact("json", mode="non_stream", prompt=32, completion=8, start=start),
+        request_ns=start,
+        first_ns=None,
+        last_ns=None,
+        response_completed_ns=start + 250 * _NS,
+        output_event_count=0,
+        response_samples=(),
+    )
+
+    values = request_values(item)
+    metrics = request_metrics(item, values)
+
+    assert values["e2e"] == pytest.approx(250.0)
+    assert values["time_to_last_output"] == pytest.approx(250.0)
+    assert values["ttft"] is None
+    assert values["tpot"] is None
+    assert tuple(itl_values(item)) == ()
+    assert metrics["ttft"].unavailable_reason == "non_streaming_response"
+    assert metrics["tpot"].unavailable_reason == "non_streaming_response"
+    assert metrics["e2e"].statistics["value"] == pytest.approx(0.250)
+    assert request_itl(item, ()).unavailable_reason == "non_streaming_response"
+
+
+def test_single_completion_token_is_not_zero_tpot():
+    item = _stream(
+        first_ns=1_000_000_000 + 180 * _NS,
+        last_ns=1_000_000_000 + 220 * _NS,
+        response_completed_ns=1_000_000_000 + 220 * _NS,
+        output_event_count=2,
+        response_samples=(
+            (1, 1_000_000_000 + 180 * _NS, 1),
+            (2, 1_000_000_000 + 220 * _NS, 1),
+        ),
+    )
+    item = replace(item, usage={"prompt_tokens": 32, "completion_tokens": 1})
+
+    values = request_values(item)
+    metrics = request_metrics(item, values)
+
+    assert values["ttft"] == pytest.approx(180.0)
+    assert values["tpot"] is None
+    assert metrics["tpot"].availability == "unavailable"
+    assert metrics["tpot"].unavailable_reason == "insufficient_output_tokens"
+    assert metrics["tpot"].statistics["am"] is None
+
+
+def test_missing_usage_is_not_replaced_by_event_count():
+    item = replace(
+        _stream(
+            first_ns=1_000_000_000 + 180 * _NS,
+            last_ns=1_000_000_000 + 460 * _NS,
+            response_completed_ns=1_000_000_000 + 460 * _NS,
+            output_event_count=8,
+            response_samples=tuple(
+                (index + 1, 1_000_000_000 + (180 + index * 40) * _NS, 1)
+                for index in range(8)
+            ),
+        ),
+        usage={},
+    )
+
+    values = request_values(item)
+    metrics = request_metrics(item, values)
+
+    assert values["ttft"] == pytest.approx(180.0)
+    assert values["tpot"] is None
+    assert metrics["output_tokens"].unavailable_reason == "usage_not_reported"
+    assert metrics["tpot"].unavailable_reason == "usage_not_reported"
+    assert metrics["output_tokens"].statistics["am"] is None

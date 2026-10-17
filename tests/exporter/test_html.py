@@ -69,7 +69,7 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert unavailable["availability"] == "unavailable"
     assert unavailable["unavailable_reason"] == "non_streaming_response"
     assert 'id="measurement-semantics"' in output
-    assert "ITL 是相邻文本输出事件的间隔" in output
+    assert "ITL 是这些事件的相邻接收间隔" in output
     assert "TPOT 的 token 分母来自服务端 usage" in output
     assert "有效 / 预期样本" in output
     assert "成功 / 失败请求的统计资格" in output

@@ -1,0 +1,115 @@
+# 服务压测指标对照
+
+本文固定 `standard-window-v8` 的 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。不新增指标名，不改窗口、单位或 unavailable 语义。GuideLLM 与 AIPerf 沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。
+
+上游阅读日期为 2026-10-17：
+
+- vLLM `main`：`vllm/benchmarks/serve.py` 的 `calculate_metrics`，以及 `vllm/benchmarks/lib/endpoint_request_func.py` 的 OpenAI Chat / Completions 请求函数。
+- SGLang `python/sglang/bench_serving.py`（树 `4a50cd78`）的 `sglang-oai-chat` 路径与 `calculate_metrics`，以及 `docs/developer_guide/bench_serving.md`。
+
+这些页面会变。比较某一部署时应再核对那一版源码，不能把本文的结束点当成所有历史版本。
+
+## 本项目公式
+
+内部样本先用纳秒相减得到毫秒。公开单位只在目录边界转换一次：TTFT 与 E2E 除以 1000 得到秒，TPOT 与 ITL 保持毫秒。
+
+| 指标 | 公式 | 计时点 |
+| --- | --- | --- |
+| TTFT | `first_output_ns - request_ns` | 请求发出 → 首个文本输出事件 |
+| ITL | 按事件序号排序后，相邻输出事件 `received_ns` 之差，全部间隔放进同一个分布 | 文本输出事件的接收间隔 |
+| TPOT | `(last_output_ns - first_output_ns) / (completion_tokens - 1)` | 首个文本输出 → 最后一个文本输出，再除以服务端 completion tokens 减 1 |
+| E2E | `response_completed_ns - request_ns` | 请求发出 → 协议完成。流式成功是完整 `[DONE]` 的接收时间 |
+| time_to_last_output | 流式 `last_output_ns - request_ns`；非流式等于 E2E | 请求发出 → 最后文本输出，或非流式正文完成 |
+| response_drain | `response_completed_ns - last_output_ns` | 最后文本输出 → 协议完成。仅流式 |
+
+文本输出事件来自传输层交出 raw bytes 的时刻，并且该 SSE 帧的解码字符数大于 0。字符来自非空 content、reasoning、tool/function name 或 arguments。role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。
+
+因此在流式文本请求上：
+
+```text
+tpot_ms = (time_to_last_output_ms - ttft_ms) / (completion_tokens - 1)
+e2e_ms = time_to_last_output_ms + response_drain_ms
+```
+
+`response_drain` 留在 E2E 里，不进入 TPOT。首块含多个 token 时，分母仍是 `completion_tokens - 1`，不是“首块真实 token 数之后的剩余 token”。没有首块 usage 这一测量事实，TPOT 不能解释成逐 token 的 decode 时间，ITL 也不能解释成 token 间隔。
+
+非流式、非文本、usage 缺失、输出事件不足或首尾时间不递增时，相应指标为 unavailable，并保留 reason。不把非流式 TTFT 设成 E2E，不把 `completion_tokens <= 1` 的 TPOT 设成 0，也不用本地 tokenizer 或事件数填造服务端 token。
+
+## vLLM bench serve
+
+Chat 与 Completions 默认 `stream: true`。`st = time.perf_counter()` 在 `POST` 之前。
+
+| 名称 | 2026-10-17 `main` 的结束点 |
+| --- | --- |
+| TTFT | 第一个 `choices` 非空的 SSE JSON。Chat 不要求 `delta.content` 非空，因此 role-only 可以开始 TTFT。不读取 `reasoning_content`。 |
+| ITL | 后续每个 `choices` 非空 JSON 与上一时间戳的差，池化到一个列表。空 content 的 finish 帧也算一个间隔。 |
+| latency / E2EL | 最后一个 `choices` 非空 JSON 的时间减 `st`。usage-only 与 `[DONE]` 不推进这个时钟。 |
+| TPOT | `output_tokens > 1` 时 `(latency - ttft) / (output_tokens - 1)`，进入 TPOT 分布。`output_tokens <= 1` 不进入该分布；goodput 仍把该请求的 TPOT 当作 0。 |
+| output tokens | 优先用响应 usage。缺失时用 tokenizer 重数 `generated_text`；没有 tokenizer 时用 1。 |
+| request throughput | 成功数 / 整个 benchmark 函数的墙钟，含任务发放与 `gather` 收尾。 |
+| request goodput | 配置了 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，成功请求里同时满足已给上限的个数 / 同一墙钟。未配置则不报告。 |
+
+当两边选中的首尾帧都是同一批文本输出、且中间没有空 `choices` 帧时，vLLM 的 `(latency - ttft) / (output_tokens - 1)` 与本项目 TPOT 同值。下列情况数值应不同，并保留为结束点差异：
+
+- 首帧是 role-only，或末帧是 finish-only：vLLM 的 TTFT、ITL、latency 计入这些帧，本项目不计入。
+- 末内容之后还有 usage 或 `[DONE]`：vLLM latency 停在最后 `choices`，本项目 E2E 停在 `[DONE]`。比较延迟时应使用本项目的 `time_to_last_output`，不要拿本项目 E2E 对 vLLM E2EL。
+- reasoning 流：本项目把非空 reasoning 当作输出事件；vLLM Chat bench 只看 `delta.content`。
+- 单 token：vLLM goodput 用 TPOT 0，本项目该请求的 TPOT 为 unavailable，配了 TPOT 规则则不合格。
+- 缺 usage：vLLM 可能重 tokenize，本项目 token 与 TPOT 为 `usage_not_reported`。
+
+## SGLang bench_serving
+
+`sglang-oai-chat` 同时使用 `--request-rate` 与 `--max-concurrency`。流式路径只在 `delta.content` 或 `reasoning_content` 非空时设置 TTFT，并追加 ITL。空 `choices` 与 usage-only 不产生 ITL。
+
+TPOT 仍写成 `(latency - ttft) / (output_len - 1)`。这里的 `latency` 在每个非空 chunk 上更新，包含最后的 `[DONE]` 行。因此 SGLang 流式 TPOT 的分子可以含本项目的 `response_drain`，数值对应 `(e2e - ttft) / (completion_tokens - 1)`，不是本项目 TPOT。ITL 仍应与本项目的输出事件间隔比较，前提是两边都只保留非空 content / reasoning 帧。
+
+`--disable-stream` 的 Chat 路径把 `ttft = latency`，也就是非流式 TTFT 等于总延迟。本项目对非流式保持 TTFT / TPOT / ITL unavailable，reason 为 `non_streaming_response`。E2E 与 `time_to_last_output` 都使用正文完成时间，可以和这条总延迟比较。
+
+SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重新 tokenize，把每个 ITL 除以该 chunk token 数后再按 token 展开。本项目 ITL 不做这步展开。
+
+## GuideLLM 与 AIPerf
+
+2026-10-13 本地快照里：
+
+- GuideLLM `inter_token_latency_ms = (last_token - first_token) / (output_tokens - 1)`，对应本项目 TPOT。它的 `time_per_output_token_ms = (last_token - request_start) / output_tokens` 含首 token，本项目没有同名指标。
+- AIPerf 默认 `inter_token_latency = (request_latency - TTFT) / (output_tokens - 1)`，`request_latency` 取最后内容响应，对应本项目 TPOT。`inter_chunk_latency` 对应本项目 ITL。有 per-chunk usage 时，AIPerf 可以用首块真实 token 数做分母；本项目始终减 1。
+- AIPerf goodput 是达标请求数 / benchmark duration，对应本项目 `goodput_rate`，不对应 `goodput_percentage`。
+
+## Goodput 与吞吐
+
+配置 `metrics.settings.goodput.rules` 后，对 request-start cohort 中的成功请求做 TTFT / TPOT / E2E 的 AND 判定。阈值使用公开单位。
+
+| 指标 | 公式 |
+| --- | --- |
+| `goodput_qualified` | 全部已配置规则都可观测且通过的成功请求数 |
+| `goodput_rate` | `goodput_qualified / window_duration_s`，单位 req/s |
+| `goodput_percentage` | `goodput_qualified / admitted`。admitted 含窗口内已开始的失败和取消 |
+
+未配置规则时三者为 unavailable，reason 为 `slo_not_configured`。
+
+`goodput_rate` 与 vLLM request goodput、AIPerf goodput 同形：达标数除以时长。仍然不同的是：
+
+- 时长是正式测量窗口，不是包含准备、warmup 和客户端 `gather` 的整段进程墙钟。
+- 百分比分母保留失败和取消。vLLM 的 goodput 只有速率，失败请求只是不进入分子。
+- 必需指标不可观测则不合格。vLLM 对不超过一个输出 token 的成功请求使用 TPOT 0，从而可以通过 TPOT 上限。
+- 规则支持 `le` 与 `ge`。vLLM CLI 的三个 SLO 都是上限。
+
+`workload_rps` 与 token 吞吐使用窗口内完成且成功的 Turn，token 来自这些请求的服务端 usage，分母是窗口时长。vLLM / SGLang 的 request throughput 与 output token throughput 使用成功数或 token 总量除以 benchmark 墙钟。窗口不同，吞吐不必相等。
+
+分布使用 `stddev_samp` 与 `quantile_disc`。vLLM、SGLang 与 AIPerf 常用总体标准差和线性插值分位数。同一组样本的 P50 / P99 与标准差可以因此不同。均值、最小值、最大值不受这个算法差异影响。
+
+## 数值例子
+
+40 ms 一档、8 个文本输出事件，首事件在请求发出后 180 ms，末事件在 460 ms，`[DONE]` 在 580 ms，`completion_tokens = 8`：
+
+| 量 | 值 |
+| --- | --- |
+| TTFT | 180 ms（公开 0.180 s） |
+| ITL | 7 个 40 ms |
+| TPOT | `(460 - 180) / 7 = 40` ms |
+| time_to_last_output | 460 ms |
+| response_drain | 120 ms |
+| E2E | 580 ms（公开 0.580 s） |
+| 若误用协议完成时钟 | `(580 - 180) / 7 ≈ 57.143` ms，这不是本项目 TPOT |
+
+这个 57.143 ms 接近“把 `[DONE]` 或延迟 usage 算进 latency”的 SGLang 流式 TPOT，或 2026-10-13 之前会把 usage 帧算进结束时钟的 vLLM Chat。它不证明 40 ms 算错。

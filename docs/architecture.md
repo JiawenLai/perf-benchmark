@@ -242,15 +242,29 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 `output_event_count` 只统计非空 content、reasoning、tool/function name
 或 arguments；role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件。
 
-- `e2e = response_completed - request_start`，表示完整协议请求结束；
+时间点都是客户端时钟。`request_ns` 是请求发出。输出事件时间是传输层交出、并完成该 SSE
+事件的 raw bytes 接收时间，早于 JSON 解析、Hook 和数据库。输出事件只计非空 content、
+reasoning、tool/function name 或 arguments。
+
+- `ttft = first_output_ns - request_ns`。公开单位 s。role、空 delta、usage、finish、ping
+  和 `[DONE]` 不开始 TTFT。
+- `itl` 的每个样本是按事件序号排序后，相邻输出事件接收时间之差。公开单位 ms。source 为
+  `protocol_output_event`，diagnostics 固定写入 `itl_contract=output_event_interval`。
+  它是输出事件间隔，不是 token 间隔；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
+- `tpot = (last_output_ns - first_output_ns) / (completion_tokens - 1)`。公开单位 ms。
+  分子是首个到最后一个文本输出事件，等于 `time_to_last_output - ttft`，不是
+  `e2e - ttft`。分母是服务端 completion tokens 减 1。仅在流式、completion tokens 大于 1、
+  至少两个输出事件且首尾时间严格递增时可用。
+- `e2e = response_completed_ns - request_ns`，表示完整协议请求结束。公开单位 s。
 - `time_to_last_output`：流式使用最后输出事件，非流式使用完整 body 到达；
 - `response_drain`：仅流式可用，为协议结束减最后输出；
 - 非流式的 TTFT、TPOT、ITL、prefill/decode throughput 均 unavailable，reason 为
-  `non_streaming_response`；
-- TPOT 仅在流式、completion tokens 大于 1、至少两个输出事件且首尾时间严格递增时可用；
-- ITL 遵循 vLLM benchmark 的公开习惯，表示相邻 output-event interval，不声称是真实 token 边界。
-  source 固定为 `protocol_output_event`，diagnostics 固定写入
-  `itl_contract=output_event_interval`；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
+  `non_streaming_response`。不把非流式 TTFT 写成 E2E，也不把单 token 的 TPOT 写成 0。
+  usage 缺失保持 `usage_not_reported`，不用本地 tokenizer 或事件数填造 token。
+
+vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (output_tokens - 1)`。
+代数形式相同，`latency` 的结束点不同。名称不能单独对齐。对照表、goodput 和吞吐分母见
+[服务压测指标对照](serving-benchmark-metrics.md)。
 
 公式版本为 `standard-window-v8`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns，窗口与分母不变。
@@ -269,7 +283,13 @@ SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 Standard Metrics 的可选 `goodput.rules` 对 request-start cohort 中每个成功请求执行
 TTFT/TPOT/E2E 联合 AND 判定。`goodput_qualified` 为合格数，`goodput_rate` 为合格数除以
 窗口时长，`goodput_percentage` 为合格数除以该 cohort 的 admitted 数；失败、取消和必需
-指标不可观测均不合格，但不从分母删除。
+指标不可观测均不合格，但不从分母删除。`goodput_rate` 与 vLLM bench serve 的 request
+goodput（达标请求数 / 压测时长）同形；百分比分母、单 token TPOT 和窗口边界仍不同，见
+[服务压测指标对照](serving-benchmark-metrics.md)。
+
+请求吞吐 `workload_rps` 与 token 吞吐使用成功且在窗口内完成的 Turn，分母是该测量窗口时长。
+vLLM / SGLang bench 的 request throughput 使用成功数除以整段 benchmark 墙钟，包含任务发放和
+收尾，不使用这里的五窗口 cohort。
 
 Trial diagnostics 为每个窗口持久化 offered、started、completed、latency eligible/missing 和
 cross-window completion 数量，使分母可追溯。

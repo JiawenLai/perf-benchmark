@@ -580,6 +580,14 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 非流式响应不会用零值伪造 TTFT/TPOT/ITL。文本 token usage 缺失、非文本输出或样本条件不足时，也会保留明确的 unavailable reason。
 
+### 这些延迟和 vLLM / SGLang 是同一个数吗
+
+名称相同不够。本项目 TTFT 是请求发出到首个文本输出事件；ITL 是相邻文本输出事件的接收间隔；
+TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1)`，分子不含随后的 usage 或
+`[DONE]`。vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency − TTFT) / (output_tokens − 1)`，
+但两者的 `latency` 结束点不同。非流式不会把 TTFT 设成总延迟。公式、单位和仍然保留的差异见
+[服务压测指标对照](serving-benchmark-metrics.md)。
+
 ### 为什么实际速率低于配置速率
 
 开环速率是目标到达率。数据需求、Session 内串行依赖、服务响应、并发上限、pending 队列和调度滞后都可能使实际速率更低。
@@ -595,6 +603,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 - 全部 Run YAML 字段：[config-reference.yaml](../examples/config-reference.yaml)
 - 示例选择：[examples/README.md](../examples/README.md)
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
+- 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)
 - 离线请求分析：[request-analysis.md](request-analysis.md)
 - Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
 - Observation 内部边界：[observation.md](observation.md)

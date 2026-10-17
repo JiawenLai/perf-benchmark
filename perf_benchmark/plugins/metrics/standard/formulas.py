@@ -1,3 +1,26 @@
+"""Per-request latency formulas for standard-window-v8.
+
+Timing points are client clocks. ``request_ns`` is request send. Output-event
+timestamps are transport receive times of SSE frames that carry text (non-empty
+content, reasoning, or tool/function name or arguments). Role, empty delta,
+usage, finish, ping, and ``[DONE]`` are not output events.
+
+- TTFT = first output event − request send. Public unit: s.
+- ITL = adjacent output-event receive intervals, pooled. Public unit: ms.
+  This is not a token interval.
+- TPOT = (last output event − first output event) / (completion_tokens − 1).
+  Public unit: ms. The numerator is the content span, equal to
+  time_to_last_output − TTFT. It is not (protocol E2E − TTFT).
+- E2E = protocol completion − request send. Streaming success uses the
+  ``[DONE]`` receive time. Public unit: s.
+
+vLLM bench serve and SGLang bench_serving write TPOT as
+``(latency − ttft) / (output_tokens − 1)``. Their ``latency`` end clock is not
+this module's E2E. See docs/serving-benchmark-metrics.md. Non-streaming TTFT is
+unavailable (``non_streaming_response``), not copied from E2E. One completion
+token does not become TPOT 0. Missing usage is not filled by a local tokenizer.
+"""
+
 from __future__ import annotations
 
 import math
@@ -42,6 +65,12 @@ def integer(value):
 
 
 def request_values(fact):
+    """Return internal millisecond samples. Public seconds are applied later.
+
+    ``tpot`` divides the first-to-last output-event span by
+    ``completion_tokens - 1``. A later usage chunk or ``[DONE]`` stays in
+    ``response_drain`` and ``e2e`` and does not enter the TPOT numerator.
+    """
     stream = fact.response_mode == "stream"
     text = fact.output_kind == "text"
     start, first, last, end = (
@@ -109,6 +138,11 @@ def request_values(fact):
 
 
 def itl_values(fact):
+    """Yield output-event intervals in milliseconds, ordered by event index.
+
+    vLLM bench serve pools the same kind of list as ITL. The samples here are
+    already text output events, so an empty choices frame never appears.
+    """
     if fact.response_mode != "stream" or fact.output_kind != "text":
         return
     samples = sorted(fact.response_samples, key=lambda sample: sample[0])
