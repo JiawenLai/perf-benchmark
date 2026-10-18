@@ -26,6 +26,8 @@
 | `samples/responses-reasoning-nonstream.json` | `ResponsesReasoningCompleted` | `reasoning-1` 的非流式 HTTP body |
 | `samples/rerank-usage.json` | `RerankUsageSample` | `rerank-1` 的 HTTP body（3 documents，top_n 默认等于文档数） |
 
+Embedding 小样与 Chat / LongBench / Rerank 三套入口的路径见 [M2 场景包](../../docs/m2-scenario-packs.md)。
+
 运行前把 YAML 里的 `base_url`、`model`、`tokenizer_path` 换成目标部署。请求省略 `include_reasoning`。vLLM 在 `include_reasoning: false` 时仍生成 reasoning token，但不再发出 reasoning 事件，推理阶段会并入 TTFT。
 
 ## Responses：流式与非流式

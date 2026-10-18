@@ -207,7 +207,7 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | OpenAI 消息快照 | `openai-messages` | `id`, `token_name`, `created`, `messages` | 完整请求快照回放 |
 | LongBench 项目格式 | `longbench_v1` | `question` | 指定输出预算的单轮请求 |
 
-Loader 支持 JSON/JSONL、CSV、text、Parquet 和 Arrow。`embedding` 和 `rerank` 目前只有 Normalization，`openai-chat` 拒绝这两种输入；它们还不是可直接运行的压测链路。
+Loader 支持 JSON/JSONL、CSV、text、Parquet 和 Arrow。`embedding` 与 `rerank` 走各自的 Normalization 和 Executor。三套 M2 场景包的可打开样本和运行命令见 [M2 场景包入口](m2-scenario-packs.md)。
 
 对其他开源数据集，使用同一流程：
 
@@ -602,6 +602,7 @@ TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1
 
 - 全部 Run YAML 字段：[config-reference.yaml](../examples/config-reference.yaml)
 - 示例选择：[examples/README.md](../examples/README.md)
+- M2 场景包（Chat / LongBench / Embedding+Rerank）：[m2-scenario-packs.md](m2-scenario-packs.md)
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
 - 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)
 - 离线请求分析：[request-analysis.md](request-analysis.md)

@@ -1,3 +1,5 @@
+# M2 chat entry, plugin gsm8k. Openable multi-turn sample: data/sharegpt.jsonl.
+# Paths and commands: docs/m2-scenario-packs.md.
 name: gsm8k-openai
 pipeline:
   loader:

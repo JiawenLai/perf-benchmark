@@ -5,6 +5,7 @@
 | 你要做什么 | 推荐文件 | 说明 |
 | --- | --- | --- |
 | 第一次 Mock 首跑 | `scenarios/02-sweep-single-longbench.yaml` + `run.py --smoke` | 数据和 tokenizer 在仓库内；不需要模型服务 |
+| M2 三套场景包 | [docs/m2-scenario-packs.md](../docs/m2-scenario-packs.md) | Chat（`gsm8k-openai.yaml` + ShareGPT 样本）、LongBench sweep、Embedding/Rerank；列出可打开路径和命令 |
 | 第一次连真实 OpenAI-compatible 服务 | `quickstart-openai.yaml` | 先按主手册下载本地 GSM8K；最小单轮、固定并发、无 Observation |
 | 查所有参数 | `config-reference.yaml` | 参数字典，不是建议直接运行的最小配置 |
 | OpenQA + Ollama | `openqa-ollama.yaml` | 包含当前开发机的数据/tokenizer 路径，复用前必须修改 |
