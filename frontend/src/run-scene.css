@@ -89,9 +89,6 @@
   font-size: 9px;
   white-space: nowrap;
 }
-.scene-metric-controls .muted {
-  display: none;
-}
 .scene-metric-controls .state {
   font-size: 9px;
   padding: 1px 4px;

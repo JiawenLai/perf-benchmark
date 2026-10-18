@@ -167,7 +167,7 @@ nav span {
 }
 .shell-run .sidebar {
   position: static;
-  height: 34px;
+  height: 44px;
   padding: 0 18px;
   flex-direction: row;
   align-items: center;
@@ -178,7 +178,7 @@ nav span {
 }
 .shell-run .brand {
   gap: 10px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .shell-run .brand-mark {
   font-size: 19px;
@@ -197,8 +197,9 @@ nav span {
   margin: 0;
 }
 .shell-run .sidebar nav a {
-  padding: 4px 10px;
-  font-size: 10px;
+  min-height: 40px;
+  padding: 10px;
+  font-size: 12px;
 }
 .sidebar-foot {
   margin-top: auto;

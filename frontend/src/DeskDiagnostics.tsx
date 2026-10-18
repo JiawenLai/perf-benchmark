@@ -104,6 +104,21 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
     if (top.dataUpdatedAt === 0 && !top.error) void top.refetch();
   }, [visible, topPath, top.dataUpdatedAt, top.error, top.refetch]);
   const monitor = useRead(path(id, "monitor", scope), visible);
+  const monitorGroups = [
+    { key: "service", name: "推理服务" },
+    { key: "gpu", name: "GPU" },
+    { key: "client", name: "工具自身" },
+  ];
+  const allUnconfigured =
+    !monitor.error &&
+    monitorGroups.every(({ key }) => {
+      const group = monitor.data?.items?.find((item) => item.group === key);
+      return (
+        group?.state === "not_configured" &&
+        Array.isArray(group.series) &&
+        group.series.length === 0
+      );
+    });
   const base = `/runs/${encodeURIComponent(id)}`;
   const link = (section: string) => {
     const next = new URLSearchParams(params);
@@ -207,12 +222,12 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
           </footer>
         </article>
       </div>
-      <div className="desk-monitor-grid">
-        {[
-          { key: "service", name: "推理服务" },
-          { key: "gpu", name: "GPU" },
-          { key: "client", name: "工具自身" },
-        ].map(({ key, name }, index) => {
+      <div
+        className={`desk-monitor-grid${allUnconfigured ? " is-unconfigured" : ""}`}
+        role={allUnconfigured ? "group" : undefined}
+        aria-label={allUnconfigured ? "监控采集未配置" : undefined}
+      >
+        {monitorGroups.map(({ key, name }, index) => {
           const group = monitor.error
             ? undefined
             : monitor.data?.items?.find((item) => item.group === key);
@@ -273,18 +288,20 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
                   })
                 )}
               </div>
-              <footer className="desk-panel-footer">
-                <span title="Run 资源可能共享，不能归为选中 Trial 独占；每条趋势独立纵轴。">
-                  末五分钟 · {limited ? "部分系列" : "关联资源"} · 独立纵轴
-                </span>
-                <span aria-hidden="true">
-                  {key === "client"
-                    ? "CLIENT"
-                    : key === "gpu"
-                      ? "GPU"
-                      : "SERVICE"}
-                </span>
-              </footer>
+              {!allUnconfigured && (
+                <footer className="desk-panel-footer">
+                  <span title="Run 资源可能共享，不能归为选中 Trial 独占；每条趋势独立纵轴。">
+                    末五分钟 · {limited ? "部分系列" : "关联资源"} · 独立纵轴
+                  </span>
+                  <span aria-hidden="true">
+                    {key === "client"
+                      ? "CLIENT"
+                      : key === "gpu"
+                        ? "GPU"
+                        : "SERVICE"}
+                  </span>
+                </footer>
+              )}
             </section>
           );
         })}

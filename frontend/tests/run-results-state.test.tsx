@@ -1,0 +1,491 @@
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import Run from "../src/pages/Run";
+
+vi.mock("../src/PlotlyGraph", () => ({
+  default: () => <div data-testid="dashboard-chart" />,
+}));
+vi.mock("../src/RunScene", () => ({
+  default: () => <div data-testid="run-scene" />,
+}));
+vi.mock("../src/SceneCharts", () => ({
+  SceneMetricPreview: () => <div />,
+}));
+vi.mock("../src/DeskDiagnostics", () => ({
+  default: ({ activity }: { activity: ReactNode }) => <>{activity}</>,
+}));
+
+const RUN = {
+  items: [
+    {
+      id: "run",
+      name: "Results fixture",
+      status: "succeeded",
+      succeeded_turns: 12,
+    },
+  ],
+};
+const TRIALS = {
+  items: [
+    {
+      trial_id: "trial-1",
+      name: "First trial",
+      ordinal: 0,
+      status: "succeeded",
+      load_profile: { target_concurrency: 1 },
+    },
+  ],
+};
+const metrics = (inputTokens = 32) => ({
+  state: "final",
+  items: [
+    {
+      metric: "input_tokens",
+      statistic: "am",
+      value: inputTokens,
+      unit: "tokens",
+    },
+    { metric: "e2e", statistic: "p99", value: 10, unit: "ms" },
+    {
+      metric: "workload_rps",
+      statistic: "value",
+      value: 2,
+      unit: "requests/s",
+    },
+  ].map((row) => ({
+    ...row,
+    scope: "trial",
+    scope_id: "trial-1",
+    availability: "available",
+    state: "final",
+  })),
+});
+const reply = (body: object, status = 200) =>
+  new Response(JSON.stringify(body), { status });
+function deferred() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function backend(
+  overrides: Record<string, () => Response | Promise<Response>> = {},
+) {
+  const responses: Record<string, () => Response | Promise<Response>> = {
+    run: () => reply(RUN),
+    trials: () => reply(TRIALS),
+    metrics: () => reply(metrics()),
+    windows: () =>
+      reply({ items: [{ window: "overall" }, { window: "last30s" }] }),
+    ...overrides,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: URL, options: RequestInit = {}) => {
+      const operation =
+        url.pathname === "/api/runs/run"
+          ? "run"
+          : url.pathname.split("/").at(-1)!;
+      return new Promise<Response>((resolve, reject) => {
+        const abort = () => reject(new DOMException("Aborted", "AbortError"));
+        options.signal?.addEventListener("abort", abort, { once: true });
+        Promise.resolve(responses[operation]?.() ?? reply({ items: [] })).then(
+          (response) => {
+            options.signal?.removeEventListener("abort", abort);
+            resolve(response);
+          },
+          reject,
+        );
+        if (options.signal?.aborted) abort();
+      });
+    }),
+  );
+  return responses;
+}
+
+function NavigationProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output aria-label="页面地址">
+        {location.pathname + location.search}
+      </output>
+      <button onClick={() => navigate(-1)}>历史后退</button>
+      <button onClick={() => navigate(1)}>历史前进</button>
+    </>
+  );
+}
+
+const clients: QueryClient[] = [];
+function page(route = "/runs/run/results") {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
+    },
+  });
+  clients.push(client);
+  const view = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[route]}>
+        <Routes>
+          <Route path="/runs/:runId" element={<Run key="desk" />} />
+          <Route
+            path="/runs/:runId/results"
+            element={<Run key="results" fullResults />}
+          />
+        </Routes>
+        <NavigationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { ...view, client };
+}
+
+beforeEach(() => {
+  // Keep the test's explicit refresh separate from the terminal-run visibility refresh.
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        this.callback(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  clients.splice(0).forEach((client) => client.clear());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+describe("Run result loading and navigation", () => {
+  it.each([
+    { name: "测试结果", panel: "results", status: "running" },
+    { name: "压测现场", panel: "scene", status: "succeeded" },
+  ])(
+    "keeps the main stage navigation available before Run loads and preserves the selected $name view",
+    async ({ name, panel, status }) => {
+      const run = deferred();
+      backend({ run: () => run.promise });
+      page("/runs/run?trial=trial-1&window=last30s&from=100&to=200");
+      const tab = screen.getByRole("tab", { name });
+      fireEvent.click(tab);
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tabpanel", { name })).toHaveTextContent(
+        "正在读取测试状态…",
+      );
+      expect(screen.queryByTestId("run-scene")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("dashboard-chart")).not.toBeInTheDocument();
+      expect(
+        Object.fromEntries(
+          new URLSearchParams(
+            screen.getByLabelText("页面地址").textContent!.split("?")[1],
+          ),
+        ),
+      ).toEqual({
+        trial: "trial-1",
+        window: "last30s",
+        from: "100",
+        to: "200",
+        panel,
+      });
+      await act(async () => {
+        run.resolve(reply({ items: [{ ...RUN.items[0], status }] }));
+      });
+      if (panel === "scene") await screen.findByTestId("run-scene");
+      else await screen.findAllByTestId("dashboard-chart");
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tabpanel", { name })).toBeInTheDocument();
+    },
+  );
+
+  it("keeps result navigation available while the Run is loading", async () => {
+    const run = deferred();
+    backend({ run: () => run.promise });
+    page();
+    fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
+    fireEvent.click(screen.getByRole("button", { name: "Token 数量" }));
+    expect(
+      screen.getByRole("tabpanel", { name: "指标统计" }),
+    ).toHaveTextContent("正在读取测试状态…");
+    expect(screen.queryByTestId("dashboard-chart")).not.toBeInTheDocument();
+    await act(async () => {
+      run.resolve(reply(RUN));
+    });
+    await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
+    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it.each(["/runs/run?panel=results", "/runs/run/results"])(
+    "waits for each initial result query before presenting %s",
+    async (route) => {
+      const run = deferred();
+      const trials = deferred();
+      const values = deferred();
+      backend({
+        run: () => run.promise,
+        trials: () => trials.promise,
+        metrics: () => values.promise,
+      });
+      page(route);
+      expect(screen.getByText("正在读取测试状态…")).toBeInTheDocument();
+      expect(screen.queryByText("不可用")).not.toBeInTheDocument();
+      expect(screen.queryByText("尚未保存轮次结果。")).not.toBeInTheDocument();
+      await act(async () => {
+        run.resolve(reply(RUN));
+      });
+      await screen.findByRole("heading", { name: "Results fixture" });
+      expect(
+        screen.getAllByText("正在读取轮次与统计结果…").length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByText("不可用")).not.toBeInTheDocument();
+      expect(screen.queryByText("尚未保存轮次结果。")).not.toBeInTheDocument();
+      await act(async () => {
+        trials.resolve(reply(TRIALS));
+      });
+      expect(
+        screen.getAllByText("正在读取轮次与统计结果…").length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByTestId("dashboard-chart")).not.toBeInTheDocument();
+      await act(async () => {
+        values.resolve(reply(metrics()));
+      });
+      await screen.findAllByTestId("dashboard-chart");
+      expect(
+        screen.queryByText("正在读取轮次与统计结果…"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("presents empty results only after successful reads", async () => {
+    backend({
+      trials: () => reply({ items: [] }),
+      metrics: () => reply({ state: "final", items: [] }),
+    });
+    page();
+    expect(await screen.findByText("尚未保存轮次结果。")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("正在读取轮次与统计结果…"),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each(["run", "trials", "metrics"])(
+    "does not present an initial %s failure as empty results",
+    async (operation) => {
+      backend({
+        [operation]: () => reply({ detail: `${operation} failed` }, 500),
+      });
+      page();
+      await screen.findByRole("alert");
+      expect(screen.queryByText("尚未保存轮次结果。")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("dashboard-chart")).not.toBeInTheDocument();
+      expect(screen.queryByText("不可用")).not.toBeInTheDocument();
+    },
+  );
+
+  it("distinguishes an empty successful Run lookup from an unfinished request", async () => {
+    backend({ run: () => reply({ items: [] }) });
+    page();
+    expect(
+      await screen.findByText("未找到这份测试任务记录。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("正在读取测试状态…")).not.toBeInTheDocument();
+    expect(screen.queryByText("尚未保存轮次结果。")).not.toBeInTheDocument();
+  });
+
+  it("keeps previous values during a refresh, reports failure, and recovers on the next refresh", async () => {
+    const responses = backend();
+    page("/runs/run/results?result_view=metrics&metric_group=tokens");
+    await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
+    const pending = deferred();
+    responses.metrics = () => pending.promise;
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await screen.findByText("正在刷新测试数据，当前显示已读取的结果。");
+    expect(
+      screen.getByRole("button", { name: /32 tokens，查看数据说明/ }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve(reply({ detail: "refresh failed" }, 500));
+    });
+    await screen.findByText("更新失败，当前显示上次成功读取的结果。");
+    expect(
+      screen.getByRole("button", { name: /32 tokens，查看数据说明/ }),
+    ).toBeInTheDocument();
+    responses.metrics = () => reply(metrics(64));
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await screen.findByRole("button", { name: /64 tokens，查看数据说明/ });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("更新失败，当前显示上次成功读取的结果。"),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("explicitly labels retained cached results after a 404 refresh", async () => {
+    const responses = backend();
+    page("/runs/run/results?result_view=metrics&metric_group=tokens");
+    await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
+    responses.metrics = () => reply({ detail: "result missing" }, 404);
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await screen.findByText("更新失败，当前显示上次成功读取的结果。");
+    expect(
+      screen.getByRole("button", { name: /32 tokens，查看数据说明/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("未找到这份测试结果");
+  });
+
+  it("restores deep-linked views and groups across history navigation and remounts without losing scope", async () => {
+    backend();
+    const route =
+      "/runs/run/results?panel=results&result_view=metrics&metric_group=tokens&trial=trial-1&window=last30s&from=100&to=200";
+    const view = page(route);
+    await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
+    expect(screen.getByRole("tab", { name: "指标统计" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "吞吐与速率" }));
+    fireEvent.click(screen.getByRole("tab", { name: "测试信息" }));
+    fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
+    expect(screen.getByRole("tab", { name: "指标统计" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "吞吐与速率" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
+    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const address = screen.getByLabelText("页面地址").textContent!;
+    const query = new URLSearchParams(address.split("?")[1]);
+    expect(Object.fromEntries(query)).toEqual({
+      panel: "results",
+      result_view: "metrics",
+      metric_group: "tokens",
+      trial: "trial-1",
+      window: "last30s",
+      from: "100",
+      to: "200",
+    });
+    view.unmount();
+    page(address);
+    await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
+    expect(screen.getByRole("tab", { name: "指标统计" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("uses safe defaults for missing or invalid result navigation values", async () => {
+    backend();
+    page("/runs/run/results?result_view=unknown&metric_group=unknown");
+    await screen.findByRole("heading", { name: "Results fixture" });
+    expect(screen.getByRole("tab", { name: "图表总览" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
+    expect(screen.getByRole("button", { name: "时间与延迟" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("switches main stage tabs with the keyboard and connects the active panel", async () => {
+    backend();
+    page("/runs/run?panel=scene");
+    await screen.findByTestId("run-scene");
+    const scene = screen.getByRole("tab", { name: "压测现场" });
+    const results = screen.getByRole("tab", { name: "测试结果" });
+    expect(scene).toHaveAttribute("tabindex", "0");
+    expect(results).toHaveAttribute("tabindex", "-1");
+    scene.focus();
+    fireEvent.keyDown(scene, { key: "ArrowRight" });
+    expect(results).toHaveFocus();
+    expect(results).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "测试结果" }).id).toBe(
+      results.getAttribute("aria-controls"),
+    );
+    fireEvent.keyDown(results, { key: "Home" });
+    expect(scene).toHaveFocus();
+    expect(
+      screen.getByRole("tabpanel", { name: "压测现场" }),
+    ).toBeInTheDocument();
+  });
+
+  it("sends only supported scope fields when opening detailed result sections", async () => {
+    backend();
+    page(
+      "/runs/run/results?panel=results&result_view=details&metric_group=tokens&trial=trial-1&window=last30s&from=100&to=200&selected_turn=turn",
+    );
+    await screen.findByRole("heading", { name: "Results fixture" });
+    const sections = [
+      ["查看测试条件与结果可信度", "evidence", {}],
+      ["查看各执行阶段的状态与耗时", "stages", {}],
+      ["按请求特征查看分组结果", "groups", { trial: "trial-1" }],
+      [
+        "查看完整统计数据（高级）",
+        "statistics",
+        { trial: "trial-1", window: "last30s", view: "distribution" },
+      ],
+    ] as const;
+    for (const [label, operation, scope] of sections) {
+      const details = screen.getByText(label).closest("details")!;
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      await waitFor(() => {
+        const urls = vi
+          .mocked(fetch)
+          .mock.calls.map(([url]) => new URL(String(url)))
+          .filter((url) => url.pathname.endsWith(`/${operation}`));
+        expect(urls.length).toBeGreaterThan(0);
+        for (const url of urls)
+          expect(Object.fromEntries(url.searchParams)).toEqual(scope);
+      });
+    }
+  });
+});

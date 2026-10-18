@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -144,6 +145,48 @@ function setup(
 const response = (data: object) => new Response(JSON.stringify(data));
 
 describe("Desk diagnostics", () => {
+  it("groups only explicitly unconfigured monitors and preserves each scoped entry", async () => {
+    const fetch = vi.fn(async (url: URL) =>
+      response(
+        url.pathname.endsWith("/request-top")
+          ? topData
+          : {
+              items: ["service", "gpu", "client"].map((group) => ({
+                group,
+                state: "not_configured",
+                series: [],
+              })),
+            },
+      ),
+    );
+    setup(fetch);
+    expect(screen.queryByRole("group", { name: "监控采集未配置" })).toBeNull();
+    act(() => visibility(true));
+    const summary = await screen.findByRole("group", {
+      name: "监控采集未配置",
+    });
+    expect(within(summary).getAllByText("未配置采集")).toHaveLength(3);
+    for (const [name, section] of [
+      ["推理服务", "service"],
+      ["GPU", "gpu"],
+      ["工具自身", "client"],
+    ]) {
+      const panel = within(summary).getByRole("region", {
+        name: `${name}监控`,
+      });
+      const link = within(panel).getByRole("link", { name: "展开 ↗" });
+      const target = new URL(link.getAttribute("href")!, "http://test");
+      expect(target.pathname).toBe("/runs/run/diagnostics");
+      expect(Object.fromEntries(target.searchParams)).toEqual({
+        trial: "trial",
+        from: "100",
+        to: "200",
+        section,
+      });
+    }
+    expect(within(summary).queryByText(/末五分钟/)).toBeNull();
+  });
+
   it("takes one visible Top snapshot, excludes it from Run active refresh, and preserves scope on deep links", async () => {
     const fetch = vi.fn(async (url: URL) =>
       response(url.pathname.endsWith("/request-top") ? topData : monitorData),
@@ -157,6 +200,7 @@ describe("Desk diagnostics", () => {
     expect(screen.getByText("4 ms")).toBeTruthy();
     expect(screen.getByText("监控后端不可达")).toBeTruthy();
     expect(screen.getByText("超出七天诊断保留期")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "监控采集未配置" })).toBeNull();
     const link = screen.getByRole("link", {
       name: /Trial 2 \/ Session 20 \/ Turn 1/,
     });

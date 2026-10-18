@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:e2e:ui": "npm run build && playwright test --config playwright.ui.config.ts",
     "format": "prettier --write src tests *.ts",
     "format:check": "prettier --check src tests *.ts"
   },

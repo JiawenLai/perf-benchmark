@@ -18,7 +18,10 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          "../.venv/bin/python -m benchmarks.workbench_server --port 8089",
+          "../.venv/bin/python -m benchmarks.workbench_server --port 8089" +
+          (process.env.WORKBENCH_FROZEN_ROOT
+            ? ' --root "$WORKBENCH_FROZEN_ROOT"'
+            : ""),
         cwd: ".",
         url: "http://127.0.0.1:8089/health",
         reuseExistingServer: false,

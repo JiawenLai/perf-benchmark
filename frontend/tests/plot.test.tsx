@@ -8,6 +8,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import Plot from "../src/Plot";
+import RunScene from "../src/RunScene";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { Row } from "../src/api";
 
 const graphRenders = vi.hoisted(
   () =>
@@ -292,5 +295,88 @@ describe("truthful empty chart presentation", () => {
         .querySelector(".plot-time-cursor")
         ?.getAttribute("data-playing"),
     ).toBe("false");
+  });
+
+  it("retains live scene figures across unchanged polling updates and refreshes changed trial labels", async () => {
+    vi.stubGlobal("Plotly", {});
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          this.callback(
+            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        }
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        const metric = url.searchParams.get("metric");
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                metric,
+                series: metric,
+                scope_id: "trial",
+                statistic: "value",
+                availability: "available",
+                time: 10000,
+                end_time: 20000,
+                value: 10,
+                unit: "ms",
+              },
+            ],
+          }),
+        );
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
+      },
+    });
+    const trials: Row[] = [{ trial_id: "trial", name: "原始轮次" }];
+    const params = new URLSearchParams();
+    const scene = (items: Row[], updatedAt: number) => (
+      <QueryClientProvider client={client}>
+        <RunScene
+          id="run"
+          run={{ status: "running", succeeded_turns: updatedAt }}
+          trials={items}
+          metrics={[]}
+          updatedAt={updatedAt}
+          stale={false}
+          params={params}
+          onTrial={vi.fn()}
+          onDiagnostic={vi.fn()}
+          metricControls={null}
+          timeControls={null}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(scene(trials, 1));
+    await waitFor(() =>
+      expect(document.head.querySelector("script[src]")).not.toBeNull(),
+    );
+    fireEvent.load(document.head.querySelector("script[src]")!);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("plotly-graph")).toHaveLength(6),
+    );
+    const count = graphRenders.length;
+    view.rerender(scene(trials, 2));
+    expect(graphRenders).toHaveLength(count);
+
+    view.rerender(scene([{ ...trials[0], name: "更新轮次" }], 3));
+    expect(graphRenders.length).toBeGreaterThan(count);
+    for (const graph of screen.getAllByTestId("plotly-graph")) {
+      expect(JSON.parse(graph.textContent!)[0].name).toContain("更新轮次");
+    }
+    view.unmount();
+    client.clear();
   });
 });

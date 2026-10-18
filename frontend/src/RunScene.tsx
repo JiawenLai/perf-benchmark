@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { text, numeric, type Row } from "./api";
 import { Value } from "./components";
 import { metricHelp, windowLabel } from "./labels";
@@ -51,6 +51,13 @@ export default function RunScene({
     (row) =>
       row.scope === (selected ? "trial" : "run") &&
       row.scope_id === (selected || id),
+  );
+  const scopeLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        trials.map((trial) => [text(trial.trial_id), trialLabel(trial)]),
+      ),
+    [trials],
   );
   return (
     <section className="run-scene" aria-label="性能测试工作区">
@@ -152,9 +159,7 @@ export default function RunScene({
           text(run?.status),
         )}
         onRange={onRange}
-        scopeLabels={Object.fromEntries(
-          trials.map((trial) => [text(trial.trial_id), trialLabel(trial)]),
-        )}
+        scopeLabels={scopeLabels}
       />
     </section>
   );

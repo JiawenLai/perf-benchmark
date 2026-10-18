@@ -21,7 +21,7 @@
   gap: 7px;
   min-width: 0;
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .result-focus-controls select {
@@ -32,7 +32,7 @@
 .result-focus-state {
   margin-left: auto;
   color: var(--wb-muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
 }
 .result-dashboard-focus > .result-chart-card {
@@ -101,9 +101,10 @@
   white-space: nowrap;
 }
 .result-dashboard select {
-  min-height: 27px;
+  min-height: 34px;
+  margin-top: 0;
   padding: 4px 22px 4px 8px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--wb-ink);
   background: var(--wb-bg, #0c1117);
   border: 1px solid var(--wb-line);
@@ -338,18 +339,23 @@
 }
 @container (max-width: 540px) {
   .result-focus-controls {
-    gap: 7px 12px;
-    padding: 8px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
+    gap: 6px 8px;
+    padding: 6px 8px;
   }
   .result-focus-controls label {
-    flex: 1 1 130px;
-    justify-content: space-between;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
   }
   .result-focus-controls select {
-    max-width: 135px;
+    width: 100%;
+    min-height: 40px;
+    max-width: none;
   }
   .result-focus-state {
-    flex: 1 0 100%;
+    grid-column: 1 / -1;
     margin-left: 0;
   }
   .result-dashboard-controls {

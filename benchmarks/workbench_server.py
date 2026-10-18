@@ -1,8 +1,10 @@
-"""Read-only real HTTP/browser validation over the already-frozen results."""
+"""Real HTTP/browser validation over explicit frozen results or fresh synthetic data."""
+
 import argparse
 import asyncio
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -48,17 +50,22 @@ def control_fixture(port):
     (configs / 'run.yaml').write_text(yaml.safe_dump(config))
     app = create_app(results, config_root=configs)
     received, release = asyncio.Event(), asyncio.Event()
+
     async def completion(request):
         received.set()
         await release.wait()
         return web.json_response({'choices': [{'message': {'content': 'ok'}}],
                                   'usage': {'prompt_tokens': 10, 'completion_tokens': 1}})
+
     async def state(request):
         return web.json_response({'received': received.is_set()})
+
     async def shutdown(app):
         release.set()
+
     async def cleanup(app):
         temporary.cleanup()
+
     app.router.add_post('/v1/chat/completions', completion)
     app.router.add_get('/fixture-state', state)
     app.on_shutdown.append(shutdown)
@@ -66,13 +73,53 @@ def control_fixture(port):
     return app
 
 
-if __name__ == '__main__':
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=Path('/tmp/perf-query-optimization-20261012'))
-    parser.add_argument('--port', type=int, default=8089)
-    args = parser.parse_args()
-    assert inventory(args.root) == json.loads((args.root / 'frozen-inventory.json').read_text())
-    app = create_app(args.root, grafana_url=os.environ.get('GRAFANA_TEST_URL', 'http://127.0.0.1:3000'))
-    app.add_subapp('/tools/', create_app(args.root))
-    app.add_subapp('/control-test/', control_fixture(args.port))
-    web.run_app(app, host='127.0.0.1', port=args.port, access_log=None, handler_cancellation=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--root", type=Path, help="Existing performance dataset with frozen-inventory.json"
+    )
+    source.add_argument(
+        "--browser-fixture", action="store_true", help="Generate temporary synthetic edges-64 data"
+    )
+    parser.add_argument("--port", type=int, default=8089)
+    return parser.parse_args(argv)
+
+
+def validate_frozen_root(root):
+    assert inventory(root) == json.loads((root / "frozen-inventory.json").read_text())
+
+
+def main():
+    args = parse_args()
+    with ExitStack() as stack:
+        if args.browser_fixture:
+            from benchmarks.workbench_fixture import (
+                build_browser_fixture,
+                browser_fixture_environment,
+            )
+
+            temporary = stack.enter_context(TemporaryDirectory(prefix="workbench-browser-fixture-"))
+            root = Path(temporary) / "results"
+            manifest = asyncio.run(build_browser_fixture(root))
+            stack.enter_context(browser_fixture_environment(root))
+            print(
+                f"Synthetic browser fixture: {root / 'browser-fixture.json'} "
+                f"({manifest['turns']} turns; not performance evidence)",
+                flush=True,
+            )
+        else:
+            root = args.root
+            validate_frozen_root(root)
+        app = create_app(
+            root, grafana_url=os.environ.get("GRAFANA_TEST_URL", "http://127.0.0.1:3000")
+        )
+        app.add_subapp("/tools/", create_app(root))
+        app.add_subapp("/control-test/", control_fixture(args.port))
+        web.run_app(
+            app, host="127.0.0.1", port=args.port, access_log=None, handler_cancellation=True
+        )
+
+
+if __name__ == "__main__":
+    main()

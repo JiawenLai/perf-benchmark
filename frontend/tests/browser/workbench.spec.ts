@@ -210,7 +210,7 @@ function serviceMonitorLink(page: Page) {
 test("terminal Desk defaults to results and keeps real Trial and request selection across detail routes", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let active = 0,
@@ -284,7 +284,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     new RegExp(`trial=${encodeURIComponent(trial.trial_id)}`),
   );
   await page.screenshot({
-    path: "/tmp/workbench-scene-desktop-2026-10-16.png",
+    path: testInfo.outputPath("scene-desktop.png"),
     fullPage: true,
   });
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
@@ -336,7 +336,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
       "本次测试未开启 Trace，正式请求指标仍可查看。",
     );
   await evidence.screenshot({
-    path: "/tmp/workbench-scene-request-2026-10-16.png",
+    path: testInfo.outputPath("scene-request.png"),
   });
 
   await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
@@ -400,7 +400,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
 
 test("mobile scene and selected request stay within the page width", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/tools/#/runs/edges-64?panel=scene&from=0&to=now");
@@ -447,7 +447,7 @@ test("mobile scene and selected request stay within the page width", async ({
   ).toHaveCount(0);
   await expect.poll(overflow).toBeLessThanOrEqual(1);
   await page.screenshot({
-    path: "/tmp/workbench-scene-mobile-2026-10-16.png",
+    path: testInfo.outputPath("scene-mobile.png"),
     fullPage: true,
   });
   await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
@@ -455,7 +455,7 @@ test("mobile scene and selected request stay within the page width", async ({
   await assertResultCharts(page);
   await expect.poll(overflow).toBeLessThanOrEqual(1);
   await page.screenshot({
-    path: "/tmp/workbench-results-dashboard-mobile-2026-10-16.png",
+    path: testInfo.outputPath("results-dashboard-mobile.png"),
     fullPage: false,
   });
   await page
@@ -473,7 +473,7 @@ test("mobile scene and selected request stay within the page width", async ({
       .getByRole("rowheader", { name: "Mean", exact: true }),
   ).toBeInViewport({ ratio: 1 });
   await page.screenshot({
-    path: "/tmp/workbench-results-matrix-mobile-2026-10-16.png",
+    path: testInfo.outputPath("results-matrix-mobile.png"),
     fullPage: true,
   });
   await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
@@ -777,7 +777,7 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
 
 test("results workspace compares typed load points without time series and preserves the matrix", async ({
   page,
-}) => {
+}, testInfo) => {
   const pending = new Set<object>();
   const reads: URL[] = [];
   page.on("request", (request) => {
@@ -850,7 +850,7 @@ test("results workspace compares typed load points without time series and prese
     .toBe(true);
   await expect.poll(() => pending.size).toBe(0);
   await page.screenshot({
-    path: "/tmp/workbench-results-dashboard-2026-10-16.png",
+    path: testInfo.outputPath("results-dashboard.png"),
     fullPage: false,
   });
 
@@ -909,7 +909,7 @@ test("results workspace compares typed load points without time series and prese
   await expect(explanation).toContainText("protocol_output_event");
   await page.getByRole("button", { name: "关闭数据说明", exact: true }).click();
   await page.screenshot({
-    path: "/tmp/workbench-results-matrix-2026-10-16.png",
+    path: testInfo.outputPath("results-matrix.png"),
     fullPage: false,
   });
   expect(reads.some((url) => url.pathname.endsWith("/series"))).toBe(false);
@@ -957,16 +957,42 @@ test("results workspace compares typed load points without time series and prese
   const currentScope = () => {
     const params = new URLSearchParams(page.url().split("?")[1]);
     return Object.fromEntries(
-      ["trial", "window", "from", "to", "view"].map((key) => [
-        key,
-        params.get(key),
-      ]),
+      [
+        "trial",
+        "window",
+        "from",
+        "to",
+        "view",
+        "result_view",
+        "metric_group",
+      ].map((key) => [key, params.get(key)]),
     );
   };
+  await groups.getByRole("button", { name: "Token 数量", exact: true }).click();
+  await expect(
+    groups.getByRole("button", { name: "Token 数量", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("table", { name: "每请求 Token · 分布", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Token 汇总 · 汇总", exact: true }),
+  ).toBeVisible();
+  const matrixValues = await page.getByRole("table").allTextContents();
+  expect(matrixValues.length).toBeGreaterThan(0);
   const scope = currentScope();
+  expect(scope.result_view).toBe("metrics");
+  expect(scope.metric_group).toBe("tokens");
   const beforeReload = reads.length;
   await page.reload();
-  await assertResultCharts(page);
+  await expect(
+    page.getByRole("tab", { name: "指标统计", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    groups.getByRole("button", { name: "Token 数量", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("table")).toHaveText(matrixValues);
+  await expect(page.locator(".result-dashboard")).toHaveCount(0);
   expect(currentScope()).toEqual(scope);
   expect(
     reads.slice(beforeReload).some((url) => url.pathname.endsWith("/series")),
@@ -1343,7 +1369,7 @@ test("terminal manual refresh covers visible queries and Compare keeps the selec
 test("subpath deployment, actual Plotly values and stable repeated navigation", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/tools/#/runs/edges-64?panel=results&from=0&to=now");
@@ -1385,7 +1411,7 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
       .sort((a: number, b: number) => a - b),
   );
   await page.screenshot({
-    path: "/tmp/workbench-preview-2026-10-16.png",
+    path: testInfo.outputPath("preview.png"),
     fullPage: false,
   });
   for (let i = 0; i < 10; i++) {

@@ -179,12 +179,17 @@
   white-space: normal;
 }
 .result-matrix-table thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
   width: 120px;
   text-align: left;
   font-size: 11px;
 }
 .result-matrix-table tbody th {
-  position: static;
+  position: sticky;
+  left: 0;
+  z-index: 1;
   text-align: left;
   background: var(--wb-surface-muted);
   font-size: 12px;
@@ -346,8 +351,9 @@
     gap: 4px;
   }
   .results-group-nav button {
-    padding: 6px 9px;
-    font-size: 11px;
+    min-height: 40px;
+    padding: 8px 10px;
+    font-size: 12px;
   }
   .results-group-nav button span {
     display: none;
@@ -379,6 +385,9 @@
   .results-scope-controls .run-metric-controls label {
     min-width: 0;
     max-width: none;
+  }
+  .results-scope-controls select {
+    min-height: 40px;
   }
   .results-scope-controls .run-metric-controls {
     display: grid;
