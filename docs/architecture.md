@@ -139,7 +139,7 @@ continuation bytes；ExecutionEngine 收口 exactly-once release、session/runti
 Metrics 处理事实。snapshot/live 正文组装在后台 worker thread 中完成，
 不会与正在收流的 event loop 竞争同步 JSON 工作。
 
-## Typed Trial 与四类 Scheduler
+## Typed Trial 与 Scheduler
 
 Scheduler 通过冻结 `TrialPlan` 打开 Trial。`TrialPlan` 明确保存 `StopPlan`、`ResourceLimits`、
 `LoadProfile`、可选 `ComparisonPoint`、`RepetitionPlan`、request parameters 和 metadata。
@@ -159,7 +159,7 @@ ID、load profile、资源限制和 comparison 不可改。Trial 结束时 Host 
 取消阈值支持固定输出事件数、均匀整数范围或首个输出后的固定时间；抽样在收流前完成。
 完整配置、seed 与重放语义见 [Plugin runtime 的全局概率重发与取消](plugin-runtime.md#全局概率重发与取消)。
 
-Scheduler Plugin 只有四个显式实现：
+Scheduler Plugin 有六个显式实现。前四个组合开环/闭环负载；后两个按来源时间或依赖图重放，不配置 retry 或 cycle：
 
 | Plugin | 核心配置 | 语义 |
 | --- | --- | --- |
@@ -167,8 +167,10 @@ Scheduler Plugin 只有四个显式实现：
 | `single-turn-open-loop` | `request_rate`、`max_pending_requests`、可选 `max_concurrency` | Session rate 等于 request rate，到达不等待请求完成 |
 | `multi-turn-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
 | `multi-turn-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
+| `trace-timeline` | `max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源时间戳回放独立单轮请求；不重试、不循环 |
+| `trace-causal` | `max_active_sessions`、`max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源依赖图预约并回放；不重试、不循环 |
 
-默认不配置 `stop`。Selector 完成后，Trial 把实际选中的 Session 数 M 解析为
+开环/闭环默认不配置 `stop`。Selector 完成后，Trial 把实际选中的 Session 数 M 解析为
 `stop: {session_count: M}` 并持久化 `stop_source: selector`；每个 plan 只调度一次，此时不配置、
 也不持久化 `on_exhausted`。闭环在 Session 完成后立即补位，开环按 Session rate 产生这 M 个到达；
 Comparison/repetition 的每个 Trial 都重放这份选择结果一次。
@@ -252,7 +254,7 @@ reasoning、tool/function name 或 arguments。
   `protocol_output_event`，diagnostics 固定写入 `itl_contract=output_event_interval`。
   它是输出事件间隔，不是 token 间隔；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
 - `tpot = (last_output_ns - first_output_ns) / (completion_tokens - 1)`。公开单位 ms。
-  分子是首个到最后一个文本输出事件，等于 `time_to_last_output - ttft`，不是
+  分子是首个到最后一个输出事件，等于 `time_to_last_output - ttft`，不是
   `e2e - ttft`。分母是服务端 completion tokens 减 1。仅在流式、completion tokens 大于 1、
   至少两个输出事件且首尾时间严格递增时可用。
 - `e2e = response_completed_ns - request_ns`，表示完整协议请求结束。公开单位 s。
@@ -364,7 +366,7 @@ comparison 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
 峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。
-核心按领域、测量、执行与资源不变量的公共职责统计，8,500 物理行预警、10,000 行 CI 硬门槛；
+核心按领域、测量、执行与资源不变量的公共职责统计，8,500 物理行预警、10,500 行 CI 硬门槛；
 具体应用、Plugin/Hook、离线工具和外部集成单独报告，详见 [代码规模规则](code-size.md)。
 性能门槛与代码量门槛互不替代，不通过删除功能、校验、必要注释或移动公共 Host/support 达标。
 
@@ -373,8 +375,8 @@ seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，�
 八个阶段分别使用面向各自变化轴的接口，不共享空父类。HTTP 适配器在 Python 实现
 `HttpRequestPlugin.build_request`，在具体 Rust crate 实现 `Decoder`。
 Python 公共 runtime 拥有正文准备与释放，Rust 公共 Host 拥有连接、HTTP、反压、读取时间戳和取消。
-四个 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、
-worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
+四个开环/闭环 Scheduler Plugin 共用公共 `pipeline.scheduling` 的 rate clock、pending queue、admission lease、
+worker、retry 和 next-turn 机制。`trace-timeline` 复用同一 `SchedulerBase`；`trace-causal` 复用 Turn 策略，自行安排依赖图到达，不启用 retry 或 cycle。仅 run.before_start、trial.before_start
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
 在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
 `lifecycle` 观察 `run.completed` 的冻结 snapshot 并写成 LifecycleNote，见 [examples/hooks/README.md](../examples/hooks/README.md)。

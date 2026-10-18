@@ -3106,6 +3106,8 @@
   "underfill_duration_s": 0.010000001,
   "steady_reason": null,
   "itl_contract": "output_event_interval",
+  "sample_guidance": "prefer_at_least_5x_concurrency",
+  "recommended_min_samples": 5,
   "window_cohorts": {
     "overall": {
       "offered": 13,

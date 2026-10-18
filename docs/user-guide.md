@@ -328,7 +328,7 @@ uv run perf-benchmark report /absolute/results/run-001.db \
   --grafana-url http://127.0.0.1:3000
 ```
 
-也可在 Run YAML 中把 Exporter 改为 `html`，让报告在 Run 收尾时自动生成。Console 和 HTML 是两个独立 Exporter，每次 Run 只选一个。
+也可在 Run YAML 的 `pipeline.exporter.plugins` 中追加 `html`，让报告在 Run 收尾时自动生成。Console 始终先输出；HTML 与 telemetry 是附加 Exporter，不能替换 console，也不得再登记 console。
 
 ### 5.3 启动只读结果服务
 
@@ -582,8 +582,8 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### 这些延迟和 vLLM / SGLang 是同一个数吗
 
-名称相同不够。本项目 TTFT 是请求发出到首个文本输出事件；ITL 是相邻文本输出事件的接收间隔；
-TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1)`，分子不含随后的 usage 或
+名称相同不够。本项目 TTFT 是请求发出到首个输出事件；输出事件只计非空 content、reasoning、tool/function name 或 arguments。role、空 delta、usage、finish、ping 和 `[DONE]` 不开始 TTFT。ITL 是相邻输出事件的接收间隔；
+TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1)`，分子不含随后的 usage 或
 `[DONE]`。vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency − TTFT) / (output_tokens − 1)`，
 但两者的 `latency` 结束点不同。非流式不会把 TTFT 设成总延迟。公式、单位和仍然保留的差异见
 [服务压测指标对照](serving-benchmark-metrics.md)。
@@ -603,7 +603,7 @@ TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 17，measurement contract 为 `standard-window-v8`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 19，measurement contract 为 `standard-window-v8`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
 
 ## 11. 进阶能力索引
 
