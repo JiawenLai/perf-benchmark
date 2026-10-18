@@ -23,6 +23,7 @@
 | 合成 string/tokenid 与 PrefixLen | `corpus/string.yaml`、`corpus/tokenid.yaml`、`corpus/prefix-hit-rate.yaml`、`corpus/run-prefix.yaml` | 先 `dataset generate`，再 `run` 生成包；见 [离线负载](../docs/offline-workloads.md) |
 | Responses reasoning 与 Rerank usage 协议样本 | `protocol/` | 流式/非流式 reasoning 事件和 `/v1/rerank` usage；先读 `protocol/README.md` |
 | 指标 telemetry JSON 挂载 | `telemetry/` | 附加 Exporter，把 trial overall 指标挂成 JSON；先读 `telemetry/README.md` |
+| 生命周期 Hook 观察 | `hooks/` | 后台观察 `run.completed` 并写成 LifecycleNote；先读 `hooks/README.md` |
 
 正式命令始终是：
 

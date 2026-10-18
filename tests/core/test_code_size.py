@@ -31,8 +31,8 @@ NON_CORE = {
          "app/evidence.py", "app/preparation.py"),
     ),
     "hook": (
-        "Concrete request-parameters Hook and its package marker",
-        ("hooks/__init__.py", "hooks/request_parameters.py"),
+        "Concrete Hooks: request-parameters inline override and lifecycle background note",
+        ("hooks/__init__.py", "hooks/request_parameters.py", "hooks/lifecycle.py"),
     ),
     "corpus": (
         "Independent offline dataset tools, outside the Run execution lifecycle",

@@ -377,6 +377,7 @@ Python 公共 runtime 拥有正文准备与释放，Rust 公共 Host 拥有连�
 worker、retry 和 next-turn 机制。仅 run.before_start、trial.before_start
 允许 inline Hook 修改 name、metadata；trial.before_start 还允许修改 request_parameters，
 在 runtime 创建前保存到 Trial.parameters.request_parameters。其余事件只能后台观察不可变事实。
+`lifecycle` 观察 `run.completed` 的冻结 snapshot 并写成 LifecycleNote，见 [examples/hooks/README.md](../examples/hooks/README.md)。
 请求由 Executor Plugin 构造，协议负责应用 Trial 请求参数；并发、重试等调度参数仍由 Scheduler 管理。
 详细签名、资源所有权、取消恢复和结果语义见 [Plugin runtime 契约](plugin-runtime.md)。
 

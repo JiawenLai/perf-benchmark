@@ -1,0 +1,58 @@
+# Record the frozen run.completed snapshot. Shape and mount: examples/hooks/README.md.
+# Start examples/scenarios/mock_server.py first. Use a fresh result path for each run.
+name: lifecycle-note
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+hooks:
+  events:
+    run.completed:
+      - hook: lifecycle
+        mode: background
+        settings:
+          output: results/lifecycle-note.json
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/dataset-headers.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openai-messages
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      api_keys: []
+      extra_headers:
+        X-Test-Suite: lifecycle-note
+      max_tokens: 16
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 2
+      stop:
+        session_count: 2
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/lifecycle-note.sqlite
+  exporter:
+    plugins: []
+observation:
+  enabled: false
+  trace_mode: benchmark

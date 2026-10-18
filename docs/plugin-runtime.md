@@ -434,6 +434,12 @@ Hook 不控制 admission、retry、取消、持久化或指标公式。高频观
 核心 `MeasurementFact`、Metrics/Saver 队列记录和已接纳的部分结果不可丢失。队列过载或 writer
 故障必须使 Run 失败，并保留已经提交的结果。
 
+`lifecycle` 是后台观察 Hook。挂载点是 `hooks.events.run.completed` 中的 `hook: lifecycle`。
+Host 发出 `run.completed` 后，dispatcher 交付冻结 snapshot。Hook 把它投影成
+`LifecycleNote = {mount: "hooks.lifecycle", event: "run.completed", run_id, stage, at, at_ns, status}`，
+只复制 `data.status`。它不发送 Stage 终态，不改 name、metadata 或 request_parameters，
+不读 ResultReader，也不写 SQLite。示例与字段见 `examples/hooks/README.md`。
+
 ## Observation 扩展
 
 正式类型从 `perf_benchmark.pipeline.contracts` 导出：ObservationSettings、TraceContext、ClockAnchor、

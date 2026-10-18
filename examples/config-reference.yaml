@@ -92,7 +92,7 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   # 需要 Trial 级模型请求参数覆盖时，替换上面的 events: {} 为：
   # events:
   #   trial.before_start:              # 仅此事件适用于内置 request-parameters Hook。
-  #     - hook: request-parameters     # 必填；当前唯一内置用户 Hook；自定义名称须先注册。
+  #     - hook: request-parameters     # 必填；内置 Hook 名称；自定义名称须先注册。
   #       mode: inline                 # 仅 inline | background；这两个 before_start 事件必须 inline。
   #       settings:                    # 默认 {}，但 request-parameters 要求恰好包含 parameters 键。
   #         parameters:                # 必填 JSON 对象，字符串键；UTF-8 JSON <=64 KiB，禁止 NaN/Infinity。
@@ -103,6 +103,14 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
   # 内置 request-parameters 不能绑定到 run.before_start 或普通观察事件。
+  # 内置 lifecycle 只绑定 run.completed，mode 必须 background。它写出 LifecycleNote，不改 Run。
+  # 观察示例（与上面的 events 键并列，不要放进 trial.before_start）：
+  #   run.completed:
+  #     - hook: lifecycle
+  #       mode: background
+  #       settings:
+  #         output: debug/results/config-reference.lifecycle.json # 默认 lifecycle.json；相对本 YAML，支持 ~。
+  #         # 唯一键。不得指向 .sqlite/.parquet 结果文件。字段见 examples/hooks/README.md。
   # 后台 Hook 失败只记录日志/计数；inline 失败会阻止启动，Hook 不能管理 retry/cancel/持久化。
   # 所有可绑定事件名见本文件末尾；“允许绑定”不表示每次 Run/每个 Plugin 都会发出全部事件。
 
