@@ -25,6 +25,9 @@ class PagedReader:
     def trials(self, run_id):
         return ()
 
+    def sweep_records(self, run_id):
+        return ()
+
     def summary(self, run_id):
         assert current_thread() is not main_thread()
         return {"name": "<script>alert(1)</script>", "status": "succeeded"}
@@ -79,6 +82,9 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert "2026-10-18 的 vLLM main 把 E2EL 停在最后一个 choices 帧" in output
     assert "steady_occupancy" in output
     assert "5 × 目标并发" in output
+    assert "constant@x" in output
+    assert "峰值吞吐点与 SLO 达标点是两个字段" in output
+    assert "本次 Run 没有容量搜索记录" in output
 
 
 @pytest.mark.parametrize(
@@ -101,6 +107,77 @@ async def test_report_preserves_database_and_sidecars(tmp_path, stage_context, s
     with pytest.raises(ValueError, match="must not replace"):
         await exporter.export("r", reader, stage_context("exporter"))
     assert target.read_bytes() == b"existing-result-file"
+
+
+async def test_html_renders_peak_and_compliance_as_separate_rows(tmp_path, stage_context):
+    from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
+
+    def measured(sequence, status, value, trial_id, lower, upper=None):
+        return SweepRecord(
+            "r", sequence, "request_rate", "probe", status, value=value,
+            trial_ids=(trial_id,), lower=lower, upper=upper,
+            validity=(TrialValidity(trial_id, "succeeded", "pass"),),
+        )
+
+    class CapacityReader(PagedReader):
+        def trials(self, run_id):
+            def trial(trial_id, rate):
+                return {
+                    "trial_id": trial_id,
+                    "status": "succeeded",
+                    "execution_status": "succeeded",
+                    "metadata": {},
+                    "load_profile": {
+                        "mode": "open-loop",
+                        "target_request_rate": rate,
+                        "arrival_distribution": "constant",
+                    },
+                    "scheduling": {},
+                    "validity": {"status": "pass", "reasons": [], "observations": []},
+                }
+            return (trial("compliance", 3.5), trial("peak", 16))
+
+        def sweep_records(self, run_id):
+            return (
+                measured(1, "pass", 3.5, "compliance", 3.5),
+                measured(2, "fail", 16, "peak", 3.5, 16),
+                SweepRecord(
+                    "r", 3, "request_rate", "finished", "boundary_confirmed",
+                    lower=3.5, upper=16, reason="boundary_confirmed",
+                ),
+            )
+
+        def metric_points(self, run_id, *, scope, scope_id, window, names=None):
+            values = {"compliance": 3.2, "peak": 13.0}
+            value = values.get(scope_id)
+            if value is None:
+                return {}
+            return {"workload_rps": {
+                "unit": "req/s",
+                "formula_version": "test",
+                "availability": "available",
+                "unavailable_reason": None,
+                "source": "test",
+                "statistics": {"value": value},
+                "statistic_metadata": {"value": {"availability": "available"}},
+            }}
+
+    path = tmp_path / "capacity.html"
+    await HtmlExporter(parse_settings({"output": str(path)})).export(
+        "r", CapacityReader(), stage_context("exporter"),
+    )
+    output = path.read_text()
+    peak = output.index("<td>峰值吞吐点</td>")
+    compliance = output.index("<td>SLO 达标点</td>")
+    assert peak != compliance
+    peak_row = output[peak:output.index("</tr>", peak)]
+    compliance_row = output[compliance:output.index("</tr>", compliance)]
+    assert "constant@16" in peak_row and "13 req/s" in peak_row
+    assert "constant@3.5" in compliance_row and "3.2 req/s" in compliance_row
+    assert "13 req/s" not in compliance_row
+    assert "constant@3.5" not in peak_row
+    assert "到达 rps（constant@x）" in output
+    assert "完成 rps（GuideLLM Req）" in output
 
 
 def test_summary_projection_excludes_attempt_details():

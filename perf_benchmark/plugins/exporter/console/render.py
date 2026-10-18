@@ -8,6 +8,12 @@ from rich.table import Table
 from rich.text import Text
 
 from perf_benchmark.pipeline.contracts.results import MetricRecord, ResultReader, TrialRecord
+from perf_benchmark.plugins.exporter.sweep_capacity import (
+    SweepCapacity,
+    describe_arrival,
+    format_rate,
+    sweep_capacity,
+)
 
 WINDOW_LABELS = {
     "overall": "Overall",
@@ -133,7 +139,8 @@ def render_report(console: Console, run_id: str, results: ResultReader) -> None:
     _render_trial_comparison(console, run_id, trials, results)
     for trial in trials:
         _render_trial(console, run_id, trial, results)
-    _render_comparison_summary(console, run_id, results)
+    _render_comparison_summary(console, run_id, trials, results)
+    _render_capacity(console, sweep_capacity(results, run_id))
     _render_sweep(console, results.sweep_records(run_id))
     _render_evidence(console, run_id, results, trials)
 
@@ -174,7 +181,8 @@ def _render_trial_comparison(
         ("Load profile", "left"),
         ("Status", "left"),
         ("Succeeded", "right"),
-        ("RPS", "right"),
+        ("Arrival rps", "right"),
+        ("Completed rps", "right"),
         ("TTFT P50", "right"),
         ("TTFT P95", "right"),
         ("TPOT P50", "right"),
@@ -194,6 +202,7 @@ def _render_trial_comparison(
             _load_label(trial),
             trial["status"],
             _metric_value(metrics, "succeeded", "value"),
+            _arrival_text(describe_arrival(trial.get("load_profile"))),
             _metric_value(metrics, "workload_rps", "value"),
             _metric_value(metrics, "ttft", "p50"),
             _metric_value(metrics, "ttft", "p95"),
@@ -370,16 +379,29 @@ def _render_window_diagnostics(
     console.print(diagnostics)
 
 
-def _render_comparison_summary(console: Console, run_id: str, results: ResultReader) -> None:
+def _render_comparison_summary(
+    console: Console,
+    run_id: str,
+    trials: tuple[TrialRecord, ...],
+    results: ResultReader,
+) -> None:
     comparisons = results.comparison_points(run_id)
     if not comparisons:
         return
-    table = Table(title="Comparison Robust Summary", border_style="magenta")
+    table = Table(
+        title="Comparison Robust Summary",
+        border_style="magenta",
+        caption=(
+            "Completed rps is successful completions per window (GuideLLM Req). "
+            "Arrival rps is the configured rate (constant@x), not completions."
+        ),
+    )
     for label in (
         "Point",
         "Axis",
         "Value",
-        "RPS median",
+        "Arrival rps",
+        "Completed rps median",
         "TTFT P50 median",
         "TPOT P50 median",
         "Output tok/s median",
@@ -412,10 +434,67 @@ def _render_comparison_summary(console: Console, run_id: str, results: ResultRea
             comparison["group_id"],
             _label(comparison["axis_name"]),
             _axis_value(comparison["axis_value"], comparison["axis_unit"]),
+            _group_arrival(comparison, trials),
             *cells,
             status,
             "-" if valid is None else f"{valid}/{expected or 0}",
         )
+    console.print(table)
+
+
+def _arrival_text(arrival) -> str:
+    if arrival.rps is None:
+        return f"n/a ({arrival.reason})"
+    return arrival.label
+
+
+def _group_arrival(comparison: Mapping[str, object], trials: tuple[TrialRecord, ...]) -> str:
+    matched = [
+        trial for trial in trials
+        if (trial.get("comparison") or {}).get("group_id") == comparison["group_id"]
+    ]
+    profiles = [trial.get("load_profile") or {} for trial in matched]
+    arrivals = [
+        describe_arrival(
+            profile,
+            axis_name=str(comparison["axis_name"]),
+            axis_value=comparison["axis_value"],
+        )
+        for profile in profiles
+    ] or [
+        describe_arrival(
+            None,
+            axis_name=str(comparison["axis_name"]),
+            axis_value=comparison["axis_value"],
+        )
+    ]
+    if len({item.label for item in arrivals}) != 1:
+        return "n/a (mixed_arrival_targets)"
+    return _arrival_text(arrivals[0])
+
+
+def _render_capacity(console: Console, report: SweepCapacity | None) -> None:
+    if report is None:
+        return
+    console.print(Text(report.note))
+    table = Table(
+        title="Peak throughput vs SLO compliance",
+        border_style="cyan",
+        caption="Two points. Do not read either rps column as the other.",
+    )
+    for label in ("Point", "Sweep value", "Arrival rps", "Completed rps", "Selection"):
+        table.add_column(label)
+    for point in (report.peak, report.compliance):
+        label = "Peak throughput" if point.role == "peak_throughput" else "SLO compliance"
+        sweep = "-" if point.axis_value is None else _axis_value(point.axis_value, point.axis_unit)
+        if point.completed_rps is None:
+            completed = "n/a"
+        else:
+            completed = f"{format_rate(point.completed_rps)} req/s"
+        selection = point.selection if point.completed_reason is None else (
+            f"{point.selection}; {point.completed_reason}"
+        )
+        table.add_row(label, sweep, _arrival_text(point.arrival), completed, selection)
     console.print(table)
 
 

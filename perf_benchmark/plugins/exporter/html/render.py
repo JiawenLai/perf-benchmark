@@ -9,6 +9,7 @@ import orjson
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from perf_benchmark.core.models import thaw_snapshot
+from perf_benchmark.plugins.exporter.sweep_capacity import format_rate, sweep_capacity
 
 from perf_benchmark.pipeline.contracts import (
     GroupedMetricRecord,
@@ -128,6 +129,41 @@ def script_json(value):
     )
 
 
+def _capacity_view(report):
+    if report is None:
+        return None
+
+    def row(point, label):
+        if point.axis_value is None:
+            sweep = "-"
+        else:
+            sweep = f"{point.axis_value:g} {point.axis_unit or ''}".strip()
+        if point.arrival.rps is None:
+            arrival = f"不适用（{point.arrival.reason}）"
+        else:
+            arrival = point.arrival.label
+        if point.completed_rps is None:
+            completed = "不适用"
+        else:
+            completed = f"{format_rate(point.completed_rps)} req/s"
+        selection = point.selection if point.completed_reason is None else (
+            f"{point.selection}；{point.completed_reason}"
+        )
+        return {
+            "label": label,
+            "sweep": sweep,
+            "arrival": arrival,
+            "completed": completed,
+            "selection": selection,
+        }
+
+    return {
+        "axis": report.axis,
+        "status": report.search_status,
+        "rows": [row(report.peak, "峰值吞吐点"), row(report.compliance, "SLO 达标点")],
+    }
+
+
 def render_report(run_id, results, path, grafana_url=""):
     summary = results.summary(run_id)
     if summary["status"] not in {"succeeded", "failed", "cancelled"}:
@@ -151,7 +187,13 @@ def render_report(run_id, results, path, grafana_url=""):
         ) as stream:
             temporary = Path(stream.name)
             stream.write(
-                template.render(title=summary["name"], run_id=run_id, grafana_url=grafana_url, database=results.location)
+                template.render(
+                    title=summary["name"],
+                    run_id=run_id,
+                    grafana_url=grafana_url,
+                    database=results.location,
+                    capacity=_capacity_view(sweep_capacity(results, run_id)),
+                )
             )
             evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
             trial_evidence = []

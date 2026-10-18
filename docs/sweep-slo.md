@@ -148,6 +148,21 @@ Run 沿用已有取消终态，搜索终态记录 budget_exhausted/timeout。普
 报告读取 SQLite 中的窗口、原始/规范化阈值、实测值、Trial IDs、通过/失败边界和停止原因。
 未复测确认的最佳已测点不能称为精确容量；精度大于 1 时必须结合剩余区间解释结果。
 
+## 峰值吞吐点与 SLO 达标点
+
+Console 与 HTML 把这两个点分成两行，完成 rps 与到达 rps 也分成两列。它们不是同一个数。
+
+| 字段 | 含义 |
+| --- | --- |
+| 峰值吞吐点 | 本次扫描里负载有效点的最大**完成 rps**。完成 rps 是已保存的 `workload_rps`：成功完成数 / 测量窗口，对应 GuideLLM 报告里的 Req。SLO 失败但负载仍有效的点可以成为峰值。 |
+| SLO 达标点 | 仍通过本次 `sweep.slo` 规则的最高负载点。规则可以是 TTFT、ITL、TPOT、E2E、成功率，或 `goodput_percentage` 这类目标达标比例。达标判断沿用搜索已经写入的 pass/fail，不在报告里重算延迟公式。 |
+
+到达 rps 是配置的请求速率。恒定开环写成 `constant@x`，Poisson/Gamma 写成对应分布名加 `@` 速率。它不是完成速率。闭环并发搜索（场景 09–11 的 `max_concurrency`）没有到达目标，到达列记为不适用，完成 rps 仍单独给出。扫描轴是 `request_rate` 时，轴上的 `x` 就是到达速率；该点的完成 rps 可以更低，因为服务跟不上时完成数不等于 `constant@x`。
+
+同一点的重复实验取完成 rps 的最小值，不挑最好一次。负载无效、执行未完成或重复之间 pass/fail 不一致的点不建立峰值或达标点。`boundary_confirmed` 与 `upper_limit_passed` 的达标点标为已复测；固定点扫描的最高通过值标为已测最高通过点，不外推未测档位。预算耗尽、不稳定或取消时，若较低点曾经通过，只标为未经确认的观测通过点。
+
+这与 GuideLLM 把无约束峰值和 SLO 约束下仍可达的速率分成两列的读法一致，但有意保留这些差距：本扫描不另跑 synchronous/throughput profile，峰值只来自已经测到的负载有效点，短窗口、ramp 或停在 SLO 边界都会低估饱和峰值；达标用的是聚合 SLO 与可选 goodput 比例，不是 GuideLLM goodput profile 的逐请求 attainment 置信区间；ITL 仍是输出事件间隔，TPOT 公式不变。参考数量级（TTFT 200 ms 与 ITL 25 ms 时达标约 3.5 rps、峰值约 13 rps）只说明两列可以差一个数量级，不是本仓库的标定结果。
+
 ## 负载有效性与不确定边界
 
 Sweep 的每条 Trial 记录保存独立的 `TrialValidity`：执行终态、负载有效性及原因、质量状态。

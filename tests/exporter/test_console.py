@@ -195,6 +195,10 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "Request, Session, Cache & Concurrency" in text
     assert "Window Availability" in text
     assert "Comparison Robust Summary" in text
+    assert "Arrival rps" in text
+    assert "Completed rps median" in text
+    assert "n/a (no_arrival_target)" in text
+    assert "constant@x" in text
     assert "Batch size" in text
     assert "128 requests" in text
     assert "TTFT" in text
@@ -238,3 +242,99 @@ async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_con
     assert "Custom score" in output.getvalue()
     assert "custom_window" in output.getvalue()
     assert "123" in output.getvalue()
+
+
+def _capacity_trial(trial_id, rate, completed):
+    return {
+        "trial_id": trial_id,
+        "name": trial_id,
+        "ordinal": 0,
+        "status": "succeeded",
+        "started_at": None,
+        "finished_at": None,
+        "error": None,
+        "parameters": {},
+        "metadata": {},
+        "session_count": 1,
+        "turn_count": 1,
+        "load_profile": {
+            "mode": "open-loop",
+            "target_concurrency": None,
+            "target_session_rate": None,
+            "target_request_rate": rate,
+            "arrival_distribution": "constant",
+        },
+        "resource_limits": {},
+        "comparison": {
+            "group_id": f"rate-{rate}",
+            "axis_name": "request_rate",
+            "axis_value": rate,
+            "axis_unit": "req/s",
+        },
+        "repetition": {"index": 1, "expected": 1},
+        "scheduling": {},
+    }
+
+
+async def test_console_prints_peak_and_compliance_on_separate_rows(stage_context) -> None:
+    from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
+
+    def measured(sequence, status, value, trial_id, lower, upper=None):
+        return SweepRecord(
+            "run-console", sequence, "request_rate", "probe", status, value=value,
+            trial_ids=(trial_id,), lower=lower, upper=upper,
+            validity=(TrialValidity(trial_id, "succeeded", "pass"),),
+        )
+
+    class CapacityReader(Reader):
+        def trials(self, run_id):
+            return (
+                _capacity_trial("compliance", 3.5, 3.2),
+                _capacity_trial("peak", 16, 13),
+            )
+
+        def sweep_records(self, run_id):
+            return (
+                measured(1, "pass", 3.5, "compliance", 3.5),
+                measured(2, "fail", 16, "peak", 3.5, 16),
+                SweepRecord(
+                    "run-console", 3, "request_rate", "finished", "boundary_confirmed",
+                    lower=3.5, upper=16, reason="boundary_confirmed",
+                ),
+            )
+
+        def comparison_points(self, run_id):
+            return tuple(trial["comparison"] for trial in self.trials(run_id))
+
+        def metric_points(self, run_id, *, scope, scope_id, window, names=None):
+            completed = {"compliance": 3.2, "rate-3.5": 3.2, "peak": 13.0, "rate-16": 13.0}
+            value = completed.get(scope_id)
+            if value is None or window != "overall":
+                return {}
+            statistic = "value_median" if scope == "comparison" else "value"
+            return {"workload_rps": _point(
+                "req/s",
+                {statistic: value},
+                metadata={statistic: {
+                    "availability": "available",
+                    "valid_sample_count": 1,
+                    "expected_sample_count": 1,
+                }},
+            )}
+
+    output = StringIO()
+    await ConsoleExporter({}, console=Console(file=output, width=200, force_terminal=False)).export(
+        "run-console", CapacityReader(), stage_context("exporter"),
+    )
+    text = output.getvalue()
+    assert "Peak throughput vs SLO compliance" in text
+    assert "Peak throughput" in text
+    assert "SLO compliance" in text
+    assert "constant@3.5" in text
+    assert "constant@16" in text
+    assert "3.2 req/s" in text
+    assert "13 req/s" in text
+    assert "Completed rps median" in text
+    rows = [line for line in text.splitlines() if "constant@" in line]
+    assert any("constant@3.5" in line and "3.2 req/s" in line and "13 req/s" not in line for line in rows)
+    assert any("constant@16" in line and "13 req/s" in line and "constant@3.5" not in line for line in rows)
