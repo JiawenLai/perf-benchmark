@@ -34,6 +34,7 @@ SCHEDULE_TTFT_MS = 50.0
 SCHEDULE_ITL_MS = 10.0
 CONTENT_EVENTS = 4
 CONCURRENCY_1_ERROR_LIMIT_MS = 1.0
+_SPIN_WINDOW_NS = 2_000_000
 # Documented vllm-bench comparison at concurrency 1000, not a measurement of this process.
 PYTHON_BENCH_TTFT_ERROR_MS = 28.0
 RUST_BENCH_TTFT_ERROR_MS = 0.15
@@ -284,11 +285,12 @@ class _Mock:
         if not self._heap:
             return 0.2
         remaining = self._heap[0][0] - perf_counter_ns()
-        if remaining <= 2_000_000:
+        if remaining <= _SPIN_WINDOW_NS:
             while self._heap and self._heap[0][0] > perf_counter_ns():
                 pass
             return 0
-        return min(0.2, max(0.0, (remaining - 1_000_000) / 1e9))
+        # Leave the whole spin window available when the selector wakes late.
+        return min(0.2, max(0.0, (remaining - _SPIN_WINDOW_NS) / 1e9))
 
     def _accept(self) -> None:
         while True:

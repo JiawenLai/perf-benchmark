@@ -599,6 +599,7 @@ pipeline:
 #     threshold: 0.8
 #     direction: higher
 #     template_id: template-v1
+#     samples: quality/samples.jsonl  # 可选 JSONL。request_id 与 Turn metadata 的数据集样本 id 相同；sample_id 是别名。
 #
 # 新增 Executor：
 # openai-responses：配对同名 Normalization；base_url/model、stream、HTTP 通用设置；

@@ -5,8 +5,10 @@ from perf_benchmark.pipeline.contracts.facts import ValidityRequirements, GraphC
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
+from dataclasses import replace
 from itertools import chain
 from pathlib import Path
+import math
 import sqlite3
 from typing import Any, cast
 
@@ -17,6 +19,7 @@ import orjson
 from perf_benchmark.plugins.saver.sqlite.encoding import _json_text, _json_dump, _field_names, _validate_value
 from perf_benchmark.plugins.saver.sqlite.entities import EntityStore, decode_entities, entity_select
 from perf_benchmark.plugins.saver.sqlite.layout import ENTITY_TABLES
+from perf_benchmark.plugins.saver.sqlite.metric_codec import restore_metrics
 from perf_benchmark.plugins.saver.sqlite import summaries
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule, TrialValidity
@@ -577,6 +580,40 @@ class SQLiteResultReader:
             'ORDER BY "window",dimensions_json,metric', (run_id, trial_id),
         ))
 
+    def quality_request_join(self, run_id: str) -> tuple[dict[str, Any], ...]:
+        """Join one request's quality score to its stored perf row.
+
+        The SQL key is request_id. ttft, tpot and e2e are copied from the Turn's
+        already stored formal metrics. This method does not derive them from clocks.
+        Only matched Turns are decoded, under one detail lease and read transaction.
+        """
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id is required")
+        from .archive import detail_lease
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            rows = []
+            for saved in db.execute(QUALITY_REQUEST_JOIN, (run_id,)):
+                row = dict(saved)
+                turn = orjson.loads(row.pop("_turn_metrics"))
+                layout = orjson.loads(row.pop("_turn_layout"))
+                attempt = row.pop("_attempt_metrics")
+                base_layout = row.pop("_attempt_layout")
+                base = orjson.loads(attempt) if attempt is not None else None
+                metrics = restore_metrics(
+                    layout, turn[1], removed=turn[2],
+                    base_layout=orjson.loads(base_layout) if base is not None else (),
+                    base_values=base[1] if base is not None else (),
+                )
+                for name in ("ttft", "tpot", "e2e"):
+                    metric = metrics.get(name) or {}
+                    statistics = metric.get("statistics") or {}
+                    row[name] = statistics.get("value")
+                    row[name + "_unit"] = metric.get("unit")
+                rows.append(row)
+        return tuple(rows)
+
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]:
         stored = {
             row[0]
@@ -655,7 +692,18 @@ class _SQLiteBackend:
     def write_batch(self, records: Sequence[ResultRecord]) -> ResultCommit | None:
         rows: dict[str, list[tuple]] = defaultdict(list)
         entities = []
+        prepared: list[ResultRecord] = []
+        quality_rows = None
         for item in records:
+            if isinstance(item, MeasurementRecord) and item.name == "evidence":
+                stored, samples = detach_quality_samples(item.value)
+                if samples is not None:
+                    if item.run_id != self.run.id or item.scope != "run" or item.scope_id != self.run.id:
+                        raise ValueError("quality samples belong to the Run evidence measurement")
+                    quality_rows = samples
+                    item = replace(item, value=stored)
+            prepared.append(item)
+        for item in prepared:
             if isinstance(item, (SessionResultRecord, TurnResultRecord, AttemptResultRecord)):
                 entities.append(item)
             elif not isinstance(item, (MetricPoint, GroupedMetricRecord)):
@@ -667,13 +715,19 @@ class _SQLiteBackend:
                 before = self.connection.total_changes
                 revision = self.connection.execute("UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision").fetchone()[0]
                 self.entities.revision = revision
-                for kind, values in summaries.rows(records, self.run.id, self.entities.definitions).items():
+                for kind, values in summaries.rows(prepared, self.run.id, self.entities.definitions).items():
                     rows[kind].extend(_encode_row(value) for value in values)
                 for kind, (prefix, placeholders, suffix) in self.statements.items():
                     if rows[kind]:
                         statement = prefix + ",".join([placeholders] * len(rows[kind])) + suffix
                         self.connection.execute(statement, tuple(chain.from_iterable((*row,revision) for row in rows[kind])))
                 self.entities.write(entities)
+                if quality_rows is not None:
+                    self.connection.execute("DELETE FROM quality_samples WHERE run_id=?", (self.run.id,))
+                    self.connection.executemany(
+                        "INSERT INTO quality_samples(run_id,request_id,sample_id,metric,score) VALUES (?,?,?,?,?)",
+                        [(self.run.id, *row) for row in quality_rows],
+                    )
                 if self.connection.total_changes == before + 1:
                     self.connection.execute("UPDATE result_state SET revision=revision-1 WHERE id=1")
                     return None
@@ -756,6 +810,77 @@ def _run_row(run: RunRecord) -> tuple:
         run.error,
         run.counts,
     )
+
+
+QUALITY_REQUEST_JOIN = """
+SELECT k.turn_id AS turn_id,
+       s.session_id AS session_id,
+       t.trial_id AS trial_id,
+       q.request_id AS request_id,
+       q.sample_id AS sample_id,
+       q.metric AS metric,
+       q.score AS score,
+       u.status AS turn_status,
+       json_extract(u.metadata_json, '$.source_turn_id') AS source_turn_id,
+       f.started_ns AS started_ns,
+       f.first_output_ns AS first_output_ns,
+       f.response_completed_ns AS response_completed_ns,
+       u.metrics_json AS _turn_metrics,
+       d.payload AS _turn_layout,
+       a.metrics_json AS _attempt_metrics,
+       b.payload AS _attempt_layout
+FROM quality_samples q
+JOIN trials t ON t.run_id = q.run_id
+JOIN sessions s ON s.trial_id = t.trial_id
+JOIN turn_keys k ON k.session_key = s.id
+JOIN turns u ON u.id = k.id
+ AND json_extract(u.metadata_json, '$.request_id') = q.request_id
+LEFT JOIN request_facts f ON f.id = u.fact_id
+LEFT JOIN metric_definitions d ON d.id = json_extract(u.metrics_json, '$[0]')
+LEFT JOIN attempts a ON a.id = u.final_attempt_id
+LEFT JOIN metric_definitions b ON b.id = json_extract(a.metrics_json, '$[0]')
+WHERE q.run_id = ?
+ORDER BY q.request_id, q.metric, t.ordinal, s.ordinal, u.ordinal, k.turn_id
+"""
+
+
+def detach_quality_samples(value):
+    """Copy per-sample scores out of Run evidence before that JSON is stored."""
+    if not isinstance(value, Mapping):
+        return value, None
+    quality = value.get("quality")
+    if not isinstance(quality, Mapping) or "samples" not in quality:
+        return value, None
+    samples = quality["samples"]
+    if isinstance(samples, (str, bytes)) or not isinstance(samples, Sequence):
+        raise TypeError("quality samples must be a list")
+    rows = []
+    seen = set()
+    allowed = {"request_id", "sample_id", "metric", "score"}
+    for item in samples:
+        if not isinstance(item, Mapping):
+            raise TypeError("quality sample must be an object")
+        unknown = set(item) - allowed
+        if unknown:
+            raise ValueError("unknown quality sample field: " + ", ".join(sorted(unknown)))
+        request_id, sample_id, metric, score = (item.get(name) for name in ("request_id", "sample_id", "metric", "score"))
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 4096:
+            raise ValueError("quality sample request_id must be non-empty text")
+        if not isinstance(sample_id, str) or not sample_id or len(sample_id) > 4096:
+            raise ValueError("quality sample sample_id must be non-empty text")
+        if not isinstance(metric, str) or not metric or len(metric) > 4096:
+            raise ValueError("quality sample metric must be non-empty text")
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+            raise ValueError("quality sample score must be a finite number")
+        key = (request_id, metric)
+        if key in seen:
+            raise ValueError(f"duplicate quality sample {request_id} metric {metric}")
+        seen.add(key)
+        rows.append((request_id, sample_id, metric, float(score)))
+    stored_quality = {key: item for key, item in quality.items() if key != "samples"}
+    stored_quality["sample_count"] = len(rows)
+    stored = {key: stored_quality if key == "quality" else item for key, item in value.items()}
+    return stored, tuple(rows)
 
 
 def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:

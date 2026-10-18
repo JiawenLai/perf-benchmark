@@ -113,11 +113,13 @@ DP rank，也不发送 `X-data-parallel-rank`。它描述的是「顺序发送�
 
 可选核对使用两份已经保存的 Prometheus 文本，而不是在生成或 CI 里访问 Prometheus。
 `perf_benchmark.corpus.prefix_cache.prefix_cache_counter_delta(baseline, after)` 对
-vLLM 的 `vllm:prefix_cache_queries` / `vllm:prefix_cache_hits`（或旧名
-`vllm:gpu_prefix_cache_queries` / `vllm:gpu_prefix_cache_hits`，含 `_total` 后缀）做
-counter 差分。同一对快照只能出现其中一族；带 `engine` 标签时按 rank 分开，并给出全局
-比值。counter 回退、两份快照的序列不一致，或命中增加而查询没有增加时失败。这个比值是
-服务计数，可以和 manifest 的 `theoretical_prefix_hit_rate` 并列查看，不能写回生成比例。
+vLLM 的 `vllm:prefix_cache_queries` / `vllm:prefix_cache_hits`（含 `_total` 后缀）做
+token counter 差分。使用 `prometheus-client` 的标准文本解析器处理标签和转义；带
+`engine` 标签时按 rank 分开，并给出全局比值。旧的 `vllm:gpu_prefix_cache_queries` /
+`vllm:gpu_prefix_cache_hits` 计量单位是 block，直接拒绝，不转换成 token 数，也不能和
+当前指标混用。counter 回退、两份快照的序列不一致，或命中增加而查询没有增加时失败。
+这个比值来自服务的 token 计数，可以和 manifest 的 `theoretical_prefix_hit_rate`
+并列查看，但分母可能不同，不能写回生成比例。
 
 两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
 当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确

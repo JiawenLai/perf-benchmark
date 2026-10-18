@@ -8,7 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from perf_benchmark.pipeline.contracts.results import MetricRecord, ResultReader, TrialRecord
-from perf_benchmark.plugins.exporter.sweep_capacity import (
+from perf_benchmark.app.sweep_capacity import (
     SweepCapacity,
     describe_arrival,
     format_rate,

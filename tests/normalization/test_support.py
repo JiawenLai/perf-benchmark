@@ -80,6 +80,23 @@ async def test_normalization_emits_metadata_and_appends_bodies(run_context) -> N
         for row in rows
     ]
     assert payloads == [{"value": "first"}, {"value": "second"}]
+    identity = [json.loads(row["metadata_json"]) for row in rows]
+    assert [item["request_id"] for item in identity] == ["session-0", "session-1"]
+    assert [item["sample_id"] for item in identity] == ["session-0", "session-1"]
+
+
+async def test_plugin_cannot_override_quality_request_id(run_context):
+    class Normalization(RecordNormalizationPlugin):
+        def normalize_record(self, record, source_order):
+            yield TurnDraft("session", "turn", 0, {}, 1, 1, metadata={"request_id": "other"})
+
+    run_ctx = run_context("normalization", {}, Run(name="reserved-request-id"))
+    host = NormalizationHost(Normalization({}), payloads=run_ctx.payloads, events=run_ctx.events)
+    with pytest.raises(ValueError, match="reserved keys: request_id"):
+        _ = [batch async for batch in host.transform(
+            _Source([{SOURCE_ORDER_COLUMN: 0}]),
+            NormalizationContext(run_ctx.base_dir, run_ctx.cancellation),
+        )]
 
 
 async def test_normalization_reports_bad_source_record(run_context) -> None:

@@ -155,6 +155,8 @@ async def test_cross_run_hit_reuses_complete_inputs_and_keeps_run_resources_inde
     sessions = second.corpus.materialize_sessions(Trial(id="second-trial"))
     assert [session.metadata["source_session_id"] for session in sessions] == ["session-a", "session-b"]
     assert [turn.metadata["source_turn_id"] for turn in sessions[0].turns] == ["turn-a1", "turn-a2"]
+    assert [turn.metadata["request_id"] for turn in sessions[0].turns] == ["session-a", "session-a"]
+    assert [turn.metadata["sample_id"] for turn in sessions[0].turns] == ["session-a", "session-a"]
     assert sessions[0].id == "second-trial:session-0"
     turn = sessions[0].turns[0]
     assert turn.id == "second-trial:turn-0-0" and turn.id != first_sessions[0].turns[0].id

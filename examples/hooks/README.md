@@ -12,4 +12,4 @@ LifecycleNote = {mount: "hooks.lifecycle", event: "run.completed", run_id, stage
 uv run perf-benchmark run examples/hooks/observe.yaml
 ```
 
-SQLite 写到 `examples/hooks/results/lifecycle-note.sqlite`。LifecycleNote 写到同目录 `lifecycle-note.json`。`output` 默认 `lifecycle.json`，相对本 YAML 目录解析，支持 `~`。唯一设置是 `output`，且不能指向 `.sqlite` 或 `.parquet` 结果文件。成功跑完时 `event` 为 `run.completed`，`status` 为 Host 传入的 Run 状态（正常完成时是 `succeeded`）。
+SQLite 写到 `examples/hooks/results/lifecycle-note.sqlite`。LifecycleNote 写到同目录 `lifecycle-note.json`。`output` 默认 `lifecycle.json`，相对本 YAML 目录解析，支持 `~`。唯一设置是 `output`，目标必须尚不存在。Hook 完整写好临时文件后原子新建输出，拒绝覆盖任何已有文件或符号链接，与扩展名无关；并发创建同一路径时也不会覆盖结果。重复运行时指定一个未使用的输出路径；若路径已存在，保留原文件并记录后台 Hook 失败，不改变 Run 状态。成功跑完时 `event` 为 `run.completed`，`status` 为 Host 传入的 Run 状态（正常完成时是 `succeeded`）。

@@ -35,7 +35,8 @@ not_applicable。模板 ID 与工具版本是用户声明，未做模板正文�
 SHA-256 和固定 Hub commit revision 单独记录在 Run 条件中，不会验证质量报告所用数据集正文。
 有效 Trial 参数若
 改变了评测身份中的生成参数，Trial 准备事实的 `quality_status` 为 unverified；不能用旧评分背书。
-完整质量正文留在外部报告，SQLite 只保存身份、选定指标/分数/门槛和文件位置。
+完整质量正文留在外部报告。SQLite 保存身份、选定汇总指标、分数、门槛和文件位置；
+可选的逐样本分数另表保存，见下文「同一样本的质量分数与延迟」。
 
 每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
 `warmup_requests` 个 Turn。多 Turn 保留 recorded/live 上下文，允许在 Session 中途停止；不足指定
@@ -46,6 +47,73 @@ Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行�
 预热使用与正式请求相同的 Executor 协议构造和响应校验，包括 Completions 固定输出长度。
 预热成功只证明客户端已发送盐，不证明后端缓存键已隔离；服务端不支持字段时直接失败。
 未清空的预热缓存仍占服务容量。这些准备动作只应配置在已声明独占的服务上；不自动部署或停止模型服务。
+
+## 同一样本的质量分数与延迟
+
+每个正式 Turn 的 metadata 带有稳定的 `request_id` 和 `sample_id`。两者都等于数据集样本 id
+（Normalization 的 `source_session_id`；没有单独来源 id 时用 session id）。GSM8K 使用记录中的
+`id`，缺省为 `gsm8k-{序号}`。`source_turn_id` 仍是该样本内部的 Turn id，例如
+`gsm8k-1:turn-1`，用来区分同一样本的多次请求。运行期 Turn id 随 Trial 变化，不能用来对齐分数。
+
+同一 Session 的多个 Turn，以及同一数据集样本在不同 Trial 或 cycle 中的重放，共享这个
+`request_id`。导入的分数属于整个 Run。Trial 生成参数若改变评测身份，准备事实里的
+`quality_status` 仍是 unverified，样本分不会按新参数重算。
+
+在 `application.quality` 里增加可选的 `samples`，指向 JSONL。每个非空行是一个对象：
+
+```json
+{"request_id": "gsm8k-1", "sample_id": "gsm8k-1", "metric": "accuracy", "score": 1.0}
+```
+
+`request_id` 与 `sample_id` 可以只写一个，写入时复制到另一个。`sample_id` 是 `request_id` 的别名。
+`metric` 省略时使用上面选定的指标名。`score` 必须是有限数。未知字段会被拒绝，请求正文、响应和
+鉴权信息因此进不了这张表。同一个 `request_id` 加 `metric` 不能重复。
+
+schema 20 增加 `quality_samples(run_id, request_id, sample_id, metric, score)`。逐样本分数只进这张表。
+Run evidence 保留汇总，并记录 `sample_count`。`quality_samples` 随永久 summary 封存。Turn 时钟仍在
+七天明细里。
+
+`SQLiteResultReader.quality_request_join(run_id)` 用 `request_id` 连接质量行和 perf 行，不按时间戳猜测。
+同一行同时给出质量字段和已经保存的正式延迟：`metric` / `score`，以及 Turn 指标里的 `ttft`、`tpot`、`e2e`
+（统计项 `value` 和原单位）。这些值是 Metrics 已经写入的结果，查询不再计算 TTFT、ITL 或 TPOT。
+
+下面的 SQL 只负责按 `request_id` 对齐分数和请求时钟。命名延迟由读取方法从 Turn 的已存指标抄出。
+
+```sql
+SELECT k.turn_id, s.session_id, t.trial_id,
+       q.request_id, q.sample_id, q.metric, q.score, u.status AS turn_status,
+       json_extract(u.metadata_json, '$.source_turn_id') AS source_turn_id,
+       f.started_ns, f.first_output_ns, f.response_completed_ns
+FROM quality_samples q
+JOIN trials t ON t.run_id = q.run_id
+JOIN sessions s ON s.trial_id = t.trial_id
+JOIN turn_keys k ON k.session_key = s.id
+JOIN turns u ON u.id = k.id
+ AND json_extract(u.metadata_json, '$.request_id') = q.request_id
+LEFT JOIN request_facts f ON f.id = u.fact_id
+WHERE q.run_id = ?
+ORDER BY q.request_id, q.metric, t.ordinal, s.ordinal, u.ordinal, k.turn_id;
+```
+
+压测路径导入分数，不跑完整评测套件。EvalScope `eval --collect-perf` 那种「同一次推理同时写分数和延迟」
+没有接进本工具的评测入口。明细过期后 summary 里仍有分数，但没有 Turn 就没有 `ttft` / `tpot` / `e2e`。
+打开 `*.db.archive` 时，若旁边的 SQLite 文件还在，SummaryReader 会把这个查询转到那份 SQLite。
+Observation 和工作台没有新增页面。
+
+### 字段名与 EvalScope 的差别
+
+| 这里 | EvalScope |
+| --- | --- |
+| `quality_samples.request_id`，Turn metadata 的 `request_id` | perf SQLite `result.request_id`；旧库要从响应里读 id |
+| `sample_id`，省略时与 `request_id` 相同 | 评测 `sample_index` 是插入顺序，不是这里的连接键 |
+| `metric` + `score`，例如 `accuracy` | 样本分在评测 review / report，不在 perf `result` 表 |
+| 已存 Turn 指标 `ttft`，单位秒 | `first_chunk_latency`，单位秒 |
+| 已存 Turn 指标 `tpot`，单位毫秒 | `tpot`，单位秒 |
+| 已存 Turn 指标 `e2e`，单位秒 | `latency`，单位秒 |
+| `started_ns` / `first_output_ns` / `response_completed_ns` | `start_time` / 首 chunk 时间 / `completed_time`，单位秒 |
+
+EvalScope 的 `result` 表还保存请求和响应正文。这里的 SQLite 不保存正文、鉴权头或 SSE chunk。
+ITL 没有放进这条连接结果；它的公式和单位保持原样。
 
 ## 串行实验与比较
 

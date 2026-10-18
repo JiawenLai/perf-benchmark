@@ -28,7 +28,7 @@ from .layout import ENTITY_TABLES
 
 ARCHIVE_VERSION = 1
 SUMMARY_TABLES = tuple(table for table in RESULT_TABLES if table not in ENTITY_TABLES) + (
-    'artifact_meta', 'result_identity', 'result_state', 'metric_definitions',
+    'artifact_meta', 'result_identity', 'result_state', 'metric_definitions', 'quality_samples',
 )
 DETAIL_TABLES = ENTITY_TABLES + (
     'turn_keys', 'request_facts', 'request_profiles', 'attempt_plans', 'error_definitions', 'metric_definitions',

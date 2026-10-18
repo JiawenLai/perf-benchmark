@@ -1648,6 +1648,7 @@ dependencies = [
     { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "orjson" },
     { name = "platformdirs" },
+    { name = "prometheus-client" },
     { name = "pyarrow" },
     { name = "pyrefly" },
     { name = "pyyaml" },
@@ -1661,7 +1662,6 @@ dependencies = [
 observation = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
-    { name = "prometheus-client" },
     { name = "psutil" },
 ]
 production-traces = [
@@ -1703,7 +1703,7 @@ requires-dist = [
     { name = "orjson", specifier = ">=3.10" },
     { name = "pillow", marker = "extra == 'production-traces'", specifier = ">=11,<12" },
     { name = "platformdirs", specifier = ">=4.3" },
-    { name = "prometheus-client", marker = "extra == 'observation'", specifier = ">=0.21,<1" },
+    { name = "prometheus-client", specifier = ">=0.21,<1" },
     { name = "psutil", marker = "extra == 'observation'", specifier = ">=6,<8" },
     { name = "psutil", marker = "extra == 'test'", specifier = ">=6,<8" },
     { name = "pyarrow", specifier = ">=17" },

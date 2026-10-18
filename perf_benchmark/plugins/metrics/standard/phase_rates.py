@@ -38,7 +38,7 @@ def integrate_intervals(
         return 0.0, 0
     grouped: dict[int, list[float | int]] = {}
     for begin, stop, rate in intervals:
-        if rate <= 0 or rate != rate or rate in {float("inf"), float("-inf")}:
+        if rate < 0 or rate != rate or rate in {float("inf"), float("-inf")}:
             continue
         lo = begin if begin > start else start
         hi = stop if stop < end else end
@@ -92,7 +92,7 @@ def classify_phases(rows, start: int, end: int) -> tuple[PhaseSeries, PhaseSerie
             and request_ns < end
             and first_ns > start
         ):
-            if prefill_rate is not None and prefill_rate > 0:
+            if prefill_rate is not None and prefill_rate >= 0:
                 prefill_known += 1
                 prefill.append((request_ns, first_ns, float(prefill_rate)))
             elif prompt is None:

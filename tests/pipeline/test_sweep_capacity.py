@@ -2,7 +2,7 @@
 
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
-from perf_benchmark.plugins.exporter.sweep_capacity import describe_arrival, sweep_capacity
+from perf_benchmark.app.sweep_capacity import describe_arrival, sweep_capacity
 
 
 def _rps(value):

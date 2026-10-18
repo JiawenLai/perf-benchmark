@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -8,7 +9,7 @@ from perf_benchmark.core.lifecycle import (
     RUN_BEFORE_START, RUN_COMPLETED, TRIAL_COMPLETED, LifecycleEvent,
 )
 from perf_benchmark.core.models import Run
-from perf_benchmark.hooks.lifecycle import MOUNT, parse_settings, project_note
+from perf_benchmark.hooks.lifecycle import MOUNT, parse_settings, project_note, write_note
 from perf_benchmark.pipeline.hooks import HookContext, create_registry
 from perf_benchmark.plugins import create_registry as create_stage_registry
 from perf_benchmark.runtime.events import EventDispatcher
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SECRET = "PRIVATE_BODY"
 
 
-def test_lifecycle_parser_rejects_unknown_fields_and_result_paths():
+def test_lifecycle_parser_rejects_unknown_fields_and_invalid_paths():
     assert parse_settings({}) == {"output": "lifecycle.json"}
     assert parse_settings({"output": "notes/run.json"}) == {"output": "notes/run.json"}
     with pytest.raises(ValueError, match="unknown lifecycle hook settings"):
@@ -26,10 +27,80 @@ def test_lifecycle_parser_rejects_unknown_fields_and_result_paths():
         parse_settings({"output": "  "})
     with pytest.raises(ValueError, match="nonempty path"):
         parse_settings({"output": 1})
-    with pytest.raises(ValueError, match="result database"):
-        parse_settings({"output": "results/lifecycle-note.sqlite"})
-    with pytest.raises(ValueError, match="result database"):
-        parse_settings({"output": "~/run.PARQUET"})
+
+
+@pytest.mark.parametrize("filename", ["results.db", "results.sqlite3", "results", "results.json"])
+async def test_lifecycle_preserves_existing_database(tmp_path, filename):
+    path = tmp_path / filename
+    with sqlite3.connect(path) as database:
+        database.execute("CREATE TABLE truth(value INTEGER)")
+        database.execute("INSERT INTO truth VALUES (7)")
+    before = path.read_bytes()
+    run = Run(name="protected-result")
+    dispatcher = EventDispatcher(
+        run, create_registry(),
+        {"events": {RUN_COMPLETED: [{
+            "hook": "lifecycle", "mode": "background", "settings": {"output": filename},
+        }]}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+    await dispatcher.emit(RUN_COMPLETED, stage="coordinator", data={"status": "succeeded"})
+    await dispatcher.close()
+
+    assert path.read_bytes() == before
+    with sqlite3.connect(path) as database:
+        assert database.execute("SELECT value FROM truth").fetchone() == (7,)
+    assert run.handler_failure_count == 1
+    assert list(tmp_path.glob(".lifecycle-*")) == []
+
+
+@pytest.mark.parametrize("existing", ["note", "symlink", "dangling-symlink"])
+async def test_lifecycle_never_replaces_an_existing_output(tmp_path, existing):
+    path = tmp_path / "note.json"
+    target = tmp_path / "target"
+    if existing == "note":
+        path.write_text('{"mount":"hooks.lifecycle","run_id":"previous"}')
+    else:
+        if existing == "symlink":
+            target.write_text("retained")
+        path.symlink_to(target)
+    before = path.read_bytes() if path.exists() else None
+    run = Run(name="protected-output")
+    dispatcher = EventDispatcher(
+        run, create_registry(),
+        {"events": {RUN_COMPLETED: [{
+            "hook": "lifecycle", "mode": "background", "settings": {"output": "note.json"},
+        }]}},
+        HookContext(run.id, run.name, tmp_path),
+    )
+    await dispatcher.emit(RUN_COMPLETED, data={"status": "succeeded"})
+    await dispatcher.close()
+
+    assert run.handler_failure_count == 1
+    if existing == "dangling-symlink":
+        assert not target.exists()
+    else:
+        assert path.read_bytes() == before
+    if existing != "note":
+        assert path.is_symlink()
+    assert list(tmp_path.glob(".lifecycle-*")) == []
+
+
+def test_lifecycle_publish_does_not_replace_a_concurrent_file(tmp_path, monkeypatch):
+    import perf_benchmark.hooks.lifecycle as lifecycle
+
+    path = tmp_path / "note.json"
+    original = lifecycle.NamedTemporaryFile
+
+    def concurrent_output(*args, **kwargs):
+        path.write_bytes(b"concurrent result")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "NamedTemporaryFile", concurrent_output)
+    with pytest.raises(FileExistsError):
+        write_note({"mount": MOUNT}, path)
+    assert path.read_bytes() == b"concurrent result"
+    assert list(tmp_path.glob(".lifecycle-*")) == []
 
 
 def test_lifecycle_is_in_the_hook_catalog():

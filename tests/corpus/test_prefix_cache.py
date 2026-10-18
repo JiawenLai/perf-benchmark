@@ -1,4 +1,5 @@
 import pytest
+from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 
 from perf_benchmark.corpus.prefix_cache import prefix_cache_counter_delta
 
@@ -26,13 +27,6 @@ def test_prefix_cache_counter_delta_subtracts_one_family_per_engine():
     assert delta["engines"]["0"] == {"hit_tokens": 30, "query_tokens": 60, "hit_rate": 0.5}
     assert delta["engines"]["1"]["hit_tokens"] == 10
     assert delta["engines"]["1"]["query_tokens"] == 30
-    legacy = prefix_cache_counter_delta(
-        _snapshot(1, 2, 3, 4, family="vllm:gpu_prefix_cache"),
-        _snapshot(5, 10, 3, 8, family="vllm:gpu_prefix_cache"),
-    )
-    assert legacy["hit_tokens"] == 4
-    assert legacy["query_tokens"] == 12
-    assert legacy["hit_rate"] == 4 / 12
 
 
 def test_prefix_cache_counter_delta_rejects_inconsistent_snapshots():
@@ -40,7 +34,7 @@ def test_prefix_cache_counter_delta_rejects_inconsistent_snapshots():
     decreased = _snapshot(0, 10, 0, 10)
     with pytest.raises(ValueError, match="decreased"):
         prefix_cache_counter_delta(_snapshot(5, 10, 0, 10), decreased)
-    with pytest.raises(ValueError, match="mix"):
+    with pytest.raises(ValueError, match="count blocks, not tokens"):
         prefix_cache_counter_delta(baseline, _snapshot(1, 2, 3, 4, family="vllm:gpu_prefix_cache"))
     with pytest.raises(ValueError, match="no vLLM"):
         prefix_cache_counter_delta("# only comments\n", "# only comments\nup 1\n")
@@ -63,3 +57,33 @@ def test_prefix_cache_counter_delta_reports_an_empty_window():
     assert delta["hit_rate"] is None
     assert delta["engines"][""]["hit_tokens"] == 0
     assert delta["query_tokens"] == 0
+
+
+@pytest.mark.parametrize("model_name", ["plain-model", 'model{a}\\revision\n"test"'])
+def test_prefix_cache_counter_delta_accepts_exported_labels(model_name):
+    def snapshot(hits, queries):
+        registry = CollectorRegistry()
+        for role, value in (("hits", hits), ("queries", queries)):
+            Counter(f"vllm:prefix_cache_{role}", "Prefix cache tokens", ["engine", "model_name"],
+                    registry=registry).labels("0", model_name).inc(value)
+        Gauge("runtime_info", "Unrelated runtime configuration", ["configuration"],
+              registry=registry).labels('{"cache": true}').set(1)
+        return generate_latest(registry).decode("utf-8")
+
+    delta = prefix_cache_counter_delta(snapshot(4, 10), snapshot(10, 30))
+
+    assert delta["engines"]["0"] == {"hit_tokens": 6, "query_tokens": 20, "hit_rate": 0.3}
+    assert delta["hit_rate"] == 0.3
+
+
+@pytest.mark.parametrize("suffix", ["", "_total"])
+@pytest.mark.parametrize("include_token_counters", [False, True])
+def test_prefix_cache_counter_delta_rejects_block_counters(suffix, include_token_counters):
+    baseline = _snapshot(1, 2, 3, 4, family="vllm:gpu_prefix_cache").replace("_total", suffix)
+    after = _snapshot(5, 10, 3, 8, family="vllm:gpu_prefix_cache").replace("_total", suffix)
+    if include_token_counters:
+        baseline += _snapshot(0, 0, 0, 0)
+        after += _snapshot(1, 2, 3, 4)
+
+    with pytest.raises(ValueError, match="count blocks, not tokens"):
+        prefix_cache_counter_delta(baseline, after)

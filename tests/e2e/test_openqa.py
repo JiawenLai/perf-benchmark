@@ -10,6 +10,7 @@ import pytest
 
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +125,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         scope_id=trials[0]["trial_id"],
         window="overall",
     )
-    assert len(overall) == 79
+    assert set(overall) == set(METRIC_CATALOG)
     assert overall["offered"]["statistics"]["value"] == 10
     assert overall["admitted"]["statistics"]["value"] == 10
     assert len(reader.comparison_points(run.id)) == (3 if search_mode else 2)

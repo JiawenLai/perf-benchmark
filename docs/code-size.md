@@ -102,7 +102,7 @@ Trace 请求时间线的 Attempt 输出时间戳字段、采样截断和 ResultR
 
 `app/results/statistics.py` 是完整统计表的应用层投影视图：只通过 ResultReader 读取已保存的窗口、指标、分组与重复统计，做字段排列、筛选及显示格式化，不计算指标、不调整窗口、不管理队列或执行资源。按精确路径归入 application；未移动公共代码、修改计数方式或提高 9,000 行门槛。
 
-`plugins/exporter/sweep_capacity.py` 只从已提交的 sweep 记录和 `workload_rps` 选出峰值吞吐点与 SLO 达标点，供 console 与 HTML 共用。它不决定搜索、不计算 TTFT/ITL/TPOT 或 goodput，也不参与 Run 生命周期或结果交接。这是只读报告投影，与 `app/results/statistics.py` 同类，按精确路径计入 application。没有把它放进 pipeline，也没有把公共测量或调度代码移出核心。
+`app/sweep_capacity.py` 只从已提交的 sweep 记录和 `workload_rps` 选出峰值吞吐点与 SLO 达标点，供 console 与 HTML 共用。它不决定搜索、不计算 TTFT/ITL/TPOT 或 goodput，也不参与 Run 生命周期或结果交接。这是只读报告投影，与 `app/results/statistics.py` 同类，统一放在应用层并按精确路径计入 application；具体 Exporter 不相互依赖。此次只修正原有 application 模块的路径，没有改变核心责任、分类口径或行数门槛。
 
 2026-09-09 起，按用户决定将核心硬门槛改为 **10,000 行**，8,500 行预警与按职责统计规则保持不变。上面的阶段验证数字及 9,000 行门槛描述属于当时记录。当前核心 8,997 行；全量类型修复同时使 Trial 收尾复用已生成的事实，失败时只替换终态，删除重复构造入口。
 

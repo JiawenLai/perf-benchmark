@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TypedDict
@@ -30,7 +31,6 @@ from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
 
 MOUNT = "hooks.lifecycle"
 EVENT = RUN_COMPLETED
-_RESULT_SUFFIXES = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".parquet")
 
 
 class LifecycleNote(TypedDict):
@@ -50,8 +50,6 @@ def parse_settings(settings: dict) -> dict:
     output = settings.get("output", "lifecycle.json")
     if not isinstance(output, str) or not output.strip():
         raise ValueError("lifecycle.output must be a nonempty path")
-    if Path(output).expanduser().name.lower().endswith(_RESULT_SUFFIXES):
-        raise ValueError("lifecycle.output must not replace a result database")
     return {"output": output}
 
 
@@ -63,7 +61,7 @@ class LifecycleHook:
         self, event: LifecycleEvent, payload: object, ctx: HookContext
     ) -> None:
         note = project_note(event, payload)
-        path = (ctx.base_dir / Path(self.output).expanduser()).resolve()
+        path = (ctx.base_dir / Path(self.output).expanduser()).absolute()
         await asyncio.to_thread(write_note, note, path)
 
 
@@ -115,8 +113,9 @@ def write_note(note: LifecycleNote, path: Path) -> None:
         ) as stream:
             temporary = Path(stream.name)
             stream.write(payload)
-        temporary.replace(path)
-        temporary = None
+        # Publish the complete note only if the destination is still unused.
+        # Linking atomically refuses files and symlinks, including concurrent writers.
+        os.link(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

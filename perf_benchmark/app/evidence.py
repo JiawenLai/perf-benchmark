@@ -91,7 +91,7 @@ def quality(settings, config, base) -> dict:
     if not settings:
         return {"status": "not_applicable" if anonymous_trace else "unverified",
                 "reason": "anonymous_trace" if anonymous_trace else "quality_not_imported"}
-    if set(settings) - {"report", "config", "tool_version", "metric", "threshold", "direction", "template_id"}:
+    if set(settings) - {"report", "config", "tool_version", "metric", "threshold", "direction", "template_id", "samples"}:
         raise ValueError("unknown EvalScope association setting")
     for key in ("report", "config", "tool_version", "metric", "threshold"):
         if key not in settings:
@@ -122,7 +122,56 @@ def quality(settings, config, base) -> dict:
     status = "fail" if "mismatch" in checks.values() else "unverified" if "unverified" in checks.values() else "pass" if passed else "fail"
     if anonymous_trace:
         status = "not_applicable"
-    return {"status": status, "identity": expected, "identity_checks": checks, "score": score, "threshold": threshold, "direction": direction,
+    result = {"status": status, "identity": expected, "identity_checks": checks, "score": score, "threshold": threshold, "direction": direction,
             "metric": settings["metric"], "score_passed": passed, "tool": "EvalScope", "tool_version": settings["tool_version"],
             "dataset": report.get("dataset_name"), "scoring_method": settings["metric"],
             "report": str(report_path), "evaluation_config": str(config_path)}
+    if "samples" in settings:
+        if not isinstance(settings["samples"], str) or not settings["samples"]:
+            raise ValueError("quality samples must be a path")
+        sample_path = (base / settings["samples"]).resolve(strict=True)
+        result["samples_file"] = str(sample_path)
+        result["samples"] = _quality_samples(sample_path, settings["metric"])
+    return result
+
+
+def _quality_samples(path: Path, metric: str) -> list[dict]:
+    """JSONL rows sharing request_id with normalized dataset samples.
+
+    sample_id is an alias: a row may omit either id and the other is copied.
+    """
+    rows = []
+    seen = set()
+    for line_no, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"quality sample line {line_no} is not JSON") from exc
+        if not isinstance(item, dict):
+            raise ValueError(f"quality sample line {line_no} must be an object")
+        unknown = set(item) - {"request_id", "sample_id", "metric", "score"}
+        if unknown:
+            raise ValueError("unknown quality sample field: " + ", ".join(sorted(unknown)))
+        request_id = item.get("request_id", item.get("sample_id"))
+        sample_id = item.get("sample_id", request_id)
+        row_metric = item.get("metric", metric)
+        score = item.get("score")
+        _sample_id(request_id, "request_id", line_no)
+        _sample_id(sample_id, "sample_id", line_no)
+        if not isinstance(row_metric, str) or not row_metric:
+            raise ValueError(f"quality sample line {line_no} metric must be text")
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+            raise ValueError(f"quality sample line {line_no} score must be a finite number")
+        key = (request_id, row_metric)
+        if key in seen:
+            raise ValueError(f"duplicate quality sample {request_id} metric {row_metric}")
+        seen.add(key)
+        rows.append({"request_id": request_id, "sample_id": sample_id, "metric": row_metric, "score": float(score)})
+    return rows
+
+
+def _sample_id(value, name: str, line_no: int) -> None:
+    if not isinstance(value, str) or not value or len(value) > 4096:
+        raise ValueError(f"quality sample line {line_no} {name} must be non-empty text")

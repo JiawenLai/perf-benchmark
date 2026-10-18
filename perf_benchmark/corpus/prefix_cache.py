@@ -1,4 +1,4 @@
-"""Offline delta of saved vLLM prefix-cache counters.
+"""Offline delta of saved vLLM prefix-cache token counters.
 
 ``dataset generate`` does not call this module and it does not scrape Prometheus.
 Pass two ``/metrics`` text snapshots taken around a sequential run, then compare
@@ -7,90 +7,37 @@ service observations; they are not a second definition of the synthetic rate.
 """
 
 import math
-import re
 
-
-_FAMILIES = (
-    ("vllm:prefix_cache_queries", "vllm:prefix_cache_hits"),
-    ("vllm:gpu_prefix_cache_queries", "vllm:gpu_prefix_cache_hits"),
-)
-_SAMPLE = re.compile(
-    r"^(?P<name>[A-Za-z_:][A-Za-z0-9_:]*)"
-    r"(?:\{(?P<labels>[^{}]*)\})?"
-    r"\s+(?P<value>\S+)"
-    r"(?:\s+\d+)?$"
-)
+from prometheus_client.parser import text_string_to_metric_families
 
 
 def _metric_kind(name):
-    base = name[:-6] if name.endswith("_total") else name
-    for index, (queries, hits) in enumerate(_FAMILIES):
-        if base == queries:
-            return index, "queries"
-        if base == hits:
-            return index, "hits"
+    base = name.removesuffix("_total")
+    if base in {"vllm:gpu_prefix_cache_queries", "vllm:gpu_prefix_cache_hits"}:
+        raise ValueError("legacy vLLM GPU prefix-cache counters count blocks, not tokens")
+    if base == "vllm:prefix_cache_queries":
+        return "queries"
+    if base == "vllm:prefix_cache_hits":
+        return "hits"
     return None
-
-
-def _parse_labels(body, line_no):
-    if not body:
-        return ()
-    labels = []
-    index, length = 0, len(body)
-    while index < length:
-        while index < length and body[index] in ", \t":
-            index += 1
-        if index >= length:
-            break
-        end = body.find("=", index)
-        key = body[index:end]
-        if end <= index or not key.isidentifier():
-            raise ValueError(f"invalid prometheus label on line {line_no}")
-        if end + 1 >= length or body[end + 1] != '"':
-            raise ValueError(f"invalid prometheus label on line {line_no}")
-        index = end + 2
-        chars = []
-        while index < length and body[index] != '"':
-            if body[index] == "\\":
-                if index + 1 >= length or body[index + 1] not in {'\\', '"', "n"}:
-                    raise ValueError(f"invalid prometheus label on line {line_no}")
-                chars.append({"\\": "\\", '"': '"', "n": "\n"}[body[index + 1]])
-                index += 2
-                continue
-            chars.append(body[index])
-            index += 1
-        if index >= length or body[index] != '"':
-            raise ValueError(f"invalid prometheus label on line {line_no}")
-        index += 1
-        labels.append((key, "".join(chars)))
-    return tuple(sorted(labels))
 
 
 def _parse_exposition(text):
     if not isinstance(text, str):
         raise ValueError("prometheus snapshot must be text")
     samples = {}
-    for line_no, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        match = _SAMPLE.match(line)
-        if match is None:
-            raise ValueError(f"invalid prometheus sample on line {line_no}")
-        kind = _metric_kind(match.group("name"))
-        if kind is None:
-            continue
-        value = match.group("value")
-        try:
-            number = float(value)
-        except ValueError:
-            number = math.nan
-        if not math.isfinite(number) or number < 0:
-            raise ValueError(f"invalid prometheus counter on line {line_no}")
-        key = (kind[0], kind[1], _parse_labels(match.group("labels"), line_no))
-        if key in samples:
-            raise ValueError(f"duplicate prometheus sample on line {line_no}")
-        samples[key] = number
+    for family in text_string_to_metric_families(text):
+        for sample in family.samples:
+            kind = _metric_kind(sample.name)
+            if kind is None:
+                continue
+            number = sample.value
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"invalid prometheus counter {sample.name}")
+            key = (kind, tuple(sorted(sample.labels.items())))
+            if key in samples:
+                raise ValueError(f"duplicate prometheus sample {sample.name}")
+            samples[key] = number
     return samples
 
 
@@ -103,19 +50,16 @@ def _rate(hits, queries):
 
 
 def prefix_cache_counter_delta(baseline, after):
-    """Subtract two exposition snapshots of one vLLM prefix-cache counter family.
+    """Subtract two exposition snapshots of vLLM prefix-cache token counters.
 
     Series identity is the metric role plus labels. ``engine`` groups a data-parallel
     rank when that label is present; series without it share an empty engine key.
-    A counter that moves backwards is rejected. The returned hit rate is the token
-    ratio of those counters only.
+    A counter that moves backwards is rejected, as are legacy GPU counters measured
+    in blocks. The returned hit rate is the token ratio of the current counters only.
     """
     before, later = _parse_exposition(baseline), _parse_exposition(after)
-    families = {key[0] for key in before} | {key[0] for key in later}
-    if not families:
+    if not before and not later:
         raise ValueError("prometheus snapshots have no vLLM prefix-cache counters")
-    if len(families) != 1:
-        raise ValueError("prometheus snapshots mix prefix-cache counter families")
     if set(before) != set(later):
         raise ValueError("prometheus snapshots have different prefix-cache series")
     engines, hit_total, query_total = {}, 0.0, 0.0
@@ -125,9 +69,9 @@ def prefix_cache_counter_delta(baseline, after):
             raise ValueError("prometheus prefix-cache counter decreased")
         if delta < 0:
             delta = 0.0
-        engine = dict(key[2]).get("engine", "")
+        engine = dict(key[1]).get("engine", "")
         bucket = engines.setdefault(engine, {"hit_tokens": 0.0, "query_tokens": 0.0})
-        field = "hit_tokens" if key[1] == "hits" else "query_tokens"
+        field = "hit_tokens" if key[0] == "hits" else "query_tokens"
         bucket[field] += delta
         if field == "hit_tokens":
             hit_total += delta

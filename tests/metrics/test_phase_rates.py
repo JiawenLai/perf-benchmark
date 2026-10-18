@@ -236,6 +236,38 @@ async def test_backend_locks_sparse_overlap_and_credit_gap(stage_context):
     assert _overall(points, "e2e", "p50").value == pytest.approx(0.2)
 
 
+@pytest.mark.parametrize(
+    ("prompt", "expected", "reason"),
+    [
+        pytest.param(100, (25, 50, 30, 30), None, id="positive-and-zero"),
+        pytest.param(0, (0, 0, 5, 5), None, id="all-zero"),
+        pytest.param(None, (None, None, None, None), "partial_usage", id="missing-and-zero"),
+    ],
+)
+async def test_zero_prompt_usage_preserves_phase_active_time(stage_context, prompt, expected, reason):
+    # Both prefills occupy one second, including the one with zero prompt tokens.
+    # Two ten-token decodes occupy the remaining two seconds of the four-second run.
+    _, points = await _finalize(stage_context, [
+        _turn("first", 0, 0, 1_000_000_000, 2_000_000_000, 2_000_000_000, prompt, 11),
+        _turn("zero", 2_000_000_000, 2_000_000_000, 3_000_000_000,
+              4_000_000_000, 4_000_000_000, 0, 11),
+    ])
+    for name, value in zip((
+        "effective_prefill_throughput",
+        "active_prefill_throughput",
+        "effective_total_throughput",
+        "active_total_throughput",
+    ), expected):
+        point = _overall(points, name)
+        assert point.unavailable_reason == reason
+        if value is None:
+            assert point.availability == "unavailable"
+            assert point.value is None
+        else:
+            assert point.availability == "available"
+            assert point.value == pytest.approx(value)
+
+
 async def test_non_streaming_phase_rates_stay_unavailable_and_credit_latency_remains(stage_context):
     trial, points = await _finalize(stage_context, [
         _turn("plain", 0, 10_000_000, None, None, 110_000_000, 4, 3, mode="non_stream"),

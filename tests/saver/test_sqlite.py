@@ -384,7 +384,7 @@ def test_sqlite_reader_rejects_old_artifact_immediately(tmp_path) -> None:
         SQLiteResultReader(database)
 
 
-@pytest.mark.parametrize("version", [5, 6, 7, 16, 17])
+@pytest.mark.parametrize("version", [5, 6, 7, 16, 17, 19])
 def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -> None:
     database = tmp_path / f"schema-{version}.db"
     ResultDatabase(database)

@@ -378,7 +378,7 @@ SQLite 仅在落库边界对嵌套字段编码 JSON；动态字段校验原值�
 不预先复制整棵 dict/list 树。保留字符串长度、有限数值、字段/凭据限制和 JSON key 排序；
 排序保证重复终态记录的字节级冲突检查稳定。
 
-schema 19 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表。
+schema 20 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表，并增加 `quality_samples` 按 `request_id` 保存导入的样本分数。
 字典哈希仅定位候选，完整规范内容比较才建立共享；缓存同时限制条目数和字节数。
 Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/修改/缺失项。
 共享的指标集合定义包含每个指标的名称、单位、来源、公式版本、统计字段结构和可用性/原因；数值不重算。
@@ -392,7 +392,7 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 19，measurement contract 是
+Turn，也不重新实现后台队列。当前 artifact 是 schema 20，measurement contract 是
 `standard-window-v9`；旧 schema/contract 立即拒绝，不执行 migration。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`，不改变 v8 的 TTFT、ITL、TPOT、
 E2E、逐请求吞吐分布和 goodput。口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
@@ -440,7 +440,8 @@ Hook 不控制 admission、retry、取消、持久化或指标公式。高频观
 Host 发出 `run.completed` 后，dispatcher 交付冻结 snapshot。Hook 把它投影成
 `LifecycleNote = {mount: "hooks.lifecycle", event: "run.completed", run_id, stage, at, at_ns, status}`，
 只复制 `data.status`。它不发送 Stage 终态，不改 name、metadata 或 request_parameters，
-不读 ResultReader，也不写 SQLite。示例与字段见 `examples/hooks/README.md`。
+不读 ResultReader，也不写 SQLite。输出只能原子新建，已有文件或符号链接一律保留并记录后台
+Hook 失败；重复运行需使用尚不存在的输出路径。示例与字段见 `examples/hooks/README.md`。
 
 ## Observation 扩展
 
@@ -500,7 +501,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 19 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 20 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_updates()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。

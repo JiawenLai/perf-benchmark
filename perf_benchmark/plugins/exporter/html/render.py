@@ -9,7 +9,7 @@ import orjson
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from perf_benchmark.core.models import thaw_snapshot
-from perf_benchmark.plugins.exporter.sweep_capacity import format_rate, sweep_capacity
+from perf_benchmark.app.sweep_capacity import format_rate, sweep_capacity
 
 from perf_benchmark.pipeline.contracts import (
     GroupedMetricRecord,

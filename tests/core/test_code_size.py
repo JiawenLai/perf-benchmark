@@ -22,7 +22,7 @@ NON_CORE = {
          "app/results/queries.py", "app/results/projections.py", "app/results/statistics.py",
          "app/results/web.py",  # Static UI assets/navigation; no measurement or result lifecycle.
          # Read-only peak/compliance rows for console and HTML. No search, formula, or Run lifecycle.
-         "plugins/exporter/sweep_capacity.py",
+         "app/sweep_capacity.py",
          "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (
@@ -54,6 +54,7 @@ NON_CORE = {
 HEAD_PATHS = {
     "app/results.py": "application",
     "app/results_statistics.py": "application",
+    "plugins/exporter/sweep_capacity.py": "application",
     "app/results_observation.py": "integration",
     "runtime/observation_export.py": "integration",
 }
