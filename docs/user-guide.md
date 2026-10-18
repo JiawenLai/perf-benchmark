@@ -588,6 +588,15 @@ TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1
 但两者的 `latency` 结束点不同。非流式不会把 TTFT 设成总延迟。公式、单位和仍然保留的差异见
 [服务压测指标对照](serving-benchmark-metrics.md)。
 
+### 为什么稳态窗口和全窗口不一样
+
+全窗口 `overall` 覆盖整个 Trial。稳态窗口 `steady_occupancy` 只保留占用达到阈值的最长连续时段。
+可选 `scheduler.plateau` 在闭环并发第一次达到 `ceil(0.95 × 目标并发)` 后继续发压，默认 15 秒。
+发压比例和 `metrics.steady.min_ratio` 分开配置，两边默认都是 0.95。示例把两边都写成 0.95。
+报告里的「全窗口与稳态窗口」表同时给出两边的吞吐和延迟。样本建议不少于 5 倍目标并发，小数据集
+不够也不会因此失败。口径、与 AIPerf / AISBench 的差别和检查步骤见
+[稳态压力与统计窗口](steady-state-pressure.md)。
+
 ### 为什么实际速率低于配置速率
 
 开环速率是目标到达率。数据需求、Session 内串行依赖、服务响应、并发上限、pending 队列和调度滞后都可能使实际速率更低。
@@ -603,6 +612,7 @@ TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1
 - 全部 Run YAML 字段：[config-reference.yaml](../examples/config-reference.yaml)
 - 示例选择：[examples/README.md](../examples/README.md)
 - M2 场景包（Chat / LongBench / Embedding+Rerank）：[m2-scenario-packs.md](m2-scenario-packs.md)
+- 稳态压力与全窗口 / 稳态窗口：[steady-state-pressure.md](steady-state-pressure.md)
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
 - 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)
 - 离线请求分析：[request-analysis.md](request-analysis.md)

@@ -244,9 +244,10 @@ parameters 和 metadata。`trial.before_start` 只能生成允许修改 name、m
 `TurnStrategy` 通过 `TurnControl.send/retry/cancel` 和 `next_turn` 决策，不访问 Executor runtime、
 Metrics collector 或 Saver。`contracts.scheduler` 声明 `SessionAdmission`、`AttemptGate` 和
 `TurnStrategy`；公共 `pipeline.scheduling` 提供绝对单调时间 `RateClock`、ready/pending queue、
-gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。Plugin 只组合负载模型；Poisson
-arrival distribution 和 retry 细节保持在 Scheduler settings 内，除非它们成为 Metrics
-必须解释的新测量事实。
+gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。可选 `plateau` 也在这条公共路径上：
+闭环 in-flight 第一次达到 `ceil(min_ratio × target_concurrency)` 后，再发压 `pressure_s` 秒。
+Plugin 只组合负载模型；Poisson arrival distribution、retry 和 plateau 参数保持在 Scheduler settings
+内。稳态窗口比例仍是 `metrics.steady.min_ratio`，默认 0.95，与 plateau 默认相同。plateau 不写入 `LoadProfile`，也不另建公式。
 
 Trial 结束时 Host 生成 `TrialFact`：
 

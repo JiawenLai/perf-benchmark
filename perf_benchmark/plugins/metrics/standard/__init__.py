@@ -61,7 +61,7 @@ def parse_settings(settings: dict) -> dict:
     unknown_steady = set(steady) - {"min_ratio", "min_duration_s"}
     if unknown_steady:
         raise ValueError(f"unknown metrics steady setting: {sorted(unknown_steady)[0]}")
-    ratio = steady.get("min_ratio", 0.9)
+    ratio = steady.get("min_ratio", 0.95)
     duration = steady.get("min_duration_s", 1.0)
     if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
         raise ValueError("steady.min_ratio must be in (0, 1]")

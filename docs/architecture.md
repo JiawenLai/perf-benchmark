@@ -280,6 +280,15 @@ SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 - Session duration/成功率按 session-start cohort，sessions completed/failed 按 completion cohort；
 - concurrency 与 active sessions 继续按窗口积分。
 
+全窗口是 `overall`。稳态窗口 `steady_occupancy` 是 in-flight 达到
+`ceil(metrics.steady.min_ratio × target_concurrency)` 的最长连续时段；`min_ratio` 默认 0.95，
+最短段长默认 1 秒。可选闭环 `scheduler.plateau` 在 in-flight 第一次达到
+`ceil(plateau.min_ratio × target_concurrency)` 后继续发压 `pressure_s` 秒（`min_ratio` 默认
+0.95，`pressure_s` 默认 15，范围 [1, 86400]）。发压比例不改写统计窗口；两边默认都是
+0.95，示例也把两边写成 0.95。`stop.duration_s` 仍是从 Trial 起点计算的硬上限。样本建议不少于
+`5 × target_concurrency`，不足不改变 Run 成败，也不改指标公式。详情见
+[稳态压力与统计窗口](steady-state-pressure.md)。
+
 Standard Metrics 的可选 `goodput.rules` 对 request-start cohort 中每个成功请求执行
 TTFT/TPOT/E2E 联合 AND 判定。`goodput_qualified` 为合格数，`goodput_rate` 为合格数除以
 窗口时长，`goodput_percentage` 为合格数除以该 cohort 的 admitted 数；失败、取消和必需

@@ -1,6 +1,7 @@
 
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 import asyncio
+import math
 import pytest
 
 from perf_benchmark.core.models import (
@@ -82,6 +83,10 @@ def _fact(
 def test_standard_metrics_settings_are_strict(settings, message):
     with pytest.raises(ValueError, match=message):
         parse_settings(settings)
+
+
+def test_steady_min_ratio_defaults_to_95_percent():
+    assert parse_settings({})["steady"]["min_ratio"] == 0.95
 
 
 def test_standard_metrics_normalizes_goodput_threshold_units():
@@ -766,6 +771,45 @@ def test_repetition_statistics_cover_all_nine_summaries() -> None:
     }
     assert summary["median"] == 2.0
     assert summary["trimmed_mean_10pct"] == 2.0
+
+
+async def test_steady_ratio_sets_threshold_and_sample_guidance(stage_context):
+    runtime = await MetricsRuntime.create(
+        StandardMetrics({"steady": {"min_ratio": 0.95, "min_duration_s": 0.01}}),
+        stage_context("metrics"),
+        publish_results=lambda batch: None,
+        wait_for_results=lambda: asyncio.sleep(0),
+    )
+    try:
+        trial = Trial(id="plateau-trial", status="succeeded")
+        collector = await runtime.open_trial(trial)
+        collector.record_occupancy("in_flight", 1_000_000_000, 19)
+        collector.record_turn(
+            Turn(
+                id="turn-plateau",
+                status="succeeded",
+                request_payload_ref=PayloadRef(0, 1),
+                measurements=TurnMeasurements(
+                    lifecycle=LifecycleMeasurements(started_ns=1_000_000_000, completed_ns=2_000_000_000),
+                    request=RequestMeasurements(
+                        response_mode="non_stream",
+                        started_ns=1_000_000_000,
+                        response_completed_ns=2_000_000_000,
+                    ),
+                ),
+            )
+        )
+        await collector.finalize(
+            trial,
+            _fact(trial, target_concurrency=20),
+        )
+        diagnostics = trial.measurements.diagnostics
+        assert diagnostics["steady_occupancy_threshold"] == math.ceil(20 * 0.95)
+        assert diagnostics["recommended_min_samples"] == 100
+        assert diagnostics["sample_guidance"] == "prefer_at_least_5x_concurrency"
+        await collector.close()
+    finally:
+        await runtime.close()
 
 
 async def test_audio_progress_never_manufactures_text_token_latencies(stage_context):

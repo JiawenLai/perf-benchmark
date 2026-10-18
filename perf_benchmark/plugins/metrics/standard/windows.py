@@ -10,6 +10,8 @@ WINDOW_ORDER = (
     "steady_occupancy",
     "steady_strip_10pct",
 )
+# Advisory cohort size for a concurrency target. It does not reject small fixtures.
+RECOMMENDED_SAMPLES_PER_CONCURRENCY = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,4 +187,9 @@ def _longer(
     return current
 
 
-__all__ = ["MeasurementWindow", "WINDOW_ORDER", "measurement_windows"]
+__all__ = [
+    "MeasurementWindow",
+    "RECOMMENDED_SAMPLES_PER_CONCURRENCY",
+    "WINDOW_ORDER",
+    "measurement_windows",
+]

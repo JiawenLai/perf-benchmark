@@ -73,6 +73,9 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert "TPOT 的 token 分母来自服务端 usage" in output
     assert "有效 / 预期样本" in output
     assert "成功 / 失败请求的统计资格" in output
+    assert "全窗口是 overall" in output
+    assert "steady_occupancy" in output
+    assert "5 × 目标并发" in output
 
 
 @pytest.mark.parametrize(

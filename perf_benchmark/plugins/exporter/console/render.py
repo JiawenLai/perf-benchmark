@@ -208,6 +208,7 @@ def _render_trial(
     heading.append(f"  status={trial['status']}")
     heading.append(f"  load={_load_label(trial)}")
     console.print(heading)
+    _render_sample_guidance(console, trial)
     matrix = {
         window: results.metric_points(
             run_id,
@@ -236,6 +237,7 @@ def _render_trial(
         )
     )
     load = tuple(name for name in names if name not in _OTHER_GROUPS and name not in distributions)
+    _render_full_vs_steady(console, matrix)
     _render_matrix(console, "Load Overview", load, matrix)
     _render_matrix(console, "Latency & Throughput Statistics", distributions, matrix)
     _render_matrix(
@@ -245,6 +247,53 @@ def _render_trial(
         matrix,
     )
     _render_window_diagnostics(console, run_id, trial["trial_id"], results, matrix)
+
+
+_HEADLINE = (
+    ("workload_rps", "value"),
+    ("ttft", "p50"),
+    ("ttft", "p95"),
+    ("tpot", "p50"),
+    ("e2e", "p95"),
+    ("succeeded", "value"),
+    ("actual_in_flight_concurrency", "value"),
+)
+
+
+def _render_sample_guidance(console: Console, trial: TrialRecord) -> None:
+    profile = trial.get("load_profile") or {}
+    target = profile.get("target_concurrency")
+    if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+        return
+    console.print(
+        "Sample guidance: prefer at least "
+        f"{5 * target} started requests (5 × target concurrency {target}). "
+        "Fewer samples do not fail a small fixture."
+    )
+
+
+def _render_full_vs_steady(
+    console: Console,
+    matrix: Mapping[str, Mapping[str, MetricRecord]],
+) -> None:
+    table = Table(title="Full vs steady", border_style="green")
+    table.add_column("Metric")
+    table.add_column("Statistic")
+    table.add_column("Full window", justify="right")
+    table.add_column("Steady window", justify="right")
+    full = matrix.get("overall", {})
+    steady = matrix.get("steady_occupancy", {})
+    for name, statistic in _HEADLINE:
+        full_point = full.get(name)
+        steady_point = steady.get(name)
+        unit = (full_point or steady_point or {}).get("unit", "")
+        table.add_row(
+            _label(name),
+            STATISTIC_LABELS.get(statistic, statistic),
+            _cell(full_point, statistic, unit),
+            _cell(steady_point, statistic, unit),
+        )
+    console.print(table)
 
 
 def _render_matrix(

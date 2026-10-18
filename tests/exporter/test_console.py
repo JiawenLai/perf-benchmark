@@ -186,6 +186,8 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     )
 
     text = output.getvalue()
+    assert "Full vs steady" in text
+    assert "prefer at least 10 started requests" in text
     assert "Benchmark Summary" in text
     assert "Trial Comparison" in text
     assert "Load Overview" in text

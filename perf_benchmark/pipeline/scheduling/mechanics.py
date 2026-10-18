@@ -37,6 +37,27 @@ class SchedulerOverloaded(RuntimeError):
     pass
 
 
+_DEADLINE_REASONS = frozenset({"duration_elapsed", "plateau_pressure_elapsed"})
+
+
+def parse_plateau(value: object) -> dict[str, float]:
+    if not isinstance(value, dict):
+        raise ValueError("plateau must be an object")
+    unknown = set(value) - {"min_ratio", "pressure_s"}
+    if unknown:
+        raise ValueError(f"unknown plateau setting: {sorted(unknown)[0]}")
+    ratio = value.get("min_ratio", 0.95)
+    pressure = value.get("pressure_s", 15)
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+        raise ValueError("plateau.min_ratio must be in (0, 1]")
+    if not 0 < ratio <= 1:
+        raise ValueError("plateau.min_ratio must be in (0, 1]")
+    pressure = positive_number(pressure, "plateau.pressure_s")
+    if pressure < 1 or pressure > 86400:
+        raise ValueError("plateau.pressure_s must be in [1, 86400]")
+    return {"min_ratio": float(ratio), "pressure_s": pressure}
+
+
 def parse_common_settings(
     settings: dict,
     *,
@@ -53,6 +74,7 @@ def parse_common_settings(
         "control",
         "continue_on_cancel",
         "retain_partial",
+        "plateau",
     }
     if open_loop:
         common.update({"arrival_distribution", "gamma_shape", "arrival_ramp"})
@@ -99,6 +121,8 @@ def parse_common_settings(
                 raise ValueError("arrival_ramp requires duration_s and end_multiplier")
             for key, value in ramp.items():
                 positive_number(value, key)
+    if "plateau" in parsed:
+        parsed["plateau"] = parse_plateau(parsed["plateau"])
     return parsed
 
 
@@ -204,6 +228,7 @@ class BoundedAttemptGate:
         self.capacity, self.clock, self.deadline_ns = capacity, clock, deadline_ns
         self.reuse_session_arrival = reuse_session_arrival
         self.semaphore = asyncio.Semaphore(concurrency) if concurrency is not None else None
+        self.on_inflight: Callable[[int], None] | None = None
         self.queue: deque[AttemptTicket] = deque()
         self.changed = asyncio.Condition()
         self.failure: SchedulerOverloaded | None = None
@@ -249,6 +274,7 @@ class BoundedAttemptGate:
         if self.semaphore is not None:
             await self.semaphore.acquire()
         self.admitted += 1
+        self._notify_inflight()
         return AttemptLease(
             ticket.target_ns,
             ticket.offered_ns,
@@ -267,6 +293,12 @@ class BoundedAttemptGate:
 
     def _completed(self) -> None:
         self.completed += 1
+        self._notify_inflight()
+
+    def _notify_inflight(self) -> None:
+        callback = self.on_inflight
+        if callback is not None:
+            callback(self.admitted - self.completed)
 
 
 class StandardTurnStrategy:
@@ -278,6 +310,19 @@ class StandardTurnStrategy:
             if plan.stop.duration_s is not None
             else None
         )
+        self.hard_deadline_ns = self.deadline_ns
+        self.deadline_reason = "duration_elapsed"
+        self.plateau_reached_ns: int | None = None
+        plateau = settings.get("plateau")
+        target = plan.load_profile.target_concurrency
+        if isinstance(plateau, Mapping):
+            if target is None:
+                raise ValueError("plateau requires target_concurrency from a closed-loop scheduler")
+            self.plateau_pressure_ns = int(float(plateau["pressure_s"]) * 1e9)
+            self.plateau_threshold = math.ceil(target * float(plateau["min_ratio"]))
+        else:
+            self.plateau_pressure_ns = None
+            self.plateau_threshold = None
         self.seed = seed
         distribution = str(settings.get("arrival_distribution", "constant"))
         gamma_shape = float(cast(float, settings.get("gamma_shape", 1.0)))
@@ -303,9 +348,33 @@ class StandardTurnStrategy:
             self.deadline_ns,
             reuse_session_arrival=reuse_session_arrival,
         )
+        if self.plateau_threshold is not None:
+            self.attempts.on_inflight = self.note_inflight
+
+    def note_inflight(self, inflight: int) -> None:
+        if self.plateau_threshold is None or self.plateau_reached_ns is not None:
+            return
+        if inflight < self.plateau_threshold:
+            return
+        now = perf_counter_ns()
+        self.plateau_reached_ns = now
+        assert self.plateau_pressure_ns is not None
+        pressure_deadline = now + self.plateau_pressure_ns
+        if self.hard_deadline_ns is not None and self.hard_deadline_ns <= pressure_deadline:
+            self.deadline_ns = self.hard_deadline_ns
+            self.deadline_reason = "duration_elapsed"
+        else:
+            self.deadline_ns = pressure_deadline
+            self.deadline_reason = "plateau_pressure_elapsed"
+        self.attempts.deadline_ns = self.deadline_ns
 
     def start_clock(self, started_ns: int) -> None:
-        self.deadline_ns = started_ns + int(self.plan.stop.duration_s * 1e9) if self.plan.stop.duration_s else None
+        self.hard_deadline_ns = (
+            started_ns + int(self.plan.stop.duration_s * 1e9) if self.plan.stop.duration_s else None
+        )
+        self.plateau_reached_ns = None
+        self.deadline_ns = self.hard_deadline_ns
+        self.deadline_reason = "duration_elapsed"
         for clock in (self.session_clock, self.attempts.clock):
             if clock is not None:
                 clock.next_ns = clock.started_ns = started_ns
@@ -324,7 +393,7 @@ class StandardTurnStrategy:
 
     def begin_turn(self, turn: Turn) -> str | None:
         if self.deadline_ns is not None and perf_counter_ns() >= self.deadline_ns:
-            return "duration_elapsed"
+            return self.deadline_reason
         return None
 
     def plan_attempt(self, turn: Turn, attempt: int, *, session_ordinal: int) -> AttemptPlan:
@@ -361,7 +430,7 @@ class StandardTurnStrategy:
                 if delay >= remaining:
                     if remaining:
                         await asyncio.sleep(remaining)
-                    control.stop_reason = "duration_elapsed"
+                    control.stop_reason = self.deadline_reason
                     return result
             retried = await control.retry(delay)
             if retried is None:
@@ -371,7 +440,7 @@ class StandardTurnStrategy:
 
     def next_turn(self, turn: Turn, result: AttemptResult) -> NextTurn:
         if self.deadline_ns is not None and perf_counter_ns() >= self.deadline_ns:
-            return NextTurn(False, cancel_reason="duration_elapsed")
+            return NextTurn(False, cancel_reason=self.deadline_reason)
         proceed = result.status == "succeeded" or (
             result.status == "cancelled" and bool(self.settings["continue_on_cancel"])
         )
@@ -421,7 +490,7 @@ async def run_workload(
                     termination_reason = ctx.cancellation.reason
                     break
                 if strategy.deadline_ns is not None and perf_counter_ns() >= strategy.deadline_ns:
-                    termination_reason = "duration_elapsed"
+                    termination_reason = strategy.deadline_reason
                     break
                 if not session.turns or (
                     expected_turns is not None and len(session.turns) != expected_turns
@@ -465,7 +534,9 @@ async def run_workload(
                 aborting = True
                 raise
         except SchedulingStopped as exc:
-            termination_reason = exc.reason
+            termination_reason = (
+                strategy.deadline_reason if exc.reason == "duration_elapsed" else exc.reason
+            )
         except BaseException as exc:
             producer_failure = exc
         finally:
@@ -559,7 +630,7 @@ async def run_workload(
             completed_attempts=strategy.attempts.completed,
             offering_started_ns=offering_started_ns,
             session_offering_finished_ns=min(producer_done_ns, strategy.deadline_ns) if producer_done_ns and strategy.deadline_ns else producer_done_ns,
-            request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and termination_reason == "duration_elapsed"
+            request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and termination_reason in _DEADLINE_REASONS
                                            else strategy.attempts.last_offered_ns + 1 if strategy.attempts.last_offered_ns is not None else None),
             drain_duration_ms=drain_ms,
             demand_limited=strategy.demand_limited(),

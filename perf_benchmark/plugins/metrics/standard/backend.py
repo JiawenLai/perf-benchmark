@@ -22,7 +22,10 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
     itl_values,
     request_itl,
 )
-from perf_benchmark.plugins.metrics.standard.windows import measurement_windows
+from perf_benchmark.plugins.metrics.standard.windows import (
+    RECOMMENDED_SAMPLES_PER_CONCURRENCY,
+    measurement_windows,
+)
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
 from perf_benchmark.plugins.metrics.standard.timeline import Timeline
 from perf_benchmark.plugins.metrics.standard.validity import assess
@@ -48,7 +51,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         steady = settings.get("steady", {})
         if not isinstance(steady, Mapping):
             raise ValueError("metrics steady settings must be an object")
-        self.min_ratio = float(steady.get("min_ratio", 0.9))
+        self.min_ratio = float(steady.get("min_ratio", 0.95))
         self.min_duration_s = float(steady.get("min_duration_s", 1.0))
         if not 0 < self.min_ratio <= 1:
             raise ValueError("steady.min_ratio must be in (0, 1]")
@@ -329,6 +332,10 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         diagnostics: Metadata = {
             **window_diagnostics,
             "itl_contract": "output_event_interval",
+            "sample_guidance": "prefer_at_least_5x_concurrency",
+            "recommended_min_samples": (
+                None if target is None else RECOMMENDED_SAMPLES_PER_CONCURRENCY * int(target)
+            ),
             "window_cohorts": {name: {**values} for name, values in self._window_diagnostics.items()},
         }
         counts = {

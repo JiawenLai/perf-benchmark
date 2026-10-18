@@ -16,6 +16,7 @@
 | 概率 retry/cancel | `openqa-probability.yaml` | 诊断或场景测试，非新手首跑 |
 | 固定触发取消 | `openqa-output-cancel.yaml` | 取消语义验证 |
 | Goodput/SLO | `openqa-slo.yaml` | 请求级 SLO 资格与聚合 goodput |
+| 闭环稳态压力 | `steady-plateau.yaml` | 可选 plateau；先起 Mock。全窗口与稳态窗口一起看 |
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
 | 离线数据集工具 | `corpus/` | `dataset stats/generate/compare`，不是 Run Pipeline |
