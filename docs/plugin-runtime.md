@@ -393,7 +393,9 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 19，measurement contract 是
-`standard-window-v8`；旧 schema/contract 立即拒绝，不执行 migration。
+`standard-window-v9`；旧 schema/contract 立即拒绝，不执行 migration。v9 增加
+Effective/Active 时间加权吞吐和 `effective_latency`，不改变 v8 的 TTFT、ITL、TPOT、
+E2E、逐请求吞吐分布和 goodput。口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
 SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exporter 最终 Stage 状态。
 本机有其他 writer 时持久登记待封存位置；最后一个 writer 关闭后串行处理，封存期间新 writer 等待，避免压缩与请求测量同时运行。
 同源 Parquet archive version 1：summary 独立永久，details 与 SQLite 共用结束后七天期限；

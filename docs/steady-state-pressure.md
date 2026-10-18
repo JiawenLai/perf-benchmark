@@ -1,7 +1,6 @@
 # 稳态压力与统计窗口
 
-本文是闭环稳态发压和全窗口 / 稳态窗口的口径说明，供配置、读报告和后续 QA 使用。指标公式仍是
-`standard-window-v8`，没有改 TTFT、TPOT、ITL、E2E 的定义、单位或分母。
+本文是闭环稳态发压和全窗口 / 稳态窗口的口径说明，供配置、读报告和后续 QA 使用。TTFT、TPOT、ITL、E2E 的定义、单位和分母仍与 `standard-window-v8` 相同。measurement contract 现为 `standard-window-v9`，因为另外增加了 Effective/Active 时间加权吞吐。
 
 可运行配置：[`examples/steady-plateau.yaml`](../examples/steady-plateau.yaml)。
 
@@ -68,8 +67,9 @@ in-flight 取自公共 admission gate 的已准入减已完成，不读取 Metri
 
 | 参照 | 他们怎么做 | 本仓库 |
 | --- | --- | --- |
-| AIPerf active | 测量阶段内的指标，排除 warmup/cooldown 阶段 | 对应 `steady_occupancy`，由占用阈值切出，不是独立 phase 状态机 |
-| AIPerf effective | 全窗口，并讨论 credit queue wait 对有效延迟的影响 | 对应 `overall`。请求延迟仍从现有 request start 计，不把排队等待加进 TTFT/E2E |
+| AIPerf Active | 同一条阶段阶梯函数，分母只保留 phase concurrency > 0 的区间 | `active_prefill_throughput`、`active_decode_throughput`、`active_total_throughput`。不是 `steady_occupancy` |
+| AIPerf Effective | Σ(v_i Δt_i) / (window_end − window_start)，空闲留在分母里 | `effective_*_throughput`。容量规划用它，阶段峰值用 Active。不是把 `overall` 改名 |
+| AIPerf effective_latency | `end_ns - credit_issued_ns` | `effective_latency = response_completed_ns - offered_ns`。`e2e` 仍是 `response_completed_ns - request_ns`。不把这段等待加进 TTFT |
 | AISBench `--pressure` + `--pressure-time` | 压测模式默认约 15 秒，范围 [1, 86400]；稳定段按达到最大并发的请求起点重算 | `pressure_s` 用同一默认和范围，但是 YAML，没有第二条 CLI。计时从第一次越过阈值开始，而不是把整段墙钟都叫做 pressure |
 | AISBench stable stage | 稳定段通常要求并发达到配置的最大并发 | 统计窗口和 plateau 发压默认都是 0.95，都用 `ceil`。并发 10 时阈值是 10。示例把两边写成 0.95，与默认相同 |
 | AISBench 吞吐置信 | 建议最大 E2EL 小于阶段时长的 1/3 | 未自动套用该规则。窗口时长和 E2E 都在报告里，QA 可以自行核对 |
@@ -88,7 +88,7 @@ in-flight 取自公共 admission gate 的已准入减已完成，不读取 Metri
 4. 省略 `metrics.steady.min_ratio` 时，`steady_occupancy` 可用的阈值是 `ceil(0.95 × target_concurrency)`。`examples/steady-plateau.yaml` 把该字段显式写成 0.95，与默认相同。不可用时原因是上面列出的之一。
 5. 并发 C 的 diagnostics 含 `recommended_min_samples = 5C`。样本更少时 Run 仍可成功。
 6. `plateau.pressure_s` 写出 0.5 或 86401，或开环配置 plateau，启动即失败。
-7. 全窗口和稳态窗口的 TTFT/TPOT 单位与公式版本仍是 `standard-window-v8`。非流式的 TTFT/TPOT/ITL 仍是 `non_streaming_response`。
+7. 全窗口和稳态窗口的 TTFT/TPOT 定义仍与 `standard-window-v8` 相同，契约版本是 `standard-window-v9`。非流式的 TTFT/TPOT/ITL 仍是 `non_streaming_response`。Effective/Active 是每个窗口内部的两个分母，不要把它读成 overall 对 steady。
 
 自动化覆盖在 `tests/scheduler/test_plateau.py`、`tests/metrics/test_standard.py` 的 plateau 阈值用例，
 以及 Console/HTML 导出测试里的双窗口文案。Observation 测试不在本次必跑范围内。

@@ -74,6 +74,9 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert "有效 / 预期样本" in output
     assert "成功 / 失败请求的统计资格" in output
     assert "全窗口是 overall" in output
+    assert "Effective 与 Active 是同一条阶段阶梯函数的两个分母" in output
+    assert "credit_clock_not_observed" in output
+    assert "2026-10-18 的 vLLM main 把 E2EL 停在最后一个 choices 帧" in output
     assert "steady_occupancy" in output
     assert "5 × 目标并发" in output
 

@@ -197,7 +197,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("tpot", "twm")].value == 50.0
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v8"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v9"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0

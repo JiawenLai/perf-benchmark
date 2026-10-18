@@ -9,7 +9,7 @@ import math
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 
-FORMULA_VERSION = "standard-window-v8"
+FORMULA_VERSION = "standard-window-v9"
 _DISTRIBUTION_SOURCES = {
     "input_tokens": "server_usage",
     "output_tokens": "server_usage",
@@ -21,6 +21,7 @@ _DISTRIBUTION_SOURCES = {
     "response_drain": "client_clock",
     "prefill_throughput": "server_usage",
     "decode_throughput": "server_usage",
+    "effective_latency": "client_clock",
     "itl": "protocol_output_event",
     "output_tokens_per_event_estimate": "estimated_protocol_events",
     "speculative_acceptance_proxy": "estimated_protocol_events",
@@ -70,6 +71,10 @@ class DistributionCalculations:
                 SELECT CASE WHEN ordinal=first_ordinal THEN 'session_first_turn_ttft'
                             ELSE 'session_subsequent_turn_ttft' END, ttft
                 FROM cohort WHERE session_id IS NOT NULL
+                UNION ALL
+                SELECT 'effective_latency', (response_completed_ns - offered_ns) / 1000000.0
+                FROM cohort
+                WHERE offered_ns IS NOT NULL AND response_completed_ns >= offered_ns
             ), ranked AS (
                 SELECT *, {ranking}
                 FROM samples WHERE value IS NOT NULL
@@ -160,6 +165,20 @@ class DistributionCalculations:
                 }
             ):
                 reason = "non_text_output"
+            if name == "effective_latency" and not row:
+                credited = (
+                    self._one(
+                        "SELECT count(*) FROM turns WHERE trial_id=? AND request_ns>=? "
+                        "AND request_ns<? AND status='succeeded' AND offered_ns IS NOT NULL "
+                        "AND response_completed_ns>=offered_ns",
+                        [trial_id, start, end],
+                    )[0]
+                    if succeeded
+                    else 0
+                )
+                reason = "no_samples" if credited else (
+                    "credit_clock_not_observed" if succeeded else "no_samples"
+                )
             for statistic in definition.statistics:
                 if statistics is not None and statistic not in statistics:
                     continue

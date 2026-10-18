@@ -7,6 +7,11 @@ from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow
 from perf_benchmark.plugins.metrics.standard.distribution_calculations import _finite
+from perf_benchmark.plugins.metrics.standard.phase_rates import (
+    classify_phases,
+    phase_rates,
+    total_rates,
+)
 
 _GOODPUT_COLUMNS = {
     "ttft": "ttft / 1000.0",
@@ -303,6 +308,7 @@ class WindowCalculations:
                 sessions_started,
             )
         )
+        points.extend(self._phase_rate_points(trial_id, window.name, start, end))
         diagnostics = {
             "offered": int(offered),
             "started": int(admitted),
@@ -330,3 +336,59 @@ class WindowCalculations:
             )
         self._window_diagnostics[window.name] = diagnostics
         return points
+
+    def _phase_rate_points(self, trial_id: str, window: str, start: int, end: int) -> list[MetricPoint]:
+        assert self.db is not None
+        rows = self.db.execute(
+            "SELECT response_mode, output_kind, request_ns, first_ns, last_ns, "
+            "prompt, completion, prefill, decode FROM turns "
+            "WHERE trial_id=? AND status='succeeded' AND ("
+            "(request_ns < ? AND first_ns > ?) OR (first_ns < ? AND last_ns > ?))",
+            [trial_id, end, start, end, start],
+        ).fetchall()
+        prefill, decode = classify_phases(rows, start, end)
+        facts = self._one(
+            "SELECT count(*), count(*) FILTER (response_mode='stream'), "
+            "count(first_ns), count(*) FILTER (output_event_count>=2), "
+            "count(completion), count(*) FILTER (completion>1), "
+            "count(*) FILTER (last_ns>first_ns), count(prompt), "
+            "0, 0, 0, count(*) FILTER (output_kind='text') "
+            "FROM turns WHERE trial_id=? AND request_ns>=? AND request_ns<? AND status='succeeded'",
+            [trial_id, start, end],
+        )
+        prefill_empty = self._metric_empty_reason("prefill_throughput", facts[:8])
+        decode_empty = self._metric_empty_reason("decode_throughput", facts[:8])
+        if facts[0] and not facts[11]:
+            prefill_empty = decode_empty = "non_text_output"
+        prefill_effective, prefill_active, prefill_reason = phase_rates(
+            prefill, start, end, prefill_empty
+        )
+        decode_effective, decode_active, decode_reason = phase_rates(
+            decode, start, end, decode_empty
+        )
+        total_effective, total_active, total_reason = total_rates(
+            prefill, decode, start, end, prefill_reason, decode_reason
+        )
+        output = []
+        for name, value, reason in (
+            ("effective_prefill_throughput", prefill_effective, prefill_reason),
+            ("active_prefill_throughput", prefill_active, prefill_reason),
+            ("effective_decode_throughput", decode_effective, decode_reason),
+            ("active_decode_throughput", decode_active, decode_reason),
+            ("effective_total_throughput", total_effective, total_reason),
+            ("active_total_throughput", total_active, total_reason),
+        ):
+            available = value is not None and _finite(value)
+            output.append(
+                self._point(
+                    trial_id,
+                    window,
+                    name,
+                    "value",
+                    value if available else None,
+                    "available" if available else "unavailable",
+                    None if available else reason,
+                    "time_weighted_phase" if available else None,
+                )
+            )
+        return output

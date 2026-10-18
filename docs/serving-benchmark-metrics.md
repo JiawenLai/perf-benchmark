@@ -1,6 +1,6 @@
 # 服务压测指标对照
 
-本文固定 `standard-window-v8` 的 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。不新增指标名，不改窗口、单位或 unavailable 语义。GuideLLM 与 AIPerf 沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改定义、单位或分母。`standard-window-v9` 只增加 Effective/Active 时间加权吞吐和 `effective_latency`。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
 
 上游阅读日期为 2026-10-18：
 
@@ -83,6 +83,31 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 - AIPerf 默认 `inter_token_latency = (request_latency - TTFT) / (output_tokens - 1)`，`request_latency` 取最后内容响应，对应本项目 TPOT。`inter_chunk_latency` 对应本项目 ITL。有 per-chunk usage 时，AIPerf 可以用首块真实 token 数做分母；本项目始终减 1。
 - AIPerf goodput 是达标请求数 / benchmark duration，对应本项目 `goodput_rate`，不对应 `goodput_percentage`。
 
+## Effective 与 Active
+
+这两个名字是 AIPerf 的时间加权吞吐，不是本仓库的 `overall` / `steady_occupancy` 窗口。
+
+对每个测量窗口，把成功的流式文本请求画成阶梯函数。Prefill 区间是 `[request_ns, first_output_ns)`，速率是已有的逐请求 `prefill_throughput`（prompt tokens / TTFT）。Decode 区间是 `[first_output_ns, last_output_ns)`，速率是已有的 `decode_throughput`（`(completion_tokens - 1) / (last - first)`）。同一时刻的 v(t) 是当时所有该阶段速率之和。
+
+| 指标 | 公式 | 用途 |
+| --- | --- | --- |
+| `effective_*_throughput` | Σ(v_i Δt_i) / (window_end − window_start) | 容量规划。空闲时间留在分母里 |
+| `active_*_throughput` | 同一分子 / 该阶段并发大于 0 的时间 | 阶段峰值。prefill 的空档不进入分母 |
+| `effective_latency` | `response_completed_ns - offered_ns` | 含 offer 到真正发出之间的排队和准备 |
+| `e2e` | `response_completed_ns - request_ns` | 请求发出之后的协议延迟。对照 effective_latency 看发送前等待 |
+
+`*` 是 `prefill`、`decode` 或 `total`。`total` 把两条阶梯函数相加；Active total 的分母是 prefill 或 decode 任一并发大于 0 的并集，不含 `[DONE]` 之前的 response_drain。逐请求 `prefill_throughput` / `decode_throughput` 的 `am` / `hm` / `twm` 不替换。
+
+没有 `offered_ns` 时，`effective_latency` 为 unavailable，reason 是 `credit_clock_not_observed`。非流式、非文本、usage 缺失仍不编造阶段速率。
+
+和 AIPerf 0.13 的有意差别：
+
+- 窗口是本仓库的测量窗口，`overall` 从最早的 offer/request/session/attempt 时钟起，到最晚完成时间的下一纳秒。AIPerf 的 benchmark duration 是首个 credit 到最后内容响应。
+- `offered_ns` 是调度 offer 时刻，用作 credit clock。它早于 admission，因此 effective_latency 还包含 ready window 和正文准备。AIPerf 的 `credit_issued_ns` 由 credit issuer 单独盖戳，`request_latency` 结束于最后内容响应，更接近本仓库的 `time_to_last_output`。
+- 不输出阶梯函数的时间加权分位数、`tokens_in_flight`、`*_per_user`，也不把 Console 分成 EFFECTIVE / ACTIVE / USAGE / CACHE / REASONING。按积分之比，per-user 的 Effective 与 Active 会相同，所以没有各做一套。
+- 阶段 usage 不完整时整项 unavailable（`partial_usage` 或 `usage_not_reported`），不用已有 usage 的请求单独积分。
+- `workload_prompt` 仍是完成 cohort 的 prompt tokens / 窗口时长，不是 Effective prefill。
+
 ## Goodput 与吞吐
 
 配置 `metrics.settings.goodput.rules` 后，对 request-start cohort 中的成功请求做 TTFT / TPOT / E2E 的 AND 判定。阈值使用公开单位。
@@ -126,7 +151,7 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 
 Researchy 差距表把验收写成「同一 SSE 样本上 TPOT 与 vLLM `(E2EL − TTFT) / (N_out − 1)` 误差为 0」。上面的 180 / 460 / 580 ms 样本已经满足这句话：八个文本事件就是 vLLM 会计入的 `choices` 帧时，两边都是 40 ms。把本项目协议 E2E 代入同一代数，得到的是 57.143 ms，误差变大，而不是变小。
 
-因此本轮不改 `standard-window-v8` 的主公式，不新增指标名，也不把 `(e2e - ttft) / (completion_tokens - 1)` 当作 vLLM companion 发布。现有事实只有文本输出时钟和协议完成时钟。协议完成时钟含 `response_drain`。没有单独的「最后一个非文本 `choices` 帧」时间，不能从现有字段算出真正的 vLLM E2EL，用 E2E 代替会给出错误对照数。文本帧与 `choices` 帧重合时，`time_to_last_output` 就是该 E2EL。
+因此该 follow-up 不改 v8 起锁定的主 TPOT 公式，也不把 `(e2e - ttft) / (completion_tokens - 1)` 当作 vLLM companion 发布。`standard-window-v9` 另增的 Effective/Active 吞吐不是这条 TPOT 对照。现有事实只有文本输出时钟和协议完成时钟。协议完成时钟含 `response_drain`。没有单独的「最后一个非文本 `choices` 帧」时间，不能从现有字段算出真正的 vLLM E2EL，用 E2E 代替会给出错误对照数。文本帧与 `choices` 帧重合时，`time_to_last_output` 就是该 E2EL。
 
 这与 #8 的故意差异冲突，改主 TPOT 的结束点会同时违反两边：
 

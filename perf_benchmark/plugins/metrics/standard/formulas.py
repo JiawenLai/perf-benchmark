@@ -1,4 +1,9 @@
-"""Per-request latency formulas for standard-window-v8.
+"""Per-request latency formulas.
+
+The measurement contract is standard-window-v9. v9 adds Effective/Active
+time-weighted throughput and effective_latency. TTFT, ITL, TPOT, E2E,
+record prefill/decode throughput, and goodput keep the standard-window-v8
+definitions, units, and denominators.
 
 Timing points are client clocks. ``request_ns`` is request send. Output-event
 timestamps are transport receive times of SSE frames that carry text (non-empty
