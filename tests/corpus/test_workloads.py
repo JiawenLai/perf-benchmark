@@ -90,6 +90,43 @@ async def test_synthetic_modes_roundtrip_and_cache(tmp_path, model, offline, mon
     assert (output / "data.parquet").read_bytes() == (tmp_path / "copy" / "data.parquet").read_bytes()
 
 
+def test_sequential_prefix_plan_matches_cold_start_formula():
+    from perf_benchmark.corpus.synthetic import sequential_prefix_plan
+
+    explicit = sequential_prefix_plan(100, 512, 1, shared_prefix_tokens=256)
+    assert explicit["requested_target_hit_rate"] is None
+    assert explicit["theoretical_prefix_hit_tokens"] == 99 * 256
+    assert explicit["theoretical_prefix_query_tokens"] == 100 * 512
+    assert explicit["theoretical_prefix_hit_rate"] == (99 * 256) / (100 * 512)
+
+    chosen = sequential_prefix_plan(100, 512, 1, target_hit_rate=0.6)
+    assert chosen["shared_prefix_tokens"] == 310
+    assert chosen["theoretical_prefix_hit_rate"] == (99 * 310) / (100 * 512)
+    grouped = sequential_prefix_plan(100, 512, 5, target_hit_rate=0.6)
+    assert grouped["shared_prefix_tokens"] == round(0.6 * 100 * 512 / 95)
+    assert grouped["prefix_groups"] == 5
+    assert sequential_prefix_plan(4, 100, 1, target_hit_rate=0.75)["shared_prefix_tokens"] == 100
+    assert sequential_prefix_plan(4, 100, 4, target_hit_rate=0)["shared_prefix_tokens"] == 0
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"groups": 0}, {"groups": 3, "sessions": 2}, {"groups": True},
+    {"shared_prefix_tokens": 10, "target_hit_rate": 0.1},
+    {"shared_prefix_tokens": -1}, {"shared_prefix_tokens": 101},
+    {"target_hit_rate": 1.1}, {"target_hit_rate": -0.01}, {"target_hit_rate": True},
+    {"target_hit_rate": 0.9, "sessions": 2, "groups": 1},
+])
+def test_sequential_prefix_plan_rejects_invalid_controls(kwargs):
+    from perf_benchmark.corpus.synthetic import sequential_prefix_plan
+
+    kwargs = dict(kwargs)
+    sessions = kwargs.pop("sessions", 4)
+    size = kwargs.pop("size", 100)
+    groups = kwargs.pop("groups", 1)
+    with pytest.raises(ValueError):
+        sequential_prefix_plan(sessions, size, groups, **kwargs)
+
+
 @pytest.mark.parametrize("prefix", [0, 100])
 async def test_synthetic_prefix_boundaries(tmp_path, model, offline, prefix):
     value = {"model": model, "mode": "tokenid", "sessions": 3, "seed": 1,
@@ -101,6 +138,10 @@ async def test_synthetic_prefix_boundaries(tmp_path, model, offline, prefix):
 
 @pytest.mark.parametrize("changes", [
     {"shared_prefix_tokens": -1}, {"shared_prefix_tokens": 101},
+    {"target_prefix_hit_rate": 1.1}, {"target_prefix_hit_rate": True},
+    {"prefix_groups": 0}, {"prefix_groups": 2},
+    {"shared_prefix_tokens": 10, "target_prefix_hit_rate": 0.2},
+    {"target_prefix_hit_rate": 0.5},
     {"input": 0}, {"input": True}, {"input": {"method": "uniform", "min": 1, "max": 2}},
     {"output_tokens": {"method": "gaussian", "min": 1, "max": 10, "mean": 5, "variance": -1}},
     {"output_tokens": {"method": "zipf", "min": 1, "max": 10, "alpha": 1}},
@@ -584,6 +625,98 @@ async def test_generation_default_seed_matches_zero_and_changes_content(tmp_path
     other = await produce(tmp_path, {**value, "seed": 1}, "other")
     assert (default / "data.parquet").read_bytes() == (zero / "data.parquet").read_bytes()
     assert decoded_rows(default) != decoded_rows(other)
+
+
+def test_target_hit_rate_and_prefix_groups_share_decoded_prefixes(tmp_path, model):
+    import random
+    from perf_benchmark.corpus.common import fingerprint
+    from perf_benchmark.corpus.synthetic import generate_synthetic, sequential_prefix_plan
+
+    tokenizer = ModelTokenizer(model["path"])
+    value = {"model": model, "mode": "tokenid", "sessions": 6, "seed": 7,
+             "input": 20, "output_tokens": 4, "target_prefix_hit_rate": 0.4, "prefix_groups": 2}
+    plan = sequential_prefix_plan(6, 20, 2, target_hit_rate=0.4)
+    generate_synthetic(value, tokenizer, tmp_path)
+    rows = decoded_rows(tmp_path)
+    rng = random.Random(7)
+    prefixes = [tokenizer.decode(rng.choices(tokenizer.ordinary, k=plan["shared_prefix_tokens"]))]
+    prefixes.append(tokenizer.decode(random.Random(fingerprint([7, "prefix-group", 1])).choices(
+        tokenizer.ordinary, k=plan["shared_prefix_tokens"])))
+    assert len(rows) == 6
+    assert all(row["messages"][0]["content"].startswith(prefixes[index % 2]) for index, row in enumerate(rows))
+    assert len({row["messages"][0]["content"] for row in rows}) == 6
+    manifest = read_yaml(tmp_path / "manifest.yaml")
+    assert manifest["shared_prefix_tokens"] == plan["shared_prefix_tokens"]
+    assert manifest["prefix_groups"] == 2
+    assert manifest["requested_target_hit_rate"] == 0.4
+    assert manifest["theoretical_prefix_hit_rate"] == plan["theoretical_prefix_hit_rate"]
+    assert manifest["validation"]["exact_input_lengths"] is False
+
+
+def test_single_prefix_group_keeps_the_request_rng(tmp_path, model):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    tokenizer = ModelTokenizer(model["path"])
+    base = {"model": model, "mode": "tokenid", "sessions": 4, "seed": 3,
+            "input": 16, "output_tokens": 4, "shared_prefix_tokens": 6}
+    plain, grouped = tmp_path / "plain", tmp_path / "grouped"
+    plain.mkdir()
+    grouped.mkdir()
+    generate_synthetic(base, tokenizer, plain)
+    generate_synthetic({**base, "prefix_groups": 1}, tokenizer, grouped)
+    assert decoded_rows(plain) == decoded_rows(grouped)
+    manifest = read_yaml(plain / "manifest.yaml")
+    assert manifest["requested_target_hit_rate"] is None
+    assert manifest["theoretical_prefix_hit_tokens"] == 3 * 6
+    assert manifest["theoretical_prefix_query_tokens"] == 4 * 16
+
+
+def test_full_shared_prefix_repeats_once_per_group(tmp_path, model):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    generate_synthetic({
+        "model": model, "mode": "tokenid", "sessions": 4, "seed": 1,
+        "input": 8, "output_tokens": 2, "shared_prefix_tokens": 8, "prefix_groups": 2,
+    }, ModelTokenizer(model["path"]), tmp_path)
+    texts = [row["messages"][0]["content"] for row in decoded_rows(tmp_path)]
+    assert texts[0] == texts[2] and texts[1] == texts[3] and texts[0] != texts[1]
+    manifest = read_yaml(tmp_path / "manifest.yaml")
+    assert manifest["theoretical_prefix_hit_tokens"] == 2 * 8
+    assert manifest["theoretical_prefix_query_tokens"] == 4 * 8
+
+
+def test_prefix_examples_use_the_sequential_plan():
+    from pathlib import Path
+    from perf_benchmark.corpus.synthetic import sequential_prefix_plan
+    from perf_benchmark.plugins.scheduler.single_turn_closed_loop import validate
+
+    root = Path(__file__).resolve().parents[2]
+    recipe = read_yaml(root / "examples/corpus/prefix-hit-rate.yaml")
+    plan = sequential_prefix_plan(
+        recipe["sessions"], recipe["input"], recipe["prefix_groups"],
+        target_hit_rate=recipe["target_prefix_hit_rate"],
+    )
+    assert "shared_prefix_tokens" not in recipe
+    assert plan["shared_prefix_tokens"] == 310
+    assert plan["theoretical_prefix_hit_rate"] == (99 * 310) / (100 * 512)
+    tokenid = read_yaml(root / "examples/corpus/tokenid.yaml")
+    assert tokenid["shared_prefix_tokens"] == 1024
+    assert "target_prefix_hit_rate" not in tokenid
+    run = read_yaml(root / "examples/corpus/run-prefix.yaml")
+    assert run["pipeline"]["scheduler"]["settings"]["stop"]["session_count"] == recipe["sessions"]
+    assert run["pipeline"]["scheduler"]["settings"]["max_concurrency"] == 1
+    assert run["pipeline"]["scheduler"]["settings"]["on_exhausted"] == "error"
+    assert run["pipeline"]["executor"]["settings"]["cache_salt_enabled"] is False
+    validate(run["pipeline"]["scheduler"]["settings"])
+
+
+def test_string_mode_rejects_prefix_hit_rate(tmp_path, model):
+    from perf_benchmark.corpus.generation import generate
+
+    value = {"model": model, "mode": "string", "sessions": 1, "input": 4,
+             "output_tokens": 2, "target_prefix_hit_rate": 0.5}
+    with pytest.raises(ValueError):
+        generate(value, ModelTokenizer(model["path"]), tmp_path)
 
 
 @pytest.mark.parametrize("mode,prefix", [("string", 0), ("tokenid", 0), ("tokenid", 24), ("tokenid", 48)])

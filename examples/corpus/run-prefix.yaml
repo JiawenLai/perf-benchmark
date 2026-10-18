@@ -1,0 +1,41 @@
+# Run a generated tokenid corpus. From the repository root:
+#   uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml \
+#     --output examples/corpus/generated-tokenid
+#   uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate.yaml \
+#     --output examples/corpus/generated-prefix
+#   uv run perf-benchmark run examples/corpus/run-prefix.yaml
+# Point base_url, model, and the data_files path at the corpus you generated.
+# stop.session_count must equal that corpus sessions value.
+# cache_salt_enabled stays false so a shared prefix can remain cacheable.
+# max_concurrency 1 matches the manifest's sequential hit-rate assumption;
+# overlapping requests in one prefix group can miss before the prefix is stored.
+# on_exhausted: error does not replay the corpus.
+name: tokenid-prefix
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: parquet
+      split: train
+      data_files: generated-tokenid/data.parquet
+  normalization:
+    plugin: openai-messages
+    settings: {multi_turn: false}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_salt_enabled: false
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop: {session_count: 100}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/tokenid-prefix.db}}
+  exporter: {}

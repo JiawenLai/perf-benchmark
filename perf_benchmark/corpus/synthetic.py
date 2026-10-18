@@ -66,11 +66,57 @@ def length_sampler(value, rng):
     return lambda: int(np.clip(draw(), low, high))
 
 
+def _unit_rate(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+        raise ValueError("target_prefix_hit_rate must be a finite number from 0 to 1")
+    return float(value)
+
+
+def sequential_prefix_plan(sessions, size, groups, *, shared_prefix_tokens=None, target_hit_rate=None):
+    """Map PrefixLen or a target rate onto one sequential sampled-id hit fraction.
+
+    The fraction is ``(sessions - groups) * prefix / (sessions * size)``: the first
+    request in each prefix group is cold, and every later request reuses that group's
+    sampled prefix. It is a generation control, not a measured service KV-cache hit rate.
+    """
+    if type(groups) is not int or not 1 <= groups <= sessions:
+        raise ValueError("prefix_groups must be an integer from 1 to sessions")
+    if shared_prefix_tokens is not None and target_hit_rate is not None:
+        raise ValueError("shared_prefix_tokens and target_prefix_hit_rate cannot both be set")
+    warm = sessions - groups
+    maximum = warm / sessions
+    if target_hit_rate is not None:
+        requested = _unit_rate(target_hit_rate)
+        if requested > maximum and not math.isclose(requested, maximum, rel_tol=0, abs_tol=1e-12):
+            raise ValueError(
+                "target_prefix_hit_rate exceeds the sequential maximum "
+                f"{maximum} for {sessions} sessions and {groups} prefix groups"
+            )
+        requested = min(requested, maximum)
+        prefix = 0 if warm == 0 or requested == 0 else int(round(requested * sessions * size / warm))
+        prefix = min(size, max(0, prefix))
+    else:
+        requested = None
+        prefix = 0 if shared_prefix_tokens is None else shared_prefix_tokens
+        if type(prefix) is not int or not 0 <= prefix <= size:
+            raise ValueError("shared_prefix_tokens must be an integer between 0 and input")
+    hit_tokens = warm * prefix
+    query_tokens = sessions * size
+    return {
+        "shared_prefix_tokens": prefix,
+        "prefix_groups": groups,
+        "requested_target_hit_rate": requested,
+        "theoretical_prefix_hit_tokens": hit_tokens,
+        "theoretical_prefix_query_tokens": query_tokens,
+        "theoretical_prefix_hit_rate": hit_tokens / query_tokens,
+    }
+
+
 def generate_synthetic(recipe, tokenizer, directory):
     mode = recipe["mode"]
     allowed = {"model", "mode", "sessions", "seed", "output_policy", "input", "output_tokens"}
     if mode == "tokenid":
-        allowed.add("shared_prefix_tokens")
+        allowed.update({"shared_prefix_tokens", "prefix_groups", "target_prefix_hit_rate"})
     if set(recipe) - allowed:
         raise ValueError("unknown or conflicting synthetic recipe fields")
     count = _length(recipe.get("sessions"), "sessions")
@@ -83,19 +129,26 @@ def generate_synthetic(recipe, tokenizer, directory):
     lengths_rng = np.random.default_rng(int(fingerprint([seed, "lengths"]), 16))
     output_length = length_sampler(recipe.get("output_tokens"), lengths_rng)
     rng = random.Random(seed)
-    prefix_tokens, prefix = 0, ""
+    prefix_tokens, prefixes, prefix_plan = 0, [""], None
     if mode == "tokenid":
         size = _length(recipe.get("input"), "input")
-        prefix_tokens = recipe.get("shared_prefix_tokens", 0)
-        if type(prefix_tokens) is not int or not 0 <= prefix_tokens <= size:
-            raise ValueError("shared_prefix_tokens must be an integer between 0 and input")
-        prefix = tokenizer.decode(rng.choices(tokenizer.ordinary, k=prefix_tokens))
+        prefix_plan = sequential_prefix_plan(
+            count, size, recipe.get("prefix_groups", 1),
+            shared_prefix_tokens=recipe.get("shared_prefix_tokens"),
+            target_hit_rate=recipe.get("target_prefix_hit_rate"),
+        )
+        prefix_tokens = prefix_plan["shared_prefix_tokens"]
+        # Group 0 stays on the request RNG so a single group matches the historical stream.
+        prefixes = [tokenizer.decode(rng.choices(tokenizer.ordinary, k=prefix_tokens))]
+        for group in range(1, prefix_plan["prefix_groups"]):
+            group_rng = random.Random(fingerprint([seed, "prefix-group", group]))
+            prefixes.append(tokenizer.decode(group_rng.choices(tokenizer.ordinary, k=prefix_tokens)))
         input_length = length_sampler(size, lengths_rng)
     else:
         input_length = length_sampler(recipe.get("input"), lengths_rng)
-    prefix_count = None
+    prefix_counts = None
     if mode == "tokenid" and size == prefix_tokens:
-        prefix_count = tokenizer.count_chat_batch([[{"role": "user", "content": prefix}]])[0]
+        prefix_counts = tokenizer.count_chat_batch([[{"role": "user", "content": text}] for text in prefixes])
     @lru_cache(maxsize=128)
     def string_count(size):
         # Retain only integer lengths/counts, never the generated request bodies.
@@ -104,22 +157,25 @@ def generate_synthetic(recipe, tokenizer, directory):
     with RowsWriter(directory / "data.parquet", DATASET_SCHEMA) as writer:
         index = 0
         while index < count:
-            lengths, outputs, sequences = [], [], []
+            lengths, outputs, sequences, groups = [], [], [], []
             work = 0
             while index + len(lengths) < count and len(lengths) < _BATCH_ROWS and work < _BATCH_TOKENS:
+                row = index + len(lengths)
                 size, output = input_length(), output_length()
                 lengths.append(size)
                 outputs.append(output)
                 work += size
                 if mode == "tokenid":
+                    groups.append(row % prefix_plan["prefix_groups"])
                     sequences.append(rng.choices(tokenizer.ordinary, k=size - prefix_tokens))
             if mode == "string":
                 texts = ["A " * (size - 1) + "A" for size in lengths]
                 actuals = [string_count(size) for size in lengths]
-            elif prefix_count is not None:
-                texts, actuals = [prefix] * len(lengths), [prefix_count] * len(lengths)
+            elif prefix_counts is not None:
+                texts = [prefixes[group] for group in groups]
+                actuals = [prefix_counts[group] for group in groups]
             else:
-                texts = [prefix + text for text in tokenizer.decode_batch(sequences)]
+                texts = [prefixes[group] + text for group, text in zip(groups, tokenizer.decode_batch(sequences), strict=True)]
                 actuals = tokenizer.count_chat_batch([[{"role": "user", "content": text}] for text in texts])
             for text, actual, output in zip(texts, actuals, outputs, strict=True):
                 request = {"messages": [{"role": "user", "content": text}]}
@@ -133,6 +189,7 @@ def generate_synthetic(recipe, tokenizer, directory):
         "tokenizer": tokenizer.identity, "context_tokens": context, "output_policy": policy,
         "input_length_unit": "sampled_token_ids" if mode == "tokenid" else "A_repetitions",
         "shared_prefix_tokens": prefix_tokens,
+        **({} if prefix_plan is None else prefix_plan),
         "validation": {"exact_input_lengths": False, "actual_input_lengths_verified": True,
                        "context_limits": True, "tool_history": True, "service_output_lengths": "not_run"},
     }

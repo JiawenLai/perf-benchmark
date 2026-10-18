@@ -9,4 +9,5 @@ output_policy: fixed
 input: 2048
 output_tokens: 256
 # Same role as AISBench PrefixLen: shared sampled IDs before decoding/template.
+# Omit this and set target_prefix_hit_rate instead; see prefix-hit-rate.yaml.
 shared_prefix_tokens: 1024

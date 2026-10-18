@@ -609,7 +609,8 @@ TPOT 是 `(最后文本输出 − 首个文本输出) / (completion_tokens − 1
 - Observation 内部边界：[observation.md](observation.md)
 - Docker 运维细节：[deploy/README.md](../deploy/README.md)
 - GPU/DCGM/Nsight：[deploy/gpu/README.md](../deploy/gpu/README.md)
-- 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)
+- 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)；string/tokenid、PrefixLen 与
+  顺序采样命中率见 [离线负载](offline-workloads.md) 的 `tokenid.yaml`、`prefix-hit-rate.yaml` 与 `run-prefix.yaml`
 - Plugin 开发与执行契约：[plugin-runtime.md](plugin-runtime.md)
 - 系统架构：[architecture.md](architecture.md)
 

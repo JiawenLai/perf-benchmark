@@ -66,7 +66,7 @@ def generation_key(config, tokenizer, base):
     for path in _source_paths(config, base):
         stat = path.stat()
         sources.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns))
-    return fingerprint({"generator_version": 3, "recipe": config, "tokenizer": tokenizer.fingerprint,
+    return fingerprint({"generator_version": 4, "recipe": config, "tokenizer": tokenizer.fingerprint,
                         "tokenizer_path": str(tokenizer.path), "sources": sources})
 
 

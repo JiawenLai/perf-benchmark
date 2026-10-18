@@ -22,6 +22,8 @@ manifest，不写入 Run 的 SQLite。
 tokenizer 并校验文件，因此不会完全消除准备耗时。请不要修改已发布的生成包；修改后重跑
 会从缓存恢复。
 CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析；它不写入生成包 manifest。
+tokenid manifest 增加顺序采样命中比例后，生成缓存版本已更新。下次用相同配置生成时会重新计算，
+不会把缺少这些字段的旧缓存当成当前结果。
 
 首次合成采用有界批处理、fast tokenizer 批量解码/计数和公共前缀复用；相同 string
 长度的模板 token 数会在本次生成内缓存。算法依据、工作量边界和实测结果见
@@ -52,7 +54,9 @@ Rerank 后端对每个 query/document 对的实际工作量。上下文检查分
 | Type | mode: string / tokenid | 合成方式 |
 | RequestCount | sessions | 单轮请求数量 |
 | TokenIdConfig.RequestSize | input（整数） | 解码前采样 ID 总数 |
-| TokenIdConfig.PrefixLen | shared_prefix_tokens | 所有请求共用的采样 ID 数量，默认 0 |
+| TokenIdConfig.PrefixLen | shared_prefix_tokens | 每个前缀组共用的采样 ID 数量，默认 0 |
+| — | prefix_groups | 不同公共前缀的个数，默认 1；按 `session_index % prefix_groups` 分配 |
+| target hit rate | target_prefix_hit_rate | 按顺序采样命中比例反推最近的整数 PrefixLen；与 `shared_prefix_tokens` 互斥 |
 | StringConfig.Input | input（整数或分布对象） | 以空格分隔的 A 的重复次数 |
 | StringConfig.Output / 模型输出上限 | output_tokens（整数或分布对象） | 每个请求的输出 token 目标 |
 
@@ -63,19 +67,45 @@ Rerank 后端对每个 query/document 对的实际工作量。上下文检查分
 gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取整。这与 AISBench 源码
 算法一致，随机数流不保证与它逐条相同。输入、输出可独立选择分布。
 
-`tokenid` 先解码一次公共前缀，每个请求独立采样并解码剩余 ID 后直接拼接。
-`shared_prefix_tokens` 可从 0 到 input，不提供百分比字段。`string` 生成重复的 A 文本。
+`tokenid` 先解码一次每个前缀组的公共前缀，每个请求独立采样并解码剩余 ID 后直接拼接。
+组 0 仍使用请求随机流，因此 `prefix_groups: 1` 与省略该字段的采样顺序相同；其余组使用
+独立种子，不改变请求尾部的随机流。`shared_prefix_tokens` 可从 0 到 input。
+`string` 生成重复的 A 文本，不接受前缀字段。
+
+`target_prefix_hit_rate` 取 0 到 1 的有限数，用来选择整数 PrefixLen，不能和
+`shared_prefix_tokens` 同时设置。顺序发送、每组第一条为冷请求、其后请求复用该组全部
+采样前缀时，采样 ID 命中比例为：
+
+```text
+(sessions - prefix_groups) * shared_prefix_tokens / (sessions * input)
+```
+
+目标高于 `(sessions - prefix_groups) / sessions` 时失败，因为即使前缀等于整段 input
+也达不到。选中的整数是最接近目标的 PrefixLen；manifest 同时写出请求的目标、该整数、
+命中 token 数、查询 token 数和由整数重算的 `theoretical_prefix_hit_rate`。平局按
+Python `round` 的偶数规则。这个比例只描述采样 ID 的生成控制，不包含 chat template、
+decode 后再 encode 的长度变化、block 对齐、并发重叠或数据并行。它不是服务 KV cache
+命中率。服务若在 usage 中返回缓存 token，正式结果里已有的 `token_cache_token_hit_rate`
+才是实测；两者不要混成同一个数。
+
 两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
 当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
 记录 input_length_unit，exact_input_lengths=false。原有 random 模式继续按完整模板
-精确定长。实际服务端输出长度和前缀缓存命中仍需服务端事实验证。
+精确定长，并仍用 scenario 的 `shared_prefix_tokens` 与 `prefix_groups` 做精确长度前缀；
+那条路径不读取 `target_prefix_hit_rate`。实际服务端输出长度和前缀缓存命中仍需服务端事实验证。
 
-可执行示例为 [string.yaml](../examples/corpus/string.yaml) 和
-[tokenid.yaml](../examples/corpus/tokenid.yaml)：
+可执行示例为 [string.yaml](../examples/corpus/string.yaml)、
+[tokenid.yaml](../examples/corpus/tokenid.yaml) 和
+[prefix-hit-rate.yaml](../examples/corpus/prefix-hit-rate.yaml)。生成后用
+[run-prefix.yaml](../examples/corpus/run-prefix.yaml) 发压；`stop.session_count` 要等于
+生成的 `sessions`，`cache_salt_enabled` 保持关闭，`max_concurrency: 1` 才符合上面的顺序假设：
 
 ```bash
 uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml --output /tmp/tokenid-corpus
+uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate.yaml --output /tmp/prefix-corpus
 uv run perf-benchmark dataset generate examples/corpus/string.yaml --output /tmp/string-corpus
+# 将 run-prefix.yaml 的 data_files 改为上面的 data.parquet，并改好服务地址与模型名后：
+uv run perf-benchmark run examples/corpus/run-prefix.yaml
 ```
 
 `dataset prepare-trace` 负责六个生产 Trace 的本地来源读取、来源专属请求正文合成、验证与原子
