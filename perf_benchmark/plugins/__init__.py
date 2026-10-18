@@ -11,7 +11,7 @@ def create_registry() -> StageRegistry:
     from perf_benchmark.plugins.executor import openai_chat  # noqa: F401
     from perf_benchmark.plugins.executor import openai_completions  # noqa: F401
     from perf_benchmark.plugins.executor import openai_embeddings, openai_responses as responses_executor, rerank as rerank_executor  # noqa: F401
-    from perf_benchmark.plugins.exporter import console, html  # noqa: F401
+    from perf_benchmark.plugins.exporter import console, html, telemetry  # noqa: F401
     from perf_benchmark.plugins.loader import hf_datasets  # noqa: F401
     from perf_benchmark.plugins.metrics import standard  # noqa: F401
     from perf_benchmark.plugins.normalization import (  # noqa: F401

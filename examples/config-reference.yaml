@@ -393,6 +393,11 @@ pipeline:
     #       # output 不得覆盖 SQLite 主文件或其 -wal/-shm；父目录会创建，已有报告会原子替换。
     #       grafana_url: http://127.0.0.1:3000 # 默认 ""；可选 HTTP(S) 基地址。
     #       # 不允许内嵌用户名/密码、query 或 fragment；末尾 / 会被去掉。
+    # 需要把 overall 指标挂成 JSON 时，在 plugins 中追加：
+    #   - plugin: telemetry             # 附加 TelemetryExport；不替换必选 console。
+    #     settings:
+    #       output: debug/results/config-reference.telemetry.json # 默认 telemetry.json；相对本 YAML，支持 ~。
+    #       # 唯一键。不得覆盖 SQLite 主文件或其 -wal/-shm。字段见 examples/telemetry/README.md。
 
 # =============================================================================
 # 5. 当前 Standard Metrics 的完整 SLO 可选目录（代码生成，见下方追加内容）

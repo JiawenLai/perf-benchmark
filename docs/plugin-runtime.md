@@ -416,6 +416,13 @@ Exporter；任一导出失败使 Exporter Stage 和 Run 失败。Host 校验结�
 `ExportOutput` 登记为 Run artifact，并发送固定 lifecycle event；Plugin 不伪造 Stage 终态事件，
 也不读取可变 Run metrics。
 
+`telemetry` 附加导出器把已提交结果挂成 JSON 快照。挂载点是
+`pipeline.exporter.plugins` 中的 `plugin: telemetry`，产物 kind 为 `telemetry`。
+形状是 `TelemetryExport = {mount, run: {run_id, name, status, trial_count, session_count, turn_count}, trials: [{trial_id, name, ordinal, status, comparison, window: "overall", metrics}]}`。
+每个 metric 沿用 ResultReader overall 窗口的 unit、formula_version、availability、
+unavailable_reason、source、statistics 和 statistic_metadata。示例与字段表见
+`examples/telemetry/README.md`。
+
 ## Hook 与生命周期边界
 
 Stage Host 发送 `started/completed/failed/cancelled`，Plugin 不能发送或改写 Stage 终态。仅
