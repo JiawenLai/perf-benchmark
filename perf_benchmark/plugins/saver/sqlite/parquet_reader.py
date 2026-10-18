@@ -51,6 +51,12 @@ class SummaryReader(SQLiteResultReader):
     def run_ids(self):
         return (self.info['run_id'],)
 
+    def quality_request_join(self, run_id: str):
+        source = self.path.with_name(self.path.name.removesuffix(".archive"))
+        if source.is_file():
+            return SQLiteResultReader(source).quality_request_join(run_id)
+        raise ValueError("quality request join requires the SQLite detail file")
+
     def summary(self, run_id):
         record = self.run_record(run_id)
         counts = pq.ParquetFile(self.path / 'summary' / 'run_totals.parquet').read().to_pylist()[0]

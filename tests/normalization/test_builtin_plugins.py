@@ -126,6 +126,19 @@ async def test_declared_tokens_take_precedence_and_skip_tokenizer(
     assert [row["reference_output_tokens"] for row in rows] == [102, 9]
 
 
+async def test_gsm8k_record_id_is_the_quality_request_id(run_context) -> None:
+    rows, _ = await _normalize(
+        GSM8KNormalization,
+        [{"id": "gsm8k-7", "question": "q", "answer": "a", "input_tokens": 3, "output_tokens": 2}],
+        run_context,
+    )
+    metadata = json.loads(rows[0]["metadata_json"])
+    assert rows[0]["session_id"] == "gsm8k-7"
+    assert rows[0]["turn_id"] == "gsm8k-7:turn-1"
+    assert metadata["request_id"] == metadata["sample_id"] == "gsm8k-7"
+    assert metadata["source_turn_id"] == "gsm8k-7:turn-1"
+
+
 async def test_explicit_output_tokens_override_dataset_count_but_validate_it(
     run_context,
 ) -> None:

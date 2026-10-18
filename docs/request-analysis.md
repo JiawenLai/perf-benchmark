@@ -28,7 +28,7 @@ uv run perf-benchmark report results/run.db --output results/report.html --grafa
 
 直接用浏览器打开 HTML。页面内嵌样式、逻辑、正式汇总、分组统计和趋势，不加载 CDN；外部证据链接才需要网络。
 输出先写临时文件，读取和渲染全部成功后原子替换。禁止输出路径覆盖数据库。
-运行中的 Run 不能生成此离线终态报告。schema 19 之外的数据库立即拒绝，没有 migration。
+运行中的 Run 不能生成此离线终态报告。schema 20 之外的数据库立即拒绝，没有 migration。
 
 ## 数据来源与口径
 

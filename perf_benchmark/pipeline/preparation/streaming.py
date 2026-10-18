@@ -186,9 +186,9 @@ def _validate_turn_draft(draft: TurnDraft, source_orders: set[int]) -> None:
     require_metadata(draft.metadata, event="normalization TurnDraft")
     if draft.extra_headers is not None:
         validate_extra_headers(draft.extra_headers)
-    reserved = {"source_order", "source_session_id", "source_turn_id"}.intersection(
-        draft.metadata
-    )
+    reserved = {
+        "source_order", "source_session_id", "source_turn_id", "request_id", "sample_id",
+    }.intersection(draft.metadata)
     if reserved:
         raise ValueError(
             "TurnDraft metadata uses reserved keys: " + ", ".join(sorted(reserved))
@@ -235,11 +235,15 @@ def _normalized_row(
     payloads: BlobStore,
 ) -> dict[str, object]:
     assert draft.source_order is not None
+    sample_id = draft.source_session_id or draft.session_id
     metadata = {
         "source_order": draft.source_order,
-        "source_session_id": draft.source_session_id or draft.session_id,
+        "source_session_id": sample_id,
         "source_turn_id": draft.turn_id,
         **draft.metadata,
+        # Dataset sample id shared with imported quality rows. source_turn_id stays per turn.
+        "request_id": sample_id,
+        "sample_id": sample_id,
     }
     row = {
         "source_order": draft.source_order,

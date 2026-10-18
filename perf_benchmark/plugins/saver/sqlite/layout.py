@@ -1,4 +1,4 @@
-"""Schema 19 fixed request columns and normalized entity layout."""
+"""Schema 20 fixed request columns and normalized entity layout."""
 REQUEST_COLUMNS = (
     'attempts', 'response_mode', 'target_ns', 'offered_ns', 'admitted_ns',
     'started_ns', 'first_output_ns', 'last_output_ns', 'response_completed_ns',

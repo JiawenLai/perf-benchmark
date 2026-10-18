@@ -82,6 +82,44 @@ def test_evalscope_selects_metric_and_rejects_identity_mismatch(tmp_path):
         quality(settings, config(), tmp_path)
 
 
+def _quality_files(tmp_path, score=.6):
+    report = tmp_path / 'report.json'
+    report.write_text(json.dumps({'model_name': 'model', 'dataset_name': 'gsm8k', 'score': 1,
+        'metrics': [{'name': 'accuracy', 'score': score}]}))
+    cfg = tmp_path / 'eval.yaml'
+    cfg.write_text(yaml.safe_dump({'model': 'model', 'model_args': {'quantization': 'none'},
+                                   'generation_config': {'temperature': 0}}))
+    return {'report': 'report.json', 'config': 'eval.yaml', 'tool_version': '1.5', 'metric': 'accuracy',
+            'threshold': .5, 'template_id': 'template-v1'}
+
+
+def test_quality_samples_share_request_id_alias(tmp_path):
+    (tmp_path / 'samples.jsonl').write_text(
+        '{"sample_id": "gsm8k-1", "score": 1}\n'
+        '{"request_id": "gsm8k-2", "sample_id": "row-2", "metric": "accuracy", "score": 0.25}\n'
+        '\n'
+    )
+    settings = _quality_files(tmp_path)
+    settings['samples'] = 'samples.jsonl'
+    rows = quality(settings, config(), tmp_path)['samples']
+    assert rows[0] == {'request_id': 'gsm8k-1', 'sample_id': 'gsm8k-1', 'metric': 'accuracy', 'score': 1.0}
+    assert rows[1]['request_id'] == 'gsm8k-2' and rows[1]['sample_id'] == 'row-2' and rows[1]['score'] == 0.25
+
+
+@pytest.mark.parametrize('line', [
+    '{"score": 1}',
+    '{"request_id": "gsm8k-1", "score": 1, "messages": ["secret"]}',
+    '{"request_id": "gsm8k-1", "score": NaN}',
+    '{"request_id": "gsm8k-1", "score": 1}\n{"sample_id": "gsm8k-1", "score": 0}',
+])
+def test_quality_samples_reject_unkeyed_body_and_duplicate_rows(tmp_path, line):
+    (tmp_path / 'samples.jsonl').write_text(line + '\n')
+    settings = _quality_files(tmp_path)
+    settings['samples'] = 'samples.jsonl'
+    with pytest.raises(ValueError):
+        quality(settings, config(), tmp_path)
+
+
 @pytest.mark.parametrize('adapter', ['vllm', 'sglang'])
 async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, monkeypatch):
     from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
