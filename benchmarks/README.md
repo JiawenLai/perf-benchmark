@@ -6,6 +6,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | `client_saturation.py` | raw/single/multi/full/hook 负载、准确性、取消、队列故障与清理检查；生产后端为 `native-rust` |
+| `client_overhead.py` | 固定 mock（TTFT 50 ms、ITL 10 ms）下的客户端开销校准；报告可标注并扣除开销，正式 TTFT/ITL 时钟不变 |
 | `client_saturation_server.go`、`clock/`、`go.mod`、`go.sum` | 独立 Mock 服务端及与 Python/Rust 同源的时钟，用于同条件对照 |
 | `raw_http.py` | 独立 aiohttp HTTP 参考客户端；raw 在负载时钟前准备一份不可变 fixture 正文，重复发送；生产场景仍逐 Attempt 准备 |
 | `process_probe.py` | 采集整个 Python/Rust 进程的 CPU/RSS；历史 Worker 对照使用 host + worker 总量 |
@@ -22,6 +23,13 @@
 
 历史 Go 执行器报告继续作为 Rust 替换和测量结论的证据保留；文件名中的 Go 不代表当前生产后端。
 `result_process.py` 实验及 `--result-process` 入口已删除。旧结果进程报告对应历史实验，不代表当前能力。
+
+客户端开销校准（对照 vllm-bench 记载的 conc=1000 Python TTFT 约 +28 ms）：
+
+```bash
+uv run python -m benchmarks.client_overhead
+uv run pytest tests/runtime/test_client_overhead.py
+```
 
 功能与故障验证：
 
