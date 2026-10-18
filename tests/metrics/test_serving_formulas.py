@@ -1,8 +1,9 @@
 """Lock TTFT / ITL / TPOT timing points against serving-benchmark formulas.
 
 vLLM bench serve and SGLang bench_serving write TPOT as
-``(latency - ttft) / (output_tokens - 1)``. Their latency end clock is not this
-project's protocol completion. The content span stays the TPOT numerator.
+``(latency - ttft) / (output_tokens - 1)``. vLLM's latency is the last choices
+frame, not this project's protocol completion. On a stream whose choices frames
+are the text events, that shape equals the content-span TPOT.
 """
 
 from dataclasses import replace
@@ -62,6 +63,36 @@ def test_tpot_uses_content_span_not_protocol_completion():
     assert public["tpot"].statistics["value"] == pytest.approx(40.0)
     assert public["tpot"].unit == "ms"
     assert public["tpot"].source == "protocol_output_event+server_usage"
+    assert "tpot_e2el" not in public
+
+
+def test_vllm_e2el_minus_ttft_matches_content_span_when_choices_are_text():
+    """vLLM E2EL stops on the last choices frame.
+
+    The locked sample's eight text events are those frames, and ``[DONE]`` is
+    later. ``(E2EL - TTFT) / (output_tokens - 1)`` is then 40 ms. Protocol
+    completion is a different clock and is not published as a second TPOT.
+    """
+    start = 1_000_000_000
+    first = start + 180 * _NS
+    samples = tuple((index + 1, first + index * 40 * _NS, 1) for index in range(8))
+    item = _stream(
+        first_ns=first,
+        last_ns=samples[-1][1],
+        response_completed_ns=start + 580 * _NS,
+        output_event_count=8,
+        response_samples=samples,
+    )
+
+    values = request_values(item)
+    vllm_e2el_ms = values["time_to_last_output"]
+    vllm_tpot = (vllm_e2el_ms - values["ttft"]) / (item.usage["completion_tokens"] - 1)
+
+    assert vllm_e2el_ms == pytest.approx(460.0)
+    assert vllm_tpot == pytest.approx(40.0)
+    assert values["tpot"] == pytest.approx(vllm_tpot)
+    assert (values["e2e"] - values["ttft"]) / 7 == pytest.approx(400.0 / 7)
+    assert values["tpot"] != pytest.approx((values["e2e"] - values["ttft"]) / 7)
 
 
 def test_non_streaming_does_not_copy_total_latency_into_ttft():

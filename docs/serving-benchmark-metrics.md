@@ -2,10 +2,10 @@
 
 本文固定 `standard-window-v8` 的 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。不新增指标名，不改窗口、单位或 unavailable 语义。GuideLLM 与 AIPerf 沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。
 
-上游阅读日期为 2026-10-17：
+上游阅读日期为 2026-10-18：
 
-- vLLM `main`：`vllm/benchmarks/serve.py` 的 `calculate_metrics`，以及 `vllm/benchmarks/lib/endpoint_request_func.py` 的 OpenAI Chat / Completions 请求函数。
-- SGLang `python/sglang/bench_serving.py`（树 `4a50cd78`）的 `sglang-oai-chat` 路径与 `calculate_metrics`，以及 `docs/developer_guide/bench_serving.md`。
+- vLLM `main` `da9134bc89364465f68aa679564435936d157a14`：`vllm/benchmarks/serve.py` 的 `calculate_metrics`，以及 `vllm/benchmarks/lib/endpoint_request_func.py` 的 OpenAI Chat / Completions 请求函数。2026-10-17 的结束点结论在这一版上仍然成立。
+- SGLang `python/sglang/bench_serving.py`（树 `4a50cd78`）的 `sglang-oai-chat` 路径与 `calculate_metrics`，以及 `docs/developer_guide/bench_serving.md`。SGLang 树本轮未再改读。
 
 这些页面会变。比较某一部署时应再核对那一版源码，不能把本文的结束点当成所有历史版本。
 
@@ -39,7 +39,7 @@ e2e_ms = time_to_last_output_ms + response_drain_ms
 
 Chat 与 Completions 默认 `stream: true`。`st = time.perf_counter()` 在 `POST` 之前。
 
-| 名称 | 2026-10-17 `main` 的结束点 |
+| 名称 | 2026-10-18 `main` `da9134bc` 的结束点 |
 | --- | --- |
 | TTFT | 第一个 `choices` 非空的 SSE JSON。Chat 不要求 `delta.content` 非空，因此 role-only 可以开始 TTFT。不读取 `reasoning_content`。 |
 | ITL | 后续每个 `choices` 非空 JSON 与上一时间戳的差，池化到一个列表。空 content 的 finish 帧也算一个间隔。 |
@@ -48,6 +48,14 @@ Chat 与 Completions 默认 `stream: true`。`st = time.perf_counter()` 在 `POS
 | output tokens | 优先用响应 usage。缺失时用 tokenizer 重数 `generated_text`；没有 tokenizer 时用 1。 |
 | request throughput | 成功数 / 整个 benchmark 函数的墙钟，含任务发放与 `gather` 收尾。 |
 | request goodput | 配置了 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，成功请求里同时满足已给上限的个数 / 同一墙钟。未配置则不报告。 |
+
+`calculate_metrics`（`serve.py` 约 639–648 行）把 `outputs[i].latency` 放进 E2EL 列表，并在 `output_len > 1` 时计算 `(latency - ttft) / (output_len - 1)`。因此 vLLM 公开的 `(E2EL − TTFT) / (output_tokens − 1)` 就是这个 latency 跨度，不是 HTTP 协议完成跨度。
+
+Chat 与 Completions 的结束时钟都只在 `choices` 分支里推进：
+
+- Chat（`endpoint_request_func.py` 约 427–460 行）对非 `[DONE]` 帧取时间，但 `most_recent_timestamp = timestamp` 写在 `if choices` 内。源码注释写明只有 token chunk 推进请求结束，尾部 usage chunk 不带 token。`latency = most_recent_timestamp - st`。
+- Completions（同文件约 251–286 行）只在 `choices` 内取时间并更新 `most_recent_timestamp`。注释允许空 `text`，例如 special token。usage 分支只读 `completion_tokens`。
+- 两条路径都不让 usage-only 或 `[DONE]` 推进 latency。空 content 的 `choices` 帧仍然推进：Chat 不要求 `delta.content` 非空，Completions 不要求 `text` 非空。
 
 当两边选中的首尾帧都是同一批文本输出、且中间没有空 `choices` 帧时，vLLM 的 `(latency - ttft) / (output_tokens - 1)` 与本项目 TPOT 同值。下列情况数值应不同，并保留为结束点差异：
 
@@ -112,4 +120,28 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 | E2E | 580 ms（公开 0.580 s） |
 | 若误用协议完成时钟 | `(580 - 180) / 7 ≈ 57.143` ms，这不是本项目 TPOT |
 
-这个 57.143 ms 接近“把 `[DONE]` 或延迟 usage 算进 latency”的 SGLang 流式 TPOT，或 2026-10-13 之前会把 usage 帧算进结束时钟的 vLLM Chat。它不证明 40 ms 算错。
+这个 57.143 ms 接近“把 `[DONE]` 或延迟 usage 算进 latency”的 SGLang 流式 TPOT，或 2026-10-13 之前会把 usage 帧算进结束时钟的 vLLM Chat。它不证明 40 ms 算错。2026-10-18 的 vLLM `main` 在这个样本上的 E2EL 是 460 ms，TPOT 是 40 ms。
+
+## P0-1 follow-up：主 TPOT 保持文本跨度
+
+Researchy 差距表把验收写成「同一 SSE 样本上 TPOT 与 vLLM `(E2EL − TTFT) / (N_out − 1)` 误差为 0」。上面的 180 / 460 / 580 ms 样本已经满足这句话：八个文本事件就是 vLLM 会计入的 `choices` 帧时，两边都是 40 ms。把本项目协议 E2E 代入同一代数，得到的是 57.143 ms，误差变大，而不是变小。
+
+因此本轮不改 `standard-window-v8` 的主公式，不新增指标名，也不把 `(e2e - ttft) / (completion_tokens - 1)` 当作 vLLM companion 发布。现有事实只有文本输出时钟和协议完成时钟。协议完成时钟含 `response_drain`。没有单独的「最后一个非文本 `choices` 帧」时间，不能从现有字段算出真正的 vLLM E2EL，用 E2E 代替会给出错误对照数。文本帧与 `choices` 帧重合时，`time_to_last_output` 就是该 E2EL。
+
+这与 #8 的故意差异冲突，改主 TPOT 的结束点会同时违反两边：
+
+| 候选改法 | 180 / 460 / 580 ms 样本 | 相对当前 vLLM | 相对 #8 |
+| --- | --- | --- | --- |
+| 保持 `(last_output − first_output) / (completion_tokens − 1)` | 40 ms | 文本帧与 choices 帧重合时误差为 0 | 锁定值 |
+| 主 TPOT 改为 `(response_completed − first_output) / (completion_tokens − 1)` | 约 57.143 ms | 把 `[DONE]` 算进分子，偏离 E2EL | 改写锁定公式 |
+| 另报一个用协议 E2E 冒充的 `tpot_e2el` | 约 57.143 ms | 名称像 vLLM，数值是 SGLang 的 DONE 跨度 | 平行指标集 |
+
+仍未对齐、且不能在不改测量事实或不改文本 TTFT/ITL 的前提下安全补上的差距，留给 Joseph：
+
+1. 空 `choices` 首帧（role-only）会提前 vLLM TTFT；空 `choices` 末帧（finish-only）会推后 vLLM E2EL 和 ITL。本项目不建立这些事件，Metrics 看不到它们的时间。要让主 TPOT 或 companion 在这种流上等于 vLLM，需要 Executor 增加非文本 `choices` 时钟。那会改变测量时间点。若同时用这些帧改 TTFT/ITL，就破坏当前文本事件契约。
+2. vLLM Chat bench 只读 `delta.content`。本项目把非空 reasoning、tool/function name 和 arguments 当作文本输出。
+3. `output_tokens <= 1` 时，vLLM 的 TPOT 分布不含该请求，goodput 仍把 TPOT 当作 0。本项目该请求的 TPOT 为 unavailable。
+4. usage 缺失时，vLLM 可能用 tokenizer 重数 `generated_text`，没有 tokenizer 时用 1。本项目保持 `usage_not_reported`。
+5. 差距表里的 `itl_chunk` 与本项目 ITL 是同一份输出事件间隔。不再发布同值别名。
+
+在 Joseph 选择是否为第 1 条增加测量事实之前，这条 follow-up 保持 blocked。选定之前不改公式、单位、窗口、分母或 unavailable 语义。

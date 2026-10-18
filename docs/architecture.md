@@ -266,6 +266,12 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 代数形式相同，`latency` 的结束点不同。名称不能单独对齐。对照表、goodput 和吞吐分母见
 [服务压测指标对照](serving-benchmark-metrics.md)。
 
+2026-10-18 复核的 vLLM `main`（`da9134bc`）把 E2EL 定义成最后一个 `choices` 帧减请求起点，usage 与
+`[DONE]` 不推进该时钟。文本首尾帧与这些 `choices` 帧重合时，本项目 TPOT 已经等于
+`(E2EL - TTFT) / (completion_tokens - 1)`。把协议 E2E 代入该式会把 `response_drain` 算进 TPOT，
+偏离当前 vLLM，也改写上面锁定的文本跨度。主公式因此保持不变。空 `choices` 帧的时钟尚未观测，
+是否另记留给后续决定，不在本契约里用 E2E 代替。
+
 公式版本为 `standard-window-v8`。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns，窗口与分母不变。
 SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。

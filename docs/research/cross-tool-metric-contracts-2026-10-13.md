@@ -6,7 +6,7 @@ Git 保留本契约、[精简结果摘要](evidence/cross-tool-mock-accuracy-202
 
 不能仅凭指标名称相同判定结果应该相同。必须同时匹配时间起止点、请求样本集合、token 来源、统计分母、单位和窗口。某工具与多数工具一致，也不构成独立正确性证明。
 
-2026-10-17 复核：下文第 6.1 节对 vLLM Chat「usage-only 更新请求结束时钟」的描述适用于当时的本地快照，不适用于同日读取的 upstream `main`。当前 Chat completions 路径只在 `choices` 非空时推进 `most_recent_timestamp`，usage 与 `[DONE]` 不进入 latency。维持中的公式和结束点对照在 [服务压测指标对照](../serving-benchmark-metrics.md)，不另建一套窗口或指标名。本文件仍是 2026-10-13 本地快照的审计记录。
+2026-10-17 复核：下文第 6.1 节对 vLLM Chat「usage-only 更新请求结束时钟」的描述适用于当时的本地快照，不适用于同日读取的 upstream `main`。当前 Chat completions 路径只在 `choices` 非空时推进 `most_recent_timestamp`，usage 与 `[DONE]` 不进入 latency。2026-10-18 再读 `main` `da9134bc`，该结束点未变；把本项目协议 E2E 代入 `(E2EL − TTFT) / (N − 1)` 会偏离这一版 vLLM。维持中的公式和结束点对照在 [服务压测指标对照](../serving-benchmark-metrics.md)，不另建一套窗口或指标名。本文件仍是 2026-10-13 本地快照的审计记录。
 
 ## 1. 审计来源
 

@@ -16,9 +16,13 @@ usage, finish, ping, and ``[DONE]`` are not output events.
 
 vLLM bench serve and SGLang bench_serving write TPOT as
 ``(latency − ttft) / (output_tokens − 1)``. Their ``latency`` end clock is not
-this module's E2E. See docs/serving-benchmark-metrics.md. Non-streaming TTFT is
-unavailable (``non_streaming_response``), not copied from E2E. One completion
-token does not become TPOT 0. Missing usage is not filled by a local tokenizer.
+this module's E2E. vLLM ``main`` read on 2026-10-18 (``da9134bc``) sets that
+latency to the last ``choices`` frame; usage and ``[DONE]`` do not advance it.
+When those frames are the text output events, ``(E2EL − TTFT) / (tokens − 1)``
+is this module's TPOT. Substituting protocol E2E is not that formula. See
+docs/serving-benchmark-metrics.md. Non-streaming TTFT is unavailable
+(``non_streaming_response``), not copied from E2E. One completion token does
+not become TPOT 0. Missing usage is not filled by a local tokenizer.
 """
 
 from __future__ import annotations
