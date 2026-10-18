@@ -107,6 +107,52 @@ def test_sequential_prefix_plan_matches_cold_start_formula():
     assert grouped["prefix_groups"] == 5
     assert sequential_prefix_plan(4, 100, 1, target_hit_rate=0.75)["shared_prefix_tokens"] == 100
     assert sequential_prefix_plan(4, 100, 4, target_hit_rate=0)["shared_prefix_tokens"] == 0
+    assert set(explicit) == {
+        "shared_prefix_tokens", "prefix_groups", "requested_target_hit_rate",
+        "theoretical_prefix_hit_tokens", "theoretical_prefix_query_tokens",
+        "theoretical_prefix_hit_rate",
+    }
+
+
+def test_block_grid_and_dp_lanes_reverse_calculate_prefix_len():
+    from perf_benchmark.corpus.synthetic import _warm_lanes, sequential_prefix_plan
+
+    for sessions in range(1, 25):
+        for groups in range(1, sessions + 1):
+            assert _warm_lanes(sessions, groups, 1) == sessions - groups
+    plain = sequential_prefix_plan(100, 512, 1, target_hit_rate=0.6)
+    unit = sequential_prefix_plan(100, 512, 1, target_hit_rate=0.6, block_size=1, dp_size=1)
+    assert unit["shared_prefix_tokens"] == plain["shared_prefix_tokens"] == 310
+    assert unit["theoretical_prefix_hit_rate"] == plain["theoretical_prefix_hit_rate"]
+    assert unit["effective_target_hit_rate"] == unit["theoretical_prefix_hit_rate"]
+    assert unit["block_size"] == 1 and unit["dp_size"] == 1
+
+    aligned = sequential_prefix_plan(100, 512, 1, target_hit_rate=0.6, block_size=16)
+    assert aligned["shared_prefix_tokens"] == 304
+    assert aligned["theoretical_prefix_hit_tokens"] == 99 * 304
+    assert aligned["effective_target_hit_rate"] == aligned["theoretical_prefix_hit_rate"]
+    assert aligned["theoretical_prefix_hit_rate"] == (99 * 304) / (100 * 512)
+    assert aligned["reachable_prefix_hit_rate_min"] == 0.0
+    assert aligned["reachable_prefix_hit_rate_max"] == 99 / 100
+    assert aligned["dp_size"] == 1
+    # 40/96 lands on 2.5 blocks; round-half-even selects 2 blocks.
+    tie = sequential_prefix_plan(2, 48, 1, target_hit_rate=40 / 96, block_size=16)
+    assert tie["shared_prefix_tokens"] == 32
+    low = sequential_prefix_plan(2, 48, 1, target_hit_rate=8 / 96, block_size=16)
+    assert low["shared_prefix_tokens"] == 0
+
+    ranked = sequential_prefix_plan(100, 512, 1, target_hit_rate=0.6, block_size=16, dp_size=2)
+    assert ranked["shared_prefix_tokens"] == 320
+    assert ranked["theoretical_prefix_hit_tokens"] == 98 * 320
+    assert ranked["dp_size"] == 2
+    explicit = sequential_prefix_plan(4, 16, 1, shared_prefix_tokens=8, block_size=8, dp_size=2)
+    assert explicit["theoretical_prefix_hit_tokens"] == 2 * 8
+    assert explicit["effective_target_hit_rate"] is None
+    assert explicit["block_size"] == 8
+    uneven = sequential_prefix_plan(7, 32, 3, shared_prefix_tokens=16, block_size=16, dp_size=2)
+    assert uneven["theoretical_prefix_hit_tokens"] == 16
+    unaligned = sequential_prefix_plan(4, 100, 1, target_hit_rate=0.74)
+    assert unaligned["shared_prefix_tokens"] == 99
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -115,6 +161,9 @@ def test_sequential_prefix_plan_matches_cold_start_formula():
     {"shared_prefix_tokens": -1}, {"shared_prefix_tokens": 101},
     {"target_hit_rate": 1.1}, {"target_hit_rate": -0.01}, {"target_hit_rate": True},
     {"target_hit_rate": 0.9, "sessions": 2, "groups": 1},
+    {"block_size": 0}, {"block_size": True}, {"dp_size": 0}, {"dp_size": True},
+    {"shared_prefix_tokens": 10, "block_size": 16},
+    {"target_hit_rate": 0.74, "sessions": 4, "size": 100, "block_size": 16},
 ])
 def test_sequential_prefix_plan_rejects_invalid_controls(kwargs):
     from perf_benchmark.corpus.synthetic import sequential_prefix_plan
@@ -142,6 +191,8 @@ async def test_synthetic_prefix_boundaries(tmp_path, model, offline, prefix):
     {"prefix_groups": 0}, {"prefix_groups": 2},
     {"shared_prefix_tokens": 10, "target_prefix_hit_rate": 0.2},
     {"target_prefix_hit_rate": 0.5},
+    {"block_size": 0}, {"block_size": True}, {"dp_size": 0}, {"dp_size": True},
+    {"shared_prefix_tokens": 10, "block_size": 16},
     {"input": 0}, {"input": True}, {"input": {"method": "uniform", "min": 1, "max": 2}},
     {"output_tokens": {"method": "gaussian", "min": 1, "max": 10, "mean": 5, "variance": -1}},
     {"output_tokens": {"method": "zipf", "min": 1, "max": 10, "alpha": 1}},
@@ -699,6 +750,15 @@ def test_prefix_examples_use_the_sequential_plan():
     assert "shared_prefix_tokens" not in recipe
     assert plan["shared_prefix_tokens"] == 310
     assert plan["theoretical_prefix_hit_rate"] == (99 * 310) / (100 * 512)
+    blocks = read_yaml(root / "examples/corpus/prefix-hit-rate-blocks.yaml")
+    block_plan = sequential_prefix_plan(
+        blocks["sessions"], blocks["input"], blocks["prefix_groups"],
+        target_hit_rate=blocks["target_prefix_hit_rate"],
+        block_size=blocks["block_size"], dp_size=blocks["dp_size"],
+    )
+    assert block_plan["shared_prefix_tokens"] == 304
+    assert block_plan["shared_prefix_tokens"] % blocks["block_size"] == 0
+    assert block_plan["theoretical_prefix_hit_rate"] == (99 * 304) / (100 * 512)
     tokenid = read_yaml(root / "examples/corpus/tokenid.yaml")
     assert tokenid["shared_prefix_tokens"] == 1024
     assert "target_prefix_hit_rate" not in tokenid
@@ -710,13 +770,46 @@ def test_prefix_examples_use_the_sequential_plan():
     validate(run["pipeline"]["scheduler"]["settings"])
 
 
-def test_string_mode_rejects_prefix_hit_rate(tmp_path, model):
+@pytest.mark.parametrize("extra", [
+    {"target_prefix_hit_rate": 0.5}, {"block_size": 16}, {"dp_size": 2},
+])
+def test_string_mode_rejects_prefix_controls(tmp_path, model, extra):
     from perf_benchmark.corpus.generation import generate
 
-    value = {"model": model, "mode": "string", "sessions": 1, "input": 4,
-             "output_tokens": 2, "target_prefix_hit_rate": 0.5}
+    value = {"model": model, "mode": "string", "sessions": 1, "input": 4, "output_tokens": 2, **extra}
     with pytest.raises(ValueError):
         generate(value, ModelTokenizer(model["path"]), tmp_path)
+
+
+def test_random_mode_rejects_block_size(tmp_path, model):
+    from perf_benchmark.corpus.generation import generate
+
+    with pytest.raises(ValueError):
+        generate({**recipe(model), "block_size": 16}, ModelTokenizer(model["path"]), tmp_path)
+
+
+def test_block_aligned_generation_records_the_solved_prefix(tmp_path, model):
+    import random
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    tokenizer = ModelTokenizer(model["path"])
+    value = {"model": model, "mode": "tokenid", "sessions": 4, "seed": 7, "input": 16,
+             "output_tokens": 2, "target_prefix_hit_rate": 0.3, "block_size": 8, "dp_size": 2}
+    generate_synthetic(value, tokenizer, tmp_path)
+    rows = decoded_rows(tmp_path)
+    manifest = read_yaml(tmp_path / "manifest.yaml")
+    # Two cold ranks leave two warm requests. 0.3 solves to one block of 8, not 16.
+    assert manifest["shared_prefix_tokens"] == 8
+    assert manifest["block_size"] == 8
+    assert manifest["dp_size"] == 2
+    assert manifest["requested_target_hit_rate"] == 0.3
+    assert manifest["effective_target_hit_rate"] == manifest["theoretical_prefix_hit_rate"]
+    assert manifest["theoretical_prefix_hit_rate"] == (2 * 8) / (4 * 16)
+    assert manifest["reachable_prefix_hit_rate_max"] == (2 * 16) / (4 * 16)
+    shared = tokenizer.decode(random.Random(7).choices(tokenizer.ordinary, k=8))
+    texts = [row["messages"][0]["content"] for row in rows]
+    assert all(text.startswith(shared) for text in texts)
+    assert len(set(texts)) == 4
 
 
 @pytest.mark.parametrize("mode,prefix", [("string", 0), ("tokenid", 0), ("tokenid", 24), ("tokenid", 48)])

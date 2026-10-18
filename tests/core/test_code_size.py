@@ -38,6 +38,7 @@ NON_CORE = {
         "Independent offline dataset tools, outside the Run execution lifecycle",
         ("corpus/__init__.py", "corpus/cache.py", "corpus/common.py", "corpus/compare.py", "corpus/generation.py",
          "corpus/inspect.py",
+         "corpus/prefix_cache.py",  # Offline vLLM prefix-cache counter delta; no scrape, Run, or Observation.
          "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py", "corpus/synthetic.py",
          "corpus/text_workloads.py",  # Offline embedding/rerank inputs; no Run lifecycle or formal metrics.
          "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",

@@ -57,6 +57,8 @@ Rerank 后端对每个 query/document 对的实际工作量。上下文检查分
 | TokenIdConfig.PrefixLen | shared_prefix_tokens | 每个前缀组共用的采样 ID 数量，默认 0 |
 | — | prefix_groups | 不同公共前缀的个数，默认 1；按 `session_index % prefix_groups` 分配 |
 | target hit rate | target_prefix_hit_rate | 按顺序采样命中比例反推最近的整数 PrefixLen；与 `shared_prefix_tokens` 互斥 |
+| — | block_size | 服务 prefix cache 的 block 大小（token）。设置后 PrefixLen 只取它的整数倍 |
+| — | dp_size | 单入口内独立缓存的 DP rank 数。每个前缀组在每个 rank 上的第一条请求按冷请求计；省略时为 1 |
 | StringConfig.Input | input（整数或分布对象） | 以空格分隔的 A 的重复次数 |
 | StringConfig.Output / 模型输出上限 | output_tokens（整数或分布对象） | 每个请求的输出 token 目标 |
 
@@ -83,10 +85,39 @@ gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取
 目标高于 `(sessions - prefix_groups) / sessions` 时失败，因为即使前缀等于整段 input
 也达不到。选中的整数是最接近目标的 PrefixLen；manifest 同时写出请求的目标、该整数、
 命中 token 数、查询 token 数和由整数重算的 `theoretical_prefix_hit_rate`。平局按
-Python `round` 的偶数规则。这个比例只描述采样 ID 的生成控制，不包含 chat template、
-decode 后再 encode 的长度变化、block 对齐、并发重叠或数据并行。它不是服务 KV cache
-命中率。服务若在 usage 中返回缓存 token，正式结果里已有的 `token_cache_token_hit_rate`
-才是实测；两者不要混成同一个数。
+Python `round` 的偶数规则。未设置 `block_size` 和 `dp_size` 时，这个比例只描述采样 ID
+的生成控制，不包含 chat template、decode 后再 encode 的长度变化、block 对齐、并发重叠
+或数据并行。它不是服务 KV cache 命中率。服务若在 usage 中返回缓存 token，正式结果里
+已有的 `token_cache_token_hit_rate` 才是实测；两者不要混成同一个数。
+
+`block_size` 和 `dp_size` 只在 `tokenid` 下生效，用来把上面的反算对齐到服务 block，
+并计入多 DP 冷启动。省略两者时，manifest 字段和 PrefixLen 与仅有 `target_prefix_hit_rate`
+的结果相同。设置其中任一字段后：
+
+- 每个前缀组的请求按出现顺序轮转到 `dp_size` 个独立缓存。组内第 `k` 条（从 0 计）在
+  `k < dp_size` 时是冷请求。`dp_size: 1` 时热请求数仍是 `sessions - prefix_groups`。
+- 命中 token 数为 `热请求数 * PrefixLen`，分母仍是 `sessions * input`。
+- `block_size` 要求显式 `shared_prefix_tokens` 是它的整数倍。目标命中率只在
+  `0, block_size, 2 * block_size, ...` 里选择，上限是不超过 input 的最大倍数。
+  平局仍按 Python `round` 把「连续 PrefixLen / block_size」取到偶数个 block。
+- 目标高于该上限时失败，即使不加 block 对齐时还能达到。
+- manifest 额外写出 `block_size`（仅当设置了它）、`dp_size`、`effective_target_hit_rate`
+  （有目标时等于对齐后的理论比例；显式 PrefixLen 时为空）、`reachable_prefix_hit_rate_min`
+  （0）和 `reachable_prefix_hit_rate_max`。这一档的 effective 与 theoretical 相同，因为
+  每条热请求命中同一段对齐前缀。
+
+这条扩展仍然不包含 chat template、decode 后再 encode、并发重叠，也不给请求打上
+DP rank，也不发送 `X-data-parallel-rank`。它描述的是「顺序发送、并发为 1、每个组的请求
+按出现顺序落到独立 rank 缓存」时的采样 ID 比例。服务若不是这种路由，理论比例不会变成
+实测命中率。
+
+可选核对使用两份已经保存的 Prometheus 文本，而不是在生成或 CI 里访问 Prometheus。
+`perf_benchmark.corpus.prefix_cache.prefix_cache_counter_delta(baseline, after)` 对
+vLLM 的 `vllm:prefix_cache_queries` / `vllm:prefix_cache_hits`（或旧名
+`vllm:gpu_prefix_cache_queries` / `vllm:gpu_prefix_cache_hits`，含 `_total` 后缀）做
+counter 差分。同一对快照只能出现其中一族；带 `engine` 标签时按 rank 分开，并给出全局
+比值。counter 回退、两份快照的序列不一致，或命中增加而查询没有增加时失败。这个比值是
+服务计数，可以和 manifest 的 `theoretical_prefix_hit_rate` 并列查看，不能写回生成比例。
 
 两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
 当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
@@ -95,14 +126,16 @@ decode 后再 encode 的长度变化、block 对齐、并发重叠或数据并�
 那条路径不读取 `target_prefix_hit_rate`。实际服务端输出长度和前缀缓存命中仍需服务端事实验证。
 
 可执行示例为 [string.yaml](../examples/corpus/string.yaml)、
-[tokenid.yaml](../examples/corpus/tokenid.yaml) 和
-[prefix-hit-rate.yaml](../examples/corpus/prefix-hit-rate.yaml)。生成后用
+[tokenid.yaml](../examples/corpus/tokenid.yaml)、
+[prefix-hit-rate.yaml](../examples/corpus/prefix-hit-rate.yaml) 和带 `block_size` 的
+[prefix-hit-rate-blocks.yaml](../examples/corpus/prefix-hit-rate-blocks.yaml)。生成后用
 [run-prefix.yaml](../examples/corpus/run-prefix.yaml) 发压；`stop.session_count` 要等于
 生成的 `sessions`，`cache_salt_enabled` 保持关闭，`max_concurrency: 1` 才符合上面的顺序假设：
 
 ```bash
 uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml --output /tmp/tokenid-corpus
 uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate.yaml --output /tmp/prefix-corpus
+uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate-blocks.yaml --output /tmp/prefix-blocks-corpus
 uv run perf-benchmark dataset generate examples/corpus/string.yaml --output /tmp/string-corpus
 # 将 run-prefix.yaml 的 data_files 改为上面的 data.parquet，并改好服务地址与模型名后：
 uv run perf-benchmark run examples/corpus/run-prefix.yaml

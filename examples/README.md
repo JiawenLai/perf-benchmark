@@ -20,7 +20,7 @@
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
 | 离线数据集工具 | `corpus/` | `dataset stats/generate/compare`，不是 Run Pipeline |
-| 合成 string/tokenid 与 PrefixLen | `corpus/string.yaml`、`corpus/tokenid.yaml`、`corpus/prefix-hit-rate.yaml`、`corpus/run-prefix.yaml` | 先 `dataset generate`，再 `run` 生成包；见 [离线负载](../docs/offline-workloads.md) |
+| 合成 string/tokenid 与 PrefixLen | `corpus/string.yaml`、`corpus/tokenid.yaml`、`corpus/prefix-hit-rate.yaml`、`corpus/prefix-hit-rate-blocks.yaml`、`corpus/run-prefix.yaml` | 先 `dataset generate`，再 `run` 生成包；`block_size` / `dp_size` 见 [离线负载](../docs/offline-workloads.md) |
 | Responses reasoning 与 Rerank usage 协议样本 | `protocol/` | 流式/非流式 reasoning 事件和 `/v1/rerank` usage；先读 `protocol/README.md` |
 | 指标 telemetry JSON 挂载 | `telemetry/` | 附加 Exporter，把 trial overall 指标挂成 JSON；先读 `telemetry/README.md` |
 | 生命周期 Hook 观察 | `hooks/` | 后台观察 `run.completed` 并写成 LifecycleNote；先读 `hooks/README.md` |

@@ -13,5 +13,6 @@ output_tokens: 32
 # Sequential sampled-id reuse is (sessions - prefix_groups) * PrefixLen / (sessions * input).
 # 0.6 selects the nearest integer PrefixLen; the manifest records that integer and its rate.
 # This is not a measured service KV-cache hit rate.
+# Block-aligned PrefixLen and per-rank cold starts: prefix-hit-rate-blocks.yaml.
 target_prefix_hit_rate: 0.6
 prefix_groups: 1

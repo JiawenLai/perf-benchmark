@@ -1,0 +1,19 @@
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: tokenid
+sessions: 100
+seed: 42
+output_policy: fixed
+# Fixed sampled token IDs per request, before the chat template. AISBench RequestSize.
+input: 512
+output_tokens: 32
+# Same sequential cold-start fraction as prefix-hit-rate.yaml, solved on complete blocks.
+# 0.6 is between 304 and 320; block_size 16 selects 304. dp_size 1 keeps one cold
+# request per prefix group, so the warm count matches the unaligned plan.
+# This is not a measured service KV-cache hit rate.
+target_prefix_hit_rate: 0.6
+prefix_groups: 1
+block_size: 16
+dp_size: 1

@@ -72,51 +72,126 @@ def _unit_rate(value):
     return float(value)
 
 
-def sequential_prefix_plan(sessions, size, groups, *, shared_prefix_tokens=None, target_hit_rate=None):
+def _warm_lanes(sessions, groups, dp_size):
+    """Count warm requests when each (prefix group, DP rank) cache starts cold.
+
+    Group assignment stays ``session_index % groups``. Within a group, occurrence
+    ``k`` is cold for ``k < dp_size`` (round-robin across independent ranks). One rank
+    reproduces ``sessions - groups``.
+    """
+    warm = 0
+    for group in range(groups):
+        count = (sessions - group - 1) // groups + 1
+        warm += max(0, count - dp_size)
+    return warm
+
+
+def _prefix_on_grid(continuous, size, block_size):
+    """Snap a real PrefixLen to an integer, or to a multiple of ``block_size``.
+
+    Halfway cases follow Python ``round`` (ties to even). ``block_size`` counts only
+    complete serving blocks; a partial trailing block is not a cache hit.
+    """
+    if block_size is None:
+        return min(size, max(0, int(round(continuous))))
+    limit = (size // block_size) * block_size
+    return min(limit, max(0, int(round(continuous / block_size)) * block_size))
+
+
+def sequential_prefix_plan(sessions, size, groups, *, shared_prefix_tokens=None, target_hit_rate=None,
+                           block_size=None, dp_size=None):
     """Map PrefixLen or a target rate onto one sequential sampled-id hit fraction.
 
-    The fraction is ``(sessions - groups) * prefix / (sessions * size)``: the first
-    request in each prefix group is cold, and every later request reuses that group's
-    sampled prefix. It is a generation control, not a measured service KV-cache hit rate.
+    The fraction is ``warm * prefix / (sessions * size)``. With the default one cache
+    per prefix group, the first request in the group is cold and ``warm`` is
+    ``sessions - groups``. ``block_size`` restricts PrefixLen to complete blocks.
+    ``dp_size`` counts one cold request per rank inside each group. The result is a
+    generation control, not a measured service KV-cache hit rate.
     """
     if type(groups) is not int or not 1 <= groups <= sessions:
         raise ValueError("prefix_groups must be an integer from 1 to sessions")
     if shared_prefix_tokens is not None and target_hit_rate is not None:
         raise ValueError("shared_prefix_tokens and target_prefix_hit_rate cannot both be set")
-    warm = sessions - groups
-    maximum = warm / sessions
+    if block_size is None and dp_size is None:
+        warm = sessions - groups
+        maximum = warm / sessions
+        if target_hit_rate is not None:
+            requested = _unit_rate(target_hit_rate)
+            if requested > maximum and not math.isclose(requested, maximum, rel_tol=0, abs_tol=1e-12):
+                raise ValueError(
+                    "target_prefix_hit_rate exceeds the sequential maximum "
+                    f"{maximum} for {sessions} sessions and {groups} prefix groups"
+                )
+            requested = min(requested, maximum)
+            prefix = 0 if warm == 0 or requested == 0 else int(round(requested * sessions * size / warm))
+            prefix = min(size, max(0, prefix))
+        else:
+            requested = None
+            prefix = 0 if shared_prefix_tokens is None else shared_prefix_tokens
+            if type(prefix) is not int or not 0 <= prefix <= size:
+                raise ValueError("shared_prefix_tokens must be an integer between 0 and input")
+        hit_tokens = warm * prefix
+        query_tokens = sessions * size
+        return {
+            "shared_prefix_tokens": prefix,
+            "prefix_groups": groups,
+            "requested_target_hit_rate": requested,
+            "theoretical_prefix_hit_tokens": hit_tokens,
+            "theoretical_prefix_query_tokens": query_tokens,
+            "theoretical_prefix_hit_rate": hit_tokens / query_tokens,
+        }
+    if block_size is not None:
+        block_size = _length(block_size, "block_size")
+    ranks = 1 if dp_size is None else _length(dp_size, "dp_size")
+    warm = _warm_lanes(sessions, groups, ranks)
+    max_prefix = size if block_size is None else (size // block_size) * block_size
+    query_tokens = sessions * size
+    maximum = (warm * max_prefix) / query_tokens
     if target_hit_rate is not None:
         requested = _unit_rate(target_hit_rate)
         if requested > maximum and not math.isclose(requested, maximum, rel_tol=0, abs_tol=1e-12):
-            raise ValueError(
-                "target_prefix_hit_rate exceeds the sequential maximum "
-                f"{maximum} for {sessions} sessions and {groups} prefix groups"
-            )
+            detail = f"{maximum} for {sessions} sessions and {groups} prefix groups"
+            if block_size is not None:
+                detail += f", block_size {block_size}"
+            if ranks != 1:
+                detail += f", dp_size {ranks}"
+            raise ValueError(f"target_prefix_hit_rate exceeds the sequential maximum {detail}")
         requested = min(requested, maximum)
-        prefix = 0 if warm == 0 or requested == 0 else int(round(requested * sessions * size / warm))
-        prefix = min(size, max(0, prefix))
+        prefix = 0 if warm == 0 or requested == 0 else _prefix_on_grid(
+            requested * sessions * size / warm, size, block_size)
     else:
         requested = None
         prefix = 0 if shared_prefix_tokens is None else shared_prefix_tokens
         if type(prefix) is not int or not 0 <= prefix <= size:
             raise ValueError("shared_prefix_tokens must be an integer between 0 and input")
+        if block_size is not None and prefix % block_size:
+            raise ValueError("shared_prefix_tokens must be a multiple of block_size")
     hit_tokens = warm * prefix
-    query_tokens = sessions * size
-    return {
+    rate = hit_tokens / query_tokens
+    plan = {
         "shared_prefix_tokens": prefix,
         "prefix_groups": groups,
         "requested_target_hit_rate": requested,
+        "effective_target_hit_rate": None if requested is None else rate,
         "theoretical_prefix_hit_tokens": hit_tokens,
         "theoretical_prefix_query_tokens": query_tokens,
-        "theoretical_prefix_hit_rate": hit_tokens / query_tokens,
+        "theoretical_prefix_hit_rate": rate,
+        "reachable_prefix_hit_rate_min": 0.0,
+        "reachable_prefix_hit_rate_max": maximum,
+        "dp_size": ranks,
     }
+    if block_size is not None:
+        plan["block_size"] = block_size
+    return plan
 
 
 def generate_synthetic(recipe, tokenizer, directory):
     mode = recipe["mode"]
     allowed = {"model", "mode", "sessions", "seed", "output_policy", "input", "output_tokens"}
     if mode == "tokenid":
-        allowed.update({"shared_prefix_tokens", "prefix_groups", "target_prefix_hit_rate"})
+        allowed.update({
+            "shared_prefix_tokens", "prefix_groups", "target_prefix_hit_rate", "block_size", "dp_size",
+        })
     if set(recipe) - allowed:
         raise ValueError("unknown or conflicting synthetic recipe fields")
     count = _length(recipe.get("sessions"), "sessions")
@@ -136,6 +211,8 @@ def generate_synthetic(recipe, tokenizer, directory):
             count, size, recipe.get("prefix_groups", 1),
             shared_prefix_tokens=recipe.get("shared_prefix_tokens"),
             target_hit_rate=recipe.get("target_prefix_hit_rate"),
+            block_size=recipe.get("block_size"),
+            dp_size=recipe.get("dp_size"),
         )
         prefix_tokens = prefix_plan["shared_prefix_tokens"]
         # Group 0 stays on the request RNG so a single group matches the historical stream.
