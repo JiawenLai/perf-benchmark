@@ -86,6 +86,7 @@ function app(
   _requests = false,
   expired = false,
   runTimes = { start_ms: 100, end_ms: null as number | null },
+  grafanaUrl: string | null = "https://host/grafana",
 ) {
   const fetch = vi.fn(async (input: URL) => {
     const path = input.pathname;
@@ -156,6 +157,7 @@ function app(
           {
             turn_id: "turn",
             trial_id: "trial",
+            session_id: "session-1",
             trace_url:
               "/explore?schemaVersion=1&" +
               new URLSearchParams({
@@ -199,7 +201,7 @@ function app(
   });
   const settings = {
     control_enabled: false,
-    grafana_url: "https://host/grafana",
+    grafana_url: grafanaUrl,
   };
   const view = render(
     <QueryClientProvider client={client}>
@@ -774,9 +776,21 @@ describe("desk diagnostics and detail routes", () => {
       from: "100",
       to: "200",
     });
+    expect(url.searchParams.has("var-session")).toBe(false);
+    expect(url.searchParams.get("timezone")).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    expect(
+      JSON.parse(url.searchParams.get("panes")!).workbench.queries[0],
+    ).toMatchObject({ query: "trace" });
+    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
+    expect(screen.getByText(/当前会话：session-1/)).toBeTruthy();
     expect(screen.queryByRole("table", { name: "执行记录" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "返回请求详情" }));
     expect(view.container.querySelector("iframe")).toBeNull();
+    expect(screen.getByLabelText("页面地址").textContent).toContain(
+      "selected_turn=turn",
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "查看本次执行链路" }),
     );
@@ -784,6 +798,11 @@ describe("desk diagnostics and detail routes", () => {
     expect(
       JSON.parse(url.searchParams.get("panes")!).workbench.queries[0].query,
     ).toBe("attempt-trace");
+    expect(JSON.parse(url.searchParams.get("panes")!).workbench.range).toEqual({
+      from: "100",
+      to: "200",
+    });
+    expect(url.searchParams.has("var-session")).toBe(false);
     expect(view.container.querySelector("iframe")!.title).toContain(
       "第 2 条执行记录",
     );
@@ -813,6 +832,53 @@ describe("desk diagnostics and detail routes", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toContain("detail_expired"),
     );
+    expect(view.container.querySelector("iframe")).toBeNull();
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("opens all-trial monitoring on the selected range and does not invent a session variable", async () => {
+    const view = app(
+      "/runs/run/diagnostics?from=100&to=200&session_id=session-9",
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector("iframe")).not.toBeNull(),
+    );
+    const url = new URL(view.container.querySelector("iframe")!.src);
+    expect(url.pathname).toBe("/grafana/d/perf-run");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      "var-run": "run",
+      "var-trial": "$__all",
+      from: "100",
+      to: "200",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      kiosk: "1",
+      theme: "dark",
+    });
+    expect(url.searchParams.has("var-session")).toBe(false);
+    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
+    expect(screen.getByText(/当前会话：session-9/)).toBeTruthy();
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("keeps official results readable and does not mount Grafana when it is not configured", async () => {
+    const view = app(
+      "/runs/run/diagnostics?trial=trial&from=100&to=200",
+      false,
+      false,
+      { start_ms: 100, end_ms: null },
+      null,
+    );
+    expect(
+      await screen.findByText(
+        "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
+    expect(view.container.querySelector("iframe")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
+    expect(await screen.findByRole("tab", { name: "压测现场" })).toBeTruthy();
     expect(view.container.querySelector("iframe")).toBeNull();
     view.unmount();
     view.client.clear();

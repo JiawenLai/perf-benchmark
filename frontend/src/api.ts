@@ -340,6 +340,7 @@ export function grafanaLink(
   relative: unknown,
   timezone?: string,
   params?: URLSearchParams,
+  runId?: string,
 ) {
   if (!base || typeof relative !== "string") return undefined;
   let route: URL;
@@ -353,13 +354,24 @@ export function grafanaLink(
     !["/d/perf-run", "/d/perf-runs", "/explore"].includes(route.pathname)
   )
     return undefined;
+  // Session stays on the workbench request list. Dashboards have no var-session.
+  route.searchParams.delete("var-session");
   for (const [key, value] of params ?? [])
-    if (["from", "to"].includes(key)) route.searchParams.set(key, value);
-    else if (key === "trial") route.searchParams.set("var-trial", value);
+    if (key === "from" || key === "to") route.searchParams.set(key, value);
+  if (
+    params &&
+    (route.pathname === "/d/perf-run" || route.pathname === "/explore")
+  ) {
+    const trial = params.get("trial");
+    route.searchParams.set("var-trial", trial ? trial : "$__all");
+  }
+  if (runId) route.searchParams.set("var-run", runId);
   if (route.pathname === "/explore") {
     try {
       const panes = JSON.parse(route.searchParams.get("panes") ?? "null");
-      if (!panes?.workbench) return undefined;
+      const query = panes?.workbench?.queries?.[0];
+      if (!panes?.workbench || typeof query?.query !== "string" || !query.query)
+        return undefined;
       for (const key of ["from", "to"])
         if (params?.has(key))
           panes.workbench.range = {

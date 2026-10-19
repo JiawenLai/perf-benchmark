@@ -35,11 +35,11 @@ def test_request_trace_navigation_uses_native_explore_state_and_exact_request_ra
     panes = orjson.loads(parameters["panes"][0])
     assert list(panes) == ["workbench"]
     pane = panes["workbench"]
-    expected = {
-        "datasource": "tempo",
-        "queries": [{"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
-                     "queryType": "traceql", "query": trace_id}],
-    }
+    query = {"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
+             "queryType": "traceql", "query": trace_id, "turn_id": "turn-1"}
+    if attempt:
+        query["attempt"] = 1
+    expected = {"datasource": "tempo", "queries": [query]}
     if clock_known:
         begin, end = (1_700_000_000_005, 1_700_000_000_033) if attempt else (
             1_700_000_000_000, 1_700_000_000_040)
@@ -49,6 +49,9 @@ def test_request_trace_navigation_uses_native_explore_state_and_exact_request_ra
         assert (value["start_ms"], value["end_ms"]) == (None, None)
     assert pane == expected
     assert url.path == "/explore"
+    assert "session" not in url.query
+    assert "var-session" not in url.query
     assert value["trace_id"] == trace_id
+    assert value["session_id"] == "session-1"
     assert value["trial_id"] == "run-1:trial-1"
     assert value["turn_id"] == "turn-1"

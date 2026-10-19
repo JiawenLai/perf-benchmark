@@ -21,7 +21,7 @@ import {
   Table,
   Updated,
 } from "../components";
-import DiagnosticFrame from "../DiagnosticFrame";
+import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import { fieldLabel, stateLabel } from "../labels";
 
 type TraceSelection = {
@@ -70,6 +70,7 @@ function Detail({
     row?.trace_url,
     timeZone,
     params,
+    id,
   );
   const traceParams = new URLSearchParams(params);
   if (trace?.trial) traceParams.set("trial", trace.trial);
@@ -81,9 +82,13 @@ function Detail({
     trace?.relative,
     timeZone,
     traceParams,
+    id,
   );
   const selectedLink = selectedUrl ? new URL(selectedUrl) : undefined;
-  selectedLink?.searchParams.set("var-run", id);
+  const sessionId =
+    (typeof row?.session_id === "string" && row.session_id) ||
+    params.get("session_id") ||
+    undefined;
   const selectTrace = (item: Row, label: string) => {
     if (typeof item.trace_url === "string")
       changeTrace({
@@ -104,6 +109,7 @@ function Detail({
     >
       <ErrorMessage error={detail.error} />
       <ErrorMessage error={attempts.error} />
+      <DiagnosticScopeNote sessionId={sessionId} />
       {trace && row ? (
         <>
           <div className="toolbar">
@@ -191,6 +197,7 @@ function Detail({
                 item.trace_url,
                 timeZone,
                 params,
+                id,
               ) ? (
                 <button
                   onClick={() =>

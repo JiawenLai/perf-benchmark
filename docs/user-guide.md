@@ -420,6 +420,27 @@ uv run perf-benchmark results serve \
 
 本节是可选诊断。产品默认是 `observation.enabled: false`，见 `examples/quickstart-openai.yaml`。首跑、工作台官方数字和验收都不依赖本节。只有要采集运行中资源、请求 Trace，或打开 `/grafana/` 时，才把 `enabled` 设为 `true`，并按 [7.3](#73-启动平台和工具箱) 启动 `deploy/observation`。诊断起不来时的结果边界见 [5. 查看结果](#5-查看结果)。
 
+### 6.1 工作台到 Grafana 的身份跳转
+
+官方结果仍是 `http://127.0.0.1:8088/#/runs`。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
+
+配置了浏览器可达的 `grafana_url`，且该 Run 仍在七天诊断保留期内时，「监控与排查」才挂载 iframe。地址是 `{grafana_url}/d/perf-run`，并与工作台当前选择一致：
+
+| 参数 | 含义 |
+| --- | --- |
+| `var-run` | 当前 Run ID |
+| `var-trial` | 当前 Trial ID；未选择 Trial 时为 `$__all` |
+| `from` / `to` | 当前时段的毫秒时间戳；未手选时使用该 Run 的起止，进行中的结束为 `now` |
+| `timezone` | 浏览器 IANA 时区 |
+
+内嵌页另外固定 `kiosk=1` 与 `theme=dark`。
+
+请求详情里的「查看请求链路」或「查看本次执行链路」打开 `{grafana_url}/explore`。链接带当前 Run 的 `var-run`、该请求所属 Trial 的 `var-trial`（页面和请求都没有 Trial 时为 `$__all`）、工作台已选的 `from`/`to`，以及 `timezone`。`panes.workbench.queries[0].query` 是该 Turn 或该 Attempt 已记录的 Trace ID，同一对象上的 `turn_id` 与 Attempt 的 `attempt` 标明这条链路属于哪一次执行；`panes.workbench.range` 使用工作台已选时段，未选时保留该请求自己的起止。返回请求详情保留 `selected_turn`。Grafana 仍按 Trace ID 打开这条 Trace，其中包含 `benchmark.turn` 与 `benchmark.attempt` Span。
+
+Session 不是 Grafana 变量。请求页的会话 ID 只筛选工作台里的请求记录，深链不写 `var-session`。看板按 Run、Trial 和时段查看。
+
+没有 `grafana_url`，或诊断已超出七天保留期时，不挂载 iframe，并写明不可用原因。`:8088` 上的正式 Run、请求和汇总仍然可读。Grafana 面板上的 Prometheus `histogram_quantile` 分位数是估算，不是验收数字。
+
 交互式终端可直接运行 `uv run --extra observation perf-benchmark run /tmp/my-benchmark.yaml --tui`。
 这会自动开启基础 Observer，在独立 Rich 进程显示 SQLite 已提交请求计数、正式指标点和低频资源诊断；
 `q` 只关闭界面，`Ctrl+C` 取消 Run。配置了 `observation.targets.gpu` 时按 `g` 查看 GPU，
@@ -685,7 +706,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 官方 P50 / P90 / P95 / P99 在 SQLite，工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数做验收或门禁。
 
-没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。详见 [5. 查看结果](#5-查看结果)。
+没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
 
 ### 为什么 Trace 为空
 

@@ -15,7 +15,7 @@ import {
   type Settings,
 } from "../api";
 import { ErrorMessage, State } from "../components";
-import DiagnosticFrame from "../DiagnosticFrame";
+import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import RunSwitcher from "../RunSwitcher";
 import TimeRangeForm from "../TimeRangeForm";
 import TracePane from "../TracePane";
@@ -95,6 +95,7 @@ export default function RunDetail({
         relative,
         Intl.DateTimeFormat().resolvedOptions().timeZone,
         params,
+        id,
       );
   return (
     <div className="run-desk desk-detail-page">
@@ -179,6 +180,7 @@ export default function RunDetail({
             完整看板保留服务、缓存、投机、GPU、客户端与链路诊断。服务、GPU
             和工具自身位于看板的对应分区；日志和性能分析可单独展开。
           </p>
+          <DiagnosticScopeNote sessionId={query.session_id || undefined} />
           <DiagnosticFrame
             url={diagnosticUrl}
             title="运行监控"

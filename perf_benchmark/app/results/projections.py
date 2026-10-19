@@ -244,11 +244,11 @@ def request_view(row, clock, slow_seconds=10):
                          if key.endswith("_ns") and value is not None]
     output["trace_url"] = None
     if trace:
-        pane = {
-            "datasource": "tempo",
-            "queries": [{"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
-                         "queryType": "traceql", "query": output["trace_id"]}],
-        }
+        query = {"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
+                 "queryType": "traceql", "query": output["trace_id"], "turn_id": output["turn_id"]}
+        if output.get("attempt") is not None:
+            query["attempt"] = output["attempt"]
+        pane = {"datasource": "tempo", "queries": [query]}
         if output["start_ms"] is not None and output["end_ms"] is not None:
             pane["range"] = {"from": str(output["start_ms"]), "to": str(output["end_ms"])}
         output["trace_url"] = "/explore?" + urlencode({

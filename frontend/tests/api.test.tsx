@@ -272,9 +272,68 @@ describe("bounded HTTP and exact presentation", () => {
         range: { from: "100", to: "200" },
       },
     });
+    expect(trace.searchParams.has("var-session")).toBe(false);
     expect(
       grafanaLink("https://host/grafana", "/explore?panes=invalid"),
     ).toBeUndefined();
+    const allTrials = new URL(
+      grafanaLink(
+        "https://host/grafana",
+        "/d/perf-run?var-run=other&var-trial=old&var-session=s&from=1&to=2",
+        "Asia/Shanghai",
+        new URLSearchParams({ from: "9", to: "10", session_id: "s" }),
+        "run",
+      )!,
+    );
+    expect(allTrials.pathname).toBe("/grafana/d/perf-run");
+    expect(Object.fromEntries(allTrials.searchParams)).toMatchObject({
+      "var-run": "run",
+      "var-trial": "$__all",
+      from: "9",
+      to: "10",
+      timezone: "Asia/Shanghai",
+    });
+    expect(allTrials.searchParams.has("var-session")).toBe(false);
+    expect(allTrials.searchParams.has("session_id")).toBe(false);
+    const traced = new URL(
+      grafanaLink(
+        "https://host/grafana",
+        "/explore?schemaVersion=1&var-session=s&" +
+          new URLSearchParams({
+            panes: JSON.stringify({
+              workbench: {
+                datasource: "tempo",
+                queries: [
+                  {
+                    query: "abc",
+                    queryType: "traceql",
+                    turn_id: "turn-1",
+                    attempt: 2,
+                  },
+                ],
+                range: { from: "1", to: "2" },
+              },
+            }),
+          }),
+        "Asia/Shanghai",
+        new URLSearchParams({ trial: "t", from: "100", to: "200" }),
+        "run",
+      )!,
+    );
+    expect(Object.fromEntries(traced.searchParams)).toMatchObject({
+      "var-run": "run",
+      "var-trial": "t",
+      from: "100",
+      to: "200",
+      timezone: "Asia/Shanghai",
+    });
+    expect(traced.searchParams.has("var-session")).toBe(false);
+    expect(
+      JSON.parse(traced.searchParams.get("panes")!).workbench,
+    ).toMatchObject({
+      queries: [{ query: "abc", turn_id: "turn-1", attempt: 2 }],
+      range: { from: "100", to: "200" },
+    });
   });
   it("maps Plotly date ranges to UTC independently of the browser timezone", () => {
     expect(plotTime("2026-09-29 07:59:59.125")).toBe(

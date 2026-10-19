@@ -26,6 +26,19 @@ function Frame({ url, title }: { url: string; title: string }) {
   );
 }
 
+export function DiagnosticScopeNote({ sessionId }: { sessionId?: string }) {
+  return (
+    <p
+      className="diagnostic-scope muted"
+      data-diagnostic-scope="run-trial-time"
+    >
+      Grafana 诊断按 Run、Trial 和时段跳转。Session 不是 Grafana
+      变量，会话身份只在工作台请求记录中。
+      {sessionId ? `当前会话：${sessionId}。` : null}
+    </p>
+  );
+}
+
 export default function DiagnosticFrame({
   url,
   title,
