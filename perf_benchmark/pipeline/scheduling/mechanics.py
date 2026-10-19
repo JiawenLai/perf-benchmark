@@ -137,15 +137,24 @@ def stop_plan(settings: Mapping[str, object]) -> StopPlan:
 class RateClock:
     def __init__(self, rate: float, distribution: str, seed: int, *,
                  started_ns: int | None = None, gamma_shape: float = 1.0,
-                 ramp: Mapping[str, float] | None = None):
+                 ramp: Mapping[str, float] | None = None, rampup_duration: float = 0.0):
         self.rate, self.distribution = rate, distribution
         self.random = random.Random(seed)
         self.next_ns = self.started_ns = started_ns
         self.gamma_shape, self.ramp = gamma_shape, ramp
+        self.rampup_duration, self._ramp_index = rampup_duration, 1
         self.lock = asyncio.Lock()
         self.late_arrivals = 0
 
     def interval_ns(self) -> int:
+        # Constant from-zero ramp (GuideLLM e608371f68). Poisson stays on expovariate.
+        if self.distribution == "constant" and self.ramp is None and self.rampup_duration > 0:
+            self._ramp_index += 1
+            index, rate, duration = self._ramp_index, self.rate, self.rampup_duration
+            knee = rate * duration / 2
+            elapsed = ((self.next_ns or 0) - (self.started_ns or 0)) / 1e9
+            target = math.sqrt(2 * index * duration / rate) if index <= knee else duration + (index - knee) / rate
+            return max(1, int((target - elapsed) * 1e9))
         seconds = (
             1.0 / self.rate
             if self.distribution == "constant"
@@ -324,20 +333,28 @@ class StandardTurnStrategy:
             self.plateau_pressure_ns = None
             self.plateau_threshold = None
         self.seed = seed
-        distribution = str(settings.get("arrival_distribution", "constant"))
-        gamma_shape = float(cast(float, settings.get("gamma_shape", 1.0)))
-        ramp = cast(Mapping[str, float] | None, settings.get("arrival_ramp"))
-        session_rate = plan.load_profile.target_session_rate
-        request_rate = plan.load_profile.target_request_rate
+        profile = plan.load_profile
+        distribution = profile.arrival_distribution
+        if distribution == "timeline":
+            distribution = str(settings.get("arrival_distribution", "constant"))
+        gamma_shape = float(profile.gamma_shape or 1.0)
+        ramp = None if profile.ramp_duration_s is None else {
+            "duration_s": profile.ramp_duration_s,
+            "end_multiplier": profile.ramp_end_multiplier,
+        }
+        session_rate, request_rate = profile.target_session_rate, profile.target_request_rate
+        rampup = float(profile.rampup_duration or 0.0) if distribution == "constant" else 0.0
         self.session_clock = (
-            RateClock(session_rate, distribution, seed + 1, started_ns=started_ns, gamma_shape=gamma_shape, ramp=ramp)
+            RateClock(session_rate, distribution, seed + 1, started_ns=started_ns, gamma_shape=gamma_shape,
+                      ramp=ramp, rampup_duration=rampup)
             if session_rate is not None
             else None
         )
         request_clock = (
             self.session_clock
             if reuse_session_arrival
-            else RateClock(request_rate, distribution, seed + 2, started_ns=started_ns, gamma_shape=gamma_shape, ramp=ramp)
+            else RateClock(request_rate, distribution, seed + 2, started_ns=started_ns,
+                           gamma_shape=gamma_shape, ramp=ramp, rampup_duration=rampup)
             if request_rate is not None
             else None
         )

@@ -22,6 +22,7 @@ class LoadProfile:
     gamma_shape: float | None = None
     ramp_duration_s: float | None = None
     ramp_end_multiplier: float | None = None
+    rampup_duration: float | None = None  # GuideLLM e608371f68; not guidellm==0.8.1
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, str) or not self.mode:
@@ -40,6 +41,7 @@ class LoadProfile:
             raise ValueError("ramp requires both duration and end multiplier")
         positive_number(self.ramp_duration_s, "ramp_duration_s", optional=True)
         positive_number(self.ramp_end_multiplier, "ramp_end_multiplier", optional=True)
+        positive_number(self.rampup_duration, "rampup_duration", optional=True, allow_zero=True)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,33 +1,45 @@
-from perf_benchmark.core.validation import positive_int, positive_number
+from collections.abc import Mapping
+from time import perf_counter_ns
 from typing import cast
 
+from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.contracts.facts import LoadProfile, ResourceLimits
 from perf_benchmark.pipeline.contracts.scheduler import TrialPlan
 from perf_benchmark.pipeline.scheduling.mechanics import (
     SchedulerBase,
     StandardTurnStrategy,
     parse_common_settings,
+    run_workload,
     stop_plan,
 )
-from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
+from perf_benchmark.plugins import register_plugin
+from perf_benchmark.plugins.scheduler.single_turn_open_loop.guidellm import (
+    apply_prefetch,
+    open_sessions,
+    parse_guidellm_settings,
+    run_guidellm_sweep,
+)
 
 
 def validate(settings):
+    sweep = settings.get("sweep") if isinstance(settings, Mapping) else None
+    if isinstance(sweep, Mapping) and sweep.get("kind") == "guidellm":
+        return parse_guidellm_settings(settings, _validate)
     return parse_sweep(settings, _validate, ['max_concurrency', 'request_rate'])
 
 
 def _validate(settings):
     settings = parse_common_settings(
         settings,
-        allowed={"request_rate", "max_pending_requests", "max_concurrency"},
+        allowed={"request_rate", "max_pending_requests", "max_concurrency", "prefetch"},
         open_loop=True,
     )
     positive_number(settings.get("request_rate"), "request_rate")
     positive_int(settings.get("max_pending_requests"), "max_pending_requests")
     if cast(int | None, settings.get("max_concurrency")) is not None:
         positive_int(settings["max_concurrency"], "max_concurrency")
-    return settings
+    return apply_prefetch(settings)
 
 
 @register_plugin(
@@ -43,6 +55,20 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
         return StandardTurnStrategy(
             self.settings, plan, started_ns, seed=seed, reuse_session_arrival=True,
         )
+
+    async def execute_plan(self, plan, trials, ctx):
+        strategy = self.create_strategy(plan, perf_counter_ns(), seed=ctx.seed)
+        async with trials.open(plan, strategy) as execution:
+            execution.sessions = await open_sessions(execution.sessions, self.settings, plan)
+            await run_workload(execution, strategy, plan, ctx, expected_turns=self.expected_turns)
+        return execution
+
+    async def schedule(self, trials, ctx):
+        sweep = self.settings.get("sweep")
+        if isinstance(sweep, Mapping) and sweep.get("kind") == "guidellm":
+            await run_guidellm_sweep(self, trials, ctx)
+            return
+        await super().schedule(trials, ctx)
 
     def trial_plan(self, settings):
         maximum = cast(int | None, settings.get("max_concurrency"))

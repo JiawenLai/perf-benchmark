@@ -654,6 +654,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - M2 场景包（Chat / LongBench / Embedding+Rerank）：[m2-scenario-packs.md](m2-scenario-packs.md)
 - 稳态压力与全窗口 / 稳态窗口：[steady-state-pressure.md](steady-state-pressure.md)
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
+- GuideLLM prefetch 与 sweep rampup（`a50aefb994` / `e608371f68`，不是 `guidellm==0.8.1`）：[guidellm-prefetch-rampup.md](guidellm-prefetch-rampup.md)
 - 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)。`run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 request goodput 与 per-SLO attainment（SGLang #43967）；不传则输出不变，也不改 TTFT / ITL / TPOT / E2E 公式。
 - 离线请求分析：[request-analysis.md](request-analysis.md)
 - Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)

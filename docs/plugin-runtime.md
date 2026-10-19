@@ -540,6 +540,14 @@ Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于�
 线性提高到两倍，之后保持两倍；两个开环时钟各按自身初始速率变化。实现按积分速率求解
 下次绝对到达时刻，因此跨 ramp 终点不会丢失间隔面积。上述设置写入 typed LoadProfile。
 
+`single-turn-open-loop` 的 `prefetch` 默认 `0`，按身份返回数据集，不在测量时钟前缓冲。
+正整数 N 按 request node 缓冲，跨过 N 的 graph 整图保留；`all` / `-1` 只物化有限数据集，
+无限源或 `on_exhausted: cycle` 且没有 `session_count` 的运行在迭代前拒绝；`start` 只取
+启动并发，不走完无限迭代器。`sweep.kind: guidellm` 的 throughput 与插值 constant 步继承
+`rampup_duration`；Poisson 步仍为 0，公共 Poisson 间隔公式不变。上游 pin 为 GuideLLM
+`a50aefb994`（#1280）和 `e608371f68`（#1288），不是 PyPI `guidellm==0.8.1`。见
+[guidellm-prefetch-rampup.md](guidellm-prefetch-rampup.md)。
+
 ## causal 与应用准备入口
 
 `Turn.causal` 在 Normalization/Arrow/PreparedCorpus 中保存冻结 `CausalNode`、`Dependency`。

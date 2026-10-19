@@ -333,6 +333,8 @@ pipeline:
     # values+slo 可逐点检查指定档位并记录最大达标值；不提前因 SLO 失败停止，也不插入新的并发点。
     # search+slo 才会自适应选择中间点并复测边界；与 values 互斥。
     # 可直接运行的固定点 SLO 示例见 scenarios/01–03，自适应搜索见 scenarios/09–11，均开启 Observation。
+    # GuideLLM 式 prefetch 与 kind: guidellm 多阶段 sweep 见 docs/guidellm-prefetch-rampup.md。
+    # prefetch 默认 0；all/-1 只用于有限数据集。那条 sweep 不是下面的 axis/values 搜索。
     # 以下块放入 scheduler.settings；删除同 settings 中与 axis 同名的固定参数。
     # 单轮闭环支持轴：max_concurrency。
     # 多轮闭环支持轴：max_concurrency | max_active_sessions。

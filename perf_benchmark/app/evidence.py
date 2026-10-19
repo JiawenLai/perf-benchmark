@@ -65,11 +65,13 @@ def conditions(config, declarations, base_dir: Path | None = None):
     # Input-independent load controls are compared explicitly; arbitrary request bodies stay out.
     load_keys = {"max_concurrency", "max_active_sessions", "request_rate", "session_rate", "max_pending_requests",
                  "max_pending_sessions", "stop", "on_exhausted", "arrival_distribution", "arrival_gamma_shape",
-                 "arrival_ramp", "repetitions", "validity", "time_scale"}
+                 "arrival_ramp", "prefetch", "repetitions", "validity", "time_scale"}
     add("load", {k: scheduling[k] for k in load_keys if k in scheduling})
     add("scheduler.unverified_fields", sorted(set(scheduling) - load_keys - {"sweep"}), "declared")
     sweep = scheduling.get("sweep", {})
-    add("sweep", {k: sweep[k] for k in ("axis", "values", "search", "slo", "validity") if k in sweep})
+    add("sweep", {k: sweep[k] for k in (
+        "axis", "values", "search", "slo", "validity", "kind", "sweep_size", "strategy_type", "rampup_duration",
+    ) if k in sweep})
     for key in ("deployment", "cache", "quantization", "template"):
         value = declarations.get(key)
         if value is not None and (not isinstance(value, str) or not value):

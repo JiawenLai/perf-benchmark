@@ -3,6 +3,9 @@
 四个 single-turn / multi-turn、open-loop / closed-loop Scheduler 均支持 `settings.sweep`。
 普通运行保持标量参数；扫描轴不能同时在 settings 中重复声明。旧 `max_concurrency: [1, 2]`
 已删除，改用 `sweep: {axis: max_concurrency, values: [1, 2]}`。
+`sweep.kind: guidellm` 是另一条多阶段序列（同步、吞吐、再插值 constant 或 Poisson），不走 axis/search。
+`rampup_duration` 传给 throughput 和 constant 步；Poisson 步保持 0。见
+[GuideLLM prefetch 与 sweep rampup](guidellm-prefetch-rampup.md)。
 
 ```yaml
 pipeline:
