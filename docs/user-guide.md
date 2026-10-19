@@ -16,7 +16,7 @@
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
-- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。它不发压。
+- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。默认命令不发压。只有本机显式加上 `--config-root` 时，`#/control` 才能选择已有 YAML 并启动 CLI；标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务)。
 - Observation 平台：可选诊断。`deploy/observation` 提供 Prometheus、Tempo、Loki、Pyroscope 和 Grafana；浏览器路径是同源 `/grafana/`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
@@ -413,8 +413,12 @@ uv run perf-benchmark results serve \
   --port 8088
 ```
 
-它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
+它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总。上面这条命令不带 `--config-root`，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
 打开 `http://127.0.0.1:8088/#/runs` 浏览 Run、请求、曲线及比较。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
+
+未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动立刻返回的是进程句柄，不是 Run ID；Saver 写出可读身份后，jobs 才填入 `run_id`，「查看测试结果」进入 `#/runs/<run_id>`。关闭网页不取消 Run；取消发送 SIGINT。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
+
+标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。
 
 ## 6. Observation 与 Trace
 
@@ -607,7 +611,7 @@ docker exec -it perf-benchmark bash
 perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 ```
 
-部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。
+部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。标准工作台不能代替这条命令：`results` 服务没有 `--config-root`，结果目录在该容器里只读，`#/control` 只作只读查看，不会启动 Run。
 
 ### 7.6 停止
 

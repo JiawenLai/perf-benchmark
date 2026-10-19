@@ -1,4 +1,6 @@
 from pathlib import Path
+import signal
+import sys
 
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
@@ -99,6 +101,67 @@ async def test_unreadable_job_identity_preserves_handles_and_cancellation(tmp_pa
 def test_public_navigation_url_rejects_credentials_and_ambiguous_addresses(tmp_path, value):
     with pytest.raises(ValueError, match='grafana-url'):
         create_app(tmp_path, grafana_url=value)
+
+
+async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp_path, monkeypatch):
+    import perf_benchmark.app.control as module
+    from perf_benchmark.app.control import CONTROL
+
+    class Process:
+        returncode = None
+        signal = None
+        def send_signal(self, sig): self.signal = sig
+        async def wait(self): return 0
+
+    processes, commands = [], []
+    async def spawn(*args, **kwargs):
+        commands.append((args, kwargs))
+        process = Process()
+        processes.append(process)
+        return process
+    monkeypatch.setattr(module.asyncio, 'create_subprocess_exec', spawn)
+    config, results = tmp_path / 'configs', tmp_path / 'results'
+    config.mkdir()
+    results.mkdir()
+    (config / 'nested').mkdir()
+    (config / 'nested' / 'other.yml').write_text('name: other\n')
+    (config / 'notes.txt').write_text('not a run\n')
+    (config / 'run.yaml').write_text('pipeline:\n  saver:\n    settings:\n      path: /tmp/original.sqlite\n')
+    app = create_app(results, config_root=config)
+    assert app[CONTROL].limit == 8
+    async with TestClient(TestServer(app)) as client:
+        listed = await client.get('/api/control/configs')
+        assert await listed.json() == {'configs': ['nested/other.yml', 'run.yaml']}
+        plain = await client.post('/api/control/start', data=b'config=run.yaml',
+                                  headers={'Content-Type': 'text/plain'})
+        assert plain.status == 415
+        missing = await client.post('/api/control/start', json={'config': 'missing.yaml'})
+        assert missing.status == 400 and 'existing YAML' in await missing.text()
+        base = client.make_url('/')
+        started = await client.post('/api/control/start', json={'config': 'run.yaml'},
+                                    headers={'Origin': f'{base.scheme}://{base.host}:{base.port}'})
+        assert started.status == 200
+        body = await started.json()
+        assert set(body) == {'id'}
+        handle = body['id']
+        jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
+        database = str(results.resolve() / (handle + '.sqlite'))
+        assert jobs == [{'id': handle, 'config': 'run.yaml', 'sqlite': database,
+                         'process_state': 'running', 'exit_code': None, 'run_id': None}]
+        assert processes[0].signal is None and processes[0].returncode is None
+        command, options = commands[0]
+        assert command == (sys.executable, '-m', 'perf_benchmark', 'run',
+                           str((config / 'run.yaml').resolve()), '--output-database', database)
+        assert 'original.sqlite' not in ' '.join(command)
+        assert options['stdout'] is module.asyncio.subprocess.DEVNULL
+        for _ in range(7):
+            assert (await client.post('/api/control/start', json={'config': 'run.yaml'})).status == 200
+        full = await client.post('/api/control/start', json={'config': 'run.yaml'})
+        assert full.status == 429 and 'limit' in await full.text()
+        assert len(processes) == 8
+        replacement = create_app(results, config_root=config)
+        assert replacement[CONTROL].jobs == {} and replacement[CONTROL].limit == 8
+    assert all(process.signal == signal.SIGINT for process in processes)
 
 
 def test_release_static_assets_are_declared():

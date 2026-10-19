@@ -1,5 +1,6 @@
 import asyncio
 import json
+import signal
 from types import SimpleNamespace
 
 from aiohttp import web
@@ -251,12 +252,17 @@ async def test_control_is_bounded_and_only_launches_existing_yaml(tmp_path, monk
     path.write_text('pipeline: {}')
     class Process:
         returncode = None
-        def send_signal(self, sig): self.returncode = 0
+        signal = None
+        def send_signal(self, sig):
+            self.signal = sig
+            self.returncode = 0
         async def wait(self): return self.returncode
-    launched = []
+    launched, spawned = [], []
     async def spawn(*args, **kwargs):
         launched.append(args)
-        return Process()
+        process = Process()
+        spawned.append(process)
+        return process
     monkeypatch.setattr(module.asyncio, 'create_subprocess_exec', spawn)
     control = RunControl(tmp_path, tmp_path, limit=1)
     first = await control.start('run.yaml')
@@ -266,9 +272,11 @@ async def test_control_is_bounded_and_only_launches_existing_yaml(tmp_path, monk
     second = await control.start('run.yaml')
     assert first != second and len(control.jobs) == 1
     assert '--output-database' in launched[0]
-    with pytest.raises((ValueError, FileNotFoundError)):
+    with pytest.raises(ValueError, match='existing YAML'):
         await control.start('../outside.yaml')
     await control.close()
+    assert all(process.signal == signal.SIGINT for process in spawned)
+    assert control.jobs == {}
 
 
 async def test_control_http_rejects_cross_origin(tmp_path, monkeypatch):

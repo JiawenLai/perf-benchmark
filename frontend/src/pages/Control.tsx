@@ -34,13 +34,10 @@ export default function Control({ settings }: { settings?: Settings }) {
           <h1>启动测试</h1>
         </div>
       </header>
-      <div className="notice">
-        测试启动后，关闭网页仍会继续运行。取消测试后，已经产生的结果仍可查看。
-      </div>
       {!enabled ? (
-        <Panel title="当前工作台用于查看结果">
+        <Panel title="当前为只读查看">
           <p>
-            当前部署没有开放网页启动或取消测试，仍可查看测试结果、请求明细和结果比较。
+            当前部署没有开放网页启动或取消测试，不能从这里开跑。仍可查看测试结果、请求明细和结果比较。
           </p>
           <p className="muted">
             如需从网页启动测试，请联系管理员准备测试配置并开启网页启动功能。
@@ -49,6 +46,9 @@ export default function Control({ settings }: { settings?: Settings }) {
         </Panel>
       ) : (
         <>
+          <div className="notice">
+            测试启动后，关闭网页仍会继续运行。取消测试后，已经产生的结果仍可查看。
+          </div>
           <ErrorMessage error={configs.error} />
           <ErrorMessage error={jobs.error} />
           <ErrorMessage error={action.error} />
@@ -56,7 +56,7 @@ export default function Control({ settings }: { settings?: Settings }) {
             <div role="status" className="notice">
               {action.variables?.endpoint === "cancel"
                 ? "取消请求已处理，请查看下方测试状态。"
-                : "启动请求已处理，请查看下方测试列表。"}
+                : "启动请求已处理。返回的 id 是进程句柄，不是测试任务编号。请查看下方测试列表。"}
               <details>
                 <summary>查看操作详情</summary>
                 <Json value={action.data} />
@@ -97,7 +97,10 @@ export default function Control({ settings }: { settings?: Settings }) {
           </Panel>
           <Panel title="已启动的测试">
             <p className="muted">
-              这里显示当前工作台启动的测试。结果开始保存后会出现“查看测试结果”。测试是否成功、是否已取消，请以结果页为准。
+              这里显示当前工作台启动的测试。启动返回的 id
+              是进程句柄，不是测试任务编号。结果开始保存后才会出现
+              run_id，并可点「查看测试结果」进入
+              #/runs/该编号。测试是否成功、是否已取消，请以结果页为准。
             </p>
             {jobs.data &&
               (jobs.data.jobs.length === 0 ? (

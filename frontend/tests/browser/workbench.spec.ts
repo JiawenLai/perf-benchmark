@@ -1108,7 +1108,7 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   ).toBeVisible();
   await page.getByRole("link", { name: "启动测试" }).click();
   await expect(
-    page.getByRole("heading", { name: "当前工作台用于查看结果" }),
+    page.getByRole("heading", { name: "当前为只读查看" }),
   ).toBeVisible();
   await page.goto("/#/compare?baseline=edges-64&candidate=varied-100000");
   await page.getByRole("button", { name: "比较结果" }).click();

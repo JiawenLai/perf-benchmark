@@ -1,0 +1,136 @@
+import { afterEach, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HashRouter } from "react-router-dom";
+import Control from "../src/pages/Control";
+import type { Settings } from "../src/api";
+
+const clients: QueryClient[] = [];
+afterEach(() => {
+  cleanup();
+  clients.forEach((client) => client.clear());
+  clients.length = 0;
+  vi.unstubAllGlobals();
+});
+
+function renderControl(settings?: Settings) {
+  const fetch = vi.fn(async (url: URL) => {
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        headers: { "Content-Type": "application/json" },
+      });
+    if (String(url).endsWith("/api/control/configs")) {
+      return json({ configs: ["nested/run.yaml"] });
+    }
+    if (String(url).endsWith("/api/control/start")) {
+      return json({ id: "handle-new" });
+    }
+    if (String(url).endsWith("/api/control/cancel")) {
+      return json({ cancel_requested: true });
+    }
+    return json({
+      jobs: [
+        {
+          id: "handle-1",
+          config: "nested/run.yaml",
+          process_state: "running",
+          run_id: null,
+        },
+        {
+          id: "handle-2",
+          config: "done.yaml",
+          process_state: "exited",
+          run_id: "run-2",
+          exit_code: 0,
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <HashRouter>
+        <Control settings={settings} />
+      </HashRouter>
+    </QueryClientProvider>,
+  );
+  return fetch;
+}
+
+it("shows read-only copy and does not call the control API without config-root", async () => {
+  const fetch = renderControl({
+    control_enabled: false,
+    grafana_url: null,
+  });
+  expect(
+    screen.getByRole("heading", { name: "当前为只读查看" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/不能从这里开跑/)).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "启动测试" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(screen.queryByText(/关闭网页仍会继续运行/)).not.toBeInTheDocument();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("hides start while workbench settings are still unknown", () => {
+  renderControl(undefined);
+  expect(
+    screen.getByRole("heading", { name: "当前为只读查看" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "启动测试" }),
+  ).not.toBeInTheDocument();
+});
+
+it("posts the selected YAML and links #/runs only after run_id exists", async () => {
+  const fetch = renderControl({
+    control_enabled: true,
+    grafana_url: null,
+  });
+  expect(screen.getByText(/关闭网页仍会继续运行/)).toBeInTheDocument();
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  expect(screen.getByText(/id 是进程句柄/)).toBeInTheDocument();
+  const result = screen.getByRole("link", { name: "查看测试结果" });
+  expect(result).toHaveAttribute("href", "#/runs/run-2");
+  expect(screen.getAllByRole("link", { name: "查看测试结果" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "取消测试" }));
+  await waitFor(() =>
+    expect(posted(fetch, "/api/control/cancel")).toEqual({ id: "handle-1" }),
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "nested/run.yaml" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await screen.findByText(/返回的 id 是进程句柄/);
+  expect(posted(fetch, "/api/control/start")).toEqual({
+    config: "nested/run.yaml",
+  });
+});
+
+function posted(fetch: ReturnType<typeof vi.fn>, path: string) {
+  const call = fetch.mock.calls.find(
+    ([url, init]) =>
+      String(url).endsWith(path) &&
+      (init as RequestInit | undefined)?.method === "POST",
+  );
+  const init = call?.[1] as RequestInit | undefined;
+  expect(init?.headers).toMatchObject({ "Content-Type": "application/json" });
+  return JSON.parse(String(init?.body));
+}

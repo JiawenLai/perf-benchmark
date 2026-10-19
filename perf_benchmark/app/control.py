@@ -25,8 +25,12 @@ class RunControl:
                       if path.suffix in {".yaml", ".yml"} and path.is_file() and path.resolve().is_relative_to(self.config_root))
 
     async def start(self, name):
-        path = (self.config_root / name).resolve(strict=True)
-        if not path.is_relative_to(self.config_root) or path.suffix not in {".yaml", ".yml"}:
+        try:
+            path = (self.config_root / name).resolve(strict=True)
+        except FileNotFoundError:
+            raise ValueError("select an existing YAML inside config root") from None
+        if (not path.is_file() or not path.is_relative_to(self.config_root)
+                or path.suffix not in {".yaml", ".yml"}):
             raise ValueError("select an existing YAML inside config root")
         async with self.lock:
             while len(self.jobs) >= self.limit:
