@@ -1,12 +1,18 @@
 import asyncio
 import orjson
 from copy import deepcopy
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
+from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
+    parse_system_prompt_settings,
+    reject_verbatim_system_prompt,
+    resolve_system_prompt,
+)
 from perf_benchmark.runtime.http.request import HttpRequestPlugin
 from perf_benchmark.runtime.http.request import validate_api_keys, validate_extra_body
 from perf_benchmark.core.validation import positive_int, validate_extra_headers
@@ -28,6 +34,8 @@ _SETTING_KEYS = {
     "cache_salt_enabled",
     "connection_scope",
     "verify_ssl",
+    "system_prompt",
+    "system_prompt_file",
 }
 
 
@@ -67,6 +75,7 @@ def validate(settings):
         "cache_salt", "cache_salt_enabled", "stream_options",
     })
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
+    parse_system_prompt_settings(parsed)
     return parsed
 
 
@@ -84,6 +93,25 @@ class OpenAIChatExecutor(HttpRequestPlugin):
             self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat',
         )
 
+    def bind_run_paths(self, base_dir: Path) -> None:
+        """Read system_prompt_file once, before dataset load."""
+        self._system_prompt_base = base_dir
+        self._system_prompt_ready = False
+        self.resolved_system_prompt()
+
+    def resolved_system_prompt(self) -> str | None:
+        if getattr(self, "_system_prompt_ready", False):
+            return self._system_prompt_text
+        self._system_prompt_text = resolve_system_prompt(
+            self.settings, getattr(self, "_system_prompt_base", None),
+        )
+        self._system_prompt_ready = True
+        return self._system_prompt_text
+
+    def validate_loaded_turns(self, context_modes) -> None:
+        """Reject verbatim bodies before any request is admitted."""
+        reject_verbatim_system_prompt(self.resolved_system_prompt(), context_modes)
+
     def settings_for_trial(self, trial: ExecutorTrial):
         settings = thaw_snapshot(self.settings)
         parameters = thaw_snapshot(trial.request_parameters)
@@ -93,6 +121,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         })
         settings["extra_body"] = {**settings["extra_body"], **parameters}
         settings["_trial_id"] = trial.id
+        settings["system_prompt"] = self.resolved_system_prompt()
         return settings
 
     def build_request(self, value, settings):

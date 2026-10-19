@@ -279,6 +279,14 @@ uv run python examples/scenarios/mock_server.py
 uv run perf-benchmark run examples/dataset-headers.yaml
 ```
 
+### 3.6 给结构化 Chat 加一条 system prompt
+
+`openai-chat` 可以用 `system_prompt` 或 `system_prompt_file`（二选一）给每个结构化 Session 的请求加一条 system。这是 AIPerf [#1328](https://github.com/ai-dynamo/aiperf/pull/1328) `3fc7d4c542` 的等价配置，**不在** PyPI `aiperf==0.13.0`。
+
+`recorded` / `live` 会把这段文字放进实际发出的 `messages`。数据集里已经有领先 system 时，两段并成一条，中间空一行，不会发两份。`context_mode=snapshot` 的原样正文（OpenQA、消息快照、单轮 ShareGPT）不会套这个 formatter；只要任意 Turn 是 snapshot，Run 在开始发请求前失败。把 system 写进 trace 正文，或改用 ShareGPT `multi_turn` 这类结构化 Turn。
+
+`openai-responses` 只有 snapshot，没有这项合并。字段、文件路径和 token 估计见 [raw payload 与 system prompt](aiperf-raw-payload-system-prompt.md)。
+
 ## 4. 读懂一份 Run YAML
 
 每份配置都选择固定的八个 Stage：
@@ -655,6 +663,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - 稳态压力与全窗口 / 稳态窗口：[steady-state-pressure.md](steady-state-pressure.md)
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
 - GuideLLM prefetch 与 sweep rampup（`a50aefb994` / `e608371f68`，不是 `guidellm==0.8.1`）：[guidellm-prefetch-rampup.md](guidellm-prefetch-rampup.md)
+- AIPerf raw payload 与 system prompt（[#1328](https://github.com/ai-dynamo/aiperf/pull/1328) / `3fc7d4c542`，不是 `aiperf==0.13.0`）：[aiperf-raw-payload-system-prompt.md](aiperf-raw-payload-system-prompt.md)
 - 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)。`run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 request goodput 与 per-SLO attainment（SGLang #43967）；不传则输出不变，也不改 TTFT / ITL / TPOT / E2E 公式。
 - 离线请求分析：[request-analysis.md](request-analysis.md)
 - Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)

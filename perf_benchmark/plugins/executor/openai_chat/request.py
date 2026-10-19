@@ -12,6 +12,11 @@ from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
+from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
+    VERBATIM_SYSTEM_PROMPT_ERROR,
+    apply_system_profile,
+    merge_system_prompt,
+)
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
 from perf_benchmark.runtime.http.request import merge_extra_body
 
@@ -40,6 +45,9 @@ def build_chat_request(value, settings, headers, cache_salt=None):
     }
     if cache_salt is not None:
         parameters["cache_salt"] = cache_salt
+    system_prompt = settings.get("system_prompt")
+    if not isinstance(system_prompt, str) or not system_prompt.strip():
+        system_prompt = None
     fixed = turn.metadata.get("dataset_output_policy") == "fixed"
     natural = turn.metadata.get("dataset_output_policy") == "natural"
     if natural and extra.get("ignore_eos") is True:
@@ -90,10 +98,13 @@ def build_chat_request(value, settings, headers, cache_salt=None):
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        body = _build_body(parameters, value, bool(extra))
+        merge_out = []
+        body = _build_body(parameters, value, bool(extra), system_prompt, merge_out)
         try:
-            profile = request_profile(value, parameters, body.content_length,
-                                      "salt_sent" if cache_salt else "disabled")
+            profile = apply_system_profile(request_profile(
+                value, parameters, body.content_length,
+                "salt_sent" if cache_salt else "disabled",
+            ), merge_out[0] if merge_out else None)
             spec.request_facts = TurnRequestFacts(effective, metadata, profile)
             return body
         except BaseException:
@@ -144,18 +155,33 @@ def _snapshot_body(
         value.release()
 
 
-def _build_body(parameters, value, check_collision=False) -> PreparedBody:
+def _release_views(segments) -> None:
+    for segment in segments:
+        if isinstance(segment, memoryview):
+            segment.release()
+
+
+def _build_body(parameters, value, check_collision=False, system_prompt=None, merge_out=None):
     turn = value.turn
     if turn.context_mode == "snapshot":
+        if system_prompt:
+            raise ValueError(VERBATIM_SYSTEM_PROMPT_ERROR)
         return _snapshot_body(parameters, turn.request_payload_ref, value.payloads, check_collision)
     messages = attempt_message_segments(value)
+    dropped = ()
     try:
+        if system_prompt:
+            merge = merge_system_prompt(messages, system_prompt)
+            dropped = merge.dropped
+            messages = merge.messages
+            if merge_out is not None:
+                merge_out.append(merge)
         return _request_body(parameters, messages)
     except BaseException:
-        for value in messages:
-            if isinstance(value, memoryview):
-                value.release()
+        _release_views(messages)
         raise
+    finally:
+        _release_views(dropped)
 
 
 def _request_body(

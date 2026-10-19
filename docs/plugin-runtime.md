@@ -172,6 +172,8 @@ Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 需要解析原正文、合并动态字段或处理 live/recorded 上下文时，在 worker thread 执行。
 公共 RequestRuntime 继续拥有 prepare task、取消屏蔽、正文接管与 exactly-once 释放。
 
+`openai-chat` 的 `system_prompt` / `system_prompt_file` 在结构化 `recorded` / `live` 正文里合并为一条 system message，并出现在实际请求体中。任意 `context_mode=snapshot` 的原样正文在 load 阶段（`run.start` 之前）拒绝该配置，避免静默丢弃后仍把 prefix-cache / TTFT 记到服务端没看到的 prompt 上。对齐 AIPerf [#1328](https://github.com/ai-dynamo/aiperf/pull/1328) `3fc7d4c542`，该行为不在 PyPI `aiperf==0.13.0`。`openai-responses` 没有结构化合并，标为 N/A。详见 [raw payload 与 system prompt](aiperf-raw-payload-system-prompt.md)。不改 Observation，也不改 TTFT / ITL / TPOT / E2E 公式。
+
 输出 samples 由原生 `OutputSamples` 持有连续存储，以只读序列交给 Metrics；索引/切片按需构造
 Python tuple，不先为整个响应构造嵌套 Python list。最后一个持有者释放时回收原生存储。
 同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）。memoryview

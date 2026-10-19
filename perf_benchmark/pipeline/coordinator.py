@@ -181,7 +181,10 @@ class Coordinator:
             try:
                 run.prepare()
                 await stages.emit("run.preparing", name=run.name)
+                _bind_executor_paths(ctx)
                 await corpus.prepare(run, ctx, stages)
+                if not ctx.cancellation.is_cancelled():
+                    _reject_verbatim_system_prompt(ctx, corpus)
                 if ctx.cancellation.is_cancelled():
                     run.finish(ctx.cancellation.reason)
                 else:
@@ -286,3 +289,16 @@ class Coordinator:
             raise ValueError("pipeline must be an object")
         if "streaming" in config:
             raise ValueError("streaming configuration is not supported")
+
+
+def _bind_executor_paths(ctx) -> None:
+    bind = getattr(ctx.binding("executor").plugin, "bind_run_paths", None)
+    if bind is not None:
+        bind(ctx.base_dir)
+
+
+def _reject_verbatim_system_prompt(ctx, corpus) -> None:
+    """Fail load, before run.start, when any verbatim turn would drop a system prompt."""
+    check = getattr(ctx.binding("executor").plugin, "validate_loaded_turns", None)
+    if check is not None:
+        check(turn.context_mode for plan in corpus.plans for turn in plan.turns)

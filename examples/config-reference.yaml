@@ -231,6 +231,12 @@ pipeline:
       # 启用 application.preparation 时必须为 true；预热使用另一个盐，结束后不清空服务缓存。
       # 只证明客户端已发送字段，不证明部署服务确实按盐隔离；不得手工放入 extra_body 或 Trial 参数。
       max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；两者皆无则请求失败。
+      # system_prompt: "You are a terse assistant."  # 与 system_prompt_file 互斥；默认不注入。
+      # system_prompt_file: prompts/system.txt       # 相对本 YAML；load 前读一次。UTF-8 原文。
+      # 只对 openai-chat 的 recorded/live 生效，并写入实际 messages 的一条 system。
+      # 任意 context_mode=snapshot 的 Turn 会使 Run 在 start 前失败，避免静默丢掉 prompt。
+      # 出路：把 system 写进 trace 正文，或改用结构化 Turn。Responses 无此合并，见
+      # docs/aiperf-raw-payload-system-prompt.md。对齐 AIPerf #1328 / 3fc7d4c542，不在 aiperf==0.13.0。
       extra_body: {}                   # 默认 {}；增量 JSON 顶层字段，支持服务端自定义键；冲突时报错。
         # model/stream/max_tokens/messages/stream_options 由 Executor 或数据集生成，不能在这里覆盖。
         # temperature: 0.7             # 可选透传；控制采样温度；本工具无固定默认/范围，按目标服务文档填写。
