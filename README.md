@@ -114,7 +114,9 @@ Run/数据库唯一 ID 和缓存隔离密钥继续独立生成，不受 seed 控
 Scheduler 的 `retry`、`cancel` 可分别选择 `model: constant` 固定概率模型，配置独立的
 `probability`，统一使用配置顶层 `seed`。成功后重发使用 `retry.on_status: [succeeded]`，取消的
 `after_outputs` 支持固定值或 `{min: 3, max: 20}` 均匀整数范围。无需修改数据集，
-参见 [概率重发与取消示例](examples/openqa-probability.yaml)。
+参见 [概率重发与取消示例](examples/openqa-probability.yaml)。开环 `prefetch` 与 GuideLLM
+sweep rampup 见 [GuideLLM prefetch 与 rampup](docs/guidellm-prefetch-rampup.md)；Chat
+`system_prompt` 见 [AIPerf raw payload 与 system prompt](docs/aiperf-raw-payload-system-prompt.md)。
 
 Executor settings 配置 model、stream、max_tokens；`extra_headers` 和 `extra_body` 增量添加请求头与 JSON 顶层字段，
 与生成字段冲突时报错。[完整示例](examples/openqa-non-stream.yaml)使用 `request-parameters` Hook，在 `trial.before_start`
@@ -307,8 +309,8 @@ perf-benchmark 的负载构造、协议适配、测量口径和验收设计参�
 | AISBench | [https://github.com/AISBench/benchmark](https://github.com/AISBench/benchmark) | string/tokenid 合成、长度分布、公共前缀，以及厂商协议和稳态发压口径。 |
 | vLLM / bench serve | [https://github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) | Serving benchmark 的请求构造、SSE 事件、服务 token usage、TTFT/TPOT 和 goodput；Responses reasoning 与 Rerank usage 的协议验证样本。Chat streamed output 对齐 #62341（`dcf8158cdc`）。PyPI `vllm==0.32.0` 与 `rust/src/bench`（止于 2026-10-06）仍把 content-free `choices` 帧算作输出。 |
 | SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。`--goodput` 对齐 `benchmark/goodput.py` #43967（`3671503e44`，不在 `sglang==0.5.22`）。 |
-| GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。 |
-| AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。AgentX SPAWN sticky 对齐 #1567（`d1f80b6f04`）：子会话用自己的 correlation id，不是 FORK。 |
+| GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。prefetch 与 sweep rampup 对齐 #1280（`a50aefb994`）和 #1288（`e608371f68`），不是 `guidellm==0.8.1`。 |
+| AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。AgentX SPAWN sticky 对齐 #1567（`d1f80b6f04`）：子会话用自己的 correlation id，不是 FORK。raw payload 与 system prompt 对齐 #1328（`3fc7d4c542`，不是 `aiperf==0.13.0`）。 |
 | EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。 |
 | vllm-bench | [https://github.com/vllm-project/vllm-bench](https://github.com/vllm-project/vllm-bench) | Rust 压测客户端、到达控制，以及相同负载下的客户端开销校准。复现入口：`uv run python -m benchmarks.client_overhead`。 |
 
