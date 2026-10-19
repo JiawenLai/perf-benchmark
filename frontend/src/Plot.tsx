@@ -111,7 +111,11 @@ export default function Plot({
         traces.push({
           ...(chartType === "bar"
             ? { type: "bar" as const }
-            : { type: "scatter" as const, mode: "lines+markers" as const }),
+            : {
+                type: "scatter" as const,
+                mode: "lines+markers" as const,
+                connectgaps: false,
+              }),
           name:
             points[0]?.statistic != null
               ? `${points[0].statistic === "am" ? "Mean" : /^p\d+$/.test(text(points[0].statistic)) ? text(points[0].statistic).toUpperCase() : statisticLabel(text(points[0].statistic))} · ${scopeLabels?.[text(points[0].scope_id)] ?? text(points[0].scope_id)}`
@@ -123,7 +127,6 @@ export default function Plot({
           y: points.map((r) =>
             r.availability === "available" ? numeric(r.value) : null,
           ),
-          connectgaps: false,
           customdata: points.map((r) => [
             text(r.unit),
             text(r.basis),
@@ -223,7 +226,7 @@ export default function Plot({
   }, [onRange]);
   // Keep the listener installed by Plotly current without rebuilding the figure.
   const relayout = useCallback((event: PlotRelayoutEvent) => {
-    const bounds = event["xaxis.range"];
+    const bounds = "xaxis.range" in event ? event["xaxis.range"] : undefined;
     const from = Array.isArray(bounds) ? bounds[0] : event["xaxis.range[0]"];
     const to = Array.isArray(bounds) ? bounds[1] : event["xaxis.range[1]"];
     if (rangeCallback.current && from != null && to != null) {

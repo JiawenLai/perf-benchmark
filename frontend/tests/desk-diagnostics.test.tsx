@@ -10,7 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import DeskDiagnostics from "../src/DeskDiagnostics";
+import DeskDiagnostics, { type MonitorDocument } from "../src/DeskDiagnostics";
 
 let visibility: (visible: boolean) => void;
 const clients: QueryClient[] = [];
@@ -75,7 +75,11 @@ const topData = {
     },
   ],
 };
-const monitorData = {
+const monitorData: MonitorDocument = {
+  from_ms: 100,
+  to_ms: 200,
+  step_ms: 100,
+  evaluation_count: 2,
   items: [
     {
       group: "client",
@@ -83,25 +87,76 @@ const monitorData = {
       state: "available",
       series: [
         {
+          series_id: "host-rss",
           metric: "rss_bytes",
           name: "RSS",
           value: 1048576,
           unit: "bytes",
           labels: { process: "host" },
-          state: "available",
+          identity: { process: "host", metric: "rss_bytes" },
+          state: "fresh",
+          reason: null,
+          sample_time_basis: "collector_sample",
+          max_age_ms: 4000,
+          last_observation: {
+            value: 1048576,
+            sample_at_ms: 200,
+            evaluated_at_ms: 200,
+          },
           points: [
-            { time: 100, value: 0 },
-            { time: 200, value: 1048576 },
+            {
+              evaluated_at_ms: 100,
+              value: 0,
+              sample_at_ms: 100,
+              availability: "available",
+              reason: null,
+              state: "fresh",
+            },
+            {
+              evaluated_at_ms: 200,
+              value: 1048576,
+              sample_at_ms: 200,
+              availability: "available",
+              reason: null,
+              state: "fresh",
+            },
           ],
         },
         {
+          series_id: "host-loop-lag",
           metric: "loop_lag_seconds",
           name: "事件循环延迟",
-          value: 0.004,
+          value: null,
           unit: "s",
           labels: { process: "host" },
+          identity: { process: "host", metric: "loop_lag_seconds" },
           state: "stale",
-          points: [{ time: 100, value: 0.004 }],
+          reason: "stale",
+          sample_time_basis: "prometheus_sample",
+          max_age_ms: 50,
+          last_observation: {
+            value: 0.004,
+            sample_at_ms: 100,
+            evaluated_at_ms: 100,
+          },
+          points: [
+            {
+              evaluated_at_ms: 100,
+              value: 0.004,
+              sample_at_ms: 100,
+              availability: "available",
+              reason: null,
+              state: "fresh",
+            },
+            {
+              evaluated_at_ms: 200,
+              value: null,
+              sample_at_ms: 100,
+              availability: "unavailable",
+              reason: "stale",
+              state: "stale",
+            },
+          ],
         },
       ],
     },
@@ -197,7 +252,7 @@ describe("Desk diagnostics", () => {
     await screen.findByRole("list", { name: "所选范围 E2E 最慢请求" });
     expect(screen.getByText("2,000 ms")).toBeTruthy();
     expect(screen.getByText("1 MiB")).toBeTruthy();
-    expect(screen.getByText("4 ms")).toBeTruthy();
+    expect(screen.getByText(/上次观测 4 ms/)).toBeTruthy();
     expect(screen.getByText("监控后端不可达")).toBeTruthy();
     expect(screen.getByText("超出七天诊断保留期")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "监控采集未配置" })).toBeNull();
@@ -322,5 +377,195 @@ describe("Desk diagnostics", () => {
         .getByRole("link", { name: /Trial 1 \/ Session 1 \/ Turn 1，E2E/ })
         .getAttribute("title"),
     ).toContain("Trial 1 / Session 1 / Turn 1");
+  });
+
+  it("keeps both hosts with GPU 0 visible when the metric matches and UUID is optional", async () => {
+    const data = structuredClone(monitorData);
+    data.items[2] = {
+      group: "gpu",
+      name: "GPU",
+      state: "available",
+      series: ["node-a:9400", "node-b:9400"].map((instance, i) => ({
+        ...data.items[0].series[0],
+        series_id: `gpu-${instance}-0`,
+        metric: "DCGM_FI_DEV_GPU_UTIL",
+        name: "GPU 利用率",
+        unit: "%",
+        value: i * 80,
+        labels: { instance, gpu: "0" },
+        identity: {
+          instance,
+          gpu: "0",
+          ...(i === 0 ? { UUID: "GPU-optional" } : {}),
+        },
+        sample_time_basis: "prometheus_sample",
+        max_age_ms: 15000,
+        last_observation: {
+          value: i * 80,
+          sample_at_ms: 200,
+          evaluated_at_ms: 200,
+        },
+        points: data.items[0].series[0].points.map((point) => ({
+          ...point,
+          value: i * 80,
+        })),
+      })),
+    };
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    await within(panel).findByText("node-a:9400 · GPU 0");
+    expect(within(panel).getByText("node-b:9400 · GPU 0")).toBeTruthy();
+    expect(within(panel).getByText("0 %")).toBeTruthy();
+    expect(within(panel).getByText("80 %")).toBeTruthy();
+    expect(within(panel).getAllByRole("img")).toHaveLength(2);
+    expect(panel.textContent).not.toContain("部分系列");
+  });
+
+  it("keeps the full time range, breaks missing and stale intervals, and retains isolated zero points", async () => {
+    const data = structuredClone(monitorData);
+    data.from_ms = 100;
+    data.to_ms = 700;
+    data.step_ms = 100;
+    data.evaluation_count = 7;
+    const series = data.items[0].series[0];
+    series.state = "unknown";
+    series.reason = "missing_sample";
+    series.value = null;
+    series.last_observation = {
+      value: 0,
+      sample_at_ms: 500,
+      evaluated_at_ms: 500,
+    };
+    series.points = [null, 0, 1048576, null, 0, null, null].map((value, i) => ({
+      evaluated_at_ms: (i + 1) * 100,
+      sample_at_ms: value === null ? null : (i + 1) * 100,
+      value,
+      availability: value === null ? "unavailable" : "available",
+      reason: value === null ? "missing_sample" : null,
+      state: value === null ? "unknown" : "fresh",
+    }));
+    // A numerical value on a stale point must also break the line.
+    series.points[3] = {
+      evaluated_at_ms: 400,
+      value: 1048576,
+      sample_at_ms: 100,
+      availability: "unavailable",
+      reason: "stale",
+      state: "stale",
+    };
+    data.items[0].series = [series];
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    const plot = await screen.findByRole("img", {
+      name: /RSS · host趋势，可用查询点 3\/7/,
+    });
+    expect(plot.querySelectorAll("polyline")).toHaveLength(1);
+    expect(plot.querySelectorAll("circle")).toHaveLength(2);
+    expect(plot.querySelector("polyline")?.getAttribute("points")).toBe(
+      "22,30 41,30 41,4",
+    );
+    expect(plot.querySelectorAll("circle")[1].getAttribute("cx")).toBe("79");
+    expect(screen.getByText(/上次观测 0 MiB/)).toBeTruthy();
+    const row = plot.closest(".desk-resource-row")!;
+    expect(row.querySelector("strong")?.textContent).toBe("—");
+    expect(row.getAttribute("title")).toContain("不是原始采样覆盖率");
+  });
+
+  it("does not count repeated source timestamps as newly collected samples", async () => {
+    const data = structuredClone(monitorData);
+    data.items[0].series = [
+      {
+        ...data.items[0].series[0],
+        points: data.items[0].series[0].points.map((point) => ({
+          ...point,
+          value: 1048576,
+          sample_at_ms: 100,
+        })),
+      },
+    ];
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    const plot = await screen.findByRole("img", { name: /可用查询点 2\/2/ });
+    expect(plot.getAttribute("aria-label")).not.toContain("样本");
+    expect(plot.closest(".desk-resource-row")?.getAttribute("title")).toContain(
+      "不是原始采样覆盖率",
+    );
+  });
+
+  it("shows an explicit reason and no chart for unknown source time", async () => {
+    const data = structuredClone(monitorData);
+    const series = data.items[0].series[0];
+    series.state = "unknown";
+    series.value = null;
+    series.reason = "unmatched_sample";
+    series.last_observation = null;
+    series.points = series.points.map((point) => ({
+      ...point,
+      value: null,
+      sample_at_ms: null,
+      availability: "unavailable",
+      reason: "unmatched_sample",
+      state: "unknown",
+    }));
+    data.items[0].series = [series];
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    await screen.findByText("数值与来源时间无法匹配");
+    const panel = screen.getByRole("region", { name: "工具自身监控" });
+    expect(within(panel).queryByRole("img")).toBeNull();
+    expect(panel.querySelector("strong")?.textContent).toBe("—");
+    expect(panel.textContent).not.toContain("上次观测");
+  });
+
+  it("hides cached values and charts after a failed monitor refresh", async () => {
+    let failed = false;
+    const fetch = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith("/request-top")) return response(topData);
+      return failed
+        ? new Response('{"reason":"backend_unreachable"}', { status: 503 })
+        : response(monitorData);
+    });
+    const view = setup(fetch);
+    act(() => visibility(true));
+    await screen.findByText("1 MiB");
+    failed = true;
+    await act(() => view.client.refetchQueries({ type: "active" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("1 MiB")).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText(/最后成功查询/)).toBeTruthy();
+  });
+
+  it("does not display the previous range while a different monitor scope is loading", async () => {
+    const fetch = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith("/request-top")) return response(topData);
+      if (url.searchParams.get("trial") === "other")
+        return new Promise<Response>(() => {});
+      return response(monitorData);
+    });
+    const view = setup(fetch);
+    act(() => visibility(true));
+    await screen.findByText("1 MiB");
+    view.scope("trial=other&from=300&to=400");
+    await screen.findAllByText("正在读取资源样本…");
+    expect(screen.queryByText("1 MiB")).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
   });
 });

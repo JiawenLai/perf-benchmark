@@ -8,13 +8,13 @@ import pytest
 pytest.importorskip("opentelemetry.sdk")
 pytest.importorskip("prometheus_client")
 from opentelemetry.sdk.trace.export import SpanExportResult
-from prometheus_client import CollectorRegistry
+from prometheus_client import CollectorRegistry, start_http_server
 
 from perf_benchmark.core.models import RequestMeasurements, TurnMeasurements, LifecycleMeasurements, freeze_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, TraceContext, ResultUpdate, ResultUpdateCursor, ResultUpdatePage
 from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, TurnResultRecord, ScalarMetricRecord
-from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, TraceBuilder
+from perf_benchmark.integrations.observation_export import ResourceCollector, ResultObserver, SpanQueue, Telemetry, TraceBuilder
 
 
 def record(*, status="succeeded", sampled=True, attempt=1, end=5_000_000_000) -> dict[str, Any]:
@@ -362,3 +362,105 @@ async def test_first_span_after_idle_is_exported_by_batch_deadline():
     finally:
         queue.close()
         await asyncio.wait_for(sender, .5)
+
+
+def resource_batch(at_ms, *, complete=True, value=50, membership="known"):
+    return {"sample_started_at_ms": at_ms, "sample_finished_at_ms": at_ms + 10,
+            "groups": {"benchmark": {"membership": membership, "expected_processes": 2,
+                "metrics": {name: {"value": number if complete else None,
+                                   "availability": "available" if complete else "unavailable",
+                                   "reasons": [] if complete else ["process_exited"],
+                                   "observed_processes": 2 if complete else 1}
+                            for name, number in (("cpu_percent", value), ("rss_bytes", 2048))}}}}
+
+
+def test_resource_registry_replaces_values_coverage_and_absent_groups():
+    registry = CollectorRegistry()
+    telemetry = Telemetry(registry)
+    labels = {"process": "benchmark", "metric": "cpu_percent"}
+    telemetry.resources.set_diagnostic_value("saver", "queued", 3)
+    initial = resource_batch(1000)
+    telemetry.resources.replace_process_samples(initial)
+    initial["groups"]["benchmark"]["metrics"]["cpu_percent"]["value"] = 999
+    assert registry.get_sample_value("perf_benchmark_resource", labels) == 50
+    assert registry.get_sample_value("perf_benchmark_resource_sample_unixtime", labels) == 1
+    assert registry.get_sample_value("perf_benchmark_resource_available", labels) == 1
+    assert registry.get_sample_value("perf_benchmark_resource_expected_processes", {"process": "benchmark"}) == 2
+    telemetry.resources.replace_process_samples(resource_batch(2000, complete=False))
+    assert registry.get_sample_value("perf_benchmark_resource", labels) is None
+    assert registry.get_sample_value("perf_benchmark_resource_available", labels) == 0
+    assert registry.get_sample_value("perf_benchmark_resource_sample_unixtime", labels) == 2
+    assert registry.get_sample_value("perf_benchmark_resource_observed_processes", labels) == 1
+    telemetry.resources.replace_process_samples(resource_batch(3000, value=25))
+    assert registry.get_sample_value("perf_benchmark_resource", labels) == 25
+    assert registry.get_sample_value("perf_benchmark_resource_available", labels) == 1
+    assert registry.get_sample_value("perf_benchmark_resource_sample_unixtime", labels) == 3
+    telemetry.resources.replace_process_samples(resource_batch(4000, membership="not_applicable"))
+    for name in ("resource", "resource_available", "resource_sample_unixtime", "resource_observed_processes"):
+        assert registry.get_sample_value("perf_benchmark_" + name, labels) is None
+    assert registry.get_sample_value("perf_benchmark_resource_expected_processes", {"process": "benchmark"}) is None
+    assert registry.get_sample_value("perf_benchmark_resource", {"process": "saver", "metric": "queued"}) == 3
+
+
+def test_resource_scrape_uses_one_generation_during_concurrent_publication():
+    registry, collector = CollectorRegistry(), ResourceCollector()
+    registry.register(collector)
+    collector.replace_process_samples(resource_batch(1000, value=10))
+    scrape = registry.collect()
+    values = next(scrape)
+    assert next(sample.value for sample in values.samples if sample.labels["metric"] == "cpu_percent") == 10
+    collector.replace_process_samples(resource_batch(9000, value=90))
+    old_metadata = {metric.name: metric for metric in scrape}
+    assert all(sample.value == 1 for sample in old_metadata["perf_benchmark_resource_sample_unixtime"].samples)
+    labels = {"process": "benchmark", "metric": "cpu_percent"}
+    assert registry.get_sample_value("perf_benchmark_resource", labels) == 90
+    assert registry.get_sample_value("perf_benchmark_resource_sample_unixtime", labels) == 9
+
+
+def test_resource_collector_rejects_reversed_sampling_intervals():
+    registry, collector = CollectorRegistry(), ResourceCollector()
+    registry.register(collector)
+    batch = resource_batch(2000)
+    batch["sample_finished_at_ms"] = 1999
+    collector.replace_process_samples(batch)
+    labels = {"process": "benchmark", "metric": "cpu_percent"}
+    assert registry.get_sample_value("perf_benchmark_resource", labels) is None
+    assert registry.get_sample_value("perf_benchmark_resource_available", labels) == 0
+
+
+def test_resource_metadata_does_not_accumulate_failure_reasons():
+    registry, collector = CollectorRegistry(), ResourceCollector()
+    registry.register(collector)
+    counts = []
+    for index in range(20):
+        batch = resource_batch(index * 1000, complete=False)
+        batch["groups"]["benchmark"]["metrics"]["cpu_percent"]["reasons"] = [f"detail-{index}"]
+        collector.replace_process_samples(batch)
+        samples = [sample for family in registry.collect() for sample in family.samples]
+        assert all(set(sample.labels) <= {"process", "metric"} for sample in samples)
+        counts.append(len(samples))
+    assert min(counts) == max(counts) == 7
+
+
+async def test_http_scraping_does_not_refresh_a_stalled_process_sample():
+    from aiohttp import ClientSession
+    from prometheus_client.parser import text_string_to_metric_families
+
+    registry, collector = CollectorRegistry(), ResourceCollector()
+    registry.register(collector)
+    collector.replace_process_samples(resource_batch(1000, value=50))
+    http, thread = start_http_server(0, addr="127.0.0.1", registry=registry)
+    try:
+        async with ClientSession() as client:
+            for _ in range(2):
+                async with client.get(f"http://127.0.0.1:{http.server_port}/metrics") as response:
+                    assert response.status == 200
+                    samples = {sample.name: sample.value for metric in text_string_to_metric_families(await response.text())
+                               for sample in metric.samples if sample.labels.get("metric") == "cpu_percent"}
+                assert samples["perf_benchmark_resource"] == 50
+                assert samples["perf_benchmark_resource_sample_unixtime"] == 1
+                assert samples["perf_benchmark_resource_available"] == 1
+    finally:
+        await asyncio.to_thread(http.shutdown)
+        http.server_close()
+        await asyncio.to_thread(thread.join, 1)

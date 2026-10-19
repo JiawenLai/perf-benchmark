@@ -142,7 +142,9 @@ export function multiRunChart(
           marker: {
             color: RESULT_COLORS[index],
             size: 11,
-            symbol: ["circle", "diamond", "square", "triangle-up"][index],
+            symbol: (["circle", "diamond", "square", "triangle-up"] as const)[
+              index
+            ],
             line: { color: "#fffdf8", width: 1 },
           },
           customdata: points.map((cell) => [

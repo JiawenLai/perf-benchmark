@@ -33,6 +33,11 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 区分目标未配置、尚无样本、样本过期和查询失败。可用 `--prometheus-url` 指定查询入口，
 默认 `http://127.0.0.1:9090`。GPU 只属于外部诊断，不写入正式指标。
 
+设备身份固定为 `(instance, gpu)`，UUID 只作可选元数据；两台主机的 GPU 0 不会合并。
+利用率、显存和功耗各自保存来源时间、可用性和原因，逐字段超过 15 秒标为过期。
+缺少身份、冲突 UUID、重复序列与 MIG 实例（`GPU_I_ID`、`GPU_CI_ID`、`GPU_I_PROFILE` 任一非空）明确标为不可用。
+Grafana 使用 `gpu_instance` → `gpu` 编号筛选，设备面板排除 MIG；TUI 显示来源与编号。
+
 在 Run 配置顶层增加以下字段（不是任何 Stage settings）：
 
 ```yaml
@@ -101,8 +106,11 @@ flowchart LR
 只发送低频快照/提交唤醒，以及head-sampled输出诊断。普通通知最多4096字节，输出消息最多32768字节；
 socket发送缓冲32768、接收缓冲65536字节，非阻塞、无新增应用队列。Observer读取已提交正式结果，通知丢失由周期补读覆盖。
 
-CPU/RSS由Observer的psutil在线程中采样，分别报告host、其他workers和Observer；共享页可能重复统计，
-新进程首个CPU区间为未知。主进程每秒读取公开DiagnosticSource冻结快照。Metrics/Saver不向Observer暴露可变writer内部状态。
+CPU/RSS 由 Observer 的 psutil 在线程中采样，分别报告 benchmark、workers、benchmark_total 和 observer；共享页可能重复统计。
+每批记录采样开始/结束墙钟时间，CPU 差分使用 monotonic；每组、每项指标分别记录预期与成功采样进程数量。
+新进程首个 CPU 区间为未知，RSS 独立判断；枚举失败、权限错误、采样中退出或覆盖不完整时总量不可用，不公开部分和。
+成功枚举为空的 workers 是有效零；standalone replay 的 benchmark/workers 为不适用。成员数量不能证明捕获了间隔内已退出的短命进程。
+主进程每秒读取公开 DiagnosticSource 冻结快照。Metrics/Saver 不向 Observer 暴露可变 writer 内部状态。
 Writer queued为当前等待记录，processing为正在处理的批内记录，processed为已处理记录；Saver仅在事务提交后确认。
 容量包含queued和processing。指标处理与保存记录数不同，不能用一个阶段的计数推算另一阶段的未提交请求数。
 `observer_revision`表示已读提交进度；queued=0不能证明所有事实已提交。
@@ -222,11 +230,24 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
   最终分位数不经过 Histogram，也不跨 Trial 求分位数平均。
 - resource、observer_pending_commits/revision/updated_unixtime/ready 和 trace_dropped/export_failures 表示工具状态。
   state_age_seconds 标记主进程状态过期；未知 CPU/RSS 删除 sample，不填零。
+- CPU/RSS 的 `perf_benchmark_resource_sample_unixtime` 值是本批外部采样开始时间（秒），
+  `perf_benchmark_resource_available` 和 expected/observed 数量与数值从同一不可变批次导出。
+  Collector 只读取快照，不执行采样；采样循环停滞而 HTTP exporter 仍在线时，采样时间不会随 scrape 刷新。
+  Workbench/Grafana 仅将 available=1 且采样时间不在未来、年龄不超过 4 秒的值作为有效当前值。
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
 - Run 结束后查询的 Span 丢弃与导出失败是聚合诊断计数，不能分配给某个请求；无样本不填零。
 - 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期；Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，正式汇总永久保留；SQLite 和 Parquet 请求明细共用 Run 结束后七天期限，安全清理见 [分层结果存储](tiered-result-storage-design-2026-09-30.md)。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
+
+Workbench 资源预览使用所选范围末五分钟，最多 60 个查询格点；最后格点恰好位于所选结束时刻。
+每个资源组的一次 PromQL 同时返回数值与来源时间投影，按完整标签和格点配对后才截短显示标签。
+CPU/RSS 使用 `collector_sample`；服务/DCGM 使用 `prometheus_sample`，后者只证明 Prometheus 保存样本的时间，不能证明硬件或 exporter 内部缓存刚更新。
+服务及其余预览时效为 30 秒，GPU 为 15 秒。历史各点相对于自身求值时间判断，摘要相对于所选结束时刻判断。
+曲线保留完整横轴、缺测间断和孤立有效点；零有效，最新不可用时主值为空，旧值单独标记“上次观测”。
+查询失败不会把缓存标成当前可用；序列上限仍为工具 10、服务 6、GPU 4，并显示是否截断。
+Results 服务复用有界 HTTP 连接池（总计 12、单来源 12），操作总超时 4 秒；Observer GPU loop 单连接、总超时 3 秒，单轮结束后再等待五秒。
+取消会等待所有本轮任务退出，所有者关闭时释放连接，不自动重试或缓存错误。协议与时效细节见[改进方案](observation-improvement-plan-2026-10-19.md)。
 
 [Prometheus Histogram](https://prometheus.io/docs/practices/histograms/)、
 [命名与 Label](https://prometheus.io/docs/practices/naming/)

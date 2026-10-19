@@ -14,62 +14,81 @@ from time import monotonic, time
 
 import orjson
 import yaml
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 
 from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_instant_samples
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
-async def _gpu_samples(snapshot, run_id: str, base_url: str) -> None:
-    names = {"utilization": "DCGM_FI_DEV_GPU_UTIL", "memory_mib": "DCGM_FI_DEV_FB_USED",
-             "power_watts": "DCGM_FI_DEV_POWER_USAGE"}
+GPU_FIELDS = {"DCGM_FI_DEV_GPU_UTIL": "utilization", "DCGM_FI_DEV_FB_USED": "memory_mib",
+              "DCGM_FI_DEV_POWER_USAGE": "power_watts"}
+PROCESS_METRICS = ("cpu_percent", "rss_bytes")
+
+
+def _gpu_field(*, reason="no_sample", point=None):
+    field = {"value": None, "sample_at_ms": None, "sample_time_basis": "prometheus_sample",
+             "availability": "unknown", "reason": reason}
+    if point is not None:
+        field.update({name: point[name] for name in ("value", "sample_at_ms", "availability", "reason")})
+        if field["availability"] != "available":
+            field["value"] = None
+        elif time() * 1000 - field["sample_at_ms"] > 15_000:
+            field.update(availability="stale", reason="stale_sample")
+    elif reason != "no_sample":
+        field["availability"] = "unavailable"
+    return field
+
+
+async def _gpu_samples(snapshot, run_id: str, base_url: str, client) -> None:
     try:
-        async with ClientSession(timeout=ClientTimeout(total=3)) as client:
-            async def query(field, metric, original_time):
-                selector = f'{metric}{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0",job="gpu"}}'
-                expression = f"timestamp({selector})" if original_time else selector
-                async with client.get(base_url + "/api/v1/query", params={"query": expression}) as response:
-                    response.raise_for_status()
-                    data = await response.json()
-                if data.get("status") != "success" or data.get("data", {}).get("resultType") != "vector":
-                    raise ValueError("invalid Prometheus response")
-                return field, original_time, data["data"]["result"]
-            results = await asyncio.gather(*(query(field, name, original_time)
-                                             for field, name in names.items() for original_time in (False, True)))
-        devices = {}
-        timestamps = {}
-        for field, original_time, series in results:
-            for item in series:
-                labels, sample = item["metric"], item["value"]
-                identity = labels.get("UUID") or labels.get("gpu") or labels.get("instance")
-                value = float(sample[1])
-                if not identity or not math.isfinite(value):
-                    continue
-                if original_time:
-                    timestamps[identity, field] = value
-                else:
-                    devices.setdefault(identity, {"id": identity, "instance": labels.get("instance", "")})[field] = value
-        valid = []
-        for identity, device in devices.items():
-            stamps = [timestamps.get((identity, field)) for field in names if field in device]
-            stamps = [stamp for stamp in stamps if stamp is not None and math.isfinite(stamp)]
-            device["sample_at"] = min(stamps) if len(stamps) == len([field for field in names if field in device]) and stamps else None
-            device["state"] = "available" if device["sample_at"] is not None and time() - device["sample_at"] <= 15 else "stale"
-            if device["sample_at"] is not None:
-                valid.append(device["sample_at"])
-        snapshot.gpu = {"state": "no_samples" if not devices else "available" if any(
-            device["state"] == "available" for device in devices.values()) else "stale",
-                        "devices": list(devices.values()), "sample_at": max(valid) if valid else None}
-        snapshot.gpu_at = time()
+        queries = tuple(MetricQuery(metric, f'{metric}{{benchmark_run_id={orjson.dumps(run_id).decode()},'
+                                    'observer_replay="0",job="gpu"}') for metric in GPU_FIELDS)
+        rows = await read_instant_samples(client, base_url, queries, at_ms=int(time() * 1000))
+        devices, reasons = {}, {}
+        for row in rows:
+            labels = row["labels"]
+            reason = None
+            if any(labels.get(name) for name in ("GPU_I_ID", "GPU_CI_ID", "GPU_I_PROFILE")):
+                reason = "unsupported_scope"
+            elif any(not isinstance(labels.get(name), str) or not labels[name].strip()
+                     for name in ("instance", "gpu")):
+                reason = "invalid_identity"
+            if reason:
+                reasons[reason] = reasons.get(reason, 0) + 1
+                continue
+            identity = labels["instance"], labels["gpu"]
+            device = devices.setdefault(identity, {"instance": identity[0], "gpu": identity[1],
+                                                   "uuids": set(), "candidates": {name: [] for name in GPU_FIELDS.values()}})
+            if labels.get("UUID"):
+                device["uuids"].add(labels["UUID"])
+            device["candidates"][GPU_FIELDS[row["metric"]]].append(row["points"][0])
+        output = []
+        for identity in sorted(devices):
+            device = devices[identity]
+            conflicting = len(device["uuids"]) > 1
+            fields = {}
+            for name, points in device["candidates"].items():
+                reason = ("invalid_identity" if conflicting else
+                          "unmatched_sample" if len(points) > 1 and all(point["reason"] == "unmatched_sample" for point in points) else
+                          "duplicate_series" if len(points) > 1 else None)
+                fields[name] = _gpu_field(reason=reason) if reason else _gpu_field(point=points[0]) if points else _gpu_field()
+            output.append({"instance": device["instance"], "gpu": device["gpu"],
+                           "uuid": next(iter(device["uuids"])) if len(device["uuids"]) == 1 else None,
+                           "fields": fields})
+        states = [field["availability"] for device in output for field in device["fields"].values()]
+        state = "available" if "available" in states else "stale" if "stale" in states else "unavailable"
+        snapshot.gpu = {"state": state if output or reasons else "no_samples", "devices": output, "reasons": reasons}
     except (ClientError, OSError, TimeoutError, ValueError, KeyError, TypeError, IndexError):
-        snapshot.gpu = {"state": "unavailable", "devices": []}
-        snapshot.gpu_at = time()
+        snapshot.gpu = {"state": "unavailable", "devices": [], "reasons": {"query_failed": 1}}
 
 
 async def _gpu_loop(snapshot, run_id: str, base_url: str) -> None:
-    while True:
-        await _gpu_samples(snapshot, run_id, base_url)
-        await asyncio.sleep(5)
+    async with ClientSession(timeout=ClientTimeout(total=3), connector=TCPConnector(limit=1, limit_per_host=1),
+                             cookie_jar=DummyCookieJar()) as client:
+        while True:
+            await _gpu_samples(snapshot, run_id, base_url, client)
+            await asyncio.sleep(5)
 
 
 class ProcessSampler:
@@ -85,40 +104,94 @@ class ProcessSampler:
         self.previous = {}
 
     def sample(self):
-        now, samples, previous = monotonic(), {}, {}
-        groups = {"observer": [self.observer]}
-        alive = self.parent is None or self.parent.is_running()
-        if self.parent is not None and alive:
-            groups["benchmark"] = [self.parent]
+        started, now, previous = time() * 1000, monotonic(), {}
+        groups = {"observer": self._sample_group([self.observer], now, previous)}
+        alive = True
+        if self.parent is not None:
             try:
-                groups["workers"] = [p for p in self.parent.children(recursive=True)
-                                     if p.pid not in {self.observer.pid, self.display_pid}]
+                alive = self.parent.is_running()
+            except self.psutil.NoSuchProcess:
+                alive = False
             except self.psutil.Error:
-                pass
-        for name, processes in groups.items():
-            rss, cpu, valid = 0, 0.0, True
+                pass  # An unconfirmed parent exit must not stop observation.
+        if self.parent is None or not alive:
+            reason = "replay" if self.parent is None else "parent_exited"
+            for name in ("benchmark", "workers"):
+                groups[name] = self._missing_group("not_applicable", [reason])
+        else:
+            groups["benchmark"] = self._sample_group([self.parent], now, previous)
             try:
-                for process in processes:
-                    with process.oneshot():
-                        identity = process.pid, process.create_time()
+                workers = [process for process in self.parent.children(recursive=True)
+                           if process.pid not in {self.observer.pid, self.display_pid}]
+            except self.psutil.Error as exc:
+                groups["workers"] = self._missing_group("unavailable", ["enumeration_failed", self._reason(exc)])
+            else:
+                groups["workers"] = self._sample_group(workers, now, previous)
+        inputs = [groups[name] for name in ("benchmark", "workers")]
+        membership = "known" if all(group["membership"] == "known" for group in inputs) else inputs[1]["membership"]
+        total = {"membership": membership, "expected_processes": sum(group["expected_processes"] for group in inputs)
+                 if membership == "known" else None, "metrics": {}}
+        for metric in PROCESS_METRICS:
+            items = [group["metrics"][metric] for group in inputs]
+            available = all(item["availability"] == "available" for item in items)
+            total["metrics"][metric] = {"value": sum(item["value"] for item in items) if available else None,
+                "availability": "available" if available else "unavailable",
+                "reasons": sorted({reason for item in items for reason in item["reasons"]}),
+                "observed_processes": sum(item["observed_processes"] for item in items)}
+        groups["benchmark_total"] = total
+        self.previous = previous
+        return {"sample_started_at_ms": started, "sample_finished_at_ms": time() * 1000, "groups": groups}, alive
+
+    def _reason(self, error):
+        if isinstance(error, self.psutil.AccessDenied):
+            return "access_denied"
+        if isinstance(error, self.psutil.NoSuchProcess):
+            return "process_exited"
+        return "sampling_failed"
+
+    @staticmethod
+    def _missing_group(membership, reasons):
+        return {"membership": membership, "expected_processes": None, "metrics": {
+            name: {"value": None, "availability": "unavailable", "reasons": list(reasons), "observed_processes": 0}
+            for name in PROCESS_METRICS}}
+
+    def _sample_group(self, processes, now, previous):
+        values = {name: [] for name in PROCESS_METRICS}
+        reasons = {name: set() for name in PROCESS_METRICS}
+        for process in processes:
+            try:
+                with process.oneshot():
+                    identity = process.pid, process.create_time()
+                    try:
                         times = process.cpu_times()
                         elapsed_cpu = times.user + times.system
-                        rss += process.memory_info().rss
-                    before = self.previous.get(identity)
-                    valid &= before is not None
-                    if before is not None:
-                        cpu += max(0, elapsed_cpu - before[0]) / max(now - before[1], 1e-9) * 100
-                    previous[identity] = elapsed_cpu, now
-                samples[name, "rss_bytes"] = rss
-                if valid:
-                    samples[name, "cpu_percent"] = cpu
-            except self.psutil.Error:
-                continue
-        for metric in ("cpu_percent", "rss_bytes"):
-            if all((name, metric) in samples for name in ("benchmark", "workers")):
-                samples["benchmark_total", metric] = sum(samples[name, metric] for name in ("benchmark", "workers"))
-        self.previous = previous
-        return samples, alive
+                        before = self.previous.get(identity)
+                        if math.isfinite(elapsed_cpu):
+                            previous[identity] = elapsed_cpu, now
+                        if not math.isfinite(elapsed_cpu):
+                            reasons["cpu_percent"].add("invalid_cpu_interval")
+                        elif before is None:
+                            reasons["cpu_percent"].add("initial_sample")
+                        elif now <= before[1] or elapsed_cpu < before[0]:
+                            reasons["cpu_percent"].add("invalid_cpu_interval")
+                        else:
+                            values["cpu_percent"].append((elapsed_cpu - before[0]) / (now - before[1]) * 100)
+                    except self.psutil.Error as exc:
+                        reasons["cpu_percent"].add(self._reason(exc))
+                    try:
+                        values["rss_bytes"].append(process.memory_info().rss)
+                    except self.psutil.Error as exc:
+                        reasons["rss_bytes"].add(self._reason(exc))
+            except self.psutil.Error as exc:
+                for errors in reasons.values():
+                    errors.add(self._reason(exc))
+        metrics = {}
+        for name in PROCESS_METRICS:
+            available = len(values[name]) == len(processes) and not reasons[name]
+            metrics[name] = {"value": sum(values[name]) if available else None,
+                             "availability": "available" if available else "unavailable",
+                             "reasons": sorted(reasons[name]), "observed_processes": len(values[name])}
+        return {"membership": "known", "expected_processes": len(processes), "metrics": metrics}
 
 
 def discovery_targets(settings, run_id, port, identity, *, replay):
@@ -187,10 +260,11 @@ async def serve(args, settings):
     deadline = None
     last_sample = last_control = monotonic()
     sampler = ProcessSampler(args.parent_pid, args.display_pid)
-    await asyncio.to_thread(sampler.sample)
+    initial, _ = await asyncio.to_thread(sampler.sample)
+    snapshot.resource_sample(initial)
+    telemetry.resources.replace_process_samples(initial)
     registration = DiscoveryRegistration(settings.discovery_dir, args.registration_id)
     run_id = None
-    resource_labels = set()
     cursor = None
     next_read = 0.0
     caught_up = ready = False
@@ -221,27 +295,23 @@ async def serve(args, settings):
                         last_control = monotonic()
                         snapshot.diagnostic(packet, time())
                         for kind, count in packet.get("output_messages", {}).items():
-                            telemetry.resources.labels("benchmark", "output_messages_" + kind).set(count)
-                        telemetry.resources.labels("benchmark", "loop_lag_seconds").set(packet["lag_seconds"])
-                        telemetry.resources.labels("benchmark", "notifications_dropped").set(packet["dropped"])
+                            telemetry.resources.set_diagnostic_value("benchmark", "output_messages_" + kind, count)
+                        telemetry.resources.set_diagnostic_value("benchmark", "loop_lag_seconds", packet["lag_seconds"])
+                        telemetry.resources.set_diagnostic_value("benchmark", "notifications_dropped", packet["dropped"])
                         for name, values in packet["writers"].items():
                             if name == "load":
                                 telemetry.update_load(values)
                                 continue
                             for metric, value in values.items():
-                                telemetry.resources.labels(name, metric).set(value)
+                                telemetry.resources.set_diagnostic_value(name, metric, value)
             if monotonic() - last_sample >= 1:
                 last_sample = monotonic()
                 samples, parent_alive = await asyncio.to_thread(sampler.sample)
-                snapshot.resource_sample(samples, time())
-                for labels in resource_labels - samples.keys():
-                    telemetry.resources.remove(*labels)
-                for labels, value in samples.items():
-                    telemetry.resources.labels(*labels).set(value)
-                resource_labels = set(samples)
+                snapshot.resource_sample(samples)
+                telemetry.resources.replace_process_samples(samples)
                 if not parent_alive and deadline is None:
                     deadline = monotonic() + 10
-                telemetry.resources.labels("benchmark", "state_age_seconds").set(monotonic() - last_control)
+                telemetry.resources.set_diagnostic_value("benchmark", "state_age_seconds", monotonic() - last_control)
                 if caught_up:
                     telemetry.retire_trials()
             if monotonic() < next_read:
@@ -259,8 +329,8 @@ async def serve(args, settings):
             telemetry.ready.set(caught_up)
             telemetry.progress.set(cursor.revision)
             telemetry.backlog.set(page.commit_revision - cursor.revision)
-            telemetry.resources.labels("observer", "trace_pending_spans").set(spans.count if spans else 0)
-            telemetry.resources.labels("observer", "estimated_trace_bytes").set(spans.bytes if spans else 0)
+            telemetry.resources.set_diagnostic_value("observer", "trace_pending_spans", spans.count if spans else 0)
+            telemetry.resources.set_diagnostic_value("observer", "estimated_trace_bytes", spans.bytes if spans else 0)
             telemetry.updated.set(time())
             if caught_up and not ready:
                 if run_id is None:

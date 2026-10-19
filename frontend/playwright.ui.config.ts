@@ -5,7 +5,7 @@ import config from "./playwright.config";
 // and external-service checks remain in the explicit frozen-data configuration.
 export default defineConfig({
   ...config,
-  grep: /terminal Desk defaults|mobile scene and selected|scene controls stay|Trace request pages retain|results workspace compares|manual time drafts|terminal manual refresh|subpath deployment/,
+  grep: /terminal Desk defaults|mobile scene and selected|scene controls stay|Trace request pages retain|results workspace compares|manual time drafts|terminal manual refresh|subpath deployment|resource monitoring preserves/,
   webServer: {
     command:
       "../.venv/bin/python -m benchmarks.workbench_server --browser-fixture --port 8089",

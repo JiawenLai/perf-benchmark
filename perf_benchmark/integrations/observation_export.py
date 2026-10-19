@@ -6,10 +6,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field as dataclass_field
 from hashlib import blake2b
 import math
+from threading import Lock
 from time import monotonic, time
+from types import MappingProxyType
 from typing import TypeGuard
 
 from prometheus_client import Counter, Gauge, Histogram
+from prometheus_client.core import GaugeMetricFamily
 
 from perf_benchmark.core.observation import ClockAnchor, TraceContext
 
@@ -45,8 +48,6 @@ class LiveSnapshot:
     pending_commits: int = 0
     updated_at: float | None = None
     load_at: float | None = None
-    resources_at: float | None = None
-    gpu_at: float | None = None
     notifications_dropped: int = 0
     output_messages: dict = dataclass_field(default_factory=dict)
 
@@ -57,9 +58,8 @@ class LiveSnapshot:
         self.notifications_dropped = packet.get("dropped", 0)
         self.output_messages = dict(packet.get("output_messages", {}))
 
-    def resource_sample(self, samples: dict, at: float) -> None:
-        self.resources = {f"{group}.{metric}": value for (group, metric), value in samples.items()}
-        self.resources_at = at
+    def resource_sample(self, batch: dict) -> None:
+        self.resources = batch
 
     def consume(self, change) -> None:
         row = change.record
@@ -97,13 +97,35 @@ class LiveSnapshot:
                                        "expected_sample_count": row.expected_sample_count}
 
     def view(self) -> dict:
+        now_ms = time() * 1000
         gpu = self.gpu.copy()
-        gpu["devices"] = [device.copy() for device in gpu["devices"]]
+        gpu["devices"] = [{**device, "fields": {name: field.copy() for name, field in device["fields"].items()}}
+                          for device in gpu["devices"]]
         for device in gpu["devices"]:
-            if device.get("sample_at") is not None and time() - device["sample_at"] > 15:
-                device["state"] = "stale"
-        if gpu["state"] == "available" and not any(device.get("state") == "available" for device in gpu["devices"]):
-            gpu["state"] = "stale"
+            for field in device["fields"].values():
+                if field["availability"] == "available":
+                    if field["sample_at_ms"] > now_ms:
+                        field.update(value=None, availability="unavailable", reason="clock_inconsistent")
+                    elif now_ms - field["sample_at_ms"] > 15_000:
+                        field.update(availability="stale", reason="stale_sample")
+        states = [field["availability"] for device in gpu["devices"] for field in device["fields"].values()]
+        if states:
+            gpu["state"] = "available" if "available" in states else "stale" if "stale" in states else "unavailable"
+        resources = self.resources.copy()
+        if resources:
+            resources["groups"] = {name: {**group, "metrics": {
+                metric: {**item, "reasons": list(item["reasons"])} for metric, item in group["metrics"].items()}}
+                for name, group in resources["groups"].items()}
+            invalid_clock = (resources["sample_started_at_ms"] > now_ms or
+                             resources["sample_finished_at_ms"] < resources["sample_started_at_ms"])
+            if invalid_clock or now_ms - resources["sample_started_at_ms"] > 4_000:
+                for group in resources["groups"].values():
+                    for item in group["metrics"].values():
+                        if invalid_clock and group["membership"] != "not_applicable":
+                            item.update(value=None, availability="unavailable",
+                                        reasons=sorted({*item["reasons"], "clock_inconsistent"}))
+                        elif item["availability"] == "available":
+                            item.update(availability="stale", reasons=["stale_sample"])
         previews = {}
         for key, item in self.preview.items():
             values = {}
@@ -117,10 +139,68 @@ class LiveSnapshot:
             previews[key] = {"n": item["n"], "unit": "s", **values, "kind": "approximate_committed_samples"}
         return {"run_id": self.run_id, "run_status": self.run_status, "trials": self.trials,
                 "counts": self.counts, "final_metrics": self.final_metrics, "preview": previews,
-                "load": self.load, "writers": self.writers, "resources": self.resources, "gpu": gpu,
+                "load": self.load, "writers": self.writers, "resources": resources, "gpu": gpu,
                 "revision": self.revision, "pending_commits": self.pending_commits, "updated_at": self.updated_at,
-                "load_at": self.load_at, "resources_at": self.resources_at, "gpu_at": self.gpu_at,
+                "load_at": self.load_at,
                 "notifications_dropped": self.notifications_dropped, "output_messages": self.output_messages}
+
+
+class ResourceCollector:
+    """Publish one resource generation per scrape; collection never samples processes."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._process_sample = None
+        self._diagnostic_values = MappingProxyType({})
+
+    @staticmethod
+    def describe():
+        for name, description, labels in (
+            ("resource", "Process and writer diagnostic sample", ("process", "metric")),
+            ("resource_sample_unixtime", "Start of the external process sampling interval", ("process", "metric")),
+            ("resource_available", "Complete process sample; freshness requires the sampling time", ("process", "metric")),
+            ("resource_expected_processes", "Members enumerated for this process sample", ("process",)),
+            ("resource_observed_processes", "Members contributing to this process metric", ("process", "metric")),
+        ):
+            yield GaugeMetricFamily(PREFIX + name, description, labels=labels)
+
+    def replace_process_samples(self, batch):
+        valid_interval = batch["sample_started_at_ms"] <= batch["sample_finished_at_ms"]
+        groups = tuple((name, group["expected_processes"], tuple(
+            (metric, item["value"], valid_interval and item["availability"] == "available", item["observed_processes"])
+            for metric, item in group["metrics"].items()))
+            for name, group in batch["groups"].items() if group["membership"] != "not_applicable")
+        sample = batch["sample_started_at_ms"] / 1000, groups
+        with self._lock:
+            self._process_sample = sample
+
+    def set_diagnostic_value(self, process, metric, value):
+        if metric in {"cpu_percent", "rss_bytes"}:
+            raise ValueError("process metrics require an atomic sampling batch")
+        if not _number(value):
+            raise ValueError("diagnostic samples must be finite numbers")
+        with self._lock:
+            self._diagnostic_values = MappingProxyType({**self._diagnostic_values, (process, metric): value})
+
+    def collect(self):
+        with self._lock:
+            process_sample, diagnostics = self._process_sample, self._diagnostic_values
+        values, timestamps, available, expected, observed = tuple(self.describe())
+        for labels, value in diagnostics.items():
+            values.add_metric(labels, value)
+        if process_sample is not None:
+            sampled_at, groups = process_sample
+            for process, count, metrics in groups:
+                if count is not None:
+                    expected.add_metric([process], count)
+                for metric, value, complete, sampled in metrics:
+                    labels = [process, metric]
+                    if complete:
+                        values.add_metric(labels, value)
+                    timestamps.add_metric(labels, sampled_at)
+                    available.add_metric(labels, int(complete))
+                    observed.add_metric(labels, sampled)
+        yield from (values, timestamps, available, expected, observed)
 
 
 class Telemetry:
@@ -152,7 +232,8 @@ class Telemetry:
         self.processed_requests = Counter(PREFIX + "trace_processed_request_spans", "Processed Attempt spans, including construction without network export", registry=registry)
         self.trace_missing = Counter(PREFIX + "trace_unavailable", "Records without reconstructable Trace boundaries", ["reason"], registry=registry)
         self.sampled_out = Counter(PREFIX + "trace_sampled_out", "Intentional summary sampling", ["reason"], registry=registry)
-        self.resources = Gauge(PREFIX + "resource", "Process and writer diagnostic sample", ["process", "metric"], registry=registry)
+        self.resources = ResourceCollector()
+        registry.register(self.resources)
         self.load = Gauge(PREFIX + "load", "Latest absolute execution occupancy; not a rate", ["trial", "metric"], registry=registry)
         self.load_labels = set()
         self.retire = {}
