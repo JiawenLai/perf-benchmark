@@ -431,8 +431,6 @@ pipeline:
 #   cancellation_rate: 单位 ratio
 #   policy_cancelled: 单位 attempts
 #   policy_cancellation_rate: 单位 ratio
-#   rejected: 单位 requests
-#   expired: 单位 requests
 #   success_rate: 单位 ratio
 #   goodput_qualified: 单位 requests
 #   workload_rps: 单位 req/s
@@ -479,7 +477,6 @@ pipeline:
 #   session_pending_depth: 单位 sessions
 #   request_pending_depth: 单位 requests
 #   drain_duration: 单位 ms
-#   partial_sessions: 单位 sessions
 #   demand_limited: 单位 boolean
 #   session_success_rate: 单位 ratio
 #

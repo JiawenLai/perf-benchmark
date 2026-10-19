@@ -103,7 +103,6 @@ _OPERATIONAL_METRICS = (
     "session_pending_depth",
     "request_pending_depth",
     "drain_duration",
-    "partial_sessions",
     "demand_limited",
     "session_success_rate",
 )

@@ -44,8 +44,6 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("cancellation_rate", "ratio", scalar),
         MetricDefinition("policy_cancelled", "attempts", scalar),
         MetricDefinition("policy_cancellation_rate", "ratio", scalar),
-        MetricDefinition("rejected", "requests", scalar),
-        MetricDefinition("expired", "requests", scalar),
         MetricDefinition("success_rate", "ratio", scalar),
         MetricDefinition("goodput_qualified", "requests", scalar),
         MetricDefinition("workload_rps", "req/s", scalar),
@@ -119,7 +117,6 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("session_pending_depth", "sessions", scalar),
         MetricDefinition("request_pending_depth", "requests", scalar),
         MetricDefinition("drain_duration", "ms", scalar),
-        MetricDefinition("partial_sessions", "sessions", scalar),
         MetricDefinition("demand_limited", "boolean", scalar),
         MetricDefinition("session_success_rate", "ratio", scalar),
     )

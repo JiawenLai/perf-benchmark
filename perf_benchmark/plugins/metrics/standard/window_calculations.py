@@ -149,8 +149,6 @@ class WindowCalculations:
             "cancellation_rate": cancelled / admitted if admitted else 0.0,
             "policy_cancelled": policy_cancelled,
             "policy_cancellation_rate": policy_cancelled / attempt_count if attempt_count else 0.0,
-            "rejected": 0,
-            "expired": 0,
             "success_rate": succeeded / admitted if admitted else 0.0,
             "workload_rps": completed_succeeded / duration,
             "target_concurrency": target,
@@ -184,7 +182,6 @@ class WindowCalculations:
                 trial_id, "request_pending", start, end
             ),
             "drain_duration": fact.scheduling.drain_duration_ms,
-            "partial_sessions": incomplete_sessions,
             "demand_limited": int(fact.scheduling.demand_limited),
             "session_success_rate": (
                 started_sessions_succeeded / sessions_started if sessions_started else 0.0
