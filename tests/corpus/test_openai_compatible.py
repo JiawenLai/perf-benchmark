@@ -61,7 +61,7 @@ async def test_openai_tools_and_paired_fixture_comparison(tmp_path):
     await execute("stats", config_path, tmp_path / "source-profile")
     generated = await produce(tmp_path, {"model": model, "mode": "profile", "sessions": 2, "seed": 42,
                                          "output_policy": policy, "profile": str(tmp_path / "source-profile")}, "profile")
-    conditions = {"deployment": values["DEPLOYMENT"], "scheduler": "single-turn-closed-loop", "max_concurrency": 2,
+    conditions = {"deployment": values["DEPLOYMENT"], "scheduler": "multi-turn-closed-loop", "max_concurrency": 2,
                   "cache_state": values["CACHE_STATE"], "output_policy": policy}
     verified = bool(values["DEPLOYMENT"] and values["CACHE_STATE"])
     runs = []
@@ -77,4 +77,4 @@ async def test_openai_tools_and_paired_fixture_comparison(tmp_path):
         assert report["status"] == "reported_without_pass_threshold", report["reasons"]
     else:
         assert report["status"] == "not_comparable"
-        assert report["reasons"] == ["deployment/scheduler/concurrency/output/cache conditions are unverified"]
+        assert report["reasons"] == ["deployment/scheduler/max_concurrency/output/cache conditions are unverified"]

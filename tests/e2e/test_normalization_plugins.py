@@ -15,7 +15,8 @@ from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.app.main import execute_config
 from perf_benchmark.app.preparation import PreparationFailed
 from perf_benchmark.pipeline.hooks import HookRegistry, HookSpec
-from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.pipeline.preparation import cache as preparation_cache
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, archive
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
@@ -109,6 +110,98 @@ async def _mock_server(requests):
 
 def _write(path, record):
     path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+async def test_quality_samples_join_formal_turn_after_application_execution(tmp_path, monkeypatch):
+    cache_directory = tmp_path / "prepared-cache"
+    sealing_directory = tmp_path / "sealing-coordination"
+    cache_directory.mkdir()
+    sealing_directory.mkdir()
+    monkeypatch.setattr(preparation_cache, "cache_root", lambda: cache_directory)
+    monkeypatch.setattr(archive, "_sealing_root", lambda: sealing_directory)
+
+    source, database = tmp_path / "gsm8k.jsonl", tmp_path / "quality.sqlite"
+    question, answer = "QUALITY_E2E_PRIVATE_QUESTION", "QUALITY_E2E_PRIVATE_REFERENCE"
+    _write(source, {
+        "id": "gsm8k-1", "question": question, "answer": answer,
+        "input_tokens": 3, "output_tokens": 2,
+    })
+    _write(tmp_path / "report.json", {
+        "model_name": "mock", "dataset_name": "gsm8k",
+        "metrics": [{"name": "accuracy", "score": 0.6}],
+    })
+    _write(tmp_path / "evaluation.json", {
+        "model": "mock", "model_args": {"quantization": "none"},
+        "generation_config": {"max_tokens": 3, "temperature": 0},
+    })
+    (tmp_path / "samples.jsonl").write_text(
+        '{"request_id":"gsm8k-1","metric":"accuracy","score":0.25}\n'
+        '{"sample_id":"gsm8k-missing","score":0.5}\n', encoding="utf-8",
+    )
+    requests = []
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, "gsm8k", {}, str(server.make_url("/")).rstrip("/"), database)
+        config["pipeline"]["executor"]["settings"]["extra_body"] = {"temperature": 0}
+        config["application"] = {
+            "conditions": {"quantization": "none", "template": "template-v1"},
+            "quality": {
+                "report": "report.json", "config": "evaluation.json", "tool_version": "1.5",
+                "metric": "accuracy", "threshold": 0.5, "template_id": "template-v1",
+                "samples": "samples.jsonl",
+            },
+        }
+        run = await execute_config(config, tmp_path)
+    finally:
+        await server.close()
+
+    assert run.status == "succeeded"
+    assert run.metadata["preparation_cache"] == {"hit": False}
+    assert len(requests) == 1
+    assert question in json.dumps(requests[0]["messages"])
+
+    def read_results():
+        reader = SQLiteResultReader(database)
+        permanent = SQLiteSaver.open_reader(str(database))
+        assert permanent.path == archive.archive_path(database)
+        return (
+            permanent.summary(run.id),
+            tuple(reader.iter_turn_records(run.id)),
+            tuple(reader.iter_attempt_records(run.id)),
+            reader.measurements(run.id, scope="run", scope_id=run.id)["evidence"]["quality"],
+            permanent.quality_request_join(run.id),
+            database.read_bytes(),
+        )
+
+    summary, turns, attempts, quality, joined, stored_bytes = await asyncio.to_thread(read_results)
+    assert summary["status"] == "succeeded"
+    assert summary["session_count"] == summary["turn_count"] == 1
+    assert len(turns) == len(attempts) == len(joined) == 1
+    turn, attempt, match = turns[0], attempts[0], joined[0]
+    assert turn["status"] == attempt["status"] == match["turn_status"] == "succeeded"
+    assert turn["turn_id"] == attempt["turn_id"] == match["turn_id"]
+    assert turn["metadata"]["request_id"] == turn["metadata"]["sample_id"] == "gsm8k-1"
+    assert match["request_id"] == match["sample_id"] == "gsm8k-1"
+    assert turn["metadata"]["source_turn_id"] == match["source_turn_id"] == "gsm8k-1:turn-1"
+    assert turn["turn_id"] != match["request_id"]
+    assert quality["status"] == "pass" and quality["score"] == 0.6
+    assert quality["sample_count"] == 2 and "samples" not in quality
+    assert match["metric"] == "accuracy" and match["score"] == 0.25
+    request_fact = turn["measurements"]["request"]
+    assert request_fact["http_status"] == 200
+    assert request_fact["first_output_ns"] is not None
+    for name in ("started_ns", "first_output_ns", "response_completed_ns"):
+        assert match[name] == request_fact[name]
+    for name in ("ttft", "tpot", "e2e"):
+        metric = turn["metrics"][name]
+        assert match[name] == metric["statistics"].get("value")
+        assert match[name + "_unit"] == metric["unit"]
+    assert turn["metrics"]["ttft"]["availability"] == "available"
+    assert turn["metrics"]["e2e"]["availability"] == "available"
+    stored_records = json.dumps((summary, turns, attempts, quality, joined))
+    for body in (question, answer, "measured-1"):
+        assert body not in stored_records
+        assert body.encode() not in stored_bytes
 
 
 async def test_cycle_replays_receive_distinct_tool_generated_cache_salts(tmp_path):

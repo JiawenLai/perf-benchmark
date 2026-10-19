@@ -663,7 +663,7 @@ def test_client_does_not_pollute_server_measurements():
     )
     print(json.dumps(records, indent=2))
     assert completed.returncode == 0, (completed.stderr[-4000:], records)
-    assert len(records) == 15
+    assert len(records) == len(BENCH.SCENARIOS) * 3
     for repetition in range(1, 4):
         results = {r["scenario"]: r for r in records if r["repetition"] == repetition}
         assert set(results) == set(BENCH.SCENARIOS)
