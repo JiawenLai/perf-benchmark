@@ -1,0 +1,1187 @@
+{
+  "schema": "full-guard-diagnosis-compact-v1",
+  "date": "2026-10-19",
+  "measured_source_commit": "b21eb4fe0d82110ac71209682b7142e99c5c379a",
+  "qualification_eligible": false,
+  "scope": "Selected diagnostic rounds and source fingerprints; raw captures remain local. No assertion about later master commits or full matrix acceptance.",
+  "workload": {
+    "scenario": "full",
+    "concurrency": 1000,
+    "warmup": 5,
+    "duration": 20,
+    "chunks": 64,
+    "rate": 20,
+    "payload_bytes": 4096,
+    "framing": "normal",
+    "transport": "native-rust",
+    "result_owner": "threads",
+    "discard_results": null
+  },
+  "unchanged_local_limits": {
+    "loop_p99_ms_max": 10,
+    "average_in_flight_min": 950,
+    "server_write_late_limit": "early_ms * 1.5 + 0.2"
+  },
+  "installed_native_sha256": "56c9fa9e44db54e953a0ef00ffeb91f8e932f4add93f9e1ec15b647797e91b5f",
+  "identity_checks": {
+    "all_workloads_equal": true,
+    "all_common_fingerprints_equal": true,
+    "all_native_equal": true,
+    "all_shared_raw_fields_unchanged": true,
+    "all_terminal_counts_match": true
+  },
+  "cases": [
+    {
+      "label": "capture-r1",
+      "group": "system_capture",
+      "rep": 1,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-01-full/record.json",
+      "record_sha256": "9c6b61d342db75d89dfdd122d7b2aaa7df272289e289131d5f3fef3348e15b97",
+      "raw_record_sha256": "d57f666b5679b680f828dec1cefe15e32e01f4c303bbadc2278c195118ab91ed",
+      "metrics": {
+        "p99_ms": 9.62,
+        "inflight": 964.81311539645,
+        "events_s": 19300.25,
+        "client_cpu_s": 9.331934528000001,
+        "loop_cpu_s": 1.669054583
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          187422,
+          198584
+        ],
+        "total_ms": [
+          1231.3512080000935,
+          1276.1181920000881
+        ],
+        "early_ms": 0.006569939537514772,
+        "late_ms": 0.006426087660637756,
+        "limit_ms": 0.20985490930627218,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": {
+        "availability": "available",
+        "status": 0
+      }
+    },
+    {
+      "label": "capture-r2",
+      "group": "system_capture",
+      "rep": 2,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-02-full/record.json",
+      "record_sha256": "22baf454e283a6d2a4898152bd01aa73aa676c08f9ba5343dd1483b63a77b279",
+      "raw_record_sha256": "077cc4559969c4b3b46924d4653f9fb7e7d89a92cac8256d95cdd5ee65513445",
+      "metrics": {
+        "p99_ms": 9.152083,
+        "inflight": 979.1884530281,
+        "events_s": 19592.9,
+        "client_cpu_s": 9.088130560000002,
+        "loop_cpu_s": 1.548357916
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          193330,
+          198528
+        ],
+        "total_ms": [
+          1291.2075420000583,
+          1261.0771260000936
+        ],
+        "early_ms": 0.006678774851290841,
+        "late_ms": 0.006352137360977261,
+        "limit_ms": 0.21001816227693626,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": {
+        "availability": "available",
+        "status": 0
+      }
+    },
+    {
+      "label": "capture-r3",
+      "group": "system_capture",
+      "rep": 3,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-03-full/record.json",
+      "record_sha256": "ffd89b2377546a5f13580ee36c7a9eec51c114c9d0885fc4eb910a6e9b591858",
+      "raw_record_sha256": "a98452a5f031bfc79b3b46affb4a1a839ab27924b59d45ceeae07387d390ff25",
+      "metrics": {
+        "p99_ms": 9.497042,
+        "inflight": 975.38862940185,
+        "events_s": 19517.85,
+        "client_cpu_s": 9.616757824,
+        "loop_cpu_s": 1.675456458
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          191796,
+          198562
+        ],
+        "total_ms": [
+          1195.3797300000683,
+          1386.3266650000642
+        ],
+        "early_ms": 0.006232558186823856,
+        "late_ms": 0.0069818327021286255,
+        "limit_ms": 0.2093488372802358,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": {
+        "availability": "unavailable",
+        "status": null
+      }
+    },
+    {
+      "label": "control-r1",
+      "group": "without_system_capture",
+      "rep": 1,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/post-spindump-control/rep-01-full/record.json",
+      "record_sha256": "d037cbf21d03ba6d432f101a6e6ca2a57ba5466b125ca6b39825956d98203c05",
+      "raw_record_sha256": "4537b832f54d427bfe3b16e8eea379fe08d1f0cdc5ecd704d8d6f64444213053",
+      "metrics": {
+        "p99_ms": 8.897,
+        "inflight": 983.1442018307,
+        "events_s": 19652.05,
+        "client_cpu_s": 8.552353984,
+        "loop_cpu_s": 1.388411875
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          194115,
+          198925
+        ],
+        "total_ms": [
+          1353.8418190000868,
+          1210.2568960001063
+        ],
+        "early_ms": 0.00697443174922127,
+        "late_ms": 0.006083985904235799,
+        "limit_ms": 0.2104616476238319,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "control-r2",
+      "group": "without_system_capture",
+      "rep": 2,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/post-spindump-control/rep-02-full/record.json",
+      "record_sha256": "7848422415ccf96ef64fd83e30592a460143422f004d2f0abd0b69a293e04f3a",
+      "raw_record_sha256": "ad20faa4d7369e91e5967b94723279ed4fbcf23d3d82c59e560ea68aab45e84b",
+      "metrics": {
+        "p99_ms": 9.918167,
+        "inflight": 978.6496589999,
+        "events_s": 19563.2,
+        "client_cpu_s": 8.821625919999999,
+        "loop_cpu_s": 1.518200625
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          192676,
+          198588
+        ],
+        "total_ms": [
+          1169.2353560000813,
+          1172.160087000074
+        ],
+        "early_ms": 0.006068401648363477,
+        "late_ms": 0.005902471886519196,
+        "limit_ms": 0.20910260247254522,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "control-r3",
+      "group": "without_system_capture",
+      "rep": 3,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/post-spindump-control/rep-03-full/record.json",
+      "record_sha256": "09403ca0691a1f76ca6cda6bc1938342fba8c1e3b5ce29f5398d26752847786b",
+      "raw_record_sha256": "be07bceadd213fd607af93a26bbcf9e7dae39068ef7977d68d8fe78fa317c2b8",
+      "metrics": {
+        "p99_ms": 12.772375,
+        "inflight": 971.9118613329,
+        "events_s": 19427.15,
+        "client_cpu_s": 9.304481280000001,
+        "loop_cpu_s": 1.629202834
+      },
+      "failed_local_data_gates": [
+        "loop_p99_le_10ms"
+      ],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          190703,
+          197840
+        ],
+        "total_ms": [
+          1110.7567140000274,
+          1233.4414800000598
+        ],
+        "early_ms": 0.005824537180852045,
+        "late_ms": 0.006234540436716841,
+        "limit_ms": 0.20873680577127807,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch5-r1",
+      "group": "gil_switch",
+      "rep": 1,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch5-r1/rep-01-full/record.json",
+      "record_sha256": "f4a779fb6f4b40642ff3876812b0997d501c859570e29ad83f83ffe1995cf859",
+      "raw_record_sha256": "bb5118854b930fee4421e107cd2cb4466a336a22143081a1a9ccb2aea2308aa3",
+      "metrics": {
+        "p99_ms": 18.613,
+        "inflight": 968.2104996951,
+        "events_s": 19373.8,
+        "client_cpu_s": 10.8126816,
+        "loop_cpu_s": 1.962330583
+      },
+      "failed_local_data_gates": [
+        "loop_p99_le_10ms"
+      ],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          190071,
+          197405
+        ],
+        "total_ms": [
+          1270.022921000065,
+          1665.8770210001483
+        ],
+        "early_ms": 0.006681834267195232,
+        "late_ms": 0.008438879567387595,
+        "limit_ms": 0.21002275140079285,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch1-r1",
+      "group": "gil_switch",
+      "rep": 1,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch1-r1/rep-01-full/record.json",
+      "record_sha256": "0183597d78d0f99758c17cad1486e80ff706c92ce3dbd23a120caece83bfb555",
+      "raw_record_sha256": "7c78e5576dad7a63d2930ba5f688ef395bf3bb618dd7204d4ed4383ca071f6f0",
+      "metrics": {
+        "p99_ms": 17.68825,
+        "inflight": 956.1672613381,
+        "events_s": 19116.75,
+        "client_cpu_s": 11.176536704,
+        "loop_cpu_s": 2.120209875
+      },
+      "failed_local_data_gates": [
+        "loop_p99_le_10ms"
+      ],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          184305,
+          198031
+        ],
+        "total_ms": [
+          1510.5199470000775,
+          1367.8025910000333
+        ],
+        "early_ms": 0.008195762171401088,
+        "late_ms": 0.00690701249299369,
+        "limit_ms": 0.21229364325710165,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch1-r2",
+      "group": "gil_switch",
+      "rep": 2,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch1-r2/rep-01-full/record.json",
+      "record_sha256": "c15488a08b9e30a46b5fec2199f7223e66401964fda36cf525a8eb5f06e2c9ea",
+      "raw_record_sha256": "a130f86ad95ad86dcff200568a21564b3d75dfd5629d7db8c651b60e5062d014",
+      "metrics": {
+        "p99_ms": 8.76975,
+        "inflight": 980.18019791065,
+        "events_s": 19609.9,
+        "client_cpu_s": 8.22281408,
+        "loop_cpu_s": 1.3363555
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          193190,
+          199007
+        ],
+        "total_ms": [
+          1286.9574060000787,
+          1300.947479000141
+        ],
+        "early_ms": 0.00666161502148185,
+        "late_ms": 0.006537194566020999,
+        "limit_ms": 0.20999242253222278,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch5-r2",
+      "group": "gil_switch",
+      "rep": 2,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch5-r2/rep-01-full/record.json",
+      "record_sha256": "3c2c27f29e4e826c4898e2fe14ee8aced79b2f1e8120679742da4fddc203e9cb",
+      "raw_record_sha256": "d09c9c9a40b98eb254c89a8f587e6de3a4ad6debdd8f9bd899b6bf10f5853cdb",
+      "metrics": {
+        "p99_ms": 8.138291,
+        "inflight": 980.6350681008,
+        "events_s": 19612.75,
+        "client_cpu_s": 8.596868736000001,
+        "loop_cpu_s": 1.337098125
+      },
+      "failed_local_data_gates": [],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          193031,
+          199224
+        ],
+        "total_ms": [
+          1494.8256870000448,
+          1318.5426720001399
+        ],
+        "early_ms": 0.007743966963855779,
+        "late_ms": 0.006618392723768923,
+        "limit_ms": 0.21161595044578368,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch5-r3",
+      "group": "gil_switch",
+      "rep": 3,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch5-r3/rep-01-full/record.json",
+      "record_sha256": "c05bb64b64d2a0dc7e4c61586e9898e2758d98e00f122263c144d70eabc1bcb0",
+      "raw_record_sha256": "ec6828147ea7552f35a82a6b8baf61357e9990654e46904fe520d1b0d5336dd5",
+      "metrics": {
+        "p99_ms": 13.065667,
+        "inflight": 970.96427733905,
+        "events_s": 19427.65,
+        "client_cpu_s": 10.174725824,
+        "loop_cpu_s": 1.727273125
+      },
+      "failed_local_data_gates": [
+        "loop_p99_le_10ms"
+      ],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          193732,
+          194822
+        ],
+        "total_ms": [
+          1722.0343720002154,
+          1765.829069000143
+        ],
+        "early_ms": 0.008888745132452127,
+        "late_ms": 0.009063807316422904,
+        "limit_ms": 0.2133331176986782,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    },
+    {
+      "label": "gil-switch1-r3",
+      "group": "gil_switch",
+      "rep": 3,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/gil-switch1-r3/rep-01-full/record.json",
+      "record_sha256": "8ed015ae1ac5ed66f7e08e7ea28a0084d7d784b7fd16ad90a0c2d083e2ddc3a7",
+      "raw_record_sha256": "5996146aba1a2ec1e82c72d7601302f8c5f451786fca9f26d2e2adc087c8a983",
+      "metrics": {
+        "p99_ms": 25.863041,
+        "inflight": 952.8587622554,
+        "events_s": 19054.25,
+        "client_cpu_s": 10.459959039999998,
+        "loop_cpu_s": 1.961520542
+      },
+      "failed_local_data_gates": [
+        "loop_p99_le_10ms"
+      ],
+      "qualification_eligible": false,
+      "original_write_growth": {
+        "counts": [
+          183870,
+          197216
+        ],
+        "total_ms": [
+          1570.4656960001594,
+          1324.9562800000642
+        ],
+        "early_ms": 0.008541174177408819,
+        "late_ms": 0.00671830013792017,
+        "limit_ms": 0.21281176126611323,
+        "passes": true
+      },
+      "request_facts": {
+        "failed": 0,
+        "cancelled": 0,
+        "accuracy_errors": 0,
+        "unresolved": 0
+      },
+      "system_capture": null
+    }
+  ],
+  "failing_control_maximum_tick": {
+    "tick": 486,
+    "at_s": 5.452018917,
+    "lag_ns": 73870167,
+    "monitor_wall_ns": 83870167,
+    "main_cpu_ns": 73059250,
+    "internal_cpu_span": {
+      "start_ns": 1422663160809500,
+      "end_ns": 1422663244676458
+    },
+    "fully_contained_selected_sync_cpu_ns": 24818088,
+    "selected_labels": {
+      "Recorder._record:record_attempt": {
+        "calls": 541,
+        "cpu_ns": 11352580
+      },
+      "Recorder._record:record_occupancy": {
+        "calls": 913,
+        "cpu_ns": 2471362
+      },
+      "Recorder._record:record_session": {
+        "calls": 541,
+        "cpu_ns": 2463869
+      },
+      "Recorder._record:record_turn": {
+        "calls": 541,
+        "cpu_ns": 7236278
+      },
+      "Result.turn": {
+        "calls": 541,
+        "cpu_ns": 1293999
+      }
+    }
+  },
+  "failing_control_tick_summary": {
+    "eligible": 1824,
+    "slow_count": 25,
+    "slow_fraction": 0.013706140350877192,
+    "main_cpu_over_20ms": 15
+  },
+  "gil_pairs": [
+    {
+      "pair": 1,
+      "p99_ms_5": 18.613,
+      "p99_ms_1": 17.68825,
+      "actual_intervals_confirmed": true,
+      "same_native": true,
+      "same_workload": true
+    },
+    {
+      "pair": 2,
+      "p99_ms_5": 8.138291,
+      "p99_ms_1": 8.76975,
+      "actual_intervals_confirmed": true,
+      "same_native": true,
+      "same_workload": true
+    },
+    {
+      "pair": 3,
+      "p99_ms_5": 13.065667,
+      "p99_ms_1": 25.863041,
+      "actual_intervals_confirmed": true,
+      "same_native": true,
+      "same_workload": true
+    }
+  ],
+  "pool_pairs": [
+    {
+      "pair": 1,
+      "order": "512 then 8",
+      "thread_peak_512": 501,
+      "thread_peak_8": 56,
+      "p99_ms_512": 28.567583,
+      "p99_ms_8": 30.12275,
+      "failed_local_gates": {
+        "cap512": [
+          "loop_lag_p99_le_10ms",
+          "inflight_ge_95pct"
+        ],
+        "cap8": [
+          "loop_lag_p99_le_10ms"
+        ]
+      }
+    },
+    {
+      "pair": 2,
+      "order": "8 then 512",
+      "thread_peak_512": 325,
+      "thread_peak_8": 56,
+      "p99_ms_512": 7.841541,
+      "p99_ms_8": 17.43225,
+      "failed_local_gates": {
+        "cap512": [],
+        "cap8": [
+          "loop_lag_p99_le_10ms"
+        ]
+      }
+    },
+    {
+      "pair": 3,
+      "order": "512 then 8",
+      "thread_peak_512": 248,
+      "thread_peak_8": 56,
+      "p99_ms_512": 11.292292,
+      "p99_ms_8": 11.615875,
+      "failed_local_gates": {
+        "cap512": [
+          "loop_lag_p99_le_10ms"
+        ],
+        "cap8": [
+          "loop_lag_p99_le_10ms"
+        ]
+      }
+    }
+  ],
+  "pool_records": [
+    {
+      "label": "ab-cap512-r1",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap512-r1/rep-01-full/record.json",
+      "sha256": "251f99b9c86d2d2d60631868da99a8f2f6fdba9943c87a2eaa4c93db132dfdfb",
+      "native_sha256": "d4061906d859971b629b1aa367e028dac346e9aea92d561aaa08ee66cd8d3fab",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    },
+    {
+      "label": "ab-cap8-r1",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap8-r1/rep-01-full/record.json",
+      "sha256": "2426d3ee348786775b8f151f2e3ebb143d436b66bc9aad3fc33c8966c7a4b593",
+      "native_sha256": "ae132b53891ffdbd177697091595cd7d1273b110220a4778e292ac90f9ed1404",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    },
+    {
+      "label": "ab-cap8-r2",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap8-r2/rep-01-full/record.json",
+      "sha256": "48c21820c2c21b04b8d2fccd4eb9c7fad3d4588f4d5d3c76bbb95bfccd4f124a",
+      "native_sha256": "ae132b53891ffdbd177697091595cd7d1273b110220a4778e292ac90f9ed1404",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    },
+    {
+      "label": "ab-cap512-r2",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap512-r2/rep-01-full/record.json",
+      "sha256": "4e2a0278778e2177c88f028b44798daf647293432eca3fdfac33bf275f2480f6",
+      "native_sha256": "d4061906d859971b629b1aa367e028dac346e9aea92d561aaa08ee66cd8d3fab",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    },
+    {
+      "label": "ab-cap512-r3",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap512-r3/rep-01-full/record.json",
+      "sha256": "a6670906c390ad4946d7253ad1a79ce8743a021b5a554d08fc4513501fd7cef4",
+      "native_sha256": "d4061906d859971b629b1aa367e028dac346e9aea92d561aaa08ee66cd8d3fab",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    },
+    {
+      "label": "ab-cap8-r3",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-cap8-r3/rep-01-full/record.json",
+      "sha256": "aed2528ca285ece1ece645a47498850403464822fd8ec88441c79b5c133abe78",
+      "native_sha256": "ae132b53891ffdbd177697091595cd7d1273b110220a4778e292ac90f9ed1404",
+      "identity_checks": {
+        "expected_path": true,
+        "child_sha_matches_manifest": true,
+        "child_sha_matches_current_binary": true,
+        "environment_sha_matches_child": true,
+        "child_cap_matches_requested": true,
+        "variant_requested": true,
+        "configured_source_cap_matches": true,
+        "exported_source_marker_matches": true,
+        "go_source_matches_manifest": true,
+        "go_binary_matches_manifest": true
+      }
+    }
+  ],
+  "system_reports": [
+    {
+      "rep": "rep-01-full",
+      "report": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-01-full/system-spindump.txt",
+      "sha256": "2c45305c3dcd9e0d5273b8c7d2e65c55532cf77fb73428bef9516fbae76df0a1",
+      "bytes": 81258586,
+      "samples": 44903,
+      "identity_checks": {
+        "header_pid_equals_system_trace_target": true,
+        "header_pid_equals_thread_sampling_client": true,
+        "header_pid_equals_thread_cpu_diagnostics": true,
+        "header_interpreter_equals_clock_probe": true,
+        "steps_equals_process_samples": true,
+        "steps_equals_main_thread_samples": true,
+        "raw_record_window_equals_record": true
+      },
+      "original_availability": "available",
+      "original_exit_code": 0,
+      "posthoc_usable": true,
+      "loss_count": null,
+      "truncated_backtraces": [
+        {
+          "line": 343755,
+          "thread": "0x3274123",
+          "text": "1      <truncated backtrace> 10554"
+        },
+        {
+          "line": 372598,
+          "thread": "0x32741ee",
+          "text": "1      <truncated backtrace> 41279"
+        },
+        {
+          "line": 383253,
+          "thread": "0x3274274",
+          "text": "1      <truncated backtrace> 41163"
+        },
+        {
+          "line": 393775,
+          "thread": "0x32741ef",
+          "text": "1      <truncated backtrace> 41304"
+        },
+        {
+          "line": 399730,
+          "thread": "0x327439d",
+          "text": "1      <truncated backtrace> 24212"
+        },
+        {
+          "line": 438962,
+          "thread": "0x3274389",
+          "text": "1      <truncated backtrace> 41210"
+        }
+      ],
+      "binary_valid": true,
+      "timestamp_coverage": {
+        "range_partition_complete": true,
+        "explicit_endpoint_count": 5984,
+        "all_sample_timestamps_available": false,
+        "window_fully_bounded": true
+      },
+      "maximum_lag_tick": {
+        "tick": 490,
+        "lag_ns": 138073500,
+        "monitor_wall_ns": 148073500,
+        "main_cpu_ns": 79002416,
+        "fully_contained_leaf_sample_counts": {
+          "other_unknown": 31,
+          "gil_acquisition_condition_wait_path": 58,
+          "python_uvloop_leaf": 58,
+          "other_condition_wait_path": 1
+        }
+      }
+    },
+    {
+      "rep": "rep-02-full",
+      "report": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-02-full/system-spindump.txt",
+      "sha256": "c4db2ff837db8631f378b6a85aff6d765cdba92639d509adbeced06a4fd1887e",
+      "bytes": 80483495,
+      "samples": 44908,
+      "identity_checks": {
+        "header_pid_equals_system_trace_target": true,
+        "header_pid_equals_thread_sampling_client": true,
+        "header_pid_equals_thread_cpu_diagnostics": true,
+        "header_interpreter_equals_clock_probe": true,
+        "steps_equals_process_samples": true,
+        "steps_equals_main_thread_samples": true,
+        "raw_record_window_equals_record": true
+      },
+      "original_availability": "available",
+      "original_exit_code": 0,
+      "posthoc_usable": true,
+      "loss_count": null,
+      "truncated_backtraces": [
+        {
+          "line": 369217,
+          "thread": "0x3274b95",
+          "text": "1      <truncated backtrace> 40624"
+        },
+        {
+          "line": 371362,
+          "thread": "0x3274bb2",
+          "text": "1      <truncated backtrace> 40588"
+        },
+        {
+          "line": 372187,
+          "thread": "0x3274c04",
+          "text": "1      <truncated backtrace> 40591"
+        },
+        {
+          "line": 385721,
+          "thread": "0x3274c25",
+          "text": "1      <truncated backtrace> 40601"
+        },
+        {
+          "line": 387962,
+          "thread": "0x3274cbb",
+          "text": "1      <truncated backtrace> 40608"
+        },
+        {
+          "line": 389311,
+          "thread": "0x3274ba4",
+          "text": "1      <truncated backtrace> 40749"
+        },
+        {
+          "line": 392803,
+          "thread": "0x3274c4e",
+          "text": "1      <truncated backtrace> 40589"
+        },
+        {
+          "line": 398122,
+          "thread": "0x3274b76",
+          "text": "1      <truncated backtrace> 40596"
+        },
+        {
+          "line": 402004,
+          "thread": "0x3274be7",
+          "text": "1      <truncated backtrace> 40780"
+        },
+        {
+          "line": 405786,
+          "thread": "0x3274c8e",
+          "text": "1      <truncated backtrace> 40596"
+        },
+        {
+          "line": 407373,
+          "thread": "0x3274ca5",
+          "text": "1      <truncated backtrace> 30119"
+        },
+        {
+          "line": 423924,
+          "thread": "0x3274c2b",
+          "text": "1      <truncated backtrace> 40619"
+        },
+        {
+          "line": 433133,
+          "thread": "0x3274c46",
+          "text": "1      <truncated backtrace> 40598"
+        }
+      ],
+      "binary_valid": true,
+      "timestamp_coverage": {
+        "range_partition_complete": true,
+        "explicit_endpoint_count": 5783,
+        "all_sample_timestamps_available": false,
+        "window_fully_bounded": true
+      },
+      "maximum_lag_tick": {
+        "tick": 177,
+        "lag_ns": 31567958,
+        "monitor_wall_ns": 41567958,
+        "main_cpu_ns": 36898291,
+        "fully_contained_leaf_sample_counts": {
+          "uvloop_kevent_path": 1,
+          "python_uvloop_leaf": 33,
+          "other_unknown": 2,
+          "gil_acquisition_condition_wait_path": 6
+        }
+      }
+    },
+    {
+      "rep": "rep-03-full",
+      "report": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/rep-03-full/system-spindump.txt",
+      "sha256": "b31b1a2642585f8a31102e29cb4ac53ce92f5eb2b040b9f9c6df7a812c988e90",
+      "bytes": 81572076,
+      "samples": 44962,
+      "identity_checks": {
+        "header_pid_equals_system_trace_target": true,
+        "header_pid_equals_thread_sampling_client": true,
+        "header_pid_equals_thread_cpu_diagnostics": true,
+        "header_interpreter_equals_clock_probe": true,
+        "steps_equals_process_samples": true,
+        "steps_equals_main_thread_samples": true,
+        "raw_record_window_equals_record": true
+      },
+      "original_availability": "unavailable",
+      "original_exit_code": null,
+      "posthoc_usable": true,
+      "loss_count": null,
+      "truncated_backtraces": [],
+      "binary_valid": true,
+      "timestamp_coverage": {
+        "range_partition_complete": true,
+        "explicit_endpoint_count": 6083,
+        "all_sample_timestamps_available": false,
+        "window_fully_bounded": true
+      },
+      "maximum_lag_tick": {
+        "tick": 176,
+        "lag_ns": 46494500,
+        "monitor_wall_ns": 56494500,
+        "main_cpu_ns": 37428708,
+        "fully_contained_leaf_sample_counts": {
+          "python_uvloop_leaf": 30,
+          "other_unknown": 5,
+          "gil_acquisition_condition_wait_path": 21,
+          "other_condition_wait_path": 1
+        }
+      }
+    }
+  ],
+  "producer_cases": [
+    {
+      "rep": 1,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/producer-cpu/rep-01-full/record.json",
+      "sha256": "020795af11db2334def45c729c84a759f372058c60cb81b32426d598cda036b7",
+      "raw_sha256": "35771131f96d1bb2e42e9c9fdc2473015aab62bf3e073aca394a47cb58cdb229",
+      "p99_ms": 7.230334,
+      "main_cpu_s": 1.34915075,
+      "by_label_fully_contained_in_window": {
+        "AsyncBatchWriter.submit": {
+          "calls": 72000,
+          "cpu_ns": 81921640,
+          "wall_ns": 99596839,
+          "bins": 1824
+        },
+        "MetricsCollector._snapshot": {
+          "calls": 12000,
+          "cpu_ns": 131593685,
+          "wall_ns": 146624576,
+          "bins": 1068
+        }
+      },
+      "probe_counts": {
+        "owner_calls": 127015,
+        "measured_calls": 127015,
+        "binned_calls": 127015,
+        "dropped_bin_calls": 0,
+        "slow_calls": 3,
+        "dropped_slow_spans": 0,
+        "cross_bin_calls": 333,
+        "nested_calls": 0,
+        "start_clock_errors": 0,
+        "end_clock_errors": 0,
+        "aggregation_errors": 0,
+        "invalid_duration_calls": 0,
+        "retained_bins": 4562,
+        "retained_slow_spans": 3
+      },
+      "native_matches_original": true,
+      "raw_field_differences": [],
+      "workload_differences": []
+    },
+    {
+      "rep": 2,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/producer-cpu/rep-02-full/record.json",
+      "sha256": "8135e8ed20c9a60bbee7d27510e6cb498afa9cbf18324bf284dd8095ee54a192",
+      "raw_sha256": "4e1a061d794125e1f4058bbadf74312f442044ce9cc8bfd82d5a5226b08570ee",
+      "p99_ms": 7.584167,
+      "main_cpu_s": 1.328472416,
+      "by_label_fully_contained_in_window": {
+        "AsyncBatchWriter.submit": {
+          "calls": 72000,
+          "cpu_ns": 79525601,
+          "wall_ns": 96273953,
+          "bins": 1833
+        },
+        "MetricsCollector._snapshot": {
+          "calls": 12000,
+          "cpu_ns": 127986795,
+          "wall_ns": 135849828,
+          "bins": 1100
+        }
+      },
+      "probe_counts": {
+        "owner_calls": 127015,
+        "measured_calls": 127015,
+        "binned_calls": 127015,
+        "dropped_bin_calls": 0,
+        "slow_calls": 5,
+        "dropped_slow_spans": 0,
+        "cross_bin_calls": 368,
+        "nested_calls": 0,
+        "start_clock_errors": 0,
+        "end_clock_errors": 0,
+        "aggregation_errors": 0,
+        "invalid_duration_calls": 0,
+        "retained_bins": 4798,
+        "retained_slow_spans": 5
+      },
+      "native_matches_original": true,
+      "raw_field_differences": [],
+      "workload_differences": []
+    },
+    {
+      "rep": 3,
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/producer-cpu/rep-03-full/record.json",
+      "sha256": "0ab038e30516924aa81cef104493f5dee081676e511381fe906005f41f86ad1f",
+      "raw_sha256": "648de81bd5bae9a5251031e5c58e76f0bbb3816bb04da5346aa8df96745984e1",
+      "p99_ms": 7.882875,
+      "main_cpu_s": 1.410536583,
+      "by_label_fully_contained_in_window": {
+        "AsyncBatchWriter.submit": {
+          "calls": 72000,
+          "cpu_ns": 83626919,
+          "wall_ns": 108836206,
+          "bins": 1895
+        },
+        "MetricsCollector._snapshot": {
+          "calls": 12000,
+          "cpu_ns": 133962107,
+          "wall_ns": 141874148,
+          "bins": 1123
+        }
+      },
+      "probe_counts": {
+        "owner_calls": 127015,
+        "measured_calls": 127015,
+        "binned_calls": 127015,
+        "dropped_bin_calls": 0,
+        "slow_calls": 5,
+        "dropped_slow_spans": 0,
+        "cross_bin_calls": 350,
+        "nested_calls": 0,
+        "start_clock_errors": 0,
+        "end_clock_errors": 0,
+        "aggregation_errors": 0,
+        "invalid_duration_calls": 0,
+        "retained_bins": 4793,
+        "retained_slow_spans": 5
+      },
+      "native_matches_original": true,
+      "raw_field_differences": [],
+      "workload_differences": []
+    }
+  ],
+  "invalid_profilers": [
+    {
+      "group": "yappi-cpu",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi-cpu/rep-01-full/record.json",
+      "sha256": "ede6edd18af2f84bf2ea79535d4f42815e72df7b3fe5f778f6e3ee83fa093255",
+      "p99_ms": 34.663917,
+      "main_cpu_s": 3.494885292,
+      "average_in_flight": 115.77063609665,
+      "fatal": "BatchWriterOverloaded: background writer queue is full; measurement is invalid",
+      "embedded_valid_for_cpu_attribution": true,
+      "externally_accepted_for_cpu_attribution": false,
+      "internal_error_count": 0,
+      "log": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi-cpu.log",
+      "log_sha256": "882cdd2ba299ee6c0717760df0d53d2bd091e83da50463b811e83b755f2c62d3"
+    },
+    {
+      "group": "yappi-owner-cpu",
+      "record": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi-owner-cpu/rep-01-full/record.json",
+      "sha256": "08bec5868da9affc6f6e646f04f601b4c008d61955aef7b43969fe5dc66d5ae8",
+      "p99_ms": 600.11375,
+      "main_cpu_s": 12.137418709,
+      "average_in_flight": 434.9375080483,
+      "fatal": null,
+      "embedded_valid_for_cpu_attribution": true,
+      "externally_accepted_for_cpu_attribution": false,
+      "internal_error_count": 48,
+      "log": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi-owner-cpu.log",
+      "log_sha256": "2b67d7134571624a1b4772666fdd95c8d1df04d68b3dad2eaa28813a30ad6dca"
+    }
+  ],
+  "source_artifacts": [
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/report.md",
+      "sha256": "89cd54d9afe01a783e406f195608dd54b89a05fc78fd5b0ac6bc8503b226a2c9"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/AB-REVIEW.md",
+      "sha256": "bdf81019c9ff2ff6cd702ea6da359b27d709fd31c662b37c6c7219db3cf1b91d"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-compact-summary.json",
+      "sha256": "904b458bae3df9e6e63ce282bf44af01e182a2b5880c5279fd8665351e3acacb"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/ab-build-manifest.json",
+      "sha256": "221177bb68e23902e3746dcbc66aa8bcd25886df9f6e1062dcb7700661e562da"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/followup-diagnostic-audit.json",
+      "sha256": "06619f10ba07ff0c2efe126aa567acd59ca96ab3193ad4f70641d65d916e1c23"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/final-followup-audit.json",
+      "sha256": "59d4bc505a0a6278c4446cee657dbfde0e05352e9ff09bfe42708db290fdbd0c"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/CPU-PRODUCER-REVIEW.md",
+      "sha256": "84a14d55f45fe4209b80daaa738b1a92d47bfe5bb885eef2aecbdd538aa71eac"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/final_followup_audit.cjs",
+      "sha256": "117ad7285a9b93c83c2b01556dae0bb7d320e25ba241efd013190268357eca80"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/capture-system-trace.sh",
+      "sha256": "f564fc32c69c3993fa2d829bce540877c95f11f09a0dc3ad88df10b18d28c55c"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/run_threads.py",
+      "sha256": "cadd89ed5412dc8f84d0ffb7b90237d2e7597e4c5b7ef475fce2490c812e67e6"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/producer_cpu.py",
+      "sha256": "a8ffaa0fc37ebd6a29f83d748351b3e1ecbcdafc597c5d0c2e2ca74e81dcb020"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi_main_cpu.py",
+      "sha256": "6d1edf6805fa3a91b5f276d3417920a50ee6f408328e9939471dcb98ed119979"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/yappi_owner_cpu.py",
+      "sha256": "f3b427f41db30296a6e8f5a89192908601a1c2b56779ab5be442673a4acaaac3"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/SYSTEM-CAPTURE-REVIEW.md",
+      "sha256": "a01eedff9719b8928fc2487d1eff7ceb4ec52105f0dc2cce18dca52aaaf7d403"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/system-coverage-review.json",
+      "sha256": "4ed3fa9221b99bc9acc40ed00f49d8a4c54eac03a1b40496c3a2539b28d0d53a"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/kernel-capture-20261019T063440Z/system-slow-cpu-correlation.json",
+      "sha256": "7e8194c5ac28cfa7c55f20823f862c14c2c1c9979236fa609791f3a0011104ea"
+    },
+    {
+      "path": ".scratch/reviews/full-guard-thread-diagnosis-2026-10-19/post-spindump-control/capture-native-offline-summary.json",
+      "sha256": "28c52fc93467e06735afbcb1c651ddbe26ddfa602d141f7167f7f0cb8e86e191"
+    }
+  ],
+  "limitations": [
+    "System-capture rounds passed the P99 local gate; failing control has CPU evidence but no system stack capture.",
+    "Stack sample counts are not milliseconds, exact state transitions, or GIL owner evidence.",
+    "The capture-time mach timebase was not recorded; same-machine interpreter probe was performed post hoc.",
+    "No profiler function ranking was used after validation failed.",
+    "Old 0.938424108 ms server late-half average write growth was not reproduced; cause remains unresolved.",
+    "No formal raw/hook relative throughput or full performance matrix was rerun."
+  ]
+}
