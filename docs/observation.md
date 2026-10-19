@@ -3,7 +3,11 @@
 Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量准确性、客户端性能，再是观测及时性。
 请求指标已经随 Metrics/Saver 批次在 Trial 内提交；观察者只读已提交结果，不触发额外 flush。
 
+官方结果和验收数字不在 Grafana。它们在 SQLite，由工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 读取。`/grafana/` 与 `deploy/observation` 只提供可选诊断，不是默认推荐栈。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果；缺诊断不是压测失败。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
+
 ## 启用与查看
+
+下面是要打开诊断时的命令。官方结果不需要这些步骤，也不需要把 `observation.enabled` 改成 `true`。
 
 ```bash
 uv sync --extra observation
@@ -78,7 +82,7 @@ SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立�
 
 ## Run 页面
 
-入口为 `/d/perf-runs`。完整操作、查询接口、分页及时间语义见 [Run 统一观测](run-observation.md)。
+诊断列表在网关后的路径是 `/grafana/d/perf-runs`（Grafana 自己的路径是 `/d/perf-runs`）。这不是官方结果入口；官方列表是工作台 `/#/runs`。完整操作、查询接口、分页及时间语义见 [Run 统一观测](run-observation.md)。
 查询服务独立于 Observer，直接通过 ResultReader 读取 SQLite；Observer 退出或诊断数据过期不会阻断正式结果与请求下钻。
 
 ## 唯一数据路径与所有权
@@ -218,6 +222,7 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 - completed/ttft_seconds/tpot_seconds_per_token/e2e_seconds 按 run/trial/scope/status 分开；Attempt 与 Turn 不混算。
 - unavailable 计数不填零延迟。默认面板过滤 succeeded，错误/取消另看状态计数。
 - Histogram buckets 为 0.0001 × 2^k，k=0…20，额外 +Inf。运行中分位数只是“已完成样本、近似值”。
+- Grafana 面板上的分位数若来自 Prometheus `histogram_quantile`，是按桶估算，可以和 SQLite 正式 P50 / P90 / P95 / P99 不一致。验收和门禁只用 SQLite / 工作台（ResultReader）的正式分位数。禁止用 Grafana 面板分位数做验收或门禁。
 - metric_value/metric_available 暴露 Metrics 正式 Run/Trial/Comparison point，保留 window/statistic/unit，
   最终分位数不经过 Histogram，也不跨 Trial 求分位数平均。
 - resource、observer_pending_commits/revision/updated_unixtime/ready 和 trace_dropped/export_failures 表示工具状态。

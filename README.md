@@ -8,9 +8,9 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 ## 第一次使用
 
-**从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite/HTML/Grafana、Docker、GPU 诊断和常见故障。
+**从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite 官方结果与工作台、可选 Grafana 诊断、Docker、GPU 诊断和常见故障。
 
-[React + Plotly 工作台](docs/workbench.md)提供 Run、请求明细、曲线和比较。标准 Docker 入口为 `http://127.0.0.1:8088/#/runs`，在同一页面切换“测试结果”与“监控与排查”；Grafana 保留登录、服务/GPU、Trace、日志和 profiling 能力。
+[React + Plotly 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
 
 [同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 2026-10-13 的页面启动、刷新、比较、取消与客户端 Trace。当前从零路径以本节和用户手册为准。
 
@@ -31,7 +31,7 @@ bash deploy/benchmark/deploy.sh up
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/#/runs`，列表中应有 `02-sweep-single-longbench`。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。同页 Grafana 再执行 `bash deploy/observation/deploy.sh up`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
+`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/#/runs`，列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
 
 连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
 
@@ -51,8 +51,8 @@ Host 固定生命周期、测量、资源和数据不变量，Plugin 只实现�
 采样客户端 Attempt Trace 和跨进程资源诊断。安装 `uv sync --extra observation` 后，
 在 Run 顶层配置 `observation: {enabled: true}`；[跨设备部署方案](deploy/README.md) 使用
 Alloy / Prometheus / Tempo / Loki / Pyroscope / Grafana，支持 Run YAML 指定模型、GPU、Profile 目标及并发 Run 自动发现。
-[Run 统一观测](docs/run-observation.md)提供 Grafana Run 列表、统一时间轴和 SQLite 请求分页；请求 Trace 默认关闭，可显式开启。
-服务端 Span 接入留待后续。关闭 Observation 时不加载可选 SDK，指标与正文计时口径保持不变。
+[Run 统一观测](docs/run-observation.md)描述可选的 Grafana 诊断页、统一时间轴和请求分页；官方 Run 列表在工作台 `#/runs`。请求 Trace 默认关闭，可显式开启。
+服务端 Span 接入留待后续。关闭 Observation 时不加载可选 SDK，指标与正文计时口径保持不变。Prometheus `histogram_quantile` 只是诊断估算，不能当作验收门禁。缺少 Docker、诊断端口、`observation` extra 或可达的采集器 / OTLP，都不否定已经提交的 SQLite 官方结果。
 
 ## Builtin Plugin
 

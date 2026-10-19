@@ -1,6 +1,8 @@
 # React 压测工作台
 
-工作台读取 ResultReader 已提交结果；Grafana 保留服务、GPU、Trace、日志、profiling 和 Nsight 诊断。React 页面不重新计算正式统计。
+工作台经 ResultReader 读取已提交的 SQLite 与封存 Parquet。官方数字和验收数字以这里为准，入口是 `http://127.0.0.1:8088/#/runs`。React 页面不重新计算正式统计。`/grafana/` 与 `deploy/observation` 只做可选诊断（服务、GPU、Trace、日志、profiling、Nsight），不是官方结果入口，也不是默认推荐栈。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果；缺诊断不是压测失败。决策说明见[用户手册第 5 节](user-guide.md#5-查看结果)。
+
+矩阵和结果图上的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板里由 Prometheus `histogram_quantile` 得到的分位数是估算，可以和 SQLite 不一致。禁止把面板分位数当作验收或门禁。
 
 标准 Docker 部署统一使用 `http://127.0.0.1:8088/#/runs`。工作台采用黑色终端风格的 Desk 布局：中央切换测试过程多指标监控与结果主图，下方为更多过程指标、请求 Top 5 和资源监控摘要。运行中默认现场，已完成、失败或取消默认结果；完整结果、请求与 Trace、监控诊断各有独立页面。Grafana 仅在完整诊断页内嵌。
 
@@ -47,7 +49,7 @@ uv run perf-benchmark results serve --root /absolute/results \
 - 「结果对比」最多并列四个 Run，支持搜索添加与移除，无需复制任务编号。负载图按目标并发、Request rate 或 Session rate 对照各 Trial 的整体窗口最终统计，颜色和形状区分 Run，指标与统计值可切换；重复负载保留独立点，单位不同时分图，缺失和不可用数据不画成零。每个 Run 只读取 Trials 与整体 Metrics，没有过程时间查询，也不在浏览器重新聚合。
 - 跨 Run 图用于查看数据差异，正式比较仍选择一组基准、候选及各自 Trial，检查原有测试条件和负载有效性。支持交换基准与候选，Trial 随对应 Run 交换；更换一侧不会改变另一侧。未设退化上限只展示差异；负载证据未满足要求时，不据此判定服务容量。比例显示为百分数，原始比较数据保留在高级详情。
 - 测试中心、工作台、对比与详情页共用近黑背景、灰色细边框、等宽字体、直角控件与清晰键盘焦点。工作台采用紧凑横向导航和标题信息条，图例和状态文字解释各条曲线与可用性。颜色与基础尺寸集中在 `styles.css` 的 `--wb-*` 变量；图表共用 `chart-theme.ts` 的坐标轴、网格、图例与提示框样式。布局参考与来源区分见 [Grok Desk 调研](research/grok-desk-workbench-layout-2026-10-17.md)。
-- 独立“监控与排查”页通过 Grafana 展示完整 CPU、内存、GPU、请求链路、日志与性能分析，内嵌链接固定 `theme=dark` 并保留 `kiosk=1`。首次打开使用管理员提供的账号登录；未配置采集的项目保留无数据状态。工作台本身不加载 iframe，请求与执行的链路入口携带真实身份和时段。客户端链路不代表已取得服务端处理证据。
+- 独立“监控与排查”页通过 Grafana 展示完整 CPU、内存、GPU、请求链路、日志与性能分析，内嵌链接固定 `theme=dark` 并保留 `kiosk=1`。首次打开使用管理员提供的账号登录；未配置采集的项目保留无数据状态。该页分位数是 Prometheus `histogram_quantile` 估算，不能当作验收或门禁；官方分位数在结果页的 SQLite 矩阵。工作台本身不加载 iframe，请求与执行的链路入口携带真实身份和时段。客户端链路不代表已取得服务端处理证据。
 - 请求证据仍可展示已保存的客户端终态区间与采集覆盖；确认 Trace 导出关闭时不显示「查看请求 Trace」，也不据此补出逐输出事件或服务端区间。
 
 API 字段和参数仍使用 Run/Trial/Turn/Attempt、metric、window 等技术标识；页面中文只负责解释用途，不改变身份、统计范围、公式或可用性。列表 total 和本页在同一事务读取，不承诺运行中跨页数据冻结。原始值与错误信息可通过提示或高级详情核对。
@@ -68,7 +70,7 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 
 本机进程使用相同用户缓存下的`perf-benchmark/result-sealing`。跨用户/容器启动时须保持共享协调目录，不能仅复制活动SQLite。正式格式、七天期限、源身份校验和原子封存不受协调文件位置影响。
 
-复制 `deploy/.env.example` 为 `deploy/.env`，设置 Grafana 密码后依次执行 `bash deploy/observation/deploy.sh up`、`bash deploy/benchmark/deploy.sh up`。运行列表不依赖 Observation：只执行 benchmark `up` 后列表仍为空，因为工作台只扫描 `/work/results`。`bash deploy/benchmark/deploy.sh smoke` 把 LongBench mock 写入该目录，`http://127.0.0.1:8088/#/runs` 应出现 `02-sweep-single-longbench`。脚本按 `uname -m` 固定 `linux/arm64` 或 `linux/amd64`，并在 SVE 探测失败时设置 `OPENSSL_armcap=0`；细节见[用户手册 7.1](user-guide.md#71-宿主机前置)。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
+复制 `deploy/.env.example` 为 `deploy/.env`。看官方结果只执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。smoke 把 LongBench mock 写入 `/work/results`，`http://127.0.0.1:8088/#/runs` 应出现 `02-sweep-single-longbench`。只执行 `up` 时列表仍为空，因为工作台只扫描该目录。这条路径不启动 Observation。Grafana 密码和 `bash deploy/observation/deploy.sh up` 只在要打开“监控与排查”时才需要。脚本按 `uname -m` 固定 `linux/arm64` 或 `linux/amd64`，并在 SVE 探测失败时设置 `OPENSSL_armcap=0`；细节见[用户手册 7.1](user-guide.md#71-宿主机前置)。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
 
 远程访问使用 SSH 隧道或 HTTPS 反向代理到宿主机 loopback 端口。外层代理必须保留工作台 `/` 与 Grafana `/grafana/` 路径，并转发原始 Host、Origin、`X-Forwarded-Proto` 和 WebSocket Upgrade。标准网关不支持工作台 `/bench/` 这类子路径。
 

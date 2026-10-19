@@ -9,16 +9,17 @@
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
-| 在工作台查看结果及 “监控与排查” | [7. 完整 Docker 部署](#7-完整-docker-部署) | 只有发压时需要 |
+| 在工作台看官方 / 验收数字 | [5. 查看结果](#5-查看结果)；要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
+| 可选诊断：Grafana、`/grafana/`、`deploy/observation` | [6. Observation 与 Trace](#6-observation-与-trace) | 否 |
 | 连接远程 GPU、DCGM 或 Nsight | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
 
 工具有三个不同的运行部分：
 
-- `perf-benchmark run`：正式发压入口，读取一份 Run YAML。
-- Observation 平台：可选的 Prometheus/Tempo/Loki/Pyroscope/Grafana 诊断平台。
-- `perf-benchmark results serve`：承载 React + Plotly 工作台，读取活动 SQLite 与已封存 Parquet 汇总并供 Grafana 查询；标准 Docker 部署通过同源 Nginx 在同页内嵌 Grafana，不发压。
+- `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
+- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。它不发压。
+- Observation 平台：可选诊断。`deploy/observation` 提供 Prometheus、Tempo、Loki、Pyroscope 和 Grafana；浏览器路径是同源 `/grafana/`。首跑和验收都不启动它。
 
-运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久；Grafana、Trace 和 GPU 数据是独立诊断。
+运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
 
 对内现在可以跟的分发只有两条：
 
@@ -52,7 +53,7 @@ uv --version
 rustc --version
 ```
 
-安装主程序、开发依赖和 Observation 可选依赖：
+安装主程序和开发依赖。本节目的场景文件写了 `observation.enabled: true`，所以一并安装 Observation 可选依赖：
 
 ```bash
 uv sync --extra observation
@@ -92,7 +93,9 @@ mode=mock smoke=True tokenizer=fixture database=.../examples/scenarios/debug/<�
 {"run_id": "...", "status": "succeeded", "database": ".../run.db"}
 ```
 
-这次 SQLite 在 `examples/scenarios/debug/<本次目录>/run.db`。工作台 `http://127.0.0.1:8088/#/runs` 不扫描该目录，只扫描容器内的 `/work/results`。只完成本节，或只在本机对 `examples/scenarios/debug/` 做 Mock，运行列表里不会出现这次 Run。要在工作台看到同一次 Mock，按 [7.3](#73-启动平台和工具箱) 先 `bash deploy/benchmark/deploy.sh up`，再 `bash deploy/benchmark/deploy.sh smoke`。
+这次 SQLite 在 `examples/scenarios/debug/<本次目录>/run.db`。工作台 `http://127.0.0.1:8088/#/runs` 不扫描该目录，只扫描容器内的 `/work/results`。只完成本节，运行列表里不会出现这次 Run。要在工作台看到一次 Mock，按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。这条路径不执行 `bash deploy/observation/deploy.sh up`，也不打开 `/grafana/`。
+
+`examples/scenarios/02-sweep-single-longbench.yaml` 里写了 `observation.enabled: true`，所以上面的源码命令带 `--extra observation`，让 Observer 子进程能够启动。这不要求本机有 Docker、Grafana 或可达的 OTLP 采集器。采集器缺失时，写出的 SQLite 仍是这次 Mock 的官方结果。
 
 Mock 的 usage、延迟和 SLO 结果是合成值，只证明安装与数据流程可用，不是模型性能结果。
 
@@ -116,7 +119,7 @@ uv run python examples/scenarios/run.py --help
 没有这台服务时，不要下载数据集，也不要执行本节的 `perf-benchmark run`。用下面任一旁路。它们只打 Mock，不会去连接模板里的地址：
 
 - [2. 本地 Mock 首跑](#2-本地-mock-首跑)，或在仓库根目录执行 `bash scripts/smoke-first-run.sh`。结果在 `examples/scenarios/debug/`，不会进入工作台。
-- 已按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up` 之后，再执行 `bash deploy/benchmark/deploy.sh smoke`。这次写入 `/work/results`，并出现在 `http://127.0.0.1:8088/#/runs`。
+- 已按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up` 之后，再执行 `bash deploy/benchmark/deploy.sh smoke`。这次写入 `/work/results`，并出现在 `http://127.0.0.1:8088/#/runs`。不必启动 Observation。
 
 有服务时再从 3.1 往下做。
 
@@ -360,6 +363,12 @@ loader -> normalization -> selector -> executor
 
 ## 5. 查看结果
 
+官方数字和验收数字来自本次 Run 的 SQLite，以及工作台经 ResultReader 读出的同一份事实。浏览器入口是 `http://127.0.0.1:8088/#/runs`。终端 Console 和离线 HTML 也读这份结果。`/grafana/` 与 `deploy/observation` 是可选诊断，用来看服务、GPU、Trace、日志和 profiling。它们不是官方结果入口，也不是默认推荐栈。首跑按 [2](#2-本地-mock-首跑) 或 [7.3](#73-启动平台和工具箱) 的 `deploy/benchmark/deploy.sh smoke` 即可，不必启动 Observation。
+
+工作台矩阵、结果图和离线报告里的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板上的分位数来自 Prometheus [`histogram_quantile`](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)，按直方图桶估算。桶宽和聚合窗口都可以让这个估算和 SQLite 正式分位数不一致。禁止把 Grafana 面板分位数当作验收或门禁标准。直方图桶见 [Observation](observation.md) 的 “Prometheus / Grafana 语义”。
+
+没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。产品默认 `observation.enabled: false`（`examples/quickstart-openai.yaml`）。只有需要上述诊断时，才把 `observation.enabled` 设为 `true`，并另行启动 `deploy/observation`。若某份 YAML 已经写成 `enabled: true`，缺少 extra 或 Observer 绑定端口在发压前冲突，会在发压前失败，这次不会写出新的官方结果；此前已经提交的 SQLite 仍然有效。OTLP 或采集器在运行中不可达只影响诊断导出。
+
 ### 5.1 终端结果
 
 默认 `console` Exporter 在 Run 结束后输出 Run/Trial 指标表。CLI 最后输出 `run_id`、`status`、`metrics` 和 `artifacts`。
@@ -391,6 +400,8 @@ uv run perf-benchmark report /absolute/results/run-001.db \
   --grafana-url http://127.0.0.1:3000
 ```
 
+`--grafana-url` 只在 HTML 里加一条诊断跳转。报告里的正式分位数仍来自 SQLite，不读取 Grafana 面板。
+
 也可在 Run YAML 的 `pipeline.exporter.plugins` 中追加 `html`，让报告在 Run 收尾时自动生成。Console 始终先输出；HTML 与 telemetry 是附加 Exporter，不能替换 console，也不得再登记 console。
 
 ### 5.3 启动只读结果服务
@@ -402,10 +413,12 @@ uv run perf-benchmark results serve \
   --port 8088
 ```
 
-它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。
-打开 `http://127.0.0.1:8088/#/runs` 浏览 Run、请求、曲线及比较。源码运行先按[工作台说明](workbench.md)构建静态资源；标准 Docker 部署包含静态资源和同源 Grafana 网关。
+它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
+打开 `http://127.0.0.1:8088/#/runs` 浏览 Run、请求、曲线及比较。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
 
 ## 6. Observation 与 Trace
+
+本节是可选诊断。产品默认是 `observation.enabled: false`，见 `examples/quickstart-openai.yaml`。首跑、工作台官方数字和验收都不依赖本节。只有要采集运行中资源、请求 Trace，或打开 `/grafana/` 时，才把 `enabled` 设为 `true`，并按 [7.3](#73-启动平台和工具箱) 启动 `deploy/observation`。诊断起不来时的结果边界见 [5. 查看结果](#5-查看结果)。
 
 交互式终端可直接运行 `uv run --extra observation perf-benchmark run /tmp/my-benchmark.yaml --tui`。
 这会自动开启基础 Observer，在独立 Rich 进程显示 SQLite 已提交请求计数、正式指标点和低频资源诊断；
@@ -445,10 +458,10 @@ Docker 方案包含三类进程：
 
 | 组件 | 做什么 | 是否常驻 |
 | --- | --- | --- |
-| `perf-observation` | Alloy、Prometheus、Tempo、Loki、Pyroscope、Grafana | 是 |
+| `perf-observation` | 可选诊断：Alloy、Prometheus、Tempo、Loki、Pyroscope、Grafana | 只有要诊断时启动 |
 | `perf-benchmark` | 进入后手动执行 `perf-benchmark run` 的工具箱 | 是，但不会自动发压 |
 | `results` | 读取 `/work/results` 中的 SQLite/Parquet，提供工作台 API | 是 |
-| `workbench` | Nginx，把 `127.0.0.1:8088` 转到 results，并把 `/grafana/` 转到 Observation | 是 |
+| `workbench` | Nginx，把 `127.0.0.1:8088` 转到 results；Observation 已启动时把 `/grafana/` 转到 Grafana | 是 |
 
 ### 7.1 宿主机前置
 
@@ -477,7 +490,7 @@ cp deploy/.env.example deploy/.env
 chmod 600 deploy/.env
 ```
 
-编辑 `deploy/.env`，至少把下面的占位密码换掉：
+编辑 `deploy/.env`。只看官方结果时可以先不改 Grafana 密码。要启动 `deploy/observation` 时，至少把下面的占位密码换成随机长密码：
 
 ```text
 GRAFANA_ADMIN_PASSWORD='replace-with-a-long-random-password'
@@ -493,19 +506,16 @@ BENCHMARK_TOKENIZER=/absolute/tokenizer
 
 ### 7.3 启动平台和工具箱
 
-工作台运行列表不依赖 Observation。可以只执行 `bash deploy/benchmark/deploy.sh up`，再用本节的 `smoke` 把结果写入 `/work/results`。下面是包含 Grafana 的完整启动顺序；同页“监控与排查”才需要 Observation，并先换掉 `GRAFANA_ADMIN_PASSWORD`。
+官方结果只需要工具箱和工作台。先执行：
 
 ```bash
-bash deploy/observation/deploy.sh up
 bash deploy/benchmark/deploy.sh up
 ```
 
 检查：
 
 ```bash
-bash deploy/observation/deploy.sh status
 bash deploy/benchmark/deploy.sh status
-docker exec perf-observation supervisorctl status
 ```
 
 打开：
@@ -514,15 +524,23 @@ docker exec perf-observation supervisorctl status
 http://127.0.0.1:8088/#/runs
 ```
 
-此时运行列表为空。Mock 首跑默认把 SQLite 写在容器内的 `examples/scenarios/debug/`，工作台只扫描 `/work/results`，所以那次结果不会出现在页面上。要让 `:8088/#/runs` 看到一次成功 Run：
+此时运行列表为空。第 2 节的本机 Mock 把 SQLite 写在 `examples/scenarios/debug/`；容器里直接跑场景脚本也写在该目录。工作台只扫描 `/work/results`，所以那两次结果不会出现在页面上。要让 `:8088/#/runs` 看到一次成功 Run，且不启动 Observation：
 
 ```bash
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-该命令在工具箱里执行同一条 LongBench mock smoke，把数据库写到 `/work/results`，然后请求 `http://127.0.0.1:8088/api/runs` 并确认响应里有 `02-sweep-single-longbench`。页面地址仍是上面的 `#/runs`。
+该命令在工具箱里执行同一条 LongBench mock smoke，把数据库写到 `/work/results`，然后请求 `http://127.0.0.1:8088/api/runs` 并确认响应里有 `02-sweep-single-longbench`。页面地址仍是上面的 `#/runs`。这条 smoke 不执行 `bash deploy/observation/deploy.sh up`。
 
-工作台内切换“测试结果”和 “监控与排查”，Grafana 登录在同页完成。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
+`/grafana/` 和 `deploy/observation` 是可选诊断，不是默认推荐栈，也不是验收入口。需要同页“监控与排查”时，先把 `deploy/.env` 里的 `GRAFANA_ADMIN_PASSWORD` 换成随机长密码，再执行：
+
+```bash
+bash deploy/observation/deploy.sh up
+bash deploy/observation/deploy.sh status
+docker exec perf-observation supervisorctl status
+```
+
+诊断栈没起来、端口被占用，或浏览器打不开 `/grafana/`，都不使 smoke 写入的 SQLite 失效。Grafana 登录留在同页 iframe 里。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
 
 ### 7.4 准备容器内的运行文件
 
@@ -576,6 +594,11 @@ perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 
 ```bash
 bash deploy/benchmark/deploy.sh stop
+```
+
+若本次启动过诊断平台，再执行：
+
+```bash
 bash deploy/observation/deploy.sh stop
 ```
 
@@ -638,7 +661,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 - 不要删除、移动或单独复制 SQLite/WAL；
 - 不要用 `kill -9` 或停容器代替 Ctrl-C 正常取消；
-- 查询页面与 Observation 会消耗机器资源，正式验收需在相同负载下做开/关对照；
+- 查询页面与 Observation 会消耗机器资源；若打开了 Observation，正式验收需在相同负载下做开/关对照。验收数字仍取 SQLite / 工作台，不用 Grafana 面板分位数做门禁；
 - 运行中页面只显示已提交事实，未完成请求不应被当成终态。
 
 ### Run 结束后
@@ -657,6 +680,12 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 ### 为什么配置了 `targets.engines` 却没有发请求
 
 `targets` 只是 Observation 抓取关联。真正的 HTTP 请求地址是 `pipeline.executor.settings.base_url`。
+
+### Grafana 打不开，或 P99 和工作台不一样
+
+官方 P50 / P90 / P95 / P99 在 SQLite，工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数做验收或门禁。
+
+没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。详见 [5. 查看结果](#5-查看结果)。
 
 ### 为什么 Trace 为空
 
@@ -704,7 +733,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - AIPerf raw payload 与 system prompt（[#1328](https://github.com/ai-dynamo/aiperf/pull/1328) / `3fc7d4c542`，不是 `aiperf==0.13.0`）：[aiperf-raw-payload-system-prompt.md](aiperf-raw-payload-system-prompt.md)
 - 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)。`run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 request goodput 与 per-SLO attainment（SGLang #43967）；不传则输出不变，也不改 TTFT / ITL / TPOT / E2E 公式。
 - 离线请求分析：[request-analysis.md](request-analysis.md)
-- Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
+- 可选诊断：Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
 - Observation 内部边界：[observation.md](observation.md)
 - Docker 运维细节：[deploy/README.md](../deploy/README.md)
 - GPU/DCGM/Nsight：[deploy/gpu/README.md](../deploy/gpu/README.md)
@@ -761,4 +790,4 @@ summary 的 `runs/trials/trial_facts/metrics/windows/groups` 视图独立于明�
 跨 Run SQL 是显式分析，不将平均 P99 标成合并分位数；正式对比继续使用 `perf-benchmark compare`。
 
 
-专用结果工作台见[React + Plotly 工作台](workbench.md)：只读结果浏览不需要启用 Observation；标准部署在工作台同页切换“监控与排查”。
+专用结果工作台见[React + Plotly 工作台](workbench.md)。只读浏览官方结果不需要启用 Observation，也不需要打开 `/grafana/`。同页“监控与排查”只在启动了可选诊断后才有数据。

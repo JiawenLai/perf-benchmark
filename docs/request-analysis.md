@@ -2,6 +2,7 @@
 
 此入口回答“哪些请求慢、有什么共同特征、同期可以核对什么证据”。它不自动判定根因，
 不需要 Trace 采样、Grafana、GPU 或引擎内部 Span。SQLite 是正式结果的唯一持久化来源。
+报告中的正式分位数来自 SQLite。`grafana_url` 只增加可选诊断跳转；Grafana 面板上的 `histogram_quantile` 分位数不是验收数字。
 
 ## 使用
 
