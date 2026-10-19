@@ -22,7 +22,9 @@
 | time_to_last_output | 流式 `last_output_ns - request_ns`；非流式等于 E2E | 请求发出 → 最后文本输出，或非流式正文完成 |
 | response_drain | `response_completed_ns - last_output_ns` | 最后文本输出 → 协议完成。仅流式 |
 
-文本输出事件来自传输层交出 raw bytes 的时刻，并且该 SSE 帧的解码字符数大于 0。字符来自非空 content、reasoning、tool/function name 或 arguments。role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。
+文本输出事件来自传输层交出 raw bytes 的时刻，并且该 SSE 帧是 streamed output。Chat 与 vLLM #62341（merge `dcf8158cdc`，2026-10-19）使用同一判定：`delta` 上 truthy 的 `content`、`reasoning`、`tool_calls` 或 `function_call` 算一次；`content` 为 `""` 且没有 `role` 的 token（渲染成空字符串，例如 `skip_special_tokens`）也算一次。role + 空 content、空 `reasoning`、空 `tool_calls`（`[]` 或缺省）、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。非空 `tool_calls` 数组即使 name/arguments 为空仍算一次，与 vLLM `_choice_has_streamed_output` 相同。非空 `reasoning_content` 仍算输出事件。
+
+PyPI `vllm==0.32.0` 没有这条过滤。vLLM 仓内 `rust/src/bench` 自 2026-10-06 起未跟随 #62341，仍把带 `choices` 的 content-free 帧算作 streamed output。本仓库的 Rust Chat decoder 已按该规则过滤。Python 不另做一套 SSE 计数。TTFT / ITL / TPOT / E2E 的公式、单位和分母没有改。
 
 因此在流式文本请求上：
 
@@ -36,6 +38,8 @@ e2e_ms = time_to_last_output_ms + response_drain_ms
 非流式、非文本、usage 缺失、输出事件不足或首尾时间不递增时，相应指标为 unavailable，并保留 reason。不把非流式 TTFT 设成 E2E，不把 `completion_tokens <= 1` 的 TPOT 设成 0，也不用本地 tokenizer 或事件数填造服务端 token。
 
 ## vLLM bench serve
+
+下表是 2026-10-18 `da9134bc` 的读法，早于 #62341。`dcf8158cdc` 之后，vLLM main 的 Chat 客户端不再把 content-free chunk 算作 streamed output；`vllm==0.32.0` 和未更新的 `rust/src/bench` 仍是下表这行行为。本项目 TPOT 公式没有因此改写。
 
 Chat 与 Completions 默认 `stream: true`。`st = time.perf_counter()` 在 `POST` 之前。
 
@@ -163,7 +167,7 @@ Researchy 差距表把验收写成「同一 SSE 样本上 TPOT 与 vLLM `(E2EL �
 
 仍未对齐、且不能在不改测量事实或不改文本 TTFT/ITL 的前提下安全补上的差距，留给 Joseph：
 
-1. 空 `choices` 首帧（role-only）会提前 vLLM TTFT；空 `choices` 末帧（finish-only）会推后 vLLM E2EL 和 ITL。本项目不建立这些事件，Metrics 看不到它们的时间。要让主 TPOT 或 companion 在这种流上等于 vLLM，需要 Executor 增加非文本 `choices` 时钟。那会改变测量时间点。若同时用这些帧改 TTFT/ITL，就破坏当前文本事件契约。
+1. 在 2026-10-18 的 `da9134bc` 上，空 `choices` 首帧（role-only）会提前 vLLM TTFT，空 `choices` 末帧（finish-only）会推后 vLLM E2EL 和 ITL。#62341（`dcf8158cdc`）让 vLLM main 的 Chat 客户端跳过这些 content-free 帧；本项目 Chat 与之对齐。`vllm==0.32.0` 和 `rust/src/bench` 仍会计入。这条不改 TPOT 分子、分母或时钟起点。要和 0.32.0 的 role 帧对齐，才需要把 content-free 帧重新算进 TTFT/ITL，那不是本规则。
 2. vLLM Chat bench 只读 `delta.content`。本项目把非空 reasoning、tool/function name 和 arguments 当作文本输出。
 3. `output_tokens <= 1` 时，vLLM 的 TPOT 分布不含该请求，goodput 仍把 TPOT 当作 0。本项目该请求的 TPOT 为 unavailable。
 4. usage 缺失时，vLLM 可能用 tokenizer 重数 `generated_text`，没有 tokenizer 时用 1。本项目保持 `usage_not_reported`。

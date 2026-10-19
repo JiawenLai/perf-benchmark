@@ -156,6 +156,7 @@ API Key 列表和 Trace 管理的 Header 同样禁止冲突。retry 复用源记
 
 接收时间戳在 Hyper 响应层交出 bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
 协议解析继承该次读取时间。TTFT、ITL、TPOT、E2E 不包含随后发生的解析、Hook 或持久化延迟。
+Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #62341 决定：content-free 帧不推进 TTFT/ITL，渲染为 `""` 的 token 会。详见 [服务压测指标对照](serving-benchmark-metrics.md)。
 公式、结束点和与 vLLM / SGLang bench 的差异见 [架构测量合同](architecture.md#响应测量合同)
 和 [服务压测指标对照](serving-benchmark-metrics.md)。
 

@@ -1,6 +1,6 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rusthttp::Command;
+use perf_rusthttp::{Command, Decoder};
 #[test]
 fn tools_reasoning_usage_and_partial_continuation() {
     let cmd = Command {
@@ -83,4 +83,105 @@ fn legacy_function_and_nonstream_tools_retain_only_live_continuation() {
             .feed(body, false)
             .is_err());
     }
+}
+
+fn streamed(body: &[u8]) -> (i64, bool) {
+    let mut decoder: Box<dyn Decoder> = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    let (chars, done) = decoder.feed(body, true).unwrap();
+    assert!(!done);
+    let output = chars > 0 || decoder.take_zero_char_streamed_output();
+    assert!(!decoder.take_zero_char_streamed_output());
+    (chars, output)
+}
+
+#[test]
+fn content_free_chunks_are_not_streamed_output() {
+    // vLLM #62341 / dcf8158cdc `_choice_has_streamed_output`.
+    let silent = [
+        br#"{"choices":[{"delta":{"role":"assistant","content":"","reasoning":"","tool_calls":[]}}]}"#.as_slice(),
+        br#"{"choices":[{"delta":{"role":"assistant"}}]}"#,
+        br#"{"choices":[{"delta":{}}]}"#,
+        br#"{"choices":[{"delta":{"content":null}}]}"#,
+        br#"{"choices":[{"delta":{"reasoning":""}}]}"#,
+        br#"{"choices":[{"delta":{"reasoning_content":""}}]}"#,
+        br#"{"choices":[{"delta":{"tool_calls":[]}}]}"#,
+        br#"{"choices":[{"delta":{"function_call":{}}}]}"#,
+        br#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":0}}"#,
+    ];
+    for body in silent {
+        assert_eq!(
+            streamed(body),
+            (0, false),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"content":""}}]}"#),
+        (0, true)
+    );
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"content":"","reasoning":""}}]}"#),
+        (0, true)
+    );
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"content":"a"}}]}"#),
+        (1, true)
+    );
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"reasoning":"think"}}]}"#),
+        (5, true)
+    );
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"reasoning_content":"more"}}]}"#),
+        (4, true)
+    );
+    // Non-empty tool_calls / function_call are streamed output even with empty text.
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":""}}]}}]}"#),
+        (0, true)
+    );
+    assert_eq!(
+        streamed(br#"{"choices":[{"delta":{"function_call":{"name":"","arguments":""}}}]}"#),
+        (0, true)
+    );
+}
+
+#[test]
+fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
+    let mut silent = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    for body in [
+        br#"{"choices":[{"delta":{"role":"assistant","content":"","reasoning":"","tool_calls":[]}}]}"#.as_slice(),
+        br#"{"choices":[{"delta":{}}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":0}}"#,
+    ] {
+        let (chars, _) = silent.feed(body, true).unwrap();
+        assert_eq!(chars, 0);
+        assert!(!silent.take_zero_char_streamed_output());
+    }
+    silent.feed(b"[DONE]", true).unwrap();
+    assert!(silent.finish("succeeded").1.is_some());
+
+    let mut blanks = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        let (chars, _) = blanks
+            .feed(br#"{"choices":[{"delta":{"content":""}}]}"#, true)
+            .unwrap();
+        assert_eq!(chars, 0);
+        assert!(blanks.take_zero_char_streamed_output());
+    }
+    blanks.feed(b"[DONE]", true).unwrap();
+    let (content, error) = blanks.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.chars, 0);
 }

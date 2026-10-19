@@ -28,6 +28,11 @@ impl From<serde_json::Error> for DecodeError {
 }
 pub trait Decoder: Send {
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<(i64, bool), DecodeError>;
+    /// A streamed output whose text length is zero, such as a chat token that
+    /// renders as `""`. The host records one sample and then this returns false.
+    fn take_zero_char_streamed_output(&mut self) -> bool {
+        false
+    }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>);
 }
 #[cfg(unix)]

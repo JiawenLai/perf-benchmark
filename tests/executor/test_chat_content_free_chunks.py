@@ -1,0 +1,202 @@
+"""Golden chat SSE for vLLM #62341 streamed-output counting.
+
+Same chunk shapes as ``tests/benchmarks/test_endpoint_request_func_timing.py``
+at ``dcf8158cdc``. Content-free frames are not streamed output. A token that
+renders as ``""`` is. ITL count is ``output_tokens - 1``. A stream with no
+streamed output fails and contributes no ITL samples.
+"""
+
+import json
+from dataclasses import replace
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from perf_benchmark import _native
+from perf_benchmark.plugins.metrics.standard.formulas import itl_values
+from tests.metrics.test_groups import fact
+from tests.runtime.native_support import request as _request
+
+
+def _sse(payload):
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+def _chunk(delta, *, finish_reason=None):
+    choice = {"index": 0, "delta": delta}
+    if finish_reason is not None:
+        choice["finish_reason"] = finish_reason
+    return _sse({"id": "cmpl-test", "object": "chat.completion.chunk", "choices": [choice]})
+
+
+def _role_chunk():
+    return _chunk({
+        "role": "assistant",
+        "content": "",
+        "reasoning": "",
+        "reasoning_content": "",
+        "tool_calls": [],
+    })
+
+
+def _empty_chunk():
+    return _chunk({})
+
+
+def _token_chunk(index):
+    return _chunk({"content": f"tok{index} "})
+
+
+def _usage_chunk(n_tokens):
+    return _sse({
+        "id": "cmpl-test",
+        "object": "chat.completion.chunk",
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 7,
+            "completion_tokens": n_tokens,
+            "total_tokens": 7 + n_tokens,
+        },
+    })
+
+
+_DONE = b"data: [DONE]\n\n"
+
+
+async def _execute(chunks):
+    async def complete(request):
+        await request.read()
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b"".join(chunks))
+        return response
+
+    app = web.Application()
+    app.router.add_post("/", complete)
+    async with TestServer(app) as server:
+        native = _native.create_trial("openai-chat")
+        try:
+            return await _request(native, dict(
+                url=str(server.make_url("/")), method="POST", connection_scope="trial",
+                body_length=0, stream=True, timeout=2,
+            ))
+        finally:
+            await native.close()
+
+
+def _assert_itl(value, n_tokens):
+    assert value.status == "succeeded", value.error
+    assert value.usage["completion_tokens"] == n_tokens
+    assert len(value.samples) == n_tokens
+    assert len(value.samples) - 1 == n_tokens - 1
+    item = replace(
+        fact("golden", completion=n_tokens),
+        response_samples=tuple(tuple(sample) for sample in value.samples),
+        output_event_count=n_tokens,
+        output_chars=value.output_chars,
+        request_ns=value.started_ns,
+        first_ns=value.samples[0][1],
+        last_ns=value.samples[-1][1],
+        response_completed_ns=value.completed_ns,
+    )
+    assert len(tuple(itl_values(item))) == n_tokens - 1
+
+
+async def test_chat_role_chunk_is_not_streamed_output():
+    n_tokens = 5
+    value = await _execute([
+        _role_chunk(),
+        *[_token_chunk(i) for i in range(n_tokens)],
+        _usage_chunk(n_tokens),
+        _DONE,
+    ])
+    _assert_itl(value, n_tokens)
+    assert value.samples[0][2] == len("tok0 ")
+    assert all(sample[2] > 0 for sample in value.samples)
+
+
+async def test_chat_midstream_content_free_chunk_adds_no_interval():
+    n_tokens = 3
+    value = await _execute([
+        _role_chunk(),
+        _token_chunk(0),
+        _token_chunk(1),
+        _empty_chunk(),
+        _chunk({"reasoning": ""}),
+        _chunk({"reasoning_content": ""}),
+        _chunk({"tool_calls": []}),
+        _chunk({"function_call": {}}),
+        _chunk({}, finish_reason="stop"),
+        _token_chunk(2),
+        _usage_chunk(n_tokens),
+        _DONE,
+    ])
+    _assert_itl(value, n_tokens)
+    assert [sample[2] for sample in value.samples] == [len("tok0 "), len("tok1 "), len("tok2 ")]
+
+
+async def test_chat_tokenless_stream_is_rejected():
+    value = await _execute([
+        _role_chunk(),
+        _empty_chunk(),
+        _chunk({"reasoning": ""}),
+        _chunk({"tool_calls": []}),
+        _usage_chunk(0),
+        _DONE,
+    ])
+    assert value.status == "failed"
+    assert value.error == "ProtocolError"
+    assert len(value.samples) == 0
+    item = replace(
+        fact("tokenless", completion=0, status="failed"),
+        response_samples=(),
+        output_event_count=0,
+    )
+    assert tuple(itl_values(item)) == ()
+
+
+async def test_chat_empty_string_token_is_counted():
+    n_tokens = 3
+    value = await _execute([
+        _role_chunk(),
+        _chunk({"content": ""}),
+        _chunk({"content": "a"}),
+        _chunk({"content": "b"}),
+        _usage_chunk(n_tokens),
+        _DONE,
+    ])
+    _assert_itl(value, n_tokens)
+    assert [sample[2] for sample in value.samples] == [0, 1, 1]
+    assert value.output_chars == 2
+    assert value.samples[0][1] <= value.samples[1][1] <= value.samples[2][1]
+
+
+async def test_chat_empty_string_only_stream_is_success():
+    n_tokens = 3
+    value = await _execute([
+        *[_chunk({"content": ""}) for _ in range(n_tokens)],
+        _usage_chunk(n_tokens),
+        _DONE,
+    ])
+    _assert_itl(value, n_tokens)
+    assert [sample[2] for sample in value.samples] == [0, 0, 0]
+    assert value.output_chars == 0
+
+
+async def test_chat_mixed_reasoning_and_empty_tool_call():
+    """Content-free prefix, then reasoning, an empty-string token, and a real delta."""
+    n_tokens = 5
+    value = await _execute([
+        _role_chunk(),
+        _chunk({"reasoning": ""}),
+        _chunk({"reasoning": "think"}),
+        _chunk({"content": ""}),
+        _chunk({"tool_calls": [{"index": 0, "function": {"name": "", "arguments": ""}}]}),
+        _chunk({"reasoning_content": "more"}),
+        _chunk({"content": "z"}),
+        _usage_chunk(n_tokens),
+        _DONE,
+    ])
+    _assert_itl(value, n_tokens)
+    assert [sample[2] for sample in value.samples] == [len("think"), 0, 0, len("more"), 1]
+    assert value.samples[0][2] == len("think")

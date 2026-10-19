@@ -620,7 +620,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### 这些延迟和 vLLM / SGLang 是同一个数吗
 
-名称相同不够。本项目 TTFT 是请求发出到首个输出事件；输出事件只计非空 content、reasoning、tool/function name 或 arguments。role、空 delta、usage、finish、ping 和 `[DONE]` 不开始 TTFT。ITL 是相邻输出事件的接收间隔；
+名称相同不够。本项目 TTFT 是请求发出到首个 streamed output。Chat 与 vLLM #62341（`dcf8158cdc`）一样：role + 空 content、空 reasoning、空 tool_calls、空 delta、usage、finish、ping 和 `[DONE]` 不开始 TTFT，也不产生 ITL；`content` 为 `""` 且没有 `role` 的 token 仍算一次输出。PyPI `vllm==0.32.0` 和 vLLM 仓内 `rust/src/bench`（止于 2026-10-06，未跟随这条）仍把这些 content-free 帧算进 TTFT/ITL。本仓库 Rust Chat 执行器已对齐；没有第二套 Python SSE 计数。ITL 是相邻输出事件的接收间隔；
 TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1)`，分子不含随后的 usage 或
 `[DONE]`。vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency − TTFT) / (output_tokens − 1)`，
 但两者的 `latency` 结束点不同。非流式不会把 TTFT 设成总延迟。公式、单位和仍然保留的差异见

@@ -6,9 +6,14 @@ record prefill/decode throughput, and goodput keep the standard-window-v8
 definitions, units, and denominators.
 
 Timing points are client clocks. ``request_ns`` is request send. Output-event
-timestamps are transport receive times of SSE frames that carry text (non-empty
-content, reasoning, or tool/function name or arguments). Role, empty delta,
-usage, finish, ping, and ``[DONE]`` are not output events.
+timestamps are transport receive times of SSE frames that are streamed output.
+Chat follows vLLM #62341 (``dcf8158cdc``): a truthy ``content``, ``reasoning``,
+``tool_calls``, or ``function_call``, and a ``content`` of ``""`` when ``role``
+is absent. Role plus empty content, empty reasoning, empty ``tool_calls``, an
+empty delta, usage, finish, ping, and ``[DONE]`` are not output events. A token
+that renders as ``""`` still is. Non-empty ``reasoning_content`` stays an output
+event. PyPI ``vllm==0.32.0`` and vLLM ``rust/src/bench`` (unchanged since
+2026-10-06) still count content-free ``choices`` frames.
 
 - TTFT = first output event − request send. Public unit: s.
 - ITL = adjacent output-event receive intervals, pooled. Public unit: ms.
@@ -23,8 +28,10 @@ vLLM bench serve and SGLang bench_serving write TPOT as
 ``(latency − ttft) / (output_tokens − 1)``. Their ``latency`` end clock is not
 this module's E2E. vLLM ``main`` read on 2026-10-18 (``da9134bc``) sets that
 latency to the last ``choices`` frame; usage and ``[DONE]`` do not advance it.
-When those frames are the text output events, ``(E2EL − TTFT) / (tokens − 1)``
-is this module's TPOT. Substituting protocol E2E is not that formula. See
+``dcf8158cdc`` (#62341, 2026-10-19) keeps that algebra and stops content-free
+chat frames from moving the clock. When the counted frames are this module's
+output events, ``(E2EL − TTFT) / (tokens − 1)`` is this module's TPOT.
+Substituting protocol E2E is not that formula. See
 docs/serving-benchmark-metrics.md. Non-streaming TTFT is unavailable
 (``non_streaming_response``), not copied from E2E. One completion token does
 not become TPOT 0. Missing usage is not filled by a local tokenizer.
@@ -150,7 +157,8 @@ def itl_values(fact):
     """Yield output-event intervals in milliseconds, ordered by event index.
 
     vLLM bench serve pools the same kind of list as ITL. The samples here are
-    already text output events, so an empty choices frame never appears.
+    already streamed-output events, so a content-free choices frame never
+    appears. An empty-string token does.
     """
     if fact.response_mode != "stream" or fact.output_kind != "text":
         return

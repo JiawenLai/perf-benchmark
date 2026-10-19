@@ -241,15 +241,18 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；失败请求仍使用真实终态参与统计。
 这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，保留原有延迟公式与单位。
 
-`output_event_count` 只统计非空 content、reasoning、tool/function name
-或 arguments；role、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件。
+`output_event_count` 只统计 streamed output。Chat 与 vLLM #62341
+（`dcf8158cdc`）一致：truthy 的 content、reasoning、tool_calls、function_call，
+以及 `content` 为 `""` 且没有 `role` 的 token，各算一次。role + 空 content、空
+reasoning、空 tool_calls（`[]`）、空 delta、usage、finish、ping 和 `[DONE]`
+不建立输出事件。非空 `reasoning_content` 仍算。PyPI `vllm==0.32.0` 和 vLLM
+`rust/src/bench`（止于 2026-10-06）仍把 content-free 的 `choices` 帧算进去。
 
 时间点都是客户端时钟。`request_ns` 是请求发出。输出事件时间是传输层交出、并完成该 SSE
-事件的 raw bytes 接收时间，早于 JSON 解析、Hook 和数据库。输出事件只计非空 content、
-reasoning、tool/function name 或 arguments。
+事件的 raw bytes 接收时间，早于 JSON 解析、Hook 和数据库。
 
 - `ttft = first_output_ns - request_ns`。公开单位 s。role、空 delta、usage、finish、ping
-  和 `[DONE]` 不开始 TTFT。
+  和 `[DONE]` 不开始 TTFT。`content: ""` 且不含 `role` 的 token 会开始 TTFT。
 - `itl` 的每个样本是按事件序号排序后，相邻输出事件接收时间之差。公开单位 ms。source 为
   `protocol_output_event`，diagnostics 固定写入 `itl_contract=output_event_interval`。
   它是输出事件间隔，不是 token 间隔；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
