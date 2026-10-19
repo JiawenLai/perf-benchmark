@@ -138,7 +138,7 @@ vLLM 与 EvalScope 不把 DONE 当 JSON 计时样本；AISBench 遇 DONE 直接 
 
 ### 6.3 role-only、finish-only、usage-only
 
-在首内容前发送 role-only，在末内容后发送 finish-only 与 usage-only。vLLM Chat / EvalScope 的 `choices` 判定会将 role / finish 块计入 TTFT / ITL；AISBench 将所有这些 JSON 计入 time_points。内容事件口径应仍为 8 个输出事件、7 个内容间隔。该场景验证的是协议事件筛选，不应按原生 TTFT 名称强行逐值对齐。
+在首内容前发送 role-only，在末内容后发送 finish-only 与 usage-only。这份 2026-10-13 快照里，vLLM Chat / EvalScope 的 `choices` 判定会将 role / finish 块计入 TTFT / ITL；AISBench 将所有这些 JSON 计入 time_points。该 vLLM 行为仍是 PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench`（止于 2026-10-06）。vLLM main 自 #62341（`dcf8158cdc`）起与本仓库 Chat 一样，content-free 帧不是 streamed output。内容事件口径应仍为 8 个输出事件、7 个内容间隔。该场景验证的是协议事件筛选，不应按原生 TTFT 名称强行逐值对齐。
 
 ### 6.4 首块包含多个 token
 

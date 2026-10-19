@@ -546,6 +546,10 @@ Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于�
 Selector 按完整根图筛选；执行前检查节点身份、根时间、引用、分支顺序、隐式串行边形成的环，
 以及一条分支恰好映射一个完整 Session。trace-causal 根图原子预留全部分支额度，只有整图收尾后
 释放；`reserved_sessions` 与实际 active_sessions 分别计算。单图超过 max_active_sessions 在执行前失败。
+AgentX 子代理的 `branch_mode` 是 `spawn`。`parent_correlation_id` 是直接父分支的 `correlation_id`，
+不能单独区分 SPAWN 与 FORK。SPAWN 用自己的 `correlation_id` 登记 sticky，不走
+`register_child_routing`。FORK 共享父 entry。`join` 只表示父是否等待，不共享父 sticky。
+`max_concurrency` 是 sticky worker 数。详见 [生产 Trace](production-traces.md)。
 
 `TurnStrategy.wait_turn` 是异步资格入口，Engine 在 Session 首次实际启动以及各 Turn 生命周期与正文
 准备前等待；普通非 causal 路径不调用它。`eligibility_started_ns/eligibility_finished_ns`、

@@ -57,6 +57,9 @@ pipeline:
   metrics:
     plugin: standard
     settings:
+      # YAML goodput.rules writes goodput_qualified / goodput_rate / goodput_percentage.
+      # CLI --goodput ttft:<ms> tpot:<ms> e2el:<ms> is separate: request_goodput,
+      # slo_attainment, and slo_attainment_<key>. It does not change TTFT/ITL/TPOT/E2E.
       goodput:
         rules:
           - {metric: ttft, op: le, value: 1s}

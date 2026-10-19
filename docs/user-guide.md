@@ -326,6 +326,8 @@ loader -> normalization -> selector -> executor
 
 Run 成功不等于所有 SLO 通过。使用 Sweep 时还要查看每条 SLO 证据和搜索终态。
 
+传入 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，console 的 overall 另打印 Goodput 块：`request_goodput`、`slo_attainment` 和已列出的 `slo_attainment_<key>`。成功且每个已列 SLO 都满足才是 good；失败和取消永不 good，但留在 `sent`。不传则没有这块，已有输出不变。它不改 TTFT / ITL / TPOT / E2E 公式。YAML `metrics.settings.goodput.rules` 仍是 `goodput_rate` / `goodput_percentage`。
+
 ### 5.2 离线 HTML
 
 对已经完成的 SQLite 生成报告：
@@ -668,7 +670,9 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 ## 原始回放、业务协议与实验工作台
 
 - 六来源先离线准备、再运行 timeline 或 AgentX causal：见 [生产 Trace](production-traces.md)，示例
-  `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。
+  `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。AgentX 子代理是 SPAWN：
+  `parent_correlation_id` 标明直接父分支，sticky 登记在子会话自己的 `correlation_id`。FORK 共享父
+  entry；JOIN 只表示父是否等待，不共享 sticky。
 - `openai-completions` 使用文本 snapshot 并检查固定输出长度；`openai-responses` 使用同名
   Normalization 的原生 input/tools 快照，支持文本和函数事件，但不执行工具或维护服务端会话。
 - `openai-embeddings` 配对 embedding Normalization，固定 float 向量；rerank 配对同名 Normalization，

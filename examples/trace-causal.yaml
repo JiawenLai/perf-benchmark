@@ -1,3 +1,11 @@
+# AgentX causal replay. Subagent rows are SPAWN, not FORK.
+# correlation_id is this branch. parent_correlation_id names the immediate parent only.
+# SPAWN pins a sticky worker under its own correlation_id. The first turn may follow
+# the parent's worker while that entry is live; later turns stay on the child's entry.
+# FORK shares the parent entry via register_child_routing and is not an AgentX subagent.
+# join true/false records whether the parent waits (SPAWN_JOIN vs async). JOIN does not
+# share the parent sticky entry. max_concurrency is the sticky worker count.
+# Early-stop entries stay until this run ends. See docs/production-traces.md.
 name: agentx-causal
 seed: 7
 pipeline:

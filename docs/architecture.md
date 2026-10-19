@@ -168,7 +168,9 @@ Scheduler Plugin 有六个显式实现。前四个组合开环/闭环负载；�
 | `multi-turn-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
 | `multi-turn-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
 | `trace-timeline` | `max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源时间戳回放独立单轮请求；不重试、不循环 |
-| `trace-causal` | `max_active_sessions`、`max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源依赖图预约并回放；不重试、不循环 |
+| `trace-causal` | `max_active_sessions`、`max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源依赖图预约并回放；不重试、不循环。AgentX 子代理是 SPAWN，sticky 用自己的 `correlation_id` |
+
+`trace-causal` 的 `parent_correlation_id` 只标明直接父分支。SPAWN 把 sticky 登记在子会话自己的 `correlation_id`，不调用 `register_child_routing`；首轮可以跟随仍在的父 entry，之后钉住该 worker，父结束后也保持。FORK 共享父 entry。`join` 只记录父是否等待（SPAWN_JOIN 或异步），JOIN 不是 FORK。`max_concurrency` 是 sticky worker 数。详见 [生产 Trace](production-traces.md)。
 
 开环/闭环默认不配置 `stop`。Selector 完成后，Trial 把实际选中的 Session 数 M 解析为
 `stop: {session_count: M}` 并持久化 `stop_source: selector`；每个 plan 只调度一次，此时不配置、
@@ -274,8 +276,9 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 2026-10-18 复核的 vLLM `main`（`da9134bc`）把 E2EL 定义成最后一个 `choices` 帧减请求起点，usage 与
 `[DONE]` 不推进该时钟。文本首尾帧与这些 `choices` 帧重合时，本项目 TPOT 已经等于
 `(E2EL - TTFT) / (completion_tokens - 1)`。把协议 E2E 代入该式会把 `response_drain` 算进 TPOT，
-偏离当前 vLLM，也改写上面锁定的文本跨度。主公式因此保持不变。空 `choices` 帧的时钟尚未观测，
-是否另记留给后续决定，不在本契约里用 E2E 代替。
+偏离当前 vLLM，也改写上面锁定的文本跨度。主公式因此保持不变。Chat streamed output 已按
+#62341 排除 content-free 帧；PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench` 仍计入。这些帧没有
+单独时间戳，不在本契约里用 E2E 代替 vLLM E2EL。
 
 公式版本为 `standard-window-v9`。v9 增加 Effective/Active 时间加权吞吐和
 `effective_latency`。TTFT、ITL、TPOT、E2E、逐请求 prefill/decode 分布和 goodput 的定义、
@@ -313,6 +316,10 @@ TTFT/TPOT/E2E 联合 AND 判定。`goodput_qualified` 为合格数，`goodput_ra
 指标不可观测均不合格，但不从分母删除。`goodput_rate` 与 vLLM bench serve 的 request
 goodput（达标请求数 / 压测时长）同形；百分比分母、单 token TPOT 和窗口边界仍不同，见
 [服务压测指标对照](serving-benchmark-metrics.md)。
+
+`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、
+`slo_attainment` 和 `slo_attainment_<key>`。成功且每个已列 SLO 都满足才计入分子；`sent` 保留失败和取消。
+未传 flag 时这些指标不出现。它不改上面的 `goodput.rules`，也不改 TTFT / ITL / TPOT / E2E 公式。
 
 请求吞吐 `workload_rps` 与 token 吞吐使用成功且在窗口内完成的 Turn，分母是该测量窗口时长。
 vLLM / SGLang bench 的 request throughput 使用成功数除以整段 benchmark 墙钟，包含任务发放和

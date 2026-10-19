@@ -126,7 +126,7 @@ Mock 立即发送 role-only 帧，内容仍在约 180 ms 才开始，最后附�
 | EvalScope | 3.100 | 65.860 | 51.210 |
 | AISBench | 1.900 | 65.900 | 46.100 |
 
-vLLM 原始 `endpoint_request_func.py:403-414` 只检查 `choices` 数组非空，没有检查 content 非空，因此 role-only 会设置 TTFT，空内容 finish 也会参与间隔。这不是本工具漏算首 token：本工具按非空内容输出事件计时。其他工具同名指标的这些差异需要在语义层说明；该边界场景仅对可对齐的请求与 token 事实作精确检查。
+vLLM 原始 `endpoint_request_func.py:403-414` 只检查 `choices` 数组非空，没有检查 content 非空，因此 role-only 会设置 TTFT，空内容 finish 也会参与间隔。这是 2026-10-13 快照，对应 PyPI `vllm==0.32.0` 与未跟随 #62341 的 `rust/src/bench`（止于 2026-10-06）。vLLM main 自 `dcf8158cdc` 起与本仓库 Chat 一样，content-free 帧不是 streamed output。这不是本工具漏算首 token：本工具按 streamed output 计时。其他工具同名指标的这些差异需要在语义层说明；该边界场景仅对可对齐的请求与 token 事实作精确检查。
 
 ### 3. 最后内容后延迟 120 ms 再发送 usage
 

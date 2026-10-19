@@ -387,6 +387,12 @@ pipeline:
       #     - {metric: tpot, op: le, value: 50ms}  # 单位规则与 sweep.slo 一致；不可观测的必需指标使请求不合格。
       #     - {metric: e2e, op: le, value: 10s}
       # goodput_qualified/rate/percentage 分别为合格数、合格数/窗口秒数、合格数/request-start cohort admitted。
+      # CLI 另有 --goodput KEY:VALUE（毫秒，键仅 ttft|tpot|e2el），例如：
+      #   uv run perf-benchmark run CONFIG --goodput ttft:2000 tpot:100 e2el:20000
+      # 成功且每个已列 SLO 都满足才是 good；失败和取消永不 good，但留在 sent。
+      # 写出 request_goodput（num_good/窗口秒，req/s）、slo_attainment（num_good/sent）、
+      # slo_attainment_<key>（该 SLO 满足数/sent）。未传 flag 不写这些指标。
+      # 这不是上面的 goodput.rules，也不改 TTFT/ITL/TPOT/E2E 公式。output_len<=1 时这条判定的 TPOT 取 0。
       # 窗口固定产生：overall、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
       # last30s=最后最多30秒；drop_first_20pct=裁掉整体时间轴前20%；不是删除前20%的请求数。
       # steady_occupancy=满足阈值的最长连续稳态段；steady_strip_10pct=再裁去其首尾各10%。
@@ -609,6 +615,12 @@ pipeline:
 # causal：先用 dataset prepare-trace 将官方 AgentX 转为 Parquet，Run 选择 agentx Normalization；
 # selector trace-causal settings.max_graphs 可选；scheduler trace-causal 要求 max_active_sessions/max_concurrency，
 # 可选 max_pending_requests/time_scale。完整示例见 trace-causal.yaml。
+# 子代理 metadata：correlation_id 是本分支；parent_correlation_id 是直接父分支，不能单独区分 SPAWN 与 FORK。
+# branch_mode=spawn（SPAWN）用自己的 correlation_id 登记 sticky，不调用 register_child_routing。
+# 首轮若父 entry 还在，跟父的首轮 worker，之后钉住该 worker；父结束后仍走自己的 entry。
+# FORK 共享父 entry（register_child_routing / release_child_routing），不是 AgentX 子代理。
+# join=true 是父等待（SPAWN_JOIN）；join=false 是异步启动。JOIN 不改 sticky，也不等于 FORK。
+# max_concurrency 是 sticky worker 数。早停 entry 留到本次 run 结束。详见 docs/production-traces.md。
 #
 # 普通 Scheduler.settings.validity 可选：
 # {window: overall, min_samples: 100, min_duration_s: 10, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}

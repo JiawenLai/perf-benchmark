@@ -15,7 +15,7 @@
 | 非流式与 Trial 参数覆盖 | `openqa-non-stream.yaml` | 演示 `trial.before_start` Hook |
 | 概率 retry/cancel | `openqa-probability.yaml` | 诊断或场景测试，非新手首跑 |
 | 固定触发取消 | `openqa-output-cancel.yaml` | 取消语义验证 |
-| Goodput/SLO | `openqa-slo.yaml` | 请求级 SLO 资格与聚合 goodput |
+| Goodput/SLO | `openqa-slo.yaml` | YAML `goodput.rules` 写出 `goodput_rate` / `goodput_percentage`。CLI `run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput` / `slo_attainment`，不改 TTFT/ITL/TPOT/E2E 公式 |
 | 闭环稳态压力 | `steady-plateau.yaml` | 可选 plateau；先起 Mock。全窗口与稳态窗口一起看 |
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
@@ -24,6 +24,7 @@
 | Responses reasoning 与 Rerank usage 协议样本 | `protocol/` | 流式/非流式 reasoning 事件和 `/v1/rerank` usage；先读 `protocol/README.md` |
 | 指标 telemetry JSON 挂载 | `telemetry/` | 附加 Exporter，把 trial overall 指标挂成 JSON；先读 `telemetry/README.md` |
 | 生命周期 Hook 观察 | `hooks/` | 后台观察 `run.completed` 并写成 LifecycleNote；先读 `hooks/README.md` |
+| AgentX causal sticky | `trace-causal.yaml` | SPAWN 用自己的 `correlation_id` 钉 worker。`parent_correlation_id` 只是直接父分支，不是 FORK。JOIN 只表示父是否等待。见 [生产 Trace](../docs/production-traces.md) |
 
 正式命令始终是：
 

@@ -269,7 +269,17 @@ typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 
 SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md)，支持 `1s`、`50ms`、`1m` 等阈值。
 TTFT / ITL / TPOT / goodput 的计时点，以及与 vLLM bench serve、SGLang bench_serving 的差异，见
-[服务压测指标对照](docs/serving-benchmark-metrics.md)。
+[服务压测指标对照](docs/serving-benchmark-metrics.md)。Chat 的 streamed output 与 vLLM #62341
+（`dcf8158cdc`）相同：truthy 的 `content`、`reasoning`、`tool_calls`、`function_call`，以及
+`content` 为 `""` 且没有 `role` 的 token，各算一次。role + 空 content、空 reasoning、空
+`tool_calls`、空 delta、usage、finish、ping 和 `[DONE]` 不算。非空 `reasoning_content` 仍算。
+PyPI `vllm==0.32.0` 和 vLLM `rust/src/bench`（止于 2026-10-06）仍把 content-free 的 `choices`
+帧算进 TTFT/ITL。TTFT / ITL / TPOT / E2E 公式未改。
+
+`perf-benchmark run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 `request_goodput`
+（达标数 / 窗口时长）、`slo_attainment`（达标数 / sent）和已列出键的 `slo_attainment_<key>`
+（SGLang #43967）。键只有 `ttft`、`tpot`、`e2el`，值是毫秒。不传则这些指标不出现，也不改 YAML
+`goodput.rules` 的 `goodput_rate` / `goodput_percentage`。
 
 ### 离线请求分析
 
@@ -280,7 +290,10 @@ TTFT / ITL / TPOT / goodput 的计时点，以及与 vLLM bench serve、SGLang b
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。
 
 生产 Trace 的离线文本准备与 timeline 回放见 [production-traces.md](docs/production-traces.md)，
-配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml)。
+配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml) 与
+[trace-causal.yaml](examples/trace-causal.yaml)。AgentX 子代理是 SPAWN：sticky 登记在自己的
+`correlation_id` 上，`parent_correlation_id` 只标明直接父分支。FORK 共享父 entry；JOIN 只表示
+父是否等待，不共享 sticky。
 综合改进的已实现范围与待办见 [实施状态](docs/improvement-implementation-status.md)；
 causal DAG、业务协议、质量关联和 Web/TUI 已实现；真实服务与通知长尾等验收限制见实施状态。
 
@@ -292,10 +305,10 @@ perf-benchmark 的负载构造、协议适配、测量口径和验收设计参�
 | 项目 | GitHub 地址 | 具体参考点 |
 | --- | --- | --- |
 | AISBench | [https://github.com/AISBench/benchmark](https://github.com/AISBench/benchmark) | string/tokenid 合成、长度分布、公共前缀，以及厂商协议和稳态发压口径。 |
-| vLLM / bench serve | [https://github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) | Serving benchmark 的请求构造、SSE 事件、服务 token usage、TTFT/TPOT 和 goodput；Responses reasoning 与 Rerank usage 的协议验证样本。 |
-| SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。 |
+| vLLM / bench serve | [https://github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) | Serving benchmark 的请求构造、SSE 事件、服务 token usage、TTFT/TPOT 和 goodput；Responses reasoning 与 Rerank usage 的协议验证样本。Chat streamed output 对齐 #62341（`dcf8158cdc`）。PyPI `vllm==0.32.0` 与 `rust/src/bench`（止于 2026-10-06）仍把 content-free `choices` 帧算作输出。 |
+| SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。`--goodput` 对齐 `benchmark/goodput.py` #43967（`3671503e44`，不在 `sglang==0.5.22`）。 |
 | GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。 |
-| AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。 |
+| AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。AgentX SPAWN sticky 对齐 #1567（`d1f80b6f04`）：子会话用自己的 correlation id，不是 FORK。 |
 | EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。 |
 | vllm-bench | [https://github.com/vllm-project/vllm-bench](https://github.com/vllm-project/vllm-bench) | Rust 压测客户端、到达控制，以及相同负载下的客户端开销校准。复现入口：`uv run python -m benchmarks.client_overhead`。 |
 

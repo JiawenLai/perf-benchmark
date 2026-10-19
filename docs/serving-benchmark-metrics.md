@@ -59,13 +59,13 @@ Chat 与 Completions 的结束时钟都只在 `choices` 分支里推进：
 
 - Chat（`endpoint_request_func.py` 约 427–460 行）对非 `[DONE]` 帧取时间，但 `most_recent_timestamp = timestamp` 写在 `if choices` 内。源码注释写明只有 token chunk 推进请求结束，尾部 usage chunk 不带 token。`latency = most_recent_timestamp - st`。
 - Completions（同文件约 251–286 行）只在 `choices` 内取时间并更新 `most_recent_timestamp`。注释允许空 `text`，例如 special token。usage 分支只读 `completion_tokens`。
-- 两条路径都不让 usage-only 或 `[DONE]` 推进 latency。空 content 的 `choices` 帧仍然推进：Chat 不要求 `delta.content` 非空，Completions 不要求 `text` 非空。
+- 两条路径都不让 usage-only 或 `[DONE]` 推进 latency。在这一版上，空 content 的 `choices` 帧仍然推进：Chat 不要求 `delta.content` 非空，Completions 不要求 `text` 非空。#62341 之后的 vLLM main Chat 不再如此；`vllm==0.32.0`、未更新的 `rust/src/bench` 和 Completions 仍是这行行为。
 
 当两边选中的首尾帧都是同一批文本输出、且中间没有空 `choices` 帧时，vLLM 的 `(latency - ttft) / (output_tokens - 1)` 与本项目 TPOT 同值。下列情况数值应不同，并保留为结束点差异：
 
-- 首帧是 role-only，或末帧是 finish-only：vLLM 的 TTFT、ITL、latency 计入这些帧，本项目不计入。
+- 首帧是 role-only，或末帧是 finish-only：2026-10-18 的 Chat、PyPI `vllm==0.32.0` 和未更新的 `rust/src/bench` 把这些 content-free 帧计入 TTFT、ITL、latency。vLLM main 自 #62341 起与本项目 Chat 一样不计入。Completions 不在 #62341 内，空 `text` 仍可推进。
 - 末内容之后还有 usage 或 `[DONE]`：vLLM latency 停在最后 `choices`，本项目 E2E 停在 `[DONE]`。比较延迟时应使用本项目的 `time_to_last_output`，不要拿本项目 E2E 对 vLLM E2EL。
-- reasoning 流：本项目把非空 reasoning 当作输出事件；vLLM Chat bench 只看 `delta.content`。
+- reasoning 流：本项目把非空 `reasoning` 与 `reasoning_content` 当作输出事件。vLLM #62341 的四键判定含 truthy `reasoning`，不含 `reasoning_content`。`vllm==0.32.0` 不按这四键过滤。
 - 单 token：vLLM goodput 用 TPOT 0，本项目该请求的 TPOT 为 unavailable，配了 TPOT 规则则不合格。
 - 缺 usage：vLLM 可能重 tokenize，本项目 token 与 TPOT 为 `usage_not_reported`。
 
@@ -186,7 +186,7 @@ Researchy 差距表把验收写成「同一 SSE 样本上 TPOT 与 vLLM `(E2EL �
 仍未对齐、且不能在不改测量事实或不改文本 TTFT/ITL 的前提下安全补上的差距，留给 Joseph：
 
 1. 在 2026-10-18 的 `da9134bc` 上，空 `choices` 首帧（role-only）会提前 vLLM TTFT，空 `choices` 末帧（finish-only）会推后 vLLM E2EL 和 ITL。#62341（`dcf8158cdc`）让 vLLM main 的 Chat 客户端跳过这些 content-free 帧；本项目 Chat 与之对齐。`vllm==0.32.0` 和 `rust/src/bench` 仍会计入。这条不改 TPOT 分子、分母或时钟起点。要和 0.32.0 的 role 帧对齐，才需要把 content-free 帧重新算进 TTFT/ITL，那不是本规则。
-2. vLLM Chat bench 只读 `delta.content`。本项目把非空 reasoning、tool/function name 和 arguments 当作文本输出。
+2. vLLM #62341 的四键判定含 `reasoning`，不含 `reasoning_content`。本项目两者都算输出事件。`vllm==0.32.0` 不按这四键过滤。
 3. `output_tokens <= 1` 时，vLLM 的 TPOT 分布不含该请求，goodput 仍把 TPOT 当作 0。本项目该请求的 TPOT 为 unavailable。
 4. usage 缺失时，vLLM 可能用 tokenizer 重数 `generated_text`，没有 tokenizer 时用 1。本项目保持 `usage_not_reported`。
 5. 差距表里的 `itl_chunk` 与本项目 ITL 是同一份输出事件间隔。不再发布同值别名。
