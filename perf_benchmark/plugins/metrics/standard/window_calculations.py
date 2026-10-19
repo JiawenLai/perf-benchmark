@@ -7,6 +7,7 @@ from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow
 from perf_benchmark.plugins.metrics.standard.distribution_calculations import _finite
+from perf_benchmark.plugins.metrics.standard.goodput import serving_goodput_points
 from perf_benchmark.plugins.metrics.standard.phase_rates import (
     classify_phases,
     phase_rates,
@@ -41,7 +42,14 @@ class WindowCalculations:
                 )
                 for metric, definition in METRIC_CATALOG.items()
                 for statistic in definition.statistics
-            ]
+            ] + serving_goodput_points(
+                trial_id,
+                window.name,
+                None,
+                getattr(self, "goodput_slos", {}),
+                None,
+                window.unavailable_reason,
+            )
         start, end = window.start_ns, window.end_ns
         if start is None or end is None:
             raise RuntimeError("available metric window has no bounds")
@@ -295,6 +303,7 @@ class WindowCalculations:
                     )
                 )
 
+        points.extend(self._serving_goodput_points(trial_id, window.name, started_where, params, duration))
         points.extend(
             self._distribution_points(
                 trial_id,
@@ -333,6 +342,18 @@ class WindowCalculations:
             )
         self._window_diagnostics[window.name] = diagnostics
         return points
+
+    def _serving_goodput_points(self, trial_id, window, started_where, params, duration):
+        slos = getattr(self, "goodput_slos", {})
+        if not slos:
+            return []
+        assert self.db is not None
+        rows = self.db.execute(
+            "SELECT status = 'succeeded', ttft, e2e, completion "
+            f"FROM turns WHERE {started_where}",
+            params,
+        ).fetchall()
+        return serving_goodput_points(trial_id, window, rows, slos, duration)
 
     def _phase_rate_points(self, trial_id: str, window: str, start: int, end: int) -> list[MetricPoint]:
         assert self.db is not None

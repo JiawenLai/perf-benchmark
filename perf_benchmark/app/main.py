@@ -19,6 +19,46 @@ from perf_benchmark.core.errors import PipelineError
 from perf_benchmark.pipeline.coordinator import Coordinator
 
 
+def _goodput_slo(pair: str) -> tuple[str, float]:
+    from perf_benchmark.plugins.metrics.standard.goodput import parse_goodput_pair
+
+    try:
+        return parse_goodput_pair(pair)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+class _GoodputAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        parsed: dict[str, float] = {}
+        for name, value in values:
+            if name in parsed:
+                parser.error(f"duplicate --goodput key: {name}")
+            parsed[name] = value
+        setattr(namespace, self.dest, parsed)
+
+
+def apply_goodput_flag(config: dict, slos: dict[str, float] | None) -> None:
+    """Inject ``--goodput`` into standard metrics settings. Absent flag is a no-op."""
+    if not slos:
+        return
+    pipeline = config.get("pipeline")
+    if not isinstance(pipeline, dict):
+        raise ValueError("--goodput requires pipeline settings")
+    metrics = pipeline.get("metrics")
+    if not isinstance(metrics, dict):
+        raise ValueError("--goodput requires pipeline.metrics")
+    if metrics.get("plugin", "standard") != "standard":
+        raise ValueError("--goodput requires the standard metrics plugin")
+    settings = metrics.get("settings") or {}
+    if not isinstance(settings, dict):
+        raise ValueError("metrics settings must be an object")
+    if "goodput_slos" in settings:
+        raise ValueError("metrics.settings.goodput_slos is already set")
+    metrics["plugin"] = "standard"
+    metrics["settings"] = {**settings, "goodput_slos": dict(slos)}
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="perf-benchmark")
     root.add_argument("--version", action="version", version=__version__)
@@ -28,6 +68,17 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--output-database", type=Path)
     run.add_argument("--tui", action="store_true")
     run.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
+    run.add_argument(
+        "--goodput",
+        nargs="+",
+        type=_goodput_slo,
+        action=_GoodputAction,
+        default=None,
+        metavar="KEY:VALUE",
+        help="SLOs for request goodput as KEY:VALUE in milliseconds. "
+        "KEY is ttft, tpot, or e2el. A request is good only if it succeeds "
+        "and meets every listed SLO. Example: --goodput ttft:2000 tpot:100 e2el:20000",
+    )
     tui = commands.add_parser("tui")
     tui.add_argument("--url", default="http://127.0.0.1:8088")
     experiment = commands.add_parser("experiment")
@@ -74,8 +125,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def run_config(path: Path, output_database: Path | None = None, *, tui=False,
-                     prometheus_url="http://127.0.0.1:9090") -> int:
+                     prometheus_url="http://127.0.0.1:9090", goodput=None) -> int:
     config, base_dir = load_config(path)
+    apply_goodput_flag(config, goodput)
     display = None
     if tui:
         from perf_benchmark.app.live_tui import LiveDisplay
@@ -148,7 +200,7 @@ def console_main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             return run_async(run_config(args.config, args.output_database, tui=args.tui,
-                                        prometheus_url=args.prometheus_url))
+                                        prometheus_url=args.prometheus_url, goodput=args.goodput))
         if args.command == "tui":
             from perf_benchmark.app.tui import run
             return run_async(run(args.url))

@@ -96,6 +96,8 @@ Goodput 按 request-start cohort 聚合，与延迟和成功率使用同一窗�
 SLO 名称 `e2el` 对应该处的 `e2e`，结束点仍是本项目的协议完成时钟。完整对照见
 [服务压测指标对照](serving-benchmark-metrics.md)。
 
+`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、`slo_attainment` 和按 SLO 的 attainment，语义对齐 SGLang `goodput.py`（#43967）。它不改这里的 `goodput_rate` / `goodput_percentage`，也不改 TTFT / ITL / TPOT / E2E 公式。未传 flag 时这些新指标不出现。
+
 ## 窗口与判定
 
 `window` 默认 `overall`，可显式选择 Metrics 提供的其他窗口；不存在自动窗口回退。

@@ -205,7 +205,41 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "0.100" in text
     assert "target_not_reached" in text
     assert "/tmp/results.db" in text
+    assert "Request goodput" not in text
     assert result.outputs[0].location == "stdout"
+
+
+async def test_console_prints_goodput_only_when_recorded(stage_context) -> None:
+    class GoodputReader(Reader):
+        def metric_points(self, run_id, *, scope, scope_id, window, names=None):
+            points = super().metric_points(run_id, scope=scope, scope_id=scope_id, window=window, names=None)
+            if scope == "trial" and window == "overall":
+                points = {
+                    **points,
+                    "request_goodput": _point("req/s", {"value": 0.25}),
+                    "slo_attainment": _point("ratio", {"value": 0.25}),
+                    "slo_attainment_ttft": _point("ratio", {"value": 0.5}),
+                    "slo_attainment_tpot": _point("ratio", {"value": 0.25}),
+                    "slo_attainment_e2el": _point("ratio", {"value": 0.5}),
+                    "goodput_slo_ttft_ms": _point("ms", {"value": 2000}),
+                    "goodput_slo_tpot_ms": _point("ms", {"value": 75}),
+                    "goodput_slo_e2el_ms": _point("ms", {"value": 20000}),
+                }
+            return points if names is None else {name: points[name] for name in names if name in points}
+
+    output = StringIO()
+    await ConsoleExporter({}, console=Console(file=output, width=180, force_terminal=False)).export(
+        "run-console",
+        GoodputReader(),
+        stage_context("exporter"),
+    )
+    text = output.getvalue()
+    assert "Goodput" in text
+    assert "ttft:2000 tpot:75 e2el:20000" in text
+    assert "0.25" in text
+    assert "25.00%" in text
+    assert "50.00%" in text
+    assert "Request goodput" not in text.split("Load Overview", 1)[-1].split("Latency", 1)[0]
 
 
 async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_context) -> None:

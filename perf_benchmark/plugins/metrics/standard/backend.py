@@ -63,6 +63,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             if isinstance(goodput, Mapping)
             else ()
         )
+        slos = settings.get("goodput_slos") or {}
+        self.goodput_slos = dict(slos) if isinstance(slos, Mapping) else {}
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
         self._pending = {

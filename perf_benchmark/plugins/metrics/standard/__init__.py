@@ -7,6 +7,7 @@ from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsC
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
+from perf_benchmark.plugins.metrics.standard.goodput import parse_goodput_slos
 from perf_benchmark.pipeline.scheduling.sweep import threshold
 
 
@@ -46,7 +47,7 @@ def _parse_goodput(value: object) -> dict:
 
 
 def parse_settings(settings: dict) -> dict:
-    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput"}
+    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput", "goodput_slos"}
     if unknown:
         raise ValueError(f"unknown standard metrics setting: {sorted(unknown)[0]}")
     memory = settings.get("memory_limit", "512MB")
@@ -79,6 +80,8 @@ def parse_settings(settings: dict) -> dict:
         parsed["temp_directory"] = temporary
     if "goodput" in settings:
         parsed["goodput"] = _parse_goodput(settings["goodput"])
+    if "goodput_slos" in settings:
+        parsed["goodput_slos"] = parse_goodput_slos(settings["goodput_slos"])
     return parsed
 
 

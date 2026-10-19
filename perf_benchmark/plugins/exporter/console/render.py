@@ -107,6 +107,20 @@ _OPERATIONAL_METRICS = (
     "session_success_rate",
 )
 _OTHER_GROUPS = frozenset(_DISTRIBUTION_METRICS + _OPERATIONAL_METRICS)
+_SERVING_GOODPUT_ORDER = (
+    "request_goodput",
+    "slo_attainment",
+    "slo_attainment_ttft",
+    "slo_attainment_tpot",
+    "slo_attainment_e2el",
+)
+_SERVING_GOODPUT_LABELS = {
+    "request_goodput": "Request goodput (req/s)",
+    "slo_attainment": "SLO attainment",
+    "slo_attainment_ttft": "TTFT SLO attainment",
+    "slo_attainment_tpot": "TPOT SLO attainment",
+    "slo_attainment_e2el": "E2EL SLO attainment",
+}
 
 _LABEL_OVERRIDES = {
     "workload_rps": "Request throughput",
@@ -251,8 +265,12 @@ def _render_trial(
             for points in matrix.values()
         )
     )
-    load = tuple(name for name in names if name not in _OTHER_GROUPS and name not in distributions)
+    load = tuple(
+        name for name in names
+        if name not in _OTHER_GROUPS and name not in distributions and not _is_serving_goodput(name)
+    )
     _render_full_vs_steady(console, matrix)
+    _render_serving_goodput(console, matrix.get("overall", {}))
     _render_matrix(console, "Load Overview", load, matrix)
     _render_matrix(console, "Latency & Throughput Statistics", distributions, matrix)
     _render_matrix(
@@ -273,6 +291,53 @@ _HEADLINE = (
     ("succeeded", "value"),
     ("actual_in_flight_concurrency", "value"),
 )
+
+
+def _is_serving_goodput(name: str) -> bool:
+    return name in _SERVING_GOODPUT_LABELS or name.startswith("goodput_slo_")
+
+
+def _render_serving_goodput(console: Console, overall: Mapping[str, MetricRecord]) -> None:
+    rate = overall.get("request_goodput")
+    if rate is None:
+        return
+    slos = []
+    for name in ("ttft", "tpot", "e2el"):
+        point = overall.get(f"goodput_slo_{name}_ms")
+        if point is None or point.get("availability") != "available":
+            continue
+        value = point.get("statistics", {}).get("value")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            slos.append(f"{name}:{float(value):g}")
+    table = Table(
+        title="Goodput",
+        border_style="green",
+        show_header=False,
+        caption=(
+            "Overall window. Good means succeeded and every listed SLO. "
+            "sent includes failures. output_len <= 1 uses TPOT 0 for this check only."
+        ),
+    )
+    table.add_column("Field")
+    table.add_column("Value", justify="right")
+    table.add_row("SLOs (ms)", " ".join(slos) if slos else "-")
+    table.add_row("Request goodput (req/s)", _goodput_cell(rate))
+    for name in _SERVING_GOODPUT_ORDER[1:]:
+        point = overall.get(name)
+        if point is not None:
+            table.add_row(_SERVING_GOODPUT_LABELS[name], _goodput_cell(point))
+    console.print(table)
+
+
+def _goodput_cell(point: MetricRecord) -> str:
+    if point.get("availability") != "available":
+        return "unavailable"
+    value = point.get("statistics", {}).get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "-"
+    if point.get("unit") == "ratio":
+        return f"{float(value) * 100:.2f}%"
+    return f"{float(value):.2f}"
 
 
 def _render_sample_guidance(console: Console, trial: TrialRecord) -> None:

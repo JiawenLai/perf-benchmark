@@ -131,6 +131,24 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 - 必需指标不可观测则不合格。vLLM 对不超过一个输出 token 的成功请求使用 TPOT 0，从而可以通过 TPOT 上限。
 - 规则支持 `le` 与 `ge`。vLLM CLI 的三个 SLO 都是上限。
 
+## `--goodput`（SGLang #43967）
+
+`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 对齐 SGLang `python/sglang/benchmark/goodput.py`（commit `3671503e44`，只在 SGLang `main`，不在 `sglang==0.5.22`）。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag 时不写出下面的指标，已有输出不变。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 也不变。
+
+本 flag 不改 TTFT、ITL、TPOT、E2E 的公式、单位或分母。判定只读已经记录的请求：成功且每个已列 SLO 都满足才是 good；失败和取消永不 good。`output_len <= 1` 时，这条判定里的 TPOT 取 0。公开 TPOT 分布仍把该请求标为 unavailable，不写成 0。
+
+毫秒换算与 goodput.py 相同：`ttft * 1000`、`tpot * 1000`、`e2el = latency * 1000`。`latency` 是已记录的 E2E，`ttft` 是已记录的 TTFT。`output_len > 1` 时，goodput 的 TPOT 是 `(latency - ttft) / (output_len - 1)`，不是公开 TPOT 的文本跨度。`response_drain` 不为 0 时两者可以不同。
+
+| 指标 | 公式 |
+| --- | --- |
+| `request_goodput` | `num_good / window_duration_s`，单位 req/s |
+| `slo_attainment` | `num_good / sent` |
+| `slo_attainment_ttft` / `_tpot` / `_e2el` | 该 SLO 单独满足的请求数 / `sent`。只写出 flag 里列出的键 |
+
+`sent` 是该测量窗口里已经发出的请求（request-start cohort），包含失败和取消。每个测量窗口各算一次。Console 的 Goodput 块打印 overall。阈值写在 `goodput_slo_<key>_ms`。
+
+服务端在 HTTP 200 内中止、但记录仍是成功时，只要满足已列 SLO，仍计入 good。这与 SGLang #40881 相同；本项不改成功判定。
+
 `workload_rps` 与 token 吞吐使用窗口内完成且成功的 Turn，token 来自这些请求的服务端 usage，分母是窗口时长。vLLM / SGLang 的 request throughput 与 output token throughput 使用成功数或 token 总量除以 benchmark 墙钟。窗口不同，吞吐不必相等。
 
 分布使用 `stddev_samp` 与 `quantile_disc`。vLLM、SGLang 与 AIPerf 常用总体标准差和线性插值分位数。同一组样本的 P50 / P99 与标准差可以因此不同。均值、最小值、最大值不受这个算法差异影响。
