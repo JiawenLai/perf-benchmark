@@ -12,7 +12,7 @@ from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, vali
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.runtime.http.request import PreparedBody
 from perf_benchmark import _native
-from tests.runtime.native_support import request as _request
+from tests.runtime.native_support import Events, command, request as _request
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -351,11 +351,20 @@ async def test_native_started_is_delivered_once_before_result():
         native = _native.create_trial('openai-chat')
         notifications = []
         try:
-            result = await _request(native, dict( url=str(server.make_url('/')),
-                method='POST', connection_scope='trial', body_length=0, timeout=2, notify_start=True), on_started=notifications.append)
+            handle = native.submit(
+                _native.PreparedBody((), 0),
+                command(url=str(server.make_url('/')), body_length=0, timeout=2, notify_start=True),
+            )
+            events = Events(native)
+            at = await events.started(handle)
+            if at is not None:
+                notifications.append(at)
+            result = await events.result(handle)
             assert notifications == [result.started_ns]
             assert result.status == 'succeeded'
             assert result.started_ns <= result.completed_ns
+            # active_count includes post-result buffer and connection cleanup.
+            await handle.settled()
             assert native.active_count == 0
         finally:
             await native.close()

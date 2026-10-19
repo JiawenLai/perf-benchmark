@@ -237,6 +237,68 @@ async def test_started_callback_failure_settles_native_before_release(trial_cont
         await ctx.events.close()
 
 
+async def test_started_callback_failure_joins_settlement_before_returning(trial_context):
+    from tests.runtime.test_request import setup_request
+    from perf_benchmark.runtime.attempt import AttemptSignal
+    from perf_benchmark.pipeline.contracts.executor import AttemptPlan
+    ctx, runtime, value = await setup_request(trial_context)
+    signal = AttemptSignal(AttemptPlan())
+    def broken(_):
+        raise RuntimeError('started callback failed')
+    signal.started_callback = broken
+    gate, entered = asyncio.Event(), asyncio.Event()
+
+    class AttemptProxy:
+        def __init__(self, inner):
+            self._inner = inner
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+        @property
+        def settled_done(self):
+            return False
+        def settled(self):
+            entered.set()
+            inner = self._inner
+            async def wait():
+                await gate.wait()
+                await inner.settled()
+            return wait()
+
+    class TrialProxy:
+        def __init__(self, inner):
+            self._inner = inner
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+        def submit(self, body, command, *, cancelled=False):
+            return AttemptProxy(self._inner.submit(body, command, cancelled=cancelled))
+
+    attempt = None
+    try:
+        await runtime.prepare()
+        runtime.native = TrialProxy(runtime.native)
+        prepared = await runtime.prepare_attempt(value)
+        attempt = asyncio.create_task(runtime.execute_attempt(prepared, signal))
+        await asyncio.wait_for(entered.wait(), 3)
+        # Settlement is held open. The failure must not surface before it.
+        assert not attempt.done()
+        gate.set()
+        with pytest.raises(RuntimeError, match='started callback failed'):
+            await asyncio.wait_for(attempt, 3)
+        assert ctx.cancellation.is_cancelled()
+        assert runtime.native.active_count == 0
+    finally:
+        gate.set()
+        if attempt is not None:
+            if not attempt.done():
+                attempt.cancel()
+            try:
+                await attempt
+            except (Exception, asyncio.CancelledError):
+                pass
+        await runtime.close()
+        await ctx.events.close()
+
+
 @pytest.mark.parametrize('code', [200, 400])
 async def test_early_response_during_upload_releases_body(code):
     entered, release = asyncio.Event(), asyncio.Event()

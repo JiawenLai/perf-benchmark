@@ -189,6 +189,7 @@ submit 直接启动 HTTP 任务；桥接任务等待其完成与正文引用释�
 协议结果冻结后立即通过该 Attempt 的 result 通知交付；started 在请求开始时单独通知。
 Python 等待被取消不会取消结果通知本身；取消 handle 后只等待该 Attempt 的资源释放。
 成功请求的连接清理和 buffer lease 释放在结果交付后继续进行，settled 通知资源可回收。
+工具故障在异常离开 `execute_attempt` 前汇合该 Attempt 的 settled；调用方看到失败时，该任务已离开 `active_count`。
 Session 关闭启动后台清理，Trial 关闭汇合所有 HTTP 任务、正文导出和 Python 清理任务。
 终态一次性转换为 Python `NativeResult` 值对象；转换或清理失败属于工具故障，停止 Run
 并保留已提交结果。

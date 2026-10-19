@@ -48,6 +48,7 @@ class RustHttpExecutorRuntime(RequestRuntime):
         assert task is not None
         signal.bind(task.cancel)
         cancelled = False
+        failed = False
         try:
             if self.native is None or self._close_task is not None:
                 raise RuntimeError("Rust runtime is not open")
@@ -115,12 +116,15 @@ class RustHttpExecutorRuntime(RequestRuntime):
                 result.retryable = signal.action == "fail" and result.recoverable
             return result
         except Exception:
+            # Settlement is what drops active_count. Join it before the failure
+            # becomes visible so callers do not observe a live native task.
+            failed = True
             self.cancellation.cancel("native execution failure")
             raise
         finally:
             signal.close()
             settlement = await self.release(prepared)
-            if cancelled and settlement is not None:
+            if settlement is not None and (cancelled or failed):
                 try:
                     await finish_task(settlement)
                 except asyncio.CancelledError:
