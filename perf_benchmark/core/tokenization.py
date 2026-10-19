@@ -71,8 +71,8 @@ class ModelTokenizer:
         return self._tokenizer.decode(tokens, skip_special_tokens=False, clean_up_tokenization_spaces=False)
 
     def decode_batch(self, sequences):
-        # Fast tokenizers perform this bounded batch in Rust, including parallel work.
-        # No cleanup: preserve the same bytes as decode().
+        # Native token-ID decoding, including parallel work in the fast backend.
+        # Model-specific Transformers decode postprocessing is not applied.
         return self._tokenizer.backend_tokenizer.decode_batch(sequences, skip_special_tokens=False)
 
     def count_chat_batch(self, conversations):

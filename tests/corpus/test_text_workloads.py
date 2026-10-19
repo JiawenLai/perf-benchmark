@@ -1,15 +1,19 @@
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+import random
 import shutil
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
 import yaml
 
 from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.corpus import cache, service
-from perf_benchmark.corpus.common import read_yaml
+from perf_benchmark.corpus.common import fingerprint, read_yaml
 from perf_benchmark.corpus.compare import compare_profiles
 from perf_benchmark.corpus.generation import generate
+from perf_benchmark.corpus.synthetic import length_sampler
+from perf_benchmark.corpus import text_workloads
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
@@ -21,6 +25,98 @@ def workload(model, mode, **changes):
         "query_tokens": 4, "document_tokens": {"method": "uniform", "min": 8, "max": 16},
     }
     return {"model": model, "mode": mode, "sessions": 4, "seed": 42, "input_items": 3, **lengths, **changes}
+
+
+@pytest.mark.parametrize("mode,items", [("embedding", 3), ("rerank", 3), ("embedding", 137), ("rerank", 137)])
+@pytest.mark.parametrize("postprocess", [False, True])
+def test_text_batches_match_fresh_serial_generation(tmp_path, model, monkeypatch, mode, items, postprocess):
+    tokenizer = ModelTokenizer(model["path"])
+    if postprocess:
+        decode = tokenizer.decode
+        monkeypatch.setattr(tokenizer, "decode", lambda ids: decode(ids).replace(" ", ""))
+    value = workload(model, mode, sessions=3, input_items=items, seed=-42)
+    if mode == "rerank":
+        value["query_tokens"] = {"method": "uniform", "min": 3, "max": 7}
+    rng = random.Random(value["seed"])
+    lengths_rng = np.random.default_rng(int(fingerprint([value["seed"], "lengths"]), 16))
+    input_length = length_sampler(value["input" if mode == "embedding" else "document_tokens"], lengths_rng)
+    query_length = length_sampler(value["query_tokens"], lengths_rng) if mode == "rerank" else None
+
+    def text(size):
+        decoded = tokenizer.decode(rng.choices(tokenizer.ordinary, k=size))
+        return decoded, len(tokenizer.encode(decoded))
+
+    expected, expected_lengths = [], []
+    for index in range(value["sessions"]):
+        query, query_count = text(query_length()) if query_length is not None else (None, 0)
+        pairs = [text(input_length()) for _ in range(items)]
+        texts, actuals = map(list, zip(*pairs, strict=True))
+        total = query_count + sum(actuals)
+        payload = {"input": texts} if mode == "embedding" else {"query": query, "documents": texts}
+        expected.append({"id": f"session-{index:08d}", "input_tokens": total, **payload})
+        expected_lengths.append({"session": index, "input_tokens": total, "input_items": items,
+                                 "text_tokens": ([query_count] if query_length is not None else []) + actuals})
+
+    manifests = []
+    for batch_texts, batch_tokens in ((1, 1), (5, 43), (128, 65536)):
+        monkeypatch.setattr(text_workloads, "_BATCH_TEXTS", batch_texts)
+        monkeypatch.setattr(text_workloads, "_BATCH_TOKENS", batch_tokens)
+        destination = tmp_path / f"batch-{batch_texts}"
+        destination.mkdir()
+        manifests.append(generate(value, tokenizer, destination))
+        assert pq.read_table(destination / "data.parquet").to_pylist() == expected
+        assert pq.read_table(destination / "profile" / "lengths.parquet").to_pylist() == expected_lengths
+    assert manifests[0] == manifests[1] == manifests[2]
+
+
+def test_text_batch_limits_and_sample_order(model, monkeypatch):
+    tokenizer = ModelTokenizer(model["path"])
+    monkeypatch.setattr(text_workloads, "_BATCH_TEXTS", 3)
+    monkeypatch.setattr(text_workloads, "_BATCH_TOKENS", 10)
+    batches, decoded, pending = [], [], []
+    decode, count_batch = tokenizer.decode, tokenizer.count_batch
+
+    def tracked_decode(ids):
+        decoded.append(list(ids))
+        pending.append(len(ids))
+        return decode(ids)
+
+    def count(texts):
+        assert len(texts) == len(pending)
+        batches.append(list(pending))
+        pending.clear()
+        return count_batch(texts)
+
+    monkeypatch.setattr(tokenizer, "decode", tracked_decode)
+    monkeypatch.setattr(tokenizer, "count_batch", count)
+    sizes = [2, 3, 7, 11, 1, 1, 1, 1]
+    actual = list(text_workloads._sample_texts(tokenizer, sizes, random.Random(42)))
+    rng = random.Random(42)
+    sequences = [rng.choices(tokenizer.ordinary, k=size) for size in sizes]
+    assert decoded == sequences
+    assert actual == [(decode(ids), len(tokenizer.encode(decode(ids)))) for ids in sequences]
+    for batch in batches:
+        assert 0 < len(batch) <= 3
+        # Only the final text can take a batch beyond its token budget.
+        assert sum(batch[:-1]) < 10
+
+
+@pytest.mark.parametrize("empty_text", [True, False])
+def test_text_batches_reject_empty_text_or_encoding(model, monkeypatch, empty_text):
+    tokenizer = ModelTokenizer(model["path"])
+    monkeypatch.setattr(tokenizer, "decode", lambda ids: "" if empty_text else "a")
+    monkeypatch.setattr(tokenizer, "count_batch", lambda texts: [1 if empty_text else 0] * len(texts))
+    with pytest.raises(ValueError, match="empty text"):
+        list(text_workloads._sample_texts(tokenizer, [1], random.Random(42)))
+
+
+@pytest.mark.parametrize("mode", ["embedding", "rerank"])
+def test_text_batches_preserve_context_failure_order(tmp_path, model, monkeypatch, mode):
+    tokenizer = ModelTokenizer(model["path"])
+    texts = iter(["a b c", ""] if mode == "embedding" else ["a", "a b c", ""])
+    monkeypatch.setattr(tokenizer, "decode", lambda ids: next(texts))
+    with pytest.raises(ValueError, match="context_tokens"):
+        generate(workload({**model, "context_tokens": 2}, mode, sessions=1, input_items=2), tokenizer, tmp_path)
 
 
 @pytest.mark.parametrize("mode", ["embedding", "rerank"])

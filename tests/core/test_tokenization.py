@@ -88,6 +88,56 @@ def test_native_batch_equivalence(tokenizer_path):
     assert tokenizer.count_chat_batch([]) == []
 
 
+@pytest.mark.parametrize("decoder_name", ["WordPiece", "WordPieceCleanup", "ByteFallback", "ByteLevel", "Metaspace"])
+def test_standard_fast_decode_and_counts_at_token_boundaries(tmp_path, decoder_name):
+    import random
+
+    from tokenizers import Tokenizer, decoders
+    from tokenizers.models import WordLevel
+    from transformers import PreTrainedTokenizerFast
+
+    vocabulary = {token: index for index, token in enumerate([
+        "[UNK]", "[SPECIAL]", "hello", "##world", "▁word", "▁中文",
+        "<0xE4>", "<0xB8>", "<0xAD>", "ä", "¸", "Ń", ".", "!", "🙂",
+    ])}
+    backend = Tokenizer(WordLevel(vocabulary, unk_token="[UNK]"))
+    backend.decoder = (decoders.WordPiece(cleanup=decoder_name.endswith("Cleanup"))
+                       if decoder_name.startswith("WordPiece") else getattr(decoders, decoder_name)())
+    reference = PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="[UNK]")
+    reference.add_special_tokens({"additional_special_tokens": ["[SPECIAL]"]})
+    reference.save_pretrained(tmp_path)
+    tokenizer = ModelTokenizer(tmp_path)
+    sequences = [[], [2], [2, 3], [2, 12], [2, 4], [6], [6, 7], [6, 7, 8],
+                 [9], [9, 10], [9, 10, 11], [1, 2, 1], [14], list(vocabulary.values())]
+    rng = random.Random(42)
+    sequences.extend(rng.choices(list(vocabulary.values()), k=24) for _ in range(100))
+    expected = [reference.decode(ids, skip_special_tokens=False, clean_up_tokenization_spaces=False) for ids in sequences]
+    assert [tokenizer.decode(ids) for ids in sequences] == expected
+    assert tokenizer.decode_batch(sequences) == expected
+    assert tokenizer.count_batch(expected) == [len(tokenizer.encode(text)) for text in expected]
+
+
+def test_decode_preserves_model_postprocessing(tokenizer_path, monkeypatch):
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import AutoTokenizer, PreTrainedTokenizerFast
+
+    class ModelSpecificTokenizer(PreTrainedTokenizerFast):
+        def _decode(self, *args, **kwargs):
+            # Model subclasses such as CPM perform this after backend decoding.
+            return super()._decode(*args, **kwargs).replace(" ", "")
+
+    backend = Tokenizer(WordLevel({"[UNK]": 0, "a": 1, "b": 2, "ab": 3}, unk_token="[UNK]"))
+    backend.pre_tokenizer = Whitespace()
+    reference = ModelSpecificTokenizer(tokenizer_object=backend, unk_token="[UNK]")
+    monkeypatch.setattr(AutoTokenizer, "from_pretrained", lambda *args, **kwargs: reference)
+    tokenizer = ModelTokenizer(tokenizer_path)
+    assert reference.backend_tokenizer.decode([1, 2], skip_special_tokens=False) == "a b"
+    assert tokenizer.decode([1, 2]) == "ab"
+    assert tokenizer.encode(tokenizer.decode([1, 2])) == [3]
+
+
 def test_tokenizer_assets_resolves_relative_paths_and_hashes_supported_files(tmp_path):
     path = tmp_path / "tokenizer"
     (path / "nested").mkdir(parents=True)
