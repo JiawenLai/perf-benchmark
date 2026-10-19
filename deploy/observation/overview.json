@@ -153,8 +153,26 @@
         "multi": false
       },
       {
-        "name": "gpu",
-        "label": "GPU UUID",
+      "name": "gpu_instance",
+      "label": "GPU 来源",
+      "type": "query",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "refresh": 2,
+      "includeAll": true,
+      "allValue": ".*",
+      "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, instance)",
+      "current": {
+        "text": "All",
+        "value": "$__all"
+      },
+      "multi": false
+    },
+    {
+      "name": "gpu",
+      "label": "GPU 编号",
         "type": "query",
         "datasource": {
           "type": "prometheus",
@@ -163,7 +181,7 @@
         "refresh": 2,
         "includeAll": true,
         "allValue": ".*",
-        "query": "label_values(DCGM_FI_DEV_GPU_UTIL{job=\"gpu\",benchmark_run_id=\"$run\",observer_replay=\"0\"}, UUID)",
+      "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance=~\"${gpu_instance:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, gpu)",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -13836,8 +13854,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_DEV_GPU_UTIL{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
+          "expr": "DCGM_FI_DEV_GPU_UTIL{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "{{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -13890,8 +13908,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_DEV_FB_USED{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
+          "expr": "DCGM_FI_DEV_FB_USED{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "{{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -13944,8 +13962,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_PROF_SM_ACTIVE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "SM · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_SM_ACTIVE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "SM · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -13954,8 +13972,8 @@
         },
         {
           "refId": "B",
-          "expr": "DCGM_FI_PROF_DRAM_ACTIVE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "HBM · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_DRAM_ACTIVE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "HBM · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14008,8 +14026,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_PROF_PCIE_TX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "TX · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_PCIE_TX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "TX · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14018,8 +14036,8 @@
         },
         {
           "refId": "B",
-          "expr": "DCGM_FI_PROF_PCIE_RX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "RX · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_PCIE_RX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "RX · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14072,8 +14090,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_PROF_NVLINK_TX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "TX · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_NVLINK_TX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "TX · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14082,8 +14100,8 @@
         },
         {
           "refId": "B",
-          "expr": "DCGM_FI_PROF_NVLINK_RX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "RX · {{instance}} · {{UUID}} · GPU {{gpu}}",
+          "expr": "DCGM_FI_PROF_NVLINK_RX_BYTES{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "RX · {{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14136,8 +14154,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_DEV_POWER_USAGE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
+          "expr": "DCGM_FI_DEV_POWER_USAGE{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "{{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14190,8 +14208,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "DCGM_FI_DEV_GPU_TEMP{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",UUID=~\"${gpu:regex}\"}",
-          "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
+          "expr": "DCGM_FI_DEV_GPU_TEMP{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"gpu\",instance!=\"\",gpu!=\"\",instance=~\"${gpu_instance:regex}\",gpu=~\"${gpu:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}",
+          "legendFormat": "{{instance}} · GPU {{gpu}}",
           "range": true,
           "datasource": {
             "type": "prometheus",
@@ -14660,7 +14678,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"cpu_percent\",process=~\"benchmark_total|observer\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"cpu_percent\",process=~\"benchmark_total|observer\"} and ignoring(__name__) (perf_benchmark_resource_available{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"cpu_percent\",process=~\"benchmark_total|observer\"} == 1) and ignoring(__name__) ((time() - perf_benchmark_resource_sample_unixtime{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"cpu_percent\",process=~\"benchmark_total|observer\"}) >= 0) and ignoring(__name__) ((time() - perf_benchmark_resource_sample_unixtime{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"cpu_percent\",process=~\"benchmark_total|observer\"}) <= 4)",
           "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
           "range": true,
           "datasource": {
@@ -14714,7 +14732,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "perf_benchmark_resource{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"rss_bytes\"}",
+          "expr": "perf_benchmark_resource{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"rss_bytes\"} and ignoring(__name__) (perf_benchmark_resource_available{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"rss_bytes\"} == 1) and ignoring(__name__) ((time() - perf_benchmark_resource_sample_unixtime{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"rss_bytes\"}) >= 0) and ignoring(__name__) ((time() - perf_benchmark_resource_sample_unixtime{benchmark_run_id=\"$run\",observer_replay=\"0\",metric=\"rss_bytes\"}) <= 4)",
           "legendFormat": "{{trial}} {{process}} {{metric}} {{instance}} {{gpu}}",
           "range": true,
           "datasource": {

@@ -121,7 +121,7 @@ def test_live_display_validates_prometheus_endpoint():
 def test_live_view_labels_committed_read_coverage_and_drops():
     from rich.console import Console
     snapshot = {"run_id": "run", "run_status": "running", "revision": 75, "pending_commits": 25,
-        "updated_at": None, "load_at": None, "resources_at": None, "trials": {}, "counts": {},
+        "updated_at": None, "load_at": None, "trials": {}, "counts": {},
         "load": {}, "resources": {}, "writers": {}, "preview": {}, "final_metrics": {},
         "gpu": {"state": "not_configured", "devices": []}, "notifications_dropped": 2}
     console = Console(record=True, width=120)
@@ -129,6 +129,59 @@ def test_live_view_labels_committed_read_coverage_and_drops():
     output = console.export_text()
     assert "提交修订号 75 · 修订号差 25" in output
     assert "通知丢弃 2" in output
+
+
+def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(monkeypatch):
+    from rich.console import Console
+    import perf_benchmark.app.live_tui as module
+    import perf_benchmark.integrations.observation_export as export_module
+    from perf_benchmark.integrations.observation_export import LiveSnapshot
+
+    monkeypatch.setattr(module.time, "time", lambda: 2000)
+    monkeypatch.setattr(export_module, "time", lambda: 2000)
+    snapshot = LiveSnapshot()
+    snapshot.resource_sample({"sample_started_at_ms": 1_999_000, "sample_finished_at_ms": 1_999_100,
+        "groups": {"workers": {"membership": "known", "expected_processes": 3, "metrics": {
+            "cpu_percent": {"value": None, "availability": "unavailable", "reasons": ["initial_sample"], "observed_processes": 2},
+            "rss_bytes": {"value": None, "availability": "unavailable", "reasons": ["access_denied"], "observed_processes": 2}}}}})
+    fields = {
+        "utilization": {"value": 11, "sample_at_ms": 1_999_000, "sample_time_basis": "prometheus_sample",
+                        "availability": "available", "reason": None},
+        "memory_mib": {"value": 98765, "sample_at_ms": 1_980_000, "sample_time_basis": "prometheus_sample",
+                       "availability": "stale", "reason": "stale_sample"},
+        "power_watts": {"value": None, "sample_at_ms": None, "sample_time_basis": "prometheus_sample",
+                        "availability": "unknown", "reason": "missing_sample_time"},
+    }
+    snapshot.gpu = {"state": "available", "devices": [{"instance": host, "gpu": "0", "uuid": None, "fields": fields}
+                                                       for host in ("a:9400", "b:9400")]}
+    console = Console(record=True, width=200)
+    console.print(render(snapshot.view(), show_gpu=True))
+    output = console.export_text()
+    assert "已采样 2/3 个进程" in output and "CPU 首次采样" in output and "无读取权限" in output
+    assert "a:9400 · GPU 0" in output and "b:9400 · GPU 0" in output
+    assert "11 · 1s 前" in output
+    assert "来源时间未知" in output and "过期 20s" in output
+    assert "98765" not in output
+
+
+def test_live_view_uses_sampling_start_for_resource_freshness(monkeypatch):
+    from rich.console import Console
+    import perf_benchmark.app.live_tui as module
+    import perf_benchmark.integrations.observation_export as export_module
+    from perf_benchmark.integrations.observation_export import LiveSnapshot
+
+    monkeypatch.setattr(module.time, "time", lambda: 2000)
+    monkeypatch.setattr(export_module, "time", lambda: 2000)
+    snapshot = LiveSnapshot()
+    snapshot.resource_sample({"sample_started_at_ms": 1_990_000, "sample_finished_at_ms": 2_000_000,
+        "groups": {"benchmark": {"membership": "known", "expected_processes": 1, "metrics": {
+            name: {"value": value, "availability": "available", "reasons": [], "observed_processes": 1}
+            for name, value in (("cpu_percent", 9876), ("rss_bytes", 8192))}}}})
+    console = Console(record=True, width=160)
+    console.print(render(snapshot.view(), show_gpu=False))
+    output = console.export_text()
+    assert "样本过期" in output
+    assert "9876" not in output and "0.0 MiB" not in output
 
 
 async def test_tui_cleanup_failure_does_not_change_run_result(monkeypatch, capsys):

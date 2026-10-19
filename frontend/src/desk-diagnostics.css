@@ -185,7 +185,7 @@
   height: 144px;
 }
 .desk-resource-panel.has-series {
-  height: 174px;
+  height: 242px;
 }
 .desk-monitor-grid.is-unconfigured {
   gap: 0;
@@ -236,21 +236,41 @@
   padding: 2px 10px;
 }
 .desk-resource-row {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 86px;
-  gap: 8px;
+  gap: 4px 8px;
   align-items: center;
-  height: 27px;
+  min-height: 62px;
+  padding: 6px 0;
   min-width: 0;
   border-bottom: 1px solid var(--wb-line-soft);
 }
-.desk-resource-row > span:first-child {
+.desk-resource-name {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
   font-size: 11px;
-  color: var(--wb-muted);
-  white-space: nowrap;
+  color: var(--wb-ink);
+}
+.desk-resource-name > *,
+.desk-resource-status {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desk-resource-name small,
+.desk-resource-status {
+  font-size: 10px;
+  color: var(--wb-muted);
+}
+.desk-resource-status {
+  grid-column: 1 / -1;
+}
+.desk-resource-query-time {
+  margin: 6px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--wb-muted);
 }
 .desk-resource-row strong {
   font-size: 12px;
@@ -279,14 +299,10 @@
 .desk-spark circle {
   fill: currentColor;
 }
-.desk-stale {
-  position: absolute;
-  right: -6px;
-  top: 0;
+.desk-resource-unavailable .desk-resource-status {
   color: var(--wb-warning);
-  font-size: 12px;
 }
-.desk-resource-stale .desk-spark {
+.desk-resource-unavailable .desk-spark {
   opacity: 0.55;
 }
 .desk-diagnostics a:focus-visible,

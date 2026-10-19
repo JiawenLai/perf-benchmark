@@ -74,8 +74,52 @@ class LiveDisplay:
 def _fresh(at, *, max_age=4):
     if at is None:
         return "未观测"
-    age = max(0, time.time() - at)
+    age = time.time() - at
+    if age < 0:
+        return "时钟不一致"
     return f"{age:.0f}s 前" if age <= max_age else f"过期 {age:.0f}s"
+
+
+REASONS = {
+    "initial_sample": "CPU 首次采样", "process_exited": "进程已退出", "access_denied": "无读取权限",
+    "enumeration_failed": "无法枚举成员", "sampling_failed": "采样失败", "invalid_cpu_interval": "CPU 采样区间无效",
+    "parent_exited": "主进程已退出", "replay": "回放不采样压测进程", "stale_sample": "样本过期",
+    "no_sample": "尚无样本", "missing_sample_time": "来源时间未知", "unmatched_sample": "数值与时间不匹配",
+    "duplicate_series": "重复序列", "invalid_identity": "设备身份无效", "unsupported_scope": "不支持的设备作用域",
+    "query_failed": "查询失败",
+    "clock_inconsistent": "时钟不一致",
+}
+
+
+def _resource_cell(batch, process, metric):
+    group = batch.get("groups", {}).get(process)
+    if group is None:
+        return "未观测"
+    item = group["metrics"][metric]
+    if (batch["sample_started_at_ms"] > time.time() * 1000 or
+            batch["sample_finished_at_ms"] < batch["sample_started_at_ms"]):
+        return "时钟不一致"
+    if time.time() * 1000 - batch["sample_started_at_ms"] > 4_000:
+        return "样本过期"
+    expected = group["expected_processes"]
+    coverage = "成员数量未知" if expected is None else f"已采样 {item['observed_processes']}/{expected} 个进程"
+    if item["availability"] == "available":
+        value = item["value"]
+        rendered = f"{value / 1048576:.1f} MiB" if metric == "rss_bytes" else f"{value:.1f}%"
+        return f"{rendered} · {coverage}"
+    reason = "、".join(REASONS.get(value, value) for value in item["reasons"]) or "不可用"
+    return f"{reason} · {coverage}"
+
+
+def _gpu_cell(field):
+    stamp = field["sample_at_ms"]
+    if stamp is not None and stamp > time.time() * 1000:
+        return "时钟不一致"
+    if stamp is not None and time.time() * 1000 - stamp > 15_000:
+        return _fresh(stamp / 1000, max_age=15)
+    if field["availability"] == "available":
+        return f"{field['value']:g} · {_fresh(stamp / 1000, max_age=15)}"
+    return REASONS.get(field["reason"], field["reason"]) or "不可用"
 
 
 def render(snapshot, *, show_gpu, show_details=False):
@@ -100,7 +144,7 @@ def render(snapshot, *, show_gpu, show_details=False):
     if not snapshot["trials"]:
         trials.add_row("等待 Trial", "—", "—", "—")
     load = snapshot["load"] if snapshot.get("load_at") and time.time() - snapshot["load_at"] <= 4 else {}
-    resources = snapshot["resources"] if snapshot.get("resources_at") and time.time() - snapshot["resources_at"] <= 4 else {}
+    resources = snapshot["resources"]
     pressure = Table(title=f"执行与资源诊断 · {_fresh(snapshot.get('load_at'))}", expand=True)
     pressure.add_column("项")
     pressure.add_column("值", justify="right")
@@ -109,11 +153,10 @@ def render(snapshot, *, show_gpu, show_details=False):
     for writer_name, values in sorted(snapshot.get("writers", {}).items() if load else ()):
         for key in ("queued", "processing", "processed", "batch_seconds"):
             pressure.add_row(f"{writer_name}.{key}", str(values[key]) if key in values else "不可用")
-    for key in ("benchmark.cpu_percent", "benchmark.rss_bytes", "workers.cpu_percent", "workers.rss_bytes",
-                "observer.cpu_percent", "observer.rss_bytes"):
-        value = resources.get(key)
-        pressure.add_row(key, f"{value / 1048576:.1f} MiB" if value is not None and key.endswith("rss_bytes")
-                         else f"{value:.1f}%" if value is not None else "不可用")
+    for process, title in (("benchmark", "主进程"), ("workers", "工作进程"),
+                           ("benchmark_total", "压测合计"), ("observer", "Observer")):
+        for metric, name in (("cpu_percent", "CPU"), ("rss_bytes", "RSS")):
+            pressure.add_row(f"{title} · {name}", _resource_cell(resources, process, metric))
     metrics = Table(title="指标 · 运行中为已提交样本的近似预览；正式值以 SQLite 为准", expand=True)
     for name in ("指标", "样本数", "近似 P50", "近似 P99"):
         metrics.add_column(name)
@@ -133,15 +176,16 @@ def render(snapshot, *, show_gpu, show_details=False):
         sections.append(final)
     if show_gpu and snapshot["gpu"]["state"] != "not_configured":
         gpu = snapshot["gpu"]
-        table = Table(title=f"GPU · {gpu['state']} · {_fresh(gpu.get('sample_at'), max_age=15)}", expand=True)
-        for name in ("设备", "利用率 %", "显存 MiB", "功率 W", "样本"):
+        table = Table(title=f"GPU · {gpu['state']}", expand=True)
+        for name in ("来源与设备", "利用率 %", "显存 MiB", "功率 W"):
             table.add_column(name)
         for device in gpu["devices"]:
-            table.add_row(device["id"], *(str(device.get(key, "—")) for key in
-                                            ("utilization", "memory_mib", "power_watts")),
-                          f"{device['state']} · {_fresh(device.get('sample_at'), max_age=15)}")
+            table.add_row(f"{device['instance']} · GPU {device['gpu']}",
+                          *(_gpu_cell(device["fields"][key]) for key in ("utilization", "memory_mib", "power_watts")))
         if not gpu["devices"]:
-            table.add_row("无样本", "—", "—", "—", "—")
+            table.add_row("无样本", "—", "—", "—")
+        for reason, count in gpu.get("reasons", {}).items():
+            table.add_row(f"{REASONS.get(reason, reason)} · {count} 条", "—", "—", "—")
         sections.append(table)
     output_messages = snapshot.get("output_messages", {})
     pressure.add_row("输出诊断消息 发送 / 丢弃",

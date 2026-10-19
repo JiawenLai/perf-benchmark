@@ -32,7 +32,7 @@ Parquet 和本地计数画像，复用现有 tokenizer、长度采样与 RowsWri
 Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟、
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
 `runtime/observation_discovery.py` 的注册文件发布与清理生命周期计入核心。
-`integrations/observation_export.py` 的 Prometheus/OTLP 转换和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。
+`integrations/observation_export.py` 的 Prometheus/OTLP 转换、`integrations/diagnostic_queries.py` 的有界 Prometheus 数值/来源时间读取和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。共享查询模块不拥有 Run 生命周期、采样、缓存或正式指标计算。
 `app/live_tui.py` 只管理终端显示子进程、只读快照拉取和 Rich 布局，按应用层计入；
 `runtime/observation.py` 与 Coordinator 新增的进程交接仍按公共生命周期计入核心。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。

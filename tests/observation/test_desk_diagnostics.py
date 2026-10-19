@@ -1,8 +1,10 @@
 """Real persisted Top queries and bounded Prometheus previews; values are fixtures."""
 
 from datetime import datetime, timezone
+import asyncio
+from types import SimpleNamespace
 
-from aiohttp import web
+from aiohttp import DummyCookieJar, web
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
@@ -10,7 +12,7 @@ from perf_benchmark.app.results import create_app
 from perf_benchmark.core.models import LifecycleMeasurements, RequestMeasurements, Session, Trial, TurnMeasurements
 from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, ComputedResultBatch, ScalarMetricRecord, TurnResultRecord
 from tests.result_records import frozen_record
-from tests.observation.test_results_service import BASE, MONO, iso, store  # noqa: F401
+from tests.observation.test_results_service import BASE, MONO, iso, store as store
 
 
 async def ranked_rows(sink, run, trial):
@@ -81,11 +83,18 @@ async def test_monitor_fixed_queries_units_labels_and_series_limits(store, monke
     async def prom(request):
         query = request.query["query"]
         queries.append(dict(request.query))
+        end, step = float(request.query["end"]), float(request.query["step"])
         rows = [{"metric": {"__name__": "vllm:num_requests_running", "instance": "shared:8000"},
-                 "values": [[BASE / 1000 + 299, "2"], [BASE / 1000 + 300, "3"]]}]
-        if query.startswith("perf_benchmark_resource"):
+                 "values": [[end - step, "2"], [end, "3"]]}]
+        if "perf_benchmark_resource{" in query:
             rows = [{"metric": {"__name__": "perf_benchmark_resource", "metric": "cpu_percent", "process": f"worker-{i}"},
-                     "values": [[BASE / 1000 + 299, "25"], [BASE / 1000 + 300, "0"]]} for i in range(11)]
+                     "values": [[end - step, "25"], [end, "0"]]} for i in range(11)]
+        rows += [{"metric": {"perf_benchmark_projection": row["metric"]["__name__"] + ":stamp",
+                              **{key: value for key, value in row["metric"].items() if key != "__name__"}},
+                  "values": [[stamp, str(stamp - 1)] for stamp, _ in row["values"]]} for row in rows]
+        for row in rows:
+            if "__name__" in row["metric"]:
+                row["metric"]["perf_benchmark_projection"] = row["metric"]["__name__"] + ":value"
         return web.json_response({"status": "success", "data": {"resultType": "matrix", "result": rows}})
     backend = web.Application()
     backend.router.add_get("/api/v1/query_range", prom)
@@ -97,6 +106,12 @@ async def test_monitor_fixed_queries_units_labels_and_series_limits(store, monke
         tool, service, gpu = data["items"]
         assert tool["truncated"] and len(tool["series"]) == 10
         assert tool["series"][0]["unit"] == "%" and tool["series"][0]["value"] == 0
+        series = tool["series"][0]
+        assert series["state"] == "fresh" and series["sample_time_basis"] == "collector_sample"
+        assert series["points"][-1]["sample_at_ms"] == BASE + 299000
+        assert series["points"][0]["value"] is None and series["points"][0]["reason"] == "missing"
+        assert data["evaluation_count"] == len(series["points"]) <= 60
+        assert series["points"][-1]["evaluated_at_ms"] == data["to_ms"]
         assert tool["series"][0]["labels"]["process"].startswith("worker-")
         assert service["series"][0]["value"] == 3 and service["series"][0]["unit"] == "requests"
         assert gpu["state"] == "not_configured" and gpu["series"] == []
@@ -128,7 +143,7 @@ async def test_monitor_disabled_runtime_with_clock_does_not_query_replay_resourc
     async def unexpected(*args, **kwargs):
         calls.append(args)
         raise AssertionError("disabled diagnostic collection must not query Prometheus")
-    monkeypatch.setattr(module, "get_json", unexpected)
+    monkeypatch.setattr(module, "read_range_samples", unexpected)
     replay = discovery_targets(ObservationSettings(enabled=False), run.id, 9999, "replay", replay=True)
     assert replay["benchmark"][0]["labels"]["observer_replay"] == "1"
     assert replay["engines"] == replay["gpu"] == []
@@ -164,3 +179,143 @@ async def test_monitor_does_not_fill_failed_or_unbounded_samples_with_zero(store
         data = await response.json()
         assert data["items"][0]["state"] == ("backend_unreachable" if kind == "unreachable" else "invalid_response")
         assert data["items"][0]["series"] == []
+
+
+def sample_series(metric, labels, values):
+    return {"metric": metric, "labels": labels, "points": [
+        {"evaluated_at_ms": tick, "sample_at_ms": stamp, "value": value,
+         "availability": "available" if value is not None else "unavailable",
+         "reason": None if value is not None else "missing"} for tick, stamp, value in values]}
+
+
+def test_monitor_history_point_age_and_latest_summary_are_independent():
+    from perf_benchmark.app.results.monitor import _series
+    samples = [sample_series("perf_benchmark_resource", {"metric": "cpu_percent", "process": "benchmark"},
+                             [(10000, 9000, 0), (16000, 9000, 7), (22000, None, None)])]
+    rows, truncated = _series(samples, "client", ("cpu_percent",), 10)
+    row = rows[0]
+    assert not truncated
+    assert [point["state"] for point in row["points"]] == ["fresh", "stale", "unknown"]
+    assert [point["value"] for point in row["points"]] == [0, None, None]
+    assert row["value"] is None and row["reason"] == "missing"
+    assert row["last_observation"] == {"value": 7, "sample_at_ms": 9000, "evaluated_at_ms": 16000}
+    assert row["available_evaluations"] == 1
+
+
+def test_monitor_target_identity_precedes_display_truncation():
+    from perf_benchmark.app.results.monitor import _series
+    name = "vllm:num_requests_running"
+    samples = [sample_series(name, {"instance": "a" * 160 + suffix}, [(10000, 9000, 0)]) for suffix in ("x", "y")]
+    rows, _ = _series(samples, "service", (name,), 6)
+    assert len(rows) == 2 and rows[0]["series_id"] != rows[1]["series_id"]
+    assert rows[0]["labels"] == rows[1]["labels"]
+    assert rows[0]["identity"] != rows[1]["identity"]
+
+
+@pytest.mark.parametrize("extra,reason", [
+    ({"gpu": ""}, "invalid_identity"), ({"instance": ""}, "invalid_identity"),
+    ({"GPU_I_ID": "0"}, "unsupported_scope"), ({"GPU_CI_ID": "0"}, "unsupported_scope"),
+    ({"GPU_I_PROFILE": "1g.5gb"}, "unsupported_scope"),
+])
+def test_monitor_gpu_rejects_ambiguous_device_scope(extra, reason):
+    from perf_benchmark.app.results.monitor import _series
+    name = "DCGM_FI_DEV_GPU_UTIL"
+    rows, _ = _series([sample_series(name, {"instance": "a", "gpu": "0", **extra}, [(10000, 9000, 1)])],
+                      "gpu", (name,), 4)
+    assert rows[0]["reason"] == reason and rows[0]["value"] is None
+
+
+def test_monitor_gpu_same_number_is_distinct_and_conflicts_do_not_cross_ticks():
+    from perf_benchmark.app.results.monitor import _series
+    name, memory = "DCGM_FI_DEV_GPU_UTIL", "DCGM_FI_DEV_FB_USED"
+    rows, _ = _series([
+        sample_series(name, {"instance": "a", "gpu": "0", "UUID": "one"}, [(10000, 9000, 1), (20000, None, None)]),
+        sample_series(name, {"instance": "b", "gpu": "0"}, [(10000, 9000, 2), (20000, 19000, 3)]),
+        sample_series(memory, {"instance": "a", "gpu": "0", "UUID": "two"}, [(10000, 9000, 4), (20000, 19000, 5)]),
+    ], "gpu", (name, memory), 4)
+    a = [row for row in rows if row["identity"]["instance"] == "a"]
+    assert all(row["points"][0]["reason"] == "invalid_identity" for row in a)
+    assert next(row for row in a if row["metric"] == memory)["value"] == 5
+    assert next(row for row in rows if row["identity"]["instance"] == "b")["value"] == 3
+    duplicates, _ = _series([
+        sample_series(name, {"instance": "a", "gpu": "0", "pod": pod}, [(10000, 9000, 1)]) for pod in ("a", "b")
+    ], "gpu", (name,), 4)
+    assert all(row["reason"] == "duplicate_series" for row in duplicates)
+
+
+async def test_diagnostic_session_reuses_connections_and_closes_with_application(store, monkeypatch):
+    import perf_benchmark.app.results.monitor as module
+    from perf_benchmark.app.results.observation import CLIENT
+    root, _, _, run, _ = store
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
+    transports = set()
+    async def prom(request):
+        transports.add(request.transport)
+        return web.json_response({"status": "success", "data": {"resultType": "matrix", "result": []}})
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    async with TestServer(backend) as server:
+        app = create_app(root, prometheus_url=str(server.make_url("")))
+        async with TestClient(TestServer(app)) as client:
+            session = app[CLIENT]
+            assert session.connector.limit == 12 and session.connector.limit_per_host == 12
+            assert isinstance(session.cookie_jar, DummyCookieJar)
+            for _ in range(3):
+                response = await client.get(f"/api/runs/{run.id}/monitor", params={"from": BASE, "to": BASE + 300000})
+                assert response.status == 200
+                body = await response.json()
+                assert body["items"][0]["state"] == "unknown"
+                assert body["items"][0]["series"] == []
+                assert app[CLIENT] is session and not session.closed
+            assert len(transports) == 2
+        assert session.closed
+
+
+async def test_monitor_cancellation_awaits_all_group_queries(store, monkeypatch):
+    import perf_benchmark.app.results.monitor as module
+    root, _, _, run, _ = store
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
+    started, cleaned, ready = [], [], asyncio.Event()
+    async def query(*args, **kwargs):
+        started.append(args[2])
+        if len(started) == 2:
+            ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.append(args[2])
+    monkeypatch.setattr(module, "read_range_samples", query)
+    app = create_app(root)
+    async with TestServer(app):
+        request = SimpleNamespace(app=app, match_info={"run_id": run.id}, query={"from": str(BASE), "to": str(BASE + 300000)})
+        task = asyncio.create_task(module.monitor(request))
+        await asyncio.wait_for(ready.wait(), 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(cleaned) == len(started) == 2
+
+
+async def test_annotations_remaining_deadline_preserves_formal_boundaries(monkeypatch):
+    import json
+    import perf_benchmark.app.results.observation as module
+    from perf_benchmark.app.results.service import SERVICE
+
+    clock, cancelled = [100.0], asyncio.Event()
+    run = SimpleNamespace(preparing_at=iso(BASE), started_at=iso(BASE + 1000), finished_at=iso(BASE + 2000))
+    async def read(_operation):
+        clock[0] += 3.9
+        return run, []
+    async def slow_diagnostics(_request):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(module, "diagnostics", slow_diagnostics)
+    request = SimpleNamespace(app={SERVICE: SimpleNamespace(read=read)}, match_info={"run_id": "run"},
+                              query={"diagnostics": "true"})
+    response = await asyncio.wait_for(module.annotations(request), 1)
+    assert cancelled.is_set()
+    assert json.loads(response.body)["items"] == [{"time": BASE, "timeEnd": BASE + 1000,
+                                                  "text": "Run preparation", "tags": "preparation"}]

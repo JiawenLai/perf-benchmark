@@ -5,6 +5,11 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import type { Layout } from "plotly.js";
+
+type AxisRangeUpdate = Partial<Layout> & {
+  "xaxis.range": [string, string];
+};
 
 const metricNames: Record<string, string> = {
   ttft: "首个输出耗时（TTFT）",
@@ -683,19 +688,23 @@ test("Trace request pages retain selected evidence and Desk filters reset the sl
   await point.scrollIntoViewIfNeeded();
   const pointBounds = await point.boundingBox();
   expect(pointBounds).not.toBeNull();
-  await page.mouse.move(
-    pointBounds!.x + pointBounds!.width / 2,
-    pointBounds!.y + pointBounds!.height / 2,
-  );
+  await point.hover({
+    force: true,
+    position: {
+      x: Math.max(1, pointBounds!.width - 1),
+      y: pointBounds!.height / 2,
+    },
+  });
   await expect(plot.locator(".hovertext")).toContainText(
     "2026-09-28 23:59:59.000 UTC",
   );
   await plot.evaluate(async (element) => {
     if (!(element instanceof HTMLElement))
       throw new Error("Plotly graph is missing");
-    await window.Plotly.relayout(element, {
+    const update: AxisRangeUpdate = {
       "xaxis.range": ["2026-09-28 23:59:58", "2026-09-29 00:00:01"],
-    });
+    };
+    await window.Plotly.relayout(element, update);
   });
   await expect(page).toHaveURL(/from=1790639998000/);
   await expect(page).toHaveURL(/to=1790640001000/);
@@ -929,9 +938,10 @@ test("results workspace compares typed load points without time series and prese
     .evaluate(async (element) => {
       if (!(element instanceof HTMLElement))
         throw new Error("Plotly graph is missing");
-      await window.Plotly.relayout(element, {
+      const update: AxisRangeUpdate = {
         "xaxis.range": ["2026-09-28 23:59:58", "2026-09-29 00:00:01"],
-      });
+      };
+      await window.Plotly.relayout(element, update);
     });
   await expect(page).toHaveURL(/from=1790639998000.*to=1790640001000/);
   await expect.poll(() => pending.size).toBe(0);
@@ -1070,9 +1080,10 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
     .evaluate(async (element) => {
       if (!(element instanceof HTMLElement))
         throw new Error("Plotly graph is missing");
-      await window.Plotly.relayout(element, {
+      const update: AxisRangeUpdate = {
         "xaxis.range": ["2026-09-29 07:59:59", "2026-09-29 08:00:01"],
-      });
+      };
+      await window.Plotly.relayout(element, update);
     });
   await expect
     .poll(() => new URLSearchParams(page.url().split("?")[1]).get("from"))

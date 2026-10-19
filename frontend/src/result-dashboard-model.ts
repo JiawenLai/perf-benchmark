@@ -224,7 +224,7 @@ export function metricChart(
               size: points.map(({ cell }) =>
                 context.selected === cell.trial ? 13 : 10,
               ),
-              symbol: ["circle", "diamond", "square", "triangle-up"][
+              symbol: (["circle", "diamond", "square", "triangle-up"] as const)[
                 seriesIndex % 4
               ],
             }

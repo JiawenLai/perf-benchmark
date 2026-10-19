@@ -4,27 +4,23 @@ import asyncio
 import base64
 from time import time, monotonic
 
-from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 import orjson
 
+from perf_benchmark.integrations.diagnostic_queries import get_json
 from .service import SERVICE
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, dashboard, time_range, unix_ms
 
 
 BACKENDS = web.AppKey("diagnostic_backends", dict)
+CLIENT = web.AppKey("diagnostic_client", ClientSession)
 
 
-async def get_json(client, url, params):
-    async with client.get(url, params=params, allow_redirects=False) as response:
-        response.raise_for_status()
-        # Backend limits also bound sample/entry counts; cap wire bytes before decoding.
-        try:
-            data = await response.content.readexactly(4 * 1024 * 1024 + 1)
-        except asyncio.IncompleteReadError as exc:
-            data = exc.partial
-        else:
-            raise ValueError("Diagnostic response exceeded 4 MiB")
-        return orjson.loads(data)
+async def diagnostic_client(app):
+    async with ClientSession(timeout=ClientTimeout(total=4),
+                             connector=TCPConnector(limit=12, limit_per_host=12), cookie_jar=DummyCookieJar()) as client:
+        app[CLIENT] = client
+        yield
 
 
 def context(service, run_id):
@@ -46,7 +42,8 @@ async def coverage(request):
     export_series, export_error = [], None
     if observation and end >= int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000):
         try:
-            async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+            async with asyncio.timeout(4):
+                client = request.app[CLIENT]
                 payload = await get_json(client, request.app[BACKENDS]["prometheus"] + "/api/v1/query_range", {
                     "query": query, "start": start / 1000, "end": end / 1000,
                     "step": max(2, (end - start) / 200_000),
@@ -163,7 +160,8 @@ async def server_trace_evidence(request):
         state["state"] = "运行中：未查询服务端证据"
         return web.json_response({"items": [state]})
     try:
-        async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+        async with asyncio.timeout(4):
+            client = request.app[CLIENT]
             payload = await get_json(client, request.app[BACKENDS]["tempo"] + "/api/v2/traces/" + trace_id, {})
     except ClientResponseError as exc:
         state["state"] = "未取得服务端证据" if exc.status == 404 else "Tempo 查询失败"
@@ -211,7 +209,8 @@ async def diagnostics(request):
     query = '{service_name="perf-nsight",mode="diagnostic"} | json | (benchmark_run_id = ' + identity + ' or diagnostic_run_id = ' + identity + ')'
     query += ' | diagnostic_id = ' + orjson.dumps(capture).decode() if capture else ' | kind = "summary"'
     try:
-        async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+        async with asyncio.timeout(4):
+            client = request.app[CLIENT]
             payload = await get_json(client, request.app[BACKENDS]["loki"] + "/loki/api/v1/query_range", {
                 "query": query, "start": str(int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1e9)),
                 "end": str(int(time() * 1e9)), "limit": "1000", "direction": "backward",
@@ -246,6 +245,7 @@ async def diagnostics(request):
 
 
 async def annotations(request):
+    deadline = monotonic() + 4
     run_id = request.match_info["run_id"]
     service = request.app[SERVICE]
     run, trials = await service.read(lambda: (service.catalog.reader(run_id).run_record(run_id),
@@ -259,7 +259,7 @@ async def annotations(request):
         if start:
             items.append({"time": unix_ms(start), "timeEnd": unix_ms(end) if end else int(time() * 1000),
                           "text": name, "tags": "trial" if name != "Run preparation" else "preparation"})
-    if request.query.get("diagnostics") == "true":
+    async def external_annotations():
         body = (await diagnostics(request)).body
         assert isinstance(body, (bytes, bytearray))
         captures = orjson.loads(body)
@@ -279,7 +279,8 @@ async def annotations(request):
             if selected:
                 query += ' && span.benchmark.trial_id = ' + orjson.dumps(selected).decode()
             try:
-                async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+                async with asyncio.timeout(max(.001, deadline - monotonic())):
+                    client = request.app[CLIENT]
                     payload = await get_json(client, request.app[BACKENDS]["tempo"] + "/api/search", {
                         "q": query + " }", "start": start // 1000, "end": end // 1000, "limit": 50,
                     })
@@ -288,12 +289,19 @@ async def annotations(request):
                                   "text": "采样 Trace " + trace["traceID"], "tags": "trace"})
             except (ClientError, TimeoutError, ValueError, KeyError):
                 pass  # A diagnostic backend failure cannot erase persisted Trial boundaries.
+    if request.query.get("diagnostics") == "true":
+        try:
+            async with asyncio.timeout(max(.001, deadline - monotonic())):
+                await external_annotations()
+        except TimeoutError:
+            pass  # External diagnostics cannot erase the persisted Run/Trial boundaries.
     return web.json_response({"items": items})
 
 
 def add_routes(app, prometheus_url, loki_url, tempo_url):
     from .monitor import monitor
     app[BACKENDS] = {"prometheus": prometheus_url.rstrip("/"), "loki": loki_url.rstrip("/"), "tempo": tempo_url.rstrip("/")}
+    app.cleanup_ctx.append(diagnostic_client)
     app.router.add_get("/api/runs/{run_id}/coverage", coverage)
     app.router.add_get("/api/runs/{run_id}/server-evidence", server_trace_evidence)
     app.router.add_get("/api/runs/{run_id}/diagnostics", diagnostics)
@@ -310,7 +318,8 @@ async def enrich_timeline(request, result):
         if row.get('trace_id') and row['output_evidence'] == '未获得或已过期':
             by_trace.setdefault(row['trace_id'], []).append(row)
     deadline = monotonic() + 4
-    async with ClientSession(timeout=ClientTimeout(total=4)) as client:
+    if by_trace:
+        client = request.app[CLIENT]
         async def fetch(identity):
             try:
                 async with asyncio.timeout(max(.001, deadline - monotonic())):
@@ -325,8 +334,14 @@ async def enrich_timeline(request, result):
         identities = list(by_trace)
         for start in range(0, len(identities), 4):
             batch = identities[start:start+4]
-            replies = (await asyncio.gather(*(fetch(identity) for identity in batch)) if monotonic() < deadline
-                       else [(identity, [], '后端不可达') for identity in batch])
+            tasks = [asyncio.create_task(fetch(identity)) for identity in batch] if monotonic() < deadline else []
+            try:
+                replies = (await asyncio.gather(*tasks) if tasks else [(identity, [], '后端不可达') for identity in batch])
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
             for identity, spans, error in replies:
                 for row in by_trace[identity]:
                     row['output_evidence'] = error or '未获得或已过期'
