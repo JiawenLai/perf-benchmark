@@ -1,6 +1,12 @@
 import { useId, useMemo, useState } from "react";
 import { numeric, text, type Row } from "./api";
-import { metricLabel, reasonLabel, stateLabel, statisticLabel } from "./labels";
+import {
+  isRemovedMetric,
+  metricLabel,
+  reasonLabel,
+  stateLabel,
+  statisticLabel,
+} from "./labels";
 
 const GROUPS = [
   {
@@ -138,10 +144,8 @@ const GROUPS = [
         ],
       },
       {
-        label: "取消与拒绝",
+        label: "取消",
         metrics: [
-          "rejected",
-          "expired",
           "cancellation_rate",
           "policy_cancelled",
           "policy_cancellation_rate",
@@ -162,7 +166,6 @@ const GROUPS = [
           "sessions_started",
           "sessions_completed",
           "sessions_failed",
-          "partial_sessions",
           "session_success_rate",
         ],
       },
@@ -421,8 +424,9 @@ function MatrixTable({ rows, metrics, statistics, label }: MatrixProps) {
             <div>
               <dt>原始值</dt>
               <dd>
-                {text(selectedRow.value_text ?? selectedRow.value)}{" "}
-                {text(selectedRow.unit)}
+                {selectedRow.availability === "available"
+                  ? `${text(selectedRow.value_text ?? selectedRow.value)} ${text(selectedRow.unit)}`
+                  : "N/A"}
               </dd>
             </div>
             <div>
@@ -547,20 +551,24 @@ export default function ResultMetrics({
   group: string;
   scopeLabels: Record<string, string>;
 }) {
+  const visibleRows = useMemo(
+    () => rows.filter((row) => !isRemovedMetric(String(row.metric))),
+    [rows],
+  );
   const groups = GROUPS.filter(
     (entry) => group === "all" || entry.id === group,
   );
   const scopes = useMemo(() => {
     const result = new Map<string, Row[]>();
-    for (const row of rows) {
+    for (const row of visibleRows) {
       const key = JSON.stringify([row.scope, row.scope_id]);
       if (!result.has(key)) result.set(key, []);
       result.get(key)!.push(row);
     }
     return [...result.entries()];
-  }, [rows]);
+  }, [visibleRows]);
   const hasMetrics = groups.some((entry) =>
-    rows.some((row) =>
+    visibleRows.some((row) =>
       entry.id === "other"
         ? !KNOWN_METRICS.has(String(row.metric))
         : entry.sections.some((section) =>

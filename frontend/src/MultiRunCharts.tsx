@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import Graph from "./PlotlyGraph";
 import { CHART_THEME } from "./chart-theme";
 import { ChartBoundary } from "./components";
-import { metricLabel, statisticLabel } from "./labels";
+import { isRemovedMetric, metricLabel, statisticLabel } from "./labels";
 import {
   LOAD_AXES,
   availableAxes,
@@ -48,7 +48,10 @@ export default function MultiRunCharts({ runs }: { runs: ComparedRun[] }) {
         ...new Set(
           runs.flatMap((run) =>
             run.metrics
-              .filter((row) => row.scope === "trial")
+              .filter(
+                (row) =>
+                  row.scope === "trial" && !isRemovedMetric(String(row.metric)),
+              )
               .map((row) => String(row.metric)),
           ),
         ),

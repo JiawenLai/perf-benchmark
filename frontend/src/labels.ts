@@ -24,8 +24,6 @@ const metrics: Record<string, string> = {
   succeeded: "成功请求数",
   failed: "失败请求数",
   cancelled: "取消请求数",
-  rejected: "被拒绝的请求数",
-  expired: "等待超时的请求数",
   success_rate: "请求成功率",
   cancellation_rate: "请求取消率",
   policy_cancelled: "策略取消的请求数",
@@ -58,7 +56,6 @@ const metrics: Record<string, string> = {
   goodput_rate: "符合性能要求的请求速率",
   goodput_percentage: "符合性能要求的请求比例",
   goodput_qualified: "有效吞吐校验状态",
-  partial_sessions: "未完整结束的会话数",
   sessions_completed: "已完成的会话数",
   sessions_failed: "失败的会话数",
   session_turns: "每个会话的请求数",
@@ -263,6 +260,9 @@ const conditions: Record<string, string> = {
   "scheduler.unverified_fields": "未核实的调度设置",
 };
 
+// 已移除 rejected、expired、partial_sessions，不再作为可展示正式指标。
+const removedMetrics = new Set(["rejected", "expired", "partial_sessions"]);
+export const isRemovedMetric = (value: string) => removedMetrics.has(value);
 export const metricLabel = (value: string) => metrics[value] ?? value;
 export const metricHelp = (value: string) => help[value];
 export const statisticLabel = (value: string) => statistics[value] ?? value;

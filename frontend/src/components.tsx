@@ -5,6 +5,7 @@ import { ApiError, numeric, text, type Row } from "./api";
 import {
   conditionLabel,
   fieldLabel,
+  isRemovedMetric,
   metricLabel,
   reasonLabel,
   stateLabel,
@@ -80,7 +81,14 @@ export function Table({
   action?: (row: Row) => ReactNode;
   label?: string;
 }) {
-  if (!rows.length)
+  const shown = columns.includes("metric")
+    ? rows.filter((row) => !isRemovedMetric(text(row.metric)))
+    : rows;
+  const unavailableNumber = (column: string, row: Row) =>
+    column === "value" &&
+    row.availability != null &&
+    row.availability !== "available";
+  if (!shown.length)
     return <div className="empty">暂无记录，可调整筛选条件后重试。</div>;
   return (
     <div className="table-scroll">
@@ -96,13 +104,20 @@ export function Table({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => (
+          {shown.map((row, i) => (
             <tr
               key={text(row.id ?? row.turn_id ?? row.trial_id ?? i) + "-" + i}
             >
               {columns.map((c) => (
-                <td key={c} title={text(row[c])}>
-                  {c === "status" || c === "state" || c === "process_state" ? (
+                <td
+                  key={c}
+                  title={unavailableNumber(c, row) ? "N/A" : text(row[c])}
+                >
+                  {unavailableNumber(c, row) ? (
+                    "N/A"
+                  ) : c === "status" ||
+                    c === "state" ||
+                    c === "process_state" ? (
                     <State value={row[c]} />
                   ) : c === "condition" ? (
                     conditionLabel(text(row[c]))

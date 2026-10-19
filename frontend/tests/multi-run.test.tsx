@@ -143,6 +143,34 @@ describe("multi Run final statistics", () => {
     expect(next.has("candidate_trial")).toBe(false);
     expect(next.get("rules")).toBe("keep");
   });
+  it("omits removed fake-zero metrics from the comparison selector", () => {
+    render(
+      <MemoryRouter>
+        <MultiRunCharts
+          runs={[
+            {
+              ...runs[0],
+              metrics: [
+                ...runs[0].metrics,
+                metric("a1", 0, { metric: "rejected" }),
+                metric("a1", 0, { metric: "expired" }),
+                metric("a1", 0, { metric: "partial_sessions" }),
+                metric("a1", 2, {
+                  metric: "session_incomplete_count",
+                  unit: "sessions",
+                }),
+              ],
+            },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const options = screen.getByLabelText("对照图指标");
+    expect(options.textContent).not.toMatch(
+      /rejected|expired|partial_sessions/,
+    );
+    expect(options.textContent).toContain("未完成的会话数");
+  });
   it("switches load axis without requesting time series and explains absent load", async () => {
     render(
       <MemoryRouter>

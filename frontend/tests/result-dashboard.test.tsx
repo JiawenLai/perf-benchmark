@@ -301,6 +301,9 @@ describe("final result load and metric semantics", () => {
       [{ metric: "ttft", statistic: "p90", label: "P90" }],
     );
     expect(chart.traces[0]).toMatchObject({ y: [0, null, null] });
+    const trace = chart.traces[0] as { customdata?: string[][] };
+    expect(trace.customdata?.[0]?.[6]).toBe("0");
+    expect(trace.customdata?.[1]?.[6]).toBe("N/A");
     expect(chart.cells[0].unit).toBe("ms");
     expect(chart.cells[1].row?.reason).toBe("non_streaming_response");
     expect(chart.cells[2].row).toBeUndefined();

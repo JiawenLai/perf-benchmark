@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { Table } from "../src/components";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../src/ResultMetrics";
 import type { Row } from "../src/api";
 
@@ -327,6 +328,114 @@ describe("result metric matrices", () => {
     expect(
       within(scroll).getByRole("table", { name: "请求延迟 · 分布" }),
     ).toBeTruthy();
+  });
+
+  it("drops removed fake-zero metrics and keeps a measured zero and session incompleteness", () => {
+    show(
+      [
+        metric("rejected", "value", 0, { unit: "requests" }),
+        metric("expired", "value", 0, { unit: "requests" }),
+        metric("partial_sessions", "value", 0, { unit: "sessions" }),
+        metric("session_incomplete_count", "value", 2, { unit: "sessions" }),
+        metric("cancellation_rate", "value", 0, { unit: "ratio" }),
+      ],
+      "requests",
+    );
+    expect(
+      screen.queryByRole("columnheader", {
+        name: /rejected|expired|partial_sessions|被拒绝|等待超时|未完整结束/,
+      }),
+    ).toBeNull();
+    expect(screen.queryByRole("table", { name: /取消与拒绝/ })).toBeNull();
+    expect(screen.getByRole("table", { name: "取消 · 汇总" })).toBeTruthy();
+    expect(
+      screen.getByRole("columnheader", { name: /未完成的会话数/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /未完成的会话数 · 汇总：2 sessions/ })
+        .textContent,
+    ).toBe("2");
+    expect(
+      screen.getByRole("button", { name: /请求取消率 · 汇总：0 %/ })
+        .textContent,
+    ).toBe("0");
+  });
+
+  it("does not revive removed metrics under other", () => {
+    show(
+      [
+        metric("rejected", "value", 0, { unit: "requests" }),
+        metric("expired", "value", 0, { unit: "requests" }),
+        metric("partial_sessions", "value", 0, { unit: "sessions" }),
+        metric("custom_gpu_queue", "value", 3, { unit: "ticks" }),
+      ],
+      "other",
+    );
+    expect(screen.queryByText(/rejected|expired|partial_sessions/)).toBeNull();
+    expect(
+      screen.getByRole("columnheader", { name: /custom_gpu_queue/ }),
+    ).toBeTruthy();
+  });
+
+  it("shows N/A for an unavailable stored zero and keeps a measured zero", () => {
+    show([
+      metric("ttft", "am", 0, {
+        availability: "unavailable",
+        reason: "non_streaming_response",
+        value_text: "0",
+      }),
+      metric("tpot", "am", 0),
+    ]);
+    const unavailable = screen.getByRole("button", {
+      name: /TTFT · Mean：不可用/,
+    });
+    expect(unavailable.textContent).toBe("N/A");
+    fireEvent.click(unavailable);
+    const explanation = screen.getByRole("complementary", {
+      name: "指标数据说明",
+    });
+    expect(explanation.textContent).toContain("N/A");
+    expect(explanation.textContent).not.toMatch(/原始值\s*0/);
+    expect(
+      screen.getByRole("button", { name: /TPOT · Mean：0 ms/ }).textContent,
+    ).toBe("0");
+  });
+
+  it("hides removed metric rows and does not print an unavailable zero", () => {
+    render(
+      <Table
+        rows={[
+          {
+            metric: "rejected",
+            statistic: "value",
+            value: 0,
+            unit: "requests",
+            availability: "available",
+          },
+          {
+            metric: "ttft",
+            statistic: "value",
+            value: 0,
+            unit: "s",
+            availability: "unavailable",
+            reason: "non_streaming_response",
+          },
+          {
+            metric: "e2e",
+            statistic: "value",
+            value: 0,
+            unit: "s",
+            availability: "available",
+          },
+        ]}
+        columns={["metric", "value", "availability"]}
+        label="请求指标"
+      />,
+    );
+    const table = screen.getByRole("table", { name: "请求指标" });
+    expect(within(table).queryByText(/rejected|被拒绝/)).toBeNull();
+    expect(within(table).getByText("N/A").getAttribute("title")).toBe("N/A");
+    expect(within(table).getByText("0")).toBeTruthy();
   });
 
   it("reports an empty group without inventing columns and publishes navigable group metadata", () => {

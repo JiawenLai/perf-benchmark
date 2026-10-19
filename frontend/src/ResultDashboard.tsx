@@ -238,7 +238,11 @@ function ChartCard({
                   <td
                     title={
                       cell.row
-                        ? `原始值 ${cell.row.value ?? "N/A"} ${cell.row.unit ?? ""} · ${cell.row.source ?? "未记录来源"} · ${stateLabel(cell.row.state)}`
+                        ? `原始值 ${
+                            cell.row.availability === "available"
+                              ? `${cell.row.value ?? "N/A"} ${cell.row.unit ?? ""}`
+                              : "N/A"
+                          } · ${cell.row.source ?? "未记录来源"} · ${stateLabel(cell.row.state)}`
                         : undefined
                     }
                   >

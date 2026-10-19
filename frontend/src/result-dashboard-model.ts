@@ -149,7 +149,9 @@ const pointMeta = (cell: ChartCell) => [
   cell.series,
   cell.unit,
   String(cell.row?.source ?? "未记录来源"),
-  String(cell.row?.value ?? "N/A"),
+  cell.row?.availability === "available"
+    ? String(cell.row.value ?? "N/A")
+    : "N/A",
   String(cell.row?.unit ?? ""),
   stateLabel(cell.row?.state),
 ];
