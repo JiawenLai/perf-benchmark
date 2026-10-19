@@ -113,7 +113,7 @@ def _agentx(row, root_index, interval, mode):
     origin = root_index * interval
     root_ns = round(origin * 1e9)
 
-    def walk(requests, branch, incoming=()):
+    def walk(requests, branch, incoming=(), parent_session=None, joined=None):
         previous, last, pending = None, None, list(incoming)
         rows = []
         for index, request in enumerate(requests):
@@ -130,7 +130,12 @@ def _agentx(row, root_index, interval, mode):
                     event = "completed" if end is not None and end <= at else "started"
                     anchor = end if event == "completed" else source["t"]
                     launch.append({"node_id": parent, "event": event, "delay_ns": round((at - anchor) * 1e9)})
-                nested, terminals = walk(request["requests"], branch + "/" + str(request["agent_id"]), tuple(launch))
+                child = branch + "/" + str(request["agent_id"])
+                nested, terminals = walk(
+                    request["requests"], child, tuple(launch),
+                    f"agentx:{root}:{branch}" if mode == "causal" else None,
+                    request.get("status") != "async_launched",
+                )
                 rows.extend(nested)
                 if request.get("status") != "async_launched":
                     pending.extend({"node_id": node, "event": "completed", "delay_ns": None} for node in terminals)
@@ -151,6 +156,13 @@ def _agentx(row, root_index, interval, mode):
             metadata = {"source_block_size": 64, "hash_id_scope": "local", "source_time_basis": "synthetic_root_arrivals",
                         "source_relative_s": at, "source_model": request.get("model"), "source_branch_id": branch,
                         "trace_mode": mode, "dependency_source": "reconstructed_weka" if mode == "causal" else None}
+            if mode == "causal":
+                metadata["correlation_id"] = f"agentx:{root}:{branch}"
+                if parent_session is not None:
+                    # Subagents are SPAWN. join records a parent wait; it does not share the parent entry.
+                    metadata["parent_correlation_id"] = parent_session
+                    metadata["branch_mode"] = "spawn"
+                    metadata["join"] = bool(joined)
             rows.append(dict(id=identity, session=f"agentx:{root}:{branch}" if mode == "causal" else identity,
                              source_session=root, created=_time(origin + at), input=request["in"],
                              output=request["out"], hashes=request["hash_ids"], metadata=metadata,

@@ -88,6 +88,15 @@ AgentX causal 准备配置另加 `mode: causal` 与 `root_interval_s: 1.0`，运
 `trace-causal` Selector/Scheduler，并配置 `max_active_sessions`、`max_concurrency`。
 嵌套子代理与会话内相对时间来自 WEKA；依赖边是 `reconstructed_weka`，不是原始工具事件。
 
+Causal 行携带 sticky 身份，对齐 AIPerf #1567（`d1f80b6f04`）与 agentx-harness #52：
+
+- `correlation_id` 是该分支自己的会话 id（`agentx:{root}:{branch}`）。主分支没有父级。
+- `parent_correlation_id` 是直接父分支的 `correlation_id`。它只出现在子代理上，不能单独用来区分 SPAWN 与 FORK。
+- 子代理的 `branch_mode` 是 `spawn`。SPAWN 用**自己的** `correlation_id` 登记 sticky：首轮若父 entry 还在，就跟父的首轮 worker，然后终身钉住该 worker；父结束、父 entry 已弹出，或父的首轮晚于子的首轮时，子仍走自己的 entry。SPAWN 不调用 `register_child_routing`，也不把父 id 当成自己的 sticky key。
+- FORK 不是 AgentX 子代理。FORK 子会话共享父 entry，并由 `register_child_routing` / `release_child_routing` 保持该 entry；父 entry 不在时，FORK 按最少会话选 worker，且不为父 id 新建 entry。
+- `join: true` 表示父分支等待该子代理完成（来源状态不是 `async_launched`，对应 SPAWN_JOIN）。`join: false` 是异步启动。JOIN 只决定依赖边，不改 sticky：等待中的子代理仍是 SPAWN，不共享父 entry。
+- `trace-causal` 以 `max_concurrency` 作为 sticky worker 数。早停、尚未走到末轮的 entry 留到本次 run 结束，本路径不做 eviction。
+
 ## ServeGen 与多模态
 
 ServeGen language/reason/mm-image 配置的 `input` 指向一组官方 `chunk-*-trace.csv` 与

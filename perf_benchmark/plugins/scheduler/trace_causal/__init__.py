@@ -10,6 +10,7 @@ from perf_benchmark.pipeline.contracts import (
 from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy, parse_common_settings
 from perf_benchmark.pipeline.contracts.scheduler import SchedulerPlugin
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.plugins.scheduler.trace_causal.sticky import StickyRouter, StickyTurn
 
 
 def parse_settings(settings):
@@ -79,15 +80,57 @@ class CausalStrategy(StandardTurnStrategy):
         common = parse_common_settings({}, allowed=set())
         super().__init__(common, plan, perf_counter_ns(), seed=seed, reuse_session_arrival=True)
         self.graphs = {}
+        self.router = StickyRouter(settings["max_concurrency"])
+        self._fork_holds = set()
 
     async def wait_turn(self, turn):
         return await self.graphs[turn.causal.graph_id].wait(turn.causal)
 
     async def run_turn(self, turn, control):
         graph, node = self.graphs[turn.causal.graph_id], turn.causal.node_id
+        self._hold_fork(turn)
+        self.router.route(self._sticky_turn(turn))
         if node in graph.start_sources:
             control.observe_started(lambda at: graph.publish(node, "started", at))
         return await control.send()
+
+    def release_fork(self, session):
+        """Release a FORK hold once, after the child branch leaves the scheduler."""
+        meta = session.turns[0].metadata if session.turns else {}
+        if meta.get("branch_mode") != "fork":
+            return
+        parent = meta.get("parent_correlation_id")
+        child = str(meta.get("correlation_id") or session.id)
+        if (parent, child) not in self._fork_holds:
+            return
+        self._fork_holds.remove((parent, child))
+        self.router.release_child_routing(parent)
+
+    def _hold_fork(self, turn):
+        meta = turn.metadata
+        if meta.get("branch_mode") != "fork":
+            return
+        parent = meta.get("parent_correlation_id")
+        child = str(meta.get("correlation_id") or turn.session_id)
+        key = (parent, child)
+        if key not in self._fork_holds and self.router.register_child_routing(str(parent), child):
+            self._fork_holds.add(key)
+
+    def _sticky_turn(self, turn):
+        graph = self.graphs[turn.causal.graph_id]
+        session = next(item for item in graph.sessions if any(item_turn.id == turn.id for item_turn in item.turns))
+        index = next(offset for offset, item in enumerate(session.turns) if item.id == turn.id)
+        meta = turn.metadata
+        parent = meta.get("parent_correlation_id")
+        mode = meta.get("branch_mode")
+        return StickyTurn(
+            str(meta.get("correlation_id") or session.id),
+            index,
+            len(session.turns),
+            str(parent) if parent is not None else None,
+            str(mode) if mode is not None else None,
+            bool(meta.get("has_forks")),
+        )
 
     def next_turn(self, turn, result):
         graph, node = self.graphs[turn.causal.graph_id], turn.causal.node_id
@@ -131,6 +174,7 @@ class TraceCausalScheduler(SchedulerPlugin):
                 try:
                     await runner.run(session, SessionAdmission(due, perf_counter_ns()))
                 finally:
+                    strategy.release_fork(session)
                     completed += int(session.status != "pending")
                     graph.finish_branch(session)
             try:
