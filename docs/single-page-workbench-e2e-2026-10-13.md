@@ -100,7 +100,7 @@ Run/Trial/Turn/Attempt 分别以「测试任务 / 测试轮次 / 请求 / 执行
 
 本轮是用户授权的 Mock OpenAI 功能端到端验证，走实际生产执行、正式持久化和诊断平台。Mock 返回的 usage 不证明模型 tokenizer 或真实模型性能。没有 vLLM/SGLang、GPU、服务端 SERVER Span 或生产容量结论；工作台保留对应的缺失证据状态。Loki smoke 和 Alloy 自身 profiling 证明平台可用，没有将其声称为应用服务日志或模型/GPU profile。
 
-本轮没有重跑原 180 次性能矩阵，不继承其性能资格。完整当前生产 Docker 镜像构建仍受本机 ARM/VZ 中 cryptography/OpenSSL SIGILL 阻塞；已观察到 SVE/SVE2 能力与指令执行不一致，未修改 CPU mask、依赖锁或 VM 配置。精确锁定版本的 amd64 小型 import/hash probe 通过，不能替代完整生产镜像 build/run 验收。
+本轮没有重跑原 180 次性能矩阵，不继承其性能资格。完整当前生产 Docker 镜像构建仍受本机 ARM/VZ 中 cryptography/OpenSSL SIGILL 阻塞；已观察到 SVE/SVE2 能力与指令执行不一致，未修改 CPU mask、依赖锁或 VM 配置。精确锁定版本的 amd64 小型 import/hash probe 通过，不能替代完整生产镜像 build/run 验收。该阻塞是 2026-10-13 当轮记录。当前镜像在 aarch64 上仅当 `sve-probe` 的 `cntb` 失败时设置 `OPENSSL_armcap=0`，见[用户手册 7.1](user-guide.md#71-宿主机前置)。
 
 依项目 TypeSafe skill 复核，适合智能判断的机会是从诊断证据中选择相关事实并生成有依据的解释；确定的 URL 契约、Trace 身份、usage、计时、状态和指标公式继续由代码负责。本轮没有新增 AI 依赖或把判断放入测量路径。这项边界取舍参考了 [TypeSafe building guide](https://docs.typesafe.ai/concepts/how-to-build-with-system-one.md)。
 

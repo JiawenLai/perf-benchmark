@@ -3,6 +3,7 @@
 在仓库根目录执行以下命令。依赖由 `uv run --extra observation` 安装；需要 Python ≥3.11 和 rustup（仓库根目录固定 Rust 1.87.0）。
 `run.py` 自动启动并最终关闭本次 mock 子进程，每次创建独立 SQLite 文件，不覆盖上次结果。
 Mock 模式把 `tokenizer_path` 换成已提交的 `fixtures/tokenizer`。`--real` 保留 YAML 中的模型 tokenizer 路径。
+安装检查使用 `bash scripts/smoke-first-run.sh`，它要求最后一行 JSON 的 `status` 为 `succeeded`。Docker 工作台只扫描 `/work/results`：`bash deploy/benchmark/deploy.sh smoke` 才会让 `http://127.0.0.1:8088/#/runs` 列出这次 Run；默认输出目录 `examples/scenarios/debug/` 不会出现在页面上。
 默认监听 mock `127.0.0.1:18080`、Observer `0.0.0.0` 的动态端口，请逐个运行。
 
 | 场景 | 配置 / 命令中的名称 | 默认负载 |
@@ -115,7 +116,7 @@ search:
 - LongBench：用户确认的适配器为 `longbench_v1`。`data/longbench_v1.jsonl` 是合成代码文本格式样例，**不是官方 LongBench 数据集**。
   正式压测需要提供含 `question` 字段的数据；原始 `context/input` 格式不能直接传给这个适配器。
 - 全部使用 `selector: all` 保留完整 Session，避免 token 筛选或 limit 把长会话裁断。多轮内逐轮串行，不限制恰好两轮。
-- tokenizer 默认仓内 `qwen3-5`；接入真实模型时改为与目标模型匹配的 tokenizer。
+- tokenizer：Mock 使用已提交的 `fixtures/tokenizer`。YAML 与 `--real` 仍指向仓内 `qwen3-5`；接入真实模型时改为与目标模型匹配的目录。
 - `on_exhausted: cycle` 重放数据直至满足 Session 数或时长。默认关闭 `cache_salt_enabled`，兼容普通 OpenAI-compatible 服务；启用时每个 Trial/cycle 分盐。
   同一输入可能命中服务端前缀缓存。服务端支持 `cache_salt` 且要隔离循环缓存时可显式启用。
 

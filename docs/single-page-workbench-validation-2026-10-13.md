@@ -40,7 +40,7 @@
 - 本轮没有启动服务/GPU/Trace/日志/profiling 后端，其面板可以显示不可用或查询错误。fixture 的 Trace ID 为空；Explore 用明确的 synthetic ID 验证路由，没有声称取得真实 Span。
 - fixture 的 Run 创建时间与测量时间刻意不同，默认 Run 时段趋势为空；按实际测量桶时段得到上述数据，不将这项合成 fixture 行为称为生产时钟问题。
 - 本轮没有重跑五分钟轮询或原 180 次性能矩阵。此前 29 passed / 7 inconclusive、工作台比较 14 passed / 4 inconclusive 仍保留；新增内嵌查询负载不能继承此前的性能资格结论。
-- 本轮验证了实际 Nginx/Grafana 运行，未重建完整标准生产工具镜像。此前 M4/VZ VM 的 cryptography/OpenSSL SIGILL 构建阻塞仍未关闭，未加入 CPU mask 或降级依赖。
+- 本轮验证了实际 Nginx/Grafana 运行，未重建完整标准生产工具镜像。此前 M4/VZ VM 的 cryptography/OpenSSL SIGILL 构建阻塞仍未关闭，未加入 CPU mask 或降级依赖。该句是 2026-10-13 当轮记录。当前镜像在 aarch64 上仅当 `sve-probe` 的 `cntb` 失败时设置 `OPENSSL_armcap=0`，见[用户手册 7.1](user-guide.md#71-宿主机前置)。
 
 ## 原始证据与使用
 

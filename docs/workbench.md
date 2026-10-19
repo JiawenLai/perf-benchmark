@@ -68,7 +68,7 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 
 本机进程使用相同用户缓存下的`perf-benchmark/result-sealing`。跨用户/容器启动时须保持共享协调目录，不能仅复制活动SQLite。正式格式、七天期限、源身份校验和原子封存不受协调文件位置影响。
 
-复制 `deploy/.env.example` 为 `deploy/.env`，设置 Grafana 密码后依次执行 `bash deploy/observation/deploy.sh up`、`bash deploy/benchmark/deploy.sh up`。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
+复制 `deploy/.env.example` 为 `deploy/.env`，设置 Grafana 密码后依次执行 `bash deploy/observation/deploy.sh up`、`bash deploy/benchmark/deploy.sh up`。运行列表不依赖 Observation：只执行 benchmark `up` 后列表仍为空，因为工作台只扫描 `/work/results`。`bash deploy/benchmark/deploy.sh smoke` 把 LongBench mock 写入该目录，`http://127.0.0.1:8088/#/runs` 应出现 `02-sweep-single-longbench`。脚本按 `uname -m` 固定 `linux/arm64` 或 `linux/amd64`，并在 SVE 探测失败时设置 `OPENSSL_armcap=0`；细节见[用户手册 7.1](user-guide.md#71-宿主机前置)。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
 
 远程访问使用 SSH 隧道或 HTTPS 反向代理到宿主机 loopback 端口。外层代理必须保留工作台 `/` 与 Grafana `/grafana/` 路径，并转发原始 Host、Origin、`X-Forwarded-Proto` 和 WebSocket Upgrade。标准网关不支持工作台 `/bench/` 这类子路径。
 

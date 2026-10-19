@@ -12,7 +12,7 @@ Request ID: `baeac7c8-63fc-49de-b934-38029d34780f`。
 
 - 真实 Tempo 的逐输出覆盖已验证：集成测试和 C32 全采样刷新探针均通过，原 `timeline_without_output_samples` guard 不再失败。
 - TTFT 的七个正式未定项仍保留。新增诊断没有足够证据把波动归因于工作台查询，也不能仅由 Go 首次定时唤醒解释。
-- 本机标准 Docker 构建仍未通过。已用独立指令定位到当前 VM 的 SVE 能力与 OpenSSL 初始化路径冲突，没有给生产镜像增加全局 `OPENSSL_armcap` 或降级依赖。
+- 本机标准 Docker 构建仍未通过。已用独立指令定位到当前 VM 的 SVE 能力与 OpenSSL 初始化路径冲突，没有给生产镜像增加全局 `OPENSSL_armcap` 或降级依赖。该句只描述 2026-10-13 当轮。当前镜像在 aarch64 上仅当 `sve-probe` 的 `cntb` 失败时设置 `OPENSSL_armcap=0`，见[用户手册 7.1](user-guide.md#71-宿主机前置)。
 
 ## 真实 Tempo 查询链路
 

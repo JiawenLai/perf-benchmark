@@ -115,7 +115,7 @@ results CPU 计时从 HTTP 已监听、输出 ready 之前开始，到 cleanup �
 
 ## 环境限制与证据边界
 
-当前 M4/Colima VM 的标准 Docker 构建在原有 Paramiko import sanity guard 处 SIGILL；Python 与 Rust native 自检可运行，设置 `OPENSSL_armcap=0` 的独立测试镜像可通过依赖导入和真实只读容器验证。该设置仅用于本机隔离验证，未写入生产 Dockerfile，也未删改 sanity guard。**不能把该测试镜像称为标准生产镜像构建通过。**
+当前 M4/Colima VM 的标准 Docker 构建在原有 Paramiko import sanity guard 处 SIGILL；Python 与 Rust native 自检可运行，设置 `OPENSSL_armcap=0` 的独立测试镜像可通过依赖导入和真实只读容器验证。该设置仅用于本机隔离验证，未写入生产 Dockerfile，也未删改 sanity guard。**不能把该测试镜像称为标准生产镜像构建通过。** 以上是 2026-10-12 当轮记录。当前镜像在 aarch64 上仅当 `sve-probe` 的 `cntb` 失败时设置 `OPENSSL_armcap=0`，见[用户手册 7.1](user-guide.md#71-宿主机前置)。
 
 Docker 测试容器及临时卷清理，Colima 停止并恢复原 Docker context。未验证真实 GPU/DCGM、服务端 SERVER span、真实模型生产容量；这些未提供前置条件。Grafana 导航、Go/client 执行链与正式结果准确性是已实际验证的不同范围。
 

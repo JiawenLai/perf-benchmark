@@ -410,7 +410,9 @@ Docker 方案包含三类进程：
 
 宿主机不需要安装 Python、uv 或 Rust。
 
-`bash deploy/benchmark/deploy.sh` 按宿主机架构构建并运行：Apple Silicon（`arm64` / `aarch64`）使用 `linux/arm64`，x86_64 使用 `linux/amd64`。脚本把本次进程的 `DOCKER_DEFAULT_PLATFORM` 设成同一值，避免 shell 里残留的 `linux/amd64` 让 Mac 在模拟下加载 x86_64 的 `perf_benchmark._native`。不需要单独安装 `docker buildx`；Compose v2 自带的 BuildKit 会传入 `TARGETARCH`。镜像构建结束时核对扩展的 ELF 与容器架构一致，并调用 `_native.now()`。
+`bash deploy/benchmark/deploy.sh` 按宿主机架构构建并运行：Apple Silicon（`arm64` / `aarch64`）使用 `linux/arm64`，x86_64 使用 `linux/amd64`。脚本把本次进程的 `DOCKER_DEFAULT_PLATFORM` 设成同一值，避免 shell 里残留的 `linux/amd64` 让 Mac 在模拟下加载 x86_64 的 `perf_benchmark._native`。不需要单独安装 `docker buildx`；Compose v2 自带的 BuildKit 会传入 `TARGETARCH`。linux/arm64 编译扩展时使用 Rust `target-cpu=generic`，不传 `target-cpu=native`。镜像构建结束时核对扩展的 ELF 与容器架构一致，先导入 `_native` 并调用 `now()`，再导入 Paramiko、SciPy 和 Pillow。
+
+Apple Silicon 上的 Linux 虚拟机有时会宣告 SVE/SVE2，但执行 `cntb` 会收到 SIGILL。镜像里的 `sve-probe` 只在 aarch64 且 HWCAP 带有 SVE 或 SVE2 时执行这条指令；只有指令故障才设置 `OPENSSL_armcap=0`，让 Paramiko 依赖的 OpenSSL 跳过 ARM 分派。没有这些能力位、探测成功，或架构不是 aarch64 时不设置该变量。请求计时不使用这个库。
 
 手工构建时带上同一平台。Apple Silicon：
 
@@ -442,6 +444,8 @@ BENCHMARK_TOKENIZER=/absolute/tokenizer
 ```
 
 ### 7.3 启动平台和工具箱
+
+工作台运行列表不依赖 Observation。可以只执行 `bash deploy/benchmark/deploy.sh up`，再用本节的 `smoke` 把结果写入 `/work/results`。下面是包含 Grafana 的完整启动顺序；同页“监控与排查”才需要 Observation，并先换掉 `GRAFANA_ADMIN_PASSWORD`。
 
 ```bash
 bash deploy/observation/deploy.sh up

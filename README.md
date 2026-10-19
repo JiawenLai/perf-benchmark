@@ -12,16 +12,26 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 [React + Plotly 工作台](docs/workbench.md)提供 Run、请求明细、曲线和比较。标准 Docker 入口为 `http://127.0.0.1:8088/#/runs`，在同一页面切换“测试结果”与“监控与排查”；Grafana 保留登录、服务/GPU、Trace、日志和 profiling 能力。
 
-[同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 Mock OpenAI 的实际页面启动、刷新、比较、取消与客户端 Trace，以及生产镜像构建的验证边界。
+[同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 2026-10-13 的页面启动、刷新、比较、取消与客户端 Trace。当前从零路径以本节和用户手册为准。
 
-最短的自检路径：
+最短的本机自检：
 
 ```bash
 uv sync --extra observation
 bash scripts/smoke-first-run.sh
 ```
 
-`uv sync` 在仓库根目录构建 Rust 扩展，并按根目录 `rust-toolchain.toml` 使用 Rust 1.87.0。Mock 首跑使用已提交的 tokenizer fixture，不需要下载模型 tokenizer。
+`uv sync` 在仓库根目录构建 Rust 扩展，并按根目录 `rust-toolchain.toml` 使用 Rust 1.87.0。Mock 首跑使用已提交的 tokenizer fixture，不需要下载模型 tokenizer。脚本要求最后一行 JSON 的 `status` 为 `succeeded`。
+
+Docker 工作台需要 Engine 与 Compose v2；宿主机不必安装 Python、uv 或 Rust。运行列表不依赖 Observation：
+
+```bash
+cp deploy/.env.example deploy/.env
+bash deploy/benchmark/deploy.sh up
+bash deploy/benchmark/deploy.sh smoke
+```
+
+`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/#/runs`，列表中应有 `02-sweep-single-longbench`。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。同页 Grafana 再执行 `bash deploy/observation/deploy.sh up`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
 
 连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
 
@@ -250,7 +260,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 14 / `standard-window-v9` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 20 / `standard-window-v9` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
