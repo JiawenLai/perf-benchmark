@@ -67,3 +67,11 @@ PYTHONPATH=. uv run python tests/performance/benchmark_corpus_generation.py \
 
 行为测试覆盖串行参考采样与不同批次边界的一致性、零/部分/全前缀、模板实际长度、跨批次
 重复计数复用、分组前缀复用及异常脱敏；真实 Qwen 的逐行对照补充了单元测试 tokenizer。
+
+## 2026-10-19：embedding/rerank 首次生成
+
+后续实现了保留模型 decode 后处理的有界采样和批量实际 token 计数。新旧完整生成包逐文件哈希一致，
+独立重算 token 数一致；五轮首次生成入口中位耗时分别减少 38.19% 和 36.31%，进程峰值 RSS 增加。
+原生 decode 替换因绕过模型后处理而未采用，`fit_input` 算法未修改。
+完整口径、原始耗时、内存对照与复测命令见
+[首次文本生成验证](text-generation-performance-2026-10-19.md)。

@@ -16,6 +16,16 @@ from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(autouse=True)
+def isolated_result_sealing(tmp_path, monkeypatch):
+    from perf_benchmark.plugins.saver.sqlite import archive
+
+    directory = tmp_path / "sealing-coordination"
+    directory.mkdir()
+    # Other local writers intentionally defer sealing; these tests require a sealed result.
+    monkeypatch.setattr(archive, "_sealing_root", lambda: directory)
+
+
 @pytest.mark.parametrize("search_mode", [False, True])
 @pytest.mark.parametrize("config_name", ["openqa-ollama.yaml", "openqa-non-stream.yaml"])
 async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_name, search_mode) -> None:

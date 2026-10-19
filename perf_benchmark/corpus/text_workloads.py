@@ -18,6 +18,34 @@ LENGTHS = pa.schema([
     ("input_items", pa.int64()), ("text_tokens", pa.list_(pa.int64())),
 ])
 
+_BATCH_TEXTS = 128
+_BATCH_TOKENS = 65536
+
+
+def _sample_texts(tokenizer, sizes, rng):
+    sizes = iter(sizes)
+    while True:
+        sequences, work = [], 0
+        while len(sequences) < _BATCH_TEXTS and work < _BATCH_TOKENS:
+            try:
+                size = next(sizes)
+            except StopIteration:
+                break
+            sequences.append(rng.choices(tokenizer.ordinary, k=size))
+            work += size
+        if not sequences:
+            return
+        # Respect each model's decode postprocessing (for example CPM).
+        values = [tokenizer.decode(ids) for ids in sequences]
+        sequences.clear()
+        # Sampled ID counts need not survive decode/encode. Count the final text.
+        actuals = tokenizer.count_batch(values)
+        for value, actual in zip(values, actuals, strict=True):
+            if not value or not actual:
+                raise ValueError("sampled token IDs produced empty text; choose a different seed or length")
+            yield value, actual
+        del values, actuals
+
 
 def generate_text_workload(recipe, tokenizer, directory):
     mode = recipe["mode"]
@@ -42,28 +70,30 @@ def generate_text_workload(recipe, tokenizer, directory):
     profile = directory / "profile"
     profile.mkdir()
 
-    def text(size):
-        # Decode/encode need not preserve sampled ID count. Record the real local count.
-        value = tokenizer.decode(rng.choices(tokenizer.ordinary, k=size))
-        actual = len(tokenizer.encode(value))
-        if not value or not actual:
-            raise ValueError("sampled token IDs produced empty text; choose a different seed or length")
-        return value, actual
+    def sizes():
+        # These RNGs are independent. Keep both streams in query/document order.
+        for _ in range(count):
+            if query_length is not None:
+                yield query_length()
+            for _ in range(items):
+                yield text_length()
+
+    texts = _sample_texts(tokenizer, sizes(), rng)
 
     with ExitStack() as scope:
         writer = scope.enter_context(RowsWriter(directory / "data.parquet", schema))
         lengths = scope.enter_context(RowsWriter(profile / "lengths.parquet", LENGTHS))
         for index in range(count):
-            query, query_count = text(query_length()) if query_length is not None else (None, 0)
-            texts, actuals = [], []
+            query, query_count = next(texts) if query_length is not None else (None, 0)
+            values, actuals = [], []
             for _ in range(items):
-                value, actual = text(text_length())
+                value, actual = next(texts)
                 if query_count + actual > context:
                     raise ValueError("local text input exceeds model context_tokens")
-                texts.append(value)
+                values.append(value)
                 actuals.append(actual)
             total = query_count + sum(actuals)
-            payload = {"input": texts} if mode == "embedding" else {"query": query, "documents": texts}
+            payload = {"input": values} if mode == "embedding" else {"query": query, "documents": values}
             writer.append({"id": f"session-{index:08d}", "input_tokens": total, **payload})
             lengths.append({"session": index, "input_tokens": total, "input_items": items,
                             "text_tokens": ([query_count] if mode == "rerank" else []) + actuals})

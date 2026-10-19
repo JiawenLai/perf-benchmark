@@ -42,6 +42,11 @@ tokenid manifest 增加顺序采样命中比例后，生成缓存版本已更新
 Rerank 的 query 只计一次。它是输入画像估算，不包含服务 special tokens，也不声称等于
 Rerank 后端对每个 query/document 对的实际工作量。上下文检查分别按每条 embedding 输入、
 每个 query/document 对的本地计数执行，最终 token 事实仍以服务 usage 为准。
+首次生成按原有 query/document 顺序采样，保留模型自身的解码后处理，再批量重新计数；
+每批最多 128 条文本，累计采样达到 65,536 个 ID 后停止收集，最后一条文本可超过该预算。
+批次可跨请求或在同一请求内拆分，不改变 seed 对应的正文、请求顺序和实际 token 数。
+该预算限制工作量，不是字节内存上限；完整单个请求仍须容纳其全部输入文本。
+正确性边界及首次生成的速度、内存对照见[首次文本生成验证](text-generation-performance-2026-10-19.md)。
 `profile/lengths.parquet` 保存逐请求和逐文本计数，`profile.yaml` 保存分布汇总；
 它不是用于 Chat 的 unigram/bigram 画像，不能作为 `mode: profile` 的来源。
 这两种模式只有请求延迟、成功率和输入画像，不生成输出 token 目标或伪造生成时间指标。
