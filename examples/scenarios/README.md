@@ -1,7 +1,8 @@
 # 场景配置：Observation + 一键 Mock
 
-在仓库根目录执行以下命令。依赖由 `uv run --extra observation` 安装；需要 Python ≥3.11、Go ≥1.23。
+在仓库根目录执行以下命令。依赖由 `uv run --extra observation` 安装；需要 Python ≥3.11 和 rustup（仓库根目录固定 Rust 1.87.0）。
 `run.py` 自动启动并最终关闭本次 mock 子进程，每次创建独立 SQLite 文件，不覆盖上次结果。
+Mock 模式把 `tokenizer_path` 换成已提交的 `fixtures/tokenizer`。`--real` 保留 YAML 中的模型 tokenizer 路径。
 默认监听 mock `127.0.0.1:18080`、Observer `0.0.0.0` 的动态端口，请逐个运行。
 
 | 场景 | 配置 / 命令中的名称 | 默认负载 |
@@ -47,7 +48,7 @@ uv run --extra observation python examples/scenarios/run.py 11-slo-search-multit
 
 快速检查任意场景时追加 `--smoke`：扫描每档执行 8 个 Session，其他场景运行 3 秒。
 只有 SWE 的 smoke 会替换为三轮合成格式样例，避免准备完整 2 GB 数据；正式命令使用用户提供的 SWE 目录。
-这些是发压时长，不包含加载、tokenizer、Go 构建、收尾、观察进程最终追赶时间。
+这些是发压时长，不包含加载、tokenizer、收尾和观察进程最终追赶时间。
 
 ```bash
 uv run --extra observation python examples/scenarios/run.py 08-soak-7day-long --smoke --fail-every 3

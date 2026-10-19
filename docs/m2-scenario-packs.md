@@ -46,6 +46,8 @@ uv run pytest tests/e2e/test_m2_scenario_packs.py -q
 uv run --extra observation python examples/scenarios/run.py 02-sweep-single-longbench --smoke
 ```
 
+Mock 模式使用仓库内 `examples/scenarios/fixtures/tokenizer` 计数。`--real` 仍使用 YAML 里的模型 tokenizer。
+
 缓存对照沿用同一份 JSONL：把该 YAML 的 `cache_salt_enabled` 改为 `true` 再跑一次。未安装 Observation extra 时同样跳过 sweep，打开 JSONL 和 YAML。
 
 ## 3. Embedding + Rerank

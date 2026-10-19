@@ -15,28 +15,47 @@ from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
 
 HERE = Path(__file__).resolve().parent
+FIXTURE_TOKENIZER = HERE / 'fixtures' / 'tokenizer'
+
+
+def apply_smoke(stages):
+    settings = stages['scheduler']['settings']
+    settings['stop'] = {'session_count': 8} if 'sweep' in settings else {'duration_s': 3}
+    if stages['normalization']['plugin'] == 'openai-messages':
+        stages['loader']['settings']['data_files'] = str(HERE / 'data/swe-smoke.jsonl')
+
+
+def use_mock_tokenizer(stages):
+    """Mock runs count tokens with the committed fixture, not a downloaded model tokenizer."""
+    if not FIXTURE_TOKENIZER.is_dir():
+        raise RuntimeError(f'mock tokenizer fixture is missing: {FIXTURE_TOKENIZER}')
+    stages['normalization']['settings']['tokenizer_path'] = str(FIXTURE_TOKENIZER)
+
+
+def allocate_result_directory(scenario, results_dir):
+    output = (HERE / 'debug' if results_dir is None else Path(results_dir)).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f'{scenario}-', dir=output))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scenario', choices=[p.stem for p in sorted(HERE.glob('*.yaml'))])
-    parser.add_argument('--real', action='store_true', help='Use the endpoint in YAML; do not start mock')
+    parser.add_argument('--real', action='store_true', help='Use the endpoint and tokenizer in YAML; do not start mock')
     parser.add_argument('--smoke', action='store_true', help='8 Sessions/sweep point or 3 seconds/Trial; synthetic SWE')
     parser.add_argument('--stack', action='store_true', help='Keep YAML OTLP endpoint for Alloy/Tempo')
     parser.add_argument('--fail-every', type=int, default=0, help='Mock: return HTTP 503 every N requests')
+    parser.add_argument('--results-dir', type=Path, help='Directory for this run database; default examples/scenarios/debug')
     args = parser.parse_args()
     if args.fail_every < 0 or (args.real and args.fail_every):
         parser.error('--fail-every must be nonnegative and requires mock mode')
     config, base = load_config(HERE / f'{args.scenario}.yaml')
     stages = config['pipeline']
     if args.smoke:
-        settings = stages['scheduler']['settings']
-        settings['stop'] = {'session_count': 8} if 'sweep' in settings else {'duration_s': 3}
-        if stages['normalization']['plugin'] == 'openai-messages':
-            stages['loader']['settings']['data_files'] = str(HERE / 'data/swe-smoke.jsonl')
-    output = HERE / 'debug'
-    output.mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix=f'{args.scenario}-', dir=output))
+        apply_smoke(stages)
+    if not args.real:
+        use_mock_tokenizer(stages)
+    directory = allocate_result_directory(args.scenario, args.results_dir)
     stages['saver']['settings']['path'] = str(directory / 'run.db')
     mock = None
     try:
@@ -63,7 +82,12 @@ def main():
             stages['executor']['settings'].update(base_url='http://127.0.0.1:18080', model='mock-model')
             if not args.stack:
                 config['observation']['otlp_endpoint'] = 'http://127.0.0.1:18080/v1/traces'
-        print(f"mode={'real' if args.real else 'mock'} smoke={args.smoke} database={directory / 'run.db'}", flush=True)
+        tokenizer = 'configured' if args.real else 'fixture'
+        print(
+            f"mode={'real' if args.real else 'mock'} smoke={args.smoke} "
+            f"tokenizer={tokenizer} database={directory / 'run.db'}",
+            flush=True,
+        )
         run = uvloop.run(Coordinator().execute(config, base_dir=base))
         print(json.dumps({'run_id': run.id, 'status': run.status, 'database': str(directory / 'run.db')}))
         return 0 if run.status == 'succeeded' else 1

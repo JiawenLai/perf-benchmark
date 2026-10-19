@@ -31,6 +31,8 @@ docker exec -it perf-benchmark bash
 启动后打开 `http://127.0.0.1:8088/#/runs`，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。
 `WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
+`deploy/benchmark/deploy.sh` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。Compose 文件里的 `platform` 使用同一个值。不需要 `docker buildx` 才能做这次单架构构建。若 Compose 提示 Bake 需要 buildx，它会退回默认构建器，构建仍继续。linux/arm64 使用 Rust 的 `target-cpu=generic`，不传 `target-cpu=native`。构建最后检查 `perf_benchmark._native` 是当前容器的 ELF，再导入 Paramiko、SciPy 和 Pillow。
+Apple Silicon 的 Linux 虚拟机有时会宣告 SVE/SVE2，但执行 `cntb` 会收到 SIGILL。镜像里的 `sve-probe` 只在 aarch64 且 HWCAP 带有 SVE 或 SVE2 时执行这条指令；指令故障才设置 `OPENSSL_armcap=0`，让 Paramiko 依赖的 OpenSSL 跳过 ARM 分派。没有这些能力位、探测成功，或架构不是 aarch64 时不设置该变量。这不改变请求计时。
 镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
 示例位于 `/opt/perf-benchmark/examples`，构建上下文中的本地 `repository/` 会复制到
 `/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
@@ -77,18 +79,28 @@ perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 ```
 
 镜像内支持 `run`、`tui`、`experiment`、`compare`、`report`、`observe`、`results`、`dataset` 全部 CLI 入口。
-不连接外部模型的自检可运行：
+不连接外部模型、并让工作台看到这次 Run：
+
+```bash
+bash deploy/benchmark/deploy.sh smoke
+```
+
+它在工具箱中执行 LongBench mock smoke，把 SQLite 写到 `/work/results`，并检查 `http://127.0.0.1:8088/api/runs` 含有该 Run。只在容器里查看命令、不更新工作台时：
 
 ```bash
 python /opt/perf-benchmark/examples/scenarios/run.py 02-sweep-single-longbench --smoke
 ```
 
+这条默认写到镜像内的 `examples/scenarios/debug/`，`#/runs` 不会列出它。
+
 也可只构建工具镜像，用已有模型与服务运行，不启动本仓库的 Observation 平台：
 
 ```bash
-docker build -f deploy/benchmark/Dockerfile -t perf-benchmark:local .
-docker run --rm -it -v perf-benchmark-work:/work perf-benchmark:local perf-benchmark --help
+docker build --platform linux/arm64 -f deploy/benchmark/Dockerfile -t perf-benchmark:local .
+docker run --platform linux/arm64 --rm -it -v perf-benchmark-work:/work perf-benchmark:local perf-benchmark --help
 ```
+
+x86_64 宿主机把上面的 `linux/arm64` 换成 `linux/amd64`。更直接的做法是 `bash deploy/benchmark/deploy.sh build`，由脚本选择平台。
 
 示例读取 `/work/data/requests.jsonl` 和 `/work/tokenizer/`，结果写到 `/work/results/run-001.db`。
 `openai-messages` 数据行须包含 `id`、`token_name`、`created`、`messages`；tokenizer 目录须完整且可由 AutoTokenizer 加载。

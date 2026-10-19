@@ -44,7 +44,7 @@ gpu-deploy = [
 ]
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "perf_benchmark/**/*.rs" }, { file = "perf_benchmark/**/Cargo.toml" }, { file = "perf_benchmark/Cargo.lock" }, { file = "perf_benchmark/rust-toolchain.toml" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "perf_benchmark/**/*.rs" }, { file = "perf_benchmark/**/Cargo.toml" }, { file = "perf_benchmark/Cargo.lock" }, { file = "rust-toolchain.toml" }]
 default-groups = ["dev"]
 
 [project.scripts]
@@ -56,8 +56,8 @@ python-source = "."
 module-name = "perf_benchmark._native"
 features = ["extension-module"]
 locked = true
-exclude = [{ path = "perf_benchmark/**/*.rs", format = "wheel" }, { path = "perf_benchmark/**/Cargo.toml", format = "wheel" }, { path = "perf_benchmark/Cargo.lock", format = "wheel" }, { path = "perf_benchmark/rust-toolchain.toml", format = "wheel" }, { path = "perf_benchmark/target/**", format = "wheel" }]
-include = ["perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", { path = "perf_benchmark/rust-toolchain.toml", format = "sdist" }]
+exclude = [{ path = "perf_benchmark/**/*.rs", format = "wheel" }, { path = "perf_benchmark/**/Cargo.toml", format = "wheel" }, { path = "perf_benchmark/Cargo.lock", format = "wheel" }, { path = "perf_benchmark/target/**", format = "wheel" }]
+include = ["perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", { path = "rust-toolchain.toml", format = "sdist" }]
 
 [tool.pytest.ini_options]
 addopts = "-ra --import-mode=importlib"

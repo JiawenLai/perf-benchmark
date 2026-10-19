@@ -2,6 +2,7 @@ name: perf-benchmark-tools
 services:
   benchmark:
     container_name: perf-benchmark
+    platform: "${BENCHMARK_PLATFORM:?set BENCHMARK_PLATFORM to linux/amd64 or linux/arm64}"
     image: ${PERF_BENCHMARK_IMAGE:-perf-benchmark:local}
     build:
       context: ../..
@@ -21,6 +22,7 @@ services:
     - ../observation/targets:/work/targets
     - ../observation/logs:/work/logs
   results:
+    platform: "${BENCHMARK_PLATFORM:?set BENCHMARK_PLATFORM to linux/amd64 or linux/arm64}"
     image: ${PERF_BENCHMARK_IMAGE:-perf-benchmark:local}
     user: ${BENCHMARK_UID:-10001}:${BENCHMARK_GID:-10001}
     init: true
@@ -39,6 +41,7 @@ services:
       timeout: 3s
       retries: 3
   workbench:
+    platform: "${BENCHMARK_PLATFORM:?set BENCHMARK_PLATFORM to linux/amd64 or linux/arm64}"
     image: nginx:1.30.5-alpine
     init: true
     restart: unless-stopped

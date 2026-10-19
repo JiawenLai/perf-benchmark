@@ -18,9 +18,10 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 ```bash
 uv sync --extra observation
-cd perf_benchmark && cargo fetch --locked && cd ..
-uv run --extra observation python examples/scenarios/run.py 02-sweep-single-longbench --smoke
+bash scripts/smoke-first-run.sh
 ```
+
+`uv sync` 在仓库根目录构建 Rust 扩展，并按根目录 `rust-toolchain.toml` 使用 Rust 1.87.0。Mock 首跑使用已提交的 tokenizer fixture，不需要下载模型 tokenizer。
 
 连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
 

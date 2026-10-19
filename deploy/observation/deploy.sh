@@ -8,6 +8,10 @@ fi
 export OBSERVATION_NETWORK=${OBSERVATION_NETWORK:-perf-observation}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:${WORKBENCH_PORT:-8088}}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
+if ! docker compose version >/dev/null 2>&1; then
+  echo 'Docker Compose v2 is required (`docker compose`). Install the Compose plugin and retry.' >&2
+  exit 2
+fi
 compose=(docker compose -f "$base/compose.yaml")
 case "${1:-up}" in
   up)

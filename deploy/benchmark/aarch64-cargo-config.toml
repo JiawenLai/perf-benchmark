@@ -1,0 +1,3 @@
+# Keep the linux/arm64 extension on the Rust baseline. Do not enable SVE or target-cpu=native.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=generic"]

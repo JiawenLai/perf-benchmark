@@ -28,9 +28,16 @@
 
 - Python 3.11 或更高版本；
 - [uv](https://docs.astral.sh/uv/)；
-- 源码安装需要 Rust 1.87.0（见固定 toolchain）；安装预编译 wheel 后运行五协议不需要 Rust/Cargo。
+- [rustup](https://rustup.rs/)。仓库根目录的 `rust-toolchain.toml` 固定 Rust 1.87.0。`uv sync` 在仓库根目录调用 Cargo，rustup 读取该目录的工具链文件。安装预编译 wheel 后运行五协议不需要 Rust/Cargo。
 
-在仓库根目录检查：
+没有 rustup 时：
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+. "$HOME/.cargo/env"
+```
+
+在仓库根目录检查。`rustc --version` 应显示 `1.87.0`：
 
 ```bash
 python3 --version
@@ -53,16 +60,23 @@ uv run --extra observation python examples/scenarios/run.py \
 
 这个命令：
 
-1. 使用仓库内置的合成 LongBench 样例和 tokenizer；
-2. 自动启动本地 Mock OpenAI-compatible 服务；
-3. 缩短各并发档位的请求数；
-4. 生成一个独立 SQLite；
-5. 结束时自动关闭 Mock 服务。
+1. 使用仓库内置的合成 LongBench 样例；
+2. 使用已提交的 mock tokenizer `examples/scenarios/fixtures/tokenizer`；
+3. 自动启动本地 Mock OpenAI-compatible 服务；
+4. 缩短各并发档位的请求数；
+5. 生成一个独立 SQLite；
+6. 结束时自动关闭 Mock 服务。
+
+同一条命令的检查脚本会确认最后一行 JSON 的 `status` 为 `succeeded`：
+
+```bash
+bash scripts/smoke-first-run.sh
+```
 
 开始时终端会输出：
 
 ```text
-mode=mock smoke=True database=.../examples/scenarios/debug/<本次目录>/run.db
+mode=mock smoke=True tokenizer=fixture database=.../examples/scenarios/debug/<本次目录>/run.db
 ```
 
 结束时应看到 JSON 摘要：
@@ -80,10 +94,11 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- 源码构建报告找不到 Cargo：安装固定的 Rust 1.87.0 工具链；预编译 wheel 运行无需 Cargo。
+- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。预编译 wheel 运行无需 Cargo。
+- `edition2024` 或 Cargo 1.83：当前 shell 的 `cargo` 没有走 rustup，或没有在仓库根目录看到 `rust-toolchain.toml`。
 - Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `uv sync --extra observation`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
-- tokenizer 加载失败：确认 `repository/tokenizer/qwen3-5/` 完整。
+- Mock tokenizer 加载失败：确认 `examples/scenarios/fixtures/tokenizer/` 仍在仓库中。`--real` 使用 YAML 里的 `tokenizer_path`，正式测量才需要与模型匹配的本地目录，例如 `repository/tokenizer/qwen3-5/`。
 
 ## 3. 连接真实模型
 
@@ -384,7 +399,8 @@ Docker 方案包含三类进程：
 | --- | --- | --- |
 | `perf-observation` | Alloy、Prometheus、Tempo、Loki、Pyroscope、Grafana | 是 |
 | `perf-benchmark` | 进入后手动执行 `perf-benchmark run` 的工具箱 | 是，但不会自动发压 |
-| `results` | 为 Grafana 提供 SQLite 只读查询 | 是 |
+| `results` | 读取 `/work/results` 中的 SQLite/Parquet，提供工作台 API | 是 |
+| `workbench` | Nginx，把 `127.0.0.1:8088` 转到 results，并把 `/grafana/` 转到 Observation | 是 |
 
 ### 7.1 宿主机前置
 
@@ -393,6 +409,16 @@ Docker 方案包含三类进程：
 - 首次构建时可访问镜像仓库、PyPI 和 Rust 模块代理。
 
 宿主机不需要安装 Python、uv 或 Rust。
+
+`bash deploy/benchmark/deploy.sh` 按宿主机架构构建并运行：Apple Silicon（`arm64` / `aarch64`）使用 `linux/arm64`，x86_64 使用 `linux/amd64`。脚本把本次进程的 `DOCKER_DEFAULT_PLATFORM` 设成同一值，避免 shell 里残留的 `linux/amd64` 让 Mac 在模拟下加载 x86_64 的 `perf_benchmark._native`。不需要单独安装 `docker buildx`；Compose v2 自带的 BuildKit 会传入 `TARGETARCH`。镜像构建结束时核对扩展的 ELF 与容器架构一致，并调用 `_native.now()`。
+
+手工构建时带上同一平台。Apple Silicon：
+
+```bash
+docker build --platform linux/arm64 -f deploy/benchmark/Dockerfile -t perf-benchmark:local .
+```
+
+x86_64 把 `linux/arm64` 换成 `linux/amd64`。本地 `up` 只构建宿主机这一种架构。
 
 ### 7.2 初始化
 
@@ -435,6 +461,14 @@ docker exec perf-observation supervisorctl status
 ```text
 http://127.0.0.1:8088/#/runs
 ```
+
+此时运行列表为空。Mock 首跑默认把 SQLite 写在容器内的 `examples/scenarios/debug/`，工作台只扫描 `/work/results`，所以那次结果不会出现在页面上。要让 `:8088/#/runs` 看到一次成功 Run：
+
+```bash
+bash deploy/benchmark/deploy.sh smoke
+```
+
+该命令在工具箱里执行同一条 LongBench mock smoke，把数据库写到 `/work/results`，然后请求 `http://127.0.0.1:8088/api/runs` 并确认响应里有 `02-sweep-single-longbench`。页面地址仍是上面的 `#/runs`。
 
 工作台内切换“测试结果”和 “监控与排查”，Grafana 登录在同页完成。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
 

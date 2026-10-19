@@ -17,6 +17,34 @@ ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "deploy"
 
 
+def test_benchmark_image_is_built_for_the_host_platform():
+    script = (DEPLOY / "benchmark/deploy.sh").read_text(encoding="utf-8")
+    assert "aarch64|arm64) BENCHMARK_PLATFORM=linux/arm64" in script
+    assert "x86_64|amd64) BENCHMARK_PLATFORM=linux/amd64" in script
+    assert 'export DOCKER_DEFAULT_PLATFORM="$BENCHMARK_PLATFORM"' in script
+    compose = yaml.safe_load((DEPLOY / "benchmark/compose.yaml").read_text())
+    platform = "${BENCHMARK_PLATFORM:?set BENCHMARK_PLATFORM to linux/amd64 or linux/arm64}"
+    assert {service["platform"] for service in compose["services"].values()} == {platform}
+    dockerfile = (DEPLOY / "benchmark/Dockerfile").read_text(encoding="utf-8")
+    assert "check_native_extension.py" in dockerfile
+    assert "openssl_armcap.configure()" in dockerfile
+    assert "sve-probe.c" in dockerfile
+    assert 'target-cpu=generic' in (DEPLOY / "benchmark/aarch64-cargo-config.toml").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/user-guide.md").read_text(encoding="utf-8")
+    assert "--platform linux/arm64" in guide
+    assert "docker buildx" in guide
+
+
+def test_benchmark_smoke_publishes_a_run_the_workbench_can_list():
+    script = (DEPLOY / "benchmark/deploy.sh").read_text(encoding="utf-8")
+    assert "--results-dir /work/results" in script
+    assert "02-sweep-single-longbench" in script
+    assert "mkdir -p /work/results" in script
+    assert "/api/runs" in script
+    assert "Docker Compose v2 is required" in script
+    assert "Docker Compose v2 is required" in (DEPLOY / "observation/deploy.sh").read_text(encoding="utf-8")
+
+
 def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     value = yaml.safe_load((DEPLOY / "benchmark/run.yaml").read_text())
     settings = ObservationSettings.parse(value["observation"])

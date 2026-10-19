@@ -23,19 +23,32 @@ WORKDIR /opt/perf-benchmark
 COPY pyproject.toml uv.lock README.md ./
 COPY perf_benchmark ./perf_benchmark
 COPY --from=frontend /build/perf_benchmark/app/workbench ./perf_benchmark/app/workbench
-RUN uv sync --locked --no-dev --extra observation --extra production-traces \
+COPY deploy/benchmark/aarch64-cargo-config.toml /tmp/aarch64-cargo-config.toml
+RUN if [ "$(uname -m)" = aarch64 ]; then printf '\n' >> /usr/local/cargo/config.toml; cat /tmp/aarch64-cargo-config.toml >> /usr/local/cargo/config.toml; fi \
+    && uv sync --locked --no-dev --extra observation --extra production-traces \
     --group gpu-deploy --no-editable
+COPY deploy/benchmark/sve-probe.c /tmp/sve-probe.c
+RUN if [ "$(uname -m)" = aarch64 ]; then gcc -O2 -o /opt/sve-probe /tmp/sve-probe.c; \
+    else printf '#!/bin/sh\nexit 0\n' > /opt/sve-probe; fi \
+    && chmod 755 /opt/sve-probe
 
 FROM ${PYTHON_IMAGE}
+ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/sve-probe /opt/perf-benchmark/sve-probe
 COPY examples /opt/perf-benchmark/examples
 COPY repository /opt/perf-benchmark/repository
 COPY deploy/gpu /opt/perf-benchmark/deploy/gpu
+COPY deploy/benchmark/openssl_armcap.py /opt/perf-benchmark/deploy/benchmark/openssl_armcap.py
+COPY deploy/benchmark/check_native_extension.py /opt/perf-benchmark/deploy/benchmark/check_native_extension.py
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
-    HOME=/work XDG_CACHE_HOME=/work/cache HF_HOME=/work/cache/huggingface
-RUN python -c 'from perf_benchmark import _native; import paramiko, scipy, PIL; assert _native.now() > 0' \
+    HOME=/work XDG_CACHE_HOME=/work/cache HF_HOME=/work/cache/huggingface \
+    TARGETARCH=${TARGETARCH}
+RUN python -c 'import pathlib, shutil, sysconfig; pure=pathlib.Path(sysconfig.get_path("purelib")); shutil.copy("/opt/perf-benchmark/deploy/benchmark/openssl_armcap.py", pure/"openssl_armcap.py"); (pure/"sitecustomize.py").write_text("import openssl_armcap\nopenssl_armcap.configure()\n")' \
+    && python /opt/perf-benchmark/deploy/benchmark/check_native_extension.py \
+    && python -c 'import paramiko, scipy, PIL' \
     && mkdir -p /work/cache /work/targets /work/results /work/logs /work/config /work/data /work/tokenizer \
     && mkdir -p /work/cache/perf-benchmark/result-sealing \
     && mkdir -p /opt/perf-benchmark/deploy/observation \

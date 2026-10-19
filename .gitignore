@@ -23,6 +23,8 @@ build/
 *.db
 *.db-shm
 *.db-wal
+# Local mock runs from examples/scenarios/run.py, including sealed Parquet.
+/examples/scenarios/debug/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

@@ -12,6 +12,21 @@ export BENCHMARK_CONFIG=${BENCHMARK_CONFIG:-$base/config}
 export BENCHMARK_DATA=${BENCHMARK_DATA:-$base/../data}
 export BENCHMARK_TOKENIZER=${BENCHMARK_TOKENIZER:-$base/../tokenizer}
 export BENCHMARK_UID=${BENCHMARK_UID:-$(id -u)} BENCHMARK_GID=${BENCHMARK_GID:-$(id -g)}
+if ! docker compose version >/dev/null 2>&1; then
+  echo 'Docker Compose v2 is required (`docker compose`). Install the Compose plugin and retry.' >&2
+  exit 2
+fi
+case "$(uname -m)" in
+  x86_64|amd64) BENCHMARK_PLATFORM=linux/amd64 ;;
+  aarch64|arm64) BENCHMARK_PLATFORM=linux/arm64 ;;
+  *)
+    echo "Unsupported machine $(uname -m). Expected x86_64 or arm64." >&2
+    exit 2
+    ;;
+esac
+export BENCHMARK_PLATFORM
+# A leftover DOCKER_DEFAULT_PLATFORM=linux/amd64 on Apple Silicon runs the image under emulation.
+export DOCKER_DEFAULT_PLATFORM="$BENCHMARK_PLATFORM"
 compose=(docker compose -f "$base/compose.yaml")
 case "${1:-up}" in
   up)
@@ -23,13 +38,34 @@ case "${1:-up}" in
     [[ -f "$BENCHMARK_CONFIG/run.yaml" ]] || cp "$base/run.yaml" "$BENCHMARK_CONFIG/run.yaml"
     docker network inspect "$OBSERVATION_NETWORK" >/dev/null 2>&1 \
       || docker network create "$OBSERVATION_NETWORK" >/dev/null
-    "${compose[@]}" up -d --build --wait --wait-timeout 180
+    "${compose[@]}" build
+    # Named volumes hide the image's /work tree. Create the results root before
+    # the read-only results service resolves it, and make the sealing dir writable
+    # by the host uid used for both containers.
+    "${compose[@]}" run --rm --no-deps -T --user 0:0 --entrypoint sh benchmark -c \
+      'mkdir -p /work/results /work/cache/perf-benchmark/result-sealing /work/logs /work/targets && chmod a+rwX /work /work/results /work/cache /work/cache/perf-benchmark /work/cache/perf-benchmark/result-sealing /work/logs /work/targets'
+    "${compose[@]}" up -d --wait --wait-timeout 180
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
     echo "Workbench ready: $WORKBENCH_PUBLIC_URL/#/runs (Grafana diagnostics in the same page)"
     echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'
     ;;
+  smoke)
+    "${compose[@]}" exec -T benchmark python /opt/perf-benchmark/examples/scenarios/run.py \
+      02-sweep-single-longbench --smoke --results-dir /work/results
+    if command -v curl >/dev/null 2>&1; then
+      body=$(curl -fsS "$WORKBENCH_PUBLIC_URL/api/runs")
+    elif command -v python3 >/dev/null 2>&1; then
+      body=$(python3 -c 'import urllib.request; print(urllib.request.urlopen("'"$WORKBENCH_PUBLIC_URL"'/api/runs", timeout=30).read().decode())')
+    else
+      echo 'Install curl or python3 to verify the workbench API' >&2
+      exit 2
+    fi
+    printf '%s\n' "$body"
+    grep -q '02-sweep-single-longbench' <<<"$body"
+    echo "Workbench lists the smoke run: $WORKBENCH_PUBLIC_URL/#/runs"
+    ;;
   build) "${compose[@]}" build ;;
   status) "${compose[@]}" ps ;;
   stop) "${compose[@]}" stop ;;
-  *) echo 'Usage: bash deploy/benchmark/deploy.sh up|build|status|stop' >&2; exit 2 ;;
+  *) echo 'Usage: bash deploy/benchmark/deploy.sh up|build|status|smoke|stop' >&2; exit 2 ;;
 esac
