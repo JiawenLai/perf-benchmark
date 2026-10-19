@@ -1,5 +1,10 @@
-# 新用户真实服务最小模板。先按 docs/user-guide.md 下载本地 GSM8K。
-# 运行前还要修改 base_url、model、tokenizer_path 和唯一结果路径。
+# 新用户真实服务最小模板。先按 docs/user-guide.md 第 3 节下载本地 GSM8K。
+# base_url 与 model 是占位，不表示本机 8000 端口已有模型。
+# 没有可连通的 OpenAI-compatible 服务时不要运行本文件。
+# 旁路：docs/user-guide.md 第 2 节 Mock / bash scripts/smoke-first-run.sh，
+# 或 bash deploy/benchmark/deploy.sh up 之后的 deploy.sh smoke。
+# 复制到其他目录后，把 data_files、tokenizer_path、saver path 改成绝对路径。
+# 运行前还要修改 base_url、model；无鉴权时把 api_keys 改为 []。
 name: quickstart-openai
 seed: 42
 logging:

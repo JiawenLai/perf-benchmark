@@ -46,7 +46,9 @@ case "${1:-up}" in
       'mkdir -p /work/results /work/cache/perf-benchmark/result-sealing /work/logs /work/targets && chmod a+rwX /work /work/results /work/cache /work/cache/perf-benchmark /work/cache/perf-benchmark/result-sealing /work/logs /work/targets'
     "${compose[@]}" up -d --wait --wait-timeout 180
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
-    echo "Workbench ready: $WORKBENCH_PUBLIC_URL/#/runs (Grafana diagnostics in the same page)"
+    echo "Workbench ready: $WORKBENCH_PUBLIC_URL/#/runs (Grafana diagnostics in the same page when Observation is up)"
+    echo 'The runs list stays empty until a database is written under /work/results.'
+    echo 'A local mock in examples/scenarios/debug is not scanned. Next: bash deploy/benchmark/deploy.sh smoke'
     echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'
     ;;
   smoke)

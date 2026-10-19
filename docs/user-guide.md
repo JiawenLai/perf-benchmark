@@ -20,6 +20,13 @@
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久；Grafana、Trace 和 GPU 数据是独立诊断。
 
+对内现在可以跟的分发只有两条：
+
+- **源码 + uv**：克隆后在仓库根目录 `uv sync`，再用 `uv run`。需要本机 Python 3.11+、uv 和 rustup（Rust 1.87.0）。
+- **Docker**：用 `deploy/benchmark` 镜像。宿主机需要 Docker Engine 和 Compose v2，不需要本机 Python、uv 或 Rust。
+
+**安装包 / M5：待定。** 没有可供 `pip install` 的预编译 wheel，也不把对外打包当成已经完成。不要用安装包代替上面两条。
+
 ## 2. 本地 Mock 首跑
 
 ### 2.1 前置条件
@@ -28,7 +35,7 @@
 
 - Python 3.11 或更高版本；
 - [uv](https://docs.astral.sh/uv/)；
-- [rustup](https://rustup.rs/)。仓库根目录的 `rust-toolchain.toml` 固定 Rust 1.87.0。`uv sync` 在仓库根目录调用 Cargo，rustup 读取该目录的工具链文件。安装预编译 wheel 后运行五协议不需要 Rust/Cargo。
+- [rustup](https://rustup.rs/)。仓库根目录的 `rust-toolchain.toml` 固定 Rust 1.87.0。源码路径的 `uv sync` 在仓库根目录调用 Cargo，rustup 读取该目录的工具链文件。Docker 路径在镜像构建时编译扩展，宿主机不需要 Rust/Cargo。
 
 没有 rustup 时：
 
@@ -85,6 +92,8 @@ mode=mock smoke=True tokenizer=fixture database=.../examples/scenarios/debug/<�
 {"run_id": "...", "status": "succeeded", "database": ".../run.db"}
 ```
 
+这次 SQLite 在 `examples/scenarios/debug/<本次目录>/run.db`。工作台 `http://127.0.0.1:8088/#/runs` 不扫描该目录，只扫描容器内的 `/work/results`。只完成本节，或只在本机对 `examples/scenarios/debug/` 做 Mock，运行列表里不会出现这次 Run。要在工作台看到同一次 Mock，按 [7.3](#73-启动平台和工具箱) 先 `bash deploy/benchmark/deploy.sh up`，再 `bash deploy/benchmark/deploy.sh smoke`。
+
 Mock 的 usage、延迟和 SLO 结果是合成值，只证明安装与数据流程可用，不是模型性能结果。
 
 ### 2.3 首跑失败时先查什么
@@ -94,13 +103,22 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。预编译 wheel 运行无需 Cargo。
+- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。源码路径没有免编译安装。安装包 / M5 待定。Docker 镜像在构建阶段自行编译，宿主机不需要 Cargo。
 - `edition2024` 或 Cargo 1.83：当前 shell 的 `cargo` 没有走 rustup，或没有在仓库根目录看到 `rust-toolchain.toml`。
 - Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `uv sync --extra observation`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
 - Mock tokenizer 加载失败：确认 `examples/scenarios/fixtures/tokenizer/` 仍在仓库中。`--real` 使用 YAML 里的 `tokenizer_path`，正式测量才需要与模型匹配的本地目录，例如 `repository/tokenizer/qwen3-5/`。
 
 ## 3. 连接真实模型
+
+本节只在你已经有一台 OpenAI-compatible 服务，并且能从运行 perf-benchmark 的同一环境访问它时继续。`examples/quickstart-openai.yaml` 里的 `base_url: http://127.0.0.1:8000` 和 `model: replace-with-your-model` 是占位，不表示本机 8000 端口已经连着模型。
+
+没有这台服务时，不要下载数据集，也不要执行本节的 `perf-benchmark run`。用下面任一旁路。它们只打 Mock，不会去连接模板里的地址：
+
+- [2. 本地 Mock 首跑](#2-本地-mock-首跑)，或在仓库根目录执行 `bash scripts/smoke-first-run.sh`。结果在 `examples/scenarios/debug/`，不会进入工作台。
+- 已按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up` 之后，再执行 `bash deploy/benchmark/deploy.sh smoke`。这次写入 `/work/results`，并出现在 `http://127.0.0.1:8088/#/runs`。
+
+有服务时再从 3.1 往下做。
 
 ### 3.1 服务要求
 
@@ -152,22 +170,42 @@ shasum -a 256 data/gsm8k-test.jsonl
 cp examples/quickstart-openai.yaml /tmp/my-benchmark.yaml
 ```
 
+YAML 内的相对路径以 YAML 所在目录为基准。复制到 `/tmp` 之后，模板里的 `../data/gsm8k-test.jsonl`、`../repository/tokenizer/qwen3-5` 和 `debug/results/quickstart-001.db` 都不再指向仓库，必须改成绝对路径。`${NAME}` 不会在 YAML 字符串内自动展开。
+
 至少修改以下值：
 
+- `pipeline.loader.settings.data_files`：刚才下载的 JSONL 的绝对路径；
 - `pipeline.executor.settings.base_url`：模型服务基地址，不含 `/v1/chat/completions`；
-- `pipeline.executor.settings.model`：服务真实模型名；
-- `pipeline.normalization.settings.tokenizer_path`：与被测模型匹配的本地 tokenizer 目录；
-- `pipeline.saver.settings.path`：本次 Run 独立的新 `.db` 路径。
+- `pipeline.executor.settings.model`：服务真实模型名，替换 `replace-with-your-model`；
+- `pipeline.normalization.settings.tokenizer_path`：与被测模型匹配的本地 tokenizer 目录绝对路径；
+- `pipeline.saver.settings.path`：本次 Run 独立的新 `.db` 绝对路径。
 
-模板使用刚才下载的 `data/gsm8k-test.jsonl`。确认端到端跑通后，再替换 Loader 数据路径、Normalization Plugin 和 Scheduler。
+例如：
+
+```yaml
+pipeline:
+  loader:
+    settings:
+      data_files: /absolute/data/gsm8k-test.jsonl
+  normalization:
+    settings:
+      tokenizer_path: /absolute/tokenizer/your-model
+  executor:
+    settings:
+      base_url: http://gpu-server.internal:8000
+      model: your-model-name
+  saver:
+    settings:
+      path: /absolute/results/quickstart-001.db
+```
+
+服务无鉴权时，同时把 `pipeline.executor.settings.api_keys` 改为 `[]`。没有真实服务时不要填一个猜出来的地址来试跑；回到本节开头的 Mock 旁路。确认端到端跑通后，再替换 Loader 数据路径、Normalization Plugin 和 Scheduler。
 
 正式执行：
 
 ```bash
 uv run perf-benchmark run /tmp/my-benchmark.yaml
 ```
-
-YAML 内的相对路径以 YAML 所在目录为基准。因此将模板复制到 `/tmp` 后，应将数据、tokenizer 和结果路径改为绝对路径。`${NAME}` 不会在 YAML 字符串内自动展开。
 
 ### 3.3 用多个 API Key 对 AI 网关发压
 

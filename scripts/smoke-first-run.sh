@@ -19,4 +19,9 @@ payload = json.loads(lines[-1])
 if payload.get("status") != "succeeded":
     raise SystemExit(f"smoke status is {payload.get('status')!r}")
 print(f"first-run smoke ok run_id={payload['run_id']}")
+print(f"database={payload.get('database', '')}")
+print(
+    "This file is under examples/scenarios/debug and is not listed by the workbench. "
+    "bash deploy/benchmark/deploy.sh smoke writes /work/results for http://127.0.0.1:8088/#/runs"
+)
 PY

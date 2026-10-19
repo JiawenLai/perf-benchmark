@@ -2,6 +2,8 @@
 
 第一次使用请先按 [部署、使用与操作手册](../docs/user-guide.md) 选择本地首跑或 Docker 路径。本文是 Docker 运维细节，不再承担新用户导航。
 
+对内分发是两条：仓库根目录的源码 + `uv sync` / `uv run`，以及本文的 Docker 镜像。**安装包 / M5：待定。** 镜像在构建时于容器内编译扩展，这不是已经对外发布的 pip/wheel 安装包。
+
 Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具、只读结果查询和 Nginx 工作台入口各一个容器。浏览器从工作台同页切换“测试结果”和 “监控与排查”。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
 | 组件 | 入口 | 容器 | 生命周期 |
@@ -139,7 +141,7 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 ```bash
 mkdir -p deploy/results/run-001
 # 复制整个结果目录，包含可能存在的 WAL 文件；不要复制运行中的数据库
- docker cp perf-benchmark:/work/results/. deploy/results/run-001/
+docker cp perf-benchmark:/work/results/. deploy/results/run-001/
 ```
 
 容器停止后仍可 `docker cp`，也可将保留的卷挂载到专用读取容器。备份、清理和保留期限由使用者管理。
