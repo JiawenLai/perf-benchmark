@@ -165,6 +165,43 @@ class EventDispatcher:
                     self._run.dropped_hook_event_count += 1
         return current
 
+    async def _invoke(self, worker: _Worker, event: LifecycleEvent, payload: object) -> None:
+        # The worker Task can be cancelled while this fact hook is still running.
+        # Finish the hook anyway so a failure is recorded instead of a silent drop.
+        handle = asyncio.ensure_future(
+            worker.hook.handle(event, payload, self._context.for_stage(event.stage))
+        )
+        current = asyncio.current_task()
+        try:
+            while not handle.done():
+                try:
+                    await asyncio.shield(handle)
+                except asyncio.CancelledError:
+                    if current is not None:
+                        while current.cancelling():
+                            current.uncancel()
+            handle.result()
+        finally:
+            if not handle.done():
+                handle.cancel()
+                await asyncio.gather(handle, return_exceptions=True)
+
+    async def _abandon(self, worker: _Worker) -> None:
+        while True:
+            try:
+                item = worker.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            try:
+                if item is not _STOP:
+                    event, payload = item
+                    try:
+                        await self._invoke(worker, event, payload)
+                    except Exception as exc:
+                        self._record_failure(worker.name, event, exc)
+            finally:
+                worker.queue.task_done()
+
     async def _work(self, worker: _Worker) -> None:
         while True:
             item = await worker.queue.get()
@@ -173,7 +210,7 @@ class EventDispatcher:
                     return
                 event, payload = item
                 try:
-                    await worker.hook.handle(event, payload, self._context.for_stage(event.stage))
+                    await self._invoke(worker, event, payload)
                 except Exception as exc:
                     self._record_failure(worker.name, event, exc)
             finally:
@@ -192,9 +229,12 @@ class EventDispatcher:
         await asyncio.gather(*(worker.queue.join() for worker in self._workers))
 
     async def close(self) -> None:
+        for worker in self._workers:
+            if worker.task is not None and worker.task.done():
+                await self._abandon(worker)
         await self.barrier()
         for worker in self._workers:
-            if worker.task is not None:
+            if worker.task is not None and not worker.task.done():
                 await worker.queue.put(_STOP)
         await asyncio.gather(
             *(worker.task for worker in self._workers if worker.task is not None),

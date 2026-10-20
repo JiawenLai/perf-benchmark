@@ -115,24 +115,66 @@ class _Results:
             await self.sink.flush()
         return reader
 
+    async def _rollback_saver(self):
+        if "saver" not in self.stages.timings or self.stages.timings["saver"].status != "started":
+            return
+        try:
+            data = ({"location": self.sink.artifact.location} if self.sink else
+                    {"plugin": self.stages.ctx.binding("saver").name})
+            await self.stages.emit("saver.transaction.rolled_back", **data)
+        except Exception:
+            logger.exception("saver rollback hook failed")
+
     async def preserve_partial(self, run):
+        metrics_error = None
         try:
-            await self.finalize_metrics(run)
-        except BaseException:
+            await _finish_shielded(
+                asyncio.create_task(self.finalize_metrics(run)), self.stages.ctx.cancellation,
+            )
+        except BaseException as exc:
             logger.exception("partial metrics finalization failed")
-        try:
-            if self.sink is not None:
-                await self.finalize_saver(run, "partial")
-                return
-        except BaseException:
-            logger.exception("partial result finalization failed")
-        if "saver" in self.stages.timings and self.stages.timings["saver"].status == "started":
+            metrics_error = exc
+        if self.sink is not None:
             try:
-                data = ({"location": self.sink.artifact.location} if self.sink else
-                        {"plugin": self.stages.ctx.binding("saver").name})
-                await self.stages.emit("saver.transaction.rolled_back", **data)
-            except Exception:
-                logger.exception("saver rollback hook failed")
+                await _finish_shielded(
+                    asyncio.create_task(self.finalize_saver(run, "partial")), self.stages.ctx.cancellation,
+                )
+            except BaseException as exc:
+                if isinstance(exc, Exception):
+                    logger.exception("partial result finalization failed")
+                await self._rollback_saver()
+                raise
+            if isinstance(metrics_error, Exception):
+                raise metrics_error
+            return
+        await self._rollback_saver()
+        if metrics_error is not None:
+            raise metrics_error
+
+
+async def _finish_shielded(task, cancellation):
+    """Wait until task finishes. Once the benchmark token is set, our Task.cancel must not cancel it."""
+    current = asyncio.current_task()
+    try:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not cancellation.is_cancelled():
+                    break
+                if current is not None:
+                    while current.cancelling():
+                        current.uncancel()
+        if task.done():
+            return task.result()
+    finally:
+        if not task.done():
+            if current is not None:
+                while current.cancelling():
+                    current.uncancel()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    raise asyncio.CancelledError
 
 
 class Coordinator:
@@ -225,7 +267,13 @@ class Coordinator:
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx, preparation)
                 observation.watch("load", lambda: trials.diagnostics())
                 if not ctx.cancellation.is_cancelled():
-                    await scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
+                    # Shield the workload from Task.cancel. A second cancel during
+                    # token shutdown makes the producer drop its stop sentinel and
+                    # the worker then blocks forever in queue.get().
+                    workload = asyncio.create_task(
+                        scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
+                    )
+                    await _finish_shielded(workload, ctx.cancellation)
                 run.finish(ctx.cancellation.reason if ctx.cancellation.is_cancelled() else None)
                 await stages.finish("scheduler", "executor", status=run.status,
                                     outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
