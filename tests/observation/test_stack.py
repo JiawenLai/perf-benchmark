@@ -13,7 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2] / "deploy/observation"
 pytestmark = pytest.mark.skipif(
-    os.getenv("PERF_BENCHMARK_OBSERVATION_STACK") != "1", reason="requires the explicit Alloy four-signal stack",
+    os.getenv("PERF_BENCHMARK_OBSERVATION_STACK") != "1",
+    reason="requires deploy/observation/deploy.sh up full (Loki and Pyroscope)",
 )
 
 

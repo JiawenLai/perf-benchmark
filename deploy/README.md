@@ -6,9 +6,11 @@
 
 Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具、只读结果查询和 Nginx 工作台入口各一个容器。浏览器从工作台同页切换“测试结果”和 “监控与排查”。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
+官方结果是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`（ResultReader）。Grafana 与 `deploy/observation` 是可选排查，不是结果事实来源。首跑和 `deploy/benchmark` 不要求启动 Observation，也不改变 `observation.enabled` 的默认值 `false`。
+
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
-| Observation | `bash deploy/observation/deploy.sh up` | `perf-observation` | 常驻，六个服务进程共用一个数据卷 |
+| Observation | `bash deploy/observation/deploy.sh up`（minimal）；日志 / Nsight / Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程；full 六个进程。同一个数据卷 |
 | 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻，通过 ResultReader 只读共享结果卷 |
 | 工作台入口 | 同 Benchmark 入口 | `workbench` 服务 | Nginx 同源代理，默认 `127.0.0.1:8088` |
 | Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
@@ -22,15 +24,24 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 ```bash
 cp deploy/.env.example deploy/.env
-# 编辑密码及可选的绝对数据集/tokenizer/config 目录
-bash deploy/observation/deploy.sh up
+# 编辑可选的绝对数据集/tokenizer/config 目录。只看官方结果时可以先不改 Grafana 密码。
 bash deploy/benchmark/deploy.sh up
 
 docker exec -it perf-benchmark bash
 ```
 
-两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。
-启动后打开 `http://127.0.0.1:8088/#/runs`，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。
+打开 `http://127.0.0.1:8088/#/runs` 即可看官方结果。这条路径不启动 Observation。
+
+需要可选排查时再启动诊断容器。默认 **minimal** 是 Grafana、Prometheus、Tempo、Alloy，不发布 3100、4040、9999。日志、Nsight 导入或 Profile 用 **full**：
+
+```bash
+# 先把 deploy/.env 里的 GRAFANA_ADMIN_PASSWORD 换成随机长密码
+bash deploy/observation/deploy.sh up
+# bash deploy/observation/deploy.sh up full
+```
+
+两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。`up` 固定为 minimal，不因环境文件里的 `OBSERVATION_PROFILE` 改成 full。
+minimal 或 full 启动后，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。
 `WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
 `deploy/benchmark/deploy.sh` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。Compose 文件里的 `platform` 使用同一个值。不需要 `docker buildx` 才能做这次单架构构建。若 Compose 提示 Bake 需要 buildx，它会退回默认构建器，构建仍继续。linux/arm64 使用 Rust 的 `target-cpu=generic`，不传 `target-cpu=native`。构建最后检查 `perf_benchmark._native` 是当前容器的 ELF，再导入 Paramiko、SciPy 和 Pillow。
@@ -124,7 +135,7 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 
 | 内容 | 容器路径 | 保存位置 |
 | --- | --- | --- |
-| Observation 后端数据 | `/data/<服务名>/` | 一个 Docker named volume，六个独立子目录 |
+| Observation 后端数据 | `/data/<服务名>/` | 一个 Docker named volume。minimal 与 full 共用；未启动的 Loki/Pyroscope 目录仍保留，进程不跑 |
 | Benchmark 结果、缓存 | `/work/results/`、`/work/cache/` | Benchmark 的独立 named volume |
 | 测试配置 | `/work/config/` | `BENCHMARK_CONFIG`；默认 `deploy/benchmark/config/` |
 | 数据集 | `/work/data/`，只读 | `BENCHMARK_DATA`；默认 `deploy/data/` |
@@ -153,20 +164,22 @@ docker cp perf-benchmark:/work/results/. deploy/results/run-001/
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-统一工作台：`http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。
+统一工作台：`http://127.0.0.1:8088/#/runs`。这是官方结果入口。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。Grafana 不是录取来源。
 结果查询服务只对 Docker 网络暴露，结果卷以只读方式挂载，包含 SQLite/WAL；Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥，不写入正式结果。标准浏览服务不会启动压测。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
-| 入口 | 宿主机端口 |
-| --- | --- |
-| 工作台与内嵌 Grafana | `127.0.0.1:8088`，可由 `WORKBENCH_PORT` 修改 |
-| Alloy 状态 | 12345 |
-| OTLP gRPC / HTTP | 4317 / 4318 |
-| Profile SDK | 9999 |
-| Prometheus / Tempo / Loki / Pyroscope | 9090 / 3200 / 3100 / 4040 |
+| 入口 | 宿主机端口 | 档位 |
+| --- | --- | --- |
+| 工作台与内嵌 Grafana | `127.0.0.1:8088`，可由 `WORKBENCH_PORT` 修改 | 工作台始终；`/grafana/` 需 Observation 已启动 |
+| Alloy 状态 | 12345 | minimal 与 full |
+| OTLP gRPC / HTTP | 4317 / 4318 | minimal 与 full |
+| Prometheus / Tempo | 9090 / 3200 | minimal 与 full |
+| Loki | 3100 | 仅 full |
+| Pyroscope | 4040 | 仅 full |
+| Profile SDK | 9999 | 仅 full |
 
-平台应放在受控网络，只向需要的客户端开放入口。Tempo 的 OTLP 和各服务内部 RPC 端口不发布。
-Docker 使用 [Supervisor](https://supervisord.org/configuration.html) 管理六个非 root 服务进程；
-healthcheck 同时检查六个后端。某个服务退出会重启，持续失败显示 unhealthy，部署命令不会报告成功。
+平台应放在受控网络，只向需要的客户端开放入口。Tempo 的 OTLP 和各服务内部 RPC 端口不发布。minimal 不向宿主机发布 3100、4040、9999。
+Docker 使用 [Supervisor](https://supervisord.org/configuration.html) 管理非 root 服务进程。minimal 启动 Grafana、Prometheus、Tempo、Alloy；`up full` 再启动 Loki 与 Pyroscope。
+healthcheck 与 `up --wait` 只检查当前档位已经启动的进程。某个已启动的服务退出会重启，持续失败显示 unhealthy，部署命令不会报告成功。
 停止时先关闭 Alloy 再关闭后端，容器有 180 秒清理时间。
 
 ```bash
@@ -188,7 +201,8 @@ Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在
 ```bash
 uv lock --check
 uv run pytest
-# 本机 Docker 平台已就绪时，额外验证真实后端的数据路径（使用明确的 fixture 负载）
+# 本机 Docker 平台已就绪，且 Observation 以 full 启动时，额外验证真实后端的数据路径（使用明确的 fixture 负载）
+bash deploy/observation/deploy.sh up full
 PERF_BENCHMARK_OBSERVATION_STACK=1 uv run pytest tests/observation/test_stack.py tests/observation/test_e2e.py
 ```
 

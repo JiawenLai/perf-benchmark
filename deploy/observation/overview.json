@@ -14250,7 +14250,7 @@
             "w": 24,
             "h": 10
           },
-          "description": "点击 Capture ID 在本页选择采集。关联诊断 Run 的时间与负载独立，不声称与当前请求逐条对应。",
+          "description": "点击 Capture ID 在本页选择采集。关联诊断 Run 的时间与负载独立，不声称与当前请求逐条对应。Loki 未启动时本表无记录，表示缺失，不是零条 kernel。",
           "fieldConfig": {
             "defaults": {
               "noValue": "无可用数据"
@@ -14461,7 +14461,7 @@
             "w": 24,
             "h": 3
           },
-          "description": "",
+          "description": "摘要在 Loki。minimal 未启动 Loki 时状态为诊断后端不可达，表示缺失，不把时长填成零。Nsight 导入需要 full。",
           "fieldConfig": {
             "defaults": {
               "noValue": "无可用数据"
@@ -14538,7 +14538,7 @@
             "w": 24,
             "h": 10
           },
-          "description": "",
+          "description": "累计时长来自已导入的 Loki 摘要。上一块状态为不可达时，空表是缺失，不是零时长。",
           "fieldConfig": {
             "defaults": {
               "noValue": "无可用数据"
@@ -15642,7 +15642,7 @@
             "w": 12,
             "h": 8
           },
-          "description": "Alloy owns scraping; Prometheus receives samples via remote_write.",
+          "description": "Alloy owns scraping; Prometheus receives samples via remote_write. minimal 不抓取 Loki/Pyroscope，因此没有这两条 up 序列；没有序列不是 up=0。",
           "targets": [
             {
               "refId": "A",
@@ -15690,7 +15690,7 @@
         },
         {
           "id": 95,
-          "title": "Benchmark logs",
+          "title": "Benchmark logs · 仅 full 档 Loki",
           "type": "logs",
           "datasource": {
             "type": "loki",
@@ -15702,7 +15702,7 @@
             "w": 24,
             "h": 8
           },
-          "description": "Optional logs/*.log or OTLP logs. No per-token logging and no fabricated request context.",
+          "description": "minimal 未配置 Loki 数据源，面板显示缺失，不把缺失填成零。full 才采集 logs/*.log 或 OTLP 日志。不逐 token 打日志，也不编造请求上下文。",
           "targets": [
             {
               "refId": "A",
@@ -15720,7 +15720,7 @@
         },
         {
           "id": 96,
-          "title": "Alloy CPU profile",
+          "title": "Alloy CPU profile · 仅 full 档 Pyroscope",
           "type": "flamegraph",
           "datasource": {
             "type": "grafana-pyroscope-datasource",
@@ -15732,7 +15732,7 @@
             "w": 24,
             "h": 8
           },
-          "description": "Real profile of the collector. This is not a profile of benchmark Python/Rust or a GPU kernel.",
+          "description": "minimal 未配置 Pyroscope 数据源，面板显示缺失，不把缺失填成零 CPU。full 才有 Alloy 自身 Profile。这不是 benchmark Python/Rust 或 GPU kernel 的 Profile。",
           "targets": [
             {
               "refId": "A",

@@ -126,10 +126,10 @@ python -m perf_benchmark.app.nsight /work/diagnostics/diagnostic-id \
 相同报告再次导入会生成新的导入事件，不提供 exactly-once；通过 diagnostic ID 和导入时间识别重复，
 不要对重复导入的耗时求和。
 
-更新平台后，原 Grafana 的 Performance 文件夹新增 **Nsight diagnostics**，Benchmark 看板也提供链接：
+更新平台后，原 Grafana 的 Performance 文件夹新增 **Nsight diagnostics**，Benchmark 看板也提供链接。Nsight 摘要写入 Loki，默认 `up` 的 minimal 档不启动 Loki，也不发布 3100。导入和看板筛选使用 full：
 
 ```bash
-bash deploy/observation/deploy.sh up
+bash deploy/observation/deploy.sh up full
 ```
 
 看板提供采集元数据和报告链接、Top 20 kernels、Top 20 memory operations、Top 20 CUDA API calls。

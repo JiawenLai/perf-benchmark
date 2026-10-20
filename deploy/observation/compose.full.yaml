@@ -1,0 +1,9 @@
+# Added only by `deploy.sh up full`. Publishes the backends minimal does not start.
+services:
+  observation:
+    environment:
+      OBSERVATION_PROFILE: full
+    ports:
+      - ${OBSERVATION_BIND_IP:-0.0.0.0}:3100:3100
+      - ${OBSERVATION_BIND_IP:-0.0.0.0}:4040:4040
+      - ${OBSERVATION_BIND_IP:-0.0.0.0}:9999:9999

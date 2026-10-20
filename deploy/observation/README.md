@@ -1,21 +1,47 @@
 # 四信号观测平台运维
 
-独立 Docker 部署见 [部署入口](../README.md)：`bash deploy/observation/deploy.sh up`。
+独立 Docker 部署见 [部署入口](../README.md)。官方结果是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`。本目录的 Grafana 是可选排查，不是结果事实来源，也不改变 `observation.enabled` 的默认值 `false`。首跑和 `deploy/benchmark` 不启动这里。
+
+默认 **minimal**：
+
+```bash
+bash deploy/observation/deploy.sh up
+```
+
+minimal 只启动 Grafana、Prometheus、Tempo、Alloy。健康检查和 `up --wait` 只等待这四个进程。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。指标、Trace 和 `/grafana/` 用这一档就够。
+
+日志、Nsight 摘要导入、pprof / Profile SDK 用 **full**。同一个容器、同一份镜像、同一个数据卷，再启动 Loki 与 Pyroscope，并发布对应端口。六进程行为与原先的完整诊断栈一致：
+
+```bash
+bash deploy/observation/deploy.sh up full
+```
+
+| 需求 | 档位 |
+| --- | --- |
+| Prometheus 指标、Tempo Trace、Grafana 看板 | minimal |
+| Benchmark 日志或 OTLP logs | full |
+| Nsight 摘要导入 Loki，并在看板筛选 | full |
+| pprof、Profile SDK（9999）或 Alloy CPU profile | full |
+
+minimal 下 `/grafana/` 可以打开。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
+
 本目录是后端配置和看板的唯一来源，构建时复制到 Observation 镜像。
 镜像固定 Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 和 Business Variable 4.1.0；后两者分别提供表内标签/分页和表旁筛选控件。升级时需要重建镜像，保持这些经验证的兼容版本组合。
 模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
 
 Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
-平台只有一个容器，一个后端数据卷；六个服务进程使用各自子目录。浏览器工作台由 Benchmark 部署入口的 Nginx 容器承载，Grafana 3000 只在 Docker 网络内开放。下表的观测后端地址使用宿主机 IP；工作台默认仅绑定 loopback。
+平台只有一个容器，一个后端数据卷；已启动的进程使用各自子目录。浏览器工作台由 Benchmark 部署入口的 Nginx 容器承载，Grafana 3000 只在 Docker 网络内开放。下表的观测后端地址使用宿主机 IP；工作台默认仅绑定 loopback。
 
-| 入口 | 跳板机地址 |
-| --- | --- |
-| 工作台与内嵌 Grafana | http://127.0.0.1:8088/#/runs |
-| Alloy 组件状态 | http://<host-ip>:12345 |
-| Prometheus | http://<host-ip>:9090 |
-| Tempo / Loki / Pyroscope | <host-ip>:3200 / 3100 / 4040 |
-| OTLP HTTP / gRPC | <host-ip>:4318 / 4317 |
-| Profile SDK 接收端 | http://<host-ip>:9999 |
+| 入口 | 跳板机地址 | 档位 |
+| --- | --- | --- |
+| 工作台与内嵌 Grafana | http://127.0.0.1:8088/#/runs | 工作台始终；`/grafana/` 需本平台已启动 |
+| Alloy 组件状态 | http://<host-ip>:12345 | minimal 与 full |
+| Prometheus | http://<host-ip>:9090 | minimal 与 full |
+| Tempo | <host-ip>:3200 | minimal 与 full |
+| OTLP HTTP / gRPC | <host-ip>:4318 / 4317 | minimal 与 full |
+| Loki | <host-ip>:3100 | 仅 full |
+| Pyroscope | <host-ip>:4040 | 仅 full |
+| Profile SDK 接收端 | http://<host-ip>:9999 | 仅 full |
 
 在工作台内切换 “监控与排查”；公开 `/grafana/d/perf-runs` 提供 Run 总览、请求列表/详情、客户端、服务与 GPU、诊断导航，以及独立平台运维看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
 
@@ -62,7 +88,7 @@ targets:
 
 配置拒绝 URL 凭据、查询参数及未知字段。TLS/认证属于 Alloy 的标准 scrape 配置与 secret 文件，不把凭据放在 Run YAML 目标里、labels 或 SQLite。地址和模型标签仍会作为诊断元数据保存。
 
-Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口，本 Compose 通过宿主机 IP 的 9999 端口发布接收端口。
+Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口。只有 full 才让 Alloy 监听 9999，并向宿主机发布该端口。minimal 不发布 9999，也不启动 Pyroscope。
 
 复用标准组件：[Alloy discovery.file](https://grafana.com/docs/alloy/latest/reference/components/discovery/discovery.file/)、[pyroscope.scrape](https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.scrape/)。Alloy 负责采集并 remote_write；Prometheus 不再重复 scrape。
 
@@ -70,7 +96,7 @@ Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU �
 
 将 Benchmark 既有异步 stderr 输出重定向到 `logs/*.log`，每 Run 独立文件；Alloy 文件采集转交 Loki。也可向 Alloy 发送结构化 OTLP logs。此方案不挂载 Docker socket；平台容器日志通过 `docker compose logs` 查看，避免为了采集日志授予宿主机 Docker API 权限。日志没有 Trace ID 时只能按 service/time 关联，不虚构请求级关联。
 
-四个诊断后端统一配置为 **7 天（168h）**，Grafana 自身不保存这些时序、Trace、日志或 Profile：
+四个诊断后端的保留配置都是 **7 天（168h）**。minimal 不启动 Loki 与 Pyroscope，这两项保留只在 full 进程里执行。Grafana 自身不保存这些时序、Trace、日志或 Profile：
 
 | 后端 | 数据 | 保留配置 |
 |---|---|---|
@@ -94,7 +120,7 @@ targets 会撤销，但后端数据按自身保留策略过期。清理按block/
 1. Run 启动日志是否有 Observer ready 和实际端口；targets 文件中地址和 Run ID 是否正确。
 2. Alloy `discovery.file.*` 是否发现文件；`prometheus.scrape.*` / `pyroscope.scrape.applications` 是否连通远端服务。
 3. 查询 `up{job="perf-benchmark"}`、`up{job="inference"}`、`up{job="gpu"}`，按 `benchmark_run_id` 筛选。配置了目标但访问失败时 up=0，没配置时没有序列。
-4. 查看 `docker compose -f deploy/observation/compose.yaml logs --tail=100 observation` 和后端状态；确认卷可写、端口未占用、磁盘有空间。
+4. 查看 `bash deploy/observation/deploy.sh logs` 和 `supervisorctl status`。minimal 的状态里没有 Loki、Pyroscope；这不是故障。full 才应看到这两个进程为 RUNNING。确认卷可写、已发布的端口未占用、磁盘有空间。
 5. 检查防火墙和容器路由；Observer 的 0.0.0.0 监听应只放行本机采集网络，不暴露到公网。
 
 真实平台集成需要运行 Docker daemon 和整个 Compose；仅 YAML 解析与单元测试不能证明真实后端可用。已有性能证据见 [Observation 文档](../../docs/observation.md)，新机器需做独立负载对照。

@@ -281,3 +281,119 @@ def test_final_result_status_and_bucket_details_have_separate_query_scopes():
         if panel["type"] == "timeseries" and any(t.get("url", "").endswith("/series") for t in panel["targets"]):
             assert "10秒" in panel["title"]
             assert "viewPanel=128" in panel["fieldConfig"]["defaults"]["links"][0]["url"]
+
+
+def _load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_default_up_is_minimal_and_full_is_explicit(tmp_path):
+    script = DEPLOY / "observation/deploy.sh"
+    assert script.stat().st_mode & 0o111
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "docker.log"
+    (fake / "docker").write_text(
+        "#!/bin/sh\nprintf 'ENV:%s\\n' \"${OBSERVATION_PROFILE:-}\" >> \"$DOCKER_LOG\"\n"
+        "printf '%s\\n' \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n", encoding="utf-8")
+    (fake / "docker").chmod(0o755)
+    env_file = tmp_path / "env"
+    env_file.write_text("GRAFANA_ADMIN_PASSWORD=test-password\nOBSERVATION_PROFILE=full\n", encoding="utf-8")
+    base = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "DOCKER_LOG": str(log),
+            "DEPLOY_ENV_FILE": str(env_file)}
+
+    def run(*args):
+        log.write_text("", encoding="utf-8")
+        completed = subprocess.run(["bash", str(script), *args], env=base, check=False,
+                                   capture_output=True, text=True, timeout=10)
+        return completed, log.read_text(encoding="utf-8")
+
+    minimal, recorded = run("up")
+    assert minimal.returncode == 0, minimal.stderr
+    assert "compose.full.yaml" not in recorded
+    assert "ENV:minimal\n" in recorded
+    assert "3100:3100" not in recorded and "4040:4040" not in recorded and "9999:9999" not in recorded
+    assert "--wait" in recorded
+    assert "Observation minimal ready" in minimal.stdout
+
+    full, recorded = run("up", "full")
+    assert full.returncode == 0, full.stderr
+    assert "compose.full.yaml" in recorded
+    assert "ENV:full\n" in recorded
+    assert "Observation full ready" in full.stdout
+    rejected, _ = run("up", "both")
+    assert rejected.returncode == 2
+
+
+def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
+    observation = yaml.safe_load((DEPLOY / "observation/compose.yaml").read_text())
+    published = {item.split(":")[-1] for item in observation["services"]["observation"]["ports"]}
+    assert {"12345", "4317", "4318", "9090", "3200"} <= published
+    assert not {"3100", "4040", "9999"}.intersection(published)
+    assert observation["services"]["observation"]["environment"]["OBSERVATION_PROFILE"] == "${OBSERVATION_PROFILE:-minimal}"
+    full = yaml.safe_load((DEPLOY / "observation/compose.full.yaml").read_text())
+    assert {item.split(":")[-1] for item in full["services"]["observation"]["ports"]} == {"3100", "4040", "9999"}
+    assert full["services"]["observation"]["environment"]["OBSERVATION_PROFILE"] == "full"
+
+    profile = _load(DEPLOY / "observation/observation_profile.py", "observation_profile")
+    health = _load(DEPLOY / "observation/health.py", "observation_health")
+    template = (DEPLOY / "observation/supervisord.conf").read_text(encoding="utf-8")
+    assert profile.render_supervisor(template, "full") == template
+    minimal_supervisor = profile.render_supervisor(template, "minimal")
+    assert profile.render_supervisor(template, None) == minimal_supervisor
+    assert "[program:loki]" not in minimal_supervisor and "[program:pyroscope]" not in minimal_supervisor
+    assert "[program:grafana]" in minimal_supervisor and "[program:alloy]" in minimal_supervisor
+    parsed = configparser.ConfigParser()
+    parsed.read_string(minimal_supervisor)
+    assert "--storage.tsdb.retention.time=168h" in parsed["program:prometheus"]["command"].split()
+    assert {port for port, _ in health.endpoints("minimal")} == {12345, 9090, 3200, 3000}
+    assert {port for port, _ in health.endpoints("full")} == {12345, 9090, 3200, 3100, 4040, 3000}
+    assert '(3000, "/grafana/api/health")' in (DEPLOY / "observation/health.py").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        health.endpoints("both")
+
+    minimal_sources = yaml.safe_load((DEPLOY / "observation/datasources.minimal.yaml").read_text())
+    assert {item["uid"] for item in minimal_sources["datasources"]} == {"benchmark-results", "prometheus", "tempo"}
+    tempo = next(item for item in minimal_sources["datasources"] if item["uid"] == "tempo")
+    assert "tracesToLogsV2" not in tempo["jsonData"]
+    full_sources = yaml.safe_load((DEPLOY / "observation/datasources.yaml").read_text())
+    assert {item["uid"] for item in full_sources["datasources"]} == {
+        "benchmark-results", "prometheus", "tempo", "loki", "pyroscope"}
+
+    assert profile.alloy_filename("minimal") == "config.minimal.alloy"
+    assert profile.alloy_filename("full") == "config.alloy"
+    assert profile.datasource_filename(None) == "datasources.minimal.yaml"
+    minimal_alloy = (DEPLOY / "observation/config.minimal.alloy").read_text(encoding="utf-8")
+    for banned in ("3100", "4040", "9999", "loki.", "pyroscope."):
+        assert banned not in minimal_alloy
+    assert "otelcol.exporter.otlp.tempo.input" in minimal_alloy
+    assert "prometheus.remote_write" in minimal_alloy
+    full_alloy = (DEPLOY / "observation/config.alloy").read_text(encoding="utf-8")
+    assert "127.0.0.1:3100" in full_alloy and "127.0.0.1:4040" in full_alloy
+    assert "listen_port    = 9999" in full_alloy
+    assert "loki.write" in full_alloy and "pyroscope.receive_http" in full_alloy
+    starter = (DEPLOY / "observation/start.sh").read_text(encoding="utf-8")
+    assert "alloy_filename" in starter and "datasource_filename" in starter
+    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+    panels = [child for panel in dashboard["panels"] for child in [panel, *panel.get("panels", [])]]
+    described = {panel["title"]: panel.get("description", "") for panel in panels}
+    assert "缺失" in described["Benchmark logs · 仅 full 档 Loki"]
+    assert "不把缺失填成零" in described["Benchmark logs · 仅 full 档 Loki"]
+    assert "缺失" in described["Alloy CPU profile · 仅 full 档 Pyroscope"]
+    assert "不是零时长" in described["所选 Capture · CUDA 摘要（累计时长，不是墙钟利用率）"]
+    assert ObservationSettings().enabled is False
+
+
+def test_minimal_and_full_docs_keep_sqlite_as_the_official_result():
+    texts = [(ROOT / name).read_text(encoding="utf-8") for name in (
+        "deploy/README.md", "deploy/observation/README.md", "docs/user-guide.md")]
+    for text in texts:
+        assert "minimal" in text and "up full" in text
+        assert "8088/#/runs" in text
+        assert "3100" in text and "4040" in text and "9999" in text
+    guide = texts[2]
+    assert "observation.enabled: false" in guide or "默认值 `false`" in guide
+    assert "不把缺失填成零" in guide or "不填零" in guide

@@ -77,7 +77,7 @@ Observer 直接绑定动态端口，就绪后原子发布独立文件；退出�
 完整字段、重放边界和异常清理见 [平台运维](../deploy/observation/README.md)。
 
 Docker 入口分别为 `deploy/observation/deploy.sh` 和 `deploy/benchmark/deploy.sh`。
-Observation 是一个常驻容器，六个服务进程共用一个后端数据卷；Benchmark 部署包含工具容器及独立只读 results 查询容器，
+Observation 默认 minimal：一个容器里运行 Grafana、Prometheus、Tempo、Alloy，共用一个后端数据卷。`deploy.sh up full` 再启动 Loki 与 Pyroscope。官方结果仍是 SQLite / `http://127.0.0.1:8088/#/runs`；Grafana 不是结果事实来源。Benchmark 部署包含工具容器及独立只读 results 查询容器，
 通过 `docker exec -it perf-benchmark bash` 进入后手动执行 CLI。
 容器配置使用 `deploy/benchmark/run.yaml`：Observer 监听动态端口，公布 `perf-benchmark:<port>`，
 平台 Alloy 从两容器共享的发现目录读取注册，通过私有 Docker 网络采集；不发布 Observer 动态端口。
@@ -242,7 +242,7 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 - label 不含 request/turn/session/trace ID、任意 metadata 或原始错误；Trace 通过 exemplar 定位。
 - 已结束 Trial 的请求 Histogram/计数在追赶完成后的最后展示周期释放；正式结果仍可从 SQLite 读取。
 - Run 结束后查询的 Span 丢弃与导出失败是聚合诊断计数，不能分配给某个请求；无样本不填零。
-- 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期；Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，正式汇总永久保留；SQLite 和 Parquet 请求明细共用 Run 结束后七天期限，安全清理见 [分层结果存储](tiered-result-storage-design-2026-09-30.md)。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
+- 本地 Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。Loki 与 Pyroscope 只在 `deploy.sh up full` 的进程里执行该保留；minimal 不启动这两个后端。Run/Trial labels 限于诊断部署。进程释放 sample 不删除后端历史，正式汇总永久保留；SQLite 和 Parquet 请求明细共用 Run 结束后七天期限，安全清理见 [分层结果存储](tiered-result-storage-design-2026-09-30.md)。后端配置和部署生效方式见[平台运维](../deploy/observation/README.md#日志存储与排错)。
 - Prometheus 收到一批结果的时间晚于请求完成，rate(completed_total) 不是精确请求完成时间轴的吞吐。
 
 Workbench 资源预览使用所选范围末五分钟，最多 60 个查询格点；最后格点恰好位于所选结束时刻。

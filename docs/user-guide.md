@@ -17,7 +17,7 @@
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
 - `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。默认命令不发压。只有本机显式加上 `--config-root` 时，`#/control` 才能选择已有 YAML 并启动 CLI；标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务)。
-- Observation 平台：可选诊断。`deploy/observation` 提供 Prometheus、Tempo、Loki、Pyroscope 和 Grafana；浏览器路径是同源 `/grafana/`。首跑和验收都不启动它。
+- Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
 
@@ -424,6 +424,20 @@ uv run perf-benchmark results serve \
 
 本节是可选诊断。产品默认是 `observation.enabled: false`，见 `examples/quickstart-openai.yaml`。首跑、工作台官方数字和验收都不依赖本节。只有要采集运行中资源、请求 Trace，或打开 `/grafana/` 时，才把 `enabled` 设为 `true`，并按 [7.3](#73-启动平台和工具箱) 启动 `deploy/observation`。诊断起不来时的结果边界见 [5. 查看结果](#5-查看结果)。
 
+官方结果始终是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`。Grafana 与 `deploy/observation` 只做可选排查，不是录取来源，也不改变 `observation.enabled` 的默认值。
+
+默认 `bash deploy/observation/deploy.sh up` 只启动 **minimal**：Grafana、Prometheus、Tempo、Alloy。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。健康检查只等待已经启动的进程。minimal 足够查看 Prometheus 指标、Tempo Trace 和同源 `/grafana/`。
+
+日志、Nsight 摘要导入、pprof / Profile SDK 需要 **full**：
+
+```bash
+bash deploy/observation/deploy.sh up full
+```
+
+full 仍是同一个容器、同一份镜像和同一个数据卷，再启动 Loki 与 Pyroscope，并发布 3100（Loki）、4040（Pyroscope）、9999（Profile SDK）。六进程行为与原先的完整诊断栈一致。
+
+Observation 没启动，或只启动了 minimal，都不使已经写入的官方结果失效。minimal 下 `/grafana/` 可以打开；依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。
+
 ### 6.1 工作台到 Grafana 的身份跳转
 
 官方结果仍是 `http://127.0.0.1:8088/#/runs`。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
@@ -483,7 +497,7 @@ Docker 方案包含三类进程：
 
 | 组件 | 做什么 | 是否常驻 |
 | --- | --- | --- |
-| `perf-observation` | 可选诊断：Alloy、Prometheus、Tempo、Loki、Pyroscope、Grafana | 只有要诊断时启动 |
+| `perf-observation` | 可选诊断。默认 minimal：Alloy、Prometheus、Tempo、Grafana。`up full` 再加 Loki、Pyroscope | 只有要诊断时启动 |
 | `perf-benchmark` | 进入后手动执行 `perf-benchmark run` 的工具箱 | 是，但不会自动发压 |
 | `results` | 读取 `/work/results` 中的 SQLite/Parquet，提供工作台 API | 是 |
 | `workbench` | Nginx，把 `127.0.0.1:8088` 转到 results；Observation 已启动时把 `/grafana/` 转到 Grafana | 是 |
@@ -557,7 +571,7 @@ bash deploy/benchmark/deploy.sh smoke
 
 该命令在工具箱里执行同一条 LongBench mock smoke，把数据库写到 `/work/results`，然后请求 `http://127.0.0.1:8088/api/runs` 并确认响应里有 `02-sweep-single-longbench`。页面地址仍是上面的 `#/runs`。这条 smoke 不执行 `bash deploy/observation/deploy.sh up`。
 
-`/grafana/` 和 `deploy/observation` 是可选诊断，不是默认推荐栈，也不是验收入口。需要同页“监控与排查”时，先把 `deploy/.env` 里的 `GRAFANA_ADMIN_PASSWORD` 换成随机长密码，再执行：
+`/grafana/` 和 `deploy/observation` 是可选诊断，不是默认推荐栈，也不是验收入口。官方结果仍是 `http://127.0.0.1:8088/#/runs`。需要同页“监控与排查”时，先把 `deploy/.env` 里的 `GRAFANA_ADMIN_PASSWORD` 换成随机长密码。下面这条是 **minimal**，只启动 Grafana、Prometheus、Tempo、Alloy：
 
 ```bash
 bash deploy/observation/deploy.sh up
@@ -565,7 +579,13 @@ bash deploy/observation/deploy.sh status
 docker exec perf-observation supervisorctl status
 ```
 
-诊断栈没起来、端口被占用，或浏览器打不开 `/grafana/`，都不使 smoke 写入的 SQLite 失效。Grafana 登录留在同页 iframe 里。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
+要看日志、把 Nsight 摘要导入 Loki，或采集 Profile 时，改用 full。它再启动 Loki、Pyroscope，并发布 3100、4040、9999：
+
+```bash
+bash deploy/observation/deploy.sh up full
+```
+
+诊断栈没起来、只启动了 minimal、端口被占用，或浏览器打不开 `/grafana/`，都不使 smoke 写入的 SQLite 失效。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。Grafana 登录留在同页 iframe 里。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
 
 ### 7.4 准备容器内的运行文件
 
@@ -710,7 +730,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 官方 P50 / P90 / P95 / P99 在 SQLite，工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数做验收或门禁。
 
-没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
+没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志、Nsight、Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
 
 ### 为什么 Trace 为空
 

@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !config.alloy
+!config.minimal.alloy
 !tempo.yaml
 !prometheus.yaml
 !loki.yaml
@@ -12,3 +13,6 @@
 !supervisord.conf
 !start.sh
 !health.py
+!observation_profile.py
+!workbench_links.py
+!datasources.minimal.yaml
