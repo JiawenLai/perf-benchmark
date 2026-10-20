@@ -16,10 +16,12 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
+import math
 from typing import Protocol, runtime_checkable
 
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.contracts.facts import LoadProfile
+from perf_benchmark.pipeline.scheduling.mechanics import RateClock, StandardTurnStrategy
 
 
 @runtime_checkable
@@ -362,7 +364,13 @@ def plan_for_step(scheduler, step: SweepStrategy):
     elif step.type_ == "constant":
         profile = replace(profile, arrival_distribution="constant", gamma_shape=None, rampup_duration=duration)
     else:
-        profile = replace(profile, rampup_duration=duration)
+        profile = LoadProfile(
+            "single-turn-closed-loop", target_concurrency=profile.max_concurrency,
+            max_active_sessions=profile.max_concurrency, max_concurrency=profile.max_concurrency,
+            rampup_duration=duration,
+        )
+        if profile.max_concurrency is not None:
+            plan = replace(plan, resources=replace(plan.resources, ready_capacity=profile.max_concurrency))
     label = step.rate if step.rate is not None else step.max_concurrency or 1
     return replace(
         plan,
@@ -372,15 +380,42 @@ def plan_for_step(scheduler, step: SweepStrategy):
     )
 
 
-def benchmark_from_outcome(outcome, fallback: float) -> SweepBenchmark:
-    fact = outcome.scheduling
-    start, end = fact.offering_started_ns, fact.request_offering_finished_ns or fact.session_offering_finished_ns
-    elapsed = (end - start) / 1e9 if start is not None and end is not None and end > start else 0.0
-    completed = fact.completed_attempts or fact.completed_sessions or fact.admitted_sessions
-    rate = completed / elapsed if elapsed > 0 and completed else fallback
-    if rate <= 0:
-        rate = fallback if fallback > 0 else 1.0
-    return SweepBenchmark(rate)
+class GuidellmBaselineStrategy(StandardTurnStrategy):
+    """Unpaced baselines; throughput spreads only its initial concurrency window."""
+
+    def __init__(self, settings, plan, started_ns, *, seed):
+        super().__init__(settings, plan, started_ns, seed=seed, reuse_session_arrival=True)
+        concurrency, duration = plan.load_profile.max_concurrency, plan.load_profile.rampup_duration
+        self.startup_count = concurrency + 1 if concurrency is not None and duration else 0
+        self.startup_clock = RateClock(concurrency / duration, "constant", seed, started_ns=started_ns) if self.startup_count else None
+        self.startup_remaining = self.startup_count
+
+    def start_clock(self, started_ns):
+        super().start_clock(started_ns)
+        self.startup_remaining = self.startup_count
+        if self.startup_clock is not None:
+            self.startup_clock.next_ns = self.startup_clock.started_ns = started_ns
+
+    async def offer_session(self, session):
+        if self.startup_remaining:
+            self.startup_remaining -= 1
+            return await self.startup_clock.arrive(self.deadline_ns)
+        return await super().offer_session(session)
+
+
+def benchmark_from_outcome(outcome) -> SweepBenchmark:
+    points = [point for point in outcome.points if (
+        point.scope == "trial" and point.scope_id == outcome.trial_id and point.window == "overall"
+        and point.metric == "workload_rps" and point.statistic == "value"
+    )]
+    if len(points) != 1:
+        raise ValueError("GuideLLM sweep requires one overall workload_rps metric per Trial")
+    point = points[0]
+    rate = point.value
+    if (point.availability != "available" or point.unit != "req/s" or isinstance(rate, bool)
+            or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate < 0):
+        raise ValueError("GuideLLM sweep requires available workload_rps in req/s")
+    return SweepBenchmark(float(rate))
 
 
 def _run_is_infinite(settings: Mapping[str, object]) -> bool:
@@ -443,8 +478,9 @@ async def run_guidellm_sweep(scheduler, trials, ctx) -> None:
         if ctx.cancellation.is_cancelled():
             return
         execution = await scheduler.execute_plan(plan_for_step(scheduler, step), trials, ctx)
-        fallback = step.rate or float(step.max_concurrency or 1)
+        if ctx.cancellation.is_cancelled() or execution.outcome.status == "cancelled":
+            return
         try:
-            step = generator.send(benchmark_from_outcome(execution.outcome, fallback))
+            step = generator.send(benchmark_from_outcome(execution.outcome))
         except StopIteration:
             return

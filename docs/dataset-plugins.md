@@ -16,6 +16,8 @@
 
 首刀只接受 `subset: simple` 或 `subset: live_simple`。一行里的 `question` 必须是单轮 user 消息，`function` 文档包成 OpenAI `tools`。`id` 必须以该子集前缀开头（`simple_` 或 `live_simple_`）。
 
+参数按 BFCL 官方类型表转换为 JSON Schema：根参数为 `object`，`dict`、`list` / `tuple`、`float`、`bool` 等类型在 `properties`、`items` 和 `additionalProperties` 中递归转换；默认值和枚举中的字面内容保持原样。未知类型及非对象根参数在准备阶段报错，不将无效类型发给服务。
+
 官方类别文件是按行 JSON，扩展名却是 `.json`。数据集卡写明不要对 Hub 仓库调用 `load_dataset`。把 `BFCL_v3_simple.json` 或 `BFCL_v3_live_simple.json` 复制成 `.jsonl` 后，用 Loader `dataset: json` 读取。本仓库会把以 `{` 开头的 `.json` 当成单个 JSON 对象，因此真实文件必须使用 `.jsonl` 后缀。
 
 ## `swebench_verified`

@@ -3,14 +3,21 @@
 Not covered by PyPI guidellm==0.8.1.
 """
 
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import replace
+
 import pytest
 
 from perf_benchmark.pipeline.scheduling.mechanics import RateClock
+from perf_benchmark.pipeline.contracts.results import MetricPoint
+from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsCapabilities
 from perf_benchmark.plugins.scheduler.single_turn_open_loop import validate
 from perf_benchmark.plugins.scheduler.single_turn_open_loop.guidellm import (
     GuidellmSweepProfile,
     RequestGraph,
     SweepBenchmark,
+    SweepStrategy,
     SyntheticRequestDataset,
     normalize_prefetch,
     open_sessions,
@@ -173,6 +180,70 @@ def test_executed_constant_plan_carries_rampup_and_poisson_plan_does_not():
     assert poisson_plan.load_profile.ramp_duration_s is None
 
 
+@pytest.mark.parametrize("kind,concurrency", [("synchronous", 1), ("throughput", 2)])
+async def test_guidellm_baselines_fill_concurrency_without_initial_rate_limit(kind, concurrency):
+    scheduler = _open_loop(request_rate=0.001, stop={"session_count": 8})
+    plan = plan_for_step(scheduler, SweepStrategy(kind, max_concurrency=2))
+    trials = _Trials(8, delay=0.01, execute_attempts=True)
+    await asyncio.wait_for(scheduler.execute_plan(plan, trials, _ctx()), 1)
+    assert trials.scheduling[-1].completed_attempts == 8
+    assert trials.maximum == concurrency
+    assert plan.load_profile.target_session_rate is None
+    assert plan.load_profile.target_request_rate is None
+    assert plan.load_profile.target_concurrency == concurrency
+    assert plan.resources.ready_capacity == concurrency
+
+
+async def test_guidellm_throughput_only_spreads_startup_requests(monkeypatch):
+    from perf_benchmark.pipeline.scheduling import mechanics
+
+    now = 0
+
+    async def sleep(delay):
+        nonlocal now
+        now += round(delay * 1e9)
+
+    monkeypatch.setattr(mechanics, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(mechanics.asyncio, "sleep", sleep)
+    scheduler = _open_loop(request_rate=0.001)
+    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2, rampup_duration=2))
+    strategy = scheduler.create_strategy(plan, 0, seed=0)
+    strategy.start_clock(0)
+    arrivals = [await strategy.offer_session(None) for _ in range(5)]
+    assert [arrival.target_ns for arrival in arrivals] == [0, 1_000_000_000, 2_000_000_000, 2_000_000_000, 2_000_000_000]
+    strategy.start_clock(0)
+    now = 0
+    assert (await strategy.offer_session(None)).target_ns == 0
+
+
+async def test_guidellm_throughput_without_concurrency_limit_does_not_apply_startup_ramp():
+    scheduler = _open_loop(request_rate=0.001, max_concurrency=None, stop={"session_count": 3})
+    plan = plan_for_step(scheduler, SweepStrategy("throughput", rampup_duration=60))
+    trials = _Trials(3, delay=0.01, execute_attempts=True)
+    await asyncio.wait_for(scheduler.execute_plan(plan, trials, _ctx()), 1)
+    assert trials.maximum == 3
+    assert trials.scheduling[-1].completed_attempts == 3
+
+
+async def test_guidellm_startup_ramp_can_be_cancelled_without_offering_remaining_requests():
+    scheduler = _open_loop(request_rate=0.001, stop={"session_count": 3})
+    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2, rampup_duration=60))
+    trials, ctx = _Trials(3), _ctx()
+    task = asyncio.create_task(scheduler.execute_plan(plan, trials, ctx))
+    try:
+        async with asyncio.timeout(1):
+            while not trials.session_admissions:
+                await asyncio.sleep(0)
+        ctx.cancellation.cancel("user_stop")
+        await asyncio.wait_for(task, 1)
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert trials.scheduling[-1].offered_sessions == 1
+    assert trials.scheduling[-1].termination_reason == "user_stop"
+
+
 class _PullCount:
     def __init__(self):
         self.pulled = 0
@@ -237,9 +308,81 @@ async def test_scheduler_prefetch_start_still_runs_the_finite_workload():
     assert parsed["prefetch"] == "all"
 
 
+class _GuidellmTrials(_Trials):
+    def __init__(self, *args, rates=(2.0, 10.0, 10.0), status="succeeded", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rates, self.status = rates, status
+
+    @asynccontextmanager
+    async def open(self, plan, strategy):
+        async with super().open(plan, strategy) as execution:
+            yield execution
+        outcome = execution.outcome
+        rate = self.rates[min(len(self.plans), len(self.rates)) - 1]
+        point = MetricPoint("trial", outcome.trial_id, "overall", "workload_rps", "value", rate,
+                            "req/s", "test", "available" if rate is not None else "unavailable",
+                            None if rate is not None else "no_samples", "measurement")
+        execution._outcome = replace(outcome, status=self.status, points=(
+            replace(point, scope_id="other-trial", value=999),
+            replace(point, window="steady", value=888),
+            point,
+        ))
+
+
+async def test_guidellm_sweep_uses_committed_successful_rates_for_failed_trials():
+    scheduler = _open_loop(sweep={"kind": "guidellm", "sweep_size": 4,
+                                  "strategy_type": "constant", "rampup_duration": 0})
+    trials = _GuidellmTrials(1, rates=(1.0, 7.0, 4.0, 7.0), status="failed")
+    await scheduler.schedule(trials, _ctx())
+    assert [plan.load_profile.target_request_rate for plan in trials.plans[2:]] == [4.0, 7.0]
+
+
+async def test_guidellm_sweep_aborts_after_two_zero_successful_probes():
+    trials = _GuidellmTrials(1, rates=(0.0, 0.0), status="failed")
+    with pytest.raises(RuntimeError, match="Were there any successful requests"):
+        await _open_loop().schedule(trials, _ctx())
+    assert len(trials.plans) == 2
+
+
+async def test_guidellm_sweep_rejects_unavailable_throughput_instead_of_inventing_rate():
+    trials = _GuidellmTrials(1, rates=(None,))
+    with pytest.raises(ValueError, match="workload_rps"):
+        await _open_loop().schedule(trials, _ctx())
+    assert len(trials.plans) == 1
+
+
+@pytest.mark.parametrize("rate", [-1.0, float("nan"), float("inf"), True])
+async def test_guidellm_sweep_rejects_invalid_successful_throughput(rate):
+    trials = _GuidellmTrials(1, rates=(rate,))
+    with pytest.raises(ValueError, match="workload_rps"):
+        await _open_loop().schedule(trials, _ctx())
+    assert len(trials.plans) == 1
+
+
+async def test_guidellm_sweep_stops_after_cancelled_trial_without_needing_metrics():
+    trials = _GuidellmTrials(1, rates=(None,), status="cancelled")
+    await _open_loop().schedule(trials, _ctx())
+    assert len(trials.plans) == 1
+
+
+@pytest.mark.parametrize("capabilities", [
+    MetricsCapabilities((), ("overall",)),
+    MetricsCapabilities((MetricCapability("workload_rps", "req/s", ("value",)),), ("steady",)),
+    MetricsCapabilities((MetricCapability("workload_rps", "ms", ("value",)),), ("overall",)),
+    MetricsCapabilities((MetricCapability("workload_rps", "req/s", ("am",)),), ("overall",)),
+])
+def test_guidellm_requires_successful_throughput_capability_before_execution(capabilities):
+    class Metrics:
+        def describe(self):
+            return capabilities
+
+    with pytest.raises(ValueError, match="workload_rps"):
+        _open_loop().validate_metrics(Metrics())
+
+
 async def test_guidellm_sweep_runs_constant_steps_with_rampup():
     plugin = _open_loop(stop={"session_count": 1}, on_exhausted="error")
-    trials = _Trials(1, delay=0.001)
+    trials = _GuidellmTrials(1, delay=0.001)
     await plugin.schedule(trials, _ctx())
     carried = [plan.load_profile.rampup_duration for plan in trials.plans]
     assert carried[0] is None

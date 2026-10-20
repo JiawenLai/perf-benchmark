@@ -12,6 +12,15 @@ from perf_benchmark.pipeline.contracts.normalization import (
 from perf_benchmark.plugins import register_plugin
 
 _SUBSETS = {"simple": "simple_", "live_simple": "live_simple_"}
+_SCHEMA_TYPES = {
+    **{name: name for name in ("integer", "number", "string", "boolean", "array", "object", "null")},
+    "float": "number", "double": "number", "bool": "boolean",
+    "list": "array", "tuple": "array", "dict": "object",
+    "any": "string", "Any": "string", "char": "string", "String": "string",
+    "byte": "integer", "short": "integer", "long": "integer", "Bigint": "integer",
+    "ArrayList": "array", "Array": "array", "Queue": "array", "Stack": "array",
+    "HashMap": "object", "Hashtable": "object",
+}
 
 
 def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -77,15 +86,38 @@ def _tools(functions: object) -> list[dict[str, object]]:
         parameters = item.get("parameters")
         if not isinstance(parameters, Mapping):
             raise TypeError("function parameters must be an object")
+        parameters = _schema(parameters)
+        if parameters.get("type", "object") != "object":
+            raise ValueError("function parameters must describe an object")
+        parameters["type"] = "object"
         tools.append({
             "type": "function",
             "function": {
                 "name": required_text(item, "name"),
                 "description": description,
-                "parameters": _plain(parameters),
+                "parameters": parameters,
             },
         })
     return tools
+
+
+def _schema(value: Mapping[str, object]) -> dict[str, object]:
+    # Visit schema positions only: defaults/enums can contain literal "type" keys.
+    result = {str(key): _plain(item) for key, item in value.items()}
+    if "type" in value:
+        kind = value["type"]
+        if not isinstance(kind, str) or kind not in _SCHEMA_TYPES:
+            raise ValueError("unsupported BFCL parameter type")
+        result["type"] = _SCHEMA_TYPES[kind]
+    if "properties" in value:
+        properties = value["properties"]
+        if not isinstance(properties, Mapping) or not all(isinstance(item, Mapping) for item in properties.values()):
+            raise TypeError("function properties must contain schemas")
+        result["properties"] = {str(name): _schema(item) for name, item in properties.items()}
+    for name in ("items", "additionalProperties"):
+        if isinstance(value.get(name), Mapping):
+            result[name] = _schema(value[name])
+    return result
 
 
 def _plain(value: object) -> object:

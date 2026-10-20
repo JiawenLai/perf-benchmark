@@ -45,11 +45,15 @@ pipeline:
 
 这不是 [sweep-slo.md](sweep-slo.md) 的 `axis` / `values` / `search`。序列为：
 
-1. `synchronous`（并发 1，无 rampup）
-2. `throughput`（带 `rampup_duration`）
+1. `synchronous`（闭环并发 1，无 rampup；前次完成后立即继续）
+2. `throughput`（闭环补满并发；带 `rampup_duration` 的初始发放展开）
 3. 在两者实测吞吐之间插值的 `constant` 或 `poisson` 步
 
 `strategy_type: constant` 时，throughput 和每一档 constant 的 `rampup_duration` 都是配置的 D。`strategy_type: poisson` 时，插值步不接收 rampup，保持 `0`；Poisson 到达间隔仍是原来的指数间隔。已有 `arrival_ramp: {duration_s, end_multiplier}` 不变，且不会套到 Poisson 步上。
+
+两个基线都不受基础 `request_rate` 限流，保存的 LoadProfile 没有目标 session/request rate。throughput 设置并发 C 和 rampup D 时，前 C 个请求的目标时刻为 `start + D × index / C`，第 C+1 个请求等待到 `start + D`；之后只受并发和公共资源限制，不再按速率增加间隔。未设置并发上限时不应用启动展开。
+
+插值区间只消费正式 Trial 的 `overall/workload_rps.value`（`req/s`），其成功请求分子和包含响应完成的窗口由 Metrics 统一计算。不会把调度完成数或 offering 时间重新计算成成功吞吐。可用零值保留；两个基线都为零时中止。指标缺失、不可用、单位错误或数值非法时明确失败；取消的 Trial 不再启动后续扫描。所选 Metrics Plugin 必须在启动前声明该指标和 overall 窗口。
 
 constant 步在 D 秒内把到达率从 0 线性升到目标速率（累计 `n = rate * t² / (2D)`），之后保持目标速率。这个坡道只在 `arrival_distribution` 为 constant 且没有 `arrival_ramp` 时生效。
 
@@ -58,7 +62,7 @@ pipeline:
   scheduler:
     plugin: single-turn-open-loop
     settings:
-      request_rate: 1          # 同步/吞吐步的占位速率；插值步会改写
+      request_rate: 1          # 基线不使用此速率；插值步使用正式成功吞吐计算的速率
       max_pending_requests: 64
       max_concurrency: 8
       stop: {session_count: 20}

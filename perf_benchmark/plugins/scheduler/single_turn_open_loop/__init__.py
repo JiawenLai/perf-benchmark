@@ -15,6 +15,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler.single_turn_open_loop.guidellm import (
+    GuidellmBaselineStrategy,
     apply_prefetch,
     open_sessions,
     parse_guidellm_settings,
@@ -51,7 +52,20 @@ def _validate(settings):
 class SingleTurnOpenLoopScheduler(SchedulerBase):
     expected_turns = 1
 
+    def validate_metrics(self, metrics) -> None:
+        super().validate_metrics(metrics)
+        sweep = self.settings.get("sweep")
+        if isinstance(sweep, Mapping) and sweep.get("kind") == "guidellm":
+            capabilities = metrics.describe()
+            if "overall" not in capabilities.windows or not any(
+                item.name == "workload_rps" and item.unit == "req/s" and "value" in item.statistics
+                for item in capabilities.metrics
+            ):
+                raise ValueError("GuideLLM sweep requires overall workload_rps.value in req/s")
+
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
+        if plan.metadata.get("guidellm_strategy") in {"synchronous", "throughput"}:
+            return GuidellmBaselineStrategy(self.settings, plan, started_ns, seed=seed)
         return StandardTurnStrategy(
             self.settings, plan, started_ns, seed=seed, reuse_session_arrival=True,
         )

@@ -169,13 +169,54 @@ async def test_bfcl_simple_row_becomes_messages_and_tools(run_context) -> None:
                 "name": "calculate_triangle_area",
                 "description": "Calculate area.",
                 "parameters": {
-                    "type": "dict",
+                    "type": "object",
                     "properties": {"base": {"type": "integer", "description": "Base."}},
                     "required": ["base"],
                 },
             },
         }],
     }
+
+
+async def test_bfcl_converts_nested_schemas_without_rewriting_literal_values(run_context) -> None:
+    record = _bfcl_record()
+    parameters = record["function"][0]["parameters"]
+    parameters["properties"] = {
+        "rows": {"type": "list", "items": {"type": "dict", "properties": {
+            "score": {"type": "float"},
+            "flags": {"type": "tuple", "items": {"type": "bool"}},
+        }}},
+        "lookup": {"type": "dict", "additionalProperties": {"type": "double"}},
+        "options": {"type": "dict", "default": {"type": "dict"}},
+        "type": {"type": "string", "enum": ["dict", "list"]},
+    }
+    parameters["required"] = ["rows"]
+    rows, ctx = await _normalize(BFCLNormalization, [record], run_context, {"subset": "simple"})
+    schema = (await _payload(ctx, rows[0]))["tools"][0]["function"]["parameters"]
+    assert schema == {
+        "type": "object",
+        "properties": {
+            "rows": {"type": "array", "items": {"type": "object", "properties": {
+                "score": {"type": "number"},
+                "flags": {"type": "array", "items": {"type": "boolean"}},
+            }}},
+            "lookup": {"type": "object", "additionalProperties": {"type": "number"}},
+            "options": {"type": "object", "default": {"type": "dict"}},
+            "type": {"type": "string", "enum": ["dict", "list"]},
+        },
+        "required": ["rows"],
+    }
+    assert parameters["type"] == "dict"
+    assert parameters["properties"]["rows"]["type"] == "list"
+
+
+@pytest.mark.parametrize("kind", ["unknown", "array"])
+def test_bfcl_rejects_unsupported_or_non_object_parameter_roots(kind) -> None:
+    record = _bfcl_record()
+    record["function"][0]["parameters"]["type"] = kind
+    plugin = BFCLNormalization(parse_bfcl_settings({"subset": "simple"}))
+    with pytest.raises(ValueError, match="parameter"):
+        list(plugin.normalize_record(record, 0))
 
 
 def test_bfcl_live_simple_subset_accepts_matching_id() -> None:
