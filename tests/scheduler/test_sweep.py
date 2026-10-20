@@ -288,7 +288,7 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
     instance = create_registry().bind("scheduler", name, {**settings, "sweep": sweep, "repetitions": 1}).plugin
     assert isinstance(instance, SchedulerBase)
     instance.validate_metrics(StandardMetrics({}))
-    plans, facts = [], []
+    plans, facts, turn_counts = [], [], []
 
     class Host(Trials):
         @asynccontextmanager
@@ -296,10 +296,12 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
             plans.append(plan)
             async def sessions():
                 for index in range(2):
-                    session = Session(id=f"s{index}", turns=[
+                    turns = [
                         Turn(id=f"s{index}t{turn}", ordinal=turn, request_payload_ref=PayloadRef(0, 1))
-                        for turn in range(3 if name.startswith("multi-turn") else 1)
-                    ])
+                        for turn in range(3 if name.startswith("session-") else 1)
+                    ]
+                    turn_counts.append(len(turns))
+                    session = Session(id=f"s{index}", turns=turns)
                     session.link()
                     yield session
             class Runner:
@@ -328,6 +330,8 @@ async def test_all_scheduler_axes_use_public_runner_and_outcomes(name, settings,
     assert {p.comparison.axis_value for p in plans} == set(values)
     assert all(f.completed_sessions == 2 for f in facts)
     assert len([r for r in host.records if r.checks]) == len(plans)
+    expected_turns = 3 if name.startswith("session-") else 1
+    assert turn_counts and set(turn_counts) == {expected_turns}, (name, turn_counts)
 
 
 async def test_token_cancellation_stops_before_next_trial(monkeypatch):

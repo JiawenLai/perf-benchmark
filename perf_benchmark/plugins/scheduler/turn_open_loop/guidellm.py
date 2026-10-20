@@ -1,4 +1,4 @@
-"""GuideLLM load prefetch and sweep rampup for single-turn open loop.
+"""GuideLLM load prefetch and sweep rampup for turn open loop.
 
 Pinned to GitHub main, not PyPI ``guidellm==0.8.1``:
 
@@ -426,7 +426,7 @@ def _run_is_infinite(settings: Mapping[str, object]) -> bool:
 
 
 def parse_guidellm_settings(settings: Mapping[str, object], validate_base) -> dict:
-    """Validate a single-turn open-loop config whose sweep kind is guidellm."""
+    """Validate a turn open-loop config whose sweep kind is guidellm."""
     raw = dict(settings)
     sweep = raw.pop("sweep")
     if not isinstance(sweep, dict):
