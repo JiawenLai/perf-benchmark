@@ -4,9 +4,10 @@ import pytest
 
 from perf_benchmark.pipeline.contracts import (
     ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact,
-    TrialSchedulingFact, ValidityRequirements,
+    TrialSchedulingFact, ValidityRequirements, TrialOutcome, SloRule,
 )
 from perf_benchmark.pipeline.results.measurement import AttemptFact, SessionFact, OccupancyFact
+from perf_benchmark.pipeline.scheduling.sweep import evaluate
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from tests.metrics.test_groups import fact as turn_fact
 
@@ -120,3 +121,79 @@ def test_service_failures_do_not_turn_successful_tool_execution_into_missing_evi
     assert report.validity.execution_status == 'succeeded'
     success = next(p for p in report.points if p.metric == 'success_rate' and p.window == 'overall')
     assert success.value < 1 and success.valid_sample_count == 101
+
+
+def measured_multiturn_trial(backend, *, session_target=50, request_target=100, tail_ns=0):
+    identity, origin, end = "multiturn", 1_000_000_000, 2_000_000_001
+    for index in range(50):
+        session_id = f"session-{index}"
+        first = origin + index * 20_000_000
+        for ordinal in range(2):
+            start = first + ordinal * 10_000_000
+            finished = start + 1_000_000 + (tail_ns if index == 49 and ordinal == 1 else 0)
+            turn = replace(
+                turn_fact(f"turn-{index}-{ordinal}", start=start),
+                trial_id=identity, session_id=session_id, ordinal=ordinal,
+                target_ns=start, offered_ns=start, admitted_ns=start, request_ns=start,
+                first_ns=start+1_000_000, last_ns=finished, response_completed_ns=finished,
+                turn_started_ns=start, turn_completed_ns=finished,
+                response_samples=((1, start+1_000_000, 1), (2, finished, 1)),
+            )
+            backend.consume((AttemptFact(**asdict(turn)), turn))
+        backend.consume((SessionFact(
+            session_id, identity, index, "succeeded", None, None, None, {}, 2,
+            first, first, first, first, finished, 2,
+        ),))
+    return backend.finalize_trial(TrialFact(
+        identity, "succeeded", LoadProfile("session-open-loop", target_session_rate=session_target,
+                                          target_request_rate=request_target),
+        ResourceLimits(128, 128, 128), ComparisonPoint("point", "request_rate", request_target, "req/s"),
+        RepetitionPlan(), TrialSchedulingFact(
+            offered_sessions=50, admitted_sessions=50, completed_sessions=50,
+            offered_attempts=100, admitted_attempts=100, completed_attempts=100,
+            offering_started_ns=origin, session_offering_finished_ns=first+1,
+            request_offering_finished_ns=end,
+        ), ValidityRequirements(min_samples=50, min_duration_s=0.9, max_scheduler_lag_ms=5,
+                                load_tolerance_ratio=0.1), execution_status="succeeded",
+    ))
+
+
+@pytest.mark.parametrize("session_target,request_target,expected", [
+    (50, 100, ()),
+    (100, 100, ("session_pressure_outside_tolerance", "client_session_admission_pressure_outside_tolerance")),
+    (50, 200, ("request_pressure_outside_tolerance", "client_request_admission_pressure_outside_tolerance")),
+    (100, 200, ("request_pressure_outside_tolerance", "client_request_admission_pressure_outside_tolerance",
+                "session_pressure_outside_tolerance", "client_session_admission_pressure_outside_tolerance")),
+])
+def test_multiturn_requires_both_session_and_request_pressure(backend, session_target, request_target, expected):
+    report = measured_multiturn_trial(backend, session_target=session_target, request_target=request_target)
+    assert report.validity.status == ("indeterminate" if expected else "pass")
+    assert report.validity.reasons == expected
+    observed = {key: value for key, value, unit in report.validity.observations}
+    assert observed["session_load_ratio"] == pytest.approx(50/session_target, rel=0.03)
+    assert observed["session_admitted_ratio"] == pytest.approx(50/session_target, rel=0.03)
+    assert observed["request_load_ratio"] == pytest.approx(100/request_target, rel=0.03)
+    assert observed["request_admitted_ratio"] == pytest.approx(100/request_target, rel=0.03)
+
+
+def test_multiturn_pressure_keeps_separate_offering_ends_and_excludes_drain(backend):
+    report = measured_multiturn_trial(backend, tail_ns=5_000_000_000)
+    assert report.validity.status == "pass"
+    observed = {key: value for key, value, unit in report.validity.observations}
+    assert observed["request_offering_duration"] == pytest.approx(1)
+    assert observed["session_load_ratio"] == pytest.approx(1)
+    assert observed["request_load_ratio"] == pytest.approx(100/101)
+    assert next(w for w in report.windows if w.window == "overall").duration_s > 5
+
+
+def test_session_slo_cannot_borrow_turn_samples(backend):
+    report = measured_multiturn_trial(backend)
+    outcome = TrialOutcome("multiturn", "succeeded", TrialSchedulingFact(), report.points, report.validity)
+    checks = evaluate(outcome, (
+        SloRule("e2e", "p99", "le", "10s", 10, "s"),
+        SloRule("session_duration", "p99", "le", "10s", 10000, "ms"),
+        SloRule("session_success_rate", "value", "ge", 0.99, 0.99, "ratio"),
+    ), "overall", 75)
+    assert checks[0].status == "pass" and checks[0].valid_samples == 100
+    assert all(check.status == "indeterminate" and check.reason == "insufficient_samples" for check in checks[1:])
+    assert all(check.valid_samples == 50 for check in checks[1:])

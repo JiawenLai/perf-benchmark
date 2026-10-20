@@ -79,6 +79,11 @@ def parse_sweep(settings, parser, axes):
         values = [search["min"], search["max"], search["initial"]]
         if "slo" not in sweep:
             raise ValueError("search requires SLO rules")
+        if axis == "request_rate":
+            missing = [key for key in ("min_duration_s", "max_scheduler_lag_ms", "load_tolerance_ratio")
+                       if key not in validity]
+            if missing:
+                raise ValueError("request_rate search requires sweep.validity fields: " + ", ".join(missing))
     if "slo" in sweep:
         slo = dict(_object(sweep["slo"], {"window", "min_samples", "rules"}, {"rules"}))
         slo.setdefault("window", "overall")

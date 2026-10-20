@@ -41,8 +41,12 @@ def config_for(tmp_path, tokenizer_path, base_url):
     ("min_duration_s",), ("max_scheduler_lag_ms",), ("load_tolerance_ratio",),
     ("min_duration_s", "max_scheduler_lag_ms", "load_tolerance_ratio"),
 ])
-async def test_missing_validity_fails_before_resources(tmp_path, tokenizer_path, monkeypatch, missing):
+@pytest.mark.parametrize("scheduler", ["turn-open-loop", "session-open-loop"])
+async def test_missing_validity_fails_before_resources(tmp_path, tokenizer_path, monkeypatch, missing, scheduler):
     config, base = config_for(tmp_path, tokenizer_path, "http://127.0.0.1:1")
+    config["pipeline"]["scheduler"]["plugin"] = scheduler
+    if scheduler == "session-open-loop":
+        config["pipeline"]["scheduler"]["settings"].update(session_rate=10, max_pending_sessions=64)
     validity = config["pipeline"]["scheduler"]["settings"]["sweep"]["validity"]
     for name in missing:
         validity.pop(name)

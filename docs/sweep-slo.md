@@ -214,7 +214,7 @@ Console/HTML 展示每个重复及边界复测的有效性和 SLO 证据。质�
 有效性由 Metrics 基于冻结的 ValidityRequirements、TrialSchedulingFact 和同一批请求事实计算，
 结果同时写入 Trial SQLite 并返回 Scheduler；不在 Scheduler 或展示层重算。`min_duration_s`、
 `max_scheduler_lag_ms`、`load_tolerance_ratio` 缺少任一项时容量结论为 indeterminate；其中
-`turn-open-loop` 的 `request_rate` 自适应搜索在启动时直接拒绝缺少任一项的配置，错误列出
+`turn-open-loop` 与 `session-open-loop` 的 `request_rate` 自适应搜索在启动时直接拒绝缺少任一项的配置，错误列出
 缺失字段，不隐式填充阈值。固定速率及 `values` 扫描仍保留原有行为。测量窗口与
 min_samples 沿用 sweep.slo.window/min_samples；普通运行可以在 Scheduler.settings.validity 中
 直接配置 window/min_samples 及上述三项，不配置则负载资格 not_applicable。
@@ -249,6 +249,51 @@ bootstrap 中位数区间只是重复 Trial 汇总值的不确定性，不能解
 `boundary_confirmed` 表示在给定 resolution 内复测确认了通过/失败区间；
 `upper_limit_passed` 只表示配置的搜索上限通过复测。预算耗尽、非单调或证据不足时保留原状态，
 已有通过点只能称为观测通过点，不能称为已确认容量，更不能外推服务的绝对最大 RPS。
+
+## 多轮 request-rate 搜索
+
+使用 `session-open-loop`，固定 `session_rate`，只扫描 `request_rate`。Session 到达与 Request
+到达使用独立时钟；同一 Session 内的 Turn 严格串行。`request_rate` 控制全部 Attempt，重试
+同样占用速率预算，不等同于新 Turn 数。以下 settings 可配合
+[ShareGPT 多轮示例](../examples/sharegpt-recorded-openai.yaml) 的其他 Stage 使用；速率与阈值仅用于说明配置：
+
+```yaml
+plugin: session-open-loop
+settings:
+  session_rate: 5
+  arrival_distribution: constant
+  max_pending_sessions: 256
+  max_pending_requests: 256
+  sweep:
+    axis: request_rate
+    search: {min: 8, max: 12, initial: 10, resolution: 0.5, max_trials: 60, timeout_s: 3600}
+    validity: {min_duration_s: 20, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
+    slo:
+      window: overall
+      min_samples: 100
+      rules:
+        - {metric: e2e, statistic: p99, op: le, value: 5s}
+        - {metric: success_rate, statistic: value, op: ge, value: 0.99}
+  repetitions: 3
+  stop: {duration_s: 30}
+  on_exhausted: cycle
+```
+
+Metrics 分别验证 Session、Request 的 offered 和 admitted 压力。会话进入正常但后续轮供给不足，
+或请求速率正常但会话准入被 `max_active_sessions` 限制，均为 `indeterminate`；即使另有 SLO 超标，
+也不建立服务失败上界。`max_concurrency` 也是上限，不自动提高它或会话率来补足目标压力。
+当前 `max_scheduler_lag_ms` 检查 Attempt 的调度滞后；Session 到达不另作最大滞后判定。
+
+在无重试、会话完整执行的长期稳态下，`2 sessions/s × 3 turns` 约提供 `6 requests/s` 的请求需求；
+把 Request 目标设为 8，不保证真的施加了 8 RPS。该估算不是启动硬约束：实际轮数、失败中止、重试和
+有限窗口都会改变供给。判断使用持久化的两类实际压力，不根据平均轮数拒绝配置或自动换算速率。
+
+结果只对固定会话率、输入会话和资源限制成立。降低 Request 速率可能增加会话等待，导致
+`session_duration` 等指标变差；不能普遍假设低速率更容易满足会话 SLO。应先用 `values` 检查这类
+负载的单调性；搜索保留已观测到的非单调或复测矛盾，不保证发现所有未探测区域的非单调行为。
+Turn 的 `success_rate`、E2E 与 Session 的 `session_success_rate`、`session_duration` 使用各自分母，
+大量 Turn 不能补足 Session SLO 的样本数。按时间停止时未执行后续轮仍为 pending，不伪造失败请求；
+请求 SLO 通过也不表示所有会话完整完成，应同时查看 Session 完整性指标。
 
 Trial 的整体 status 继续保留请求/Session 失败影响；新增 execution_status 独立表示工具执行是否完成。
 请求返回服务端错误不等于工具故障，因此在负载有效、SLO 分母充分时，success_rate 等 SLO 仍可明确失败。

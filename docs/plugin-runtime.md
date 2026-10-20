@@ -502,7 +502,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 变成合法的 TrialPlan；公共层负责重复、预算、选点和比较，不访问 Executor 或 Metrics Backend。
 `SchedulerPlugin.validate_metrics(metrics)` 在 Run、日志和外部资源创建前调用；Metrics Plugin 的
 `describe()` 返回冻结 `MetricsCapabilities`（指标名、正式单位、统计量及窗口），以便校验 SLO。
-`turn-open-loop` 的 `request_rate` 自适应搜索还在 settings_parser 中要求完整的
+`turn-open-loop` 与 `session-open-loop` 的 `request_rate` 自适应搜索在公共 settings 解析中要求完整的
 `sweep.validity` 三项条件，缺失时在创建 Run 资源前失败；不补隐式阈值。
 
 `TrialExecution.outcome` 在退出 `TrialHost.open()`、完成 Metrics finalize 与 Saver flush 后返回

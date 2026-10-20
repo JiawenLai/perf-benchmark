@@ -353,7 +353,7 @@ pipeline:
     #   axis: max_concurrency             # 必填；必须属于上述对应 Plugin 的枚举，不接受任意字符串。
     #   values: [1, 2, 4, 8, 16]         # values/search 恰好选一；非空、无重复列表；按给定顺序逐点串行运行。
     #   # max_* 轴值为整数 >=1；*_rate 为有限数 >0。没有“自动无限扫描”。
-    #   validity:                         # turn-open-loop 的 request_rate search 必须完整配置以下三项。
+    #   validity:                         # turn/session-open-loop 的 request_rate search 必须完整配置以下三项。
     #     min_duration_s: 30              # >0，发压区间与正式窗口交集的最短持续时间，不含 drain。
     #     max_scheduler_lag_ms: 20        # >=0，调度最大滞后容限，毫秒。
     #     load_tolerance_ratio: 0.1       # [0,1)，实际 offered/admitted 相对目标的误差容限。

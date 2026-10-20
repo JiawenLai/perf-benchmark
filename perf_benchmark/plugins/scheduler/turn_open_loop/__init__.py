@@ -27,16 +27,7 @@ def validate(settings):
     sweep = settings.get("sweep") if isinstance(settings, Mapping) else None
     if isinstance(sweep, Mapping) and sweep.get("kind") == "guidellm":
         return parse_guidellm_settings(settings, _validate)
-    parsed = parse_sweep(settings, _validate, ['max_concurrency', 'request_rate'])
-    sweep = parsed.get("sweep")
-    if sweep and sweep["axis"] == "request_rate" and "search" in sweep:
-        missing = [key for key in ("min_duration_s", "max_scheduler_lag_ms", "load_tolerance_ratio")
-                   if key not in sweep["validity"]]
-        if missing:
-            raise ValueError(
-                "turn-open-loop request_rate search requires sweep.validity fields: " + ", ".join(missing)
-            )
-    return parsed
+    return parse_sweep(settings, _validate, ['max_concurrency', 'request_rate'])
 
 
 def _validate(settings):

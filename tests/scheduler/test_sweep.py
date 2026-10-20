@@ -29,11 +29,14 @@ RULES = [
 
 def plugin(*, search=None, values=None, rules=None, repetitions=1, name="turn-closed-loop", **settings):
     sweep = {"axis": "max_concurrency", "slo": {"rules": RULES if rules is None else rules}}
-    if name == "turn-open-loop":
+    if name in {"turn-open-loop", "session-open-loop"}:
         sweep.update(axis="request_rate", validity={
             "min_duration_s": 1, "max_scheduler_lag_ms": 20, "load_tolerance_ratio": 0.1,
         })
         settings.setdefault("max_pending_requests", 64)
+        if name == "session-open-loop":
+            settings.setdefault("session_rate", 10)
+            settings.setdefault("max_pending_sessions", 64)
     if values is not None:
         sweep["values"] = values
     else:
@@ -128,7 +131,7 @@ def test_legacy_list_and_axis_conflicts_rejected():
         plugin(name="session-closed-loop", max_active_sessions=16)
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_joint_slo_interpolation_finds_tpot_boundary_and_confirms(monkeypatch, name):
     records, plans = await run(plugin(repetitions=2, name=name), monkeypatch)
     final = records[-1]
@@ -149,7 +152,7 @@ async def test_joint_slo_interpolation_finds_tpot_boundary_and_confirms(monkeypa
     ({"max_trials": 1}, "budget_exhausted", 2),
     ({"max_trials": 1, "initial": 7}, "budget_exhausted", 7),
 ])
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_search_termination(monkeypatch, search, expected, boundary, name):
     records, plans = await run(plugin(search=search, name=name), monkeypatch)
     assert records[-1].status == expected
@@ -157,7 +160,7 @@ async def test_search_termination(monkeypatch, search, expected, boundary, name)
     assert len(plans) <= search.get("max_trials", 80)
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_resolution_reports_interval_not_exact_maximum(monkeypatch, name):
     records, _ = await run(plugin(search={"resolution": 4}, name=name), monkeypatch)
     final = records[-1]
@@ -165,7 +168,7 @@ async def test_resolution_reports_interval_not_exact_maximum(monkeypatch, name):
     assert 0 < final.upper - final.lower <= 4
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_confirmation_flip_stops_without_retry_loop(monkeypatch, name):
     def flip(result, plan, number):
         if plan.metadata["sweep_phase"] == "confirm":
@@ -176,7 +179,7 @@ async def test_confirmation_flip_stops_without_retry_loop(monkeypatch, name):
     assert len([p for p in plans if p.metadata["sweep_phase"] == "confirm"]) == 1
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_all_repetitions_must_pass(monkeypatch, name):
     def occasional_failure(result, plan, number):
         if plan.repetition.index == 2 and plan.comparison.axis_value >= 5:
@@ -201,7 +204,7 @@ async def test_fixed_points_continue_after_slo_failure(monkeypatch):
     assert records[-1].lower == 4
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_timeout_cancels_active_trial_and_records_budget(monkeypatch, name):
     records, plans = await run(plugin(search={"timeout_s": 0.01}, name=name), monkeypatch, delay=1)
     assert records[-1].status == "budget_exhausted"
@@ -209,7 +212,7 @@ async def test_timeout_cancels_active_trial_and_records_budget(monkeypatch, name
     assert len(plans) == 1
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_tool_timeout_is_not_a_search_budget(monkeypatch, name):
     instance, host = plugin(name=name), Trials()
     async def broken(*_):
@@ -387,7 +390,7 @@ async def test_search_writer_failure_propagates(monkeypatch):
     ({"admitted_sessions": 999}, "incomplete_session_coverage"),
     ({"demand_exhausted": True, "termination_reason": "duration_elapsed"}, "premature_demand_exhaustion"),
 ])
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_invalid_load_cannot_establish_either_capacity_boundary(monkeypatch, value, change, reason, name):
     records, _ = await run(plugin(search={"initial": value}, name=name), monkeypatch,
                           lambda r, p, n: replace(r, scheduling=replace(r.scheduling, **change),
@@ -399,7 +402,7 @@ async def test_invalid_load_cannot_establish_either_capacity_boundary(monkeypatc
     assert probe.checks[0].status == ("pass" if value == 2 else "fail")
 
 
-@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop"])
+@pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_failed_execution_cannot_pass_even_with_good_slo(monkeypatch, name):
     records, _ = await run(plugin(name=name), monkeypatch, lambda r, p, n: replace(r, status="failed", validity=TrialValidity(r.trial_id, "failed", "indeterminate", ("execution_failed",))))
     assert records[-1].status == "indeterminate"
@@ -423,9 +426,11 @@ def test_sweep_defaults_to_three_predeclared_repetitions():
     assert instance.settings["repetitions"] == 3
 
 
-def test_rps_search_accepts_fractional_rates_and_defaults_to_three_repetitions():
-    instance = create_registry().bind("scheduler", "turn-open-loop", {
+@pytest.mark.parametrize("name", ["turn-open-loop", "session-open-loop"])
+def test_rps_search_accepts_fractional_rates_and_defaults_to_three_repetitions(name):
+    instance = create_registry().bind("scheduler", name, {
         "max_pending_requests": 8,
+        **({"session_rate": 0.5, "max_pending_sessions": 8} if name == "session-open-loop" else {}),
         "sweep": {
             "axis": "request_rate",
             "search": {"min": 0.5, "max": 2.5, "initial": 1.25, "resolution": 0.125,
@@ -441,13 +446,16 @@ def test_rps_search_accepts_fractional_rates_and_defaults_to_three_repetitions()
 
 
 @pytest.mark.parametrize("sweep", [None, {"axis": "request_rate", "values": [0.5, 1.25]}])
-def test_fixed_rps_and_values_do_not_require_capacity_validity(sweep):
+@pytest.mark.parametrize("name", ["turn-open-loop", "session-open-loop"])
+def test_fixed_rps_and_values_do_not_require_capacity_validity(sweep, name):
     settings = {"max_pending_requests": 8}
+    if name == "session-open-loop":
+        settings.update(session_rate=0.5, max_pending_sessions=8)
     if sweep is None:
         settings["request_rate"] = 1.25
     else:
         settings["sweep"] = sweep
-    instance = create_registry().bind("scheduler", "turn-open-loop", settings).plugin
+    instance = create_registry().bind("scheduler", name, settings).plugin
     assert isinstance(instance, SchedulerBase)
     assert instance.settings["request_rate"] == (1.25 if sweep is None else 0.5)
     if sweep is not None:
