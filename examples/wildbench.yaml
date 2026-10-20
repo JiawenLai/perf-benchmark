@@ -1,0 +1,50 @@
+# plugin id: wildbench
+# scenario: chat-wild
+# source: https://huggingface.co/datasets/allenai/WildBench
+# license: CC-BY-4.0 (dataset card). The GitHub repo LICENSE file is Apache-2.0.
+# Format fixture. Real load: dataset allenai/WildBench, split test, load_kwargs.name v2.
+# conversation_input becomes messages. Toxic or redacted rows are dropped.
+# See docs/dataset-plugins.md.
+name: wildbench
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/wildbench.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: wildbench
+    settings:
+      config: v2
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/wildbench.db
+  exporter: {}

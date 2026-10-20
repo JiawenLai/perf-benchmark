@@ -1,6 +1,8 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更的五个数据集各有一个 Normalization Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 官方 Hub `load_dataset` 不可用，改为本地 JSONL。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 官方 Hub `load_dataset` 不可用，改为本地 JSONL。day-2 八个插件都不发出 `tools`。发出去的 Chat 快照只有 `messages`；模型名和采样参数由 Executor 追加。
+
+## day-1
 
 | plugin id | 场景 | 来源 | 许可 |
 | --- | --- | --- | --- |
@@ -11,6 +13,19 @@
 | `instructcoder` | aicoding / 投机解码 | [likaixin/InstructCoder](https://huggingface.co/datasets/likaixin/InstructCoder) | Hugging Face 数据集卡未声明 license（2026-10-20 核对）。再分发前需自行确认 |
 
 示例配置在 `examples/`，对应 `pipeline.normalization.plugin`。样例 JSONL 只说明字段形状，不是官方全集。
+
+## day-2
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `ifeval` | instruction-following | [google/IFEval](https://huggingface.co/datasets/google/IFEval) | Apache-2.0 |
+| `math_500` | math-hard | [HuggingFaceH4/MATH-500](https://huggingface.co/datasets/HuggingFaceH4/MATH-500) | Hugging Face 数据集卡未填写 license（2026-10-20 核对）。题目来自 OpenAI MATH 子集，上游 [openai/prm800k](https://github.com/openai/prm800k) 为 MIT |
+| `mbpp` | coding-synth | [google-research-datasets/mbpp](https://huggingface.co/datasets/google-research-datasets/mbpp) | CC-BY-4.0 |
+| `bigcodebench` | coding-lib | [bigcode/bigcodebench](https://huggingface.co/datasets/bigcode/bigcodebench) | Apache-2.0 |
+| `hotpot_qa` | rag-multihop | [hotpotqa/hotpot_qa](https://huggingface.co/datasets/hotpotqa/hotpot_qa) | CC-BY-SA-4.0 |
+| `arena_hard` | chat-hard | [lmarena-ai/arena-hard-auto-v0.1](https://huggingface.co/datasets/lmarena-ai/arena-hard-auto-v0.1) | Apache-2.0 |
+| `wildbench` | chat-wild | [allenai/WildBench](https://huggingface.co/datasets/allenai/WildBench) | 数据集卡为 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。GitHub 仓库 LICENSE 为 Apache-2.0。数据许可以数据集卡为准 |
+| `mmlu_pro` | knowledge-mcq | [TIGER-Lab/MMLU-Pro](https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro) | MIT |
 
 ## `bfcl`
 
@@ -37,3 +52,53 @@
 ## `instructcoder`
 
 `instruction` 与可选 `input` 组成 user，`output` 作为参考答案。`limit` 是 200 到 500，只保留前面的源行。Hub 文件是 `train.json` / `valid.json`，可用 `dataset: likaixin/InstructCoder`。
+
+## `ifeval`
+
+`prompt` 成为单轮 user。`instruction_id_list` 和 `kwargs` 不进入请求，也不写入 metadata。Hub `load_dataset('google/IFEval', split='train')`。示例是本地 JSONL。
+
+## `math_500`
+
+`problem` 按 GSM8K 句式组成 user：题面后换行，再接 “Please reason step by step, and put your final answer within \boxed{}.”。`answer` 只作为参考输出。`solution` 不进入请求。Hub split 为 `test`，500 行。
+
+## `mbpp`
+
+`config` 必须是 `sanitized`。`prompt` 成为 user。`code`、`test_list` 和 `test_imports` 不进入请求；`code` 只作为参考输出。正式加载：
+
+```yaml
+dataset: google-research-datasets/mbpp
+split: test
+load_kwargs:
+  name: sanitized
+```
+
+sanitized 还有 `train`、`validation` 和 `prompt`。示例 JSONL 的 loader `split: train` 只是本地 json builder 的 split 名。
+
+## `bigcodebench`
+
+`split` 必须是 `v0.1.4`。用户消息只用 `instruct_prompt`。`complete_prompt`、`code_prompt`、`canonical_solution`、`test` 和 `doc_struct` 不进入请求。这些版本号在 Hub 上是 split。正式加载 `dataset: bigcode/bigcodebench`、`split: v0.1.4`。该 split 1140 行。本地 JSONL 示例的 loader split 仍是 `train`。
+
+## `hotpot_qa`
+
+`config` 必须是 `distractor`，`split` 必须是 `validation`。`context` 是 `{title, sentences}` 列表，拼成文本后按 `max_context_chars` 截断；问题本身不截断。用户消息是截断后的 context、空行、然后 `Question: {question}`。`answer` 只作为参考输出。`supporting_facts` 不进入请求。正式加载：
+
+```yaml
+dataset: hotpotqa/hotpot_qa
+split: validation
+load_kwargs:
+  name: distractor
+```
+
+本地 JSONL 示例的 loader split 是 `train`。normalization 里的 `split: validation` 记录钉住的 Hub split。
+
+## `arena_hard`
+
+`turns[0].content` 成为单轮 user。后面的 turn 不进入请求。Hub `train` 有 500 条。`question_id` 作为样本 id。
+
+## `wildbench`
+
+`config` 必须是 `v2`。`conversation_input` 的 `role` 和 `content` 成为一条 snapshot 的 `messages`。`language`、`timestamp`、`toxic` 和 `redacted` 不进入消息。任一 turn 的 `toxic` 或 `redacted` 为 true 时整行丢弃，不写成失败请求。`checklist`、`intent` 和 `references` 不进入请求；非空的 `references.gpt-4` 只作为参考输出。正式加载 `dataset: allenai/WildBench`、`split: test`、`load_kwargs.name: v2`。
+
+## `mmlu_pro`
+
+`split` 必须是 `test`。`question` 和 `options` 组成单轮 user，选项字母从 A 起，末尾要求只回答字母。`answer` 只作为参考输出。`cot_content`、`answer_index` 和 `src` 不进入请求。Hub `load_dataset('TIGER-Lab/MMLU-Pro', split='test')`。validation 只有 70 行，这个插件拒绝把 split 设成 `validation`。

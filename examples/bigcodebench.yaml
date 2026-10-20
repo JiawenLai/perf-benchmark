@@ -1,0 +1,50 @@
+# plugin id: bigcodebench
+# scenario: coding-lib
+# source: https://huggingface.co/datasets/bigcode/bigcodebench
+# license: Apache-2.0
+# Format fixture. Real load: dataset bigcode/bigcodebench, split v0.1.4.
+# Normalization split must be v0.1.4. The user message is instruct_prompt only.
+# See docs/dataset-plugins.md.
+name: bigcodebench
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/bigcodebench.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: bigcodebench
+    settings:
+      split: v0.1.4
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 512
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/bigcodebench.db
+  exporter: {}

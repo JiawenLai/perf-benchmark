@@ -1,0 +1,1 @@
+{"key": 1000, "prompt": "Write a summary without commas.", "instruction_id_list": ["punctuation:no_comma"], "kwargs": [{"num_highlights": null, "prompt_to_repeat": "KWARGS_SENTINEL_DO_NOT_SEND"}], "input_tokens": 12}

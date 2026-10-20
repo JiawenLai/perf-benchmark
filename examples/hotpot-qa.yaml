@@ -1,0 +1,52 @@
+# plugin id: hotpot_qa
+# scenario: rag-multihop
+# source: https://huggingface.co/datasets/hotpotqa/hotpot_qa
+# license: CC-BY-SA-4.0
+# Format fixture. Real load: dataset hotpotqa/hotpot_qa, split validation,
+# load_kwargs.name distractor. max_context_chars truncates context only.
+# See docs/dataset-plugins.md.
+name: hotpot-qa
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/hotpot-qa.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: hotpot_qa
+    settings:
+      config: distractor
+      split: validation
+      max_context_chars: 8000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 64
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/hotpot-qa.db
+  exporter: {}

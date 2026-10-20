@@ -267,6 +267,14 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | LongBench v2 | `longbench_v2` | `_id`, `context`, `question`, `choice_A`…`choice_D`, `answer` | rag / long-context |
 | LiveCodeBench lite | `livecodebench` | `question_id`, `question_title`, `question_content`, `starter_code` | coding |
 | InstructCoder | `instructcoder` | `instruction`, `input`, `output` | aicoding / 投机解码 |
+| IFEval | `ifeval` | `prompt` | instruction-following |
+| MATH-500 | `math_500` | `problem` | math-hard |
+| MBPP sanitized | `mbpp` | `prompt` | coding-synth |
+| BigCodeBench v0.1.4 | `bigcodebench` | `instruct_prompt` | coding-lib |
+| HotpotQA distractor | `hotpot_qa` | `question`, `context` | rag-multihop |
+| Arena-Hard | `arena_hard` | `turns[0].content` | chat-hard |
+| WildBench v2 | `wildbench` | `conversation_input` | chat-wild |
+| MMLU-Pro | `mmlu_pro` | `question`, `options` | knowledge-mcq |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

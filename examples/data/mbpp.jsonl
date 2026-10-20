@@ -1,0 +1,1 @@
+{"source_file": "fixture.py", "task_id": 11, "prompt": "Write a function to add two numbers.", "code": "CODE_SENTINEL_DO_NOT_SEND", "test_imports": ["import math"], "test_list": ["TEST_LIST_SENTINEL_DO_NOT_SEND"], "input_tokens": 16, "output_tokens": 12}

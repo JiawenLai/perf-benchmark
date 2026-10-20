@@ -1,0 +1,49 @@
+# plugin id: arena_hard
+# scenario: chat-hard
+# source: https://huggingface.co/datasets/lmarena-ai/arena-hard-auto-v0.1
+# license: Apache-2.0
+# Format fixture. Real load: dataset lmarena-ai/arena-hard-auto-v0.1, split train.
+# Hub train has 500 prompts. The user message is turns[0].content.
+# See docs/dataset-plugins.md.
+name: arena-hard
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/arena-hard.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: arena_hard
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/arena-hard.db
+  exporter: {}

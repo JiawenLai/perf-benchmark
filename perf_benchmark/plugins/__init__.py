@@ -35,6 +35,14 @@ def create_registry() -> StageRegistry:
         longbench_v2,
         livecodebench,
         instructcoder,
+        ifeval,
+        math_500,
+        mbpp,
+        bigcodebench,
+        hotpot_qa,
+        arena_hard,
+        wildbench,
+        mmlu_pro,
     )
     from perf_benchmark.plugins.saver import sqlite  # noqa: F401
     from perf_benchmark.plugins.scheduler import (  # noqa: F401
