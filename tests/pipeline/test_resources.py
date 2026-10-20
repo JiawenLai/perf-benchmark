@@ -16,12 +16,12 @@ from perf_benchmark.pipeline.contracts.saver import SaverArtifact
 from perf_benchmark.pipeline.contracts.results import TrialResultRecord
 from perf_benchmark.pipeline.contracts.selector import SelectionResult, SelectorPlugin
 from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, SessionFact
-from perf_benchmark.plugins.scheduler.single_turn_closed_loop import (
-    SingleTurnClosedLoopScheduler,
+from perf_benchmark.plugins.scheduler.turn_closed_loop import (
+    TurnClosedLoopScheduler,
     validate as parse_closed_loop,
 )
-from perf_benchmark.plugins.scheduler.single_turn_open_loop import (
-    SingleTurnOpenLoopScheduler,
+from perf_benchmark.plugins.scheduler.turn_open_loop import (
+    TurnOpenLoopScheduler,
     validate as parse_open_loop,
 )
 from perf_benchmark.runtime.cancellation import CancellationToken
@@ -186,7 +186,7 @@ def pipeline_resources(*, fail=None, cancel=None):
         Normalizer,
         Selector,
         Executor,
-        SingleTurnClosedLoopScheduler,
+        TurnClosedLoopScheduler,
         Metrics,
         Saver,
         Exporter,
@@ -322,7 +322,7 @@ async def test_omitted_stop_resolves_to_selector_session_count_before_persistenc
             name="open",
             description="open-loop default stop",
             settings_parser=parse_open_loop,
-        )(SingleTurnOpenLoopScheduler)
+        )(TurnOpenLoopScheduler)
         config["pipeline"]["scheduler"] = {
             "plugin": "open",
             "settings": {"request_rate": 1000, "max_pending_requests": 1},
@@ -573,7 +573,7 @@ async def test_scheduler_drains_workers_before_rethrowing_original_failure():
     settings = {
         "max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"
     }
-    plugin = SingleTurnClosedLoopScheduler(parse_closed_loop(settings))
+    plugin = TurnClosedLoopScheduler(parse_closed_loop(settings))
     plan = next(iter(plugin.trial_plans()))
     execution = TrialExecution(sessions(), Runner())
     ctx = SchedulerContext(CancellationToken())
@@ -638,7 +638,7 @@ async def test_scheduler_drain_cancels_blocked_producer_without_waiting_for_stop
         "stop": {"session_count": 3},
         "on_exhausted": "error",
     }
-    plugin = SingleTurnClosedLoopScheduler(parse_closed_loop(settings))
+    plugin = TurnClosedLoopScheduler(parse_closed_loop(settings))
     plan = next(iter(plugin.trial_plans()))
     execution = TrialExecution(sessions(), Runner())
     ctx = SchedulerContext(CancellationToken())

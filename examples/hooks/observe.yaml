@@ -38,7 +38,7 @@ pipeline:
         X-Test-Suite: lifecycle-note
       max_tokens: 16
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 2
       stop:

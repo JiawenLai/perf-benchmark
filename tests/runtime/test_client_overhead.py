@@ -51,7 +51,7 @@ def test_annotate_cli_strips_a_measured_report(tmp_path, capsys):
 async def test_concurrency_1_error_is_under_1ms():
     report = await calibrate([1], requests=8)
     level = report["levels"][0]
-    assert level["gate"]["passed"], level
+    assert level["gate"]["passed"], json.dumps(level, indent=2)
     assert abs(level["error_vs_schedule_ms"]["ttft"]["p50_ms"]) < 1
     assert abs(level["error_vs_schedule_ms"]["itl"]["p50_ms"]) < 1
     assert level["annotation"]["ttft"]["stripped_ms"]["p50_ms"] == pytest.approx(50.0)
@@ -92,6 +92,6 @@ async def test_concurrency_1000_beats_documented_python_bench_magnitude():
     report = await calibrate([1000], requests=1000)
     level = report["levels"][0]
     assert level["failed"] == 0, level.get("failure_samples")
-    assert level["gate"]["passed"], level
+    assert level["gate"]["passed"], json.dumps(level, indent=2)
     assert level["error_vs_schedule_ms"]["ttft"]["p50_ms"] < 28
     assert abs(level["error_vs_schedule_ms"]["itl"]["p50_ms"]) < 28

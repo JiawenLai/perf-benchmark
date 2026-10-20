@@ -31,7 +31,7 @@ async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_p
             'normalization': {'plugin': 'openqa', 'settings': {'tokenizer_path': str(tokenizer_path)}},
             'selector': {'plugin': 'all', 'settings': {}},
             'executor': {'plugin': 'openai-chat', 'settings': {'base_url': str(server.make_url('')).rstrip('/'), 'model': 'fixture', 'stream': False, 'max_tokens': 8}},
-            'scheduler': {'plugin': 'single-turn-closed-loop', 'settings': {'max_concurrency': 1, 'stop': {'session_count': 1}, 'on_exhausted': 'error'}},
+            'scheduler': {'plugin': 'turn-closed-loop', 'settings': {'max_concurrency': 1, 'stop': {'session_count': 1}, 'on_exhausted': 'error'}},
             'metrics': {'plugin': 'standard', 'settings': {}},
             'saver': {'plugin': 'sqlite', 'settings': {'path': str(result_root / 'unused.sqlite')}},
             'exporter': {}}}

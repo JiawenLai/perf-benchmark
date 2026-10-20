@@ -32,7 +32,7 @@ pipeline:
         X-Test-Suite: telemetry-export
       max_tokens: 16
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 2
       stop:

@@ -51,6 +51,38 @@ struct Trial {
     changed: Notify,
     factory: Factory,
 }
+impl Trial {
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        for (_, token) in state.tasks.values() {
+            token.cancel();
+        }
+    }
+
+    async fn drain(&self, session_id: Option<&str>) {
+        loop {
+            let change = self.changed.notified();
+            tokio::pin!(change);
+            change.as_mut().enable();
+            let mut active = false;
+            for (session, token) in self.state.lock().unwrap().tasks.values() {
+                if session_id.is_none_or(|id| session == id) {
+                    active = true;
+                    token.cancel();
+                }
+            }
+            if !active {
+                break;
+            }
+            change.await;
+        }
+        match session_id {
+            Some(id) => self.http.close_session(id).await,
+            None => self.http.close().await,
+        }
+    }
+}
 #[pyclass(module = "perf_benchmark._native")]
 pub struct NativeTrial {
     inner: Arc<Trial>,
@@ -75,25 +107,10 @@ impl NativeTrial {
 impl Drop for NativeTrial {
     fn drop(&mut self) {
         let inner = self.inner.clone();
-        {
-            let mut state = inner.state.lock().unwrap();
-            state.closed = true;
-            for (_, token) in state.tasks.values() {
-                token.cancel();
-            }
-        }
+        inner.stop();
         // Abandoned trials still join HTTP tasks before releasing buffer exports.
         pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
-            loop {
-                let change = inner.changed.notified();
-                tokio::pin!(change);
-                change.as_mut().enable();
-                if inner.state.lock().unwrap().tasks.is_empty() {
-                    break;
-                }
-                change.await;
-            }
-            inner.http.close().await;
+            inner.drain(None).await;
         });
     }
 }
@@ -249,51 +266,16 @@ impl NativeTrial {
     ) -> PyResult<Bound<'py, PyAny>> {
         let inner = self.inner.clone();
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            loop {
-                let change = inner.changed.notified();
-                tokio::pin!(change);
-                change.as_mut().enable();
-                let active = {
-                    let state = inner.state.lock().unwrap();
-                    let mut found = false;
-                    for (session, token) in state.tasks.values() {
-                        if session == &session_id {
-                            found = true;
-                            token.cancel();
-                        }
-                    }
-                    found
-                };
-                if !active {
-                    break;
-                }
-                change.await;
-            }
-            inner.http.close_session(&session_id).await;
+            inner.drain(Some(&session_id)).await;
             Ok(())
         })
     }
     fn close<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let inner = self.inner.clone();
-        {
-            let mut state = inner.state.lock().unwrap();
-            state.closed = true;
-            for (_, token) in state.tasks.values() {
-                token.cancel();
-            }
-        }
+        inner.stop();
         inner.changed.notify_waiters();
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            loop {
-                let change = inner.changed.notified();
-                tokio::pin!(change);
-                change.as_mut().enable();
-                if inner.state.lock().unwrap().tasks.is_empty() {
-                    break;
-                }
-                change.await;
-            }
-            inner.http.close().await;
+            inner.drain(None).await;
             let error = inner.state.lock().unwrap().error.clone();
             if let Some(error) = error {
                 return Err(PyRuntimeError::new_err(error));
@@ -360,7 +342,7 @@ fn deliver_result(
     future: &Py<PyAny>,
     received: Result<Outcome, oneshot::error::RecvError>,
 ) -> Result<(), String> {
-    Python::attach(|py| {
+    Python::attach(|py| -> PyResult<_> {
         let converted = received
             .map_err(|_| "native execution task stopped".to_owned())
             .and_then(|value| result_into_py(py, value).map_err(|error| error.to_string()));
@@ -369,36 +351,28 @@ fn deliver_result(
             Ok(value) => ("set_result", value),
             Err(error) => (
                 "set_exception",
-                py.get_type::<PyRuntimeError>()
-                    .call1((error,))
-                    .map_err(|error| error.to_string())?
-                    .unbind(),
+                py.get_type::<PyRuntimeError>().call1((error,))?.unbind(),
             ),
         };
-        let callback = future
-            .bind(py)
-            .getattr(method)
-            .map_err(|error| error.to_string())?;
+        let callback = future.bind(py).getattr(method)?;
         loop_ref
             .bind(py)
-            .call_method1("call_soon_threadsafe", (callback, argument))
-            .map_err(|error| error.to_string())?;
-        failure.map_or(Ok(()), Err)
+            .call_method1("call_soon_threadsafe", (callback, argument))?;
+        Ok(failure)
     })
+    .map_err(|error| error.to_string())?
+    .map_or(Ok(()), Err)
 }
 
 fn deliver_settled(loop_ref: &Py<PyAny>, future: &Py<PyAny>) -> Result<(), String> {
-    Python::attach(|py| {
-        let callback = future
-            .bind(py)
-            .getattr("set_result")
-            .map_err(|error| error.to_string())?;
+    Python::attach(|py| -> PyResult<()> {
+        let callback = future.bind(py).getattr("set_result")?;
         loop_ref
             .bind(py)
-            .call_method1("call_soon_threadsafe", (callback, py.None()))
-            .map_err(|error| error.to_string())?;
+            .call_method1("call_soon_threadsafe", (callback, py.None()))?;
         Ok(())
     })
+    .map_err(|error| error.to_string())
 }
 // Own the contiguous native samples until the last Python reference is dropped.
 // Indexing materializes only the requested row, never a second whole trace.

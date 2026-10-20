@@ -33,7 +33,7 @@ pipeline:
       api_keys: []
       max_tokens: 16
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       # 样本建议 >= 5 × max_concurrency。这里并发是 2，建议至少 10 个已开始请求。
       # 数据集只有 2 条，靠 cycle 在 pressure 期间重复；不够 10 条也不会让 Run 失败。

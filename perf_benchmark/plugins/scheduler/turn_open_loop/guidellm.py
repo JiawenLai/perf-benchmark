@@ -365,7 +365,7 @@ def plan_for_step(scheduler, step: SweepStrategy):
         profile = replace(profile, arrival_distribution="constant", gamma_shape=None, rampup_duration=duration)
     else:
         profile = LoadProfile(
-            "single-turn-closed-loop", target_concurrency=profile.max_concurrency,
+            "turn-closed-loop", target_concurrency=profile.max_concurrency,
             max_active_sessions=profile.max_concurrency, max_concurrency=profile.max_concurrency,
             rampup_duration=duration,
         )

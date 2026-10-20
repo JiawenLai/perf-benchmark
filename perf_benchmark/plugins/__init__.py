@@ -20,8 +20,8 @@ def create_registry() -> StageRegistry:
     from .normalization import longbench_v2, livecodebench, instructcoder, ifeval, math_500
     from .normalization import mbpp, bigcodebench, hotpot_qa, arena_hard, wildbench, mmlu_pro
     from .saver import sqlite
-    from .scheduler import multi_turn_closed_loop, multi_turn_open_loop, single_turn_closed_loop
-    from .scheduler import single_turn_open_loop, trace_timeline, trace_causal
+    from .scheduler import session_closed_loop, session_open_loop, turn_closed_loop
+    from .scheduler import turn_open_loop, trace_timeline, trace_causal
     from .selector import all, created_turns, token_length
     from .selector import trace_timeline as trace_selector, trace_causal as causal_selector
 

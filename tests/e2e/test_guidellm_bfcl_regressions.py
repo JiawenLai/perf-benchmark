@@ -82,7 +82,7 @@ async def test_guidellm_sweep_consumes_persisted_successful_rates_and_keeps_fail
         config = _config(source, "gsm8k", {}, str(server.make_url("/")).rstrip("/"), database)
         config["pipeline"]["selector"] = {"plugin": "all", "settings": {}}
         config["pipeline"]["executor"]["settings"]["stream"] = False
-        config["pipeline"]["scheduler"] = {"plugin": "single-turn-open-loop", "settings": {
+        config["pipeline"]["scheduler"] = {"plugin": "turn-open-loop", "settings": {
             "request_rate": 0.001, "max_pending_requests": 8, "max_concurrency": 2,
             "stop": {"session_count": 3}, "on_exhausted": "cycle",
             "sweep": {"kind": "guidellm", "sweep_size": 3, "strategy_type": "constant", "rampup_duration": 0},

@@ -20,7 +20,7 @@ pipeline:
     plugin: openai-chat
     settings: {base_url: http://127.0.0.1:8000, model: benchmark-model, max_tokens: 512}
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings: {max_concurrency: 1, stop: {session_count: 10}, on_exhausted: error}
   metrics:
     plugin: standard

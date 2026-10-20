@@ -47,7 +47,7 @@ async def test_incremental_reader_preserves_absent_trial_comparison(tmp_path, st
         trial = Trial(id="trial", run_id=run.id)
         trial.start()
         trial.finish()
-        fact = TrialFact(trial.id, trial.status, LoadProfile("single-turn-closed-loop"),
+        fact = TrialFact(trial.id, trial.status, LoadProfile("turn-closed-loop"),
                          ResourceLimits(1, 1, 1), None, RepetitionPlan(), TrialSchedulingFact())
         await sink.write_trial(trial, fact)
         await sink.flush()

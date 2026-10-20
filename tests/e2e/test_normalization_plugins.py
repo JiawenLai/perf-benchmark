@@ -29,7 +29,7 @@ def _config(
 ) -> dict[str, Any]:
     multi_turn = bool(normalization_settings.get("multi_turn"))
     scheduler = {
-        "plugin": "multi-turn-closed-loop" if multi_turn else "single-turn-closed-loop",
+        "plugin": "session-closed-loop" if multi_turn else "turn-closed-loop",
         "settings": {
             **({"max_active_sessions": 1} if multi_turn else {}),
             "max_concurrency": 1,

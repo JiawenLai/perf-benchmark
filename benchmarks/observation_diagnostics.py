@@ -201,7 +201,7 @@ async def one_round(args, source, variant, number, binary, prometheus, container
                           "executor": {"plugin": "openai-chat", "settings": {"base_url": fixture_url, "model": "benchmark",
                                                                                 "stream": True, "connection_scope": "trial",
                                                                                 "max_tokens": args.chunks}},
-                          "scheduler": {"plugin": "single-turn-open-loop", "settings": {
+                          "scheduler": {"plugin": "turn-open-loop", "settings": {
                               "request_rate": args.request_rate, "max_concurrency": args.concurrency,
                               "max_pending_requests": args.concurrency * 2,
                               "validity": {"window": "overall", "min_duration_s": args.duration,

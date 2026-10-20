@@ -85,7 +85,7 @@ uv run --extra observation python -m benchmarks.observer_overhead \
 
 ## 2026-10-14 本机实测：开销验收不可判定
 
-后续排查发现该次脚本直接构造了 `reuse_session_arrival=False` 的策略，绕过了 single-turn-open-loop Plugin 的策略工厂。因此下列初次实验只保留为诊断证据，不能作为生产调度策略的 Trace 验收。修复、原门槛复测与当前结论见 [负载生成器排查及复测](trace-overhead-investigation-2026-10-14.md)。
+后续排查发现该次脚本直接构造了 `reuse_session_arrival=False` 的策略，绕过了 turn-open-loop Plugin 的策略工厂。因此下列初次实验只保留为诊断证据，不能作为生产调度策略的 Trace 验收。修复、原门槛复测与当前结论见 [负载生成器排查及复测](trace-overhead-investigation-2026-10-14.md)。
 
 完成轻载 20 RPS、高载 1000 RPS，每个负载五轮配对、每轮 `off / construct / export`，共 30 次运行。每次预热 1 秒、测量 5 秒，最大并发与 pending 上限均为 64；每请求正文 4096 bytes，fixture 返回 8 个输出事件、usage completion_tokens=8，每请求输出事件速率 200/s。使用 Observe、10% head sampling，以增加短实验中实际请求 Span 的样本量；这不是默认 1% 采样的正式验收。
 

@@ -27,7 +27,7 @@ RULES = [
 ]
 
 
-def plugin(*, search=None, values=None, rules=None, repetitions=1, name="single-turn-closed-loop", **settings):
+def plugin(*, search=None, values=None, rules=None, repetitions=1, name="turn-closed-loop", **settings):
     sweep = {"axis": "max_concurrency", "slo": {"rules": RULES if rules is None else rules}}
     if values is not None:
         sweep["values"] = values
@@ -116,11 +116,11 @@ def test_tpot_hm_is_rejected_before_execution():
 def test_legacy_list_and_axis_conflicts_rejected():
     registry = create_registry()
     with pytest.raises(ValueError):
-        registry.bind("scheduler", "single-turn-closed-loop", {"max_concurrency": [1, 2]})
+        registry.bind("scheduler", "turn-closed-loop", {"max_concurrency": [1, 2]})
     with pytest.raises(ValueError, match="non-duplicated"):
         plugin(max_concurrency=4)
     with pytest.raises(ValueError, match="greater than or equal"):
-        plugin(name="multi-turn-closed-loop", max_active_sessions=16)
+        plugin(name="session-closed-loop", max_active_sessions=16)
 
 
 async def test_joint_slo_interpolation_finds_tpot_boundary_and_confirms(monkeypatch):
@@ -260,18 +260,18 @@ def test_search_slo_can_consume_derived_goodput_metric():
 
 
 @pytest.mark.parametrize("name,settings,axis,values", [
-    ("single-turn-closed-loop", {}, "max_concurrency", [1, 2]),
-    ("multi-turn-closed-loop", {"max_active_sessions": 4}, "max_concurrency", [1, 2]),
-    ("multi-turn-closed-loop", {"max_concurrency": 2}, "max_active_sessions", [2, 4]),
-    ("single-turn-open-loop", {"request_rate": 500, "max_pending_requests": 8}, "max_concurrency", [1, 2]),
-    ("single-turn-open-loop", {"max_concurrency": 2, "max_pending_requests": 8}, "request_rate", [200, 400]),
-    ("multi-turn-open-loop", {"session_rate": 500, "request_rate": 500, "max_pending_requests": 8,
+    ("turn-closed-loop", {}, "max_concurrency", [1, 2]),
+    ("session-closed-loop", {"max_active_sessions": 4}, "max_concurrency", [1, 2]),
+    ("session-closed-loop", {"max_concurrency": 2}, "max_active_sessions", [2, 4]),
+    ("turn-open-loop", {"request_rate": 500, "max_pending_requests": 8}, "max_concurrency", [1, 2]),
+    ("turn-open-loop", {"max_concurrency": 2, "max_pending_requests": 8}, "request_rate", [200, 400]),
+    ("session-open-loop", {"session_rate": 500, "request_rate": 500, "max_pending_requests": 8,
                               "max_pending_sessions": 8}, "max_concurrency", [1, 2]),
-    ("multi-turn-open-loop", {"session_rate": 500, "request_rate": 500, "max_pending_requests": 8,
+    ("session-open-loop", {"session_rate": 500, "request_rate": 500, "max_pending_requests": 8,
                               "max_pending_sessions": 8}, "max_active_sessions", [1, 2]),
-    ("multi-turn-open-loop", {"session_rate": 500, "max_pending_requests": 8,
+    ("session-open-loop", {"session_rate": 500, "max_pending_requests": 8,
                               "max_pending_sessions": 8}, "request_rate", [200, 400]),
-    ("multi-turn-open-loop", {"request_rate": 500, "max_pending_requests": 8,
+    ("session-open-loop", {"request_rate": 500, "max_pending_requests": 8,
                               "max_pending_sessions": 8}, "session_rate", [200, 400]),
 ])
 @pytest.mark.parametrize("adaptive", [False, True])
@@ -397,7 +397,7 @@ async def test_missing_rule_evidence_overrides_other_rule_failure(monkeypatch):
 
 
 def test_sweep_defaults_to_three_predeclared_repetitions():
-    instance = create_registry().bind("scheduler", "single-turn-closed-loop", {
+    instance = create_registry().bind("scheduler", "turn-closed-loop", {
         "sweep": {"axis": "max_concurrency", "values": [1, 2]},
     }).plugin
     assert isinstance(instance, SchedulerBase)

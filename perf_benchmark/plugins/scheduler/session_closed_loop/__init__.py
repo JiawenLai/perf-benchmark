@@ -30,11 +30,11 @@ def _validate(settings):
 
 @register_plugin(
     stage="scheduler",
-    name="multi-turn-closed-loop",
-    description="Closed-loop multi-Turn Sessions with separate Session and HTTP limits",
+    name="session-closed-loop",
+    description="Closed-loop Sessions with sequential Turns and separate Session and HTTP limits",
     settings_parser=validate,
 )
-class MultiTurnClosedLoopScheduler(SchedulerBase):
+class SessionClosedLoopScheduler(SchedulerBase):
     expected_turns = None
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
@@ -46,11 +46,11 @@ class MultiTurnClosedLoopScheduler(SchedulerBase):
         active = cast(int, settings["max_active_sessions"])
         maximum = cast(int, settings["max_concurrency"])
         return TrialPlan(
-            "multi-turn-closed-loop",
+            "session-closed-loop",
             stop_plan(settings),
             ResourceLimits(maximum, active, active),
             LoadProfile(
-                "multi-turn-closed-loop",
+                "session-closed-loop",
                 target_concurrency=maximum,
                 max_active_sessions=active,
                 max_concurrency=maximum,
@@ -58,4 +58,4 @@ class MultiTurnClosedLoopScheduler(SchedulerBase):
         )
 
 
-__all__ = ["MultiTurnClosedLoopScheduler"]
+__all__ = ["SessionClosedLoopScheduler"]

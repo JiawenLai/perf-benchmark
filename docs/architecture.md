@@ -161,12 +161,14 @@ ID、load profile、资源限制和 comparison 不可改。Trial 结束时 Host 
 
 Scheduler Plugin 有六个显式实现。前四个组合开环/闭环负载；后两个按来源时间或依赖图重放，不配置 retry 或 cycle：
 
+`turn-*` 面向独立 Turn，每个输入 Session 必须恰好包含一个 Turn；`session-*` 面向完整会话，允许一轮或多轮，内部 Turn 严格串行。两类 Scheduler 都保留 Session 领域层级，不自动拆平数据。
+
 | Plugin | 核心配置 | 语义 |
 | --- | --- | --- |
-| `single-turn-closed-loop` | `max_concurrency` 整数或列表 | Session 并发等于 Attempt 并发；列表与 `repetitions` 产生严格串行 Trial |
-| `single-turn-open-loop` | `request_rate`、`max_pending_requests`、可选 `max_concurrency` | Session rate 等于 request rate，到达不等待请求完成 |
-| `multi-turn-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
-| `multi-turn-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
+| `turn-closed-loop` | `max_concurrency` 正整数 | Session 并发等于 Attempt 并发；`sweep.values` 与 `repetitions` 产生严格串行 Trial |
+| `turn-open-loop` | `request_rate`、`max_pending_requests`、可选 `max_concurrency` | Session rate 等于 request rate，到达不等待请求完成 |
+| `session-closed-loop` | `max_active_sessions`、`max_concurrency` | 同时维持 S 个 Session，全局最多 C 个 Attempt，同 Session Turn 严格串行 |
+| `session-open-loop` | `session_rate`、`request_rate`、两个 pending 上限，两个并发上限可选 | Session 和 Request 使用独立时钟，后续 Turn 仍服从因果关系 |
 | `trace-timeline` | `max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源时间戳回放独立单轮请求；不重试、不循环 |
 | `trace-causal` | `max_active_sessions`、`max_concurrency`、`max_pending_requests`、`time_scale`（默认 1） | 按来源依赖图预约并回放；不重试、不循环。AgentX 子代理是 SPAWN，sticky 用自己的 `correlation_id` |
 

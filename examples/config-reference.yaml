@@ -251,7 +251,9 @@ pipeline:
         # dataset_output_policy=natural 时拒绝 ignore_eos=true；它们是数据集 metadata，不是 Run 配置键。
 
   scheduler:                           # 决定负载模型、到达、并发、retry/cancel；Session 内 Turn 始终串行。
-    plugin: single-turn-closed-loop    # 必填；四个值及其专用参数见下面备选；不是旧 sweep-concurrency 名称。
+    # turn-* 调度独立 Turn，每个 Session 恰好一轮；session-* 调度完整会话，允许一轮或多轮。
+    # 两类都保留 Session 领域层级；切换 Scheduler 不会自动拆平或合并数据集中的会话。
+    plugin: turn-closed-loop    # 必填；四个值及其专用参数见下面备选；不是旧 sweep-concurrency 名称。
     settings:
       max_concurrency: 8               # 单轮闭环必填；整数 >=1，无显式上限；同时 active 的请求上限。
       repetitions: 1                   # 默认 1；整数 >=1；重复 Trial 次数；sweep 时为每个比较点重复次数。
@@ -302,7 +304,7 @@ pipeline:
 
     # ---------- 其余三种 Scheduler：替换 plugin/settings，不把专用键混到当前单轮闭环 ----------
     # A. 多轮闭环：接受任意非空 Session，真实多轮数据集中的单轮会话也可运行。
-    # plugin: multi-turn-closed-loop
+    # plugin: session-closed-loop
     # settings:
     #   max_active_sessions: 16          # 必填整数 >=1，且必须 >=max_concurrency；同时活跃会话数上限。
     #   max_concurrency: 8               # 必填整数 >=1；同时 active 的 Attempt 数上限。
@@ -311,7 +313,7 @@ pipeline:
     #   # repetitions/retry/cancel/control/continue_on_cancel/retain_partial 同通用说明，均可配置。
     #
     # B. 单轮开环：每个 Session 恰好一个 Turn；由请求到达速率驱动。
-    # plugin: single-turn-open-loop
+    # plugin: turn-open-loop
     # settings:
     #   request_rate: 5.0                # 必填有限数 >0，requests/s；重试也经过 request admission。
     #   arrival_distribution: constant   # 默认 constant；仅 constant | poisson；固定间隔或指数间隔到达。
@@ -322,7 +324,7 @@ pipeline:
     #   # 其他通用键与上面相同；此 Plugin 不接受 session_rate/max_active_sessions/max_pending_sessions。
     #
     # C. 多轮开环：会话到达与请求到达有两个独立时钟；后续 Turn 仍等待前一 Turn 结束。
-    # plugin: multi-turn-open-loop
+    # plugin: session-open-loop
     # settings:
     #   session_rate: 2.0                # 必填有限数 >0，sessions/s；新会话进入负载的目标速率。
     #   request_rate: 8.0                # 必填有限数 >0，requests/s；所有 Turn/重试的请求目标速率。

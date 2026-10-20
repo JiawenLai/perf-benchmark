@@ -45,7 +45,7 @@ pipeline:
       cache_salt_enabled: false
       max_tokens: 256
   scheduler:
-    plugin: multi-turn-open-loop
+    plugin: session-open-loop
     settings:
       session_rate: 2
       request_rate: 8

@@ -126,7 +126,7 @@ def prepare_ours(
                 "max_tokens": completion_tokens,
                 "extra_body": {"temperature": 0},
             }},
-            "scheduler": {"plugin": "single-turn-closed-loop", "settings": {
+            "scheduler": {"plugin": "turn-closed-loop", "settings": {
                 "max_concurrency": concurrency,
             }},
             "metrics": {"plugin": "standard", "settings": {}},

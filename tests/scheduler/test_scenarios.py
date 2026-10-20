@@ -16,7 +16,7 @@ from perf_benchmark.plugins import create_registry
 
 def strategy(settings, *, seed=0):
     plugin = create_registry().bind(
-        "scheduler", "single-turn-closed-loop", {"max_concurrency": 1, **settings},
+        "scheduler", "turn-closed-loop", {"max_concurrency": 1, **settings},
     ).plugin
     assert isinstance(plugin, SchedulerBase)
     return plugin.create_strategy(next(iter(plugin.trial_plans())), perf_counter_ns(), seed=seed)
@@ -158,7 +158,7 @@ def test_cycle_occurrences_draw_independently_without_reading_dataset_metadata()
 
 
 def test_shared_seed_keeps_poisson_arrivals_independent_of_scenario_draws():
-    plugin = create_registry().bind("scheduler", "single-turn-open-loop", {
+    plugin = create_registry().bind("scheduler", "turn-open-loop", {
         "request_rate": 10, "max_pending_requests": 100,
         "arrival_distribution": "poisson",
         "retry": {"on_status": ["succeeded"], "probability": 0.4, "max_attempts": 2},
@@ -212,10 +212,10 @@ def test_invalid_triggers_and_retry_statuses_fail_at_configuration(settings):
 
 
 @pytest.mark.parametrize("name,settings", [
-    ("single-turn-closed-loop", {"max_concurrency": 1}),
-    ("single-turn-open-loop", {"request_rate": 1, "max_pending_requests": 2}),
-    ("multi-turn-closed-loop", {"max_concurrency": 1, "max_active_sessions": 2}),
-    ("multi-turn-open-loop", {"session_rate": 1, "request_rate": 2,
+    ("turn-closed-loop", {"max_concurrency": 1}),
+    ("turn-open-loop", {"request_rate": 1, "max_pending_requests": 2}),
+    ("session-closed-loop", {"max_concurrency": 1, "max_active_sessions": 2}),
+    ("session-open-loop", {"session_rate": 1, "request_rate": 2,
                               "max_pending_requests": 2, "max_pending_sessions": 2}),
 ])
 def test_all_scheduler_plugins_use_the_same_probability_policy(name, settings):

@@ -28,12 +28,12 @@ default 0.95 对齐。可运行示例把两边都显式写成 0.95，数值与�
 
 ## 可选 plateau 发压
 
-只加在有 `target_concurrency` 的闭环 Scheduler 上（`single-turn-closed-loop`、`multi-turn-closed-loop`）。
+只加在有 `target_concurrency` 的闭环 Scheduler 上（`turn-closed-loop`、`session-closed-loop`）。
 省略整个 `plateau` 时，发压与原来相同。稳态窗口仍用 `metrics.steady.min_ratio`，默认 0.95。
 
 ```yaml
 scheduler:
-  plugin: single-turn-closed-loop
+  plugin: turn-closed-loop
   settings:
     max_concurrency: 8
     stop: {duration_s: 120}     # 从 Trial 起点算的硬上限，可省略

@@ -281,17 +281,17 @@ def test_request_rate_selects_production_open_loop_plan(tmp_path):
     args.concurrency = args.concurrency[0]
     ctx = BENCH.context(tmp_path, Run(name="open-loop fixture"), args, "http://127.0.0.1:8000")
     plan, = ctx.binding("scheduler").plugin.trial_plans()
-    assert plan.load_profile.mode == "single-turn-open-loop"
+    assert plan.load_profile.mode == "turn-open-loop"
     assert plan.load_profile.target_request_rate == 100
     assert plan.resources.ready_capacity == plan.resources.max_pending_requests == 8
     ctx.payloads.close()
 
 
 async def test_full_client_uses_scheduler_strategy_factory(monkeypatch):
-    from perf_benchmark.plugins.scheduler.single_turn_open_loop import SingleTurnOpenLoopScheduler
+    from perf_benchmark.plugins.scheduler.turn_open_loop import TurnOpenLoopScheduler
 
     strategies = []
-    original = SingleTurnOpenLoopScheduler.create_strategy
+    original = TurnOpenLoopScheduler.create_strategy
 
     def create_strategy(self, *args, **kwargs):
         strategy = original(self, *args, **kwargs)
@@ -308,7 +308,7 @@ async def test_full_client_uses_scheduler_strategy_factory(monkeypatch):
         assert strategies[0].attempts.clock is strategies[0].session_clock
         raise EngineBoundary
 
-    monkeypatch.setattr(SingleTurnOpenLoopScheduler, "create_strategy", create_strategy)
+    monkeypatch.setattr(TurnOpenLoopScheduler, "create_strategy", create_strategy)
     monkeypatch.setattr(BENCH, "ExecutionEngine", engine_boundary)
     args = BENCH.argument_parser().parse_args(["--scenario", "full", "--request-rate", "1000", "--concurrency", "64"])
     args.concurrency = args.concurrency[0]

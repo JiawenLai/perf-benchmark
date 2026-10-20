@@ -474,7 +474,7 @@ def context(root, run, args, url):
         ),
         "scheduler": registry.bind(
             "scheduler",
-            "single-turn-open-loop" if args.request_rate is not None else "single-turn-closed-loop",
+            "turn-open-loop" if args.request_rate is not None else "turn-closed-loop",
             {
                 "max_concurrency": args.concurrency,
                 **({"request_rate": args.request_rate, "max_pending_requests": args.concurrency}

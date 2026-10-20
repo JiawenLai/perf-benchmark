@@ -265,8 +265,9 @@ Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin
 
 #### 全局概率重发与取消
 
-单轮 Scheduler 严格要求每个 Session 一个 Turn；多轮 Scheduler 接受任意非空 Session，
-包括真实会话集中的单轮会话。同一 Session 的 Turn 仍严格串行，不要求不同 Session 的轮数相同。
+`turn-closed-loop` / `turn-open-loop` 调度独立 Turn，严格要求每个 Session 一个 Turn，不自动拆平多轮会话。
+`session-closed-loop` / `session-open-loop` 调度完整 Session，接受任意非空 Session，包括单轮会话。
+同一 Session 的 Turn 仍严格串行，不要求不同 Session 的轮数相同；名称不改变 `Run -> Trial -> Session -> Turn` 层级。
 
 四个 Scheduler Plugin 共用全局 `settings.retry` / `settings.cancel`，不解析数据集场景字段、
 不注入 HTTP header，也不通过 Hook 改变请求控制。两者独立选择 `model`，当前只接受
@@ -278,7 +279,7 @@ Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin
 seed: 42
 pipeline:
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 10
       retry:
@@ -543,7 +544,7 @@ Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于�
 线性提高到两倍，之后保持两倍；两个开环时钟各按自身初始速率变化。实现按积分速率求解
 下次绝对到达时刻，因此跨 ramp 终点不会丢失间隔面积。上述设置写入 typed LoadProfile。
 
-`single-turn-open-loop` 的 `prefetch` 默认 `0`，按身份返回数据集，不在测量时钟前缓冲。
+`turn-open-loop` 的 `prefetch` 默认 `0`，按身份返回数据集，不在测量时钟前缓冲。
 正整数 N 按 request node 缓冲，跨过 N 的 graph 整图保留；`all` / `-1` 只物化有限数据集，
 无限源或 `on_exhausted: cycle` 且没有 `session_count` 的运行在迭代前拒绝；`start` 只取
 启动并发，不走完无限迭代器。`sweep.kind: guidellm` 的 throughput 与插值 constant 步继承

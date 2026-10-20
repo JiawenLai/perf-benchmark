@@ -43,7 +43,7 @@ pipeline:
       cache_salt_enabled: false
       max_tokens: 256
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       sweep:
         axis: max_concurrency

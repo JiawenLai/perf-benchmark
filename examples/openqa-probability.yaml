@@ -38,7 +38,7 @@ pipeline:
       extra_body:
         think: false
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 2
       stop: {session_count: 10}

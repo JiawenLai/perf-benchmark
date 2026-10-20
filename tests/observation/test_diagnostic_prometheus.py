@@ -101,8 +101,8 @@ async def test_harness_retains_samples_and_failed_round_when_target_copy_fails(t
     from types import SimpleNamespace
 
     from benchmarks import observation_diagnostics as harness
-    from perf_benchmark.plugins.scheduler.single_turn_open_loop import (
-        SingleTurnOpenLoopScheduler, validate,
+    from perf_benchmark.plugins.scheduler.turn_open_loop import (
+        TurnOpenLoopScheduler, validate,
     )
 
     args = SimpleNamespace(output=tmp_path, request_rate=100, concurrency=32, chunks=8,
@@ -135,7 +135,7 @@ async def test_harness_retains_samples_and_failed_round_when_target_copy_fails(t
     assert json.loads((directory / "summary.json").read_text()) == record
     assert any("CalledProcessError" in error for error in record["errors"])
     settings = json.loads((directory / "run.yaml").read_text())["pipeline"]["scheduler"]["settings"]
-    requirements = next(SingleTurnOpenLoopScheduler(validate(settings)).trial_plans()).validity_requirements
+    requirements = next(TurnOpenLoopScheduler(validate(settings)).trial_plans()).validity_requirements
     assert requirements.min_duration_s == 20
     assert requirements.max_scheduler_lag_ms == 10
     assert requirements.load_tolerance_ratio == .05

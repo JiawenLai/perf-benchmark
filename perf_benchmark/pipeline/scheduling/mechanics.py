@@ -464,12 +464,8 @@ class StandardTurnStrategy:
         return NextTurn(proceed, bool(self.settings["retain_partial"]))
 
     def demand_limited(self) -> bool:
-        clocks = {
-            id(clock): clock
-            for clock in (self.session_clock, self.attempts.clock)
-            if clock is not None
-        }
-        return any(clock.late_arrivals for clock in clocks.values())
+        clocks = (self.session_clock, self.attempts.clock)
+        return any(clock is not None and clock.late_arrivals for clock in clocks)
 
 
 async def run_workload(

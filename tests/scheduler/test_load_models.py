@@ -106,7 +106,7 @@ def _plugin(name, settings):
     return plugin
 
 
-async def test_single_turn_closed_loop_merges_serial_sweep():
+async def test_turn_closed_loop_merges_serial_sweep():
     settings = {
         "sweep": {"axis": "max_concurrency", "values": [1, 3]},
         "repetitions": 2,
@@ -114,7 +114,7 @@ async def test_single_turn_closed_loop_merges_serial_sweep():
         "on_exhausted": "error",
     }
     trials = _Trials(4)
-    await _plugin("single-turn-closed-loop", settings).schedule(trials, _ctx())
+    await _plugin("turn-closed-loop", settings).schedule(trials, _ctx())
 
     assert [plan.repetition.index for plan in trials.plans] == [1, 2, 1, 2]
     assert [plan.load_profile.max_concurrency for plan in trials.plans] == [1, 1, 3, 3]
@@ -122,7 +122,7 @@ async def test_single_turn_closed_loop_merges_serial_sweep():
 
 
 @pytest.mark.parametrize("turns", [1, 2, 7])
-async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_limit(turns):
+async def test_session_closed_loop_separates_active_sessions_from_attempt_limit(turns):
     settings = {
         "max_active_sessions": 100,
         "max_concurrency": 10,
@@ -130,7 +130,7 @@ async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_lim
         "on_exhausted": "error",
     }
     trials = _Trials(100, turns=turns, delay=0.01)
-    await _plugin("multi-turn-closed-loop", settings).schedule(trials, _ctx())
+    await _plugin("session-closed-loop", settings).schedule(trials, _ctx())
 
     assert trials.maximum == 100
     assert trials.plans[0].load_profile.max_active_sessions == 100
@@ -138,7 +138,7 @@ async def test_multi_turn_closed_loop_separates_active_sessions_from_attempt_lim
 
 
 @pytest.mark.parametrize("turns", [2, 5])
-async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(turns):
+async def test_session_open_loop_schedules_both_rates_and_reports_final_fact(turns):
     settings = {
         "session_rate": 200,
         "request_rate": 100,
@@ -151,7 +151,7 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
     }
     trials = _Trials(3, turns=turns, delay=0, execute_attempts=True)
 
-    await _plugin("multi-turn-open-loop", settings).schedule(trials, _ctx())
+    await _plugin("session-open-loop", settings).schedule(trials, _ctx())
 
     (plan,) = trials.plans
     assert plan.load_profile.target_session_rate == 200
@@ -186,20 +186,20 @@ async def test_multi_turn_open_loop_schedules_both_rates_and_reports_final_fact(
 
 def test_registry_exposes_explicit_scheduler_plugins():
     assert create_registry().names("scheduler") == (
-        "multi-turn-closed-loop",
-        "multi-turn-open-loop",
-        "single-turn-closed-loop",
-        "single-turn-open-loop",
+        "session-closed-loop",
+        "session-open-loop",
         "trace-causal",
         "trace-timeline",
+        "turn-closed-loop",
+        "turn-open-loop",
     )
 
 
 @pytest.mark.parametrize("name,settings,turns", [
-    ("single-turn-closed-loop", {"max_concurrency": 1}, 2),
-    ("single-turn-open-loop", {"request_rate": 10, "max_pending_requests": 2}, 3),
-    ("multi-turn-closed-loop", {"max_active_sessions": 1, "max_concurrency": 1}, 0),
-    ("multi-turn-open-loop", {"session_rate": 10, "request_rate": 10,
+    ("turn-closed-loop", {"max_concurrency": 1}, 2),
+    ("turn-open-loop", {"request_rate": 10, "max_pending_requests": 2}, 3),
+    ("session-closed-loop", {"max_active_sessions": 1, "max_concurrency": 1}, 0),
+    ("session-open-loop", {"session_rate": 10, "request_rate": 10,
                               "max_pending_sessions": 2, "max_pending_requests": 2}, 0),
 ])
 async def test_schedulers_reject_invalid_session_shapes(name, settings, turns):
@@ -210,11 +210,11 @@ async def test_schedulers_reject_invalid_session_shapes(name, settings, turns):
 @pytest.mark.parametrize(
     "name,settings",
     [
-        ("single-turn-closed-loop", {"max_concurrency": 1}),
-        ("single-turn-open-loop", {"request_rate": 1, "max_pending_requests": 1}),
-        ("multi-turn-closed-loop", {"max_active_sessions": 2, "max_concurrency": 1}),
+        ("turn-closed-loop", {"max_concurrency": 1}),
+        ("turn-open-loop", {"request_rate": 1, "max_pending_requests": 1}),
+        ("session-closed-loop", {"max_active_sessions": 2, "max_concurrency": 1}),
         (
-            "multi-turn-open-loop",
+            "session-open-loop",
             {
                 "session_rate": 1,
                 "request_rate": 1,
@@ -234,12 +234,12 @@ def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings)
     "name,settings,message",
     [
         (
-            "single-turn-closed-loop",
+            "turn-closed-loop",
             {"max_concurrency": 1, "on_exhausted": "cycle"},
             "explicit stop",
         ),
         (
-            "single-turn-open-loop",
+            "turn-open-loop",
             {
                 "request_rate": 1,
                 "max_pending_requests": 1,
@@ -250,7 +250,7 @@ def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings)
             "max_concurrency",
         ),
         (
-            "multi-turn-closed-loop",
+            "session-closed-loop",
             {
                 "max_active_sessions": 2,
                 "max_concurrency": 3,
@@ -260,7 +260,7 @@ def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings)
             "greater",
         ),
         (
-            "multi-turn-open-loop",
+            "session-open-loop",
             {
                 "session_rate": 1,
                 "request_rate": 1,
@@ -272,7 +272,7 @@ def test_all_scheduler_plugins_allow_selector_sized_default_stop(name, settings)
             "exactly one",
         ),
         (
-            "single-turn-closed-loop",
+            "turn-closed-loop",
             {"max_concurrency": 1, "mystery": True},
             "unknown scheduler settings",
         ),
@@ -378,7 +378,7 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
         StopPlan(duration_s=0.01),
         ResourceLimits(1, 1, 1),
         LoadProfile(
-            "multi-turn-closed-loop",
+            "session-closed-loop",
             target_concurrency=1,
             max_active_sessions=1,
             max_concurrency=1,
@@ -405,7 +405,7 @@ async def test_duration_stops_retry_at_deadline_without_discarding_failed_attemp
     assert control.stop_reason == "duration_elapsed"
 
 
-@pytest.mark.parametrize("mode", ["single-turn-open-loop", "external-bursty-model"])
+@pytest.mark.parametrize("mode", ["turn-open-loop", "external-bursty-model"])
 @pytest.mark.parametrize("reuse", [False, True])
 async def test_arrival_reuse_is_explicit_policy_independent_of_mode(mode, reuse):
     plan = TrialPlan("custom", StopPlan(session_count=1), ResourceLimits(2, 2, 2),
@@ -426,7 +426,7 @@ async def test_arrival_reuse_is_explicit_policy_independent_of_mode(mode, reuse)
 async def test_scheduler_base_uses_plugin_strategy_factory():
     from dataclasses import replace
 
-    original = _plugin("single-turn-closed-loop", {"max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"})
+    original = _plugin("turn-closed-loop", {"max_concurrency": 1, "stop": {"session_count": 2}, "on_exhausted": "error"})
     plan = replace(next(iter(original.trial_plans())), load_profile=LoadProfile(
         "external-model", max_active_sessions=1, max_concurrency=1, target_concurrency=1))
     selected = []
@@ -481,7 +481,7 @@ def test_linear_ramp_follows_elapsed_time_and_integrated_rate(end):
 async def test_cancellation_interrupts_long_arrival_wait_without_admission():
     token = CancellationToken()
     trial = _Trials(10, delay=0)
-    scheduler = _plugin('single-turn-open-loop', {
+    scheduler = _plugin('turn-open-loop', {
         'request_rate': 0.001, 'max_concurrency': 1, 'max_pending_requests': 1,
     })
     task = asyncio.create_task(scheduler.schedule(trial, SchedulerContext(token)))
@@ -511,7 +511,7 @@ class _TrackedEvent(asyncio.Event):
 async def test_workload_owns_one_guard_per_event_and_releases_both(stop_early):
     token, trial = CancellationToken(), _Trials(3, delay=0)
     token._event = cancellation = _TrackedEvent()
-    scheduler = _plugin("single-turn-open-loop", {
+    scheduler = _plugin("turn-open-loop", {
         "request_rate": .001 if stop_early else 1000,
         "max_concurrency": 1, "max_pending_requests": 1,
     })
@@ -536,7 +536,7 @@ async def test_workload_attempt_overflow_interrupts_arrival_but_drains_accepted_
     from perf_benchmark.pipeline.contracts.scheduler import SchedulingStopped
 
     trial, waiting, completed = _Trials(2, delay=0), asyncio.Event(), []
-    scheduler = _plugin("single-turn-open-loop", {
+    scheduler = _plugin("turn-open-loop", {
         "request_rate": .001, "max_concurrency": 1, "max_pending_requests": 1,
     })
     plan = next(iter(scheduler.trial_plans()))
@@ -579,7 +579,7 @@ async def test_workload_attempt_overflow_interrupts_arrival_but_drains_accepted_
 async def test_workload_cancel_guard_does_not_interrupt_full_queue_stop_delivery():
     token, trial = CancellationToken(), _Trials(1, delay=0)
     blocked, release, cancelled = asyncio.Event(), asyncio.Event(), []
-    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    scheduler = _plugin("turn-closed-loop", {"max_concurrency": 1})
     plan = next(iter(scheduler.trial_plans()))
     strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
 
@@ -614,7 +614,7 @@ async def test_workload_external_cancel_does_not_send_stop_to_cancelled_workers(
     third, closed = asyncio.Event(), asyncio.Event()
     token = CancellationToken()
     token._event = cancellation = _TrackedEvent()
-    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    scheduler = _plugin("turn-closed-loop", {"max_concurrency": 1})
     plan = next(iter(scheduler.trial_plans()))
     strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
     strategy.attempts.failed = failure = _TrackedEvent()
@@ -680,7 +680,7 @@ async def test_workload_joins_guard_cleanup_under_repeated_external_cancel():
 
     token = CancellationToken()
     token._event = SlowGuard()
-    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    scheduler = _plugin("turn-closed-loop", {"max_concurrency": 1})
     plan = next(iter(scheduler.trial_plans()))
     strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
     runner = SimpleNamespace(run=AsyncMock(), cancel=AsyncMock(), worker_started=AsyncMock(),
@@ -706,7 +706,7 @@ async def test_workload_guard_stop_keeps_producer_cancellable_during_worker_fail
 
     third, fail_worker = asyncio.Event(), asyncio.Event()
     token = CancellationToken()
-    scheduler = _plugin("single-turn-closed-loop", {"max_concurrency": 1})
+    scheduler = _plugin("turn-closed-loop", {"max_concurrency": 1})
     plan = next(iter(scheduler.trial_plans()))
     strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
     primary = ValueError("writer rejected active Session")

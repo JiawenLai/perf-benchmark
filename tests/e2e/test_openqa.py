@@ -85,7 +85,7 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
         }
     sweep["validity"] = {"min_duration_s": 0.000001, "max_scheduler_lag_ms": 10000, "load_tolerance_ratio": 0.99}
     config["pipeline"]["scheduler"] = {
-        "plugin": "single-turn-closed-loop",
+        "plugin": "turn-closed-loop",
         "settings": {
             "sweep": sweep, "repetitions": 2,
             "stop": {"session_count": 10}, "on_exhausted": "error",

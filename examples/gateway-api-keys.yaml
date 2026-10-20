@@ -40,7 +40,7 @@ pipeline:
       cache_salt_enabled: false
       max_tokens: 64
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 4
       stop:

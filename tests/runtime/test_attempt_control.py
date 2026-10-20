@@ -41,7 +41,7 @@ def _trial_plan() -> TrialPlan:
             max_pending_requests=8,
         ),
         LoadProfile(
-            mode="multi-turn-closed-loop",
+            mode="session-closed-loop",
             target_concurrency=1,
             max_active_sessions=1,
             max_concurrency=1,
@@ -70,7 +70,7 @@ async def execution(
     run.prepare()
     run.start()
     ctx = run_context("scheduler", settings, run)
-    trial = Trial(parameters={"load_profile": {"mode": "multi-turn-closed-loop"}}, id="trial-fixture-73")
+    trial = Trial(parameters={"load_profile": {"mode": "session-closed-loop"}}, id="trial-fixture-73")
     run.register_trial(trial)
     trial.start()
     turns = []

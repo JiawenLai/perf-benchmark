@@ -10,7 +10,7 @@
 ```yaml
 pipeline:
   scheduler:
-    plugin: multi-turn-closed-loop
+    plugin: session-closed-loop
     settings:
       max_active_sessions: 256
       stop: {duration_s: 60}
@@ -116,10 +116,10 @@ Session 指标沿用各自既有 cohort。overall 的边界遵循正式测量窗
 
 | Scheduler | 可扫描的轴 |
 | --- | --- |
-| single-turn-closed-loop | max_concurrency |
-| multi-turn-closed-loop | max_concurrency、max_active_sessions |
-| single-turn-open-loop | request_rate、max_concurrency |
-| multi-turn-open-loop | session_rate、request_rate、max_concurrency、max_active_sessions |
+| turn-closed-loop | max_concurrency |
+| session-closed-loop | max_concurrency、max_active_sessions |
+| turn-open-loop | request_rate、max_concurrency |
+| session-open-loop | session_rate、request_rate、max_concurrency、max_active_sessions |
 
 一次只改一个轴，其余参数固定。multi-turn 闭环全范围必须满足活跃 Session 上限不小于请求并发。
 速率轴可用小数，max_* 轴使用正整数。values 与 search 互斥；固定点模式执行全部点，普通 SLO

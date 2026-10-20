@@ -417,6 +417,43 @@ async def test_abandoned_trial_releases_undelivered_exports():
     store.close()
 
 
+async def test_closing_one_native_session_keeps_other_session_running():
+    entered = {name: asyncio.Event() for name in ("first", "second")}
+    release = asyncio.Event()
+
+    async def complete(request):
+        entered[request.match_info["session"]].set()
+        await release.wait()
+        return web.json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    app = web.Application()
+    app.router.add_post("/{session}", complete)
+    async with TestServer(app) as server:
+        trial = _native.create_trial("openai-chat")
+        handles = {
+            name: trial.submit(
+                _native.PreparedBody((), 0),
+                command(url=str(server.make_url(f"/{name}")), session_id=name),
+            )
+            for name in entered
+        }
+        try:
+            async with asyncio.timeout(3):
+                await asyncio.gather(*(event.wait() for event in entered.values()))
+                await trial.close_session("first")
+                assert (await handles["first"].result()).status == "cancelled"
+                assert handles["first"].settled_done
+                assert not handles["second"].result().done()
+                assert not trial.closed
+                release.set()
+                assert (await handles["second"].result()).status == "succeeded"
+                await handles["second"].settled()
+        finally:
+            release.set()
+            await trial.close()
+        assert trial.finished
+
+
 async def test_native_start_notification_matches_independent_result():
     trial = _native.create_trial('openai-chat')
     handle = trial.submit(_native.PreparedBody((), 0), command(notify_start=True))

@@ -218,7 +218,7 @@ async def test_request_cards_receive_persisted_metrics_and_usage_in_one_page(sto
         assert first["metrics"] == detail["items"][0]["metrics"]
 
 
-@pytest.mark.parametrize("mode", ["single-turn-closed-loop", "single-turn-open-loop"])
+@pytest.mark.parametrize("mode", ["turn-closed-loop", "turn-open-loop"])
 async def test_trials_expose_stored_load_axes_and_validity_without_reading_names(store, mode):
     from dataclasses import asdict
 
@@ -228,7 +228,7 @@ async def test_trials_expose_stored_load_axes_and_validity_without_reading_names
     from perf_benchmark.pipeline.contracts.sweep import TrialValidity
 
     root, _, sink, run, trial = store
-    closed_loop = mode == "single-turn-closed-loop"
+    closed_loop = mode == "turn-closed-loop"
     profile = (LoadProfile(mode, target_concurrency=4, max_concurrency=4)
                if closed_loop else LoadProfile(mode, target_request_rate=12.5, max_concurrency=4,
                                                ramp_duration_s=20, ramp_end_multiplier=2))

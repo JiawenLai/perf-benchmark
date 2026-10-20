@@ -27,7 +27,7 @@ pipeline:
       timeout_seconds: 60
       max_tokens: 50
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 1
       stop:

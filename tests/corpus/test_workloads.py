@@ -509,7 +509,7 @@ def benchmark_config(dataset, database, endpoint, model_name="mock"):
     return {"name": "offline-workload-e2e", "logging": {"level": "WARNING"}, "pipeline": {
         **prepared_source(dataset), "selector": {"plugin": "all"},
         "executor": {"plugin": "openai-chat", "settings": {"base_url": endpoint, "model": model_name}},
-        "scheduler": {"plugin": "multi-turn-closed-loop", "settings": {
+        "scheduler": {"plugin": "session-closed-loop", "settings": {
             "max_active_sessions": 2, "max_concurrency": 2,
             "stop": {"session_count": 4}, "on_exhausted": "error",
         }},
@@ -628,7 +628,7 @@ def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_
                      "metadata": {"dataset_output_policy": "fixed", "dataset_tokenizer_fingerprint": "model", "execution_fingerprint": observations.get("execution", "same")},
                      "usage": {"prompt_tokens": 12, "completion_tokens": 8}, "measurements": {"request": {"finish_reason": "length"}}}]
         def trials(self, run_id):
-            return [{"trial_id": f"trial-{self.index}-{ordinal}", "parameters": {"max_concurrency": observations.get("max_concurrency", 2)}, "metadata": {"scheduler_plugin": "single-turn-closed-loop", "scheduler_fingerprint": "same"}}
+            return [{"trial_id": f"trial-{self.index}-{ordinal}", "parameters": {"max_concurrency": observations.get("max_concurrency", 2)}, "metadata": {"scheduler_plugin": "turn-closed-loop", "scheduler_fingerprint": "same"}}
                     for ordinal in range(observations.get("trial_count", 1))]
         def metric_points(self, run_id, *, scope, scope_id, window):
             assert observations.get("trial_count", 1) == 1, "must not choose an arbitrary trial"
@@ -637,7 +637,7 @@ def test_performance_comparison_requires_observed_conditions_and_repetition(tmp_
             return {name: {"unit": "unit", "formula_version": "v1", "statistics": {statistic: value}, "statistic_metadata": {statistic: {"availability": observations.get("availability", "available")}}}
                     for name, statistic, value in (("ttft", "am", 10), ("tpot", "am", 3), ("e2e", "am", 40), ("workload_rps", "value", 20), ("success_rate", "value", 1))}
     monkeypatch.setattr(comparison, "SQLiteResultReader", Reader)
-    conditions = {"deployment": "fixed", "scheduler": "single-turn-closed-loop", "max_concurrency": 2, "output_policy": "fixed", "cache_state": "verified-disabled"}
+    conditions = {"deployment": "fixed", "scheduler": "turn-closed-loop", "max_concurrency": 2, "output_policy": "fixed", "cache_state": "verified-disabled"}
     runs = [{"side": side, "sqlite": f"{index}.db", "conditions": conditions, "conditions_verified": True}
             for index, side in enumerate(("real", "generated", "generated", "real", "real", "generated"))]
     result = comparison.compare_performance(runs, tmp_path)
@@ -739,7 +739,7 @@ def test_full_shared_prefix_repeats_once_per_group(tmp_path, model):
 def test_prefix_examples_use_the_sequential_plan():
     from pathlib import Path
     from perf_benchmark.corpus.synthetic import sequential_prefix_plan
-    from perf_benchmark.plugins.scheduler.single_turn_closed_loop import validate
+    from perf_benchmark.plugins.scheduler.turn_closed_loop import validate
 
     root = Path(__file__).resolve().parents[2]
     recipe = read_yaml(root / "examples/corpus/prefix-hit-rate.yaml")

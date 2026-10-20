@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
 )
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
 from perf_benchmark.plugins import register_plugin
-from perf_benchmark.plugins.scheduler.single_turn_open_loop.guidellm import (
+from perf_benchmark.plugins.scheduler.turn_open_loop.guidellm import (
     GuidellmBaselineStrategy,
     apply_prefetch,
     open_sessions,
@@ -45,11 +45,11 @@ def _validate(settings):
 
 @register_plugin(
     stage="scheduler",
-    name="single-turn-open-loop",
-    description="Rate-driven single-Turn Sessions with an optional concurrency cap",
+    name="turn-open-loop",
+    description="Rate-driven independent Turns in one-Turn Sessions with an optional concurrency cap",
     settings_parser=validate,
 )
-class SingleTurnOpenLoopScheduler(SchedulerBase):
+class TurnOpenLoopScheduler(SchedulerBase):
     expected_turns = 1
 
     def validate_metrics(self, metrics) -> None:
@@ -96,7 +96,7 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
                 pending,
             ),
             LoadProfile(
-                "single-turn-open-loop",
+                "turn-open-loop",
                 arrival_distribution=settings["arrival_distribution"],
                 gamma_shape=settings.get("gamma_shape"),
                 ramp_duration_s=settings.get("arrival_ramp", {}).get("duration_s"),
@@ -109,4 +109,4 @@ class SingleTurnOpenLoopScheduler(SchedulerBase):
         )
 
 
-__all__ = ["SingleTurnOpenLoopScheduler"]
+__all__ = ["TurnOpenLoopScheduler"]

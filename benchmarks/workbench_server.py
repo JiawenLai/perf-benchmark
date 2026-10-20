@@ -43,7 +43,7 @@ def control_fixture(port):
         'normalization': {'plugin': 'openqa', 'settings': {'tokenizer_path': str(root / 'tokenizer')}},
         'selector': {'plugin': 'all', 'settings': {}},
         'executor': {'plugin': 'openai-chat', 'settings': {'base_url': f'http://127.0.0.1:{port}/control-test', 'model': 'fixture', 'stream': False, 'max_tokens': 8}},
-        'scheduler': {'plugin': 'single-turn-closed-loop', 'settings': {'max_concurrency': 1, 'stop': {'session_count': 1}, 'on_exhausted': 'error'}},
+        'scheduler': {'plugin': 'turn-closed-loop', 'settings': {'max_concurrency': 1, 'stop': {'session_count': 1}, 'on_exhausted': 'error'}},
         'metrics': {'plugin': 'standard', 'settings': {}},
         'saver': {'plugin': 'sqlite', 'settings': {'path': str(results / 'unused.sqlite')}},
         'exporter': {}}}

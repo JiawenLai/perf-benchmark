@@ -9,7 +9,7 @@ runs:
     conditions_verified: false
     conditions: &conditions
       deployment: verified-model-and-server-revision
-      scheduler: single-turn-closed-loop
+      scheduler: turn-closed-loop
       max_concurrency: 2
       output_policy: fixed
       cache_state: prefix-caching-disabled-verified-by-operator

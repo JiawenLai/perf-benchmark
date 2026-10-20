@@ -25,7 +25,7 @@ pipeline:
       verify_ssl: false
       max_tokens: 512
   scheduler:
-    plugin: multi-turn-closed-loop
+    plugin: session-closed-loop
     settings: {max_active_sessions: 1, max_concurrency: 1, stop: {session_count: 1}, on_exhausted: error}
   metrics:
     plugin: standard

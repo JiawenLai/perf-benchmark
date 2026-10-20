@@ -31,7 +31,7 @@ pipeline:
       cache_salt_enabled: false
       extra_body: {temperature: 0}
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 1
       stop: {session_count: 100}

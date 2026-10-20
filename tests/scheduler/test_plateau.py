@@ -105,7 +105,7 @@ def test_plateau_defaults_and_rejects_out_of_range_pressure():
 
 def test_closed_loop_plateau_uses_ceil_of_95_percent_concurrency():
     plugin = _plugin(
-        "single-turn-closed-loop",
+        "turn-closed-loop",
         {
             "max_concurrency": 10,
             "stop": {"duration_s": 60},
@@ -121,7 +121,7 @@ def test_closed_loop_plateau_uses_ceil_of_95_percent_concurrency():
 
 def test_open_loop_plateau_requires_target_concurrency():
     plugin = _plugin(
-        "single-turn-open-loop",
+        "turn-open-loop",
         {
             "request_rate": 1,
             "max_pending_requests": 1,
@@ -150,7 +150,7 @@ def _plateau_strategy(now, *, duration_s=120.0, pressure_s=15.0, concurrency=2):
         StopPlan(duration_s=duration_s, on_exhausted="cycle"),
         ResourceLimits(concurrency, concurrency, concurrency),
         LoadProfile(
-            "single-turn-closed-loop",
+            "turn-closed-loop",
             target_concurrency=concurrency,
             max_active_sessions=concurrency,
             max_concurrency=concurrency,
@@ -196,7 +196,7 @@ async def test_plateau_hold_stops_offering_before_the_dataset_ends(monkeypatch):
     now = {"ns": 5_000_000_000}
     monkeypatch.setattr(mechanics, "perf_counter_ns", lambda: now["ns"])
     plugin = _plugin(
-        "single-turn-closed-loop",
+        "turn-closed-loop",
         {
             "max_concurrency": 1,
             "stop": {"session_count": 20},
@@ -241,7 +241,7 @@ async def test_plateau_hold_stops_offering_before_the_dataset_ends(monkeypatch):
 
 async def test_execute_plan_records_plateau_without_changing_unrelated_plans():
     plugin = _plugin(
-        "single-turn-closed-loop",
+        "turn-closed-loop",
         {
             "max_concurrency": 1,
             "stop": {"duration_s": 30},

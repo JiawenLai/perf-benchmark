@@ -16,7 +16,7 @@ async def test_trial_preparation_failure_or_cancel_prevents_formal_requests(tmp_
         'normalization': {'plugin':'embedding', 'settings': {'tokenizer_path':str(tokenizer_path)}},
         'selector': {'plugin':'all', 'settings':{}},
         'executor': {'plugin':'openai-embeddings', 'settings': {'base_url':'http://127.0.0.1:1', 'model':'model'}},
-        'scheduler': {'plugin':'single-turn-closed-loop', 'settings': {'max_concurrency':1}},
+        'scheduler': {'plugin':'turn-closed-loop', 'settings': {'max_concurrency':1}},
         'metrics': {'plugin':'standard', 'settings':{}},
         'saver': {'plugin':'sqlite', 'settings': {'path':str(database)}}, 'exporter':{},
     }}

@@ -42,7 +42,7 @@ pipeline:
       cache_salt_enabled: false
       max_tokens: 256
   scheduler:
-    plugin: single-turn-open-loop
+    plugin: turn-open-loop
     settings:
       request_rate: 5
       arrival_distribution: constant

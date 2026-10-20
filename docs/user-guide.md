@@ -393,10 +393,10 @@ loader -> normalization -> selector -> executor
 
 | 需求 | Plugin | 主要配置 |
 | --- | --- | --- |
-| 单轮固定并发 | `single-turn-closed-loop` | `max_concurrency` |
-| 多轮固定并发 | `multi-turn-closed-loop` | `max_active_sessions`, `max_concurrency` |
-| 单轮固定到达率 | `single-turn-open-loop` | `request_rate` |
-| 多轮会话/请求双速率 | `multi-turn-open-loop` | `session_rate`, `request_rate` |
+| 单轮固定并发 | `turn-closed-loop` | `max_concurrency` |
+| 多轮固定并发 | `session-closed-loop` | `max_active_sessions`, `max_concurrency` |
+| 单轮固定到达率 | `turn-open-loop` | `request_rate` |
+| 多轮会话/请求双速率 | `session-open-loop` | `session_rate`, `request_rate` |
 
 新用户应先使用固定并发。Sweep、自适应 SLO 搜索、概率重试/取消、开环和多轮都应在基础 Run 成功后再开启。
 

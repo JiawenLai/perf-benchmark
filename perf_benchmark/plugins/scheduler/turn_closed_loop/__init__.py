@@ -31,11 +31,11 @@ def _validate(settings):
 
 @register_plugin(
     stage="scheduler",
-    name="single-turn-closed-loop",
-    description="Closed-loop single-Turn Sessions with bounded HTTP concurrency",
+    name="turn-closed-loop",
+    description="Closed-loop independent Turns in one-Turn Sessions with bounded HTTP concurrency",
     settings_parser=validate,
 )
-class SingleTurnClosedLoopScheduler(SchedulerBase):
+class TurnClosedLoopScheduler(SchedulerBase):
     expected_turns = 1
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
@@ -48,10 +48,10 @@ class SingleTurnClosedLoopScheduler(SchedulerBase):
         point = f"max-concurrency-{maximum}"
         return TrialPlan(
             point, stop_plan(settings), ResourceLimits(maximum, maximum, maximum),
-            LoadProfile("single-turn-closed-loop", target_concurrency=maximum,
+            LoadProfile("turn-closed-loop", target_concurrency=maximum,
                         max_active_sessions=maximum, max_concurrency=maximum),
             comparison=ComparisonPoint(point, "max_concurrency", maximum, "requests"),
         )
 
 
-__all__ = ["SingleTurnClosedLoopScheduler"]
+__all__ = ["TurnClosedLoopScheduler"]

@@ -13,7 +13,7 @@
 
 ## prefetch
 
-`single-turn-open-loop` 的 `settings.prefetch`，默认 `0`。这是本仓已有的开环速率路径。
+`turn-open-loop` 的 `settings.prefetch`，默认 `0`。这是本仓已有的开环速率路径。
 
 | 值 | 行为 |
 | --- | --- |
@@ -29,7 +29,7 @@
 ```yaml
 pipeline:
   scheduler:
-    plugin: single-turn-open-loop
+    plugin: turn-open-loop
     settings:
       request_rate: 5
       max_pending_requests: 64
@@ -60,7 +60,7 @@ constant 步在 D 秒内把到达率从 0 线性升到目标速率（累计 `n =
 ```yaml
 pipeline:
   scheduler:
-    plugin: single-turn-open-loop
+    plugin: turn-open-loop
     settings:
       request_rate: 1          # 基线不使用此速率；插值步使用正式成功吞吐计算的速率
       max_pending_requests: 64

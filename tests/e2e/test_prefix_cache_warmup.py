@@ -111,7 +111,7 @@ def _config(source, base_url, database, warmup_requests):
                 },
             },
             "scheduler": {
-                "plugin": "single-turn-closed-loop",
+                "plugin": "turn-closed-loop",
                 "settings": {
                     "max_concurrency": 1,
                     "stop": {"session_count": FORMAL_TURNS},

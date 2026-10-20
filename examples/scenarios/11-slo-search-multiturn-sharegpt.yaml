@@ -47,7 +47,7 @@ pipeline:
       cache_salt_enabled: false
       max_tokens: 256
   scheduler:
-    plugin: multi-turn-closed-loop
+    plugin: session-closed-loop
     settings:
       max_active_sessions: 16
       sweep:

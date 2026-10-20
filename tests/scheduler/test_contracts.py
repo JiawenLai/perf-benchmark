@@ -23,7 +23,7 @@ def test_trial_plan_exposes_only_typed_cross_stage_facts():
             max_pending_requests=2,
         ),
         load_profile=LoadProfile(
-            "single-turn-closed-loop",
+            "turn-closed-loop",
             target_concurrency=2,
             max_active_sessions=2,
             max_concurrency=2,
@@ -45,7 +45,7 @@ def test_trial_fact_is_an_immutable_final_scheduler_snapshot():
     fact = TrialFact(
         trial_id="trial-1",
         status="succeeded",
-        load_profile=LoadProfile("single-turn-open-loop", target_request_rate=5.0),
+        load_profile=LoadProfile("turn-open-loop", target_request_rate=5.0),
         resource_limits=ResourceLimits(4, 8, 8),
         comparison=None,
         repetition=RepetitionPlan(),

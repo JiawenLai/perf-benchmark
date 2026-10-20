@@ -24,7 +24,7 @@ pipeline:
       model: target-model
       connection_scope: trial
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       max_concurrency: 1
   metrics:

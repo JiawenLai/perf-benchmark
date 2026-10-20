@@ -18,7 +18,7 @@ def _strategy(*, concurrency=8, pending=64, settings=None):
         StopPlan(session_count=100),
         ResourceLimits(concurrency, pending, pending),
         LoadProfile(
-            "multi-turn-closed-loop",
+            "session-closed-loop",
             target_concurrency=concurrency,
             max_active_sessions=concurrency,
             max_concurrency=concurrency,

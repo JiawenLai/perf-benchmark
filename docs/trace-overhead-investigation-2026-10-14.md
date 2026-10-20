@@ -12,7 +12,7 @@
 
 已确认并修复的测量及执行问题：
 
-1. **测试脚本绕过生产策略工厂。** 脚本虽然选择 single-turn-open-loop 的 TrialPlan，却直接创建 `reuse_session_arrival=False` 的 StandardTurnStrategy；生产 Plugin 使用 `True`，让单 Turn 的 Session/Attempt 共享一次到达。现在调用 `scheduler.create_strategy()`，不复制 Plugin 策略。实际 `client()` 到 Engine 的回归测试先失败（工厂调用数为 0），修复后通过。
+1. **测试脚本绕过生产策略工厂。** 脚本虽然选择 turn-open-loop 的 TrialPlan，却直接创建 `reuse_session_arrival=False` 的 StandardTurnStrategy；生产 Plugin 使用 `True`，让单 Turn 的 Session/Attempt 共享一次到达。现在调用 `scheduler.create_strategy()`，不复制 Plugin 策略。实际 `client()` 到 Engine 的回归测试先失败（工厂调用数为 0），修复后通过。
 2. **短等待提前唤醒后未检查绝对目标。** RateClock 原来只等待一次。受控测试模拟提前唤醒后，出现 offered 早于 target；另一例等待跨 deadline 后仍返回到达。现在循环复查目标，最短等待 1 ms，避免 uvloop 将极短等待舍入为零并忙等；醒后超过 deadline 即停止。保留原绝对 target 和 catch-up 到达，不重置目标、不丢请求。两例先失败，修复后通过。
 3. **测量结束后跳过已准入 Session。** 脚本的 Runner 原来在测量结束后直接返回；Scheduler 仍计入 admitted/completed，Engine 却没有执行和提交对应事实。现在停止产生新 Session 后，由 Engine 正常处理已准入工作。实际 `client()` 的 Runner 调用边界回归测试先失败，修复后通过。收尾完成后在线程中查询 SQLite，核对 admitted/completed Session 与正式 Session/终态 Session 计数，缺失或不一致的实验不能通过验收。
 

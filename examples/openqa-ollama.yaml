@@ -37,7 +37,7 @@ pipeline:
       extra_body:
         think: false
   scheduler:
-    plugin: single-turn-closed-loop
+    plugin: turn-closed-loop
     settings:
       sweep:
         axis: max_concurrency

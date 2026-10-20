@@ -12,8 +12,8 @@ import pytest
 from perf_benchmark.pipeline.scheduling.mechanics import RateClock
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsCapabilities
-from perf_benchmark.plugins.scheduler.single_turn_open_loop import validate
-from perf_benchmark.plugins.scheduler.single_turn_open_loop.guidellm import (
+from perf_benchmark.plugins.scheduler.turn_open_loop import validate
+from perf_benchmark.plugins.scheduler.turn_open_loop.guidellm import (
     GuidellmSweepProfile,
     RequestGraph,
     SweepBenchmark,
@@ -151,7 +151,7 @@ def _open_loop(**extra):
         },
     }
     settings.update(extra)
-    return _plugin("single-turn-open-loop", settings)
+    return _plugin("turn-open-loop", settings)
 
 
 def test_executed_constant_plan_carries_rampup_and_poisson_plan_does_not():
@@ -262,7 +262,7 @@ class _PullCount:
 
 async def test_cycling_and_async_infinite_reject_all_before_iteration():
     with pytest.raises(ValueError, match="infinite dataset"):
-        _plugin("single-turn-open-loop", {
+        _plugin("turn-open-loop", {
             "request_rate": 5,
             "max_pending_requests": 4,
             "prefetch": "all",
@@ -287,7 +287,7 @@ async def test_cycling_and_async_infinite_reject_all_before_iteration():
 
 
 async def test_scheduler_prefetch_start_still_runs_the_finite_workload():
-    plugin = _plugin("single-turn-open-loop", {
+    plugin = _plugin("turn-open-loop", {
         "request_rate": 1000,
         "max_pending_requests": 8,
         "max_concurrency": 1,

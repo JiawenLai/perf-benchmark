@@ -42,11 +42,11 @@ def _validate(settings):
 
 @register_plugin(
     stage="scheduler",
-    name="multi-turn-open-loop",
-    description="Independent Session and Request arrival clocks for multi-Turn Sessions",
+    name="session-open-loop",
+    description="Independent Session and Request arrival clocks for Sessions with sequential Turns",
     settings_parser=validate,
 )
-class MultiTurnOpenLoopScheduler(SchedulerBase):
+class SessionOpenLoopScheduler(SchedulerBase):
     expected_turns = None
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
@@ -57,7 +57,7 @@ class MultiTurnOpenLoopScheduler(SchedulerBase):
     def trial_plan(self, settings):
         pending_requests = cast(int, settings["max_pending_requests"])
         return TrialPlan(
-            "multi-turn-open-loop",
+            "session-open-loop",
             stop_plan(settings),
             ResourceLimits(
                 cast(int | None, settings.get("max_concurrency")) or pending_requests,
@@ -65,7 +65,7 @@ class MultiTurnOpenLoopScheduler(SchedulerBase):
                 pending_requests,
             ),
             LoadProfile(
-                "multi-turn-open-loop",
+                "session-open-loop",
                 arrival_distribution=settings["arrival_distribution"],
                 gamma_shape=settings.get("gamma_shape"),
                 ramp_duration_s=settings.get("arrival_ramp", {}).get("duration_s"),
@@ -78,4 +78,4 @@ class MultiTurnOpenLoopScheduler(SchedulerBase):
         )
 
 
-__all__ = ["MultiTurnOpenLoopScheduler"]
+__all__ = ["SessionOpenLoopScheduler"]

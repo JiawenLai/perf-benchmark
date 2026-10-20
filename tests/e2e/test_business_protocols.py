@@ -33,7 +33,7 @@ async def test_business_protocol_full_pipeline(tmp_path, tokenizer_path, normali
             'loader': {'plugin': 'hf-datasets', 'settings': {'dataset': 'json', 'split': 'train', 'data_files': [str(source)]}},
             'normalization': {'plugin': normalizer, 'settings': {'tokenizer_path': str(tokenizer_path)}},
             'selector': {'plugin': 'all', 'settings': {}}, 'executor': {'plugin': executor, 'settings': settings},
-            'scheduler': {'plugin': 'single-turn-closed-loop', 'settings': {'max_concurrency': 1}},
+            'scheduler': {'plugin': 'turn-closed-loop', 'settings': {'max_concurrency': 1}},
             'metrics': {'plugin': 'standard', 'settings': {}},
             'saver': {'plugin': 'sqlite', 'settings': {'path': str(tmp_path/'run.sqlite')}},
             'exporter': {'plugins': [{'plugin': 'html', 'settings': {'output': str(tmp_path/'report.html')}}]},
