@@ -398,6 +398,15 @@ loader -> normalization -> selector -> executor
 | 单轮固定到达率 | `turn-open-loop` | `request_rate` |
 | 多轮会话/请求双速率 | `session-open-loop` | `session_rate`, `request_rate` |
 
+[#50](https://github.com/Loading-Universe/perf-benchmark/pull/50) 将四个 Scheduler 改成上表中的名称。旧名称没有保留为别名。Run YAML 的 `scheduler.plugin` 仍写旧名称时，启动查找抛出 `PluginNotFound`，错误信息为 `plugin not found: scheduler:<旧名称>; renamed to <新名称>`（[#56](https://github.com/Loading-Universe/perf-benchmark/pull/56)）。把配置改成新名称后再运行。
+
+| 旧名称 | 新名称 |
+| --- | --- |
+| `single-turn-closed-loop` | `turn-closed-loop` |
+| `single-turn-open-loop` | `turn-open-loop` |
+| `multi-turn-closed-loop` | `session-closed-loop` |
+| `multi-turn-open-loop` | `session-open-loop` |
+
 新用户应先使用固定并发。Sweep、自适应 SLO 搜索、概率重试/取消、开环和多轮都应在基础 Run 成功后再开启。
 
 所有字段、默认值和互斥关系只查 [全参数配置说明](../examples/config-reference.yaml)。不要把该文件整份复制为日常配置；它是字典，不是最小模板。

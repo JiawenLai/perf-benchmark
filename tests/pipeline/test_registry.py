@@ -187,6 +187,34 @@ def test_exporter_console_is_implicit_and_additional_exporters_are_unique():
         registry.bind_pipeline(pipeline)
 
 
+@pytest.mark.parametrize(
+    ("retired", "current"),
+    (
+        ("single-turn-closed-loop", "turn-closed-loop"),
+        ("single-turn-open-loop", "turn-open-loop"),
+        ("multi-turn-closed-loop", "session-closed-loop"),
+        ("multi-turn-open-loop", "session-open-loop"),
+    ),
+)
+def test_retired_scheduler_lookup_names_the_replacement(retired, current):
+    with pytest.raises(PluginNotFound) as caught:
+        create_registry().resolve("scheduler", retired)
+    message = str(caught.value)
+    assert current in message
+    assert f"renamed to {current}" in message
+
+
+def test_current_scheduler_names_resolve():
+    registry = create_registry()
+    for name in (
+        "turn-closed-loop",
+        "turn-open-loop",
+        "session-closed-loop",
+        "session-open-loop",
+    ):
+        assert registry.resolve("scheduler", name).name == name
+
+
 def test_unknown_stage_and_plugin_fail_without_registration():
     registry = StageRegistry()
     with pytest.raises(ValueError, match="unknown stage: unknown"):

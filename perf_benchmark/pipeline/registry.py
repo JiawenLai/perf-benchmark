@@ -14,6 +14,24 @@ logger = logging.getLogger("perf_benchmark.pipeline.registry")
 FactoryT = TypeVar("FactoryT", bound=Callable[[object], object])
 SettingsParser = Callable[[dict[str, Any]], object]
 
+# Former scheduler names. Read only when formatting a failed lookup.
+_RETIRED_SCHEDULER_NAMES = {
+    "single-turn-closed-loop": "turn-closed-loop",
+    "single-turn-open-loop": "turn-open-loop",
+    "multi-turn-closed-loop": "session-closed-loop",
+    "multi-turn-open-loop": "session-open-loop",
+}
+
+
+def _plugin_not_found_message(stage: str, name: str) -> str:
+    message = f"plugin not found: {stage}:{name}"
+    if stage != "scheduler":
+        return message
+    replacement = _RETIRED_SCHEDULER_NAMES.get(name)
+    if replacement is None:
+        return message
+    return f"{message}; renamed to {replacement}"
+
 
 @dataclass(frozen=True, slots=True)
 class PluginSpec:
@@ -93,7 +111,7 @@ class StageRegistry:
         try:
             return self._specs[(stage, name)]
         except KeyError as exc:
-            raise PluginNotFound(f"plugin not found: {stage}:{name}") from exc
+            raise PluginNotFound(_plugin_not_found_message(stage, name)) from exc
 
     def bind(self, stage: str, name: str, settings: dict[str, Any]) -> StageBinding:
         spec = self.resolve(stage, name)
