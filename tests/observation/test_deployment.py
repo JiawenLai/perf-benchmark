@@ -35,6 +35,16 @@ def test_benchmark_image_is_built_for_the_host_platform():
     assert "docker buildx" in guide
 
 
+def test_deploy_readme_locks_source_uv_and_local_docker_paths():
+    text = (DEPLOY / "README.md").read_text(encoding="utf-8")
+    assert "M5：待定" not in text
+    assert "M5 待定" not in text
+    assert "Path A" in text and "uv sync --extra observation" in text
+    assert "Path B" in text and "deploy/benchmark" in text
+    assert "不提供 pip、wheel 或 deb" in text
+    assert "不推送镜像" in text
+
+
 def test_benchmark_smoke_publishes_a_run_the_workbench_can_list():
     script = (DEPLOY / "benchmark/deploy.sh").read_text(encoding="utf-8")
     assert "--results-dir /work/results" in script

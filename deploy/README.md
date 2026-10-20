@@ -2,7 +2,7 @@
 
 第一次使用请先按 [部署、使用与操作手册](../docs/user-guide.md) 选择本地首跑或 Docker 路径。本文是 Docker 运维细节，不再承担新用户导航。
 
-对内分发是两条：仓库根目录的源码 + `uv sync` / `uv run`，以及本文的 Docker 镜像。**安装包 / M5：待定。** 镜像在构建时于容器内编译扩展，这不是已经对外发布的 pip/wheel 安装包。
+对内分发是两条，与[用户手册](../docs/user-guide.md#对内分发)一致。**Path A** 是仓库根目录的源码 + `uv sync --extra observation` / `uv run`。**Path B** 是本文的 `deploy/benchmark` 本地 `build` / `up`，不推送镜像。本里程碑不提供 pip、wheel 或 deb。镜像在构建时于容器内编译扩展。升级时仍走同一条路径并重跑：Path A 再执行 `uv sync --extra observation`；Path B 结束活跃测试后执行 `bash deploy/benchmark/deploy.sh up`，脚本不删除数据卷。Path A 构建失败时按手册检查 rustup 与 Rust 1.87.0。Path B 的宿主机不需要 Cargo；失败后重跑 `bash deploy/benchmark/deploy.sh build` 或 `up`。
 
 Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具、只读结果查询和 Nginx 工作台入口各一个容器。浏览器从工作台同页切换“测试结果”和 “监控与排查”。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
