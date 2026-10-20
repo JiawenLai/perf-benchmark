@@ -1,0 +1,60 @@
+# 单轮开环 RPS 容量搜索。先修改数据/tokenizer 路径、服务地址和模型名。
+# 以下速率和 SLO 是配置示例，不代表目标模型的实测容量或推荐阈值。
+name: openqa-rps-slo
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: false
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../../open_qa.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../repository/tokenizer/qwen3-5
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: replace-with-your-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 64
+  scheduler:
+    plugin: turn-open-loop
+    settings:
+      arrival_distribution: constant
+      max_pending_requests: 256
+      # 搜索轴不能同时配置固定 request_rate；支持小数速率和小数 resolution。
+      sweep:
+        axis: request_rate
+        search: {min: 5, max: 80, initial: 10, resolution: 1, max_trials: 80, timeout_s: 7200}
+        # 三项必须显式配置。实际施压不足时不可将该点当作服务失败上界。
+        validity: {min_duration_s: 20, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
+        slo:
+          window: overall
+          min_samples: 100
+          rules:
+            - {metric: ttft, statistic: p99, op: le, value: 1s}
+            - {metric: e2e, statistic: p99, op: le, value: 5s}
+            - {metric: success_rate, statistic: value, op: ge, value: 0.99}
+      repetitions: 3
+      stop: {duration_s: 30}
+      on_exhausted: cycle
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/openqa-rps-slo.db
+  exporter: {}

@@ -16,6 +16,7 @@
 | 概率 retry/cancel | `openqa-probability.yaml` | 诊断或场景测试，非新手首跑 |
 | 固定触发取消 | `openqa-output-cancel.yaml` | 取消语义验证 |
 | Goodput/SLO | `openqa-slo.yaml` | YAML `goodput.rules` 写出 `goodput_rate` / `goodput_percentage`。CLI `run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput` / `slo_attainment`，不改 TTFT/ITL/TPOT/E2E 公式 |
+| 单轮 RPS SLO 搜索 | `openqa-rps-slo.yaml` | 恒定开环、按时间停止、循环数据集；先修改路径、服务和阈值。三个 validity 条件必须完整配置；施压不足不会成为服务失败上界 |
 | 闭环稳态压力 | `steady-plateau.yaml` | 可选 plateau；先起 Mock。全窗口与稳态窗口一起看 |
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |

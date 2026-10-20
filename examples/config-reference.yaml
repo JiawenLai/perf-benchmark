@@ -353,6 +353,10 @@ pipeline:
     #   axis: max_concurrency             # 必填；必须属于上述对应 Plugin 的枚举，不接受任意字符串。
     #   values: [1, 2, 4, 8, 16]         # values/search 恰好选一；非空、无重复列表；按给定顺序逐点串行运行。
     #   # max_* 轴值为整数 >=1；*_rate 为有限数 >0。没有“自动无限扫描”。
+    #   validity:                         # turn-open-loop 的 request_rate search 必须完整配置以下三项。
+    #     min_duration_s: 30              # >0，发压区间与正式窗口交集的最短持续时间，不含 drain。
+    #     max_scheduler_lag_ms: 20        # >=0，调度最大滞后容限，毫秒。
+    #     load_tolerance_ratio: 0.1       # [0,1)，实际 offered/admitted 相对目标的误差容限。
     #   slo:                              # values 模式可省略；search 模式必填；所有规则一起判定。
     #     window: overall                 # 默认 overall；五个枚举见 metrics.steady 注释。
     #     min_samples: 10                 # 默认 1；整数 >=1；分布统计有效样本不足时 indeterminate。
@@ -369,7 +373,7 @@ pipeline:
     # 数量/比例等无时间单位指标一般用裸数；ratio 50% 应写 0.5，不能写 "50%"。
     # 速率单位字符串仅支持与指标单位相同的 tok/s、req/s、sessions/s；不能任意换算吞吐单位。
     #
-    # 自适应搜索：将上面的 values 行删掉，换成以下 search（保留 axis 和 slo）：
+    # 自适应搜索：将上面的 values 行删掉，换成以下 search（保留 axis、validity 和 slo）：
     # search:
     #   min: 1                            # 必填，轴的搜索下界；max_* 用正整数，速率轴用有限正数。
     #   max: 64                           # 必填，搜索上界；必须 min<=initial<=max。

@@ -184,6 +184,7 @@ sweep:
   validity:
     max_scheduler_lag_ms: 20
     min_duration_s: 30
+    load_tolerance_ratio: 0.1
   slo:
     window: overall
     min_samples: 1000
@@ -193,7 +194,8 @@ sweep:
 
 `max_scheduler_lag_ms` 比较 Metrics 已保存的 `scheduler_lag_max.value`，是窗口内
 admitted Attempts 的最大 `(offered_ns - target_ns)`，单位毫秒；既有 `scheduler_lag`
-仍为均值。`min_duration_s` 比较已保存的 `window_duration.value`。条件所需窗口、指标或
+仍为均值。`min_duration_s` 比较发压区间与所选正式窗口交集的持续时间，保存在有效性观察值
+`request_offering_duration` 中，不包含 drain。条件所需窗口、指标或
 单位不匹配时为不确定，不回退到其他窗口。存在时钟落后但未配置容忍度时，也不能确认容量。
 闭环目标压力覆盖已由同一 Metrics 有效性判断中的时间加权在途数或活跃 Session 检查；
 客户端 CPU/RSS 充足仍须结合独立客户端能力验证，不能只凭压力比率推断。
@@ -211,7 +213,9 @@ Console/HTML 展示每个重复及边界复测的有效性和 SLO 证据。质�
 
 有效性由 Metrics 基于冻结的 ValidityRequirements、TrialSchedulingFact 和同一批请求事实计算，
 结果同时写入 Trial SQLite 并返回 Scheduler；不在 Scheduler 或展示层重算。`min_duration_s`、
-`max_scheduler_lag_ms`、`load_tolerance_ratio` 缺少任一项时容量结论为 indeterminate。测量窗口与
+`max_scheduler_lag_ms`、`load_tolerance_ratio` 缺少任一项时容量结论为 indeterminate；其中
+`turn-open-loop` 的 `request_rate` 自适应搜索在启动时直接拒绝缺少任一项的配置，错误列出
+缺失字段，不隐式填充阈值。固定速率及 `values` 扫描仍保留原有行为。测量窗口与
 min_samples 沿用 sweep.slo.window/min_samples；普通运行可以在 Scheduler.settings.validity 中
 直接配置 window/min_samples 及上述三项，不配置则负载资格 not_applicable。
 
@@ -227,6 +231,24 @@ SLO 全部可判定时才更新容量边界。有效负载下 SLO 失败形成�
 重复汇总纳入执行成功、负载有效、对应指标可用的 Trial，**保留有效但 SLO 失败的结果**。不足预先
 冻结的重复次数时区间不可用，显示有效/预定/缺失计数及 Trial 原因。单次运行不生成重复置信区间；
 bootstrap 中位数区间只是重复 Trial 汇总值的不确定性，不能解释为请求 P99 或 SLO 超标概率的保证。
+
+## 单轮 RPS 搜索
+
+完整配置见 [openqa-rps-slo.yaml](../examples/openqa-rps-slo.yaml)。使用 `turn-open-loop`，
+设置 `sweep.axis: request_rate` 和 `sweep.search`，不要同时设置固定 `request_rate`。
+速率单位是 req/s，支持小数；示例采用 constant 到达、每 Trial 按时间停止、循环数据集和三次重复。
+数据路径、模型、速率范围和 SLO 阈值需要按实际负载修改。真实服务验收沿用
+`PERF_BENCHMARK_REAL_E2E=1` 与 `PERF_BENCHMARK_SERVING_E2E_CONFIG` 显式指定部署配置。
+
+目标 RPS 是到达计划；实际 offered/admitted 压力由 Metrics 在发压区间与正式窗口的交集内
+计算，结果中的 `request_load_ratio`、`request_admitted_ratio` 保留与目标的比率。
+完成吞吐 `workload_rps` 使用自身正式测量窗口，包含响应完成过程，不能替代施压有效性。
+例如并发上限阻塞准入，即使最终全部排空、延迟 SLO 已超标，施压不足的点也只是
+`indeterminate`，不形成服务容量失败上界。调度延迟、样本不足和工具故障同样不能建立边界。
+
+`boundary_confirmed` 表示在给定 resolution 内复测确认了通过/失败区间；
+`upper_limit_passed` 只表示配置的搜索上限通过复测。预算耗尽、非单调或证据不足时保留原状态，
+已有通过点只能称为观测通过点，不能称为已确认容量，更不能外推服务的绝对最大 RPS。
 
 Trial 的整体 status 继续保留请求/Session 失败影响；新增 execution_status 独立表示工具执行是否完成。
 请求返回服务端错误不等于工具故障，因此在负载有效、SLO 分母充分时，success_rate 等 SLO 仍可明确失败。
