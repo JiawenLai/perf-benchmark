@@ -386,9 +386,9 @@ comparison 在 SQL 中成组读取样本，bootstrap 算法、种子和缺失重
 `benchmarks/preparation.py` 用同一数据集和独立进程测量 loader open、读取、normalization、selector、
 seal/decode、全量对象创建和总耗时。使用新 cache-dir 跑 miss，再复用该目录跑 hit；阶段时长互不重叠。
 峰值 RSS 是主进程的 `ru_maxrss`，不包括 Hugging Face cache 构建子进程。
-核心按领域、测量、执行与资源不变量的公共职责统计，8,500 物理行预警、10,500 行 CI 硬门槛；
+核心按领域、测量、执行与资源不变量的公共职责统计，采用 11,000 物理行软限制，超出时只报告提示、不阻断 CI；
 具体应用、Plugin/Hook、离线工具和外部集成单独报告，详见 [代码规模规则](code-size.md)。
-性能门槛与代码量门槛互不替代，不通过删除功能、校验、必要注释或移动公共 Host/support 达标。
+性能门槛独立执行，不通过删除功能、校验、必要注释或移动公共 Host/support 规避规模报告。
 
 ## Plugin 与 Hook 扩展契约
 

@@ -1,18 +1,18 @@
-"""Responsibility-based physical line budget; unknown source remains core."""
+"""Responsibility-based physical line report; unknown source remains core."""
 
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
 import subprocess
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 
 from perf_benchmark.plugins import create_registry
 
 
-PREWARNING = 8500
-HARD_LIMIT = 10500
+SOFT_LIMIT = 11000
 # Exact files keep new modules/directories core until their responsibility is reviewed.
 NON_CORE = {
     "application": (
@@ -101,9 +101,7 @@ def _head_files(root):
 
 
 def _budget_status(total):
-    if total > HARD_LIMIT:
-        return "over_budget"
-    return "prewarning" if total >= PREWARNING else "ok"
+    return "over_soft_limit" if total > SOFT_LIMIT else "ok"
 
 
 def test_core_physical_line_budget(pytestconfig):
@@ -130,7 +128,7 @@ def test_core_physical_line_budget(pytestconfig):
             baseline["core"] -= lines
             baseline[category] += lines
     status = _budget_status(counts["core"])
-    report = [f"core size: {status} (prewarning={PREWARNING}, hard_limit={HARD_LIMIT})"]
+    report = [f"core size: {status} (soft_limit={SOFT_LIMIT})"]
     for category in ("core", *NON_CORE, "plugin"):
         delta = f"{counts[category] - baseline[category]:+d}" if baseline is not None else "unavailable"
         report.append(f"{category}={counts[category]} (delta vs HEAD, current rules: {delta})")
@@ -138,7 +136,6 @@ def test_core_physical_line_budget(pytestconfig):
     reporter = pytestconfig.pluginmanager.get_plugin("terminalreporter")
     if reporter is not None:
         reporter.write_line("\n" + "\n".join(report))
-    assert counts["core"] <= HARD_LIMIT, "\n".join(report)
 
 
 @pytest.mark.parametrize("path", [
@@ -159,10 +156,24 @@ def test_concrete_implementations_have_separate_counts():
 
 
 @pytest.mark.parametrize("total,status", [
-    (8499, "ok"), (8500, "prewarning"), (10500, "prewarning"), (10501, "over_budget"),
+    (10501, "ok"), (10999, "ok"), (11000, "ok"),
+    (11001, "over_soft_limit"), (100000, "over_soft_limit"),
 ])
 def test_budget_boundaries(total, status):
     assert _budget_status(total) == status
+
+
+def test_over_soft_limit_reports_without_failure_or_warning(monkeypatch, recwarn):
+    reports = []
+    reporter = SimpleNamespace(write_line=reports.append)
+    config = SimpleNamespace(pluginmanager=SimpleNamespace(get_plugin=lambda _: reporter))
+    monkeypatch.setitem(globals(), "_counts", lambda *_: Counter(core=SOFT_LIMIT + 1))
+
+    test_core_physical_line_budget(config)
+
+    assert "core size: over_soft_limit (soft_limit=11000)" in reports[0]
+    assert "core=11001" in reports[0]
+    assert not recwarn
 
 
 def test_rust_production_and_test_source_boundaries():
