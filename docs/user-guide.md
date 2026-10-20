@@ -6,6 +6,7 @@
 
 | 目标 | 从哪里开始 | 是否需要真实模型 |
 | --- | --- | --- |
+| 拿到可运行的工具 | [对内分发](#对内分发)：Path A 源码 + uv，或 Path B 本地 Docker | 否 |
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
@@ -21,12 +22,31 @@
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
 
-对内现在可以跟的分发只有两条：
+### 对内分发
 
-- **源码 + uv**：克隆后在仓库根目录 `uv sync`，再用 `uv run`。需要本机 Python 3.11+、uv 和 rustup（Rust 1.87.0）。
-- **Docker**：用 `deploy/benchmark` 镜像。宿主机需要 Docker Engine 和 Compose v2，不需要本机 Python、uv 或 Rust。
+对内官方分发是两条，都在本仓库完成。Path A 用源码和 uv。Path B 用 `deploy/benchmark` 在本机构建镜像并 `up`。本里程碑不发布 pip、wheel 或 deb，没有可供 `pip install` 的安装包，也不推送镜像或提供公开镜像地址。
 
-**安装包 / M5：待定。** 没有可供 `pip install` 的预编译 wheel，也不把对外打包当成已经完成。不要用安装包代替上面两条。
+**Path A：源码 + uv。** 在仓库根目录执行。需要本机 Python 3.11+、[uv](https://docs.astral.sh/uv/) 和 [rustup](https://rustup.rs/)（`rust-toolchain.toml` 固定 Rust 1.87.0）。`uv sync` 在仓库根目录调用 Cargo，编译原生扩展。首跑场景写了 `observation.enabled: true`，所以这条命令带上 Observation 可选依赖：
+
+```bash
+uv sync --extra observation
+uv run python -c "from perf_benchmark import _native; assert _native.now() > 0"
+bash scripts/smoke-first-run.sh
+```
+
+`_native.now()` 大于 0 表示原生扩展可用。`scripts/smoke-first-run.sh` 要求最后一行 JSON 的 `status` 为 `succeeded`。步骤和失败排查见 [2. 本地 Mock 首跑](#2-本地-mock-首跑)。这次结果写在 `examples/scenarios/debug/`，不会出现在工作台。
+
+**Path B：Docker，`deploy/benchmark` 本地 build/up。** 宿主机需要 Docker Engine 和 Compose v2，不需要本机 Python、uv 或 Rust。
+
+```bash
+cp deploy/.env.example deploy/.env
+bash deploy/benchmark/deploy.sh up
+bash deploy/benchmark/deploy.sh smoke
+```
+
+`up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。工作台是 `http://127.0.0.1:8088/#/runs`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。
+
+`scripts/build-release.sh` 只在本地核对前端静态文件是否写进 wheel/sdist，不是这条分发。
 
 ## 2. 本地 Mock 首跑
 
@@ -57,6 +77,12 @@ rustc --version
 
 ```bash
 uv sync --extra observation
+```
+
+确认原生扩展已经编进当前环境。下面这条退出状态为 0，且 `_native.now()` 大于 0：
+
+```bash
+uv run python -c "from perf_benchmark import _native; assert _native.now() > 0"
 ```
 
 ### 2.2 执行唯一推荐首跑命令
@@ -106,7 +132,7 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。源码路径没有免编译安装。安装包 / M5 待定。Docker 镜像在构建阶段自行编译，宿主机不需要 Cargo。
+- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。Path A 在本机编译扩展。Path B 的镜像在构建阶段自行编译，宿主机不需要 Cargo。本里程碑不提供 pip、wheel 或 deb。
 - `edition2024` 或 Cargo 1.83：当前 shell 的 `cargo` 没有走 rustup，或没有在仓库根目录看到 `rust-toolchain.toml`。
 - Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `uv sync --extra observation`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。
@@ -507,6 +533,8 @@ uv run --extra observation perf-benchmark observe /absolute/results/run-001.db \
 ```
 
 ## 7. 完整 Docker 部署
+
+本节是对内分发的 Path B：在本机用 `deploy/benchmark` 构建并启动。官方命令是 `bash deploy/benchmark/deploy.sh up`。工作台是 `http://127.0.0.1:8088/#/runs`。只构建镜像时用 `bash deploy/benchmark/deploy.sh build`。
 
 Docker 方案包含三类进程：
 

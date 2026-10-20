@@ -208,8 +208,9 @@ HTTP 使用 Hyper 和显式连接任务；失败、取消或清理超限时 abor
 可捕获的 Rust task panic 或桥接失败属于工具故障，停止 Run 并保留已提交结果。
 进程级 abort 无法保证收尾，不再提供 Worker 故障隔离。
 
-安装预编译 wheel 不需要 Cargo；源码安装由 maturin 构建 release 扩展，sdist 包含完整 workspace、
-Cargo.lock 和固定 toolchain。Trial prepare 只创建执行资源和验证时钟，不编译或下载。
+源码安装由 maturin 在仓库根目录构建 release 扩展；sdist 包含完整 workspace、
+Cargo.lock 和固定 toolchain。对内分发不发布 pip、wheel 或 deb。Trial prepare
+只创建执行资源和验证时钟，不编译或下载。
 时钟仍通过 nix（macOS/Linux）与 windows-sys（Windows）访问同源计数器，三次直接调用检查
 Rust 时间是否落在 Python perf_counter_ns 的前后区间，不做偏移校准。
 CI 覆盖 Linux x86_64/aarch64、macOS x86_64/arm64、Windows x86_64 及 CPython 3.11–3.14 常规构建；

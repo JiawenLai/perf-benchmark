@@ -10,20 +10,23 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 **从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite 官方结果与工作台、可选 Grafana 诊断、Docker、GPU 诊断和常见故障。
 
+对内分发是两条，见手册[对内分发](docs/user-guide.md#对内分发)。**Path A** 是源码 + uv。**Path B** 是 `deploy/benchmark` 本地 build/up。本里程碑不提供 pip、wheel 或 deb。
+
 [React + Plotly 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
 
 [同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 2026-10-13 的页面启动、刷新、比较、取消与客户端 Trace。当前从零路径以本节和用户手册为准。
 
-最短的本机自检：
+**Path A** 的最短本机自检：
 
 ```bash
 uv sync --extra observation
+uv run python -c "from perf_benchmark import _native; assert _native.now() > 0"
 bash scripts/smoke-first-run.sh
 ```
 
 `uv sync` 在仓库根目录构建 Rust 扩展，并按根目录 `rust-toolchain.toml` 使用 Rust 1.87.0。Mock 首跑使用已提交的 tokenizer fixture，不需要下载模型 tokenizer。脚本要求最后一行 JSON 的 `status` 为 `succeeded`。
 
-Docker 工作台需要 Engine 与 Compose v2；宿主机不必安装 Python、uv 或 Rust。运行列表不依赖 Observation：
+**Path B** 在本机构建并启动 `deploy/benchmark`。需要 Engine 与 Compose v2；宿主机不必安装 Python、uv 或 Rust。运行列表不依赖 Observation：
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -222,8 +225,7 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
-五个 HTTP 协议通过 PyO3 调用进程内 Rust 扩展。安装预编译 wheel 不需要 Rust/Cargo；
-源码安装使用 Rust 1.87.0 和 maturin 构建 release 扩展，Trial prepare 不再编译。
+五个 HTTP 协议通过 PyO3 调用进程内 Rust 扩展。对内分发是上文的 Path A（源码 + uv）和 Path B（`deploy/benchmark` 本地 build/up）。本里程碑不提供 pip、wheel 或 deb。源码路径使用 Rust 1.87.0 和 maturin 在仓库根目录构建 release 扩展，Trial prepare 不再编译。
 支持目标和原生验收范围见 [执行契约](docs/plugin-runtime.md#rust-http-执行)。
 
     uv sync

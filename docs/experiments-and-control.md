@@ -148,7 +148,7 @@ commit revision 记录为来源身份；其余来源标为未知，不借由 `al
 
 ## Web / Rich TUI
 
-专用 React + Plotly 工作台的构建、页面、只读/控制模式和 Grafana 导航见[工作台说明](workbench.md)。官方指标来自 ResultReader，入口是 `http://127.0.0.1:8088/#/runs`。Grafana 导航是可选诊断；面板 `histogram_quantile` 分位数不作为验收或门禁。源码启动先构建前端，正式安装包已携带静态资源。
+专用 React + Plotly 工作台的构建、页面、只读/控制模式和 Grafana 导航见[工作台说明](workbench.md)。官方指标来自 ResultReader，入口是 `http://127.0.0.1:8088/#/runs`。Grafana 导航是可选诊断；面板 `histogram_quantile` 分位数不作为验收或门禁。源码启动先构建前端。标准 Docker 镜像在构建阶段带上静态资源。本里程碑不提供 pip、wheel 或 deb。
 
 ```bash
 uv run perf-benchmark results serve --root results --config-root examples \

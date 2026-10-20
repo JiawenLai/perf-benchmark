@@ -19,7 +19,7 @@ uv run perf-benchmark results serve --root /absolute/results \
   --host 127.0.0.1 --port 8088
 ```
 
-打开 `http://127.0.0.1:8088/#/runs`。只读浏览不需要 config-root 或诊断平台。源码目录没有提交静态资源，先完成本节的 `npm run build`。标准 Docker 镜像在构建阶段带上这些文件，运行镜像不需要 Node，也不从 CDN 加载页面。安装包 / M5 待定：没有已发布的 wheel/sdist 可供 `pip install`，不要把它当成免构建的启动方式。
+打开 `http://127.0.0.1:8088/#/runs`。只读浏览不需要 config-root 或诊断平台。源码目录没有提交静态资源，先完成本节的 `npm run build`。标准 Docker 镜像在构建阶段带上这些文件，运行镜像不需要 Node，也不从 CDN 加载页面。对内分发是源码 + uv 与 `deploy/benchmark` 本地 `up`，见[用户手册](user-guide.md#对内分发)。本里程碑不提供 pip、wheel 或 deb。
 
 ### 从网页启动一次 Run
 
@@ -152,7 +152,7 @@ npm run test:e2e
 
 Playwright测试连接真实aiohttp和保留于`/tmp/perf-query-optimization-20261012`的冻结SQLite/Parquet；需先安装其匹配的Chromium。可用`PLAYWRIGHT_CHROMIUM_EXECUTABLE`选择已验证的同版本浏览器二进制。CI纯组件测试不依赖该本机冻结目录，真实浏览器验收单独记录。
 
-`scripts/build-release.sh` 先构建前端，再由 maturin 把静态产物写入本地 wheel/sdist，用来核对包内文件。对内可跟的分发是源码 + uv 与 Docker；安装包 / M5 待定。不要把该脚本的本地产物当成已发布安装包，也不要让新用户用 `pip install` 代替 `uv sync` 或 `deploy.sh`。Docker 构建有独立 Node 阶段，运行镜像无 Node/npm。
+`scripts/build-release.sh` 先构建前端，再由 maturin 把静态产物写入本地 wheel/sdist，用来核对包内文件。这不是对内分发。官方路径是源码 + uv 与 `deploy/benchmark` 本地 `up`；本里程碑不提供 pip、wheel 或 deb。不要用 `pip install` 代替 `uv sync` 或 `bash deploy/benchmark/deploy.sh up`。Docker 构建有独立 Node 阶段，运行镜像无 Node/npm。
 
 冻结查询复测沿用`benchmarks/query_reader_optimization.py`与`middle_page_optimization.py`及既有reference。发压干扰使用`benchmarks/observation.py --workbench --baseline <e54d5354快照> --output <新报告>`；原Grafana候选和所有guard保留，新增工作台有界HTTP请求轨迹。读库、浏览器渲染、模型服务容量与真实GPU/Trace诊断是不同验证范围。
 
