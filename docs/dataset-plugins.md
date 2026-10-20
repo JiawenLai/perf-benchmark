@@ -111,7 +111,7 @@ load_kwargs:
 
 ## `tracelab`
 
-`revision` 钉在 `v0.0.2`；省略时也是这个版本，其他值在准备阶段报错。官方数据是 GitHub Release 的 JSONL，不是 Hub `load_dataset`。示例配置是 [examples/tracelab.yaml](../examples/tracelab.yaml)。样例 JSONL 只说明字段形状。
+`revision` 钉在 `v0.0.2`；省略时也是这个版本，其他值在数据集配置绑定并解析时报错。官方数据是 GitHub Release 的 JSONL，不是 Hub `load_dataset`。示例配置是 [examples/tracelab.yaml](../examples/tracelab.yaml)。样例 JSONL 只说明字段形状。
 
 公开数据没有 prompt 和 response 正文。回放只近似长度和时间顺序，不是内容回放。输入长度取 `input_tokens_total`，输出长度取 `output_tokens`。同一 `session_id` 内按 `round_index`，再按该轮时间。Claude 取最早的 `text` 事件，Codex 取最早的 `usage_report`；没有该事件时用本轮最早的时间戳。发出的快照只有占位 `messages`。
 
