@@ -14,11 +14,14 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     expected = {
         "loader": ("hf-datasets",),
         "normalization": (
-            "agentx", "azure-2024", "burstgpt",
+            "agentx", "azure-2024", "bfcl", "burstgpt",
             "embedding",
             "gsm8k",
+            "instructcoder",
+            "livecodebench",
             "longalpaca",
             "longbench_v1",
+            "longbench_v2",
             "mooncake",
             "openai-messages",
             "openai-responses",
@@ -27,6 +30,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "rerank",
             "servegen",
             "sharegpt",
+            "swebench_verified",
         ),
         "selector": ("all", "created-turns", "token-length", "trace-causal", "trace-timeline"),
         "executor": ("openai-chat", "openai-completions", "openai-embeddings", "openai-responses", "rerank"),

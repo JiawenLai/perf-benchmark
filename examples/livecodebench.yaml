@@ -1,0 +1,50 @@
+# plugin id: livecodebench
+# scenario: coding
+# source: https://huggingface.co/datasets/livecodebench/code_generation_lite
+# license: Hugging Face card frontmatter is cc; the loader script and LiveCodeBench GitHub repo declare MIT
+# Format fixture. Pin version_tag to release_v1..release_v6 and keep limit in 100..200.
+# Load the release's test.jsonl files with dataset json. See docs/dataset-plugins.md.
+name: livecodebench
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/livecodebench.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: livecodebench
+    settings:
+      version_tag: release_v6
+      limit: 100
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/livecodebench.db
+  exporter: {}

@@ -1,0 +1,1 @@
+{"instruction": "Rename the function to add.", "input": "def plus(a, b):\n    return a + b\n", "output": "def add(a, b):\n    return a + b\n", "input_tokens": 16, "output_tokens": 12}

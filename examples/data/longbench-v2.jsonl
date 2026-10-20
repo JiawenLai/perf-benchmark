@@ -1,0 +1,1 @@
+{"_id": "lb2-1", "context": "A short context for the format fixture.", "question": "What is the context length?", "choice_A": "short", "choice_B": "medium", "choice_C": "long", "choice_D": "unknown", "answer": "A", "input_tokens": 32, "output_tokens": 1}

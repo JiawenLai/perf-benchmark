@@ -1,0 +1,50 @@
+# plugin id: longbench_v2
+# scenario: rag / long-context
+# source: https://huggingface.co/datasets/THUDM/LongBench-v2
+# license: Apache-2.0
+# Format fixture. Real load: dataset THUDM/LongBench-v2, split train.
+# max_context_chars filters; truncate_chars caps the kept context. See docs/dataset-plugins.md.
+name: longbench-v2
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/longbench-v2.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: longbench_v2
+    settings:
+      max_context_chars: 100000
+      truncate_chars: 32000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 16
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/longbench-v2.db
+  exporter: {}

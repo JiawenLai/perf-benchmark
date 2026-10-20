@@ -262,6 +262,13 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | ShareGPT | `sharegpt` | `id`, `conversations` | recorded/live 多轮 |
 | OpenAI 消息快照 | `openai-messages` | `id`, `token_name`, `created`, `messages` | 完整请求快照回放 |
 | LongBench 项目格式 | `longbench_v1` | `question` | 指定输出预算的单轮请求 |
+| BFCL v3 simple / live_simple | `bfcl` | `id`, `question`, `function` | agent / tools |
+| SWE-bench Verified | `swebench_verified` | `instance_id`, `problem_statement` | agent / aicoding |
+| LongBench v2 | `longbench_v2` | `_id`, `context`, `question`, `choice_A`…`choice_D`, `answer` | rag / long-context |
+| LiveCodeBench lite | `livecodebench` | `question_id`, `question_title`, `question_content`, `starter_code` | coding |
+| InstructCoder | `instructcoder` | `instruction`, `input`, `output` | aicoding / 投机解码 |
+
+来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 
 Loader 支持 JSON/JSONL、CSV、text、Parquet 和 Arrow。`embedding` 与 `rerank` 走各自的 Normalization 和 Executor。三套 M2 场景包的可打开样本和运行命令见 [M2 场景包入口](m2-scenario-packs.md)。
 

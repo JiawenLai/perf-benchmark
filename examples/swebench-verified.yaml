@@ -1,0 +1,49 @@
+# plugin id: swebench_verified
+# scenario: agent / aicoding
+# source: https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified
+# license: MIT upstream (SWE-bench/SWE-bench); the Hugging Face card omits a license field
+# Format fixture. Real load uses dataset SWE-bench/SWE-bench_Verified and split test.
+# The user message is the truncated problem_statement. See docs/dataset-plugins.md.
+name: swebench-verified
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/swebench-verified.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: swebench_verified
+    settings:
+      max_chars: 4000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: single-turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/swebench-verified.db
+  exporter: {}

@@ -1,0 +1,1 @@
+{"instance_id": "example__repo-1", "repo": "example/repo", "problem_statement": "Widget crashes when saving an empty name.", "patch": "diff --git a/widget.py b/widget.py", "input_tokens": 12}
