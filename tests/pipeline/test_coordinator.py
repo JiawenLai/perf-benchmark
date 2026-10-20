@@ -36,6 +36,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "servegen",
             "sharegpt",
             "swebench_verified",
+            "tracelab",
             "wildbench",
         ),
         "selector": ("all", "created-turns", "token-length", "trace-causal", "trace-timeline"),

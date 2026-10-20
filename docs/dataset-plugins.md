@@ -27,6 +27,12 @@
 | `wildbench` | chat-wild | [allenai/WildBench](https://huggingface.co/datasets/allenai/WildBench) | 数据集卡为 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。GitHub 仓库 LICENSE 为 Apache-2.0。数据许可以数据集卡为准 |
 | `mmlu_pro` | knowledge-mcq | [TIGER-Lab/MMLU-Pro](https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro) | MIT |
 
+## TraceLab
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `tracelab` | agent / 长度与时间线近似回放 | [uw-syfi/TraceLab](https://github.com/uw-syfi/TraceLab) `v0.0.2`。真实 Claude Code 与 Codex 会话 | 数据 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)，代码 Apache-2.0 |
+
 ## `bfcl`
 
 首刀只接受 `subset: simple` 或 `subset: live_simple`。一行里的 `question` 必须是单轮 user 消息，`function` 文档包成 OpenAI `tools`。`id` 必须以该子集前缀开头（`simple_` 或 `live_simple_`）。
@@ -102,3 +108,13 @@ load_kwargs:
 ## `mmlu_pro`
 
 `split` 必须是 `test`。`question` 和 `options` 组成单轮 user，选项字母从 A 起，末尾要求只回答字母。`answer` 只作为参考输出。`cot_content`、`answer_index` 和 `src` 不进入请求。Hub `load_dataset('TIGER-Lab/MMLU-Pro', split='test')`。validation 只有 70 行，这个插件拒绝把 split 设成 `validation`。
+
+## `tracelab`
+
+`revision` 钉在 `v0.0.2`；省略时也是这个版本，其他值在准备阶段报错。官方数据是 GitHub Release 的 JSONL，不是 Hub `load_dataset`。示例配置是 [examples/tracelab.yaml](../examples/tracelab.yaml)。样例 JSONL 只说明字段形状。
+
+公开数据没有 prompt 和 response 正文。回放只近似长度和时间顺序，不是内容回放。输入长度取 `input_tokens_total`，输出长度取 `output_tokens`。同一 `session_id` 内按 `round_index`，再按该轮时间。Claude 取最早的 `text` 事件，Codex 取最早的 `usage_report`；没有该事件时用本轮最早的时间戳。发出的快照只有占位 `messages`。
+
+缓存字段只写入 metadata，不进入请求：`prefix_tokens`、`newly_append_tokens`、`claude_uncached_input_tokens`、`claude_cache_creation_input_tokens`、`claude_cache_read_input_tokens`。前缀缓存接线不在范围内。
+
+缺少或非法的必填字段抛 `ValueError`，不用 0 填充。`claude_cache_*` 和 `reasoning_output_tokens` 可以为 null。

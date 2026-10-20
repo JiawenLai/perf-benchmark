@@ -301,6 +301,7 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | Arena-Hard | `arena_hard` | `turns[0].content` | chat-hard |
 | WildBench v2 | `wildbench` | `conversation_input` | chat-wild |
 | MMLU-Pro | `mmlu_pro` | `question`, `options` | knowledge-mcq |
+| TraceLab v0.0.2 | `tracelab` | `input_tokens_total`, `output_tokens`, `timing_events` | 长度与时间线近似回放 |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

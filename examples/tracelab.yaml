@@ -1,0 +1,47 @@
+# plugin id: tracelab
+# TraceLab v0.0.2 fixture. Real rows have no prompt text.
+# Input length is input_tokens_total. Output length is output_tokens.
+# Cache counts stay in metadata.
+name: tracelab
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/tracelab.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: tracelab
+    settings:
+      revision: v0.0.2
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/tracelab.db
+  exporter: {}
