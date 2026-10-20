@@ -1,5 +1,6 @@
 """Bounded local child-process handles; SQLite remains the result authority."""
 import asyncio
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -13,16 +14,46 @@ from aiohttp import web
 CONTROL = web.AppKey("control", object)
 
 
+def require_directory(path, label):
+    try:
+        resolved = Path(path).resolve(strict=True)
+    except FileNotFoundError:
+        raise ValueError(f"{label} does not exist") from None
+    if not resolved.is_dir():
+        raise ValueError(f"{label} is not a directory")
+    return resolved
+
+
+def require_writable(root):
+    probe = Path(root) / (".perf-benchmark-write-" + uuid4().hex)
+    try:
+        fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        raise ValueError("result root is not writable") from None
+    try:
+        os.close(fd)
+    finally:
+        try:
+            os.unlink(probe)
+        except OSError:
+            pass
+
+
 class RunControl:
     def __init__(self, config_root, result_root, limit=8):
-        self.config_root = Path(config_root).resolve(strict=True)
-        self.result_root = Path(result_root).resolve(strict=True)
+        self.config_root = require_directory(config_root, "config root")
+        self.result_root = require_directory(result_root, "result root")
         self.limit, self.jobs = limit, {}
         self.lock = asyncio.Lock()
 
     def configs(self):
-        return sorted(str(path.relative_to(self.config_root)) for path in self.config_root.rglob("*")
-                      if path.suffix in {".yaml", ".yml"} and path.is_file() and path.resolve().is_relative_to(self.config_root))
+        try:
+            paths = [path for path in self.config_root.rglob("*")
+                     if path.suffix in {".yaml", ".yml"} and path.is_file()
+                     and path.resolve().is_relative_to(self.config_root)]
+        except OSError:
+            raise ValueError("config root is not readable") from None
+        return sorted(str(path.relative_to(self.config_root)) for path in paths)
 
     async def start(self, name):
         try:
@@ -32,6 +63,7 @@ class RunControl:
         if (not path.is_file() or not path.is_relative_to(self.config_root)
                 or path.suffix not in {".yaml", ".yml"}):
             raise ValueError("select an existing YAML inside config root")
+        require_writable(self.result_root)
         async with self.lock:
             while len(self.jobs) >= self.limit:
                 completed = next((key for key, value in self.jobs.items() if value["process"].returncode is not None), None)
@@ -40,8 +72,13 @@ class RunControl:
                 self.jobs.pop(completed)
             identifier = uuid4().hex
             database = self.result_root / (identifier + ".sqlite")
-            process = await asyncio.create_subprocess_exec(sys.executable, "-m", "perf_benchmark", "run", str(path),
-                "--output-database", str(database), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable, "-m", "perf_benchmark", "run", str(path),
+                    "--output-database", str(database), stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL)
+            except OSError:
+                raise ValueError("cannot execute perf-benchmark CLI") from None
             self.jobs[identifier] = {"process": process, "config": name, "sqlite": str(database)}
             return identifier
 

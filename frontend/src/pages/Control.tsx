@@ -2,7 +2,38 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, text, useRefresh, type Row, type Settings } from "../api";
-import { ErrorMessage, Json, Panel, Table } from "../components";
+import { Json, Panel, Table } from "../components";
+
+const CONTROL_REASONS: Record<string, string> = {
+  "result root is not writable": "结果目录不可写，测试没有启动。",
+  "cannot execute perf-benchmark CLI": "无法执行测试命令，测试没有启动。",
+  "config root is not readable": "配置目录不可读，无法列出或启动测试。",
+  "config root does not exist": "配置目录不存在，无法从网页启动测试。",
+  "config root is not a directory": "配置目录无效，无法从网页启动测试。",
+  "result root does not exist": "结果目录不存在，测试没有启动。",
+  "result root is not a directory": "结果目录无效，测试没有启动。",
+  "local running process limit reached":
+    "同时运行的测试已达上限，没有启动新的测试。",
+  "select an existing YAML inside config root": "请选择配置目录中已有的 YAML。",
+  "start requires config filename": "请选择一个测试配置后再启动。",
+};
+
+function ControlError({ error }: { error: Error | null }) {
+  if (!error) return null;
+  const raw = error.message.trim();
+  const summary = CONTROL_REASONS[raw] ?? (raw || "操作没有成功。");
+  return (
+    <div role="alert" className="notice error">
+      <strong>{summary}</strong>
+      {summary !== raw && raw && (
+        <details>
+          <summary>查看错误详情</summary>
+          {raw}
+        </details>
+      )}
+    </div>
+  );
+}
 
 export default function Control({ settings }: { settings?: Settings }) {
   const client = useQueryClient();
@@ -37,10 +68,13 @@ export default function Control({ settings }: { settings?: Settings }) {
       {!enabled ? (
         <Panel title="当前为只读查看">
           <p>
-            当前部署没有开放网页启动或取消测试，不能从这里开跑。仍可查看测试结果、请求明细和结果比较。
+            当前部署没有开放网页启动或取消测试，不能从这里开跑。未设置
+            config-root
+            时，结果目录即使可写也不会启动测试。仍可查看测试结果、请求明细和结果比较。
           </p>
           <p className="muted">
-            如需从网页启动测试，请联系管理员准备测试配置并开启网页启动功能。
+            如需从网页启动测试，请联系管理员准备测试配置并开启网页启动功能。标准
+            Docker 默认保持只读；网页起 Run 须显式使用文档中的 web-start 路径。
           </p>
           <Link to="/runs">浏览测试结果</Link>
         </Panel>
@@ -49,10 +83,10 @@ export default function Control({ settings }: { settings?: Settings }) {
           <div className="notice">
             测试启动后，关闭网页仍会继续运行。取消测试后，已经产生的结果仍可查看。
           </div>
-          <ErrorMessage error={configs.error} />
-          <ErrorMessage error={jobs.error} />
-          <ErrorMessage error={action.error} />
-          {action.data && (
+          <ControlError error={configs.error ?? null} />
+          <ControlError error={jobs.error ?? null} />
+          <ControlError error={action.error ?? null} />
+          {action.isSuccess && action.data && (
             <div role="status" className="notice">
               {action.variables?.endpoint === "cancel"
                 ? "取消请求已处理，请查看下方测试状态。"

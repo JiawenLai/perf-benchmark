@@ -16,7 +16,7 @@
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
-- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。默认命令不发压。只有本机显式加上 `--config-root` 时，`#/control` 才能选择已有 YAML 并启动 CLI；标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务)。
+- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。
 - Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
@@ -433,7 +433,7 @@ uv run perf-benchmark results serve \
 
 未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动立刻返回的是进程句柄，不是 Run ID；Saver 写出可读身份后，jobs 才填入 `run_id`，「查看测试结果」进入 `#/runs/<run_id>`。关闭网页不取消 Run；取消发送 SIGINT。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
 
-标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。
+标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄，`run_id` 出现后进入 `#/runs/<run_id>`。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
 
 ## 6. Observation 与 Trace
 
@@ -646,7 +646,31 @@ docker exec -it perf-benchmark bash
 perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 ```
 
-部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。标准工作台不能代替这条命令：`results` 服务没有 `--config-root`，结果目录在该容器里只读，`#/control` 只作只读查看，不会启动 Run。
+部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。标准工作台不能代替这条命令：`bash deploy/benchmark/deploy.sh up` 的 `results` 服务没有 `--config-root`，结果目录在该容器里只读，`#/control` 只作只读查看，`POST /api/control/*` 不可用，不会启动 Run。
+
+### 7.5.1 Docker 网页起 Run
+
+要在 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并开跑，显式执行：
+
+```bash
+bash deploy/benchmark/deploy.sh up web-start
+```
+
+这在标准 `deploy/benchmark/compose.yaml` 之外再加载 `deploy/benchmark/compose.web-start.yaml`。`deploy/.env` 里的变量不能打开这条路径；再执行不带 `web-start` 的 `up` 会回到标准只读 `results`。
+
+| | 标准只读 `up` | `up web-start` |
+| --- | --- | --- |
+| Compose | 仅 `compose.yaml` | 再加上 `compose.web-start.yaml` |
+| `results` 命令 | 无 `--config-root` | `--config-root /work/config` |
+| 结果卷 | `workspace:/work:ro` | `volumes: !override` 换成 `workspace:/work`，`/work/results` 可写 |
+| 挂载 | `results` 看不到宿主机 config/data/tokenizer | 与工具箱相同：`/work/config`、`/work/data`（只读）、`/work/tokenizer`（只读）、`/work/targets`、`/work/logs` |
+| 环境 | `results` 无 `PERF_TARGET_API_KEY` | 传入与工具箱相同的 `PERF_TARGET_API_KEY` |
+
+YAML 使用容器路径，例如 `/work/data/requests.jsonl` 和 `/work/tokenizer`。网页启动忽略 YAML 里的 saver 路径，把 SQLite 写到 `/work/results/<进程句柄>.sqlite`。
+
+`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。`GET /api/control/jobs` 在 Saver 写出身份后填入 `run_id`；「查看测试结果」进入 `#/runs/<run_id>`，测试中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
+
+结果根只读、配置目录缺失或不可读、无法执行 CLI 时，页面或 API 写明原因，不返回成功句柄。标准只读部署下 `#/control` 仍是只读查看。完整步骤见[工作台说明](workbench.md#docker-网页起-run)。
 
 ### 7.6 停止
 

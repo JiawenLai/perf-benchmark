@@ -78,6 +78,7 @@ it("shows read-only copy and does not call the control API without config-root",
     screen.getByRole("heading", { name: "当前为只读查看" }),
   ).toBeInTheDocument();
   expect(screen.getByText(/不能从这里开跑/)).toBeInTheDocument();
+  expect(screen.getByText(/即使可写也不会启动测试/)).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "启动测试" }),
   ).not.toBeInTheDocument();
@@ -122,6 +123,46 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   expect(posted(fetch, "/api/control/start")).toEqual({
     config: "nested/run.yaml",
   });
+});
+
+it("shows the server reason and does not claim success when start is refused", async () => {
+  const fetch = vi.fn(async (url: URL) => {
+    const path = String(url);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    if (path.endsWith("/api/control/configs"))
+      return json({ configs: ["run.yaml"] });
+    if (path.endsWith("/api/control/jobs")) return json({ jobs: [] });
+    if (path.endsWith("/api/control/start")) {
+      return new Response("result root is not writable", { status: 400 });
+    }
+    return json({});
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <HashRouter>
+        <Control settings={{ control_enabled: true, grafana_url: null }} />
+      </HashRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("option", { name: "run.yaml" });
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "run.yaml" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "结果目录不可写，测试没有启动。",
+  );
+  expect(screen.getByText("result root is not writable")).toBeInTheDocument();
+  expect(screen.queryByText(/启动请求已处理/)).not.toBeInTheDocument();
 });
 
 function posted(fetch: ReturnType<typeof vi.fn>, path: string) {

@@ -387,6 +387,76 @@ def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
     assert ObservationSettings().enabled is False
 
 
+def test_default_compose_is_read_only_and_web_start_is_opt_in():
+    compose = yaml.safe_load((DEPLOY / "benchmark/compose.yaml").read_text())
+    results = compose["services"]["results"]
+    assert "--config-root" not in results["command"]
+    assert results["volumes"] == [
+        "workspace:/work:ro", "result-coordination:/work/cache/perf-benchmark/result-sealing"]
+    assert "PERF_TARGET_API_KEY" not in results.get("environment", {})
+    assert results["stop_grace_period"] == "60s"
+    assert "volumes: !override" in (DEPLOY / "benchmark/compose.web-start.yaml").read_text()
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    def _override(loader, node):
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node)
+        return loader.construct_scalar(node)
+
+    _Loader.add_constructor("!override", _override)
+    overlay = yaml.load((DEPLOY / "benchmark/compose.web-start.yaml").read_text(), Loader=_Loader)
+    enabled = overlay["services"]["results"]
+    command = enabled["command"]
+    assert command[command.index("--config-root") + 1] == "/work/config"
+    assert "workspace:/work:ro" not in enabled["volumes"]
+    assert "workspace:/work" in enabled["volumes"]
+    assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in enabled["volumes"]
+    assert any(item.endswith(":/work/config") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/data:ro") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/tokenizer:ro") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/targets") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/logs") for item in enabled["volumes"])
+    assert enabled["environment"]["PERF_TARGET_API_KEY"] == "${PERF_TARGET_API_KEY:-}"
+
+
+def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path):
+    script = DEPLOY / "benchmark/deploy.sh"
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "docker.log"
+    (fake / "docker").write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n", encoding="utf-8")
+    (fake / "docker").chmod(0o755)
+    env_file = tmp_path / "env"
+    env_file.write_text("PERF_BENCHMARK_WEB_START=1\nWEB_START_RUN=1\n", encoding="utf-8")
+    config, data, tokenizer = tmp_path / "config", tmp_path / "data", tmp_path / "tokenizer"
+    base = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "DOCKER_LOG": str(log),
+            "DEPLOY_ENV_FILE": str(env_file), "BENCHMARK_CONFIG": str(config),
+            "BENCHMARK_DATA": str(data), "BENCHMARK_TOKENIZER": str(tokenizer)}
+
+    def run(*args):
+        log.write_text("", encoding="utf-8")
+        completed = subprocess.run(["bash", str(script), *args], env=base, check=False,
+                                   capture_output=True, text=True, timeout=10)
+        return completed, log.read_text(encoding="utf-8")
+
+    plain, recorded = run("up")
+    assert plain.returncode == 0, plain.stderr
+    assert "compose.web-start.yaml" not in recorded
+    assert "Web start is off" in plain.stdout
+    assert "POST /api/control/* is unavailable" in plain.stdout
+    enabled, recorded = run("up", "web-start")
+    assert enabled.returncode == 0, enabled.stderr
+    assert "compose.web-start.yaml" in recorded
+    assert "Web start Run is on" in enabled.stdout
+    assert "--config-root /work/config" in enabled.stdout
+    rejected, _ = run("up", "control")
+    assert rejected.returncode == 2
+    extra, _ = run("up", "web-start", "please")
+    assert extra.returncode == 2
+
+
 def test_minimal_and_full_docs_keep_sqlite_as_the_official_result():
     texts = [(ROOT / name).read_text(encoding="utf-8") for name in (
         "deploy/README.md", "deploy/observation/README.md", "docs/user-guide.md")]

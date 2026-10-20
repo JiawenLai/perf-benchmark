@@ -27,6 +27,7 @@ services:
     user: ${BENCHMARK_UID:-10001}:${BENCHMARK_GID:-10001}
     init: true
     restart: unless-stopped
+    stop_grace_period: 60s
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
               "--prometheus-url", "http://observation:9090", "--loki-url", "http://observation:3100",
               "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana"]

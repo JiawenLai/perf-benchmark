@@ -11,7 +11,7 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
 | Observation | `bash deploy/observation/deploy.sh up`（minimal）；日志 / Nsight / Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程；full 六个进程。同一个数据卷 |
-| 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻，通过 ResultReader 只读共享结果卷 |
+| 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻。标准 `up` 通过 ResultReader 只读共享结果卷；`up web-start` 才可写结果根并从网页启动 |
 | 工作台入口 | 同 Benchmark 入口 | `workbench` 服务 | Nginx 同源代理，默认 `127.0.0.1:8088` |
 | Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
 
@@ -131,6 +131,33 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 取消测试使用该测试终端的 Ctrl-C，等待收尾完成。退出 shell 不会停止工具容器；重启工具容器不会恢复被中断的 Run。
 **结束所有测试后再 `stop`，停止容器不能代替正常的 Run 取消与 drain。**
 
+标准 `bash deploy/benchmark/deploy.sh up` 不能从网页代替上面的命令。`results` 没有 `--config-root`，`workspace:/work` 以只读挂载，`#/control` 只作只读查看，`POST /api/control/*` 返回 404。
+
+## Docker 网页起 Run
+
+要在 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并启动，显式执行：
+
+```bash
+bash deploy/benchmark/deploy.sh up web-start
+```
+
+脚本在 `deploy/benchmark/compose.yaml` 之后再加载 `deploy/benchmark/compose.web-start.yaml`。`deploy/.env` 不能打开这个开关；文件里即使写了类似变量，普通 `up` 仍是只读。再次执行不带 `web-start` 的 `up` 会按标准定义重建 `results`。
+
+| | 标准只读 | `up web-start` |
+| --- | --- | --- |
+| Compose | `compose.yaml` | `compose.yaml` 与 `compose.web-start.yaml` |
+| `results` 命令 | `results serve --root /work/results`，无 `--config-root` | 同一命令，加上 `--config-root /work/config` |
+| 结果卷 | `workspace:/work:ro` | `volumes: !override` 换成 `workspace:/work`，结果根可写 |
+| 宿主机目录 | 只挂在 `benchmark` | `results` 同时挂载 `/work/config`、`/work/data`（只读）、`/work/tokenizer`（只读）、`/work/targets`、`/work/logs` |
+| API Key | 只进入 `benchmark` | `results` 同样接收 `PERF_TARGET_API_KEY` |
+| 停止 | `results` 的 `stop_grace_period` 为 60 秒 | 继承这 60 秒，供子进程 SIGINT 收尾 |
+
+`GET /api/workbench` 此时 `control_enabled` 为 true。启动立刻返回的 `id` 是进程句柄，不是 Run ID。`GET /api/control/jobs` 在 Saver 发布身份后写入 `run_id`，「查看测试结果」打开 `#/runs/<run_id>`。关闭浏览器不取消 Run。取消发送 SIGINT。同时运行的进程默认最多 8 个。停掉 `results` 会取消该服务持有的进程；重启不接管旧 PID。
+
+YAML 使用容器路径 `/work/data` 与 `/work/tokenizer`。网页启动把 SQLite 写到 `/work/results/<句柄>.sqlite`，不沿用 YAML 里的 saver 路径。需要 Key 时仍在 YAML 里引用环境变量 `PERF_TARGET_API_KEY`，不要把密钥写进文件。
+
+结果目录只读、缺少或无法读取 config-root、无法执行 CLI 时，接口返回明确原因，不创建句柄。页面显示同一原因。标准只读部署下这些控制接口不存在。细节见[工作台说明](../docs/workbench.md#docker-网页起-run)。
+
 ## 持久化与文件位置
 
 | 内容 | 容器路径 | 保存位置 |
@@ -165,7 +192,7 @@ Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
 统一工作台：`http://127.0.0.1:8088/#/runs`。这是官方结果入口。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。Grafana 不是录取来源。
-结果查询服务只对 Docker 网络暴露，结果卷以只读方式挂载，包含 SQLite/WAL；Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥，不写入正式结果。标准浏览服务不会启动压测。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
+结果查询服务只对 Docker 网络暴露。标准 `up` 把结果卷以只读方式挂载，包含 SQLite/WAL，并且不会启动压测。`up web-start` 才让 `results` 写 `/work/results` 并从网页启动 Run。Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥；协调文件不是正式结果。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 | 档位 |
 | --- | --- | --- |

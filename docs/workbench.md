@@ -39,6 +39,37 @@ uv run perf-benchmark results serve --root /absolute/results \
 
 关闭浏览器标签不取消 Run。取消对该子进程发送 SIGINT 并等待收尾，已提交结果保留。控制 POST 必须是 `application/json`；请求若带 `Origin`，必须与当前服务同源。本地同时持有的进程默认最多 8 个，都在运行时拒绝新建（HTTP 429）。关闭本结果服务会取消它启动的进程并等待清理；再次启动只重建结果目录索引，不读取、不接管旧 PID。
 
+### Docker 网页起 Run
+
+标准 Docker 与 Docker 网页起 Run 是两条独立部署。
+
+标准路径是 `bash deploy/benchmark/deploy.sh up`，只加载 `deploy/benchmark/compose.yaml`。`results` 的命令没有 `--config-root`，结果卷是 `workspace:/work:ro`，该服务不接收 `PERF_TARGET_API_KEY`。`GET /api/workbench` 的 `control_enabled` 为 false。`#/control` 标题为「当前为只读查看」，不渲染「启动测试」。`POST /api/control/*` 返回 404。`deploy/.env` 里的任何变量都不能把这条路径打开。网页不能开跑；在 `perf-benchmark` 工具箱容器里执行 `perf-benchmark run`。
+
+Docker 网页起 Run 必须显式执行：
+
+```bash
+bash deploy/benchmark/deploy.sh up web-start
+```
+
+这会在同一 Compose 项目上再加载 `deploy/benchmark/compose.web-start.yaml`。相对标准文件，只有 `results` 服务被换成可开跑的控制面：
+
+| | 标准只读 | `up web-start` |
+| --- | --- | --- |
+| Compose | 仅 `compose.yaml` | `compose.yaml` + `compose.web-start.yaml` |
+| `results` 命令 | `results serve --root /work/results`，无 `--config-root` | 同一命令，并加上 `--config-root /work/config` |
+| 结果卷 | `workspace:/work:ro` | `volumes: !override` 换成 `workspace:/work`，结果根可写 |
+| 宿主机挂载 | 无 config/data/tokenizer | 与 `benchmark` 相同：`/work/config`、`/work/data`（只读）、`/work/tokenizer`（只读），以及 `/work/targets`、`/work/logs` |
+| 环境变量 | 不传入目标 API Key | `PERF_TARGET_API_KEY`，与工具箱相同 |
+| 停止等待 | `stop_grace_period: 60s` | 继承同一 60 秒，便于 SIGINT 收尾 |
+
+两条路径都由 Nginx `workbench` 把 `127.0.0.1:${WORKBENCH_PORT:-8088}` 转到 `results:8088`。网页起 Run 之后，`GET /api/workbench` 的 `control_enabled` 为 true。`#/control` 列出 `/work/config` 下已有的 `.yaml` / `.yml`。选中后「启动测试」仍是同源 `POST /api/control/start`，正文只有 `{"config":"<相对路径>"}`。子进程在 `results` 容器里执行 `python -m perf_benchmark run`，SQLite 写到 `/work/results/<进程句柄>.sqlite`，不沿用 YAML 里的 saver 路径。句柄、`run_id`、取消、关页、进程上限和重启不接管旧 PID，与上一节本机契约相同。
+
+YAML 里的数据与 tokenizer 使用容器路径，例如 `/work/data/requests.jsonl` 和 `/work/tokenizer`。需要 API Key 时，YAML 仍引用 `PERF_TARGET_API_KEY`；该变量由部署环境注入 `results` 容器，不要写进 YAML。
+
+误配不会报成功。未加 `web-start` 时，结果目录即使被改成可写，只要没有 `--config-root`，页面仍是只读查看，控制 POST 为 404。`--config-root` 指向的目录不存在或不是目录时，`results` 进程以 `config root does not exist` 或 `config root is not a directory` 退出，健康检查不会就绪。配置目录不可读时，`GET /api/control/configs` 返回 `config root is not readable`。结果根只读时，「启动测试」返回 `result root is not writable`，不创建进程句柄。无法执行 CLI 时返回 `cannot execute perf-benchmark CLI`，同样不留下句柄。进程数达到 8 个时返回 429。页面直接显示这些原因。
+
+停掉 `results` 容器会取消该服务启动且尚未退出的子进程，并在 60 秒内等待收尾。再次 `up web-start` 后 `/api/control/jobs` 为空，不按旧 PID 挂接。不带 `web-start` 再执行 `up` 会按标准只读定义重建 `results`。停止容器不能代替页面里的「取消测试」；取消仍是对该子进程发送 SIGINT。
+
 ### QA：启动 → run_id → `#/runs/:id`
 
 1. 用不带 `--config-root` 的 `results serve` 打开 `#/control`。页面是只读查看，没有「启动测试」按钮；`POST /api/control/start` 返回 404。`#/runs` 仍可浏览已有结果。
@@ -47,7 +78,8 @@ uv run perf-benchmark results serve --root /absolute/results \
 4. Saver 发布身份后，同一行 `run_id` 为非空且不等于 `id`。出现「查看测试结果」。点进去地址是 `#/runs/<run_id>`，页面能读到该 Run。`#/runs` 列表在数秒内出现同一任务。
 5. 点「取消测试」（或 `POST /api/control/cancel`，正文 `{"id":"<句柄>"}`）。子进程收到 SIGINT 后 `process_state` 变为 `exited`，该 Run 状态为 cancelled，已提交结果仍可打开。跨 Origin 或非 JSON 的控制 POST 被拒绝。
 6. 停掉这个 `results serve`。它启动且尚未退出的子进程被取消并结束。再次启动后 `/api/control/jobs` 为空，不会按旧 PID 重新挂接。
-7. 标准 Docker：`deploy/benchmark/compose.yaml` 里 `results` 的命令没有 `--config-root`，结果卷是只读挂载。打开 `http://127.0.0.1:8088/#/control` 应是只读查看。网页不能开跑；在 `perf-benchmark` 工具箱容器里执行 `perf-benchmark run`。
+7. 标准 Docker：`bash deploy/benchmark/deploy.sh up` 只使用 `deploy/benchmark/compose.yaml`。`results` 的命令没有 `--config-root`，结果卷是只读挂载。打开 `http://127.0.0.1:8088/#/control` 应是只读查看，没有「启动测试」。`POST /api/control/start` 返回 404。网页不能开跑；在 `perf-benchmark` 工具箱容器里执行 `perf-benchmark run`。
+8. Docker 网页起 Run：`bash deploy/benchmark/deploy.sh up web-start` 后重复步骤 2–6。配置列表来自 `/work/config`，SQLite 出现在 `/work/results/<句柄>.sqlite`。`run_id` 出现后，「查看测试结果」进入 `#/runs/<run_id>`，测试中心可点进同一任务。停掉 `results` 容器后，它启动的进程被取消；再次启动后 jobs 为空。
 
 开发热更新使用 `npm run dev`，Vite 将 `/api` 代理到 8088 并保留 Host，与同源校验一致。不能通过放开 CORS/Origin 调试控制 POST。
 本地 `--grafana-url` 可显式配置浏览器可达的独立 Grafana 地址及其子路径；内嵌要求该 Grafana 允许 iframe 且认证 Cookie 可在页面中使用。标准部署使用下文的同源网关管理这些条件。
@@ -95,7 +127,7 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 
 ## Docker与协调目录
 
-标准 `results` 容器只读挂载正式结果卷，仅对 Docker 网络监听 `8088`，启动命令不包含 `--config-root`。因此标准 Docker 工作台不能从网页启动 Run；网页开跑只属于上一节带可写结果根和 `--config-root` 的本机服务。Nginx `workbench` 容器发布 `127.0.0.1:${WORKBENCH_PORT:-8088}`，`/` 转给 `results:8088`，`/grafana/` 原样转给 `observation:3000`，保留 Host/Origin 和 Grafana Live WebSocket。Benchmark 和 results 共享独立 `result-coordination` 卷，用于 writer/reader 租约及清理互斥；协调文件不是正式结果。所有读取、writer 与 cleanup 须使用同一协调根和一致的规范化结果路径，保证活跃租约阻止删除。
+标准 `results` 容器只读挂载正式结果卷，仅对 Docker 网络监听 `8088`，启动命令不包含 `--config-root`。因此标准 Docker 工作台不能从网页启动 Run。容器内网页开跑只属于显式的 `up web-start`：`results` 可写结果根、带 `--config-root /work/config`，并挂上与工具箱相同的配置、数据、tokenizer、targets 和 logs。本机网页开跑仍是上一节带可写 `--root` 和 `--config-root` 的 `results serve`。两条 Docker 路径的差别见 [Docker 网页起 Run](#docker-网页起-run)。Nginx `workbench` 容器发布 `127.0.0.1:${WORKBENCH_PORT:-8088}`，`/` 转给 `results:8088`，`/grafana/` 原样转给 `observation:3000`，保留 Host/Origin 和 Grafana Live WebSocket。Benchmark 和 results 共享独立 `result-coordination` 卷，用于 writer/reader 租约及清理互斥；协调文件不是正式结果。所有读取、writer 与 cleanup 须使用同一协调根和一致的规范化结果路径，保证活跃租约阻止删除。
 
 本机进程使用相同用户缓存下的`perf-benchmark/result-sealing`。跨用户/容器启动时须保持共享协调目录，不能仅复制活动SQLite。正式格式、七天期限、源身份校验和原子封存不受协调文件位置影响。
 

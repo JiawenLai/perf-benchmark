@@ -130,6 +130,8 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
     app = create_app(results, config_root=config)
     assert app[CONTROL].limit == 8
     async with TestClient(TestServer(app)) as client:
+        meta = await client.get('/api/workbench')
+        assert (await meta.json())['control_enabled'] is True
         listed = await client.get('/api/control/configs')
         assert await listed.json() == {'configs': ['nested/other.yml', 'run.yaml']}
         plain = await client.post('/api/control/start', data=b'config=run.yaml',
@@ -162,6 +164,76 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
         replacement = create_app(results, config_root=config)
         assert replacement[CONTROL].jobs == {} and replacement[CONTROL].limit == 8
     assert all(process.signal == signal.SIGINT for process in processes)
+
+
+def test_missing_or_invalid_config_root_names_the_reason(tmp_path):
+    missing = tmp_path / 'absent'
+    with pytest.raises(ValueError, match='config root does not exist'):
+        create_app(tmp_path, config_root=missing)
+    config = tmp_path / 'not-a-directory.yaml'
+    config.write_text('name: x\n')
+    with pytest.raises(ValueError, match='config root is not a directory'):
+        create_app(tmp_path, config_root=config)
+
+
+async def test_unreadable_config_root_and_readonly_result_root_do_not_start(tmp_path, monkeypatch):
+    import os
+    import perf_benchmark.app.control as module
+    from perf_benchmark.app.control import CONTROL
+
+    config, results = tmp_path / 'configs', tmp_path / 'results'
+    config.mkdir()
+    results.mkdir()
+    (config / 'run.yaml').write_text('name: run\n')
+    app = create_app(results, config_root=config)
+    spawned = []
+
+    async def spawn(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError('refused start must not exec')
+
+    monkeypatch.setattr(module.asyncio, 'create_subprocess_exec', spawn)
+    real_open = os.open
+
+    def readonly_open(path, flags, mode=0o777):
+        if '.perf-benchmark-write-' in str(path):
+            raise PermissionError(13, 'Read-only file system', str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(module.os, 'open', readonly_open)
+
+    def unreadable_tree(*_args, **_kwargs):
+        raise PermissionError('config')
+
+    async with TestClient(TestServer(app)) as client:
+        monkeypatch.setattr(type(app[CONTROL].config_root), 'rglob', unreadable_tree)
+        unreadable = await client.get('/api/control/configs')
+        assert unreadable.status == 400 and await unreadable.text() == 'config root is not readable'
+        started = await client.post('/api/control/start', json={'config': 'run.yaml'})
+        assert started.status == 400 and await started.text() == 'result root is not writable'
+        assert spawned == []
+        assert (await (await client.get('/api/control/jobs')).json())['jobs'] == []
+
+
+async def test_cannot_execute_cli_does_not_record_a_handle(tmp_path, monkeypatch):
+    import perf_benchmark.app.control as module
+    from perf_benchmark.app.control import CONTROL
+
+    config, results = tmp_path / 'configs', tmp_path / 'results'
+    config.mkdir()
+    results.mkdir()
+    (config / 'run.yaml').write_text('name: run\n')
+
+    async def missing(*args, **kwargs):
+        raise FileNotFoundError(2, 'No such file or directory', args[0] if args else 'python')
+
+    monkeypatch.setattr(module.asyncio, 'create_subprocess_exec', missing)
+    app = create_app(results, config_root=config)
+    async with TestClient(TestServer(app)) as client:
+        started = await client.post('/api/control/start', json={'config': 'run.yaml'})
+        assert started.status == 400 and await started.text() == 'cannot execute perf-benchmark CLI'
+        assert app[CONTROL].jobs == {}
+        assert (await (await client.get('/api/control/jobs')).json())['jobs'] == []
 
 
 def test_release_static_assets_are_declared():
