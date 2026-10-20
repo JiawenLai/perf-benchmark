@@ -124,7 +124,11 @@ token counter 差分。使用 `prometheus-client` 的标准文本解析器处理
 `vllm:gpu_prefix_cache_hits` 计量单位是 block，直接拒绝，不转换成 token 数，也不能和
 当前指标混用。counter 回退、两份快照的序列不一致，或命中增加而查询没有增加时失败。
 这个比值来自服务的 token 计数，可以和 manifest 的 `theoretical_prefix_hit_rate`
-并列查看，但分母可能不同，不能写回生成比例。
+并列查看，但分母可能不同，不能写回生成比例。带时间戳的采样由
+`prefix_cache_counter_window(samples, measured_start)` 取测量窗口开始前的最后一次采样作基线，
+结果等于该窗口的 token 差分，开始前没有采样则失败而不是记 0，对齐
+[agentx-harness#57](https://github.com/SemiAnalysisAI/agentx-harness/pull/57)
+`0ba8193fa812a3348a3b220232be9f6e6f3c4836`。
 
 两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
 当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确

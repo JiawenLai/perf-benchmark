@@ -1,7 +1,10 @@
 import pytest
 from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 
-from perf_benchmark.corpus.prefix_cache import prefix_cache_counter_delta
+from perf_benchmark.corpus.prefix_cache import (
+    prefix_cache_counter_delta,
+    prefix_cache_counter_window,
+)
 
 
 def _snapshot(engine0_hits, engine0_queries, engine1_hits, engine1_queries, family="vllm:prefix_cache"):
@@ -87,3 +90,69 @@ def test_prefix_cache_counter_delta_rejects_block_counters(suffix, include_token
 
     with pytest.raises(ValueError, match="count blocks, not tokens"):
         prefix_cache_counter_delta(baseline, after)
+
+
+def _series(hits, queries, *, family="vllm:prefix_cache", engine="0"):
+    return (
+        f'{family}_hits_total{{engine="{engine}"}} {hits}\n'
+        f'{family}_queries_total{{engine="{engine}"}} {queries}\n'
+    )
+
+
+def test_prefix_cache_counter_window_equals_the_measured_delta_only():
+    measured_start = 100
+    # Warmup adds 8 query tokens. The scrape at the window start is already 4 tokens
+    # into the measured run, so the baseline has to be the last pre-window sample.
+    samples = [
+        (0, _series(0, 0)),
+        (40, _series(1, 8)),
+        (measured_start, _series(3, 12)),
+        (160, _series(5, 18)),
+    ]
+    delta = prefix_cache_counter_window(samples, measured_start)
+    assert delta["query_tokens"] == 10
+    assert delta["hit_tokens"] == 4
+    assert delta["hit_rate"] == 4 / 10
+    assert set(delta) == {"hit_tokens", "query_tokens", "hit_rate", "engines"}
+    assert delta["engines"]["0"] == {"hit_tokens": 4, "query_tokens": 10, "hit_rate": 0.4}
+
+
+def test_prefix_cache_counter_window_rejects_a_missing_prewindow_sample():
+    measured_start = 100
+    inside = [(measured_start, _series(0, 4)), (140, _series(2, 9))]
+    with pytest.raises(ValueError, match="unavailable: no prometheus sample before measured window"):
+        prefix_cache_counter_window(inside, measured_start)
+    with pytest.raises(ValueError, match="unavailable: no prometheus sample in the measured window"):
+        prefix_cache_counter_window([(0, _series(1, 4))], measured_start)
+
+
+def test_prefix_cache_counter_window_rejects_regression_inside_the_window():
+    # An earlier warmup scrape is lower. Using it as the baseline would hide the regression.
+    samples = [
+        (0, _series(0, 0)),
+        (10, _series(1, 5)),
+        (20, _series(9, 40)),
+        (40, _series(8, 30)),
+    ]
+    with pytest.raises(ValueError, match="decreased"):
+        prefix_cache_counter_window(samples, 30)
+
+
+def test_prefix_cache_counter_window_rejects_legacy_block_counters():
+    samples = [
+        (0, _series(0, 0)),
+        (10, _series(1, 2, family="vllm:gpu_prefix_cache")),
+        (30, _series(2, 4)),
+    ]
+    with pytest.raises(ValueError, match="count blocks, not tokens"):
+        prefix_cache_counter_window(samples, 20)
+
+
+def test_prefix_cache_counter_window_rejects_mismatched_series():
+    samples = [
+        (0, _series(0, 0, engine="0")),
+        (10, _series(1, 2, engine="0")),
+        (30, _series(2, 4, engine="1")),
+    ]
+    with pytest.raises(ValueError, match="different"):
+        prefix_cache_counter_window(samples, 20)

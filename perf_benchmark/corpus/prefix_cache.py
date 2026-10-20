@@ -2,11 +2,13 @@
 
 ``dataset generate`` does not call this module and it does not scrape Prometheus.
 Pass two ``/metrics`` text snapshots taken around a sequential run, then compare
-the delta with the manifest's ``theoretical_prefix_hit_rate``. The counters are
+the delta with the manifest's ``theoretical_prefix_hit_rate``. Timestamped samples
+use the last scrape before the measured window as the baseline. The counters are
 service observations; they are not a second definition of the synthetic rate.
 """
 
 import math
+from collections.abc import Sequence
 
 from prometheus_client.parser import text_string_to_metric_families
 
@@ -87,3 +89,49 @@ def prefix_cache_counter_delta(baseline, after):
         "hit_rate": _rate(hit_total, query_total),
         "engines": rendered,
     }
+
+
+def _finite_timestamp(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite timestamp")
+    return value
+
+
+def prefix_cache_counter_window(samples, measured_start):
+    """Subtract the measured window of timestamped vLLM prefix-cache snapshots.
+
+    ``samples`` is a sequence of ``(timestamp, exposition)``. The baseline is the
+    last sample strictly before ``measured_start``; the end is the last sample at
+    or after it. Warmup scrapes remain in the baseline and stay out of the delta.
+    The hit rate is still hits divided by queries. No sample before the measured
+    window makes the delta unavailable: this raises and does not report zero or
+    reuse an in-window scrape.
+    """
+    start = _finite_timestamp(measured_start, "measured window start")
+    try:
+        pairs = list(samples)
+    except TypeError as exc:
+        raise ValueError("prometheus samples must be timestamped snapshots") from exc
+    ordered = []
+    for item in pairs:
+        if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
+            raise ValueError("prometheus sample must be a timestamp and exposition text")
+        timestamp, text = item
+        ordered.append((_finite_timestamp(timestamp, "prometheus sample timestamp"), text))
+    ordered.sort(key=lambda item: item[0])
+    baseline = after = None
+    for timestamp, text in ordered:
+        if timestamp < start:
+            baseline = text
+        else:
+            after = text
+    if baseline is None:
+        raise ValueError(
+            "prefix-cache counter delta unavailable: "
+            "no prometheus sample before measured window start"
+        )
+    if after is None:
+        raise ValueError(
+            "prefix-cache counter delta unavailable: no prometheus sample in the measured window"
+        )
+    return prefix_cache_counter_delta(baseline, after)
