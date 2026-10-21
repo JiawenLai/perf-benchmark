@@ -12,6 +12,7 @@ import yaml
 
 
 from perf_benchmark.core.profiles import GENERATION_KEYS
+from perf_benchmark.core.validation import positive_int
 from perf_benchmark.pipeline.preparation.tool_content import dataset_mode
 
 _DECLARED = ("deployment", "cache", "quantization", "template", "server_version", "launch_args")
@@ -129,10 +130,10 @@ def _location(value):
 
 
 def conditions(config, declarations, base_dir: Path | None = None):
-    if set(declarations) - set(_DECLARED):
+    if set(declarations) - set(_DECLARED) - {"gpu_count"}:
         raise ValueError(
             "conditions supports deployment, cache, quantization, template, "
-            "server_version and launch_args identifiers")
+            "server_version, launch_args and gpu_count identifiers")
     rows = {}
     def add(key, value, status="observed"):
         rows[key] = {"value": value, "status": "unknown" if value is None else status}
@@ -169,12 +170,15 @@ def conditions(config, declarations, base_dir: Path | None = None):
     sweep = scheduling.get("sweep", {})
     add("sweep", {k: sweep[k] for k in (
         "axis", "values", "search", "slo", "validity", "kind", "sweep_size", "strategy_type", "rampup_duration",
+        "nextn", "acceptance_rate", "speculative_acceptance_proxy",
     ) if k in sweep})
     for key in _DECLARED:
         value = declarations.get(key)
         if value is not None and (not isinstance(value, str) or not value):
             raise ValueError(f"{key} must be a nonempty condition identifier")
         add(key, value, "declared")
+    if "gpu_count" in declarations:
+        add("gpu_count", positive_int(declarations["gpu_count"], "gpu_count"), "declared")
     rows["tokenizer_fingerprint"] = fingerprint_condition(())
     rows["tokenizer_version"] = _tokenizer_version(config, base_dir)
     rows["tool_git_sha"] = _tool_git_sha()
@@ -191,6 +195,29 @@ def conditions(config, declarations, base_dir: Path | None = None):
             rows[key] = {"value": None, "status": "unknown", "reason": "secret_redacted"}
     return {"conditions": rows, "source_content":
             "已核实固定来源身份" if source["status"] == "observed" else "原始数据内容一致性未验证"}
+
+
+def apply_gpu_count(config):
+    """Copy application.conditions.gpu_count into standard metrics settings.
+
+    The metrics plugin reads only this copied integer. CUDA_VISIBLE_DEVICES is
+    never consulted. Absent gpu_count leaves metrics settings unchanged.
+    """
+    declarations = (config.get("application") or {}).get("conditions") or {}
+    if "gpu_count" not in declarations:
+        return config
+    gpu = positive_int(declarations["gpu_count"], "gpu_count")
+    metrics = config.get("pipeline", {}).get("metrics")
+    if not isinstance(metrics, dict):
+        raise ValueError("application.conditions.gpu_count requires pipeline.metrics")
+    settings = metrics.setdefault("settings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("metrics settings must be an object")
+    current = settings.get("gpu_count")
+    if current is not None and current != gpu:
+        raise ValueError("metrics.settings.gpu_count conflicts with application.conditions.gpu_count")
+    settings["gpu_count"] = gpu
+    return config
 
 
 def quality(settings, config, base) -> dict:

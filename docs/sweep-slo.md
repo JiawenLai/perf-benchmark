@@ -114,12 +114,20 @@ Session 指标沿用各自既有 cohort。overall 的边界遵循正式测量窗
 
 ## 搜索轴与有限性
 
-| Scheduler | 可扫描的轴 |
+| Scheduler | 可扫描的负载轴 |
 | --- | --- |
 | turn-closed-loop | max_concurrency |
 | session-closed-loop | max_concurrency、max_active_sessions |
 | turn-open-loop | request_rate、max_concurrency |
 | session-open-loop | session_rate、request_rate、max_concurrency、max_active_sessions |
+
+负载轴之外，四个 Scheduler 还可以把 `nextn`、`acceptance_rate` 或
+`speculative_acceptance_proxy` 当作扫描维度。它们可以是 `sweep` 上的固定字段，也可以本身作为
+`axis` 配合 `values`。作为 axis 时，并发和速率保持 settings 里的固定值，不注入到请求参数。
+`nextn` 是正整数；两个接受率字段是 (0, 1] 的有限数，一次只能声明一个。
+`speculative_acceptance_proxy` 在这里只是声明的扫描维度名称，不改写客户端用输出事件估算的同名指标，
+也不是服务端 draft 接受率。这些维度写入 Trial metadata 的 `sweep_dimensions` 和 sweep definition。
+客户端不把它们乘进吞吐，不改 TTFT、ITL、TPOT。服务端 MTP / spec-decode 计数是后续工作。
 
 一次只改一个轴，其余参数固定。session 闭环全范围必须满足活跃 Session 上限不小于请求并发。
 速率轴可用小数，max_* 轴使用正整数。values 与 search 互斥；固定点模式执行全部点，普通 SLO
@@ -299,3 +307,44 @@ Trial 的整体 status 继续保留请求/Session 失败影响；新增 executio
 请求返回服务端错误不等于工具故障，因此在负载有效、SLO 分母充分时，success_rate 等 SLO 仍可明确失败。
 协议契约错误、客户端工具错误另列有效性不足。正式测试应显式配置成功率 SLO，不能把延迟 SLO 理解为
 隐含的成功率要求。质量关联单独存于 Run evidence 与 Trial 准备事实，不混入负载有效性公式。
+
+## 固定档位 Pareto
+
+`sweep.values` 按给定顺序跑完每个档位。单个档位 SLO 失败或执行失败记为 fail / indeterminate，
+不中止其余档位，搜索终态仍是 `completed`。可运行示例是
+[examples/scenarios/12-sweep-values-pareto.yaml](../examples/scenarios/12-sweep-values-pareto.yaml)：
+并发 1、2、4，固定 `nextn: 1` 与 `acceptance_rate: 1`。同一文件里的注释说明如何把 `nextn` 或
+接受率改成扫描轴。场景 01–03 是更长的并发 `values` 扫描。
+
+HTML Exporter 在报告的 `#pareto` 画这张图。示例把报告写到
+`examples/scenarios/debug/12-sweep-values-pareto.html`（相对该 YAML 所在目录的 `output`）。
+未单独指定时，HTML Exporter 的默认文件是 `report.html`；`perf-benchmark run --output-database`
+会把 HTML 输出改成该数据库路径加 `.html`。
+
+| 轴 | 指标 | 单位 |
+| --- | --- | --- |
+| 横轴，每用户 tok/s | `decode_throughput` 的 `am` | tok/s |
+| 纵轴，总吞吐 | `workload_completion` 的 `value` | tok/s |
+
+纵轴不用 `effective_decode_throughput`。`workload_completion` 是窗口内完成 token 数除以测量窗口时长，
+窗口取 `sweep.slo.window`，缺省 `overall`。实线只连接负载有效且 SLO 通过、并且两项都可用的点。
+重复实验取 `workload_completion` 最小的那一次，横轴用同一次 Trial 的 `decode_throughput.am`。
+失败或 indeterminate 若仍有这两项指标则画成虚点，否则省略。没有通过点时保留表格、不出折线。
+一点失败不取消整张图。
+
+## 每 GPU 吞吐
+
+`application.conditions.gpu_count` 是可选正整数。`perf-benchmark run` 和
+`examples/scenarios/run.py` 把它复制到 `pipeline.metrics.settings.gpu_count`。
+也可以只写 metrics 字段。两者同时出现时必须相同。
+
+配置之后，标准指标目录增加可用的 `workload_completion_per_gpu`（tok/s），等于
+`workload_completion / gpu_count`。分母只使用这个配置整数，不读取 `CUDA_VISIBLE_DEVICES`。
+未配置时该指标保持 unavailable，原因 `gpu_count_not_configured`，Run 不因此失败。
+HTML Pareto 表在至少有一个数值时增加这一列。
+
+## 跨 Run 合并（未实现）
+
+本卡不把多次 Run 的点画到同一张 Pareto 上，也不因此阻止合并代码。若以后增加一致性检查，
+固定字段至少包括模型、`gpu_count`、数据集、tokenizer、`nextn` 和声明的接受率；不一致只应 WARN，
+不改本次单 Run 图。

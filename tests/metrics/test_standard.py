@@ -69,6 +69,9 @@ def _fact(
         ({"unknown": True}, "unknown standard metrics setting"),
         ({"steady": {"unknown": 1}}, "unknown metrics steady setting"),
         ({"memory_limit": "512"}, "memory_limit"),
+        ({"gpu_count": 0}, "positive integer"),
+        ({"gpu_count": True}, "positive integer"),
+        ({"gpu_count": 1.5}, "positive integer"),
         ({"goodput": {}}, "goodput.rules"),
         (
             {"goodput": {"rules": [{"metric": "itl", "op": "le", "value": "1ms"}]}},
@@ -87,6 +90,12 @@ def test_standard_metrics_settings_are_strict(settings, message):
 
 def test_steady_min_ratio_defaults_to_95_percent():
     assert parse_settings({})["steady"]["min_ratio"] == 0.95
+
+
+def test_gpu_count_setting_is_optional_and_not_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    assert "gpu_count" not in parse_settings({})
+    assert parse_settings({"gpu_count": 2})["gpu_count"] == 2
 
 
 def test_standard_metrics_normalizes_goodput_threshold_units():
@@ -110,8 +119,9 @@ def test_standard_metrics_normalizes_goodput_threshold_units():
 
 
 async def test_standard_metrics_builds_complete_five_window_matrix(
-    stage_context,
+    stage_context, monkeypatch,
 ) -> None:
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
     run = Run(name="metrics")
     ctx = stage_context(
         "metrics",
@@ -195,6 +205,10 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("ttft", "p50")].value == 0.1
     assert overall[("tpot", "p50")].value == 50.0
     assert overall[("tpot", "twm")].value == 50.0
+    per_gpu = overall[("workload_completion_per_gpu", "value")]
+    assert per_gpu.availability == "unavailable"
+    assert per_gpu.unavailable_reason == "gpu_count_not_configured"
+    assert per_gpu.value is None
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
     assert overall[("itl", "p50")].formula_version == "standard-window-v9"
@@ -217,6 +231,55 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         assert rate.value * duration.value == pytest.approx(completed_in_window)
     assert trial.measurements.diagnostics["itl_contract"] == ("output_event_interval")
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
+
+
+async def test_configured_gpu_count_divides_workload_completion_only(stage_context, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    run = Run(name="per-gpu")
+    settings = {"gpu_count": 2, "steady": {"min_ratio": 0.9, "min_duration_s": 0.01}}
+    runtime = await MetricsRuntime.create(
+        StandardMetrics(parse_settings(settings)),
+        stage_context("metrics", settings, run),
+        publish_results=lambda batch: None,
+        wait_for_results=lambda: asyncio.sleep(0),
+    )
+    trial = Trial(id="trial")
+    trial.status = "succeeded"
+    collector = await runtime.open_trial(trial)
+    turn = Turn(
+        id="turn",
+        request_payload_ref=PayloadRef(0, 1),
+        status="succeeded",
+        estimated_input_tokens=20,
+        usage={"prompt_tokens": 20, "completion_tokens": 5, "cached_tokens": 2},
+        measurements=TurnMeasurements(
+            lifecycle=LifecycleMeasurements(started_ns=1_000_000_000),
+            request=RequestMeasurements(
+                attempts=1, response_mode="stream", started_ns=1_000_000_000,
+                first_output_ns=1_100_000_000, last_output_ns=1_300_000_000,
+                response_completed_ns=1_350_000_000, output_event_count=3,
+            ),
+        ),
+    )
+    collector.record_occupancy("in_flight", 1_000_000_000, 1)
+    collector.record_turn(turn, ResponseTrace(turn.id, ((1, 1100000000, 1), (2, 1120000000, 1), (3, 1300000000, 1))))
+    collector.record_occupancy("in_flight", 1_350_000_000, 0)
+    collector.record_session(Session(
+        id="session", trial_id=trial.id, turns=[turn], status="succeeded",
+        measurements=SessionMeasurements(lifecycle=LifecycleMeasurements(started_ns=1_000_000_000, completed_ns=1_350_000_000)),
+    ))
+    points = (await collector.finalize(trial, _fact(trial))).points
+    await collector.close()
+    await runtime.finalize(run)
+    await runtime.close()
+    overall = {(point.metric, point.statistic): point for point in points if point.window == "overall"}
+    completion = overall[("workload_completion", "value")]
+    per_gpu = overall[("workload_completion_per_gpu", "value")]
+    assert completion.availability == "available" and per_gpu.availability == "available"
+    assert per_gpu.value == pytest.approx(completion.value / 2)
+    assert per_gpu.unit == "tok/s" and per_gpu.source == "configured_gpu_count"
+    assert overall[("tpot", "p50")].value == 50.0
+    assert overall[("itl", "p50")].value == 20.0
 
 
 async def test_actual_arrival_rates_use_arrival_span_instead_of_response_drain(

@@ -85,6 +85,9 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert "constant@x" in output
     assert "峰值吞吐点与 SLO 达标点是两个字段" in output
     assert "本次 Run 没有容量搜索记录" in output
+    assert 'id="pareto"' in output
+    assert "本次 Run 没有已完成的 sweep.values，因此没有 Pareto。" in output
+    assert "workload_completion" in output and "decode_throughput" in output
 
 
 @pytest.mark.parametrize(

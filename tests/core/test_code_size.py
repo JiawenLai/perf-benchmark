@@ -23,6 +23,8 @@ NON_CORE = {
          "app/results/web.py",  # Static UI assets/navigation; no measurement or result lifecycle.
          # Read-only peak/compliance rows for console and HTML. No search, formula, or Run lifecycle.
          "app/sweep_capacity.py",
+         # Read-only Pareto projection for the HTML report. No formula or Run lifecycle.
+         "app/pareto.py",
          "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (

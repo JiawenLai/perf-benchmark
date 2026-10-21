@@ -32,10 +32,22 @@ def threshold(value, unit):
     return float(value)
 
 
+_DIMENSION_AXES = ("nextn", "acceptance_rate", "speculative_acceptance_proxy")
+_AXIS_UNITS = {"max_concurrency": "requests", "max_active_sessions": "sessions", "request_rate": "req/s",
+               "session_rate": "sessions/s", "nextn": "tokens", "acceptance_rate": "ratio", "speculative_acceptance_proxy": "ratio"}
+
+
 def _object(value, allowed, required=()):
     if not isinstance(value, dict) or set(value) - set(allowed) or set(required) - set(value):
         raise ValueError(f"expected settings with fields {sorted(allowed)}; required {sorted(required)}")
     return value
+
+
+def _dimension(kind, value, name):
+    number = (positive_int if kind == "nextn" or str(kind).startswith("max_") else positive_number)(value, name)
+    if kind in _DIMENSION_AXES[1:] and number > 1:
+        raise ValueError(f"{name} must be in (0, 1]")
+    return number
 
 
 def parse_sweep(settings, parser, axes):
@@ -45,7 +57,7 @@ def parse_sweep(settings, parser, axes):
         return parser(settings)
     if "validity" in settings:
         raise ValueError("sweep validity must be configured inside sweep")
-    sweep = dict(_object(sweep, {"axis", "values", "search", "slo", "validity"}, {"axis"}))
+    sweep = dict(_object(sweep, {"axis", "values", "search", "slo", "validity", *_DIMENSION_AXES}, {"axis"}))
     validity = _object(sweep.setdefault("validity", {}), {"max_scheduler_lag_ms", "min_duration_s", "load_tolerance_ratio"})
     for key, value in validity.items():
         positive_number(value, key, allow_zero=key != "min_duration_s")
@@ -54,27 +66,30 @@ def parse_sweep(settings, parser, axes):
         raise ValueError("capacity search requires stationary arrivals; use sweep.values for ramp")
     settings.setdefault("repetitions", 3)
     axis = sweep["axis"]
-    if axis not in axes or axis in settings or ("values" in sweep) == ("search" in sweep):
+    if (axis not in axes and axis not in _DIMENSION_AXES) or axis in settings or ("values" in sweep) == ("search" in sweep):
         raise ValueError("sweep requires a supported, non-duplicated axis and exactly one of values/search")
-    number = positive_int if axis.startswith("max_") else positive_number
+    for key in (key for key in _DIMENSION_AXES if key in sweep):
+        if key == axis or sum(name in sweep for name in _DIMENSION_AXES[1:]) > 1:
+            raise ValueError("sweep dimension duplicates the axis or sets both acceptance fields")
+        _dimension(key, sweep[key], key)
     if "values" in sweep:
         values = sweep["values"]
         if not isinstance(values, list) or not values:
             raise ValueError("sweep.values must be a non-empty list")
         for value in values:
-            number(value, axis)
+            _dimension(axis, value, axis)
         if len(set(values)) != len(values):
             raise ValueError("sweep.values must be unique")
     else:
         search = _object(sweep["search"], {"min", "max", "initial", "resolution", "max_trials", "timeout_s"},
                          {"min", "max", "initial", "resolution", "max_trials", "timeout_s"})
         for key in ("min", "max", "initial", "resolution"):
-            number(search[key], key)
+            _dimension(axis, search[key], key)
         positive_int(search["max_trials"], "max_trials")
         positive_number(search["timeout_s"], "timeout_s")
         if not search["min"] <= search["initial"] <= search["max"]:
             raise ValueError("search requires min <= initial <= max")
-        if number is positive_number and search["resolution"] < math.ulp(search["max"]):
+        if not (axis == "nextn" or str(axis).startswith("max_")) and search["resolution"] < math.ulp(search["max"]):
             raise ValueError("search resolution is below representable precision")
         values = [search["min"], search["max"], search["initial"]]
         if "slo" not in sweep:
@@ -96,8 +111,8 @@ def parse_sweep(settings, parser, axes):
                 raise ValueError("SLO op must be le or ge")
         sweep["slo"] = slo
     for value in values:
-        parser({**settings, axis: value})
-    return {**parser({**settings, axis: values[0]}), "sweep": sweep}
+        parser(settings if axis in _DIMENSION_AXES else {**settings, axis: value})
+    return {**parser(settings if axis in _DIMENSION_AXES else {**settings, axis: values[0]}), "sweep": sweep}
 
 
 def resolve_rules(sweep, capabilities):
@@ -172,15 +187,15 @@ class Sweep:
         for index in range(1, self.repetitions + 1):
             if self.ctx.cancellation.is_cancelled():
                 return "cancelled"
-            plan = self.scheduler.trial_plan({**self.scheduler.settings, self.spec["axis"]: value})
+            plan = self.scheduler.trial_plan(self.scheduler.settings if self.spec["axis"] in _DIMENSION_AXES else {**self.scheduler.settings, self.spec["axis"]: value})
             slo = self.spec.get("slo", {})
+            dims = {key: value if key == self.spec["axis"] else self.spec[key] for key in _DIMENSION_AXES if key == self.spec["axis"] or key in self.spec}
+            metadata = {**plan.metadata, "sweep_group": group, "sweep_phase": phase, **({"sweep_dimensions": dims} if dims else {})}
             plan = replace(plan, validity_requirements=ValidityRequirements(
                                window=slo.get("window", "overall"), min_samples=slo.get("min_samples", 1), **self.spec["validity"]), name=f"{group}-repetition-{index}",
-                           comparison=ComparisonPoint(group, self.spec["axis"], value,
-                                                      {"max_concurrency": "requests", "max_active_sessions": "sessions",
-                                                       "request_rate": "req/s", "session_rate": "sessions/s"}[self.spec["axis"]]),
+                           comparison=ComparisonPoint(group, self.spec["axis"], value, _AXIS_UNITS[self.spec["axis"]]),
                            repetition=RepetitionPlan(index, self.repetitions),
-                           metadata={**plan.metadata, "sweep_group": group, "sweep_phase": phase})
+                           metadata=metadata)
             self.used += 1
             execution = await self.scheduler.execute_plan(plan, self.trials, self.ctx)
             outcome = execution.outcome
@@ -271,7 +286,7 @@ class Sweep:
             if self.upper is None:
                 value = min(value * 2, self.search["max"])
             elif self.lower is None:
-                half = value // 2 if self.spec["axis"].startswith("max_") else value / 2
+                half = value // 2 if self.spec["axis"] == "nextn" or str(self.spec["axis"]).startswith("max_") else value / 2
                 value = max(half, self.search["min"])
             else:
                 value = self.interpolate()
@@ -291,7 +306,7 @@ class Sweep:
                 candidates.append(low + (rule.threshold - left) / (right - left) * (high - low))
         value = min(candidates) if candidates else (low + high) / 2
         value = max(low + (high-low)/4, min(high - (high-low)/4, value))
-        if self.spec["axis"].startswith("max_"):
+        if self.spec["axis"] == "nextn" or str(self.spec["axis"]).startswith("max_"):
             value = min(high - 1, max(low + 1, round(value)))
         if not low < value < high:
             raise ValueError("search resolution is below representable precision")

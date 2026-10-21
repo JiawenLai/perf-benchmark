@@ -27,9 +27,9 @@ RULES = [
 ]
 
 
-def plugin(*, search=None, values=None, rules=None, repetitions=1, name="turn-closed-loop", **settings):
-    sweep = {"axis": "max_concurrency", "slo": {"rules": RULES if rules is None else rules}}
-    if name in {"turn-open-loop", "session-open-loop"}:
+def plugin(*, search=None, values=None, rules=None, repetitions=1, name="turn-closed-loop", axis=None, dimensions=None, **settings):
+    sweep = {"axis": axis or "max_concurrency", "slo": {"rules": RULES if rules is None else rules}}
+    if name in {"turn-open-loop", "session-open-loop"} and axis is None:
         sweep.update(axis="request_rate", validity={
             "min_duration_s": 1, "max_scheduler_lag_ms": 20, "load_tolerance_ratio": 0.1,
         })
@@ -37,6 +37,8 @@ def plugin(*, search=None, values=None, rules=None, repetitions=1, name="turn-cl
         if name == "session-open-loop":
             settings.setdefault("session_rate", 10)
             settings.setdefault("max_pending_sessions", 64)
+    if dimensions:
+        sweep.update(dimensions)
     if values is not None:
         sweep["values"] = values
     else:
@@ -466,3 +468,62 @@ async def test_service_failed_trial_can_establish_a_valid_slo_failure(monkeypatc
     records, _ = await run(plugin(), monkeypatch, lambda r, p, n: replace(r, status='failed'))
     assert records[-1].status == 'boundary_confirmed'
     assert any(row.status == 'fail' and row.validity[0].execution_status == 'succeeded' for row in records if row.validity)
+
+
+async def test_one_failed_values_point_does_not_abort_the_sweep(monkeypatch):
+    def fail_one(result, plan, number):
+        if plan.comparison.axis_value == 2:
+            return replace(result, status="failed", validity=TrialValidity(
+                result.trial_id, "failed", "indeterminate", ("execution_failed",)))
+        return result
+
+    records, plans = await run(plugin(values=[1, 2, 4]), monkeypatch, fail_one)
+    assert [plan.comparison.axis_value for plan in plans] == [1, 2, 4]
+    assert records[-1].phase == "finished" and records[-1].status == "completed"
+    failed = [row for row in records if row.value == 2 and row.phase == "probe"]
+    assert failed and failed[0].status == "indeterminate"
+    assert any(row.value == 4 and row.phase == "probe" and row.status == "pass" for row in records)
+
+
+async def test_nextn_and_acceptance_are_sweep_dimensions_not_load_or_tau(monkeypatch):
+    records, plans = await run(plugin(
+        values=[1, 3], axis="nextn", max_concurrency=4, dimensions={"acceptance_rate": 0.6},
+    ), monkeypatch)
+    assert [plan.comparison.axis_name for plan in plans] == ["nextn", "nextn"]
+    assert [plan.comparison.axis_value for plan in plans] == [1, 3]
+    assert [plan.comparison.axis_unit for plan in plans] == ["tokens", "tokens"]
+    assert [plan.load_profile.max_concurrency for plan in plans] == [4, 4]
+    assert plans[0].metadata["sweep_dimensions"] == {"acceptance_rate": 0.6, "nextn": 1}
+    assert records[0].definition["acceptance_rate"] == 0.6
+    assert records[-1].status == "completed"
+
+    _, labeled = await run(plugin(values=[1, 2], dimensions={"nextn": 4, "speculative_acceptance_proxy": 0.25}), monkeypatch)
+    assert [plan.comparison.axis_name for plan in labeled] == ["max_concurrency", "max_concurrency"]
+    assert labeled[0].metadata["sweep_dimensions"] == {"nextn": 4, "speculative_acceptance_proxy": 0.25}
+    assert labeled[0].load_profile.max_concurrency == 1
+
+
+@pytest.mark.parametrize("sweep", [
+    {"axis": "nextn", "values": [0], "slo": {"rules": RULES}},
+    {"axis": "acceptance_rate", "values": [1.5], "slo": {"rules": RULES}},
+    {"axis": "max_concurrency", "values": [1], "nextn": 1, "acceptance_rate": 0.5,
+     "speculative_acceptance_proxy": 0.5, "slo": {"rules": RULES}},
+    {"axis": "nextn", "values": [1, 2], "nextn": 1, "slo": {"rules": RULES}},
+])
+def test_sweep_dimension_values_are_rejected(sweep):
+    settings = {"sweep": sweep}
+    if sweep["axis"] != "max_concurrency":
+        settings["max_concurrency"] = 2
+    with pytest.raises(ValueError):
+        create_registry().bind("scheduler", "turn-closed-loop", settings)
+
+
+async def test_nextn_search_stays_on_integer_steps(monkeypatch):
+    records, plans = await run(plugin(
+        axis="nextn", max_concurrency=2,
+        search={"min": 1, "max": 4, "initial": 1, "resolution": 1},
+    ), monkeypatch)
+    assert records[-1].status == "upper_limit_passed"
+    assert plans
+    assert all(isinstance(plan.comparison.axis_value, int) for plan in plans)
+    assert all(plan.load_profile.max_concurrency == 2 for plan in plans)

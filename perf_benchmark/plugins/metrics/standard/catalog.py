@@ -59,6 +59,7 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("workload_new_prompt", "tok/s", scalar),
         MetricDefinition("workload_cached_prompt", "tok/s", scalar),
         MetricDefinition("workload_completion", "tok/s", scalar),
+        MetricDefinition("workload_completion_per_gpu", "tok/s", scalar),
         MetricDefinition("workload_total", "tok/s", scalar),
         MetricDefinition("input_tokens", "tokens", base),
         MetricDefinition("output_tokens", "tokens", base),

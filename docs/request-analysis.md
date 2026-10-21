@@ -73,6 +73,7 @@ Executor 的 `TurnRequestFacts.profile` 关联每次 Attempt，Engine 应用事�
 3. 请求详情保存在关联 SQLite 中；通过 `perf-benchmark results serve --root 数据库目录` 和
    `perf-benchmark tui --url 服务地址` 分页查看。静态报告不嵌入全量请求，不自动启动服务。
 4. 外部证据保留 Run UTC 范围、服务/GPU 目标和 Grafana 入口；请求 Trace 详情由结果服务提供。
+5. 已完成的 `sweep.values` Run 在同一 HTML 的 `#pareto` 增加 Pareto。横轴是 `decode_throughput.am`（tok/s，每用户），纵轴是 `workload_completion`（tok/s，总吞吐）。只把负载有效且 SLO 通过的点连成实线。该节不重算 TTFT、ITL、TPOT，也不合并多次 Run。
 
 分组由 Standard Metrics 的 owner thread 用 DuckDB 计算，以成功最终 Turn 为指标样本，
 按 request start 纳入既有窗口，复用现有指标值、公开单位与 `quantile_disc`，不平均分位数。

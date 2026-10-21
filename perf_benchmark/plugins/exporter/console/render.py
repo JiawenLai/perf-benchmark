@@ -128,6 +128,7 @@ _LABEL_OVERRIDES = {
     "workload_new_prompt": "New input throughput",
     "workload_cached_prompt": "Cached input throughput",
     "workload_completion": "Output throughput",
+    "workload_completion_per_gpu": "Output throughput per GPU",
     "workload_total": "Total token throughput",
     "effective_prefill_throughput": "Effective prefill throughput",
     "active_prefill_throughput": "Active prefill throughput",

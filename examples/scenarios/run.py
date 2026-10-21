@@ -12,6 +12,7 @@ from urllib.request import urlopen
 import uvloop
 
 from perf_benchmark.app.config import load_config
+from perf_benchmark.app.evidence import apply_gpu_count
 from perf_benchmark.pipeline.coordinator import Coordinator
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,7 @@ def main():
     if args.fail_every < 0 or (args.real and args.fail_every):
         parser.error('--fail-every must be nonnegative and requires mock mode')
     config, base = load_config(HERE / f'{args.scenario}.yaml')
+    apply_gpu_count(config)
     stages = config['pipeline']
     if args.smoke:
         apply_smoke(stages)

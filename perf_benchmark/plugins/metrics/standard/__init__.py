@@ -2,6 +2,7 @@ import math
 import re
 from collections.abc import Mapping
 
+from perf_benchmark.core.validation import positive_int
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsCapabilities
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
@@ -47,7 +48,7 @@ def _parse_goodput(value: object) -> dict:
 
 
 def parse_settings(settings: dict) -> dict:
-    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput", "goodput_slos"}
+    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput", "goodput_slos", "gpu_count"}
     if unknown:
         raise ValueError(f"unknown standard metrics setting: {sorted(unknown)[0]}")
     memory = settings.get("memory_limit", "512MB")
@@ -82,6 +83,8 @@ def parse_settings(settings: dict) -> dict:
         parsed["goodput"] = _parse_goodput(settings["goodput"])
     if "goodput_slos" in settings:
         parsed["goodput_slos"] = parse_goodput_slos(settings["goodput_slos"])
+    if "gpu_count" in settings:
+        parsed["gpu_count"] = positive_int(settings["gpu_count"], "gpu_count")
     return parsed
 
 
