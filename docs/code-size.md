@@ -145,6 +145,12 @@ PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定
 随后精简缓存的重复状态、metadata 转换和资源管理，核心降至 10,390 行，较精简前减少
 15 行、较 HEAD 增加 201 行。分类、8,500 行预警和 10,500 行硬门槛保持不变。
 
+## 2026-10-20 后台 Hook 调用时限
+
+`hooks/deadline.py` 只解析 `hooks.timeout_seconds`（及单条绑定覆盖）并给一次后台 Hook 调用加等待上限；超时取消后再等 1 秒固定宽限。
+失败计数、worker 队列和 Run 状态仍由 `runtime/events.py` 持有。该文件不计算指标、不写结果、不管理测量时钟，
+按精确路径计入 hook，不计入核心。`events.py` 只保留一行默认值、一行绑定覆盖和一次 `invoke_fact_hook` 调用。
+
 ## 2026-10-17 Desk 诊断摘要
 
 新增 `app/results/monitor.py` 只将已有 Prometheus 服务、GPU 与客户端样本转换为有界的展示摘要，

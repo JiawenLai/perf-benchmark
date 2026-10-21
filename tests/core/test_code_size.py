@@ -34,8 +34,9 @@ NON_CORE = {
          "app/evidence.py", "app/preparation.py"),
     ),
     "hook": (
-        "Concrete Hooks: request-parameters inline override and lifecycle background note",
-        ("hooks/__init__.py", "hooks/request_parameters.py", "hooks/lifecycle.py"),
+        "Concrete Hooks, plus background-call deadline parsing and the bounded await",
+        ("hooks/__init__.py", "hooks/request_parameters.py", "hooks/lifecycle.py",
+         "hooks/deadline.py"),  # timeout_seconds and one fact-hook await. No metrics, queue, or Run status.
     ),
     "corpus": (
         "Independent offline dataset tools, outside the Run execution lifecycle",

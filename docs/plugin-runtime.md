@@ -437,6 +437,10 @@ unavailable_reason、source、statistics 和 statistic_metadata。示例与字�
 Stage Host 发送 `started/completed/failed/cancelled`，Plugin 不能发送或改写 Stage 终态。仅
 `run.before_start` 和 `trial.before_start` 可 inline 拦截：前者只改 name/metadata，后者只改
 name/metadata/request parameters。其他 Hook 后台观察冻结 snapshot；失败只记日志和计数。
+单次后台调用的等待上限是 `hooks.timeout_seconds`（默认 30 秒，有限数 >0）；绑定上的
+`timeout_seconds` 覆盖该值。超时取消这次调用，记一次 handler 失败（错误含 TimeoutError 和
+Hook 名），不单独计数，worker 继续处理后续事件。worker 被取消时，未超时的 Hook 仍会跑完；
+`close()` 和已退出 worker 的剩余队列同样受这个上限约束。单个 worker 上 `close()` 的最坏等待约为 队列长度 × (`timeout_seconds` + 宽限期)。`close()` 逐个 drain 已退出的 worker，多个 worker 的等待会累加。Hook 若吞掉取消并继续运行，该次收尾再等这 1 秒后放弃等待，仍只记一次失败，worker 和 `close()` 继续。被放弃的调用会在后台继续运行，可能与同一 Hook 实例处理的下一个事件重叠；Hook 若持有共享状态需自行加锁。放弃的任务保留引用，避免事件循环关闭时报告 pending 任务，也不挡住循环关闭。调用方若在宽限内被取消，宽限结束后取消会重新生效。inline 拦截不使用该超时。
 
 Hook 不控制 admission、retry、取消、持久化或指标公式。高频观察事件可以按 Hook 队列策略丢弃，
 核心 `MeasurementFact`、Metrics/Saver 队列记录和已接纳的部分结果不可丢失。队列过载或 writer

@@ -110,6 +110,17 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   queue_capacity: 1024                 # 默认 1024；每个后台绑定的队列容量，正整数，无显式上限。
   # 实现会 int() 转换后检查 >0；请直接用整数，不依赖小数截断或布尔值转换。
   # 队列满可丢 Hook 观察事件并计数；不会丢核心 MeasurementFact，也不改变 Metrics/Saver 容量。
+  timeout_seconds: 30                  # 默认 30；有限数 >0，单位秒；单次后台 Hook 调用的等待上限。
+  # 0、负数、NaN、Infinity 和非数字在配置时抛 ValueError。布尔值不算数字。
+  # 某条绑定可写 timeout_seconds 覆盖本值。超时会取消该次调用，记一次 handler 失败
+  # （错误含 TimeoutError 和 Hook 名），不另设超时计数；worker 继续处理下一个事件。
+  # worker 被反复取消也不会跳过这个上限。inline 拦截不使用该超时。
+  # close() 以及已退出 worker 的剩余队列同样受各自绑定的上限约束。
+  # 单个 worker 上 `close()` 的最坏等待约为 队列长度 × (`timeout_seconds` + 宽限期)。
+  # `close()` 逐个 drain 已退出的 worker，多个 worker 的等待会累加。
+  # Hook 若吞掉取消并继续运行，该次收尾再等 1 秒固定宽限（不可配置）后放弃等待，仍只记一次失败。
+  # 放弃的调用可能仍在后台运行，并与同一 Hook 实例的下一次事件重叠。
+  # 放弃的调用保留引用，避免事件循环关闭时报告 pending 任务，也不挡住循环关闭。
   events: {}                           # 默认 {}；键是已知事件名，值是 Hook 绑定列表；没有通配符事件。
   # 需要 Trial 级模型请求参数覆盖时，替换上面的 events: {} 为：
   # events:
@@ -130,6 +141,7 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   #   run.completed:
   #     - hook: lifecycle
   #       mode: background
+  #       timeout_seconds: 30           # 可选；覆盖 hooks.timeout_seconds。有限数 >0，秒。
   #       settings:
   #         output: debug/results/config-reference.lifecycle.json # 默认 lifecycle.json；相对本 YAML，支持 ~。
   #         # 唯一键。不得指向 .sqlite/.parquet 结果文件。字段见 examples/hooks/README.md。

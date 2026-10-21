@@ -14,6 +14,7 @@ from perf_benchmark.core.lifecycle import (
     LifecycleEvent,
 )
 from perf_benchmark.core.models import Run, freeze_snapshot, now
+from perf_benchmark.hooks.deadline import default_hook_timeout, entry_hook_timeout, invoke_fact_hook
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, LifecycleHook
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class _Worker:
     name: str
     hook: LifecycleHook
     queue: asyncio.Queue
+    timeout: float
     task: asyncio.Task | None = None
 
 
@@ -57,6 +59,7 @@ class EventDispatcher:
         capacity = int(value.get("queue_capacity", 1024))
         if capacity <= 0:
             raise ValueError("hooks.queue_capacity must be positive")
+        timeout = default_hook_timeout(value)
         for event_name, items in events.items():
             if not isinstance(event_name, str) or not isinstance(items, list):
                 raise TypeError("hooks.events values must be lists")
@@ -73,12 +76,13 @@ class EventDispatcher:
                     raise ValueError(f"interceptor event {event_name} must be inline")
                 if event_name not in INTERCEPTOR_EVENTS and mode != "background":
                     raise ValueError(f"fact event {event_name} must be background")
+                limit = entry_hook_timeout(item, timeout, event_name, index)
                 settings = item.get("settings", {})
                 hook = registry.create(name, settings)
                 if mode == "inline":
                     inline.append((name, hook))
                 else:
-                    worker = _Worker(name, hook, asyncio.Queue(maxsize=capacity))
+                    worker = _Worker(name, hook, asyncio.Queue(maxsize=capacity), limit)
                     background.append(worker)
                     self._workers.append(worker)
             self._inline[event_name] = tuple(inline)
@@ -166,25 +170,10 @@ class EventDispatcher:
         return current
 
     async def _invoke(self, worker: _Worker, event: LifecycleEvent, payload: object) -> None:
-        # The worker Task can be cancelled while this fact hook is still running.
-        # Finish the hook anyway so a failure is recorded instead of a silent drop.
-        handle = asyncio.ensure_future(
-            worker.hook.handle(event, payload, self._context.for_stage(event.stage))
+        await invoke_fact_hook(
+            worker.hook.handle(event, payload, self._context.for_stage(event.stage)),
+            worker.name, worker.timeout, worker.task,
         )
-        current = asyncio.current_task()
-        try:
-            while not handle.done():
-                try:
-                    await asyncio.shield(handle)
-                except asyncio.CancelledError:
-                    if current is not None:
-                        while current.cancelling():
-                            current.uncancel()
-            handle.result()
-        finally:
-            if not handle.done():
-                handle.cancel()
-                await asyncio.gather(handle, return_exceptions=True)
 
     async def _abandon(self, worker: _Worker) -> None:
         while True:
