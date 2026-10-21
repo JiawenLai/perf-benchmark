@@ -37,6 +37,18 @@ e2e_ms = time_to_last_output_ms + response_drain_ms
 
 非流式、非文本、usage 缺失、输出事件不足或首尾时间不递增时，相应指标为 unavailable，并保留 reason。不把非流式 TTFT 设成 E2E，不把 `completion_tokens <= 1` 的 TPOT 设成 0，也不用本地 tokenizer 或事件数填造服务端 token。
 
+## 工具参数分片与 ITL / TPOT
+
+ITL 是相邻输出事件的接收间隔，单位毫秒。非空 `tool_calls` 增量算一次输出事件：`delta.tool_calls` 数组非空即算，`function.name` 与 `function.arguments` 即使是空字符串也算。因此每一片工具参数增量都进入 ITL 池。ITL 样本数是输出事件数减 1。Chat 的 `reasoning` 与非空 `tool_calls` 增量可以建立输出样本并进入 ITL 池；Responses 的 `response.reasoning_text.delta` 和 `response.function_call_arguments.delta` 固定返回 `(0, false)`，不产生样本。
+
+TPOT 分母仍是服务端 `completion_tokens − 1`。分子仍是首个输出事件到最后一个输出事件的时间。输出事件数不代替这个分母，本地 tokenizer 也不把拼好的 arguments 再数一遍。缺 usage 时 TPOT 保持 `usage_not_reported`。
+
+这条读法不改 TTFT、ITL、TPOT 的代数、单位或 unavailable 语义。
+
+### Chat 与 Responses 的采样边界
+
+本文的公式和「输出事件」是 Chat 口径。Chat delta 上 truthy 的 `content`、`reasoning`、`reasoning_content`、`tool_calls` 或 `function_call` 可以建立 streamed-output 样本，非空 `tool_calls` 分片因此进入 ITL 池。Responses decoder（`perf_benchmark/plugins/executor/openai_responses/rust/src/decoder.rs`）对 `response.reasoning_text.delta` 和 `response.function_call_arguments.delta` 固定返回 `(0, false)`，这两类事件不产生计时样本；`examples/protocol/README.md` 对 reasoning delta 的记录与此相同。带推理或工具参数流时，Chat 与 Responses 的 TTFT 起点和 ITL 样本集合不能直接对照。这里只记下这条边界，统一两种 Decoder 的事件语义另卡处理。
+
 ## vLLM bench serve
 
 下表是 2026-10-18 `da9134bc` 的读法，早于 #62341。`dcf8158cdc` 之后，vLLM main 的 Chat 客户端不再把 content-free chunk 算作 streamed output；`vllm==0.32.0` 和未更新的 `rust/src/bench` 仍是下表这行行为。本项目 TPOT 公式没有因此改写。

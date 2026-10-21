@@ -80,3 +80,27 @@ fn dispatches_at_blank_cr_and_resets_size_per_event() {
         assert_eq!(events[0].len(), 1024 * 1024 - 6);
     }
 }
+
+#[test]
+fn multibyte_cjk_split_inside_a_data_line_is_not_replaced() {
+    // 你 is UTF-8 e4 bd a0. Each fragment is invalid UTF-8 on its own.
+    let bytes = b"data: {\"content\":\"\xe4\xbd\xa0\"}\n\n";
+    let at = bytes
+        .windows(3)
+        .position(|window| window == b"\xe4\xbd\xa0")
+        .unwrap();
+    for cut in [at + 1, at + 2] {
+        let mut framer = Framer::default();
+        let mut events = Vec::new();
+        for part in [&bytes[..cut], &bytes[cut..]] {
+            assert!(std::str::from_utf8(part).is_err());
+            for &byte in part {
+                if let Some(event) = framer.push(byte).unwrap() {
+                    events.push(event);
+                }
+            }
+        }
+        assert_eq!(events, ["{\"content\":\"你\"}"]);
+        assert!(!events[0].contains('\u{FFFD}'));
+    }
+}

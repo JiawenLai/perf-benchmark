@@ -63,7 +63,7 @@ def _usage_chunk(n_tokens):
 _DONE = b"data: [DONE]\n\n"
 
 
-async def _execute(chunks):
+async def _execute(chunks, *, retain=False):
     async def complete(request):
         await request.read()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -78,7 +78,7 @@ async def _execute(chunks):
         try:
             return await _request(native, dict(
                 url=str(server.make_url("/")), method="POST", connection_scope="trial",
-                body_length=0, stream=True, timeout=2,
+                body_length=0, stream=True, timeout=2, retain=retain,
             ))
         finally:
             await native.close()
@@ -200,3 +200,62 @@ async def test_chat_mixed_reasoning_and_empty_tool_call():
     _assert_itl(value, n_tokens)
     assert [sample[2] for sample in value.samples] == [len("think"), 0, 0, len("more"), 1]
     assert value.samples[0][2] == len("think")
+
+
+async def test_reasoning_fields_split_across_deltas_keep_events_and_chars():
+    """reasoning and reasoning_content strings join across two JSON deltas each."""
+    n_events = 4
+    value = await _execute([
+        _chunk({"reasoning": "你"}),
+        _chunk({"reasoning": "好"}),
+        _chunk({"reasoning_content": "思"}),
+        _chunk({"reasoning_content": "考"}),
+        _usage_chunk(n_events),
+        _DONE,
+    ], retain=True)
+    _assert_itl(value, n_events)
+    assert [sample[2] for sample in value.samples] == [1, 1, 1, 1]
+    assert value.output_chars == 4
+    assert json.loads(value.continuation)["reasoning_content"] == "你好思考"
+    assert "\ufffd" not in value.continuation.decode()
+
+
+async def test_tool_argument_shards_are_output_events_in_the_itl_pool():
+    """Two non-empty argument deltas assemble, and ITL count is events minus one."""
+    n_events = 2
+    completion_tokens = 8
+    first = '{"q":'
+    second = '"hi"}'
+    value = await _execute([
+        _chunk({"tool_calls": [{
+            "index": 0,
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": first},
+        }]}),
+        _chunk({"tool_calls": [{
+            "index": 0,
+            "function": {"arguments": second},
+        }]}),
+        _usage_chunk(completion_tokens),
+        _DONE,
+    ], retain=True)
+    assert value.status == "succeeded", value.error
+    assert value.usage["completion_tokens"] == completion_tokens
+    assert len(value.samples) == n_events
+    assert [sample[2] for sample in value.samples] == [len("lookup") + len(first), len(second)]
+    assert value.output_chars == len("lookup") + len(first) + len(second)
+    message = json.loads(value.continuation)
+    assert message["tool_calls"][0]["function"]["name"] == "lookup"
+    assert message["tool_calls"][0]["function"]["arguments"] == '{"q":"hi"}'
+    item = replace(
+        fact("tool-shards", completion=completion_tokens),
+        response_samples=tuple(tuple(sample) for sample in value.samples),
+        output_event_count=n_events,
+        output_chars=value.output_chars,
+        request_ns=value.started_ns,
+        first_ns=value.samples[0][1],
+        last_ns=value.samples[-1][1],
+        response_completed_ns=value.completed_ns,
+    )
+    assert len(tuple(itl_values(item))) == n_events - 1

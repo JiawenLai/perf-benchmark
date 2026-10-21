@@ -185,3 +185,88 @@ fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
     assert!(error.is_none());
     assert_eq!(content.chars, 0);
 }
+
+fn feed_output(decoder: &mut dyn Decoder, body: &[u8]) -> (i64, bool) {
+    let (chars, done) = decoder.feed(body, true).unwrap();
+    assert!(!done);
+    let output = chars > 0 || decoder.take_zero_char_streamed_output();
+    (chars, output)
+}
+
+#[test]
+fn reasoning_fields_split_across_deltas_keep_chars() {
+    let mut decoder = decoder::create(&Command {
+        stream: true,
+        retain: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            r#"{"choices":[{"delta":{"reasoning":"你"}}]}"#.as_bytes(),
+        ),
+        (1, true)
+    );
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            r#"{"choices":[{"delta":{"reasoning":"好"}}]}"#.as_bytes(),
+        ),
+        (1, true)
+    );
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            r#"{"choices":[{"delta":{"reasoning_content":"思"}}]}"#.as_bytes(),
+        ),
+        (1, true)
+    );
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            r#"{"choices":[{"delta":{"reasoning_content":"考"}}]}"#.as_bytes(),
+        ),
+        (1, true)
+    );
+    decoder.feed(b"[DONE]", true).unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.chars, 4);
+    assert_eq!(
+        content.continuation.unwrap()["reasoning_content"],
+        "你好思考"
+    );
+}
+
+#[test]
+fn tool_argument_shards_assemble_and_each_counts_as_output() {
+    let mut decoder = decoder::create(&Command {
+        stream: true,
+        retain: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"lookup","arguments":"{\"q\":"}}]}}]}"#
+        ),
+        (11, true)
+    );
+    assert_eq!(
+        feed_output(
+            decoder.as_mut(),
+            br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"hi\"}"}}]}}]}"#
+        ),
+        (5, true)
+    );
+    decoder.feed(b"[DONE]", true).unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.chars, 16);
+    let message = content.continuation.unwrap();
+    assert_eq!(message["tool_calls"][0]["function"]["name"], "lookup");
+    assert_eq!(
+        message["tool_calls"][0]["function"]["arguments"],
+        "{\"q\":\"hi\"}"
+    );
+}
