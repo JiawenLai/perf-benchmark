@@ -68,7 +68,7 @@ markers = [
     "real_e2e: requires an explicitly configured OpenAI-compatible service and local fixtures",
     "real_dataset: requires the local GSM8K, OpenQA, and SWE-Bench fixtures",
     "real_dataset_performance: opt-in SWE normalization performance acceptance",
-    "slow: large preparation and send-rate measurements; run with pytest -m slow",
+    "slow: large preparation and send-rate measurements; run with pytest -m slow or bash scripts/run-tool-content-slow.sh",
 ]
 
 [tool.ruff]

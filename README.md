@@ -232,6 +232,22 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
     uv run pyrefly check --min-severity warn
     uv run pytest -q
 
+默认 `uv run pytest` 和 `uv run pytest -q` 的 `addopts` 含 `-m 'not slow'`，会 deselect 分钟级 `@pytest.mark.slow`。
+`dataset.tool_content` 的 AC7b/c 性能门禁用下面的命令跑。脚本收窄到 `tests/pipeline/test_tool_content_perf.py`，并加上 `-s`，方便把测量行贴进 PR：
+
+    uv run pytest -m slow -q
+
+    bash scripts/run-tool-content-slow.sh
+
+slow 用例：
+
+- `tests/pipeline/test_tool_content_perf.py::test_text_preparation_stays_within_budget`（AC7b，text 相对 send 的准备耗时与内存）
+- `tests/pipeline/test_tool_content_perf.py::test_client_send_rate_text_matches_send`（AC7c，text 相对 send 的 succeeded-only `workload_rps`）
+
+`test_default_send_preparation_never_converts` 在默认套件里检查 `tool_content=send` 准备路径 `conversions == 0`。
+改动 tool_content 热路径、准备路径或 AC7 相关测试的 PR，贴上 `pytest -m slow` 或该脚本的输出。未改这些路径的 PR 不必跑 slow。这里不新增 GitHub Actions slow job。
+AC7d（head `tool_content=send` 相对 tip base）的 rate 口径、intra-mode CV 条件门禁和 succeeded-only 规则写在 `tests/pipeline/test_tool_content_perf.py` 模块说明里。
+
 默认 E2E 读取 `examples/openqa-ollama.yaml`，但替换为临时 OpenQA 数据、测试 tokenizer、mock
 OpenAI SSE 服务和临时 SQLite，因此不要求本地模型服务。
 
