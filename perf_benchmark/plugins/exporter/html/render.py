@@ -174,6 +174,7 @@ def render_report(run_id, results, path, grafana_url=""):
         loader=FileSystemLoader(Path(__file__).parent), autoescape=select_autoescape(["html"])
     )
     template = environment.get_template("report.html")
+    tool_content = results.measurements(run_id, scope="run", scope_id=run_id).get("tool_content") or {}
     # Keep any existing report intact until a complete reader replay succeeds.
     temporary = None
     try:
@@ -193,6 +194,7 @@ def render_report(run_id, results, path, grafana_url=""):
                     grafana_url=grafana_url,
                     database=results.location,
                     capacity=_capacity_view(sweep_capacity(results, run_id)),
+                    tool_content=tool_content,
                 )
             )
             evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})

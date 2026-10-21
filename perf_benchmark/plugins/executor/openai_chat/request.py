@@ -4,7 +4,6 @@ import asyncio
 
 from collections.abc import Mapping
 from copy import deepcopy
-import hashlib
 import json
 import orjson
 
@@ -18,7 +17,9 @@ from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
     merge_system_prompt,
 )
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
-from perf_benchmark.runtime.http.request import merge_extra_body
+from perf_benchmark.runtime.http.request import (
+    execution_fingerprint, merge_extra_body, tool_content_record,
+)
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
@@ -83,21 +84,10 @@ def build_chat_request(value, settings, headers, cache_salt=None):
             metadata["cache_salt_applied"] = True
             metadata["cache_phase"] = "warmup" if value.session.metadata.get("warmup") else "formal"
             metadata["cache_cycle"] = value.session.metadata.get("cycle", 0)
-        metadata["execution_fingerprint"] = hashlib.sha256(
-            json.dumps(
-                [
-                    spec.url,
-                    {
-                        key: value
-                        for key, value in parameters.items()
-                        if key not in {"cache_salt", "max_tokens"}
-                    },
-                    {"cache_salt_enabled": settings.get("cache_salt_enabled", False)},
-                ],
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
+        record, fingerprint = _trial_fingerprint(settings, value.session.metadata, spec.url, parameters)
+        if record is not None:
+            metadata.update(record)
+        metadata["execution_fingerprint"] = fingerprint
         merge_out = []
         body = _build_body(parameters, value, bool(extra), system_prompt, merge_out)
         try:
@@ -126,6 +116,20 @@ def build_chat_request(value, settings, headers, cache_salt=None):
         headers,
         streaming=stream,
     )
+
+
+def _trial_fingerprint(settings, session_metadata, url, parameters):
+    """Hash the trial once. Frozen settings stay uncached so each call recomputes."""
+    if isinstance(settings, dict) and "_execution_fingerprint" in settings:
+        return settings.get("_tool_content_record"), settings["_execution_fingerprint"]
+    record = tool_content_record(session_metadata)
+    fingerprint = execution_fingerprint(
+        url, parameters, cache_salt_enabled=settings.get("cache_salt_enabled", False), tool_content=record,
+    )
+    if isinstance(settings, dict):
+        settings["_tool_content_record"] = record
+        settings["_execution_fingerprint"] = fingerprint
+    return record, fingerprint
 
 
 def _snapshot_body(

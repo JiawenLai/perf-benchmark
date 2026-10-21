@@ -3,6 +3,17 @@ import math
 from perf_benchmark.core.profiles import GENERATION_KEYS
 
 
+def _send_if_unset(entry):
+    """Treat a missing key the same as ``tool_content=send``.
+
+    Results written before this option have no key. ``send`` is that default,
+    so the two stay in one comparison group. ``text`` stays a real difference.
+    """
+    if entry.get("value") == "send" or (entry.get("status") == "unknown" and entry.get("value") is None):
+        return {"status": "observed", "value": "send"}
+    return entry
+
+
 def compare(baseline, candidate, specification):
     if set(specification) - {"allowed_changes", "metrics", "baseline_trial", "candidate_trial"}:
         raise ValueError("unknown comparison setting")
@@ -39,6 +50,8 @@ def compare(baseline, candidate, specification):
     rows, comparable = [], bool(keys)
     for key in keys:
         a, b = (side.get(key, {"status": "unknown", "value": None}) for side in conditions)
+        if key == "tool_content":
+            a, b = _send_if_unset(a), _send_if_unset(b)
         unknown = "unknown" in (a["status"], b["status"]) or (key.endswith("unverified_fields") and (a["value"] or b["value"]))
         changed = a["value"] != b["value"]
         accepted = key in allowed

@@ -29,6 +29,7 @@ from perf_benchmark.pipeline.contracts.scheduler import (
 )
 from perf_benchmark.pipeline.execution.engine import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
+from perf_benchmark.pipeline.preparation.tool_content import strip_dataset_tool_fields
 from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.registry import StageBinding
 
@@ -133,6 +134,8 @@ class TrialController:
                     request_parameters = require_request_parameters(
                         payload["request_parameters"]
                     )
+                    if self.run.metadata.get("tool_content") == "text":
+                        request_parameters = strip_dataset_tool_fields(request_parameters)
                     trial.parameters["request_parameters"] = request_parameters
                     scheduler = self.ctx.binding("scheduler")
                     assert isinstance(scheduler, StageBinding)

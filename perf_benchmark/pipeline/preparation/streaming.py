@@ -19,6 +19,7 @@ from filelock import AsyncFileLock
 from perf_benchmark.core.causal import CausalNode, validate_graph
 from perf_benchmark.core.models import (
     ContextMode,
+    freeze_snapshot,
     thaw_snapshot,
     InputKind,
     Metadata,
@@ -55,6 +56,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
     token_plan,
     required_text,
 )
+from perf_benchmark.pipeline.preparation.tool_content import convert_drafts, record_length_deltas
 from perf_benchmark.pipeline.contracts.selector import (
     SELECTED_SCHEMA,
     SelectionResult,
@@ -93,12 +95,17 @@ class NormalizationHost:
         self._plugin = plugin
         self._payloads = payloads
         self._events = events
+        self.stats = {"converted_tool_calls": 0, "converted_tool_results": 0,
+                      "send_input_tokens": 0, "text_input_tokens": 0}
 
     async def transform(
         self,
         source: DatasetSource,
         ctx: NormalizationContext,
     ) -> AsyncGenerator[pa.RecordBatch, None]:
+        if ctx.tool_content == "text" and getattr(self._plugin, "tool_calling_eval", False):
+            name = getattr(self._plugin, "tool_calling_eval_name", type(self._plugin).__name__)
+            raise ValueError(f"{name}: 该数据集以工具调用为核心，请用 tool_content=send")
         tokenizer = _TokenizerState(self._plugin.tokenizer_path, ctx.base_dir)
         await asyncio.to_thread(self._plugin.prepare, ctx)
         async for batch in source.batches():
@@ -111,6 +118,8 @@ class NormalizationHost:
                     batch,
                     tokenizer,
                     self._payloads,
+                    ctx.tool_content,
+                    self.stats,
                 )
             except RecordNormalizationError as exc:
                 await self._events.emit(
@@ -138,6 +147,8 @@ def _prepare_normalized_batch(
     batch: pa.RecordBatch,
     tokenizer: _TokenizerState,
     payloads: BlobStore,
+    tool_content: str = "send",
+    stats: dict | None = None,
 ) -> list[dict[str, object]]:
     if SOURCE_ORDER_COLUMN not in batch.schema.names:
         raise TypeError(f"loader output is missing {SOURCE_ORDER_COLUMN}")
@@ -154,7 +165,12 @@ def _prepare_normalized_batch(
             if source_order is None:
                 raise
             raise RecordNormalizationError(source_order, exc) from exc
+    send_plans = None
+    if tool_content == "text":
+        drafts, send_plans = convert_drafts(drafts, stats)
     resolved = _resolve_draft_tokens(drafts, tokenizer)
+    if send_plans is not None:
+        resolved = record_length_deltas(resolved, send_plans, tokenizer, stats)
     rows: list[dict[str, object]] = []
     for draft in resolved:
         assert draft.source_order is not None
@@ -441,11 +457,14 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
                 row[f"{name}_payload_ref"] = PayloadRef(offset, row[f"{name}_payload_bytes"]) if offset is not None else None
             for name in ("profile", "recorded_profile"):
                 row[name] = RequestProfile(**json.loads(row[f"{name}_json"])) if row[f"{name}_json"] else None
+            metadata = {"source_session_id": source_id, "source_turn_id": str(row["turn_id"]), **metadata}
+            if metadata.get("tool_content") == "text":
+                metadata = freeze_snapshot(metadata)
             turns.append(_TurnPlan(
                 ordinal=ordinal,
                 source_created_at=row["created_at"],
                 causal=CausalNode.decode(row["causal"]),
-                metadata={"source_session_id": source_id, "source_turn_id": str(row["turn_id"]), **metadata},
+                metadata=metadata,
                 **{field.name: row[field.name] for field in fields(_TurnPlan)
                    if field.name not in {"ordinal", "source_created_at", "causal", "metadata"}},
             ))
@@ -455,24 +474,43 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
     return tuple(sessions)
 
 
+def _turn_metadata(turn):
+    base = turn.metadata
+    if turn.causal:
+        causal = thaw_snapshot(asdict(turn.causal))
+        if type(base) is MappingProxyType:
+            return MappingProxyType({**base, "causal": causal})
+        copied = deepcopy(base)
+        copied["causal"] = causal
+        return copied
+    if type(base) is MappingProxyType:
+        return base
+    return deepcopy(base)
+
+
 def _materialize_session(
     plan: _SessionPlan,
     trial: Trial,
     ordinal: int,
     *,
     cycle: int | None = None,
+    tool_content: Mapping[str, object] | None = None,
 ) -> Session:
     turns = [
             Turn(
                 id=f"{trial.id}:turn-{ordinal}-{turn.ordinal}",
                 **{f.name: getattr(turn, f.name) for f in fields(_TurnPlan) if f.name != "metadata"},
-                metadata={**deepcopy(turn.metadata), **({"causal": thaw_snapshot(asdict(turn.causal))} if turn.causal else {})},
+                metadata=_turn_metadata(turn),
             )
             for turn in plan.turns
     ]
     metadata: Metadata = {"source_session_id": plan.source_session_id}
+    if tool_content:
+        metadata.update(tool_content)
     if cycle is not None:
         metadata.update(cycle=cycle, source_session_ordinal=plan.ordinal)
+    if tool_content:
+        metadata = MappingProxyType(metadata)
     session = Session(
         id=f"{trial.id}:session-{ordinal}", trial_id=trial.id, ordinal=ordinal,
         turns=turns, metadata=metadata,
@@ -507,6 +545,7 @@ class PreparedCorpus:
         self.plans = plans
         self.turn_count = sum(len(plan.turns) for plan in plans)
         self.max_graph_branches = _validate_causal_plans(plans)
+        self.execution_tool_content = None
 
     @property
     def requires_start_notifications(self):
@@ -550,10 +589,19 @@ class PreparedCorpus:
                         await in_worker(ctx.payloads.restore, cache.path / "payloads.blob")
                         selected = SelectedDataset(*cached)
                     else:
-                        normalized = normalizer.transform(source, NormalizationContext(ctx.base_dir, ctx.cancellation, ctx.seed))
+                        normalized = normalizer.transform(
+                            source, NormalizationContext(
+                                ctx.base_dir, ctx.cancellation, ctx.seed, ctx.tool_content,
+                            ),
+                        )
                         own(resources, normalized.aclose)
                         selected = await selector.select(normalized, SelectorContext(ctx.cancellation))
                         run.counts["source_rows"] = source.rows_read
+                        if ctx.tool_content == "text":
+                            run.counts["converted_tool_calls"] = normalizer.stats["converted_tool_calls"]
+                            run.counts["converted_tool_results"] = normalizer.stats["converted_tool_results"]
+                            run.counts["tool_content_send_input_tokens"] = normalizer.stats["send_input_tokens"]
+                            run.counts["tool_content_text_input_tokens"] = normalizer.stats["text_input_tokens"]
                         ctx.payloads.seal()
                     run.counts.update(selected.counts)
                     plans: tuple[_SessionPlan, ...] = ()
@@ -568,6 +616,10 @@ class PreparedCorpus:
                                        outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")
                 self.plans = plans
                 self.turn_count = sum(len(plan.turns) for plan in plans)
+                if ctx.tool_content == "text":
+                    self.execution_tool_content = {"tool_content": "text",
+                        "converted_tool_calls": int(run.counts.get("converted_tool_calls", 0)),
+                        "converted_tool_results": int(run.counts.get("converted_tool_results", 0))}
             except BaseException as exc:
                 outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) and ctx.cancellation.is_cancelled() else "failed"
                 await lifecycle.finish(*_DATA_STAGES, outcome=outcome, error=f"{type(exc).__name__}: {exc}")
@@ -578,7 +630,10 @@ class PreparedCorpus:
         return len(self.plans)
 
     def materialize_sessions(self, trial: Trial) -> tuple[Session, ...]:
-        return tuple(_materialize_session(plan, trial, index) for index, plan in enumerate(self.plans))
+        return tuple(
+            _materialize_session(plan, trial, index, tool_content=self.execution_tool_content)
+            for index, plan in enumerate(self.plans)
+        )
 
     def warmup_sessions(self, trial: Trial, request_count: int):
         if self.turn_count < request_count:
@@ -587,9 +642,11 @@ class PreparedCorpus:
         for ordinal, plan in enumerate(self.plans):
             if remaining == 0:
                 break
-            session = _materialize_session(plan, trial, ordinal)
+            session = _materialize_session(
+                plan, trial, ordinal, tool_content=self.execution_tool_content,
+            )
             session.id = f"{trial.id}:warmup-session-{ordinal}"
-            session.metadata["warmup"] = True
+            session.metadata = {**session.metadata, "warmup": True}
             session.turns = session.turns[:remaining]
             for turn in session.turns:
                 turn.id = f"{trial.id}:warmup-turn-{ordinal}-{turn.ordinal}"
@@ -617,6 +674,7 @@ class PreparedCorpus:
                     trial,
                     ordinal,
                     cycle=ordinal // plan_count if on_exhausted == "cycle" else None,
+                    tool_content=self.execution_tool_content,
                 )
                 ordinal += 1
 

@@ -8,6 +8,7 @@ import yaml
 
 
 from perf_benchmark.core.profiles import GENERATION_KEYS
+from perf_benchmark.pipeline.preparation.tool_content import dataset_mode
 
 
 def _generation(settings):
@@ -78,6 +79,8 @@ def conditions(config, declarations, base_dir: Path | None = None):
             raise ValueError(f"{key} must be a nonempty condition identifier")
         add(key, value, "declared")
     add("tokenizer_fingerprint", None)
+    if dataset_mode(config) == "text":
+        add("tool_content", "text")
     source = {"status": "unknown", "value": None}
     if base_dir is not None and pipeline.get("loader", {}).get("plugin") == "hf-datasets":
         from perf_benchmark.plugins.loader.hf_datasets import source_identity

@@ -41,6 +41,8 @@
 
 官方类别文件是按行 JSON，扩展名却是 `.json`。数据集卡写明不要对 Hub 仓库调用 `load_dataset`。把 `BFCL_v3_simple.json` 或 `BFCL_v3_live_simple.json` 复制成 `.jsonl` 后，用 Loader `dataset: json` 读取。本仓库会把以 `{` 开头的 `.json` 当成单个 JSON 对象，因此真实文件必须使用 `.jsonl` 后缀。
 
+BFCL 声明为以工具调用为核心的评测。`dataset.tool_content=text` 会在准备阶段直接拒绝，错误为 `bfcl: 该数据集以工具调用为核心，请用 tool_content=send`。`send` 仍按上面的规则发出 `tools`，不改变 BFCL 请求语义。
+
 ## `swebench_verified`
 
 `problem_statement` 截断到 `max_chars` 后成为单轮 user。`patch`、`test_patch` 和 `eval_script` 不进入请求。Verified 全集约 500 行，Hub split 为 `test`。示例使用本地 JSONL；正式运行把 `dataset` 设为 `SWE-bench/SWE-bench_Verified`、`split` 设为 `test`。

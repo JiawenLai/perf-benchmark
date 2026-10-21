@@ -8,6 +8,7 @@ from itertools import accumulate
 import json
 import random
 from perf_benchmark.core.validation import random_seed
+from perf_benchmark.pipeline.preparation.tool_content import convert_request, dataset_mode
 import tempfile
 from pathlib import Path
 
@@ -161,6 +162,11 @@ def _compose(request, scenario, variant):
 
 
 def generate(recipe, tokenizer, directory, source_profile=None):
+    tool_mode = dataset_mode(recipe)
+    if "dataset" in recipe:
+        recipe = {key: value for key, value in recipe.items() if key != "dataset"}
+    if tool_mode == "text" and recipe.get("mode") in {"embedding", "rerank", "string", "tokenid"}:
+        raise ValueError("dataset.tool_content=text applies to chat snapshots")
     if recipe.get("mode") in {"embedding", "rerank"}:
         from .text_workloads import generate_text_workload
         return generate_text_workload(recipe, tokenizer, directory)
@@ -209,6 +215,8 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                 raise ValueError("profile mode samples complete empirical sessions; lengths cannot replace their joint structure")
         writer = scope.enter_context(RowsWriter(directory / "data.parquet", DATASET_SCHEMA))
         turn_count = 0
+        converted_calls = converted_results = 0
+        send_input_tokens = text_input_tokens = 0
         for session_index in range(count):
             scenario = weighted(rng, recipe.get("scenarios", [{"name": "default"}]))
             if mode == "profile":
@@ -274,7 +282,15 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                     if prefix_key is not None:
                         assert isinstance(content, ProfileContent)
                         content.remember_prefix(prefix_key, request["messages"][index]["content"])
-                writer.append(dataset_row(session_id, turn_index, request, actual, output, category, policy, tokenizer))
+                stored, length = request, actual
+                if tool_mode == "text":
+                    stored, turn_calls, turn_results = convert_request(deepcopy(request))
+                    length = len(request_token_ids(tokenizer, stored))
+                    converted_calls += turn_calls
+                    converted_results += turn_results
+                    send_input_tokens += actual
+                    text_input_tokens += length
+                writer.append(dataset_row(session_id, turn_index, stored, length, output, category, policy, tokenizer))
                 turn_count += 1
                 if mode != "profile" and turn_index + 1 < len(specs):
                     # Offline recorded history, never the response produced by a future benchmark.
@@ -288,5 +304,12 @@ def generate(recipe, tokenizer, directory, source_profile=None):
                        "service_output_lengths": "not_run"},
         "privacy": "Sensitive generated data; semantic validity and anonymity are not guaranteed.",
     }
+    if tool_mode == "text":
+        result["tool_content"] = {
+            "mode": "text",
+            "converted_tool_calls": converted_calls,
+            "converted_tool_results": converted_results,
+            "input_token_delta": send_input_tokens - text_input_tokens,
+        }
     write_yaml(directory / "manifest.yaml", result)
     return result

@@ -25,6 +25,14 @@ CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析
 tokenid manifest 增加顺序采样命中比例后，生成缓存版本已更新。下次用相同配置生成时会重新计算，
 不会把缺少这些字段的旧缓存当成当前结果。
 
+Chat 生成配置可以带 `dataset.tool_content: send | text`，默认 `send`。`send` 不改变请求、
+`input_tokens` 或 manifest。`text` 在精确长度拟合之后把工具调用改写成普通文本再写入
+Parquet：丢掉 `tools` / `tool_choice` / `parallel_tool_calls`，不把 schema 写入 prompt；
+格式与 Run 配置相同，见用户指南。写出的 `input_tokens` 按转换后的消息重算。manifest 仅在
+`text` 时增加 `tool_content`，包含转换过的 tool_call / tool_result 数量，以及相对 `send`
+的输入 token 差值。这两种生成包的请求内容不同，不能当作同一负载比较。embedding、rerank、
+string 和 tokenid 模式不接受 `text`。
+
 首次合成采用有界批处理、fast tokenizer 批量解码/计数和公共前缀复用；相同 string
 长度的模板 token 数会在本次生成内缓存。算法依据、工作量边界和实测结果见
 [Corpus 生成性能](corpus-generation-performance.md)。

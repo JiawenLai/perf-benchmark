@@ -12,7 +12,8 @@ from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
-    PreparedBody, HttpRequestSpec, validate_api_keys, validate_extra_body,
+    PreparedBody, HttpRequestSpec, execution_fingerprint, tool_content_record,
+    validate_api_keys, validate_extra_body,
 )
 
 
@@ -75,6 +76,11 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
                           cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
         metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
                      "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+        record = tool_content_record(value.session.metadata)
+        if record is not None:
+            metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
+                spec.url, spec.parameters, cache_salt_enabled=bool(settings.get("cache_salt_enabled", False)),
+                tool_content=record)}
         spec.request_facts = TurnRequestFacts(profile.max_tokens, metadata, profile)
         return result
 

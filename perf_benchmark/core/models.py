@@ -22,6 +22,8 @@ def new_id(prefix: str) -> str:
 
 
 def freeze_snapshot(value: Any) -> Any:
+    if type(value) is MappingProxyType:
+        return value
     if isinstance(value, Mapping):
         return MappingProxyType({str(key): freeze_snapshot(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):

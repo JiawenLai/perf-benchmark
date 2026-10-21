@@ -14,7 +14,7 @@ from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http.request import (PreparedBody, HttpRequestPlugin, HttpRequestSpec,
-    merge_extra_body, validate_api_keys, validate_extra_body)
+    execution_fingerprint, merge_extra_body, tool_content_record, validate_api_keys, validate_extra_body)
 
 
 def validate(settings):
@@ -109,6 +109,11 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
                               body_bytes=result.content_length, cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
             metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
                          "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+            record = tool_content_record(value.session.metadata)
+            if record is not None:
+                metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
+                    spec.url, spec.parameters, cache_salt_enabled=bool(settings.get("cache_salt_enabled", False)),
+                    tool_content=record)}
             spec.request_facts = TurnRequestFacts(maximum, metadata, profile)
             return result
 
