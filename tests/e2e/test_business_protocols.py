@@ -47,7 +47,18 @@ async def test_business_protocol_full_pipeline(tmp_path, tokenizer_path, normali
     assert turn['metrics']['ttft']['availability'] == 'unavailable'
     evidence = reader.measurements(run.id, scope='run', scope_id=run.id)['evidence']
     assert evidence['quality']['status'] == 'unverified'
-    assert evidence['conditions']['tokenizer_fingerprint']['status'] == 'observed'
-    assert '原始数据内容一致性未验证' in (tmp_path/'report.html').read_text()
+    from perf_benchmark.core.tokenization import ModelTokenizer
+    fingerprint = evidence['conditions']['tokenizer_fingerprint']
+    assert fingerprint == {'value': ModelTokenizer(tokenizer_path).fingerprint, 'status': 'observed'}
+    assert evidence['conditions']['tokenizer_version']['value'] == 'PreTrainedTokenizerFast'
+    report = (tmp_path/'report.html').read_text()
+    assert '原始数据内容一致性未验证' in report
+    assert evidence['conditions']['tool_git_sha']['status'] == 'observed'
+    assert evidence['conditions']['tool_git_sha']['value']['short'] in report
+    assert evidence['conditions']['hostname']['value'] in report
+    assert evidence['conditions']['server_version']['status'] == 'unknown'
+    assert evidence['conditions']['launch_args']['status'] == 'unknown'
+    for secret in ('BEGIN PRIVATE KEY', 'Authorization', 'Bearer '):
+        assert secret not in report
     page = reader.request_page(run.id, session_id=turn['session_id'], limit=1)
     assert page['total'] == 1 and len(page['items']) == 1

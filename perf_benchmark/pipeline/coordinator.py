@@ -254,8 +254,9 @@ class Coordinator:
                                        if t.profile is not None and t.profile.tokenizer_fingerprint is not None})
                 conditions = evidence.get("conditions")
                 if isinstance(conditions, dict):
-                    conditions["tokenizer_fingerprint"] = require_metadata({"value": fingerprints or None,
-                        "status": "observed" if fingerprints else "unknown"}, event="run.conditions")
+                    from perf_benchmark.app.evidence import fingerprint_condition
+                    conditions["tokenizer_fingerprint"] = require_metadata(
+                        fingerprint_condition(fingerprints), event="run.conditions")
                     if tool_content == "text":
                         conditions["tool_content"] = require_metadata(
                             {"value": tool_content, "status": "observed"}, event="run.conditions")

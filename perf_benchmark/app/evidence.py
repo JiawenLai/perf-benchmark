@@ -1,6 +1,10 @@
 """Body-free experiment conditions and external EvalScope association."""
 import json
 import math
+import os
+import re
+import socket
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -9,6 +13,97 @@ import yaml
 
 from perf_benchmark.core.profiles import GENERATION_KEYS
 from perf_benchmark.pipeline.preparation.tool_content import dataset_mode
+
+_DECLARED = ("deployment", "cache", "quantization", "template", "server_version", "launch_args")
+_LEAK = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@"
+    r"|\bbearer\s+\S+"
+    r"|\bauthorization\b"
+    r"|\bsk-[A-Za-z0-9_-]{8,}\b",
+    re.IGNORECASE,
+)
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def fingerprint_condition(fingerprints) -> dict:
+    """One prepared profile fingerprint string, or an explicit unknown."""
+    unique = sorted({item for item in fingerprints if isinstance(item, str) and item})
+    if len(unique) == 1:
+        return {"value": unique[0], "status": "observed"}
+    if len(unique) > 1:
+        return {"value": None, "status": "unknown", "reason": "conflicting_tokenizer_fingerprints"}
+    return {"value": None, "status": "unknown", "reason": "tokenizer_fingerprint_not_observed"}
+
+
+def _leaks(value) -> bool:
+    if isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = json.dumps(value, ensure_ascii=False)
+        except TypeError:
+            return False
+    return _LEAK.search(text) is not None
+
+
+def _tool_root() -> Path:
+    start = Path(__file__).resolve()
+    found = next((parent for parent in start.parents if (parent / ".git").exists()), None)
+    if found is not None:
+        return found
+    return start.parents[min(2, len(start.parents) - 1)]
+
+
+def _tool_git_sha() -> dict:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_tool_root(),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except FileNotFoundError:
+        return {"value": None, "status": "unknown", "reason": "git_not_installed"}
+    except (OSError, subprocess.TimeoutExpired):
+        return {"value": None, "status": "unknown", "reason": "git_rev_parse_failed"}
+    long = completed.stdout.strip().lower()
+    if completed.returncode != 0 or _SHA.fullmatch(long) is None:
+        return {"value": None, "status": "unknown", "reason": "git_rev_parse_failed"}
+    return {"value": {"short": long[:12], "long": long}, "status": "observed"}
+
+
+def _hostname() -> dict:
+    try:
+        value = socket.gethostname()
+    except OSError:
+        return {"value": None, "status": "unknown", "reason": "hostname_unavailable"}
+    if not isinstance(value, str) or not value.strip():
+        return {"value": None, "status": "unknown", "reason": "hostname_unavailable"}
+    return {"value": value, "status": "observed"}
+
+
+def _tokenizer_version(config, base_dir: Path | None) -> dict:
+    unknown = {"value": None, "status": "unknown", "reason": "tokenizer_version_not_observed"}
+    settings = config.get("pipeline", {}).get("normalization", {}).get("settings", {})
+    path = settings.get("tokenizer_path") if isinstance(settings, dict) else None
+    if not isinstance(path, str) or not path:
+        return unknown
+    try:
+        from perf_benchmark.core.tokenization import resolve_tokenizer_path
+
+        root = resolve_tokenizer_path(path, base_dir=base_dir or Path("."))
+        payload = json.loads((root / "tokenizer_config.json").read_text())
+    except (OSError, ValueError, json.JSONDecodeError, TypeError):
+        return unknown
+    name = payload.get("tokenizer_class") if isinstance(payload, dict) else None
+    if not isinstance(name, str) or not name or len(name) > 200 or _leaks(name):
+        return unknown
+    return {"value": name, "status": "observed"}
 
 
 def _generation(settings):
@@ -34,8 +129,10 @@ def _location(value):
 
 
 def conditions(config, declarations, base_dir: Path | None = None):
-    if set(declarations) - {"deployment", "cache", "quantization", "template"}:
-        raise ValueError("conditions supports deployment, cache, quantization and template identifiers")
+    if set(declarations) - set(_DECLARED):
+        raise ValueError(
+            "conditions supports deployment, cache, quantization, template, "
+            "server_version and launch_args identifiers")
     rows = {}
     def add(key, value, status="observed"):
         rows[key] = {"value": value, "status": "unknown" if value is None else status}
@@ -73,12 +170,15 @@ def conditions(config, declarations, base_dir: Path | None = None):
     add("sweep", {k: sweep[k] for k in (
         "axis", "values", "search", "slo", "validity", "kind", "sweep_size", "strategy_type", "rampup_duration",
     ) if k in sweep})
-    for key in ("deployment", "cache", "quantization", "template"):
+    for key in _DECLARED:
         value = declarations.get(key)
         if value is not None and (not isinstance(value, str) or not value):
             raise ValueError(f"{key} must be a nonempty condition identifier")
         add(key, value, "declared")
-    add("tokenizer_fingerprint", None)
+    rows["tokenizer_fingerprint"] = fingerprint_condition(())
+    rows["tokenizer_version"] = _tokenizer_version(config, base_dir)
+    rows["tool_git_sha"] = _tool_git_sha()
+    rows["hostname"] = _hostname()
     if dataset_mode(config) == "text":
         add("tool_content", "text")
     source = {"status": "unknown", "value": None}
@@ -86,6 +186,9 @@ def conditions(config, declarations, base_dir: Path | None = None):
         from perf_benchmark.plugins.loader.hf_datasets import source_identity
         source = source_identity(pipeline["loader"].get("settings", {}), base_dir)
     rows["source_identity"] = source
+    for key, row in list(rows.items()):
+        if isinstance(row, dict) and _leaks(row.get("value")):
+            rows[key] = {"value": None, "status": "unknown", "reason": "secret_redacted"}
     return {"conditions": rows, "source_content":
             "已核实固定来源身份" if source["status"] == "observed" else "原始数据内容一致性未验证"}
 

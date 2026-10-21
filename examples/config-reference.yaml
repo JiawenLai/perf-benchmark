@@ -636,7 +636,10 @@ pipeline:
 
 # 应用扩展（CLI execute_config 入口；不是额外 Stage）：
 # application:
-#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: salt-requested}
+#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: salt-requested, server_version: vllm-0.6.3, launch_args: "vllm serve model"}
+#   # server_version / launch_args 缺省仍写入 evidence，状态 unknown。
+#   # tool_git_sha（git rev-parse HEAD，short 为前 12 位）和 hostname 每次自动记录；失败为 unknown，不中断 Run。
+#   # tokenizer_fingerprint 来自准备阶段已有的 ModelTokenizer.fingerprint；tokenizer_version 只读 tokenizer_class。
 #   preparation:
 #     adapter: vllm                    # vllm | sglang；独占服务具体适配。
 #     exclusive: true
