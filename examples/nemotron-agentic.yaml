@@ -1,0 +1,51 @@
+# plugin id: nemotron_agentic
+# scenario: agent / multi-turn tool use
+# source: https://huggingface.co/datasets/nvidia/Nemotron-Agentic-v1
+# license: CC-BY-4.0 (attribution required; not Apache-only)
+# Default split is interactive_agent. tool_calling is rejected.
+# Read interactive_agent.jsonl directly. Do not assume load_dataset works:
+# tools.parameters.properties can be a JSON string and fail the viewer cast.
+# See docs/dataset-plugins.md.
+name: nemotron-agentic
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/nemotron-agentic.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: nemotron_agentic
+    settings:
+      split: interactive_agent
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 128
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/nemotron-agentic.db
+  exporter: {}

@@ -302,6 +302,10 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | WildBench v2 | `wildbench` | `conversation_input` | chat-wild |
 | MMLU-Pro | `mmlu_pro` | `question`, `options` | knowledge-mcq |
 | TraceLab v0.0.2 | `tracelab` | `input_tokens_total`, `output_tokens`, `timing_events` | 长度与时间线近似回放 |
+| Toucan-1.5M SFT | `toucan` | `uuid`, `messages`, `tools` | MCP 多工具轨迹 |
+| Nemotron-Agentic interactive_agent | `nemotron_agentic` | `uuid`, `messages`, `tools` | 多轮 tool-use |
+| Terminal-Bench 轨迹 | `terminalbench_traj` | `trial_id`, `steps` | 有文本 terminal agent 轨迹 |
+| MultiHop-RAG | `multihop_rag` | `query`, `evidence_list` | 新闻跨文档 RAG |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

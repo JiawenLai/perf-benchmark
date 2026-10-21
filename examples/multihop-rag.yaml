@@ -1,0 +1,52 @@
+# plugin id: multihop_rag
+# scenario: rag / news multi-hop
+# source: https://huggingface.co/datasets/yixuantt/MultiHopRAG
+# license: ODC-BY (attribution required; not Apache or MIT)
+# Cite Tang & Yang 2024, arXiv:2401.15391, and
+# https://github.com/yixuantt/MultiHop-RAG
+# Config MultiHopRAG only. Evidence is truncated; answer stays out of chat.
+# Complements hotpot_qa. See docs/dataset-plugins.md.
+name: multihop-rag
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/multihop-rag.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: multihop_rag
+    settings:
+      config: MultiHopRAG
+      max_evidence_chars: 400
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 64
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/multihop-rag.db
+  exporter: {}
