@@ -1,6 +1,8 @@
 # 服务压测指标对照
 
-本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改定义、单位或分母。`standard-window-v9` 只增加 Effective/Active 时间加权吞吐和 `effective_latency`。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。SQLite schema 仍是 20。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+
+<!-- tinkabot: prose pass on the output-event section below. Locked: bit values 1/2/4/8, TTFT is the first observable output event, one SSE frame is one sample, ITL 0 is not corrected, TPOT denominator stays completion_tokens-1, schema stays 20, contract id is standard-window-v10. -->
 
 上游阅读日期为 2026-10-18：
 
@@ -15,14 +17,25 @@
 
 | 指标 | 公式 | 计时点 |
 | --- | --- | --- |
-| TTFT | `first_output_ns - request_ns` | 请求发出 → 首个文本输出事件 |
-| ITL | 按事件序号排序后，相邻输出事件 `received_ns` 之差，全部间隔放进同一个分布 | 文本输出事件的接收间隔 |
-| TPOT | `(last_output_ns - first_output_ns) / (completion_tokens - 1)` | 首个文本输出 → 最后一个文本输出，再除以服务端 completion tokens 减 1 |
+| TTFT | `first_output_ns - request_ns` | 请求发出 → 首个可观察输出事件 |
+| ITL | 按样本数组顺序，相邻输出事件 `received_ns` 之差，全部间隔放进同一个分布 | 可观察输出事件的接收间隔。同一网络读里的多帧可以共用时间戳，间隔为 0，不另作修正 |
+| TPOT | `(last_output_ns - first_output_ns) / (completion_tokens - 1)` | 首个可观察输出事件 → 最后一个可观察输出事件，再除以服务端 completion tokens 减 1 |
 | E2E | `response_completed_ns - request_ns` | 请求发出 → 协议完成。流式成功是完整 `[DONE]` 的接收时间 |
-| time_to_last_output | 流式 `last_output_ns - request_ns`；非流式等于 E2E | 请求发出 → 最后文本输出，或非流式正文完成 |
-| response_drain | `response_completed_ns - last_output_ns` | 最后文本输出 → 协议完成。仅流式 |
+| time_to_last_output | 流式 `last_output_ns - request_ns`；非流式等于 E2E | 请求发出 → 最后可观察输出，或非流式正文完成 |
+| response_drain | `response_completed_ns - last_output_ns` | 最后可观察输出 → 协议完成。仅流式 |
 
-文本输出事件来自传输层交出 raw bytes 的时刻，并且该 SSE 帧是 streamed output。Chat 与 vLLM #62341（merge `dcf8158cdc`，2026-10-19）使用同一判定：`delta` 上 truthy 的 `content`、`reasoning`、`tool_calls` 或 `function_call` 算一次；`content` 为 `""` 且没有 `role` 的 token（渲染成空字符串，例如 `skip_special_tokens`）也算一次。role + 空 content、空 `reasoning`、空 `tool_calls`（`[]` 或缺省）、空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。非空 `tool_calls` 数组即使 name/arguments 为空仍算一次，与 vLLM `_choice_has_streamed_output` 相同。非空 `reasoning_content` 仍算输出事件。
+可观察输出事件来自传输层交出 raw bytes 的时刻，并且该 SSE 帧的组件掩码非零。掩码决定是否有输出；`delta_chars` 只记这一帧的新增字符数。同一 SSE 帧里的多种类型按位或成一个样本。内存行是 `(received_ns, delta_chars, output_components)`，仍是 3 个 i64、24 字节。事件序号是数组下标，不再单独存储。
+
+| 位 | 值 | 什么时候置位 |
+| --- | --- | --- |
+| content | 1 | Chat 上 truthy 的 `content`，以及 `content` 为 `""` 且没有 `role` 的 token。Responses 的 `response.output_text.delta`，空串也算 |
+| reasoning | 2 | Chat 上非空的 `reasoning` 或 `reasoning_content`。Responses 的 `response.reasoning_text.delta`，空串也算 |
+| tool | 4 | Chat 上非空的 `tool_calls` 或 `function_call`。name / arguments 即使是空字符串也算。Responses 的 `response.function_call_arguments.delta`，空串也算 |
+| refusal | 8 | Chat 上非空的 `refusal`。Responses 的 `response.refusal.delta` |
+
+Chat 与 vLLM #62341（merge `dcf8158cdc`，2026-10-19）对 content / reasoning / tool_calls / function_call 使用同一判定。零字符工具公告和空串 content token 是明确的测量约定：掩码非零、`delta_chars` 为 0，不表示「必然等于一个 token」。role + 空 content、空 `reasoning`、空 `tool_calls`（`[]` 或缺省）、空 `function_call`（`{}`）、没有组件位的空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。SSE 注释 `: ping` 不会变成 data 帧。终态全文快照（`*.done`，以及 `response.completed` 里的全文）不重复采样、不重复累计字符。Responses 的 `reasoning_summary_*` 仍是结构事件。
+
+TTFT 与 ITL 看组件掩码，不看 Turn 的 text / non_text 标签来决定「这是不是一次输出事件」。`output_kind != text` 时，TPOT、prefill throughput 和 decode throughput 仍是 `non_text_output`，不用事件数或零值填造 token 指标。因此只有工具或 reasoning、没有正文的流可以有 TTFT 和 ITL，同时 TPOT 保持不可用。
 
 PyPI `vllm==0.32.0` 没有这条过滤。vLLM 仓内 `rust/src/bench` 自 2026-10-06 起未跟随 #62341，仍把带 `choices` 的 content-free 帧算作 streamed output。本仓库的 Rust Chat decoder 已按该规则过滤。Python 不另做一套 SSE 计数。TTFT / ITL / TPOT / E2E 的公式、单位和分母没有改。
 
@@ -39,15 +52,15 @@ e2e_ms = time_to_last_output_ms + response_drain_ms
 
 ## 工具参数分片与 ITL / TPOT
 
-ITL 是相邻输出事件的接收间隔，单位毫秒。非空 `tool_calls` 增量算一次输出事件：`delta.tool_calls` 数组非空即算，`function.name` 与 `function.arguments` 即使是空字符串也算。因此每一片工具参数增量都进入 ITL 池。ITL 样本数是输出事件数减 1。Chat 的 `reasoning` 与非空 `tool_calls` 增量可以建立输出样本并进入 ITL 池；Responses 的 `response.reasoning_text.delta` 和 `response.function_call_arguments.delta` 固定返回 `(0, false)`，不产生样本。
+ITL 是相邻输出事件的接收间隔，单位毫秒。非空 `tool_calls` 增量算一次输出事件：`delta.tool_calls` 数组非空即算，`function.name` 与 `function.arguments` 即使是空字符串也算。Responses 的 `response.function_call_arguments.delta` 同样算一次，空串也算。因此每一片工具参数增量都进入 ITL 池。ITL 样本数是输出事件数减 1。Chat 的 `reasoning` 与 Responses 的 `response.reasoning_text.delta` 都进入同一 ITL 池。
 
-TPOT 分母仍是服务端 `completion_tokens − 1`。分子仍是首个输出事件到最后一个输出事件的时间。输出事件数不代替这个分母，本地 tokenizer 也不把拼好的 arguments 再数一遍。缺 usage 时 TPOT 保持 `usage_not_reported`。
+TPOT 分母仍是服务端 `completion_tokens − 1`。分子仍是首个输出事件到最后一个输出事件的时间。输出事件数不代替这个分母，本地 tokenizer 也不把拼好的 arguments 再数一遍。缺 usage 时 TPOT 保持 `usage_not_reported`。`output_kind` 不是 `text` 时 TPOT 仍是 `non_text_output`。
 
-这条读法不改 TTFT、ITL、TPOT 的代数、单位或 unavailable 语义。
+这条读法不改 TTFT、ITL、TPOT 的代数或单位。v10 改的是哪些帧算进分子。
 
-### Chat 与 Responses 的采样边界
+### Chat 与 Responses 的统一事件语义
 
-本文的公式和「输出事件」是 Chat 口径。Chat delta 上 truthy 的 `content`、`reasoning`、`reasoning_content`、`tool_calls` 或 `function_call` 可以建立 streamed-output 样本，非空 `tool_calls` 分片因此进入 ITL 池。Responses decoder（`perf_benchmark/plugins/executor/openai_responses/rust/src/decoder.rs`）对 `response.reasoning_text.delta` 和 `response.function_call_arguments.delta` 固定返回 `(0, false)`，这两类事件不产生计时样本；`examples/protocol/README.md` 对 reasoning delta 的记录与此相同。带推理或工具参数流时，Chat 与 Responses 的 TTFT 起点和 ITL 样本集合不能直接对照。这里只记下这条边界，统一两种 Decoder 的事件语义另卡处理。
+Chat 与 Responses 使用同一套组件位。带 reasoning 或工具参数流时，两边的 TTFT 起点都是客户端第一个可观察输出事件，ITL 样本集合都是掩码非零的帧。Responses 的 `output_chars` 仍只累计 `output_text`；reasoning、tool 和 refusal 的大小记在该样本的 `delta_chars` 上，终态快照不再加一遍。不按类型拆 TTFT，也不提供按位过滤的界面。
 
 ## vLLM bench serve
 
@@ -185,7 +198,7 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 
 Researchy 差距表把验收写成「同一 SSE 样本上 TPOT 与 vLLM `(E2EL − TTFT) / (N_out − 1)` 误差为 0」。上面的 180 / 460 / 580 ms 样本已经满足这句话：八个文本事件就是 vLLM 会计入的 `choices` 帧时，两边都是 40 ms。把本项目协议 E2E 代入同一代数，得到的是 57.143 ms，误差变大，而不是变小。
 
-因此该 follow-up 不改 v8 起锁定的主 TPOT 公式，也不把 `(e2e - ttft) / (completion_tokens - 1)` 当作 vLLM companion 发布。`standard-window-v9` 另增的 Effective/Active 吞吐不是这条 TPOT 对照。现有事实只有文本输出时钟和协议完成时钟。协议完成时钟含 `response_drain`。没有单独的「最后一个非文本 `choices` 帧」时间，不能从现有字段算出真正的 vLLM E2EL，用 E2E 代替会给出错误对照数。文本帧与 `choices` 帧重合时，`time_to_last_output` 就是该 E2EL。
+因此该 follow-up 不改 v8 起锁定的主 TPOT 公式，也不把 `(e2e - ttft) / (completion_tokens - 1)` 当作 vLLM companion 发布。`standard-window-v9` 另增的 Effective/Active 吞吐不是这条 TPOT 对照。`standard-window-v10` 把分子里的输出事件扩成组件掩码，分母仍是 `completion_tokens - 1`。现有事实是可观察输出事件时钟和协议完成时钟。协议完成时钟含 `response_drain`。没有单独的「最后一个非文本 `choices` 帧」时间，不能从现有字段算出真正的 vLLM E2EL，用 E2E 代替会给出错误对照数。可观察输出帧与 `choices` 帧重合时，`time_to_last_output` 就是该 E2EL。
 
 这与 #8 的故意差异冲突，改主 TPOT 的结束点会同时违反两边：
 

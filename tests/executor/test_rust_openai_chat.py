@@ -206,7 +206,7 @@ async def test_stream_completion_and_failure_preserve_partial_facts(tail, error)
             assert value.usage['completion_tokens'] == 2
             assert len(value.samples) == 1
             assert value.output_chars == 2
-            assert value.started_ns <= value.samples[0][1] <= value.completed_ns
+            assert value.started_ns <= value.samples[0][0] <= value.completed_ns
         finally:
             await native.close()
 
@@ -282,9 +282,9 @@ async def _check_native_control(fragment, plan):
             assert result.error_origin == 'scenario'
             assert len(result.samples) == 2
             assert result.usage['completion_tokens'] == 100
-            first = result.samples[0][1]
+            first = result.samples[0][0]
             assert first - result.started_ns >= 50_000_000
-            expected = result.samples[-1][1] if 'after_outputs' in plan else first + 20_000_000
+            expected = result.samples[-1][0] if 'after_outputs' in plan else first + 20_000_000
             assert result.trigger_ns == expected
             assert expected <= result.decision_ns <= result.applied_ns
         finally:

@@ -61,7 +61,7 @@ async def test_cjk_utf8_split_across_sse_writes_counts_one_character(cut):
     assert value.status == "succeeded", value.error
     assert value.output_chars == 1
     assert len(value.samples) == 1
-    assert value.samples[0][2] == 1
+    assert value.samples[0][1] == 1
     assert b"\xe4\xbd\xa0" in value.continuation
     assert b"\xef\xbf\xbd" not in value.continuation
     assert '"content":"你"' in value.continuation.decode()

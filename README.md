@@ -280,7 +280,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 20 / `standard-window-v9` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 20 / `standard-window-v10` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
@@ -289,12 +289,13 @@ typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 
 SLO 多指标扫描和自适应搜索配置见 [Sweep 与 SLO](docs/sweep-slo.md)，支持 `1s`、`50ms`、`1m` 等阈值。
 TTFT / ITL / TPOT / goodput 的计时点，以及与 vLLM bench serve、SGLang bench_serving 的差异，见
-[服务压测指标对照](docs/serving-benchmark-metrics.md)。Chat 的 streamed output 与 vLLM #62341
-（`dcf8158cdc`）相同：truthy 的 `content`、`reasoning`、`tool_calls`、`function_call`，以及
-`content` 为 `""` 且没有 `role` 的 token，各算一次。role + 空 content、空 reasoning、空
-`tool_calls`、空 delta、usage、finish、ping 和 `[DONE]` 不算。非空 `reasoning_content` 仍算。
-PyPI `vllm==0.32.0` 和 vLLM `rust/src/bench`（止于 2026-10-06）仍把 content-free 的 `choices`
-帧算进 TTFT/ITL。TTFT / ITL / TPOT / E2E 公式未改。
+[服务压测指标对照](docs/serving-benchmark-metrics.md)。Chat 与 Responses 共用输出事件组件位
+（content / reasoning / tool / refusal）。Chat 与 vLLM #62341（`dcf8158cdc`）相同：truthy 的
+`content`、`reasoning`、`tool_calls`、`function_call`，以及 `content` 为 `""` 且没有 `role` 的
+token，各算一次。Responses 的 `reasoning_text.delta` 与 `function_call_arguments.delta` 同样算。
+role + 空 content、空 reasoning、空 `tool_calls`、空 delta、usage、finish、ping 和 `[DONE]` 不算。
+非空 `reasoning_content` 仍算。PyPI `vllm==0.32.0` 和 vLLM `rust/src/bench`（止于 2026-10-06）
+仍把 content-free 的 `choices` 帧算进 TTFT/ITL。TTFT / ITL / TPOT / E2E 的单位和分母未改。
 
 `perf-benchmark run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 `request_goodput`
 （达标数 / 窗口时长）、`slo_attainment`（达标数 / sent）和已列出键的 `slo_attainment_<key>`

@@ -1,6 +1,11 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rusthttp::{Command, Decoder};
+use perf_rusthttp::{
+    sse::Framer, Command, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_TOOL,
+};
+fn row(frame: DecodedFrame, at: i64) -> Option<[i64; 3]> {
+    (frame.output_components != 0).then(|| [at, frame.delta_chars.max(0), frame.output_components])
+}
 #[test]
 fn tools_reasoning_usage_and_partial_continuation() {
     let cmd = Command {
@@ -85,16 +90,15 @@ fn legacy_function_and_nonstream_tools_retain_only_live_continuation() {
     }
 }
 
-fn streamed(body: &[u8]) -> (i64, bool) {
+fn streamed(body: &[u8]) -> DecodedFrame {
     let mut decoder: Box<dyn Decoder> = decoder::create(&Command {
         stream: true,
         ..Default::default()
     });
-    let (chars, done) = decoder.feed(body, true).unwrap();
-    assert!(!done);
-    let output = chars > 0 || decoder.take_zero_char_streamed_output();
-    assert!(!decoder.take_zero_char_streamed_output());
-    (chars, output)
+    let frame = decoder.feed(body, true).unwrap();
+    assert!(!frame.completed);
+    assert_eq!(row(frame, 7).is_some(), frame.output_components != 0);
+    frame
 }
 
 #[test]
@@ -113,42 +117,41 @@ fn content_free_chunks_are_not_streamed_output() {
         br#"{"choices":[],"usage":{"completion_tokens":0}}"#,
     ];
     for body in silent {
+        let frame = streamed(body);
+        assert_eq!(frame.delta_chars, 0, "{}", String::from_utf8_lossy(body));
         assert_eq!(
-            streamed(body),
-            (0, false),
+            frame.output_components,
+            0,
             "{}",
             String::from_utf8_lossy(body)
         );
+        assert!(row(frame, 1).is_none());
     }
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"content":""}}]}"#),
-        (0, true)
-    );
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"content":"","reasoning":""}}]}"#),
-        (0, true)
-    );
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"content":"a"}}]}"#),
-        (1, true)
-    );
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"reasoning":"think"}}]}"#),
-        (5, true)
-    );
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"reasoning_content":"more"}}]}"#),
-        (4, true)
-    );
-    // Non-empty tool_calls / function_call are streamed output even with empty text.
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":""}}]}}]}"#),
-        (0, true)
-    );
-    assert_eq!(
-        streamed(br#"{"choices":[{"delta":{"function_call":{"name":"","arguments":""}}}]}"#),
-        (0, true)
-    );
+    let empty = streamed(br#"{"choices":[{"delta":{"content":""}}]}"#);
+    assert_eq!(empty.delta_chars, 0);
+    assert_eq!(empty.output_components, OUTPUT_CONTENT);
+    let blank_with_reasoning =
+        streamed(br#"{"choices":[{"delta":{"content":"","reasoning":""}}]}"#);
+    assert_eq!(blank_with_reasoning.delta_chars, 0);
+    assert_eq!(blank_with_reasoning.output_components, OUTPUT_CONTENT);
+    let text = streamed(br#"{"choices":[{"delta":{"content":"a"}}]}"#);
+    assert_eq!(text.delta_chars, 1);
+    assert_eq!(text.output_components, OUTPUT_CONTENT);
+    let reasoning = streamed(br#"{"choices":[{"delta":{"reasoning":"think"}}]}"#);
+    assert_eq!(reasoning.delta_chars, 5);
+    assert_eq!(reasoning.output_components, OUTPUT_REASONING);
+    let reasoning_content = streamed(br#"{"choices":[{"delta":{"reasoning_content":"more"}}]}"#);
+    assert_eq!(reasoning_content.delta_chars, 4);
+    assert_eq!(reasoning_content.output_components, OUTPUT_REASONING);
+    // Zero-char tool announce is an observable output, not "one token".
+    let tool = streamed(br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":""}}]}}]}"#);
+    assert_eq!(tool.delta_chars, 0);
+    assert_eq!(tool.output_components, OUTPUT_TOOL);
+    assert_eq!(row(tool, 9), Some([9, 0, OUTPUT_TOOL]));
+    let function =
+        streamed(br#"{"choices":[{"delta":{"function_call":{"name":"","arguments":""}}}]}"#);
+    assert_eq!(function.delta_chars, 0);
+    assert_eq!(function.output_components, OUTPUT_TOOL);
 }
 
 #[test]
@@ -162,9 +165,10 @@ fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
         br#"{"choices":[{"delta":{}}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":0}}"#,
     ] {
-        let (chars, _) = silent.feed(body, true).unwrap();
-        assert_eq!(chars, 0);
-        assert!(!silent.take_zero_char_streamed_output());
+        let frame = silent.feed(body, true).unwrap();
+        assert_eq!(frame.delta_chars, 0);
+        assert_eq!(frame.output_components, 0);
+        assert!(row(frame, 1).is_none());
     }
     silent.feed(b"[DONE]", true).unwrap();
     assert!(silent.finish("succeeded").1.is_some());
@@ -174,11 +178,12 @@ fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
         ..Default::default()
     });
     for _ in 0..3 {
-        let (chars, _) = blanks
+        let frame = blanks
             .feed(br#"{"choices":[{"delta":{"content":""}}]}"#, true)
             .unwrap();
-        assert_eq!(chars, 0);
-        assert!(blanks.take_zero_char_streamed_output());
+        assert_eq!(frame.delta_chars, 0);
+        assert_eq!(frame.output_components, OUTPUT_CONTENT);
+        assert!(row(frame, 1).is_some());
     }
     blanks.feed(b"[DONE]", true).unwrap();
     let (content, error) = blanks.finish("succeeded");
@@ -186,11 +191,10 @@ fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
     assert_eq!(content.chars, 0);
 }
 
-fn feed_output(decoder: &mut dyn Decoder, body: &[u8]) -> (i64, bool) {
-    let (chars, done) = decoder.feed(body, true).unwrap();
-    assert!(!done);
-    let output = chars > 0 || decoder.take_zero_char_streamed_output();
-    (chars, output)
+fn feed_output(decoder: &mut dyn Decoder, body: &[u8]) -> DecodedFrame {
+    let frame = decoder.feed(body, true).unwrap();
+    assert!(!frame.completed);
+    frame
 }
 
 #[test]
@@ -205,28 +209,28 @@ fn reasoning_fields_split_across_deltas_keep_chars() {
             decoder.as_mut(),
             r#"{"choices":[{"delta":{"reasoning":"你"}}]}"#.as_bytes(),
         ),
-        (1, true)
+        decoder::frame(OUTPUT_REASONING, 1, false)
     );
     assert_eq!(
         feed_output(
             decoder.as_mut(),
             r#"{"choices":[{"delta":{"reasoning":"好"}}]}"#.as_bytes(),
         ),
-        (1, true)
+        decoder::frame(OUTPUT_REASONING, 1, false)
     );
     assert_eq!(
         feed_output(
             decoder.as_mut(),
             r#"{"choices":[{"delta":{"reasoning_content":"思"}}]}"#.as_bytes(),
         ),
-        (1, true)
+        decoder::frame(OUTPUT_REASONING, 1, false)
     );
     assert_eq!(
         feed_output(
             decoder.as_mut(),
             r#"{"choices":[{"delta":{"reasoning_content":"考"}}]}"#.as_bytes(),
         ),
-        (1, true)
+        decoder::frame(OUTPUT_REASONING, 1, false)
     );
     decoder.feed(b"[DONE]", true).unwrap();
     let (content, error) = decoder.finish("succeeded");
@@ -250,14 +254,14 @@ fn tool_argument_shards_assemble_and_each_counts_as_output() {
             decoder.as_mut(),
             br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"lookup","arguments":"{\"q\":"}}]}}]}"#
         ),
-        (11, true)
+        decoder::frame(OUTPUT_TOOL, 11, false)
     );
     assert_eq!(
         feed_output(
             decoder.as_mut(),
             br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"hi\"}"}}]}}]}"#
         ),
-        (5, true)
+        decoder::frame(OUTPUT_TOOL, 5, false)
     );
     decoder.feed(b"[DONE]", true).unwrap();
     let (content, error) = decoder.finish("succeeded");
@@ -269,4 +273,47 @@ fn tool_argument_shards_assemble_and_each_counts_as_output() {
         message["tool_calls"][0]["function"]["arguments"],
         "{\"q\":\"hi\"}"
     );
+}
+
+#[test]
+fn same_frame_multi_type_is_one_sample() {
+    let mixed = streamed(
+        br#"{"choices":[{"delta":{"content":"a","reasoning":"bc","tool_calls":[{"index":0,"function":{"name":"","arguments":""}}],"refusal":"no"}}]}"#,
+    );
+    assert_eq!(mixed.delta_chars, 1 + 2 + 2);
+    assert_eq!(
+        mixed.output_components,
+        OUTPUT_CONTENT | OUTPUT_REASONING | OUTPUT_TOOL | perf_rusthttp::OUTPUT_REFUSAL
+    );
+    assert_eq!(
+        row(mixed, 4).map(|sample| (sample[1], sample[2])),
+        Some((5, mixed.output_components))
+    );
+    let two_choices =
+        streamed(br#"{"choices":[{"delta":{"content":"a"}},{"delta":{"reasoning":"b"}}]}"#);
+    assert_eq!(two_choices.delta_chars, 2);
+    assert_eq!(
+        two_choices.output_components,
+        OUTPUT_CONTENT | OUTPUT_REASONING
+    );
+    assert!(row(two_choices, 4).is_some());
+}
+
+#[test]
+fn role_usage_and_ping_never_enter_samples() {
+    for body in [
+        br#"{"choices":[{"delta":{"role":"assistant","content":""}}]}"#.as_slice(),
+        br#"{"choices":[],"usage":{"completion_tokens":3}}"#,
+        br#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+    ] {
+        let frame = streamed(body);
+        assert_eq!(frame.output_components, 0);
+        assert!(row(frame, 1).is_none());
+    }
+    let mut framer = Framer::default();
+    let events: Vec<_> = b": ping\n\n"
+        .iter()
+        .filter_map(|byte| framer.push(*byte).unwrap())
+        .collect();
+    assert!(events.is_empty());
 }

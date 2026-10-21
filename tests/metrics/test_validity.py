@@ -23,7 +23,7 @@ def measured_trial(backend, identity="trial", *, target=100, count=101, lag_ns=0
                        target_ns=start-lag_ns, offered_ns=start, admitted_ns=start,
                        request_ns=start, first_ns=start+latency_ns, last_ns=start+latency_ns,
                        response_completed_ns=start+latency_ns, turn_started_ns=start,
-                       turn_completed_ns=start+latency_ns, response_samples=((1, start+latency_ns, 1),))
+                       turn_completed_ns=start+latency_ns, response_samples=((start+latency_ns, 1, 1),))
         assert turn.session_id is not None
         backend.consume((AttemptFact(**asdict(turn)), turn,
                          SessionFact(turn.session_id, identity, 0, turn.status, None, None, None, {}, 1,
@@ -137,7 +137,7 @@ def measured_multiturn_trial(backend, *, session_target=50, request_target=100, 
                 target_ns=start, offered_ns=start, admitted_ns=start, request_ns=start,
                 first_ns=start+1_000_000, last_ns=finished, response_completed_ns=finished,
                 turn_started_ns=start, turn_completed_ns=finished,
-                response_samples=((1, start+1_000_000, 1), (2, finished, 1)),
+                response_samples=((start+1_000_000, 1, 1), (finished, 1, 1)),
             )
             backend.consume((AttemptFact(**asdict(turn)), turn))
         backend.consume((SessionFact(

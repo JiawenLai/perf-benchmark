@@ -1,4 +1,11 @@
-use perf_rusthttp::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, DecodedFrame, Decoder, OUTPUT_CONTENT};
+pub(crate) fn frame(output_components: i64, delta_chars: i64, completed: bool) -> DecodedFrame {
+    DecodedFrame {
+        output_components,
+        delta_chars,
+        completed,
+    }
+}
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -36,10 +43,10 @@ struct Response {
     error: bool,
 }
 impl Decoder for Completion {
-    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
         if streaming && data == b"[DONE]" {
             self.done = true;
-            return Ok((0, true));
+            return Ok(frame(0, 0, true));
         }
         let v: Response = serde_json::from_slice(data)?;
         if v.error || v.choices.len() > 1 || (!streaming && v.choices.len() != 1) {
@@ -83,9 +90,10 @@ impl Decoder for Completion {
         self.chars += chars;
         if !streaming {
             self.done = true;
-            return Ok((0, true));
+            return Ok(frame(0, 0, true));
         }
-        Ok((chars, false))
+        let components = if chars > 0 { OUTPUT_CONTENT } else { 0 };
+        Ok(frame(components, chars, false))
     }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
         let error = if status == "succeeded"

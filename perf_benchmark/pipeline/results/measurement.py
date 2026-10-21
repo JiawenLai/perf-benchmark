@@ -10,9 +10,7 @@ from perf_benchmark.core.observation import TraceContext
 from perf_benchmark.core.models import ResponseMode
 
 
-# (event index, raw receive timestamp in ns, output characters).
-# Exact tuples of integers can be untracked by GC; tuple subclasses cannot.
-OutputEventSample: TypeAlias = tuple[int, int, int]
+OutputEventSample: TypeAlias = tuple[int, int, int]  # received_ns, delta_chars, mask; exact tuples stay untracked by GC
 
 
 @dataclass(frozen=True, slots=True)

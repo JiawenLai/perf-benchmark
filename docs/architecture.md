@@ -223,7 +223,7 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 原始 samples；只保留窗口、分布和 comparison 真正需要的列。event loop 不执行 JSON serialization、
 指标公式或数据库语句。`request.started`、首输出与 usage Hook
 在网络测量结束后按原始 `at_ns` 分发。逐 chunk Hook 已删除。
-输出样本为不可变的 `(event_index, received_ns, output_chars)` 整数 tuple；不使用每条都要被 GC
+输出样本为不可变的 `(received_ns, delta_chars, output_components)` 整数 tuple；事件序号是数组下标。不使用每条都要被 GC
 跟踪的 tuple 子类。生产代码不关闭 GC、不修改 GC 阈值，接收打点位置保持不变。
 
 聚合使用 DuckDB 内存连接与临时表，通过 `memory_limit` 和 `temp_directory` 管理可溢写状态；
@@ -245,21 +245,25 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；失败请求仍使用真实终态参与统计。
 这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，保留原有延迟公式与单位。
 
-`output_event_count` 只统计 streamed output。Chat 与 vLLM #62341
+`output_event_count` 只统计组件掩码非零的输出事件。Chat 与 Responses 共用
+content / reasoning / tool / refusal 四位。Chat 与 vLLM #62341
 （`dcf8158cdc`）一致：truthy 的 content、reasoning、tool_calls、function_call，
 以及 `content` 为 `""` 且没有 `role` 的 token，各算一次。role + 空 content、空
 reasoning、空 tool_calls（`[]`）、空 delta、usage、finish、ping 和 `[DONE]`
-不建立输出事件。非空 `reasoning_content` 仍算。PyPI `vllm==0.32.0` 和 vLLM
-`rust/src/bench`（止于 2026-10-06）仍把 content-free 的 `choices` 帧算进去。
+不建立输出事件。非空 `reasoning_content` 与非空 refusal 仍算。Responses 的
+`reasoning_text.delta` 与 `function_call_arguments.delta` 同样算。PyPI
+`vllm==0.32.0` 和 vLLM `rust/src/bench`（止于 2026-10-06）仍把 content-free
+的 `choices` 帧算进去。
 
 时间点都是客户端时钟。`request_ns` 是请求发出。输出事件时间是传输层交出、并完成该 SSE
 事件的 raw bytes 接收时间，早于 JSON 解析、Hook 和数据库。
 
 - `ttft = first_output_ns - request_ns`。公开单位 s。role、空 delta、usage、finish、ping
   和 `[DONE]` 不开始 TTFT。`content: ""` 且不含 `role` 的 token 会开始 TTFT。
-- `itl` 的每个样本是按事件序号排序后，相邻输出事件接收时间之差。公开单位 ms。source 为
+- `itl` 的每个样本是按数组顺序相邻的输出事件接收时间之差。公开单位 ms。source 为
   `protocol_output_event`，diagnostics 固定写入 `itl_contract=output_event_interval`。
-  它是输出事件间隔，不是 token 间隔；同一 raw chunk 内的多个事件允许产生 0 ms ITL。
+  它是输出事件间隔，不是 token 间隔；同一 raw chunk 内的多个事件允许产生 0 ms ITL，
+  不另作修正。
 - `tpot = (last_output_ns - first_output_ns) / (completion_tokens - 1)`。公开单位 ms。
   分子是首个到最后一个输出事件，等于 `time_to_last_output - ttft`，不是
   `e2e - ttft`。分母是服务端 completion tokens 减 1。仅在流式、completion tokens 大于 1、
@@ -282,9 +286,10 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 #62341 排除 content-free 帧；PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench` 仍计入。这些帧没有
 单独时间戳，不在本契约里用 E2E 代替 vLLM E2EL。
 
-公式版本为 `standard-window-v9`。v9 增加 Effective/Active 时间加权吞吐和
-`effective_latency`。TTFT、ITL、TPOT、E2E、逐请求 prefill/decode 分布和 goodput 的定义、
-单位与分母仍与 v8 相同。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT 和 effective_latency）使用 s；
+公式版本为 `standard-window-v10`。v9 增加 Effective/Active 时间加权吞吐和
+`effective_latency`。v10 把输出事件收成 Chat 与 Responses 共用的组件掩码，
+TTFT / ITL 的成员因此包含 reasoning 与工具参数增量。TTFT、ITL、TPOT、E2E 的单位与分母仍与 v8 相同，
+SQLite schema 仍是 20。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT 和 effective_latency）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns。
 SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 
@@ -334,7 +339,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 运行期由 SQLite 可靠提交正式事实；全部收尾与 writer 关闭后，由同源 Parquet 保存永久汇总和七天明细。SQLite 继续承担七天请求下钻，版本与明细期限固定，不双写测量热路径；`artifact_meta` 同时保存
-artifact schema version 20 与 `standard-window-v9` measurement contract。schema 20 独立保存 typed
+artifact schema version 20 与 `standard-window-v10` measurement contract。schema 20 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact），并增加
 `quality_samples`，按 `request_id` 连接导入的样本分数与 perf Turn。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
@@ -409,7 +414,7 @@ worker、retry 和 next-turn 机制。`trace-timeline` 复用同一 `SchedulerBa
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/概要时间随 Metrics →
 Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，不进入 SQLite；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 20 / observation-v2 与 standard-window-v9 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 20 / observation-v2 与 standard-window-v10 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。

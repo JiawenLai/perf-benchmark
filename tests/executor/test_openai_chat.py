@@ -549,9 +549,10 @@ async def test_openai_stream_submits_one_terminal_trace(
         await server.close()
 
     assert recorder.traces == []
-    assert len(result.trace.samples) == result.request.output_event_count
-    assert result.trace.samples[0][0] == 1
-    assert result.trace.samples[-1][0] == 65
+    assert len(result.trace.samples) == result.request.output_event_count == 65
+    assert result.trace.samples[0][1] == 1
+    assert result.trace.samples[0][0] <= result.trace.samples[-1][0]
+    assert all(sample[2] for sample in result.trace.samples)
 
 
 async def test_openai_stream_retains_only_required_multiturn_history(

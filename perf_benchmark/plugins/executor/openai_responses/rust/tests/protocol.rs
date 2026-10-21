@@ -1,6 +1,12 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rusthttp::Command;
+use perf_rusthttp::{
+    sse::Framer, Command, DecodedFrame, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_REFUSAL,
+    OUTPUT_TOOL,
+};
+fn row(frame: DecodedFrame, at: i64) -> Option<[i64; 3]> {
+    (frame.output_components != 0).then(|| [at, frame.delta_chars.max(0), frame.output_components])
+}
 #[test]
 fn rejects_invalid_protocol_inputs() {
     let mut command = Command::default();
@@ -111,12 +117,20 @@ fn vllm_reasoning_stream_preserves_text_and_usage_facts() {
         }
     ]);
     let mut decoder = decoder::create(&Command::default());
+    let mut reasoning_samples = 0;
     for event in reasoning_events.as_array().unwrap() {
-        assert_eq!(
-            decoder.feed(event.to_string().as_bytes(), true).unwrap(),
-            (0, false)
-        );
+        let frame = decoder.feed(event.to_string().as_bytes(), true).unwrap();
+        assert!(!frame.completed);
+        if event["type"] == "response.reasoning_text.delta" {
+            assert_eq!(frame, decoder::frame(OUTPUT_REASONING, 13, false));
+            assert!(row(frame, 1).is_some());
+            reasoning_samples += 1;
+        } else {
+            assert_eq!(frame, decoder::frame(0, 0, false));
+            assert!(row(frame, 1).is_none());
+        }
     }
+    assert!(reasoning_samples >= 1);
     assert_eq!(
         decoder
             .feed(
@@ -124,7 +138,14 @@ fn vllm_reasoning_stream_preserves_text_and_usage_facts() {
                 true,
             )
             .unwrap(),
-        (2, false)
+        decoder::frame(OUTPUT_CONTENT, 2, false)
+    );
+    // Full-text snapshots must not add another sample or more characters.
+    assert_eq!(
+        decoder
+            .feed(br#"{"type":"response.output_text.done","text":"42"}"#, true,)
+            .unwrap(),
+        decoder::frame(0, 0, false)
     );
     assert_eq!(
         decoder
@@ -133,7 +154,7 @@ fn vllm_reasoning_stream_preserves_text_and_usage_facts() {
                 true,
             )
             .unwrap(),
-        (0, true)
+        decoder::frame(0, 0, true)
     );
     let (content, error) = decoder.finish("succeeded");
     assert!(error.is_none());
@@ -143,4 +164,62 @@ fn vllm_reasoning_stream_preserves_text_and_usage_facts() {
     assert_eq!(content.usage["prompt_tokens"], 10);
     assert_eq!(content.usage["completion_tokens"], 7);
     assert_eq!(content.usage["total_tokens"], 17);
+}
+
+#[test]
+fn reasoning_tool_and_refusal_deltas_are_samples_without_double_counting() {
+    let mut decoder = decoder::create(&Command::default());
+    assert_eq!(
+        decoder
+            .feed(
+                br#"{"type":"response.reasoning_text.delta","delta":""}"#,
+                true
+            )
+            .unwrap(),
+        decoder::frame(OUTPUT_REASONING, 0, false)
+    );
+    assert_eq!(
+        decoder
+            .feed(
+                br#"{"type":"response.function_call_arguments.delta","delta":"{}"}"#,
+                true,
+            )
+            .unwrap(),
+        decoder::frame(OUTPUT_TOOL, 2, false)
+    );
+    assert_eq!(
+        decoder
+            .feed(
+                br#"{"type":"response.function_call_arguments.delta","delta":""}"#,
+                true
+            )
+            .unwrap(),
+        decoder::frame(OUTPUT_TOOL, 0, false)
+    );
+    assert_eq!(
+        decoder
+            .feed(br#"{"type":"response.refusal.delta","delta":"no"}"#, true)
+            .unwrap(),
+        decoder::frame(OUTPUT_REFUSAL, 2, false)
+    );
+    for kind in [
+        "response.reasoning_text.done",
+        "response.function_call_arguments.done",
+        "response.refusal.done",
+        "response.reasoning_summary_text.delta",
+        "response.created",
+    ] {
+        let body = format!(r#"{{"type":"{kind}","delta":"full text","text":"full text"}}"#);
+        let frame = decoder.feed(body.as_bytes(), true).unwrap();
+        assert_eq!(frame.output_components, 0, "{kind}");
+        assert!(row(frame, 1).is_none(), "{kind}");
+    }
+    let mut framer = Framer::default();
+    let events: Vec<_> = b": ping\n\n"
+        .iter()
+        .filter_map(|byte| framer.push(*byte).unwrap())
+        .collect();
+    assert!(events.is_empty());
+    let (content, _) = decoder.finish("cancelled");
+    assert_eq!(content.chars, 0);
 }

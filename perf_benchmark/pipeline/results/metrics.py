@@ -122,7 +122,7 @@ class _MetricProcessor:
         if self.ctx is not None and self.ctx.sampled_output is not None:
             for _, fact in keyed:
                 if isinstance(fact, AttemptFact) and fact.trace_context is not None and fact.trace_context.sampled:
-                    stamps = tuple(sample[1] for sample in fact.response_samples[:512])
+                    stamps = tuple(sample[0] for sample in fact.response_samples[:512] if sample[2])
                     if stamps:
                         try:
                             self.ctx.sampled_output(SampledOutputTrace(self.ctx.run_id, fact.id, fact.attempts,

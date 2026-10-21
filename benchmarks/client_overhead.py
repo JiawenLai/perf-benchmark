@@ -577,7 +577,7 @@ def _client_intervals(result) -> tuple[float, list[float]] | str:
         return f"expected {CONTENT_EVENTS} content events, got {len(result.samples)}"
     if result.usage.get("completion_tokens") != CONTENT_EVENTS:
         return "usage completion_tokens does not match the mock schedule"
-    times = [sample[1] for sample in result.samples]
+    times = [sample[0] for sample in result.samples]
     ttft = (times[0] - result.started_ns) / 1e6
     intervals = [(right - left) / 1e6 for left, right in zip(times, times[1:])]
     return ttft, intervals
@@ -652,7 +652,7 @@ async def measure_level(
         origin_ns, emits = server_record
         client_ttft, client_itl = parsed
         before_origin.append((origin_ns - result.started_ns) / 1e6)
-        after_emit_marker.append((result.samples[0][1] - origin_ns) / 1e6 - emits[0])
+        after_emit_marker.append((result.samples[0][0] - origin_ns) / 1e6 - emits[0])
         server_gaps = _intervals(emits)
         ttft.append(client_ttft)
         itl.extend(client_itl)

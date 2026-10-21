@@ -222,7 +222,7 @@ async def test_serving_goodput_uses_sent_and_does_not_rewrite_tpot(stage_context
     assert single_tpot.availability == "unavailable"
     assert all(value is None for value in single_tpot.statistics.values())
     assert turns["drained"].metrics["tpot"].statistics["value"] == pytest.approx(50.0)
-    assert overall[("tpot", "p50")].formula_version == "standard-window-v9"
+    assert overall[("tpot", "p50")].formula_version == "standard-window-v10"
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
 
     assert overall[("request_goodput", "value")].value == pytest.approx(1 / duration)
@@ -240,4 +240,4 @@ async def test_goodput_metrics_are_absent_without_the_flag(stage_context):
     overall, _turns = await _overall(stage_context, parse_settings({}), _sample_turns()[:1])
     assert "request_goodput" not in {metric for metric, _statistic in overall}
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
-    assert overall[("tpot", "p50")].formula_version == "standard-window-v9"
+    assert overall[("tpot", "p50")].formula_version == "standard-window-v10"

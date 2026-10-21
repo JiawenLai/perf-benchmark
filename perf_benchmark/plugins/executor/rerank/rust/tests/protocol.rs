@@ -1,6 +1,6 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rusthttp::Command;
+use perf_rusthttp::{Command, DecodedFrame};
 #[test]
 fn rejects_invalid_protocol_inputs() {
     let mut command = Command::default();
@@ -57,7 +57,14 @@ fn preserves_only_explicit_non_negative_rerank_usage() {
     ] {
         let mut decoder = decoder::create(&command);
         let body = format!(r#"{{"results":[{{"index":0,"relevance_score":0.9}}]{usage}}}"#);
-        assert_eq!(decoder.feed(body.as_bytes(), false).unwrap(), (0, true));
+        assert_eq!(
+            decoder.feed(body.as_bytes(), false).unwrap(),
+            DecodedFrame {
+                output_components: 0,
+                delta_chars: 0,
+                completed: true
+            }
+        );
         let (content, error) = decoder.finish("succeeded");
         assert!(error.is_none());
         assert_eq!(content.kind, "non_text");

@@ -95,8 +95,8 @@ def _assert_itl(value, n_tokens):
         output_event_count=n_tokens,
         output_chars=value.output_chars,
         request_ns=value.started_ns,
-        first_ns=value.samples[0][1],
-        last_ns=value.samples[-1][1],
+        first_ns=value.samples[0][0],
+        last_ns=value.samples[-1][0],
         response_completed_ns=value.completed_ns,
     )
     assert len(tuple(itl_values(item))) == n_tokens - 1
@@ -111,8 +111,9 @@ async def test_chat_role_chunk_is_not_streamed_output():
         _DONE,
     ])
     _assert_itl(value, n_tokens)
-    assert value.samples[0][2] == len("tok0 ")
-    assert all(sample[2] > 0 for sample in value.samples)
+    assert value.samples[0][1] == len("tok0 ")
+    assert all(sample[1] > 0 for sample in value.samples)
+    assert all(sample[2] != 0 for sample in value.samples)
 
 
 async def test_chat_midstream_content_free_chunk_adds_no_interval():
@@ -132,7 +133,7 @@ async def test_chat_midstream_content_free_chunk_adds_no_interval():
         _DONE,
     ])
     _assert_itl(value, n_tokens)
-    assert [sample[2] for sample in value.samples] == [len("tok0 "), len("tok1 "), len("tok2 ")]
+    assert [sample[1] for sample in value.samples] == [len("tok0 "), len("tok1 "), len("tok2 ")]
 
 
 async def test_chat_tokenless_stream_is_rejected():
@@ -166,9 +167,9 @@ async def test_chat_empty_string_token_is_counted():
         _DONE,
     ])
     _assert_itl(value, n_tokens)
-    assert [sample[2] for sample in value.samples] == [0, 1, 1]
+    assert [sample[1] for sample in value.samples] == [0, 1, 1]
     assert value.output_chars == 2
-    assert value.samples[0][1] <= value.samples[1][1] <= value.samples[2][1]
+    assert value.samples[0][0] <= value.samples[1][0] <= value.samples[2][0]
 
 
 async def test_chat_empty_string_only_stream_is_success():
@@ -179,7 +180,7 @@ async def test_chat_empty_string_only_stream_is_success():
         _DONE,
     ])
     _assert_itl(value, n_tokens)
-    assert [sample[2] for sample in value.samples] == [0, 0, 0]
+    assert [sample[1] for sample in value.samples] == [0, 0, 0]
     assert value.output_chars == 0
 
 
@@ -198,8 +199,8 @@ async def test_chat_mixed_reasoning_and_empty_tool_call():
         _DONE,
     ])
     _assert_itl(value, n_tokens)
-    assert [sample[2] for sample in value.samples] == [len("think"), 0, 0, len("more"), 1]
-    assert value.samples[0][2] == len("think")
+    assert [sample[1] for sample in value.samples] == [len("think"), 0, 0, len("more"), 1]
+    assert value.samples[0][1] == len("think")
 
 
 async def test_reasoning_fields_split_across_deltas_keep_events_and_chars():
@@ -214,7 +215,7 @@ async def test_reasoning_fields_split_across_deltas_keep_events_and_chars():
         _DONE,
     ], retain=True)
     _assert_itl(value, n_events)
-    assert [sample[2] for sample in value.samples] == [1, 1, 1, 1]
+    assert [sample[1] for sample in value.samples] == [1, 1, 1, 1]
     assert value.output_chars == 4
     assert json.loads(value.continuation)["reasoning_content"] == "你好思考"
     assert "\ufffd" not in value.continuation.decode()
@@ -243,7 +244,7 @@ async def test_tool_argument_shards_are_output_events_in_the_itl_pool():
     assert value.status == "succeeded", value.error
     assert value.usage["completion_tokens"] == completion_tokens
     assert len(value.samples) == n_events
-    assert [sample[2] for sample in value.samples] == [len("lookup") + len(first), len(second)]
+    assert [sample[1] for sample in value.samples] == [len("lookup") + len(first), len(second)]
     assert value.output_chars == len("lookup") + len(first) + len(second)
     message = json.loads(value.continuation)
     assert message["tool_calls"][0]["function"]["name"] == "lookup"
@@ -254,8 +255,8 @@ async def test_tool_argument_shards_are_output_events_in_the_itl_pool():
         output_event_count=n_events,
         output_chars=value.output_chars,
         request_ns=value.started_ns,
-        first_ns=value.samples[0][1],
-        last_ns=value.samples[-1][1],
+        first_ns=value.samples[0][0],
+        last_ns=value.samples[-1][0],
         response_completed_ns=value.completed_ns,
     )
     assert len(tuple(itl_values(item))) == n_events - 1

@@ -166,7 +166,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         ),
     )
     collector.record_occupancy("in_flight", 1_000_000_000, 1)
-    trace = ResponseTrace(turn.id, ((1, 1100000000, 1), (2, 1120000000, 1), (3, 1300000000, 1)))
+    trace = ResponseTrace(turn.id, ((1100000000, 1, 1), (1120000000, 1, 1), (1300000000, 1, 1)))
     collector.record_turn(turn, trace)
     collector.record_occupancy("in_flight", 1_350_000_000, 0)
     collector.record_session(
@@ -211,7 +211,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert per_gpu.value is None
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v9"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v10"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -262,7 +262,7 @@ async def test_configured_gpu_count_divides_workload_completion_only(stage_conte
         ),
     )
     collector.record_occupancy("in_flight", 1_000_000_000, 1)
-    collector.record_turn(turn, ResponseTrace(turn.id, ((1, 1100000000, 1), (2, 1120000000, 1), (3, 1300000000, 1))))
+    collector.record_turn(turn, ResponseTrace(turn.id, ((1100000000, 1, 1), (1120000000, 1, 1), (1300000000, 1, 1))))
     collector.record_occupancy("in_flight", 1_350_000_000, 0)
     collector.record_session(Session(
         id="session", trial_id=trial.id, turns=[turn], status="succeeded",
@@ -436,7 +436,7 @@ async def test_same_timestamp_output_events_keep_zero_itl_but_no_tpot(
             ),
         ),
     )
-    trace = ResponseTrace(turn.id, ((1, 2000000, 1), (2, 2000000, 1)))
+    trace = ResponseTrace(turn.id, ((2000000, 1, 1), (2000000, 1, 1)))
     collector.record_turn(turn, trace)
     points = (await collector.finalize(trial, _fact(trial))).points
     await collector.close()
@@ -478,20 +478,20 @@ async def test_tpot_reports_single_event_and_missing_usage_reasons(
             {},
             2,
             (
-                (1, 2_000_000, 1),
-                (2, 3_000_000, 1),
+                (2_000_000, 1, 1),
+                (3_000_000, 1, 1),
             ),
         ),
         (
             "single-event",
             {"completion_tokens": 2},
             1,
-            ((1, 6_000_000, 1),),
+            ((6_000_000, 1, 1),),
         ),
     )
     for index, (identifier, usage, event_count, samples) in enumerate(cases):
-        first_ns = samples[0][1]
-        last_ns = samples[-1][1]
+        first_ns = samples[0][0]
+        last_ns = samples[-1][0]
         turn = Turn(
             id=identifier,
             request_payload_ref=PayloadRef(index, 1),
@@ -905,7 +905,7 @@ async def test_audio_progress_never_manufactures_text_token_latencies(stage_cont
         ),
     )
     try:
-        trace = ResponseTrace(turn.id, ((1, 1100000000, 0), (2, 1300000000, 0)))
+        trace = ResponseTrace(turn.id, ((1100000000, 0, 0), (1300000000, 0, 0)))
         collector.record_turn(turn, trace)
         points = (await collector.finalize(trial, _fact(trial))).points
         measured = batches[0].turns[0]
@@ -958,7 +958,7 @@ def test_v5_units_weights_and_repetition_statistics_are_not_double_converted(mon
                     ordinal=index, status="succeeded", started_at=None, finished_at=None, error=None,
                     estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
                     usage={"prompt_tokens": 10, "completion_tokens": tokens}, metadata={},
-                    response_samples=((1, first, 1), (2, last, 1)), target_ns=start, offered_ns=start,
+                    response_samples=((first, 1, 1), (last, 1, 1)), target_ns=start, offered_ns=start,
                     admitted_ns=start, turn_started_ns=start, turn_completed_ns=last, attempts=1,
                     response_mode="stream", request_ns=start, first_ns=first, last_ns=last,
                     response_completed_ns=last, http_status=200, output_event_count=2, output_chars=2,

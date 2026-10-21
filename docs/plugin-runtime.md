@@ -176,7 +176,8 @@ Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
 输出 samples 由原生 `OutputSamples` 持有连续存储，以只读序列交给 Metrics；索引/切片按需构造
 Python tuple，不先为整个响应构造嵌套 Python list。最后一个持有者释放时回收原生存储。
-同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）。memoryview
+同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）：
+`received_ns`、`delta_chars`、`output_components`。事件序号是数组下标。memoryview
 持有原生 owner，释放 view 后才允许回收；索引仍返回三元组。诊断 IPC 从该缓冲复制 bytes，
 接收端恢复原生 owner，避免 Python 嵌套行对象；不宣称跨进程零拷贝。
 
@@ -399,9 +400,10 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 20，measurement contract 是
-`standard-window-v9`；旧 schema/contract 立即拒绝，不执行 migration。v9 增加
-Effective/Active 时间加权吞吐和 `effective_latency`，不改变 v8 的 TTFT、ITL、TPOT、
-E2E、逐请求吞吐分布和 goodput。口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
+`standard-window-v10`；旧 schema/contract 立即拒绝，不执行 migration。v9 增加
+Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改
+v8 的 TTFT、ITL、TPOT、E2E 单位和分母；它把输出事件收成共用组件掩码。
+口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
 SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exporter 最终 Stage 状态。
 本机有其他 writer 时持久登记待封存位置；最后一个 writer 关闭后串行处理，封存期间新 writer 等待，避免压缩与请求测量同时运行。
 同源 Parquet archive version 1：summary 独立永久，details 与 SQLite 共用结束后七天期限；

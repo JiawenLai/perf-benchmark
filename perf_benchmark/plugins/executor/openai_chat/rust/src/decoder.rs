@@ -1,6 +1,16 @@
-use perf_rusthttp::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{
+    Command, Content, DecodeError, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING,
+    OUTPUT_REFUSAL, OUTPUT_TOOL,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+pub(crate) fn frame(output_components: i64, delta_chars: i64, completed: bool) -> DecodedFrame {
+    DecodedFrame {
+        output_components,
+        delta_chars,
+        completed,
+    }
+}
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
     Box::new(Chat {
         retain: cmd.retain,
@@ -21,7 +31,6 @@ struct Chat {
     tools: BTreeMap<i64, Value>,
     function: BTreeMap<String, String>,
     saw_output: bool,
-    zero_char_output: bool,
 }
 fn truthy(value: &Value) -> bool {
     match value {
@@ -34,17 +43,33 @@ fn truthy(value: &Value) -> bool {
 }
 // vLLM #62341 (`dcf8158cdc`): content-free chunks are not streamed output.
 // A token that decodes to "" is `content: ""` with no `role`.
-fn choice_has_streamed_output(delta: &Value) -> bool {
+// Empty reasoning, empty tool_calls, and an empty function_call object are not.
+// A non-empty tool_calls array with blank name/arguments is still a tool event.
+fn output_mask(delta: &Value) -> i64 {
     let Some(fields) = delta.as_object() else {
-        return false;
+        return 0;
     };
-    if ["content", "reasoning", "tool_calls", "function_call"]
-        .into_iter()
-        .any(|key| fields.get(key).is_some_and(truthy))
+    let mut mask = 0;
+    if fields.get("content").is_some_and(truthy)
+        || (fields.get("content").and_then(Value::as_str) == Some("")
+            && !fields.contains_key("role"))
     {
-        return true;
+        mask |= OUTPUT_CONTENT;
     }
-    fields.get("content").and_then(Value::as_str) == Some("") && !fields.contains_key("role")
+    if fields.get("reasoning").is_some_and(truthy)
+        || fields.get("reasoning_content").is_some_and(truthy)
+    {
+        mask |= OUTPUT_REASONING;
+    }
+    if fields.get("tool_calls").is_some_and(truthy)
+        || fields.get("function_call").is_some_and(truthy)
+    {
+        mask |= OUTPUT_TOOL;
+    }
+    if fields.get("refusal").is_some_and(truthy) {
+        mask |= OUTPUT_REFUSAL;
+    }
+    mask
 }
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -110,16 +135,10 @@ impl Chat {
     }
 }
 impl Decoder for Chat {
-    fn take_zero_char_streamed_output(&mut self) -> bool {
-        let value = self.zero_char_output;
-        self.zero_char_output = false;
-        value
-    }
-    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<(i64, bool), DecodeError> {
-        self.zero_char_output = false;
+    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
         if streaming && data == b"[DONE]" {
             self.done = true;
-            return Ok((0, true));
+            return Ok(frame(0, 0, true));
         }
         let v: Value = serde_json::from_slice(data)?;
         if !v.is_object() || v.get("error").is_some() {
@@ -152,10 +171,10 @@ impl Decoder for Chat {
                 self.reasoning.push_str(text(thought));
             }
             self.done = true;
-            return Ok((0, true));
+            return Ok(frame(0, 0, true));
         }
         let mut chars = 0;
-        let mut streamed = false;
+        let mut mask = 0;
         for choice in choices.into_iter().flatten() {
             if choice["finish_reason"].is_string() {
                 self.finish = reason(&choice["finish_reason"]);
@@ -166,17 +185,20 @@ impl Decoder for Chat {
             } else {
                 &delta["reasoning_content"]
             };
-            chars += count(&delta["content"]) + count(thought) + self.tools(delta, true);
-            streamed |= choice_has_streamed_output(delta);
+            chars += count(&delta["content"])
+                + count(thought)
+                + self.tools(delta, true)
+                + count(&delta["refusal"]);
+            // Several kinds in one SSE frame share one mask and one sample.
+            mask |= output_mask(delta);
             if self.retain {
                 self.text.push_str(text(&delta["content"]));
                 self.reasoning.push_str(text(thought));
             }
         }
         self.chars += chars;
-        self.saw_output |= chars > 0 || streamed;
-        self.zero_char_output = streamed && chars == 0;
-        Ok((chars, false))
+        self.saw_output |= mask != 0;
+        Ok(frame(mask, chars, false))
     }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
         let error = if status == "succeeded" && !self.done {

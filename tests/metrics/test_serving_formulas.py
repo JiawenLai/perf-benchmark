@@ -18,6 +18,8 @@ from perf_benchmark.plugins.metrics.standard.formulas import (
 )
 from tests.metrics.test_groups import fact
 
+OUTPUT_CONTENT = 1
+OUTPUT_TOOL = 4
 _NS = 1_000_000
 
 
@@ -30,8 +32,8 @@ def _stream(**overrides):
 def test_tpot_uses_content_span_not_protocol_completion():
     start = 1_000_000_000
     first = start + 180 * _NS
-    samples = tuple((index + 1, first + index * 40 * _NS, 1) for index in range(8))
-    last = samples[-1][1]
+    samples = tuple((first + index * 40 * _NS, 1, OUTPUT_CONTENT) for index in range(8))
+    last = samples[-1][0]
     done = start + 580 * _NS
     item = _stream(
         first_ns=first,
@@ -75,10 +77,10 @@ def test_vllm_e2el_minus_ttft_matches_content_span_when_choices_are_text():
     """
     start = 1_000_000_000
     first = start + 180 * _NS
-    samples = tuple((index + 1, first + index * 40 * _NS, 1) for index in range(8))
+    samples = tuple((first + index * 40 * _NS, 1, OUTPUT_CONTENT) for index in range(8))
     item = _stream(
         first_ns=first,
-        last_ns=samples[-1][1],
+        last_ns=samples[-1][0],
         response_completed_ns=start + 580 * _NS,
         output_event_count=8,
         response_samples=samples,
@@ -128,8 +130,8 @@ def test_single_completion_token_is_not_zero_tpot():
         response_completed_ns=1_000_000_000 + 220 * _NS,
         output_event_count=2,
         response_samples=(
-            (1, 1_000_000_000 + 180 * _NS, 1),
-            (2, 1_000_000_000 + 220 * _NS, 1),
+            (1_000_000_000 + 180 * _NS, 1, OUTPUT_CONTENT),
+            (1_000_000_000 + 220 * _NS, 1, OUTPUT_CONTENT),
         ),
     )
     item = replace(item, usage={"prompt_tokens": 32, "completion_tokens": 1})
@@ -152,7 +154,7 @@ def test_missing_usage_is_not_replaced_by_event_count():
             response_completed_ns=1_000_000_000 + 460 * _NS,
             output_event_count=8,
             response_samples=tuple(
-                (index + 1, 1_000_000_000 + (180 + index * 40) * _NS, 1)
+                (1_000_000_000 + (180 + index * 40) * _NS, 1, OUTPUT_CONTENT)
                 for index in range(8)
             ),
         ),
@@ -167,3 +169,43 @@ def test_missing_usage_is_not_replaced_by_event_count():
     assert metrics["output_tokens"].unavailable_reason == "usage_not_reported"
     assert metrics["tpot"].unavailable_reason == "usage_not_reported"
     assert metrics["output_tokens"].statistics["am"] is None
+
+
+def test_same_timestamp_interval_stays_zero():
+    start = 1_000_000_000
+    item = _stream(
+        first_ns=start + 10 * _NS,
+        last_ns=start + 10 * _NS,
+        response_completed_ns=start + 10 * _NS,
+        output_event_count=2,
+        response_samples=(
+            (start + 10 * _NS, 1, OUTPUT_CONTENT),
+            (start + 10 * _NS, 4, OUTPUT_TOOL),
+        ),
+    )
+    assert tuple(itl_values(item)) == (0.0,)
+
+
+def test_tool_bits_start_ttft_without_making_token_metrics():
+    start = 1_000_000_000
+    first = start + 180 * _NS
+    item = _stream(
+        output_kind="non_text",
+        first_ns=first,
+        last_ns=first + 40 * _NS,
+        response_completed_ns=first + 40 * _NS,
+        output_event_count=2,
+        response_samples=(
+            (first, 0, OUTPUT_TOOL),
+            (first + 40 * _NS, 2, OUTPUT_TOOL),
+        ),
+    )
+    values = request_values(item)
+    metrics = request_metrics(item, values)
+    assert values["ttft"] == pytest.approx(180.0)
+    assert tuple(itl_values(item)) == pytest.approx((40.0,))
+    assert request_itl(item, tuple(itl_values(item))).availability == "available"
+    assert values["tpot"] is None
+    assert metrics["ttft"].availability == "available"
+    assert metrics["tpot"].unavailable_reason == "non_text_output"
+    assert metrics["prefill_throughput"].unavailable_reason == "non_text_output"

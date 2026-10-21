@@ -58,7 +58,7 @@ def _association(tmp_path):
 def _latency(value, unit):
     return ScalarMetricRecord(
         unit=unit, availability="available", unavailable_reason=None, source="stored",
-        formula_version="standard-window-v9", statistics={"value": value},
+        formula_version="standard-window-v10", statistics={"value": value},
     )
 
 
