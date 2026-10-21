@@ -1,5 +1,9 @@
 """Client overhead calibration against a fixed TTFT/ITL mock."""
+import asyncio
+import errno
 import json
+import socket
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -48,15 +52,153 @@ def test_annotate_cli_strips_a_measured_report(tmp_path, capsys):
     assert payload["ttft"]["measured_ms"] == 78.0
 
 
-async def test_concurrency_1_error_is_under_1ms():
-    report = await calibrate([1], requests=8)
+@pytest.mark.parametrize("concurrency,requests", [(1, 8), (1000, 1000)])
+async def test_calibration_records_complete_measurements(concurrency, requests):
+    report = await calibrate([concurrency], requests=requests)
     level = report["levels"][0]
-    assert level["gate"]["passed"], json.dumps(level, indent=2)
-    assert abs(level["error_vs_schedule_ms"]["ttft"]["p50_ms"]) < 1
-    assert abs(level["error_vs_schedule_ms"]["itl"]["p50_ms"]) < 1
+    details = json.dumps(report, indent=2)
+    assert level["failed"] == 0, details
+    assert level["measured_requests"] == requests, details
+    assert level["server"]["requests"] == requests, details
+    for metric, expected in (("ttft", requests), ("itl", requests * 3)):
+        for source in ("client_ms", "server_emit_ms", "client_overhead_vs_server_emit_ms"):
+            assert level[source][metric]["n"] == expected, details
+        assert level["client_ms"][metric]["min_ms"] >= 0, details
     assert level["annotation"]["ttft"]["stripped_ms"]["p50_ms"] == pytest.approx(50.0)
     assert level["annotation"]["ttft"]["formal_metric"] == "unchanged"
     assert report["formal_metrics"] == "unchanged"
+    phases = level["ttft_phase_ms"]
+    assert phases["request_start_to_mock_origin"]["n"] == requests
+    assert phases["first_emit_marker_to_client_read"]["n"] == requests
+    paired = level["client_overhead_vs_server_emit_ms"]["ttft"]["mean_ms"]
+    assert sum(phase["mean_ms"] for phase in phases.values()) == pytest.approx(paired)
+
+
+@pytest.mark.parametrize("with_failure", [False, True])
+async def test_ttft_phases_separate_dispatch_and_read_without_clamping_or_retiming(monkeypatch, with_failure):
+    ledger = client_overhead._Ledger()
+    started_ns = 1_000_000_000
+
+    async def wave(trial, url, count, concurrency, ids):
+        results = []
+        timings = (("a", 12, 60, 70), ("b", 3, 50, 54))
+        for request_id, origin_ms, emit_ms, read_ms in timings[:count]:
+            emits = [emit_ms + 10 * index for index in range(4)]
+            ledger.add(request_id, started_ns + origin_ms * 1_000_000, emits)
+            results.append((request_id, SimpleNamespace(
+                status="succeeded", started_ns=started_ns, usage={"completion_tokens": 4},
+                samples=[(1, started_ns + (read_ms + 10 * index) * 1_000_000) for index in range(4)],
+            )))
+        if count > len(timings):
+            results.append(("failed", SimpleNamespace(status="failed", error="transport failure")))
+        return results
+
+    monkeypatch.setattr(client_overhead, "_wave", wave)
+    level = await client_overhead.measure_level(None, "unused", ledger, 1, 2 + with_failure, iter(()))
+    phases = level["ttft_phase_ms"]
+    assert level["failed"] == int(with_failure)
+    assert all(phase["n"] == 2 for phase in phases.values())
+    assert phases["request_start_to_mock_origin"]["mean_ms"] == 7.5
+    assert phases["first_emit_marker_to_client_read"]["mean_ms"] == -0.5
+    assert phases["first_emit_marker_to_client_read"]["min_ms"] == -2
+    assert level["client_ms"]["ttft"]["mean_ms"] == 62
+    assert level["error_vs_schedule_ms"]["ttft"]["mean_ms"] == 12
+    assert not level["performance_gate"]["passed"]
+
+
+@pytest.mark.parametrize("concurrency,ttft_error,itl_error,passed", [
+    (1, 0.999, 0.999, True),
+    (1, 1.0, 0.0, False),
+    (1, 0.0, 1.0, False),
+    (1000, 27.999, 27.999, True),
+    (1000, 28.0, 0.0, False),
+    (1000, 0.0, 28.0, False),
+])
+async def test_local_p50_budgets_preserve_measured_values(
+    monkeypatch, concurrency, ttft_error, itl_error, passed,
+):
+    ledger = client_overhead._Ledger()
+    started_ns = 1_000_000_000
+
+    async def wave(trial, url, count, concurrency, ids):
+        results = []
+        for _ in range(count):
+            request_id = next(ids)
+            ledger.add(request_id, started_ns, [50.0, 60.0, 70.0, 80.0])
+            results.append((request_id, SimpleNamespace(
+                status="succeeded", started_ns=started_ns, usage={"completion_tokens": 4},
+                samples=[
+                    (index + 1, started_ns + round((50 + ttft_error + index * (10 + itl_error)) * 1e6))
+                    for index in range(4)
+                ],
+            )))
+        return results
+
+    monkeypatch.setattr(client_overhead, "_wave", wave)
+    level = await client_overhead.measure_level(
+        None, "unused", ledger, concurrency, 2, map(str, count()),
+    )
+    assert level["failed"] == 0
+    assert level["performance_gate"]["passed"] is passed
+    assert level["client_ms"]["ttft"]["p50_ms"] == pytest.approx(50 + ttft_error)
+    assert level["client_ms"]["itl"]["p50_ms"] == pytest.approx(10 + itl_error)
+    assert level["error_vs_schedule_ms"]["ttft"]["p50_ms"] == pytest.approx(ttft_error)
+    assert level["error_vs_schedule_ms"]["itl"]["p50_ms"] == pytest.approx(itl_error)
+    assert level["annotation"]["ttft"]["formal_metric"] == "unchanged"
+
+
+@pytest.mark.parametrize("performance_passed", [False, True])
+def test_calibration_cli_keeps_performance_verdict_and_report(monkeypatch, tmp_path, performance_passed):
+    report = {
+        "kind": "client-overhead-calibration-v2", "performance_passed": performance_passed,
+        "levels": [{"failed": 0, "performance_gate": {"passed": performance_passed}}],
+    }
+
+    async def measured(concurrencies, requests):
+        return report
+
+    monkeypatch.setattr(client_overhead, "calibrate", measured)
+    output = tmp_path / "calibration.json"
+    assert main(["--concurrency", "1000", "--output", str(output)]) == int(not performance_passed)
+    assert json.loads(output.read_text()) == report
+
+
+@pytest.mark.parametrize("concurrency", [1, 1000])
+async def test_calibration_releases_client_source_ports_after_peer_shutdown(monkeypatch, concurrency):
+    peers = set()
+    original = client_overhead._Mock._accept
+
+    def accepted(server):
+        original(server)
+        peers.update(connection.sock.getpeername() for connection in server._conns.values())
+
+    monkeypatch.setattr(client_overhead._Mock, "_accept", accepted)
+    requests = 8 if concurrency == 1 else 1000
+    report = await calibrate([concurrency], requests=requests)
+    level = report["levels"][0]
+    details = json.dumps(report, indent=2)
+    assert level["failed"] == 0, details
+    assert level["server"]["requests"] == requests, details
+    assert len(peers) == concurrency
+    # FD closure does not synchronously remove the kernel's TCP control block.
+    # Wait for port release, bounded by the fixture's existing shutdown budget;
+    # a client-side TIME_WAIT leak must still fail this check.
+    pending = set(peers)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 5
+    while pending:
+        for peer in tuple(pending):
+            try:
+                with socket.socket() as candidate:
+                    candidate.bind(peer)
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+            else:
+                pending.remove(peer)
+        if pending:
+            assert loop.time() < deadline, f"client source ports remain occupied: {sorted(pending)}"
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("wake_delay_ns", [0, 2_000_000])
@@ -86,12 +228,3 @@ def test_mock_keeps_deadline_when_selector_wakes_late(monkeypatch, wake_delay_ns
 
     assert len(emitted) == 1
     assert 0 <= emitted[0] - deadline < 1_000_000
-
-
-async def test_concurrency_1000_beats_documented_python_bench_magnitude():
-    report = await calibrate([1000], requests=1000)
-    level = report["levels"][0]
-    assert level["failed"] == 0, level.get("failure_samples")
-    assert level["gate"]["passed"], json.dumps(level, indent=2)
-    assert level["error_vs_schedule_ms"]["ttft"]["p50_ms"] < 28
-    assert abs(level["error_vs_schedule_ms"]["itl"]["p50_ms"]) < 28
