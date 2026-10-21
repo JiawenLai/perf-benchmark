@@ -24,12 +24,69 @@
 历史 Go 执行器报告继续作为 Rust 替换和测量结论的证据保留；文件名中的 Go 不代表当前生产后端。
 `result_process.py` 实验及 `--result-process` 入口已删除。旧结果进程报告对应历史实验，不代表当前能力。
 
-客户端开销校准（对照 vllm-bench 记载的 conc=1000 Python TTFT 约 +28 ms）：
+客户端开销的功能正确性和端口释放由普通测试检查，真实时间性能验收单独启用：
 
 ```bash
-uv run python -m benchmarks.client_overhead
 uv run pytest tests/runtime/test_client_overhead.py
+PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest -s tests/performance/test_client_overhead.py
 ```
+
+普通测试保持 C1/C1000 的真实请求执行，检查全部请求成功、TTFT/ITL 样本数量、阶段统计关系、
+正式指标标注，以及关闭后源端口在既有 5 秒预算内释放；不会先以性能判定阻断端口检查。
+时间与统计公式的边界通过确定性时间戳测试验证，不以开发机能否稳定调度到 1 ms 内判定公式正确性。
+
+显式性能验收继续使用原门槛，不提高数值：C1 的 TTFT/ITL p50 误差绝对值均 < 1 ms；
+C1000 的 TTFT p50 误差 < 28 ms、ITL p50 误差绝对值 < 28 ms。它们是本工具的本地性能预算，
+不是第三方测量得出的通用准确性标准。启用后，失败仍使测试失败，完整报告写入测试输出。
+执行时保留输出，避免与构建或其他测试同时测量。
+
+### 日常验证与性能失败收口
+
+日常开发使用默认功能测试入口，保持实时性能开关关闭。涉及收流热路径、并发能力或明确性能验收时，
+才执行相应的实时验收；固定目标压测机、空闲测量时段及改动前后版本，并预先确定轮数。
+当前 Mac 的 C1000 偶发 IP 交付等待及门槛评估见[问题记录](../docs/c1000-latency-issue-2026-10-21.md)，
+无关任务直接复用该证据，不从头重跑数百轮或继续追加内核探针。
+
+默认执行一次完整现有验收入口，并把完整输出保存到新目录：
+
+```bash
+capture_dir="$(mktemp -d "$PWD/benchmarks/reports/client-overhead-acceptance.XXXXXX")"
+PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest -s tests/performance/test_client_overhead.py \
+  > "$capture_dir/pytest.log" 2>&1
+```
+
+失败后保留该次失败判定与日志，先报告未达标的指标和环境；有新的可证伪假设时，才增加对应对照。
+已有对照足够时直接引用，不重复采集相同证据。持续定位由用户明确指定范围，不重跑到通过。
+若当前没有合适的性能验收环境，相应结论保持“未验收”；不把默认功能测试通过当作性能通过，
+也不把该问题重新绑定为无关功能工作的交付前置条件。正式计时、请求事实和既有门槛保持不变。
+
+[vllm-bench 固定版本的上游实验](https://github.com/vllm-project/vllm-bench/blob/f3131823f167aa1e6f31a48be1ae15a18667a534/bench-overhead/README.md)
+报告的是 C1000 **平均 TTFT 误差**：Python 为 294.42 ms，Rust 为 28.08 ms；并非 Python 28 ms、
+Rust 0.15 ms。该实验使用 4 核 x86_64 Linux VM、输出长度 100，与本地 4 个内容事件的 Mock 不同。
+这些均值只作为带来源的实验参考，不用于定义本地 p50 TTFT 或 ITL 门槛，也不宣称同条件胜出。
+
+校准命令可以独立保存完整报告，正式 TTFT/ITL/E2E 不作校准扣减：
+
+```bash
+uv run python -m benchmarks.client_overhead --output benchmarks/reports/client-overhead.json
+```
+
+当前输出为 `client-overhead-calibration-v2`：顶层 `performance_passed` 和各级别
+`performance_gate` 明确表示性能验收结论；`failed`、样本数量与服务端记录用于检查请求完整性。
+命令在性能不通过时保存报告并以非零状态退出。普通测试通过不代表显式性能验收已经通过。
+
+校准输出的 `ttft_phase_ms` 进一步拆分两段诊断时间：`request_start_to_mock_origin`
+从原生请求开始到 Mock 完整解析请求并开始安排响应，包含可能的建连、请求传输和服务端分派等待；
+`first_emit_marker_to_client_read` 从 Mock 首个完整 chunk 写入后的时间标记到客户端首次读取。
+后者可能为负数，因为客户端可能在 Mock 记录发送标记前已经读取，不截断为零，也不把它称为纯网络延迟。
+两段使用与原生执行器同源的进程单调时钟，均复用已有时间戳，不新增收流打点。
+逐请求两段之和等于已有的客户端 TTFT 减 Mock 首包标记时间；汇总后的均值仍可相加，分位数不能直接相加。
+这些字段仅辅助定位延迟，不修改正式 TTFT/ITL、校准误差或 C1/C1000 验收门槛。
+分段统计与原 TTFT 使用相同的成功且首包证据完整的请求分母，失败数仍单独保留。
+
+校准结束时先由 Mock 发送 FIN 并等候对端 EOF，再关闭原生连接池，避免由客户端主动关闭而积累
+`TIME_WAIT`。关闭文件描述符不等于内核已同步释放端口；端口回归检查在既有 5 秒清理预算内
+等待端口可重新绑定，以识别持续占用。这个等待发生在校准测量结束后，不进入延迟公式或性能门槛。
 
 功能与故障验证：
 
@@ -41,6 +98,7 @@ uv run pytest tests/performance/test_client_saturation.py tests/observation/test
 
 ```bash
 PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest tests/performance/test_client_saturation.py
+PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest -s tests/performance/test_client_overhead.py
 ```
 
 功能测试通过不等于性能门槛通过；不修改负载、吞吐/延迟阈值或失败判定来使结果通过。

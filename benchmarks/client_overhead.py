@@ -6,9 +6,12 @@ metrics: first content timestamp minus request start, then adjacent content
 timestamps. This script does not change those clocks. ``stripped_ms`` subtracts
 the calibrated p50 overhead and is an estimate annotation only.
 
-Documented vllm-bench context at concurrency 1000 is about +28 ms TTFT for the
-Python client and about +0.15 ms for its Rust client. The concurrency 1000 gate
-requires this client's p50 TTFT error to stay below that Python magnitude.
+The 1 ms C1 and 28 ms C1000 limits are local p50 performance budgets. They are
+not timing-formula tolerances or portable guarantees for every development host.
+The cited upstream experiment reports mean TTFT errors of 294.42 ms for Python
+and 28.08 ms for Rust under a different workload; those means do not define our
+p50 TTFT or ITL limits. Real-time acceptance is opt-in through the existing
+PERF_BENCHMARK_PERFORMANCE_GUARDRAILS test entry point.
 
     uv run python -m benchmarks.client_overhead
     uv run python -m benchmarks.client_overhead --concurrency 1
@@ -35,9 +38,13 @@ SCHEDULE_ITL_MS = 10.0
 CONTENT_EVENTS = 4
 CONCURRENCY_1_ERROR_LIMIT_MS = 1.0
 _SPIN_WINDOW_NS = 2_000_000
-# Documented vllm-bench comparison at concurrency 1000, not a measurement of this process.
-PYTHON_BENCH_TTFT_ERROR_MS = 28.0
-RUST_BENCH_TTFT_ERROR_MS = 0.15
+# Keep the existing local budgets; external mean TTFT measurements are not limits.
+CONCURRENCY_1000_TTFT_ERROR_LIMIT_MS = 28.0
+CONCURRENCY_1000_ITL_ERROR_LIMIT_MS = 28.0
+_UPSTREAM_REFERENCE_URL = (
+    "https://github.com/vllm-project/vllm-bench/blob/"
+    "f3131823f167aa1e6f31a48be1ae15a18667a534/bench-overhead/README.md"
+)
 _SUMMARY_KEYS = ("mean_ms", "p50_ms", "p99_ms")
 
 _CONTENT = (
@@ -174,18 +181,18 @@ _RESPONSE_HEAD = (
 class _Ledger:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self.by_id: dict[str, list[float]] = {}
+        self.by_id: dict[str, tuple[int, list[float]]] = {}
         self.connections = 0
 
     def add_connection(self) -> None:
         with self._lock:
             self.connections += 1
 
-    def add(self, request_id: str, emits_ms: Sequence[float]) -> None:
+    def add(self, request_id: str, origin_ns: int, emits_ms: Sequence[float]) -> None:
         with self._lock:
-            self.by_id[request_id] = list(emits_ms)
+            self.by_id[request_id] = origin_ns, list(emits_ms)
 
-    def take(self) -> tuple[dict[str, list[float]], int]:
+    def take(self) -> tuple[dict[str, tuple[int, list[float]]], int]:
         with self._lock:
             snapshot = self.by_id
             self.by_id = {}
@@ -239,12 +246,32 @@ class _Mock:
         self._thread.start()
 
     def stop(self) -> None:
+        deadline = perf_counter_ns() + 5_000_000_000
         try:
             self._wake_write.send(b"x")
         except OSError:
             pass
         self._thread.join(timeout=5)
-        for conn in list(self._conns.values()):
+        connections = tuple(self._conns.values())
+        for conn in connections:
+            try:
+                conn.sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        timed_out = self._thread.is_alive()
+        unexpected_data = False
+        for conn in connections:
+            remaining = (deadline - perf_counter_ns()) / 1e9
+            if remaining <= 0:
+                timed_out = True
+            else:
+                try:
+                    conn.sock.settimeout(remaining)
+                    unexpected_data |= bool(conn.sock.recv(1))
+                except TimeoutError:
+                    timed_out = True
+                except OSError:
+                    pass
             self._drop(conn)
         for sock in (self._listen, self._wake_read, self._wake_write):
             try:
@@ -253,6 +280,8 @@ class _Mock:
                 pass
             sock.close()
         self._sel.close()
+        if timed_out or unexpected_data:
+            raise RuntimeError("calibration peer did not finish its TCP shutdown")
 
     def _run(self) -> None:
         while True:
@@ -446,7 +475,7 @@ class _Mock:
 
     def _finish(self, conn: _Conn) -> None:
         if len(conn.emits) == CONTENT_EVENTS:
-            self.ledger.add(conn.request_id, conn.emits)
+            self.ledger.add(conn.request_id, conn.origin, conn.emits)
         conn.emits = []
         conn.busy = False
         conn.blocked = False
@@ -554,7 +583,7 @@ def _client_intervals(result) -> tuple[float, list[float]] | str:
     return ttft, intervals
 
 
-def _gate(
+def _performance_gate(
     concurrency: int,
     ttft_error_p50: float | None,
     itl_error_p50: float | None,
@@ -569,21 +598,22 @@ def _gate(
         )
         return {
             "passed": passed,
-            "rule": "concurrency 1 absolute p50 error versus the mock schedule is under 1 ms",
-            "limit_ms": CONCURRENCY_1_ERROR_LIMIT_MS,
+            "rule": "local C1 budget: absolute p50 TTFT and ITL errors are each under 1 ms",
+            "absolute_ttft_p50_error_limit_ms": CONCURRENCY_1_ERROR_LIMIT_MS,
+            "absolute_itl_p50_error_limit_ms": CONCURRENCY_1_ERROR_LIMIT_MS,
         }
     if concurrency >= 1000:
         passed = (
-            ttft_error_p50 < PYTHON_BENCH_TTFT_ERROR_MS
-            and abs(itl_error_p50) < PYTHON_BENCH_TTFT_ERROR_MS
+            ttft_error_p50 < CONCURRENCY_1000_TTFT_ERROR_LIMIT_MS
+            and abs(itl_error_p50) < CONCURRENCY_1000_ITL_ERROR_LIMIT_MS
         )
         return {
             "passed": passed,
             "rule": (
-                "concurrency 1000 p50 TTFT error is below the documented Python bench magnitude"
+                "local C1000 budget: p50 TTFT error and absolute p50 ITL error are each under 28 ms"
             ),
-            "python_bench_ttft_error_ms": PYTHON_BENCH_TTFT_ERROR_MS,
-            "rust_bench_ttft_error_ms": RUST_BENCH_TTFT_ERROR_MS,
+            "ttft_p50_error_limit_ms": CONCURRENCY_1000_TTFT_ERROR_LIMIT_MS,
+            "absolute_itl_p50_error_limit_ms": CONCURRENCY_1000_ITL_ERROR_LIMIT_MS,
         }
     return {"passed": True, "rule": "recorded without a fixed acceptance gate"}
 
@@ -607,17 +637,22 @@ async def measure_level(
     server_itl: list[float] = []
     paired_ttft: list[float] = []
     paired_itl: list[float] = []
+    before_origin: list[float] = []
+    after_emit_marker: list[float] = []
     failures: list[str] = []
     for request_id, result in results:
         parsed = _client_intervals(result)
-        emits = server_by_id.get(request_id)
+        server_record = server_by_id.get(request_id)
         if isinstance(parsed, str):
             failures.append(parsed)
             continue
-        if emits is None or len(emits) != CONTENT_EVENTS:
+        if server_record is None or len(server_record[1]) != CONTENT_EVENTS:
             failures.append("mock did not record an emit time for the request")
             continue
+        origin_ns, emits = server_record
         client_ttft, client_itl = parsed
+        before_origin.append((origin_ns - result.started_ns) / 1e6)
+        after_emit_marker.append((result.samples[0][1] - origin_ns) / 1e6 - emits[0])
         server_gaps = _intervals(emits)
         ttft.append(client_ttft)
         itl.extend(client_itl)
@@ -634,7 +669,7 @@ async def measure_level(
         "server": {"requests": len(server_by_id), "connections_seen": connections},
     }
     if not ttft or not itl or not server_ttft or not server_itl:
-        level["gate"] = _gate(concurrency, None, None, len(failures) or 1)
+        level["performance_gate"] = _performance_gate(concurrency, None, None, len(failures) or 1)
         return level
     client = {"ttft": summary(ttft), "itl": summary(itl)}
     server = {"ttft": summary(server_ttft), "itl": summary(server_itl)}
@@ -645,6 +680,10 @@ async def measure_level(
     level.update({
         "client_ms": client,
         "server_emit_ms": server,
+        "ttft_phase_ms": {
+            "request_start_to_mock_origin": summary(before_origin),
+            "first_emit_marker_to_client_read": summary(after_emit_marker),
+        },
         "error_vs_schedule_ms": errors,
         "client_overhead_vs_server_emit_ms": {
             "ttft": summary(paired_ttft),
@@ -654,7 +693,7 @@ async def measure_level(
             "ttft": annotate(client["ttft"], SCHEDULE_TTFT_MS),
             "itl": annotate(client["itl"], SCHEDULE_ITL_MS),
         },
-        "gate": _gate(
+        "performance_gate": _performance_gate(
             concurrency, errors["ttft"]["p50_ms"], errors["itl"]["p50_ms"], len(failures),
         ),
     })
@@ -675,18 +714,19 @@ async def calibrate(concurrencies: Sequence[int], requests: int | None = None) -
     ledger = _Ledger()
     levels = []
     ids = (str(number) for number in count())
-    with mock_server(ledger) as port:
-        url = f"http://127.0.0.1:{port}/v1/chat/completions"
-        trial = _native.create_trial("openai-chat")
-        try:
+    trial = _native.create_trial("openai-chat")
+    try:
+        # Complete the peer's FIN exchange before dropping the idle client pool.
+        with mock_server(ledger) as port:
+            url = f"http://127.0.0.1:{port}/v1/chat/completions"
             for concurrency in concurrencies:
                 levels.append(await measure_level(
                     trial, url, ledger, concurrency, _default_requests(concurrency, requests), ids,
                 ))
-        finally:
-            await trial.close()
+    finally:
+        await trial.close()
     return {
-        "kind": "client-overhead-calibration-v1",
+        "kind": "client-overhead-calibration-v2",
         "schedule": {
             "ttft_ms": SCHEDULE_TTFT_MS,
             "itl_ms": SCHEDULE_ITL_MS,
@@ -696,22 +736,24 @@ async def calibrate(concurrencies: Sequence[int], requests: int | None = None) -
         "formal_metrics": "unchanged",
         "reference": {
             "source": "vllm-bench",
-            "python_ttft_error_ms_at_concurrency_1000": PYTHON_BENCH_TTFT_ERROR_MS,
-            "rust_ttft_error_ms_at_concurrency_1000": RUST_BENCH_TTFT_ERROR_MS,
+            "url": _UPSTREAM_REFERENCE_URL,
+            "concurrency": 1000,
+            "mean_ttft_error_ms": {"python": 294.42, "rust": 28.08},
             "note": (
-                "The Python and Rust reference errors are the documented vllm-bench "
-                "magnitude. This report measures the in-process client, not vllm-bench."
+                "Upstream means come from a 4-core x86_64 Linux VM with output length 100. "
+                "They are not our p50 TTFT or ITL budgets and are not measured by this report."
             ),
         },
         "improvement_path": (
-            "Formal TTFT and ITL stay on the Rust read clock. Compare error_vs_schedule_ms "
-            "p50 with the documented concurrency-1000 vllm-bench gap: about +28 ms for the "
-            "Python client and about +0.15 ms for its Rust client. p99 fields keep the tail. "
-            "The remaining gap is reading many sockets that become readable together, not a "
-            "formula change."
+            "Formal TTFT and ITL stay on the Rust read clock. Performance gates apply local "
+            "p50 budgets; compare complete repeated runs on the same host and workload. "
+            "The upstream mean TTFT reference is not a p50 acceptance threshold. "
+            "p99 fields keep the tail. "
+            "The gap includes connection setup, request delivery/dispatch and client reads; "
+            "paired server emits do not isolate server dispatch waiting. No formula is changed."
         ),
         "levels": levels,
-        "passed": all(bool(level["gate"]["passed"]) for level in levels),
+        "performance_passed": all(bool(level["performance_gate"]["passed"]) for level in levels),
     }
 
 
@@ -747,7 +789,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.output.write_text(text + "\n")
     else:
         print(text)
-    return 0 if report["passed"] else 1
+    return 0 if report["performance_passed"] else 1
 
 
 if __name__ == "__main__":
