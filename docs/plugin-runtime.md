@@ -225,7 +225,9 @@ CI 覆盖 Linux x86_64/aarch64、macOS x86_64/arm64、Windows x86_64 及 CPython
 - `trial`：整个 Trial 共享连接池，可跨 Session 复用，Trial 收尾时释放。
 
 `base_url` 必须使用 `http://` 或 `https://`，传输由 URL 自动选择。`verify_ssl` 默认为 `false`，
-HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
+HTTPS 跳过证书链及主机名校验，并且不要求证书能通过 webpki 的 v3 终端实体解析，
+因此平台 `openssl req -x509` 在未配置 `x509_extensions` 时生成的 X.509 v1 自签名证书可以完成握手；
+设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
 不作为模型请求参数。实现使用 Hyper 连接租约与 rustls TLS，使用系统根证书。
 长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
 连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。

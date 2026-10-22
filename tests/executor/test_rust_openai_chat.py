@@ -213,13 +213,27 @@ async def test_stream_completion_and_failure_preserve_partial_facts(tail, error)
 
 @pytest.mark.parametrize('verify', [False, True])
 async def test_https_certificate_verification(tmp_path, verify):
+    await _assert_https_certificate(tmp_path, verify, version1=False)
+
+
+@pytest.mark.parametrize('verify', [False, True])
+async def test_https_version1_certificate_verification(tmp_path, verify):
+    await _assert_https_certificate(tmp_path, verify, version1=True)
+
+
+async def _assert_https_certificate(tmp_path, verify, version1):
     import ssl
     import subprocess
 
     key, cert = tmp_path / 'key.pem', tmp_path / 'cert.pem'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-                    '-subj', '/CN=localhost', '-keyout', str(key), '-out', str(cert)],
-                   check=True, capture_output=True)
+    command = ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+               '-subj', '/CN=localhost', '-keyout', str(key), '-out', str(cert)]
+    if version1:
+        # No x509_extensions: macOS LibreSSL emits this X.509 v1 certificate.
+        config = tmp_path / 'openssl.cnf'
+        config.write_text('[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=localhost\n')
+        command.extend(['-config', str(config)])
+    subprocess.run(command, check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
 
