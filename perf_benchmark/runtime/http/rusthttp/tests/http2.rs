@@ -2,7 +2,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn, Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use perf_rusthttp::{http::Http, Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{http::Http, Command, Content, DecodeError, DecodedFrame, Decoder};
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::{
     convert::Infallible,
@@ -17,9 +17,13 @@ use tokio_util::sync::CancellationToken;
 
 struct Json;
 impl Decoder for Json {
-    fn feed(&mut self, data: &[u8], _: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, data: &[u8], _: bool) -> Result<DecodedFrame, DecodeError> {
         assert_eq!(data, b"{}");
-        Ok((0, true))
+        Ok(DecodedFrame {
+            output_components: 0,
+            delta_chars: 0,
+            completed: true,
+        })
     }
     fn finish(&mut self, _: &str) -> (Content, Option<DecodeError>) {
         (

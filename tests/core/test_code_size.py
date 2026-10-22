@@ -23,6 +23,8 @@ NON_CORE = {
          "app/results/web.py",  # Static UI assets/navigation; no measurement or result lifecycle.
          # Read-only peak/compliance rows for console and HTML. No search, formula, or Run lifecycle.
          "app/sweep_capacity.py",
+         # Read-only Pareto projection for the HTML report. No formula or Run lifecycle.
+         "app/pareto.py",
          "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (
@@ -34,8 +36,9 @@ NON_CORE = {
          "app/evidence.py", "app/preparation.py"),
     ),
     "hook": (
-        "Concrete Hooks: request-parameters inline override and lifecycle background note",
-        ("hooks/__init__.py", "hooks/request_parameters.py", "hooks/lifecycle.py"),
+        "Concrete Hooks, plus background-call deadline parsing and the bounded await",
+        ("hooks/__init__.py", "hooks/request_parameters.py", "hooks/lifecycle.py",
+         "hooks/deadline.py"),  # timeout_seconds and one fact-hook await. No metrics, queue, or Run status.
     ),
     "corpus": (
         "Independent offline dataset tools, outside the Run execution lifecycle",

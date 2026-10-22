@@ -26,13 +26,18 @@ impl From<serde_json::Error> for DecodeError {
         Self::Protocol
     }
 }
+pub const OUTPUT_CONTENT: i64 = 1;
+pub const OUTPUT_REASONING: i64 = 2;
+pub const OUTPUT_TOOL: i64 = 4;
+pub const OUTPUT_REFUSAL: i64 = 8;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodedFrame {
+    pub output_components: i64,
+    pub delta_chars: i64,
+    pub completed: bool,
+}
 pub trait Decoder: Send {
-    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<(i64, bool), DecodeError>;
-    /// A streamed output whose text length is zero, such as a chat token that
-    /// renders as `""`. The host records one sample and then this returns false.
-    fn take_zero_char_streamed_output(&mut self) -> bool {
-        false
-    }
+    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError>;
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>);
 }
 #[cfg(unix)]

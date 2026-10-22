@@ -23,7 +23,7 @@ def test_replay_fixture_uses_real_time_scale_and_balanced_occupancy():
     rows = list(facts(1002))
     turn = next(r for r in rows if type(r) is TurnFact)
     assert turn.response_completed_ns - turn.request_ns == 200_000_000
-    assert turn.response_samples[0][1] - turn.request_ns == 50_000_000
+    assert turn.response_samples[0][0] - turn.request_ns == 50_000_000
     active = [r.value for r in rows if isinstance(r, OccupancyFact) and r.kind == "in_flight"]
     assert max(active) == 1000
     assert active[-1] == 0

@@ -1,0 +1,83 @@
+# sweep.values 固定档位。HTML 报告的 #pareto 用 decode_throughput.am 对 workload_completion。
+# 纵轴不是 effective_decode_throughput。nextn 与 acceptance_rate 只是扫描维度，客户端不乘 τ。
+# gpu_count 缺省时不产生每卡数值。run.py 与 perf-benchmark run 会把该字段复制进 metrics.settings。
+# 要改扫 nextn：把 axis 改成 nextn，values 改成正整数档，并保留固定的 max_concurrency。
+# 要改扫服务端接受率：axis 用 acceptance_rate 或 speculative_acceptance_proxy，values 为 (0, 1]。
+# 这不读取服务端 MTP 计数，也不改 TPOT/ITL。跨 Run 合并图不在本示例。
+# 报告文件：debug/12-sweep-values-pareto.html（相对本 YAML 目录），节 id 为 pareto。
+name: 12-sweep-values-pareto
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: ../../deploy/observation/targets
+  advertise_host: host.docker.internal
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://127.0.0.1:4318/v1/traces
+application:
+  conditions:
+    gpu_count: 2
+    deployment: pareto-example
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../../../open_qa.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: ~/.cache/perf-benchmark/datasets
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_salt_enabled: false
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      sweep:
+        axis: max_concurrency
+        values: [1, 2, 4]
+        nextn: 1
+        acceptance_rate: 1
+        slo:
+          window: overall
+          min_samples: 1
+          rules:
+            - {metric: success_rate, statistic: value, op: ge, value: 0.99}
+      stop:
+        session_count: 8
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/12-sweep-values-pareto.db
+  exporter:
+    plugins:
+      - plugin: html
+        settings:
+          output: debug/12-sweep-values-pareto.html

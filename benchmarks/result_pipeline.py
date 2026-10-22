@@ -56,7 +56,7 @@ def request_events(i, identity_order="random"):
             suffix = digest[:32 if identity_order == 'random-wide' else 12]
         return kind + '-' + suffix
     session, turn = identity('session'), identity('turn')
-    samples = tuple((j + 1, start + (j + 1) * 50_000_000, 8) for j in range(4))
+    samples = tuple((start + (j + 1) * 50_000_000, 8, 1) for j in range(4))
     record = TurnFact(
         trial_id="trial", id=turn, session_id=session, ordinal=0, status="succeeded",
         started_at="2026-09-29T00:00:00+00:00", finished_at="2026-09-29T00:00:00.200000+00:00", error=None, estimated_input_tokens=None,
@@ -66,7 +66,7 @@ def request_events(i, identity_order="random"):
                                context_mode="snapshot", cache_isolation="disabled"),
         response_samples=samples, target_ns=start, offered_ns=start, admitted_ns=start,
         turn_started_ns=start, turn_completed_ns=end, attempts=1, response_mode="stream",
-        request_ns=start, first_ns=samples[0][1], last_ns=end, response_completed_ns=end,
+        request_ns=start, first_ns=samples[0][0], last_ns=end, response_completed_ns=end,
         http_status=200, output_event_count=4, output_chars=32, finish_reason="stop",
     )
     return start, end, record, SessionFact(session, "trial", i, "succeeded", None, None,

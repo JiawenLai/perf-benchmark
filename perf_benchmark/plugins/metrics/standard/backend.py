@@ -65,6 +65,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         )
         slos = settings.get("goodput_slos") or {}
         self.goodput_slos = dict(slos) if isinstance(slos, Mapping) else {}
+        count = settings.get("gpu_count")
+        self.gpu_count = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else None
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
         self._pending = {

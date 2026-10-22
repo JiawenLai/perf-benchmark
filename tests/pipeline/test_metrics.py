@@ -139,7 +139,7 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
     trial = Trial(id="trial", status="succeeded")
     collector = await runtime.open_trial(trial)
     original = turn()
-    trace = ResponseTrace(original.id, ((1, 3, 1), (2, 4, 1)), 2)
+    trace = ResponseTrace(original.id, ((3, 1, 1), (4, 1, 1)), 2)
     result = AttemptResult(
         original.id,
         1,

@@ -114,7 +114,12 @@ async def test_responses_text_tools_and_partial_usage(trial_context, stage_conte
     assert result.usage == {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5}
     assert result.request.output_kind == ('non_text' if tool_only else 'text')
     assert result.request.output_chars == (0 if tool_only else 2)
-    assert len(result.trace.samples) == (1 if stream and not tool_only else 0)
+    assert len(result.trace.samples) == (1 if stream else 0)
+    if stream:
+        received_ns, delta_chars, components = result.trace.samples[0]
+        assert received_ns > 0
+        assert delta_chars == 2
+        assert components == (4 if tool_only else 1)
     assert result.continuation_payload is None
 
 

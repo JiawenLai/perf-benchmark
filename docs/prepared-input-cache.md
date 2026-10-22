@@ -17,7 +17,8 @@ Trial 生成，运行状态、重试、计时和测量事实不进入输入缓�
 ## 身份与失效
 
 缓存键覆盖 Loader 源指纹与 schema、三个准备 Stage 的解析配置和实现身份、配置目录绝对路径、
-seed、tokenizer 文件内容、Python/相关依赖版本以及公共实现源码。批大小也在配置身份内。
+seed、`tool_content`（默认 `send`）、tokenizer 文件内容、Python/相关依赖版本以及公共实现源码。批大小也在配置身份内。
+键中加入 `tool_content` 后，升级前已有的准备缓存对不上，下一次准备会重建一次。
 typed settings 的稳定哈希复用已安装的 Hugging Face `Hasher`；tokenizer 身份只读取资产文件，
 不加载 Transformers 模型。实现修改、数据快照或上述设置变化会得到新条目。
 

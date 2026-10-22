@@ -32,6 +32,28 @@ seed: 42                               # 可选；默认 0；任意整数，可�
 # 相同 seed 不保证网络响应时序相同；新 Run 的身份仍不同。
 # 顶层没有可配置的 run_id/status/metadata/并发字段；metadata 如需设置走允许的 Hook。
 
+# dataset:                            # 可选对象；省略等价于 tool_content: send。
+#   tool_content: send                # send | text；默认 send。
+# send：原样发送数据集里的 tools、tool_choice、parallel_tool_calls、tool_calls 和 role=tool。
+# text：准备阶段把工具调用改写成普通文本，热路径不再转换。
+#   丢掉顶层 tools、tool_choice、parallel_tool_calls，不把 schema 写进 prompt。
+#   assistant tool_calls[i] 追加到该条 content。原 content 与第一条 tool_call 之间是一个换行；
+#   空 content 则这条文本就是 content：
+#     [tool_call id=<id> name=<name>]
+#     <arguments 原始字符串>
+#   同一条里的多次调用按原顺序，中间空一行，然后删除 tool_calls。
+#   role=tool 改为 role=user，content 为
+#     [tool_result id=<tool_call_id> name=<配对 tool_call 的 name>]
+#     <原文；parts 数组则拼接其中的 text>
+#   配对不到 name 时省略 name=。缺 id、name 或 arguments 字符串直接 ValueError，不补默认值。
+#   转换后按顺序合并相邻同 role 消息，中间空一行，角色交替，不丢文本。
+#   Responses 的 function_call / function_call_output 按同样规则变成 assistant / user 文本。
+#   extra_body 和 trial.before_start 注入的 tools、tool_choice、parallel_tool_calls 也会丢掉。
+#   输入长度按转换后的消息重算，不含 tools schema。
+#   Run metadata、execution_fingerprint、控制台和 HTML 报告记下 tool_content=text
+#   以及转换过的 tool_call / tool_result 数量。text 与 send 的结果不能放在同一比较组。
+#   以工具调用为核心的数据集（BFCL）在 text 下准备失败，提示改用 tool_content=send。
+
 logging:                               # 可选对象；省略时等价于下面两个默认值；异步后台线程输出。
   level: INFO                          # 默认 INFO；常用 NOTSET/DEBUG/INFO/WARNING/ERROR/CRITICAL。
   # 也接受 Python logging 的 WARN/FATAL 别名及小写名称；数字日志级别不是这里的配置接口。
@@ -88,6 +110,17 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   queue_capacity: 1024                 # 默认 1024；每个后台绑定的队列容量，正整数，无显式上限。
   # 实现会 int() 转换后检查 >0；请直接用整数，不依赖小数截断或布尔值转换。
   # 队列满可丢 Hook 观察事件并计数；不会丢核心 MeasurementFact，也不改变 Metrics/Saver 容量。
+  timeout_seconds: 30                  # 默认 30；有限数 >0，单位秒；单次后台 Hook 调用的等待上限。
+  # 0、负数、NaN、Infinity 和非数字在配置时抛 ValueError。布尔值不算数字。
+  # 某条绑定可写 timeout_seconds 覆盖本值。超时会取消该次调用，记一次 handler 失败
+  # （错误含 TimeoutError 和 Hook 名），不另设超时计数；worker 继续处理下一个事件。
+  # worker 被反复取消也不会跳过这个上限。inline 拦截不使用该超时。
+  # close() 以及已退出 worker 的剩余队列同样受各自绑定的上限约束。
+  # 单个 worker 上 `close()` 的最坏等待约为 队列长度 × (`timeout_seconds` + 宽限期)。
+  # `close()` 逐个 drain 已退出的 worker，多个 worker 的等待会累加。
+  # Hook 若吞掉取消并继续运行，该次收尾再等 1 秒固定宽限（不可配置）后放弃等待，仍只记一次失败。
+  # 放弃的调用可能仍在后台运行，并与同一 Hook 实例的下一次事件重叠。
+  # 放弃的调用保留引用，避免事件循环关闭时报告 pending 任务，也不挡住循环关闭。
   events: {}                           # 默认 {}；键是已知事件名，值是 Hook 绑定列表；没有通配符事件。
   # 需要 Trial 级模型请求参数覆盖时，替换上面的 events: {} 为：
   # events:
@@ -108,6 +141,7 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   #   run.completed:
   #     - hook: lifecycle
   #       mode: background
+  #       timeout_seconds: 30           # 可选；覆盖 hooks.timeout_seconds。有限数 >0，秒。
   #       settings:
   #         output: debug/results/config-reference.lifecycle.json # 默认 lifecycle.json；相对本 YAML，支持 ~。
   #         # 唯一键。不得指向 .sqlite/.parquet 结果文件。字段见 examples/hooks/README.md。
@@ -348,6 +382,11 @@ pipeline:
     # 多轮闭环支持轴：max_concurrency | max_active_sessions。
     # 单轮开环支持轴：max_concurrency | request_rate。
     # 多轮开环支持轴：max_concurrency | max_active_sessions | request_rate | session_rate。
+    # 另外四个 Scheduler 都可把 nextn、acceptance_rate、speculative_acceptance_proxy 当作扫描维度。
+    # 它们可以是 sweep 上的固定字段，也可以作为 axis 使用 values。作为 axis 时不改变并发/速率，
+    # 也不把数值乘进吞吐或改写 TPOT/ITL。nextn 为正整数；接受率是 (0, 1]，两个接受率字段只能填一个。
+    # speculative_acceptance_proxy 在此是声明的维度名，不是客户端输出事件代理公式，也不是服务端接受率。
+    # 固定档位 Pareto 示例：examples/scenarios/12-sweep-values-pareto.yaml。
     # 非扫描轴的必填参数仍须填写；多轮闭环每个点都须 max_active_sessions>=max_concurrency。
     # sweep:
     #   axis: max_concurrency             # 必填；必须属于上述对应 Plugin 的枚举，不接受任意字符串。
@@ -466,6 +505,9 @@ pipeline:
 #   workload_new_prompt: 单位 tok/s
 #   workload_cached_prompt: 单位 tok/s
 #   workload_completion: 单位 tok/s
+#   workload_completion_per_gpu: 单位 tok/s；workload_completion / application.conditions.gpu_count。
+#     未配置 gpu_count 时 unavailable，原因 gpu_count_not_configured，不使 Run 失败。
+#     分母只使用该正整数，不读取 CUDA_VISIBLE_DEVICES。
 #   workload_total: 单位 tok/s
 #   target_concurrency: 单位 requests
 #   target_active_sessions: 单位 sessions
@@ -602,7 +644,13 @@ pipeline:
 
 # 应用扩展（CLI execute_config 入口；不是额外 Stage）：
 # application:
-#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: salt-requested}
+#   conditions: {deployment: deployment-A, quantization: none, template: template-v1, cache: salt-requested, server_version: vllm-0.6.3, launch_args: "vllm serve model", gpu_count: 2}
+#   # server_version / launch_args 缺省仍写入 evidence，状态 unknown。
+#   # tool_git_sha（git rev-parse HEAD，short 为前 12 位）和 hostname 每次自动记录；失败为 unknown，不中断 Run。
+#   # tokenizer_fingerprint 来自准备阶段已有的 ModelTokenizer.fingerprint；tokenizer_version 只读 tokenizer_class。
+#   # gpu_count 可选正整数。perf-benchmark run 与 examples/scenarios/run.py 把它复制到
+#   # pipeline.metrics.settings.gpu_count。缺省时不报告每卡吞吐。也可直接写 metrics.settings.gpu_count；
+#   # 两处同时填写时必须相同。不从 CUDA_VISIBLE_DEVICES 推断。
 #   preparation:
 #     adapter: vllm                    # vllm | sglang；独占服务具体适配。
 #     exclusive: true

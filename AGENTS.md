@@ -125,6 +125,7 @@ Hook 是可选扩展，不是 Stage 实现。仅 `run.before_start` 和 `trial.b
 - ID、parent ID、ordinal、status、measurements、并发和取消决策始终由底座或 Stage Plugin 管理。
 - Fact Hook 通过后台 worker 观察不可变 snapshot。
 - Background Hook 失败只记录日志和计数，不改变 Run 状态。
+- 后台 Hook 单次调用受 `hooks.timeout_seconds` 限制（默认 30 秒，有限数 >0，绑定可覆盖）。超时取消该次调用并记一次失败，不单独计数；worker 继续处理队列。未超时的 Hook 在 worker 取消时仍会跑完。Hook 若吞掉取消并继续运行，再等 1 秒固定宽限（不可配置）后放弃该次调用，仍只记一次失败。放弃的调用可能与同一 Hook 实例的下一次事件重叠。单个 worker 队列的最坏等待是队列长度 ×（timeout_seconds + 该宽限）；`close()` 对已退出 worker 逐个 drain，等待按 worker 相加。放弃的任务保留引用，不挡住事件循环关闭。宽限内取消调用方时，宽限结束后取消重新生效。inline 拦截不使用该超时。
 - 高频 Fact 队列可以丢弃 Hook 观察事件，但核心 MeasurementFact 绝不能丢失。
 - 全局 logging 是固定内核基础设施，不是 Hook。
 - Hook 不得控制调度、retry、取消、持久化或指标公式。

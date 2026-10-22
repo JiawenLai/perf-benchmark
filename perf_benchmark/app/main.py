@@ -163,7 +163,7 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
 
 
 async def execute_config(config, base_dir, cancellation=None, live_display=None):
-    from perf_benchmark.app.evidence import conditions, quality
+    from perf_benchmark.app.evidence import apply_gpu_count, conditions, quality
     from perf_benchmark.app.preparation import ServicePreparation, ApplicationPreparation
     from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -171,6 +171,7 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
     if set(application) - {"conditions", "quality", "preparation"}:
         raise ValueError("unknown application setting")
     evidence = await asyncio.to_thread(conditions, config, application.get("conditions", {}), base_dir)
+    apply_gpu_count(config)
     evidence["quality"] = await asyncio.to_thread(quality, application.get("quality", {}), config, base_dir)
     prepare = ServicePreparation(application["preparation"], config["pipeline"]["executor"]) if "preparation" in application else None
     if prepare is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":

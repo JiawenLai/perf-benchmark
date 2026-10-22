@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import abstractmethod
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -80,6 +81,27 @@ def merge_extra_body(base: dict, extra: Mapping[str, object]) -> dict:
     if conflict := base.keys() & extra.keys():
         raise ValueError(f"extra_body conflicts with generated fields: {', '.join(sorted(conflict))}")
     return {**base, **extra}
+
+
+def tool_content_record(metadata: object) -> dict[str, object] | None:
+    if not isinstance(metadata, Mapping) or metadata.get("tool_content") != "text":
+        return None
+    return {"tool_content": "text", "converted_tool_calls": _tool_count(metadata.get("converted_tool_calls", 0)),
+            "converted_tool_results": _tool_count(metadata.get("converted_tool_results", 0))}
+
+
+def execution_fingerprint(url, parameters, *, cache_salt_enabled, tool_content=None) -> str:
+    payload = [url, {key: item for key, item in parameters.items() if key not in {"cache_salt", "max_tokens"}},
+               {"cache_salt_enabled": cache_salt_enabled}]
+    if tool_content is not None:
+        payload.append(dict(tool_content))
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _tool_count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("converted tool counts must be non-negative integers")
+    return value
 
 
 @dataclass(frozen=True, slots=True)

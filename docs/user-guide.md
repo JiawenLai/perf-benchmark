@@ -302,6 +302,10 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | WildBench v2 | `wildbench` | `conversation_input` | chat-wild |
 | MMLU-Pro | `mmlu_pro` | `question`, `options` | knowledge-mcq |
 | TraceLab v0.0.2 | `tracelab` | `input_tokens_total`, `output_tokens`, `timing_events` | 长度与时间线近似回放 |
+| Toucan-1.5M SFT | `toucan` | `uuid`, `messages`, `tools` | MCP 多工具轨迹 |
+| Nemotron-Agentic interactive_agent | `nemotron_agentic` | `uuid`, `messages`, `tools` | 多轮 tool-use |
+| Terminal-Bench 轨迹 | `terminalbench_traj` | `trial_id`, `steps` | 有文本 terminal agent 轨迹 |
+| MultiHop-RAG | `multihop_rag` | `query`, `evidence_list` | 新闻跨文档 RAG |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 
@@ -321,6 +325,30 @@ HF_HUB_OFFLINE=1 uv run perf-benchmark run /tmp/my-benchmark.yaml
 ```
 
 下载到本地不等于 schema 自动兼容。例如 ShareGPT 数据必须确认为 `conversations: [{from: human|gpt, value: ...}]` 且轮次交替；OpenQA 数据必须实际含有本项目适配器需要的 `question` 和 `chatgpt_answers[0]`。名称相似不代表字段相同。
+
+### 3.4.1 工具调用内容：`dataset.tool_content`
+
+顶层 `dataset.tool_content` 取 `send` 或 `text`，默认 `send`。`send` 不转换请求，发出的正文与引入该选项之前字节一致。`text` 在 Normalization 准备阶段把工具调用改成普通文本，并写入准备缓存；请求发送路径不再转换，也不会在 Executor 里删字段。
+
+`text` 丢掉顶层 `tools`、`tool_choice`、`parallel_tool_calls`，不把工具 schema 写进 prompt。每条 assistant `tool_calls[i]` 追加到该条 content：原 content 与第一条 tool_call 之间是一个换行；content 为空时这条文本就是 content：
+
+```text
+[tool_call id=<id> name=<name>]
+<arguments 原始字符串>
+```
+
+同一条消息里的多次调用保持原顺序，中间空一行，然后删除 `tool_calls`。`role=tool` 改为 `role=user`，content 为：
+
+```text
+[tool_result id=<tool_call_id> name=<配对到的 name>]
+<原始 content；parts 数组只拼接 text>
+```
+
+配对不到 name 时省略 `name=`。缺少 id、name 或 arguments 字符串会 `ValueError`，不会静默补齐。转换后按原顺序把相邻同 role 消息用空行合并，让角色交替，不丢文本。Responses API 的 `function_call` / `function_call_output` 按同样规则变成 assistant / user 文本。`extra_body` 和 Trial 请求参数里的 `tools`、`tool_choice`、`parallel_tool_calls` 同样丢掉。
+
+输入长度按转换后的消息重新计算，不含 tools schema，并记录相对 `send` 的差值。Run metadata 和 `execution_fingerprint` 写入 `tool_content=text` 以及转换过的 tool_call / tool_result 数量。控制台和 HTML 报告会标出这一模式。默认 `send` 不写入比较条件，和引入该选项之前、没有这个键的结果仍可放在同一组。`text` 不能与 `send` 放在同一比较组。准备缓存的身份包含 `tool_content`，升级后已有缓存会失效并在下一次准备时重建一次。以工具调用为核心的数据集（目前是 BFCL）在 `text` 下于准备阶段拒绝，错误为 `bfcl: 该数据集以工具调用为核心，请用 tool_content=send`。Responses 请求在 turn metadata 和 `execution_fingerprint` 中记录同一组 `tool_content=text` 计数。
+
+离线 `dataset generate` 接受同一个 `dataset.tool_content`。默认 `send` 的生成包与未设置该键时一致。`text` 在长度拟合之后改写写出的请求，并在 manifest 里记录转换计数和输入 token 差值。
 
 ### 3.5 每条源记录携带不同的 HTTP Header
 
@@ -840,7 +868,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 20，measurement contract 为 `standard-window-v10`。v10 新增 Session 到达时钟最大滞后资格校验，复用 `max_scheduler_lag_ms`，Request 正式指标不变。schema 20 增加 `quality_samples`，用 `request_id` 连接导入的样本分数和同一条 perf Turn 上已保存的 `ttft` / `tpot` / `e2e`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 20，measurement contract 为 `standard-window-v11`。v11 新增 Session 到达时钟最大滞后资格校验，复用 `max_scheduler_lag_ms`，Request 正式指标沿用 v10。schema 20 增加 `quality_samples`，用 `request_id` 连接导入的样本分数和同一条 perf Turn 上已保存的 `ttft` / `tpot` / `e2e`。v10 在同一套表上把输出事件收成组件掩码。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
 
 ## 11. 进阶能力索引
 

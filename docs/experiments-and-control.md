@@ -14,6 +14,8 @@ application:
     quantization: none
     template: model-template-v1
     cache: salt-requested
+    server_version: vllm-0.6.3      # 缺省仍写入，状态 unknown
+    launch_args: vllm serve model   # 非空声明为 declared；缺省为 unknown
   preparation:
     adapter: vllm              # vllm 或 sglang
     exclusive: true           # 用户明确声明独占服务
@@ -28,6 +30,18 @@ application:
     direction: higher         # higher 或 lower
     template_id: model-template-v1
 ```
+
+`server_version` 和 `launch_args` 与 deployment、cache、quantization、template 同级。非空字符串为
+declared；缺省仍出现在条件里，状态为 unknown，不会静默省略。每次 Run 自动写入 `tool_git_sha` 和
+`hostname`。`tool_git_sha.value.long` 是对本仓库执行 `git rev-parse HEAD` 的完整 sha，`short` 是其前
+12 位十六进制。git 程序不存在时 reason 为 `git_not_installed`，其余失败为 `git_rev_parse_failed`。
+`hostname` 来自 `socket.gethostname()`，失败 reason 为 `hostname_unavailable`。这两项失败只记 unknown，
+不使 Run 失败。`tokenizer_fingerprint` 在准备完成后由 Coordinator 从 Turn profile 抄入：恰好一个指纹时
+value 是该字符串且 status 为 observed；没有指纹或出现多个不同指纹时为 unknown。指纹来源是 Normalization
+已经算好的 `ModelTokenizer.fingerprint`（tokenizer 文件、chat template 与 template options 的 sha256），
+这里不重新分词，也不改 TTFT、ITL、TPOT。配置了 `tokenizer_path` 时，`tokenizer_version` 只读取
+`tokenizer_config.json` 的 `tokenizer_class`。条件值中的 API key、Authorization、PEM 私钥和 URL userinfo
+不会进入 evidence，HTML 实验条件段只转写这份 evidence。
 
 质量导入只读取已有 EvalScope JSON 报告及评测 YAML/JSON 配置。不使用顶层默认 score，不启动评测进程。
 模型、量化、模板和关键生成参数分别核对：明确不同为 fail，缺失为 unverified，匿名合成 trace 为

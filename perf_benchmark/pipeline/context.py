@@ -35,6 +35,7 @@ class NormalizationContext:
     base_dir: Path
     cancellation: CancellationToken
     seed: int = 0
+    tool_content: str = "send"
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +84,7 @@ class RunContext:
     payloads: BlobStore
     observation: ObservationSettings = ObservationSettings()
     seed: int = 0
+    tool_content: str = "send"
 
     def binding(self, stage: str) -> StageBinding | ExporterBindings:
         try:

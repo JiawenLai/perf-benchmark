@@ -176,7 +176,8 @@ Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
 输出 samples 由原生 `OutputSamples` 持有连续存储，以只读序列交给 Metrics；索引/切片按需构造
 Python tuple，不先为整个响应构造嵌套 Python list。最后一个持有者释放时回收原生存储。
-同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）。memoryview
+同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）：
+`received_ns`、`delta_chars`、`output_components`。事件序号是数组下标。memoryview
 持有原生 owner，释放 view 后才允许回收；索引仍返回三元组。诊断 IPC 从该缓冲复制 bytes，
 接收端恢复原生 owner，避免 Python 嵌套行对象；不宣称跨进程零拷贝。
 
@@ -224,7 +225,9 @@ CI 覆盖 Linux x86_64/aarch64、macOS x86_64/arm64、Windows x86_64 及 CPython
 - `trial`：整个 Trial 共享连接池，可跨 Session 复用，Trial 收尾时释放。
 
 `base_url` 必须使用 `http://` 或 `https://`，传输由 URL 自动选择。`verify_ssl` 默认为 `false`，
-HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
+HTTPS 跳过证书链及主机名校验，并且不要求证书能通过 webpki 的 v3 终端实体解析，
+因此平台 `openssl req -x509` 在未配置 `x509_extensions` 时生成的 X.509 v1 自签名证书可以完成握手；
+设置为 `true` 使用系统信任链校验。以上均为 Executor 配置，
 不作为模型请求参数。实现使用 Hyper 连接租约与 rustls TLS，使用系统根证书。
 长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
 连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。
@@ -403,13 +406,14 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 20，measurement contract 是
-`standard-window-v10`；旧 schema/contract 立即拒绝，不执行 migration。v10 增加 Session 到达时钟
+`standard-window-v11`；旧 schema/contract 立即拒绝，不执行 migration。v11 增加 Session 到达时钟
 最大滞后资格证据，复用 `max_scheduler_lag_ms`，按现有 Session 施压区间中的 offered cohort
-计算；超标或证据缺失使资格 indeterminate，不改变 Request 正式指标、请求事实或 execution_status。
+计算；超标或证据缺失使资格 indeterminate，不改变 v10 的 Request 正式指标、请求事实或 execution_status。
 SQLite 物理表结构不变，资格观察值与原因由 TrialValidity 保存。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
-Effective/Active 时间加权吞吐和 `effective_latency`，不改变 v8 的 TTFT、ITL、TPOT、
-E2E、逐请求吞吐分布和 goodput。口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
+Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改
+v8 的 TTFT、ITL、TPOT、E2E 单位和分母；它把输出事件收成共用组件掩码。
+口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
 SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exporter 最终 Stage 状态。
 本机有其他 writer 时持久登记待封存位置；最后一个 writer 关闭后串行处理，封存期间新 writer 等待，避免压缩与请求测量同时运行。
 同源 Parquet archive version 1：summary 独立永久，details 与 SQLite 共用结束后七天期限；
@@ -445,6 +449,10 @@ unavailable_reason、source、statistics 和 statistic_metadata。示例与字�
 Stage Host 发送 `started/completed/failed/cancelled`，Plugin 不能发送或改写 Stage 终态。仅
 `run.before_start` 和 `trial.before_start` 可 inline 拦截：前者只改 name/metadata，后者只改
 name/metadata/request parameters。其他 Hook 后台观察冻结 snapshot；失败只记日志和计数。
+单次后台调用的等待上限是 `hooks.timeout_seconds`（默认 30 秒，有限数 >0）；绑定上的
+`timeout_seconds` 覆盖该值。超时取消这次调用，记一次 handler 失败（错误含 TimeoutError 和
+Hook 名），不单独计数，worker 继续处理后续事件。worker 被取消时，未超时的 Hook 仍会跑完；
+`close()` 和已退出 worker 的剩余队列同样受这个上限约束。单个 worker 上 `close()` 的最坏等待约为 队列长度 × (`timeout_seconds` + 宽限期)。`close()` 逐个 drain 已退出的 worker，多个 worker 的等待会累加。Hook 若吞掉取消并继续运行，该次收尾再等这 1 秒后放弃等待，仍只记一次失败，worker 和 `close()` 继续。被放弃的调用会在后台继续运行，可能与同一 Hook 实例处理的下一个事件重叠；Hook 若持有共享状态需自行加锁。放弃的任务保留引用，避免事件循环关闭时报告 pending 任务，也不挡住循环关闭。调用方若在宽限内被取消，宽限结束后取消会重新生效。inline 拦截不使用该超时。
 
 Hook 不控制 admission、retry、取消、持久化或指标公式。高频观察事件可以按 Hook 队列策略丢弃，
 核心 `MeasurementFact`、Metrics/Saver 队列记录和已接纳的部分结果不可丢失。队列过载或 writer

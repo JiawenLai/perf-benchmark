@@ -33,6 +33,8 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 `pipeline/contracts/observation.py` 的契约、`runtime/observation.py` 的进程与通知生命周期、
 `runtime/observation_discovery.py` 的注册文件发布与清理生命周期计入核心。
 `integrations/observation_export.py` 的 Prometheus/OTLP 转换、`integrations/diagnostic_queries.py` 的有界 Prometheus 数值/来源时间读取和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。共享查询模块不拥有 Run 生命周期、采样、缓存或正式指标计算。
+`app/pareto.py` 只从 ResultReader 读取已提交 Trial 指标，为 HTML 报告生成单次 `sweep.values` 的 Pareto 投影。
+它不重算 TTFT、ITL、TPOT，不改吞吐公式，也不参与 Run 生命周期，按精确路径归入 application。
 `app/live_tui.py` 只管理终端显示子进程、只读快照拉取和 Rich 布局，按应用层计入；
 `runtime/observation.py` 与 Coordinator 新增的进程交接仍按公共生命周期计入核心。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。
@@ -144,6 +146,12 @@ PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定
 
 随后精简缓存的重复状态、metadata 转换和资源管理，核心降至 10,390 行，较精简前减少
 15 行、较 HEAD 增加 201 行。分类、8,500 行预警和 10,500 行硬门槛保持不变。
+
+## 2026-10-20 后台 Hook 调用时限
+
+`hooks/deadline.py` 只解析 `hooks.timeout_seconds`（及单条绑定覆盖）并给一次后台 Hook 调用加等待上限；超时取消后再等 1 秒固定宽限。
+失败计数、worker 队列和 Run 状态仍由 `runtime/events.py` 持有。该文件不计算指标、不写结果、不管理测量时钟，
+按精确路径计入 hook，不计入核心。`events.py` 只保留一行默认值、一行绑定覆盖和一次 `invoke_fact_hook` 调用。
 
 ## 2026-10-17 Desk 诊断摘要
 

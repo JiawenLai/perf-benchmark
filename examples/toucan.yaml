@@ -1,0 +1,53 @@
+# plugin id: toucan
+# scenario: agent / MCP multi-tool
+# source: https://huggingface.co/datasets/Agent-Ark/Toucan-1.5M
+# license: Apache-2.0
+# Default config is SFT only. Qwen3, Kimi-K2, and OSS are out of scope.
+# messages/tools may be JSON strings. max_rows caps source_order.
+# max_isl counts message text, tool arguments, and tools JSON.
+# See docs/dataset-plugins.md.
+name: toucan
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/toucan.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: toucan
+    settings:
+      config: SFT
+      max_isl: 16000
+      max_rows: 8
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 128
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/toucan.db
+  exporter: {}

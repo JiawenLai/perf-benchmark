@@ -320,14 +320,11 @@ impl Http {
                         }
                     };
                     match decoder.feed(event.as_bytes(), true) {
-                        Ok((chars, done)) => {
-                            // Always take the flag so a later content-free frame cannot
-                            // inherit it. Zero-character streamed output still counts.
-                            let zero_chars = decoder.take_zero_char_streamed_output();
-                            let streamed = chars > 0 || zero_chars;
-                            if streamed {
-                                let count = out.samples.len() as i64 + 1;
-                                out.samples.push([count, at, chars.max(0)]);
+                        Ok(frame) => {
+                            if frame.output_components != 0 {
+                                let row = [at, frame.delta_chars.max(0), frame.output_components];
+                                out.samples.push(row);
+                                let count = out.samples.len() as i64;
                                 if cmd.plan.after_outputs.is_some_and(|n| count >= n) {
                                     scenario_at = Some(at);
                                     break 'reading;
@@ -345,7 +342,7 @@ impl Http {
                                     }
                                 }
                             }
-                            if done {
+                            if frame.completed {
                                 break 'reading;
                             }
                         }

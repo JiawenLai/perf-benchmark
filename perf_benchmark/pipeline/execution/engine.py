@@ -10,6 +10,7 @@ from contextlib import suppress
 from dataclasses import asdict
 from functools import partial
 from time import perf_counter_ns
+from types import MappingProxyType
 
 from perf_benchmark.core import lifecycle
 from perf_benchmark.runtime.attempt import AttemptSignal, assess_result
@@ -578,7 +579,11 @@ class TurnControl:
         if result.request_facts is not None:
             result.request.profile = result.request_facts.profile
             turn.requested_output_tokens = result.request_facts.requested_output_tokens
-            turn.metadata.update(result.request_facts.metadata)
+            facts = result.request_facts.metadata
+            if type(turn.metadata) is MappingProxyType:
+                turn.metadata = MappingProxyType({**turn.metadata, **facts})
+            else:
+                turn.metadata.update(facts)
         turn.measurements.request, turn.usage = result.request, dict(result.usage)
         self.result = result
         if admitted:

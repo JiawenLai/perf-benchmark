@@ -87,7 +87,7 @@ async def test_ttft_phases_separate_dispatch_and_read_without_clamping_or_retimi
             ledger.add(request_id, started_ns + origin_ms * 1_000_000, emits)
             results.append((request_id, SimpleNamespace(
                 status="succeeded", started_ns=started_ns, usage={"completion_tokens": 4},
-                samples=[(1, started_ns + (read_ms + 10 * index) * 1_000_000) for index in range(4)],
+                samples=[(started_ns + (read_ms + 10 * index) * 1_000_000, 1, 1) for index in range(4)],
             )))
         if count > len(timings):
             results.append(("failed", SimpleNamespace(status="failed", error="transport failure")))
@@ -128,7 +128,7 @@ async def test_local_p50_budgets_preserve_measured_values(
             results.append((request_id, SimpleNamespace(
                 status="succeeded", started_ns=started_ns, usage={"completion_tokens": 4},
                 samples=[
-                    (index + 1, started_ns + round((50 + ttft_error + index * (10 + itl_error)) * 1e6))
+                    (started_ns + round((50 + ttft_error + index * (10 + itl_error)) * 1e6), 1, 1)
                     for index in range(4)
                 ],
             )))

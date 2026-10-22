@@ -56,8 +56,8 @@ def driver(runtime, prepared, result, args):
                 if result.contains(value.started_ns):
                     result.e2e.append((value.completed_ns - value.started_ns) / 1e6)
                     if value.samples:
-                        result.ttft.append((value.samples[0][1] - value.started_ns) / 1e6)
-                for _, at, chars in value.samples:
+                        result.ttft.append((value.samples[0][0] - value.started_ns) / 1e6)
+                for at, chars, _components in value.samples:
                     if result.contains(at):
                         result.events += 1
                         result.chars += chars

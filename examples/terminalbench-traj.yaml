@@ -1,0 +1,51 @@
+# plugin id: terminalbench_traj
+# scenario: agent / terminal text trajectory
+# source: https://huggingface.co/datasets/yoonholee/terminalbench-trajectories
+# license: Apache-2.0
+# Keeps rows whose steps parse to a non-empty list. Does not emit Chat tools.
+# Complements tracelab (length-only). Upstream obs is truncated to 5000 chars.
+# Null input_tokens is estimated, not treated as 0.
+# See docs/dataset-plugins.md.
+name: terminalbench-traj
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/terminalbench-traj.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: terminalbench_traj
+    settings:
+      max_isl: 20000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 128
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/terminalbench-traj.db
+  exporter: {}

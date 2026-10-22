@@ -27,7 +27,7 @@ def attempt(sampled, *, identity="turn-001", count=600, number=1, status="succee
                      response_completed_ns=MONO + (count + 1) * 1_000_000,
                      result_ready_ns=MONO + (count + 2) * 1_000_000,
                      output_event_count=count,
-                     response_samples=tuple((i, MONO + i * 1_000_000, 9) for i in range(1, count + 1)),
+                     response_samples=tuple((MONO + i * 1_000_000, 9, 1) for i in range(1, count + 1)),
                      trace_context=None if sampled is None else TraceContext(
                          "1" * 32, f"{number:016x}", "3" * 16, sampled))
     return AttemptFact(**{f.name: getattr(source, f.name) for f in fields(TurnFact)})
@@ -218,7 +218,7 @@ def test_tpot_is_per_token_and_not_mean_chunk_interval():
     result = compute(replace(source, usage={"prompt_tokens": 8, "completion_tokens": 1200}))
     assert result.metrics["tpot"].unit == "ms"
     assert result.metrics["tpot"].statistics["value"] == pytest.approx(599 / 1199)
-    assert source.response_samples[1][1] - source.response_samples[0][1] == 1_000_000
+    assert source.response_samples[1][0] - source.response_samples[0][0] == 1_000_000
 
 
 async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
@@ -230,7 +230,7 @@ async def test_zero_intervals_and_non_streaming_have_no_invented_slices(store):
     source = attempt(True, count=3)
     stamps = (MONO + 1_000_000, MONO + 1_000_000, MONO + 3_000_000)
     samples = []
-    zero = compute(replace(source, response_samples=tuple((i, ns, 1) for i, ns in enumerate(stamps, 1))), samples)
+    zero = compute(replace(source, response_samples=tuple((ns, 1, 1) for ns in stamps)), samples)
     non_stream = compute(replace(attempt(True, identity="turn-002", count=3), response_mode="non_stream"), samples)
     sink.write_results(ComputedResultBatch(attempts=(zero, non_stream)))
     await sink.flush()

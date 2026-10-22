@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import pytest
 import yaml
 
-from perf_benchmark.app.evidence import conditions, quality
+from perf_benchmark.app.evidence import apply_gpu_count, conditions, quality
 from perf_benchmark.app.preparation import ServicePreparation, PreparationCancelled
 from perf_benchmark.app import experiments
 from perf_benchmark.app.results import create_app
@@ -24,6 +24,30 @@ def config():
         'executor': {'plugin': 'openai-completions', 'settings': {'model': 'model', 'base_url': 'http://localhost',
                     'extra_headers': {'X-Private': 'PRIVATE'}, 'extra_body': {'temperature': 0}}}},
         'application': {'conditions': {'quantization': 'none', 'template': 'template-v1'}}}
+
+
+def test_gpu_count_is_declared_and_not_inferred_from_cuda(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2")
+    absent = conditions(config(), {})
+    assert "gpu_count" not in absent["conditions"]
+    declared = conditions(config(), {"gpu_count": 1})
+    assert declared["conditions"]["gpu_count"] == {"value": 1, "status": "declared"}
+    with pytest.raises(ValueError, match="positive integer"):
+        conditions(config(), {"gpu_count": 0})
+
+
+def test_apply_gpu_count_copies_only_the_configured_denominator(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+    cfg = config()
+    cfg["pipeline"]["metrics"] = {"plugin": "standard", "settings": {}}
+    apply_gpu_count(cfg)
+    assert "gpu_count" not in cfg["pipeline"]["metrics"]["settings"]
+    cfg["application"]["conditions"]["gpu_count"] = 4
+    apply_gpu_count(cfg)
+    assert cfg["pipeline"]["metrics"]["settings"]["gpu_count"] == 4
+    cfg["pipeline"]["metrics"]["settings"]["gpu_count"] = 2
+    with pytest.raises(ValueError, match="conflicts"):
+        apply_gpu_count(cfg)
 
 
 def test_conditions_never_copy_credentials_or_source_contents():

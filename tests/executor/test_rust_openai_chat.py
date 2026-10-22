@@ -206,20 +206,34 @@ async def test_stream_completion_and_failure_preserve_partial_facts(tail, error)
             assert value.usage['completion_tokens'] == 2
             assert len(value.samples) == 1
             assert value.output_chars == 2
-            assert value.started_ns <= value.samples[0][1] <= value.completed_ns
+            assert value.started_ns <= value.samples[0][0] <= value.completed_ns
         finally:
             await native.close()
 
 
 @pytest.mark.parametrize('verify', [False, True])
 async def test_https_certificate_verification(tmp_path, verify):
+    await _assert_https_certificate(tmp_path, verify, version1=False)
+
+
+@pytest.mark.parametrize('verify', [False, True])
+async def test_https_version1_certificate_verification(tmp_path, verify):
+    await _assert_https_certificate(tmp_path, verify, version1=True)
+
+
+async def _assert_https_certificate(tmp_path, verify, version1):
     import ssl
     import subprocess
 
     key, cert = tmp_path / 'key.pem', tmp_path / 'cert.pem'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-                    '-subj', '/CN=localhost', '-keyout', str(key), '-out', str(cert)],
-                   check=True, capture_output=True)
+    command = ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+               '-subj', '/CN=localhost', '-keyout', str(key), '-out', str(cert)]
+    if version1:
+        # No x509_extensions: macOS LibreSSL emits this X.509 v1 certificate.
+        config = tmp_path / 'openssl.cnf'
+        config.write_text('[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=localhost\n')
+        command.extend(['-config', str(config)])
+    subprocess.run(command, check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
 
@@ -282,9 +296,9 @@ async def _check_native_control(fragment, plan):
             assert result.error_origin == 'scenario'
             assert len(result.samples) == 2
             assert result.usage['completion_tokens'] == 100
-            first = result.samples[0][1]
+            first = result.samples[0][0]
             assert first - result.started_ns >= 50_000_000
-            expected = result.samples[-1][1] if 'after_outputs' in plan else first + 20_000_000
+            expected = result.samples[-1][0] if 'after_outputs' in plan else first + 20_000_000
             assert result.trigger_ns == expected
             assert expected <= result.decision_ns <= result.applied_ns
         finally:

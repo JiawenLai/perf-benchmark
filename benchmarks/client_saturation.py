@@ -303,7 +303,7 @@ class Recorder:
 
     def record_turn(self, turn, trace=None):
         if trace is not None and self.args.transport == "native-rust":
-            for _, at, chars in trace.samples:
+            for at, chars, _components in trace.samples:
                 if self.result.contains(at):
                     self.result.events += 1
                     self.result.chars += chars
@@ -530,7 +530,7 @@ def observe(runtime, result, args, raw_transport):
             if result.contains(request.started_ns or 0):
                 samples = outcome.trace.samples
                 result.profile_samples.setdefault("output_event_gap_ms", []).extend(
-                    (right[1] - left[1]) / 1e6 for left, right in zip(samples, samples[1:])
+                    (right[0] - left[0]) / 1e6 for left, right in zip(samples, samples[1:])
                 )
             if request.started_ns is not None:
                 result.http_requests += 1

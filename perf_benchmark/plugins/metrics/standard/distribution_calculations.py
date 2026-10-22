@@ -9,7 +9,7 @@ import math
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 
-FORMULA_VERSION = "standard-window-v10"
+FORMULA_VERSION = "standard-window-v11"
 _DISTRIBUTION_SOURCES = {
     "input_tokens": "server_usage",
     "output_tokens": "server_usage",
@@ -288,6 +288,23 @@ class DistributionCalculations:
                     "server_usage" if available else None,
                 )
             )
+        # Denominator is the configured gpu_count only. Absence stays unavailable
+        # and does not fail the window. This does not scale by an acceptance rate.
+        total = values["workload_completion"]
+        gpu_count = getattr(self, "gpu_count", None)
+        per_gpu = None if total is None or gpu_count is None else total / gpu_count
+        points.append(
+            self._point(
+                trial_id,
+                window,
+                "workload_completion_per_gpu",
+                "value",
+                per_gpu,
+                "available" if per_gpu is not None else "unavailable",
+                None if per_gpu is not None else "gpu_count_not_configured" if gpu_count is None else "usage_not_reported",
+                "configured_gpu_count" if per_gpu is not None else None,
+            )
+        )
 
     def _cache_points(
         self,

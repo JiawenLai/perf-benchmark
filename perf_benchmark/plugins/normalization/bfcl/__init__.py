@@ -38,6 +38,9 @@ def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
     settings_parser=parse_settings,
 )
 class BFCLNormalization(RecordNormalizationPlugin):
+    tool_calling_eval = True
+    tool_calling_eval_name = "bfcl"
+
     def normalize_record(self, record: Mapping[str, Any], source_order: int):
         del source_order
         subset = self.settings["subset"]

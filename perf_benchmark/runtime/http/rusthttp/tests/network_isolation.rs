@@ -1,7 +1,7 @@
 mod support;
 use perf_rusthttp::{
     binding::{NativeTrial, PreparedBody},
-    Command, Content, DecodeError, Decoder,
+    Command, Content, DecodeError, DecodedFrame, Decoder,
 };
 use pyo3::{prelude::*, types::PyDict};
 use std::{
@@ -16,9 +16,13 @@ static RELEASE: AtomicBool = AtomicBool::new(false);
 static RECEIVED: AtomicBool = AtomicBool::new(false);
 struct Probe;
 impl Decoder for Probe {
-    fn feed(&mut self, _: &[u8], _: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, _: &[u8], _: bool) -> Result<DecodedFrame, DecodeError> {
         RECEIVED.store(true, Ordering::Release);
-        Ok((0, false))
+        Ok(DecodedFrame {
+            output_components: 0,
+            delta_chars: 0,
+            completed: false,
+        })
     }
     fn finish(&mut self, _: &str) -> (Content, Option<DecodeError>) {
         (

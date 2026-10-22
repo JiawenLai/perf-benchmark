@@ -19,6 +19,7 @@ Mock 模式把 `tokenizer_path` 换成已提交的 `fixtures/tokenizer`。`--rea
 | 单轮 OpenQA 自适应 SLO 搜索 | `09-slo-search-single-openqa` | C 范围 1–16；初始 1；精度 1；最多 20 个 Trial |
 | 单轮 LongBench v1 自适应 SLO 搜索 | `10-slo-search-single-longbench` | C 范围 1–16；初始 1；精度 1；最多 20 个 Trial |
 | 多轮 ShareGPT 自适应 SLO 搜索 | `11-slo-search-multiturn-sharegpt` | C 范围 1–16；活跃 Session 上限 16；最多 20 个 Trial |
+| 固定档位 Pareto | `12-sweep-values-pareto` | C=1/2/4；`gpu_count: 2`；固定 nextn=1、acceptance_rate=1；HTML `#pareto` |
 
 开环示例不设并发上限，由到达时钟驱动，pending 队列上限均为 256；队列溢出会按现有契约使 Run 失败。
 多轮的 Session 与 Request 是独立时钟，后续 Turn 必须等待前一轮结束；配置速率不保证等于实测速率。
@@ -45,6 +46,7 @@ uv run --extra observation python examples/scenarios/run.py 08-soak-7day-long --
 uv run --extra observation python examples/scenarios/run.py 09-slo-search-single-openqa
 uv run --extra observation python examples/scenarios/run.py 10-slo-search-single-longbench
 uv run --extra observation python examples/scenarios/run.py 11-slo-search-multiturn-sharegpt
+uv run --extra observation python examples/scenarios/run.py 12-sweep-values-pareto
 ```
 
 快速检查任意场景时追加 `--smoke`：扫描每档执行 8 个 Session，其他场景运行 3 秒。

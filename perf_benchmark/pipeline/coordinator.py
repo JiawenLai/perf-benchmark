@@ -29,6 +29,7 @@ from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.resources import own
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
+from perf_benchmark.pipeline.preparation.tool_content import parse_dataset_config
 from perf_benchmark.pipeline.execution.trials import TrialController
 from perf_benchmark.pipeline.contracts.preparation import TrialPreparation
 from perf_benchmark.plugins import create_registry as create_stage_registry
@@ -115,24 +116,66 @@ class _Results:
             await self.sink.flush()
         return reader
 
+    async def _rollback_saver(self):
+        if "saver" not in self.stages.timings or self.stages.timings["saver"].status != "started":
+            return
+        try:
+            data = ({"location": self.sink.artifact.location} if self.sink else
+                    {"plugin": self.stages.ctx.binding("saver").name})
+            await self.stages.emit("saver.transaction.rolled_back", **data)
+        except Exception:
+            logger.exception("saver rollback hook failed")
+
     async def preserve_partial(self, run):
+        metrics_error = None
         try:
-            await self.finalize_metrics(run)
-        except BaseException:
+            await _finish_shielded(
+                asyncio.create_task(self.finalize_metrics(run)), self.stages.ctx.cancellation,
+            )
+        except BaseException as exc:
             logger.exception("partial metrics finalization failed")
-        try:
-            if self.sink is not None:
-                await self.finalize_saver(run, "partial")
-                return
-        except BaseException:
-            logger.exception("partial result finalization failed")
-        if "saver" in self.stages.timings and self.stages.timings["saver"].status == "started":
+            metrics_error = exc
+        if self.sink is not None:
             try:
-                data = ({"location": self.sink.artifact.location} if self.sink else
-                        {"plugin": self.stages.ctx.binding("saver").name})
-                await self.stages.emit("saver.transaction.rolled_back", **data)
-            except Exception:
-                logger.exception("saver rollback hook failed")
+                await _finish_shielded(
+                    asyncio.create_task(self.finalize_saver(run, "partial")), self.stages.ctx.cancellation,
+                )
+            except BaseException as exc:
+                if isinstance(exc, Exception):
+                    logger.exception("partial result finalization failed")
+                await self._rollback_saver()
+                raise
+            if isinstance(metrics_error, Exception):
+                raise metrics_error
+            return
+        await self._rollback_saver()
+        if metrics_error is not None:
+            raise metrics_error
+
+
+async def _finish_shielded(task, cancellation):
+    """Wait until task finishes. Once the benchmark token is set, our Task.cancel must not cancel it."""
+    current = asyncio.current_task()
+    try:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not cancellation.is_cancelled():
+                    break
+                if current is not None:
+                    while current.cancelling():
+                        current.uncancel()
+        if task.done():
+            return task.result()
+    finally:
+        if not task.done():
+            if current is not None:
+                while current.cancelling():
+                    current.uncancel()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    raise asyncio.CancelledError
 
 
 class Coordinator:
@@ -145,6 +188,7 @@ class Coordinator:
                       evidence: dict | None = None, preparation: TrialPreparation | None = None,
                       live_display=None) -> Run:
         self._validate(config)
+        config, tool_content = parse_dataset_config(config)
         evidence = require_metadata(evidence or {}, event="run.evidence")
         seed = random_seed(config.get("seed", 0))
         bindings = self.registry.bind_pipeline(config["pipeline"])
@@ -173,7 +217,7 @@ class Coordinator:
             run.metadata = require_metadata(before["metadata"], event="run.before_start")
             run.metadata["seed"] = seed
             ctx = RunContext(bindings, root, dispatcher, cancellation or CancellationToken(),
-                             BlobStore(), observation.settings, seed)
+                             BlobStore(), observation.settings, seed, tool_content=tool_content)
             corpus = PreparedCorpus(ctx.payloads)
             own(resources, corpus.close)
             stages = _StageLifecycle(ctx, run.measurements.stages)
@@ -183,6 +227,14 @@ class Coordinator:
                 await stages.emit("run.preparing", name=run.name)
                 _bind_executor_paths(ctx)
                 await corpus.prepare(run, ctx, stages)
+                run.metadata["tool_content"] = tool_content
+                if tool_content == "text":
+                    for name in ("converted_tool_calls", "converted_tool_results"):
+                        run.metadata[name] = int(run.counts.get(name, 0))
+                    send_tokens = run.counts.get("tool_content_send_input_tokens")
+                    text_tokens = run.counts.get("tool_content_text_input_tokens")
+                    if send_tokens is not None and text_tokens is not None:
+                        run.metadata["tool_content_input_token_delta"] = int(send_tokens) - int(text_tokens)
                 if not ctx.cancellation.is_cancelled():
                     _reject_verbatim_system_prompt(ctx, corpus)
                 if ctx.cancellation.is_cancelled():
@@ -202,9 +254,23 @@ class Coordinator:
                                        if t.profile is not None and t.profile.tokenizer_fingerprint is not None})
                 conditions = evidence.get("conditions")
                 if isinstance(conditions, dict):
-                    conditions["tokenizer_fingerprint"] = require_metadata({"value": fingerprints or None,
-                        "status": "observed" if fingerprints else "unknown"}, event="run.conditions")
+                    from perf_benchmark.app.evidence import fingerprint_condition
+                    conditions["tokenizer_fingerprint"] = require_metadata(
+                        fingerprint_condition(fingerprints), event="run.conditions")
+                    if tool_content == "text":
+                        conditions["tool_content"] = require_metadata(
+                            {"value": tool_content, "status": "observed"}, event="run.conditions")
+                    else:
+                        conditions.pop("tool_content", None)
                 await sink.write_run_measurement("evidence", evidence)
+                tool_record = {
+                    "mode": tool_content, "comparable_with_send": tool_content == "send",
+                    "converted_tool_calls": int(run.metadata.get("converted_tool_calls", 0)),
+                    "converted_tool_results": int(run.metadata.get("converted_tool_results", 0)),
+                }
+                if "tool_content_input_token_delta" in run.metadata:
+                    tool_record["input_token_delta"] = run.metadata["tool_content_input_token_delta"]
+                await sink.write_run_measurement("tool_content", tool_record)
                 await sink.write_run_measurement("observation_mode", {"enabled": observation.settings.enabled,
                     "trace_mode": observation.settings.trace_mode, "trace_export": observation.settings.trace_export})
                 await stages.publish()
@@ -225,7 +291,13 @@ class Coordinator:
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx, preparation)
                 observation.watch("load", lambda: trials.diagnostics())
                 if not ctx.cancellation.is_cancelled():
-                    await scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
+                    # Shield the workload from Task.cancel. A second cancel during
+                    # token shutdown makes the producer drop its stop sentinel and
+                    # the worker then blocks forever in queue.get().
+                    workload = asyncio.create_task(
+                        scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
+                    )
+                    await _finish_shielded(workload, ctx.cancellation)
                 run.finish(ctx.cancellation.reason if ctx.cancellation.is_cancelled() else None)
                 await stages.finish("scheduler", "executor", status=run.status,
                                     outcome="cancelled" if ctx.cancellation.is_cancelled() else "completed")

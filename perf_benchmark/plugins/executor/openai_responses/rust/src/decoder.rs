@@ -1,6 +1,16 @@
-use perf_rusthttp::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{
+    Command, Content, DecodeError, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING,
+    OUTPUT_REFUSAL, OUTPUT_TOOL,
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+pub(crate) fn frame(output_components: i64, delta_chars: i64, completed: bool) -> DecodedFrame {
+    DecodedFrame {
+        output_components,
+        delta_chars,
+        completed,
+    }
+}
 pub fn create(_: &Command) -> Box<dyn Decoder> {
     Box::new(Responses::default())
 }
@@ -111,11 +121,11 @@ impl Responses {
     }
 }
 impl Decoder for Responses {
-    fn feed(&mut self, data: &[u8], stream: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, data: &[u8], stream: bool) -> Result<DecodedFrame, DecodeError> {
         if !stream {
             let v = serde_json::from_slice(data)?;
             self.response(v, false)?;
-            return Ok((0, true));
+            return Ok(frame(0, 0, true));
         }
         let v: Event = serde_json::from_slice(data)?;
         match v.kind.as_str() {
@@ -123,20 +133,32 @@ impl Decoder for Responses {
                 let delta = v.delta.ok_or(DecodeError::Protocol)?;
                 let chars = delta.chars().count() as i64;
                 self.chars += chars;
-                self.text |= chars > 0;
-                Ok((chars, false))
+                // An output_text delta is content even when the string is empty.
+                // The terminal full-text snapshot is a different event and is not sampled.
+                self.text = true;
+                Ok(frame(OUTPUT_CONTENT, chars, false))
+            }
+            "response.reasoning_text.delta" => {
+                let delta = v.delta.ok_or(DecodeError::Protocol)?;
+                let chars = delta.chars().count() as i64;
+                Ok(frame(OUTPUT_REASONING, chars, false))
+            }
+            "response.function_call_arguments.delta" => {
+                let delta = v.delta.ok_or(DecodeError::Protocol)?;
+                self.tools = true;
+                Ok(frame(OUTPUT_TOOL, delta.chars().count() as i64, false))
+            }
+            "response.refusal.delta" => {
+                let chars = v.delta.unwrap_or_default().chars().count() as i64;
+                Ok(frame(OUTPUT_REFUSAL, chars, false))
             }
             "response.completed" | "response.failed" | "response.incomplete" => {
                 if v.kind != format!("response.{}", v.response.status) {
                     return Err(DecodeError::Protocol);
                 }
+                // The completed payload repeats the full text. Do not sample it.
                 self.response(v.response, true)?;
-                Ok((0, true))
-            }
-            "response.function_call_arguments.delta" => {
-                v.delta.ok_or(DecodeError::Protocol)?;
-                self.tools = true;
-                Ok((0, false))
+                Ok(frame(0, 0, true))
             }
             "response.created"
             | "response.queued"
@@ -147,7 +169,6 @@ impl Decoder for Responses {
             | "response.content_part.done"
             | "response.output_text.done"
             | "response.function_call_arguments.done"
-            | "response.refusal.delta"
             | "response.refusal.done"
             | "response.reasoning_part.added"
             | "response.reasoning_part.done"
@@ -155,8 +176,7 @@ impl Decoder for Responses {
             | "response.reasoning_summary_part.done"
             | "response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
-            | "response.reasoning_text.delta"
-            | "response.reasoning_text.done" => Ok((0, false)),
+            | "response.reasoning_text.done" => Ok(frame(0, 0, false)),
             _ => Err(DecodeError::Protocol),
         }
     }

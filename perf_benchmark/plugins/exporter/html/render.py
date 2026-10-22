@@ -7,8 +7,10 @@ from tempfile import NamedTemporaryFile
 
 import orjson
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from perf_benchmark.core.models import thaw_snapshot
+from perf_benchmark.app.pareto import pareto_chart
 from perf_benchmark.app.sweep_capacity import format_rate, sweep_capacity
 
 from perf_benchmark.pipeline.contracts import (
@@ -174,6 +176,8 @@ def render_report(run_id, results, path, grafana_url=""):
         loader=FileSystemLoader(Path(__file__).parent), autoescape=select_autoescape(["html"])
     )
     template = environment.get_template("report.html")
+    chart = pareto_chart(results, run_id)
+    tool_content = results.measurements(run_id, scope="run", scope_id=run_id).get("tool_content") or {}
     # Keep any existing report intact until a complete reader replay succeeds.
     temporary = None
     try:
@@ -193,6 +197,9 @@ def render_report(run_id, results, path, grafana_url=""):
                     grafana_url=grafana_url,
                     database=results.location,
                     capacity=_capacity_view(sweep_capacity(results, run_id)),
+                    tool_content=tool_content,
+                    pareto=chart,
+                    pareto_svg=Markup(chart.svg) if chart and chart.svg else "",
                 )
             )
             evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})

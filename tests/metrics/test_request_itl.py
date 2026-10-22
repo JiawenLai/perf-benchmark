@@ -22,7 +22,7 @@ def backend():
 def test_turn_itl_uses_observed_intervals_and_preserves_partial_outcomes(backend, status):
     item = replace(
         fact("observed", prompt=None, completion=None, status=status),
-        response_samples=((3, 150_000_000, 1), (1, 100_000_000, 1), (2, 110_000_000, 1)),
+        response_samples=((100_000_000, 1, 1), (110_000_000, 1, 1), (150_000_000, 1, 1)),
         output_event_count=3,
     )
     update = backend.consume((item,))[0]
@@ -36,11 +36,11 @@ def test_turn_itl_uses_observed_intervals_and_preserves_partial_outcomes(backend
 
 
 @pytest.mark.parametrize(("mode", "kind", "events", "samples", "reason"), [
-    ("non_stream", "text", 2, ((1, 10, 1), (2, 20, 1)), "non_streaming_response"),
+    ("non_stream", "text", 2, ((10, 1, 1), (20, 1, 1)), "non_streaming_response"),
     (None, "text", 0, (), "response_mode_not_observed"),
-    ("stream", "audio", 2, ((1, 10, 1), (2, 20, 1)), "non_text_output"),
+    ("stream", "audio", 2, ((10, 0, 0), (20, 0, 0)), "non_text_output"),
     ("stream", "text", 0, (), "insufficient_output_events"),
-    ("stream", "text", 1, ((1, 10, 1),), "insufficient_output_events"),
+    ("stream", "text", 1, ((10, 1, 1),), "insufficient_output_events"),
     ("stream", "text", 2, (), "no_samples"),
 ])
 def test_turn_itl_reports_why_intervals_are_unavailable(backend, mode, kind, events, samples, reason):
@@ -55,9 +55,9 @@ def test_turn_itl_reports_why_intervals_are_unavailable(backend, mode, kind, eve
 def test_failed_turn_itl_does_not_enter_successful_timeline_distribution(backend):
     good = replace(fact("good", start=1_000_000), first_ns=2_000_000, last_ns=4_000_000,
                    response_completed_ns=5_000_000,
-                   response_samples=((1, 2_000_000, 1), (2, 4_000_000, 1)))
+                   response_samples=((2_000_000, 1, 1), (4_000_000, 1, 1)))
     failed = replace(good, id="failed", status="failed", last_ns=102_000_000,
-                     response_samples=((1, 2_000_000, 1), (2, 102_000_000, 1)))
+                     response_samples=((2_000_000, 1, 1), (102_000_000, 1, 1)))
     updates = backend.consume((good, failed))
     assert updates[0].metrics["itl"].statistics == {"am": 2.0}
     assert updates[1].metrics["itl"].statistics == {"am": 100.0}

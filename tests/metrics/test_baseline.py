@@ -18,6 +18,19 @@ from perf_benchmark.pipeline.results.measurement import OccupancyFact, TurnFact
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
 
 
+def _output_samples(row):
+    """Project the frozen v9 triple onto the v10 row.
+
+    The fixture still stores ``(event_index, received_ns, chars)`` and may
+    list rows out of index order. v10 keeps array order and puts the
+    component mask in the third field. Text rows become content events.
+    Non-text rows stay mask 0 so they do not become output events.
+    """
+    ordered = sorted(row["response_samples"], key=lambda sample: sample[0])
+    components = 1 if row.get("output_kind", "text") == "text" else 0
+    return tuple((sample[1], sample[2], components) for sample in ordered)
+
+
 def assert_same(actual, expected):
     if isinstance(expected, dict):
         assert actual.keys() == expected.keys()
@@ -77,7 +90,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         values: dict[str, Any] = {
             **row, "target_ns": row["offered_ns"], "admitted_ns": row["request_ns"],
             "turn_started_ns": row["offered_ns"],
-            "response_samples": tuple(map(tuple, row["response_samples"])),
+            "response_samples": _output_samples(row),
         }
         facts.append(TurnFact(**values))
     backend = StandardMetrics(
@@ -109,7 +122,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v10" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v11" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]

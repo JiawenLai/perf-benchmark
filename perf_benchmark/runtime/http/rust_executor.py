@@ -107,7 +107,7 @@ class RustHttpExecutorRuntime(RequestRuntime):
             request.finish_reason = value.finish_reason
             request.output_kind = value.output_kind
             if result.trace.samples:
-                request.first_output_ns, request.last_output_ns = result.trace.samples[0][1], result.trace.samples[-1][1]
+                request.first_output_ns, request.last_output_ns = result.trace.samples[0][0], result.trace.samples[-1][0]
                 request.output_event_count = len(result.trace.samples)
             if result.error_origin == "client" and signal.reason is not None:
                 result.error, result.error_origin = signal.reason, signal.origin

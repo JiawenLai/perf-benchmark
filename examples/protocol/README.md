@@ -39,10 +39,13 @@ Embedding 小样与 Chat / LongBench / Rerank 三套入口的路径见 [M2 场�
 | `response.created`、`response.in_progress` | 无 delta | 结构事件，不计 TTFT/ITL | 接受，0 chars |
 | `response.output_item.added` / `.done` | `item.type` 为 `reasoning` 或 `message` | 结构事件 | 接受，0 chars |
 | `response.reasoning_part.added` / `.done` | `part.type=reasoning_text` | 结构事件 | 接受，0 chars |
-| `response.reasoning_text.delta` | `delta` 为增量文本 | 服务已在解码，计入 TTFT/ITL；不计入生成文本 | 接受，0 chars，不产生计时 sample |
-| `response.reasoning_text.done` | `text` 为推理全文 | 结构收口 | 接受，0 chars |
+| `response.reasoning_text.delta` | `delta` 为增量文本；空串也算 | 可观察 reasoning 输出，进入 TTFT/ITL。`delta_chars` 是增量长度。不计入 `output_chars` | 组件位 reasoning（2）。空串仍采样，`delta_chars` 为 0 |
+| `response.reasoning_text.done` | `text` 为推理全文 | 终态快照，不重复累计 | 接受，不产生计时 sample |
+| `response.function_call_arguments.delta` | `delta` 为参数增量；空串也算 | 可观察 tool 输出，进入 TTFT/ITL。不计入 `output_chars` | 组件位 tool（4）。空串仍采样，`delta_chars` 为 0 |
+| `response.function_call_arguments.done` | 参数全文 | 终态快照，不重复累计 | 接受，不产生计时 sample |
+| `response.refusal.delta` | `delta` 为拒绝文本增量 | 可观察 refusal 输出，进入 TTFT/ITL。不计入 `output_chars` | 组件位 refusal（8） |
 | `response.content_part.added` / `.done` | `part.type=output_text` | 结构事件 | 接受，0 chars |
-| `response.output_text.delta` | `delta` 为生成文本增量 | 生成文本，并计入 TTFT/ITL | chars 为 `delta` 的字符数；chars > 0 时产生计时 sample |
+| `response.output_text.delta` | `delta` 为生成文本增量；空串也算 | 生成文本，并计入 TTFT/ITL | 组件位 content（1）。`delta_chars` 为 `delta` 的字符数，并计入 `output_chars` |
 | `response.output_text.done` | `text` 为生成全文 | 结构收口 | 接受，0 chars |
 | `response.completed` | `response.status` 必须为 `completed`；`response.usage` 为 token 事实 | 请求在此结束；usage 只取这里 | 映射 usage 并结束；缺终态事件则失败 |
 

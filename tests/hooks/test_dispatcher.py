@@ -8,6 +8,7 @@ from perf_benchmark.core.lifecycle import (
     TRIAL_BEFORE_START,
 )
 from perf_benchmark.core.models import Run
+from perf_benchmark.hooks.deadline import RELEASE_GRACE_SECONDS, _abandoned
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, HookSpec
 from perf_benchmark.runtime.events import EventDispatcher
 
@@ -319,3 +320,423 @@ async def test_execution_observers_are_background_and_read_only(tmp_path, event_
     await dispatcher.close()
     assert observed == ["original"]
     assert payload["metadata"]["tag"] == "later"
+
+
+def _background(tmp_path, hook, config):
+    run = Run(name="hook")
+    dispatcher = EventDispatcher(
+        run, _registry(hook=hook), config, HookContext(run.id, run.name, tmp_path),
+    )
+    return run, dispatcher
+
+
+class _Never:
+    def __init__(self, settings):
+        del settings
+
+    async def handle(self, event, payload, ctx):
+        del event, payload, ctx
+        await asyncio.Event().wait()
+
+
+def _timeout_failure(run):
+    failures = [item for item in run.diagnostics if item["name"] == "handler.failed"]
+    assert len(failures) == 1
+    assert failures[0]["data"]["hook"] == "hook"
+    assert "TimeoutError" in failures[0]["data"]["error"]
+    assert "hook" in failures[0]["data"]["error"]
+    return failures[0]
+
+
+async def test_never_returning_hook_times_out(tmp_path) -> None:
+    started = asyncio.Event()
+
+    class Hook(_Never):
+        async def handle(self, event, payload, ctx):
+            started.set()
+            await super().handle(event, payload, ctx)
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {"timeout_seconds": 0.05, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await started.wait()
+    await asyncio.wait_for(dispatcher.barrier(), 1)
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert not dispatcher._workers[0].task.done()
+    await dispatcher.close()
+    assert run.handler_failure_count == 1
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_worker_processes_the_next_event_after_a_timeout(tmp_path) -> None:
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    seen = []
+
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, ctx
+            seen.append(payload["n"])
+            if payload["n"] == 1:
+                started.set()
+                await asyncio.Event().wait()
+            finished.set()
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {
+            "timeout_seconds": 30,
+            "events": {"turn.completed": [{"hook": "hook", "timeout_seconds": 0.05}]},
+        },
+    )
+    await dispatcher.emit("turn.completed", {"n": 1})
+    await started.wait()
+    await dispatcher.emit("turn.completed", {"n": 2})
+    await asyncio.wait_for(finished.wait(), 1)
+    assert seen == [1, 2]
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert not dispatcher._workers[0].task.done()
+    await dispatcher.close()
+    assert run.handler_failure_count == 1
+
+
+async def test_close_returns_when_a_hook_swallows_cancellation(tmp_path) -> None:
+    timeout = 0.05
+    stop = asyncio.Event()
+
+    class Swallow:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, ctx
+            if payload["n"] == 2:
+                return
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await stop.wait()
+
+    run, dispatcher = _background(
+        tmp_path, Swallow,
+        {"timeout_seconds": timeout, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed", {"n": 1})
+    await dispatcher.emit("turn.completed", {"n": 2})
+    try:
+        await asyncio.wait_for(
+            dispatcher.close(), timeout + RELEASE_GRACE_SECONDS + 0.25,
+        )
+    finally:
+        stop.set()
+    await asyncio.sleep(0)
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    leftover = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+    if leftover:
+        await asyncio.wait(leftover, timeout=1)
+
+
+async def test_caller_cancelled_during_release_grace_propagates(tmp_path) -> None:
+    timeout = 0.05
+    in_grace = asyncio.Event()
+    stop = asyncio.Event()
+
+    class Swallow:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, ctx
+            if payload["n"] == 1:
+                return
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                in_grace.set()
+                await stop.wait()
+
+    run, dispatcher = _background(
+        tmp_path, Swallow,
+        {"timeout_seconds": timeout, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed", {"n": 1})
+    await dispatcher.barrier()
+    worker = dispatcher._workers[0].task
+    worker.cancel()
+    await asyncio.wait_for(asyncio.wait({worker}), 1)
+    assert worker.done()
+    await dispatcher.emit("turn.completed", {"n": 2})
+    close_task = asyncio.create_task(dispatcher.close())
+    try:
+        await asyncio.wait_for(in_grace.wait(), timeout + 0.5)
+        close_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(close_task, RELEASE_GRACE_SECONDS + 0.5)
+        assert run.handler_failure_count == 1
+        _timeout_failure(run)
+    finally:
+        stop.set()
+    await asyncio.sleep(0)
+
+
+async def test_hook_cleanup_after_cancel_is_not_a_second_failure(tmp_path) -> None:
+    timeout = 0.05
+    finished = asyncio.Event()
+
+    class Cleanup:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, payload, ctx
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.2)
+                finished.set()
+
+    run, dispatcher = _background(
+        tmp_path, Cleanup,
+        {"timeout_seconds": timeout, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await asyncio.wait_for(dispatcher.close(), timeout + 0.2 + 0.3)
+    assert finished.is_set()
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+def test_abandoned_hook_does_not_warn_when_the_loop_closes(tmp_path, caplog) -> None:
+    import gc
+    import logging
+    import warnings
+
+    class Swallow:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, payload, ctx
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.Event().wait()
+
+    async def scenario():
+        run, dispatcher = _background(
+            tmp_path, Swallow,
+            {"timeout_seconds": 0.05, "events": {"turn.completed": [{"hook": "hook"}]}},
+        )
+        await dispatcher.emit("turn.completed")
+        await dispatcher.close()
+        assert run.handler_failure_count == 1
+        pending = [
+            task for task in asyncio.all_tasks()
+            if task is not asyncio.current_task() and not task.done()
+        ]
+        assert pending == []
+        assert any(not task.done() for task in _abandoned)
+
+    caplog.set_level(logging.ERROR, logger="asyncio")
+    loop = asyncio.new_event_loop()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            loop.run_until_complete(scenario())
+            gc.collect()
+            loop.close()
+            gc.collect()
+    finally:
+        if not loop.is_closed():
+            loop.close()
+    assert "Task was destroyed but it is pending" not in caplog.text
+
+
+async def test_close_is_bounded_when_a_hook_never_returns(tmp_path) -> None:
+    run, dispatcher = _background(
+        tmp_path, _Never, {"timeout_seconds": 0.05, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await asyncio.wait_for(dispatcher.close(), 1)
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_repeated_worker_cancellation_does_not_bypass_hook_timeout(tmp_path) -> None:
+    started = asyncio.Event()
+
+    class Hook(_Never):
+        async def handle(self, event, payload, ctx):
+            started.set()
+            await super().handle(event, payload, ctx)
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {"timeout_seconds": 0.05, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await started.wait()
+    worker = dispatcher._workers[0].task
+    for _ in range(5):
+        worker.cancel()
+    resumed = asyncio.Event()
+    asyncio.get_running_loop().call_soon(resumed.set)
+    await resumed.wait()
+    assert not worker.done()
+    await asyncio.wait_for(dispatcher.close(), 1)
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_abandon_drains_a_dead_worker_within_the_hook_timeout(tmp_path) -> None:
+    first = asyncio.Event()
+
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, ctx
+            if payload["n"] == 1:
+                first.set()
+                return
+            await asyncio.Event().wait()
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {"timeout_seconds": 0.05, "events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed", {"n": 1})
+    await first.wait()
+    # task_done runs before the worker blocks on the next get, so barrier
+    # returns only after that hook has left _invoke.
+    await dispatcher.barrier()
+    worker = dispatcher._workers[0].task
+    worker.cancel()
+    await asyncio.wait_for(asyncio.wait({worker}), 1)
+    assert worker.done()
+    await dispatcher.emit("turn.completed", {"n": 2})
+    await asyncio.wait_for(dispatcher.close(), 1)
+    assert run.handler_failure_count == 1
+    _timeout_failure(run)
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_worker_cancellation_lets_a_running_hook_finish(tmp_path) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, payload, ctx
+            started.set()
+            await release.wait()
+            raise RuntimeError("broken")
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {"events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await started.wait()
+    worker = dispatcher._workers[0].task
+    worker.cancel()
+    worker.cancel()
+    release.set()
+    await asyncio.wait_for(dispatcher.close(), 1)
+    assert run.handler_failure_count == 1
+    failure = run.diagnostics[-1]
+    assert failure["name"] == "handler.failed"
+    assert failure["data"]["hook"] == "hook"
+    assert "RuntimeError" in failure["data"]["error"]
+    assert "TimeoutError" not in failure["data"]["error"]
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_cancelled_hook_counts_as_a_failure(tmp_path) -> None:
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+        async def handle(self, event, payload, ctx):
+            del event, payload, ctx
+            raise asyncio.CancelledError("stopped")
+
+    run, dispatcher = _background(
+        tmp_path, Hook, {"events": {"turn.completed": [{"hook": "hook"}]}},
+    )
+    await dispatcher.emit("turn.completed")
+    await asyncio.wait_for(dispatcher.barrier(), 1)
+    assert run.handler_failure_count == 1
+    failure = run.diagnostics[-1]
+    assert failure["data"]["hook"] == "hook"
+    assert "CancelledError" in failure["data"]["error"]
+    assert not dispatcher._workers[0].task.done()
+    await dispatcher.close()
+    assert run.handler_failure_count == 1
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+@pytest.mark.parametrize(
+    "value", [0, 0.0, -1, -0.01, "slow", float("nan"), float("inf"), float("-inf")],
+)
+def test_hook_timeout_rejects_values_that_are_not_finite_and_positive(tmp_path, value) -> None:
+    run = Run(name="hook")
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        EventDispatcher(
+            run, _registry(), {"timeout_seconds": value}, HookContext(run.id, run.name, tmp_path),
+        )
+
+
+@pytest.mark.parametrize("value", [0, -1, "slow"])
+def test_hook_entry_timeout_rejects_values_that_are_not_finite_and_positive(tmp_path, value) -> None:
+    with pytest.raises(ValueError, match=r"hooks.events.turn.completed\[0\].timeout_seconds"):
+        _background(
+            tmp_path, _Never, {"events": {"turn.completed": [{"hook": "hook", "timeout_seconds": value}]}},
+        )
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_hook_entry_timeout_rejects_non_finite_values(tmp_path, value) -> None:
+    with pytest.raises(ValueError, match=r"hooks.events.turn.completed\[0\].timeout_seconds"):
+        _background(
+            tmp_path, _Never,
+            {"events": {"turn.completed": [{"hook": "hook", "timeout_seconds": value}]}},
+        )
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_hook_timeout_rejects_booleans_globally_and_per_binding(tmp_path, value) -> None:
+    run = Run(name="hook")
+    with pytest.raises(ValueError, match="hooks.timeout_seconds"):
+        EventDispatcher(
+            run, _registry(), {"timeout_seconds": value}, HookContext(run.id, run.name, tmp_path),
+        )
+    with pytest.raises(ValueError, match=r"hooks.events.turn.completed\[0\].timeout_seconds"):
+        _background(
+            tmp_path, _Never,
+            {"events": {"turn.completed": [{"hook": "hook", "timeout_seconds": value}]}},
+        )
+
+
+def test_hook_timeout_defaults_to_30_seconds_and_entries_can_override_it(tmp_path) -> None:
+    class Hook:
+        def __init__(self, settings):
+            del settings
+
+    dispatcher = EventDispatcher(
+        Run(name="hook"), _registry(hook=Hook), {"events": {
+            "turn.completed": [{"hook": "hook"}],
+            "session.completed": [{"hook": "hook", "timeout_seconds": 2.5}],
+        }}, HookContext("run", "hook", tmp_path),
+    )
+    assert [worker.timeout for worker in dispatcher._workers] == [30.0, 2.5]

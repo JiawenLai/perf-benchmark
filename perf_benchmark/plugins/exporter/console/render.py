@@ -128,6 +128,7 @@ _LABEL_OVERRIDES = {
     "workload_new_prompt": "New input throughput",
     "workload_cached_prompt": "Cached input throughput",
     "workload_completion": "Output throughput",
+    "workload_completion_per_gpu": "Output throughput per GPU",
     "workload_total": "Total token throughput",
     "effective_prefill_throughput": "Effective prefill throughput",
     "active_prefill_throughput": "Active prefill throughput",
@@ -146,6 +147,7 @@ _LABEL_OVERRIDES = {
 
 
 def render_report(console: Console, run_id: str, results: ResultReader) -> None:
+    _render_tool_content(console, run_id, results)
     summary = results.summary(run_id)
     trials = results.trials(run_id)
     _render_run_summary(console, summary, results.location)
@@ -156,6 +158,19 @@ def render_report(console: Console, run_id: str, results: ResultReader) -> None:
     _render_capacity(console, sweep_capacity(results, run_id))
     _render_sweep(console, results.sweep_records(run_id))
     _render_evidence(console, run_id, results, trials)
+
+
+def _render_tool_content(console: Console, run_id: str, results: ResultReader) -> None:
+    record = results.measurements(run_id, scope="run", scope_id=run_id).get("tool_content") or {}
+    if record.get("mode") != "text":
+        return
+    console.print(Text(
+        "tool_content=text"
+        f" · converted tool_call {record.get('converted_tool_calls', 0)}"
+        f" · tool_result {record.get('converted_tool_results', 0)}"
+        " · not comparable with tool_content=send",
+        style="bold yellow",
+    ))
 
 
 def _render_run_summary(

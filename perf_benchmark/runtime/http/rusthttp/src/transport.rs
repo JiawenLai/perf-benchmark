@@ -55,31 +55,26 @@ impl ServerCertVerifier for Unverified {
     ) -> Result<ServerCertVerified, rustls::Error> {
         Ok(ServerCertVerified::assertion())
     }
+    // webpki only parses v3 end-entity certificates. Accept the handshake
+    // signature so `verify_ssl=false` can talk to an X.509 v1 self-signed
+    // certificate, which `openssl req -x509` emits when the platform config
+    // sets no x509_extensions (macOS LibreSSL). Any certificate is already
+    // allowed, so this signature is not a trust boundary.
     fn verify_tls12_signature(
         &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        Ok(HandshakeSignatureValid::assertion())
     }
     fn verify_tls13_signature(
         &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
-        )
+        Ok(HandshakeSignatureValid::assertion())
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         rustls::crypto::ring::default_provider()

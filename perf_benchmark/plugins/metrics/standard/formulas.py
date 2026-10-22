@@ -1,27 +1,36 @@
 """Per-request latency formulas.
 
-The measurement contract is standard-window-v10. v10 adds Session arrival lag
-qualification without changing Request metrics. v9 adds Effective/Active
-time-weighted throughput and effective_latency. TTFT, ITL, TPOT, E2E,
-record prefill/decode throughput, and goodput keep the standard-window-v8
-definitions, units, and denominators.
+The measurement contract is standard-window-v11. v11 adds Session arrival lag
+qualification without changing v10 Request metrics. v9 added Effective/Active
+time-weighted throughput and effective_latency. v10 keeps that and the v8
+TTFT / ITL / TPOT / E2E units and denominators. It changes output-event
+membership: a sample counts when ``output_components`` is non-zero. Chat and
+Responses share that mask (content, reasoning, tool, refusal), so a Responses
+reasoning or tool-argument delta is an output event. The in-memory row is
+``(received_ns, delta_chars, output_components)``. SQLite schema stays 20.
+Older artifacts are rejected so different qualification and output-event
+contracts are not mixed.
 
 Timing points are client clocks. ``request_ns`` is request send. Output-event
-timestamps are transport receive times of SSE frames that are streamed output.
-Chat follows vLLM #62341 (``dcf8158cdc``): a truthy ``content``, ``reasoning``,
-``tool_calls``, or ``function_call``, and a ``content`` of ``""`` when ``role``
-is absent. Role plus empty content, empty reasoning, empty ``tool_calls``, an
-empty delta, usage, finish, ping, and ``[DONE]`` are not output events. A token
-that renders as ``""`` still is. Non-empty ``reasoning_content`` stays an output
-event. PyPI ``vllm==0.32.0`` and vLLM ``rust/src/bench`` (unchanged since
-2026-10-06) still count content-free ``choices`` frames.
+timestamps are transport receive times of SSE frames whose component mask is
+non-zero. ``delta_chars`` is size only. Chat still follows vLLM #62341
+(``dcf8158cdc``) for which chat fields set a bit: truthy ``content``,
+``reasoning``, ``tool_calls``, or ``function_call``, and ``content`` of ``""``
+when ``role`` is absent. Role plus empty content, empty reasoning, empty
+``tool_calls``, an empty delta with no bits, usage, finish, ping, and
+``[DONE]`` are not output events. A token that renders as ``""`` still is.
+Non-empty ``reasoning_content`` and a non-empty ``refusal`` are output events.
+Zero-char tool announcements stay a measurement convention, not one token.
+PyPI ``vllm==0.32.0`` and vLLM ``rust/src/bench`` (unchanged since 2026-10-06)
+still count content-free ``choices`` frames.
 
-- TTFT = first output event − request send. Public unit: s.
-- ITL = adjacent output-event receive intervals, pooled. Public unit: ms.
-  This is not a token interval.
+- TTFT = first observable output event − request send. Public unit: s.
+- ITL = adjacent output-event receive intervals, in array order. Public unit: ms.
+  This is not a token interval. Equal timestamps stay 0.
 - TPOT = (last output event − first output event) / (completion_tokens − 1).
-  Public unit: ms. The numerator is the content span, equal to
-  time_to_last_output − TTFT. It is not (protocol E2E − TTFT).
+  Public unit: ms. The numerator is the output-event span, equal to
+  time_to_last_output − TTFT. It is not (protocol E2E − TTFT). The denominator
+  stays server completion tokens minus 1, and still requires ``output_kind == text``.
 - E2E = protocol completion − request send. Streaming success uses the
   ``[DONE]`` receive time. Public unit: s.
 
@@ -47,6 +56,29 @@ from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, publ
 
 from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
 from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
+
+
+def _component_samples(fact):
+    """Rows whose component mask is non-zero. Array order is the event index."""
+    return tuple(sample for sample in fact.response_samples if sample[2])
+
+
+def _observable(fact) -> bool:
+    """Whether this turn has an output event.
+
+    Stored samples decide. Text/non-text is not that test. When the sample
+    list is already released, a text turn with a recorded event count still
+    counts; a non-text turn does not invent events.
+    """
+    if fact.response_samples:
+        return any(sample[2] for sample in fact.response_samples)
+    return fact.output_kind == "text" and fact.output_event_count > 0
+
+
+def _event_count(fact) -> int:
+    if fact.response_samples:
+        return len(_component_samples(fact))
+    return fact.output_event_count
 
 
 def unavailable(definition: MetricDefinition, reason: str) -> ScalarMetricRecord:
@@ -90,6 +122,7 @@ def request_values(fact):
     """
     stream = fact.response_mode == "stream"
     text = fact.output_kind == "text"
+    observable = _observable(fact)
     start, first, last, end = (
         fact.request_ns,
         fact.first_ns,
@@ -102,7 +135,7 @@ def request_values(fact):
     )
     ttft = (
         (first - start) / 1e6
-        if stream and text and start is not None and first is not None
+        if stream and observable and start is not None and first is not None
         else None
     )
     e2e = (end - start) / 1e6 if start is not None and end is not None else None
@@ -139,7 +172,7 @@ def request_values(fact):
         if stream and last is not None and end is not None and end >= last
         else None,
         "prefill_throughput": prompt / (ttft / 1000.0)
-        if stream and prompt is not None and ttft is not None and ttft > 0
+        if stream and text and prompt is not None and ttft is not None and ttft > 0
         else None,
         "decode_throughput": decode_tokens / (decode_ns / 1e9)
         if decode_tokens is not None and decode_ns is not None and decode_ns > 0
@@ -155,26 +188,28 @@ def request_values(fact):
 
 
 def itl_values(fact):
-    """Yield output-event intervals in milliseconds, ordered by event index.
+    """Yield output-event intervals in milliseconds, in sample-array order.
 
-    vLLM bench serve pools the same kind of list as ITL. The samples here are
-    already streamed-output events, so a content-free choices frame never
-    appears. An empty-string token does.
+    vLLM bench serve pools the same kind of list as ITL. Rows already have a
+    non-zero component mask, so a content-free choices frame never appears.
+    An empty-string token does. One network read may stamp several rows with
+    the same ``received_ns``; that interval stays 0.
     """
-    if fact.response_mode != "stream" or fact.output_kind != "text":
+    if fact.response_mode != "stream":
         return
-    samples = sorted(fact.response_samples, key=lambda sample: sample[0])
+    samples = _component_samples(fact)
     for previous, current in zip(samples, samples[1:]):
-        yield (current[1] - previous[1]) / 1e6
+        yield (current[0] - previous[0]) / 1e6
 
 
 def request_itl(fact, intervals):
     """Summarize the same observed event intervals used by Trial/Run ITL."""
+    events = _event_count(fact)
     reason = (
         "non_streaming_response" if fact.response_mode == "non_stream" else
         "response_mode_not_observed" if fact.response_mode != "stream" else
-        "non_text_output" if fact.output_kind != "text" else
-        "insufficient_output_events" if fact.output_event_count < 2 else
+        "non_text_output" if fact.output_kind != "text" and not _component_samples(fact) else
+        "insufficient_output_events" if events < 2 else
         "no_samples" if not intervals else None
     )
     return ScalarMetricRecord(
@@ -221,6 +256,7 @@ def request_metrics(turn, derived):
                     integer(turn.usage.get("completion_tokens")),
                     turn.first_ns,
                     turn.last_ns,
+                    _observable(turn),
                 )
             ),
         )
@@ -236,6 +272,7 @@ def _turn_unavailable_reason(
     completion: int | None,
     first_ns: object,
     last_ns: object,
+    observable: bool,
 ) -> str:
     if name in {"output_tokens_per_event_estimate", "speculative_acceptance_proxy"}:
         if mode != "stream":
@@ -261,14 +298,17 @@ def _turn_unavailable_reason(
         and mode == "non_stream"
     ):
         return "non_streaming_response"
+    if name == "ttft":
+        if not observable:
+            return "non_text_output" if output_kind != "text" else "no_output_events"
+        return "no_output_events" if not events else "usage_not_reported"
     if output_kind != "text" and name in {
-        "ttft",
         "tpot",
         "prefill_throughput",
         "decode_throughput",
     }:
         return "non_text_output"
-    if name in {"ttft", "response_drain", "prefill_throughput"}:
+    if name in {"response_drain", "prefill_throughput"}:
         return "no_output_events" if not events else "usage_not_reported"
     if name in {"tpot", "decode_throughput"}:
         if events < 2:

@@ -14,6 +14,7 @@ from perf_benchmark.core.lifecycle import (
     LifecycleEvent,
 )
 from perf_benchmark.core.models import Run, freeze_snapshot, now
+from perf_benchmark.hooks.deadline import default_hook_timeout, entry_hook_timeout, invoke_fact_hook
 from perf_benchmark.pipeline.hooks import HookContext, HookRegistry, LifecycleHook
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class _Worker:
     name: str
     hook: LifecycleHook
     queue: asyncio.Queue
+    timeout: float
     task: asyncio.Task | None = None
 
 
@@ -57,6 +59,7 @@ class EventDispatcher:
         capacity = int(value.get("queue_capacity", 1024))
         if capacity <= 0:
             raise ValueError("hooks.queue_capacity must be positive")
+        timeout = default_hook_timeout(value)
         for event_name, items in events.items():
             if not isinstance(event_name, str) or not isinstance(items, list):
                 raise TypeError("hooks.events values must be lists")
@@ -73,12 +76,13 @@ class EventDispatcher:
                     raise ValueError(f"interceptor event {event_name} must be inline")
                 if event_name not in INTERCEPTOR_EVENTS and mode != "background":
                     raise ValueError(f"fact event {event_name} must be background")
+                limit = entry_hook_timeout(item, timeout, event_name, index)
                 settings = item.get("settings", {})
                 hook = registry.create(name, settings)
                 if mode == "inline":
                     inline.append((name, hook))
                 else:
-                    worker = _Worker(name, hook, asyncio.Queue(maxsize=capacity))
+                    worker = _Worker(name, hook, asyncio.Queue(maxsize=capacity), limit)
                     background.append(worker)
                     self._workers.append(worker)
             self._inline[event_name] = tuple(inline)
@@ -165,6 +169,28 @@ class EventDispatcher:
                     self._run.dropped_hook_event_count += 1
         return current
 
+    async def _invoke(self, worker: _Worker, event: LifecycleEvent, payload: object) -> None:
+        await invoke_fact_hook(
+            worker.hook.handle(event, payload, self._context.for_stage(event.stage)),
+            worker.name, worker.timeout, worker.task,
+        )
+
+    async def _abandon(self, worker: _Worker) -> None:
+        while True:
+            try:
+                item = worker.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            try:
+                if item is not _STOP:
+                    event, payload = item
+                    try:
+                        await self._invoke(worker, event, payload)
+                    except Exception as exc:
+                        self._record_failure(worker.name, event, exc)
+            finally:
+                worker.queue.task_done()
+
     async def _work(self, worker: _Worker) -> None:
         while True:
             item = await worker.queue.get()
@@ -173,7 +199,7 @@ class EventDispatcher:
                     return
                 event, payload = item
                 try:
-                    await worker.hook.handle(event, payload, self._context.for_stage(event.stage))
+                    await self._invoke(worker, event, payload)
                 except Exception as exc:
                     self._record_failure(worker.name, event, exc)
             finally:
@@ -192,9 +218,12 @@ class EventDispatcher:
         await asyncio.gather(*(worker.queue.join() for worker in self._workers))
 
     async def close(self) -> None:
+        for worker in self._workers:
+            if worker.task is not None and worker.task.done():
+                await self._abandon(worker)
         await self.barrier()
         for worker in self._workers:
-            if worker.task is not None:
+            if worker.task is not None and not worker.task.done():
                 await worker.queue.put(_STOP)
         await asyncio.gather(
             *(worker.task for worker in self._workers if worker.task is not None),

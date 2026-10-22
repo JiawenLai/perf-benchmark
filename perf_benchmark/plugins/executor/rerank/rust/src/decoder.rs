@@ -1,4 +1,4 @@
-use perf_rusthttp::{Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{Command, Content, DecodeError, DecodedFrame, Decoder};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
@@ -34,7 +34,7 @@ struct Usage {
     total_tokens: Option<i64>,
 }
 impl Decoder for Rerank {
-    fn feed(&mut self, data: &[u8], stream: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, data: &[u8], stream: bool) -> Result<DecodedFrame, DecodeError> {
         if stream {
             return Err(DecodeError::Protocol);
         }
@@ -72,7 +72,11 @@ impl Decoder for Rerank {
             }
         }
         self.done = true;
-        Ok((0, true))
+        Ok(DecodedFrame {
+            output_components: 0,
+            delta_chars: 0,
+            completed: true,
+        })
     }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
         (

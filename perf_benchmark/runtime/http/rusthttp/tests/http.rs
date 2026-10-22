@@ -1,4 +1,6 @@
-use perf_rusthttp::{http::Http, now, Command, Content, DecodeError, Decoder};
+use perf_rusthttp::{
+    http::Http, now, Command, Content, DecodeError, DecodedFrame, Decoder, OUTPUT_CONTENT,
+};
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -7,9 +9,21 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 struct Slow;
 impl Decoder for Slow {
-    fn feed(&mut self, data: &[u8], _: bool) -> Result<(i64, bool), DecodeError> {
+    fn feed(&mut self, data: &[u8], _: bool) -> Result<DecodedFrame, DecodeError> {
         std::thread::sleep(Duration::from_millis(20));
-        Ok((i64::from(data != b"[DONE]"), data == b"[DONE]"))
+        if data == b"[DONE]" {
+            Ok(DecodedFrame {
+                output_components: 0,
+                delta_chars: 0,
+                completed: true,
+            })
+        } else {
+            Ok(DecodedFrame {
+                output_components: OUTPUT_CONTENT,
+                delta_chars: 1,
+                completed: false,
+            })
+        }
     }
     fn finish(&mut self, _: &str) -> (Content, Option<DecodeError>) {
         (
@@ -72,7 +86,7 @@ async fn parsing_and_http_cleanup_do_not_shift_measurements() {
         let result = rx.await.unwrap();
         assert_eq!(result.status, "succeeded");
         assert_eq!(result.samples.len(), 1);
-        assert_eq!(result.completed_ns, Some(result.samples[0][1]));
+        assert_eq!(result.completed_ns, Some(result.samples[0][0]));
         assert!(now() - result.completed_ns.unwrap() >= 35_000_000);
     }
     server.await.unwrap();

@@ -15,7 +15,7 @@ def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals
         first = replace(fact('a'), request_ns=1_000_000_000, first_ns=2_000_000_000,
                         last_ns=2_110_000_000, response_completed_ns=3_000_000_000,
                         output_event_count=3,
-                        response_samples=((1,2_000_000_000,1),(2,2_010_000_000,1),(3,2_110_000_000,1)))
+                        response_samples=((2_000_000_000,1,1),(2_010_000_000,1,1),(2_110_000_000,1,1)))
         updates = backend.consume((first, OccupancyFact('trial','in_flight',1_000_000_000,1),
                                    OccupancyFact('trial','in_flight',3_000_000_000,0)))
         assert updates[0].metrics['itl'].statistics == {'am': 55}
@@ -32,7 +32,7 @@ def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals
             initial.window.start_ns = 7
         late = replace(first, id='late', response_completed_ns=21_000_000_000,
                        first_ns=3_000_000_000, last_ns=3_050_000_000, output_event_count=2,
-                       response_samples=((1,3_000_000_000,1),(2,3_050_000_000,1)))
+                       response_samples=((3_000_000_000,1,1),(3_050_000_000,1,1)))
         late_updates = backend.consume((late,))
         assert late_updates[0].metrics['itl'].statistics == {'am': 50}
         series = backend.timeline.emit(backend, force=True)
@@ -89,7 +89,7 @@ def test_selected_distribution_statistics_equal_full_calculation(mode, completio
     backend.open()
     try:
         backend.consume(tuple(replace(fact(str(i), mode=mode, completion=completion), first_ns=150 + i, last_ns=250 + i,
-                                     response_samples=((1, 150 + i, 1), (2, 250 + i, 1)))
+                                     response_samples=((150 + i, 1, 1), (250 + i, 1, 1)))
                               for i in range(25)))
         backend._flush_pending(force=True)
         full = backend._distribution_points('trial', 'test', 0, 1000, 25, 0, request_only=True)

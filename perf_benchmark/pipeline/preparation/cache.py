@@ -58,6 +58,7 @@ def cache_key(ctx, source):
         "format": FORMAT_VERSION, "source": source.fingerprint,
         "schema": hashlib.sha256(source.schema.serialize()).hexdigest(),
         "base_dir": str(ctx.base_dir.resolve()), "seed": ctx.seed,
+        "tool_content": getattr(ctx, "tool_content", "send"),
         "stages": [{"name": binding.name, "settings": Hasher.hash(binding.settings),
                     "implementation": f"{type(binding.plugin).__module__}.{type(binding.plugin).__qualname__}"}
                    for binding in bindings],
