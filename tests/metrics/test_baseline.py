@@ -122,7 +122,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v10" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v11" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]

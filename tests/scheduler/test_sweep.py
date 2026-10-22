@@ -391,6 +391,7 @@ async def test_search_writer_failure_propagates(monkeypatch):
     ({"completed_attempts": 0}, "no_completed_attempts"),
     ({"admitted_sessions": 999}, "incomplete_session_coverage"),
     ({"demand_exhausted": True, "termination_reason": "duration_elapsed"}, "premature_demand_exhaustion"),
+    ({}, "session_scheduler_lag_ms_violated"),
 ])
 @pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])
 async def test_invalid_load_cannot_establish_either_capacity_boundary(monkeypatch, value, change, reason, name):
@@ -402,6 +403,23 @@ async def test_invalid_load_cannot_establish_either_capacity_boundary(monkeypatc
     probe = next(r for r in records if r.phase == "probe")
     assert reason in probe.validity[0].reasons
     assert probe.checks[0].status == ("pass" if value == 2 else "fail")
+
+
+@pytest.mark.parametrize("initial", [2, 32])
+async def test_session_lag_during_confirmation_cannot_confirm_a_boundary(monkeypatch, initial):
+    def invalidate_confirmation(result, plan, number):
+        if plan.metadata["sweep_phase"] == "confirm":
+            return replace(result, validity=TrialValidity(
+                result.trial_id, "succeeded", "indeterminate", ("session_scheduler_lag_ms_violated",),
+                (("session_scheduler_lag_max", 100, "ms"),),
+            ))
+        return result
+    records, _ = await run(plugin(name="session-open-loop", search={"initial": initial}),
+                           monkeypatch, invalidate_confirmation)
+    assert records[-1].status == "indeterminate"
+    assert not any(record.status == "boundary_confirmed" for record in records)
+    assert any("session_scheduler_lag_ms_violated" in validity.reasons
+               for record in records if record.phase == "confirm" for validity in record.validity)
 
 
 @pytest.mark.parametrize("name", ["turn-closed-loop", "turn-open-loop", "session-open-loop"])

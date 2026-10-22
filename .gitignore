@@ -43,6 +43,9 @@ archify/
 /frontend/node_modules/
 /frontend/test-results/
 /frontend/playwright-report/
+/frontend/.vitest/
+# Local rendered QA reports.
+/qa-artifacts-pr*/
 /perf_benchmark/app/workbench/
 
 # Rust build outputs

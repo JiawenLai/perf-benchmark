@@ -517,8 +517,10 @@ def test_full_pipeline_failures_are_visible_and_preserve_committed_results(fault
         fault,
     )
     assert completed.returncode == 1, completed.stderr
+    assert len(records) == 1, (completed.stderr, records)
+    assert {"fatal", "failed", "committed_turns_after_run"} <= records[0].keys(), (completed.stderr, records)
+    assert records[0]["fatal"] is None, (completed.stderr, records)
     assert records[0]["failed"] > 0
-    assert records[0]["fatal"] is None
     assert records[0]["committed_turns_after_run"] >= records[0]["failed"]
 
 

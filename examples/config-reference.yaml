@@ -394,7 +394,7 @@ pipeline:
     #   # max_* 轴值为整数 >=1；*_rate 为有限数 >0。没有“自动无限扫描”。
     #   validity:                         # turn/session-open-loop 的 request_rate search 必须完整配置以下三项。
     #     min_duration_s: 30              # >0，发压区间与正式窗口交集的最短持续时间，不含 drain。
-    #     max_scheduler_lag_ms: 20        # >=0，调度最大滞后容限，毫秒。
+    #     max_scheduler_lag_ms: 20        # >=0，每个已声明的 Request/Session 到达时钟的最大滞后容限，毫秒。
     #     load_tolerance_ratio: 0.1       # [0,1)，实际 offered/admitted 相对目标的误差容限。
     #   slo:                              # values 模式可省略；search 模式必填；所有规则一起判定。
     #     window: overall                 # 默认 overall；五个枚举见 metrics.steady 注释。

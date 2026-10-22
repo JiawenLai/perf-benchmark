@@ -395,6 +395,18 @@ def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -
         SQLiteResultReader(database)
 
 
+@pytest.mark.parametrize("contract", ["standard-window-v9", "standard-window-v10"])
+def test_sqlite_reader_rejects_previous_measurement_contract_without_migration(tmp_path, contract) -> None:
+    database = tmp_path / "previous.db"
+    ResultDatabase(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE artifact_meta SET measurement_contract=?", (contract,))
+    with pytest.raises(RuntimeError, match="incompatible result database contract"):
+        SQLiteResultReader(database)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT measurement_contract FROM artifact_meta").fetchone() == (contract,)
+
+
 def _trial_fact(
     trial: Trial,
     *,

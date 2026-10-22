@@ -200,9 +200,21 @@ sweep:
       - {metric: ttft, statistic: p99, op: le, value: 1s}
 ```
 
-`max_scheduler_lag_ms` 比较 Metrics 已保存的 `scheduler_lag_max.value`，是窗口内
-admitted Attempts 的最大 `(offered_ns - target_ns)`，单位毫秒；既有 `scheduler_lag`
-仍为均值。`min_duration_s` 比较发压区间与所选正式窗口交集的持续时间，保存在有效性观察值
+`max_scheduler_lag_ms` 是每个已声明到达时钟的最大允许滞后，单位毫秒。
+Request 资格观察值 `scheduler_lag_max` 仍按 `offered_ns` 落入资格区间的 Attempts
+计算最大 `(offered_ns - target_ns)`。正式 Request 指标 `scheduler_lag_max.value`
+仍按 `admitted_ns` 落入正式窗口取样，正式 `scheduler_lag` 仍为均值；这两个取样口径不合并。
+Session 声明 `target_session_rate` 时，另保存资格观察值 `session_scheduler_lag_max`，
+按 `offered_ns` 落入 Session 施压资格区间的 Sessions 计算同一时间差。区间为
+`[max(offering_started_ns, window.start_ns), min(session_offering_finished_ns, request_offering_finished_ns, window.end_ns))`，
+沿用已有 Session 压力窗口，包含左边界、排除右边界与 drain，不检查落在区间外的计划到达。
+`admitted_ns - offered_ns` 是准入等待，不计入时钟滞后。
+两种时钟分别与同一个阈值比较，等于阈值仍有效；Session 超标原因是
+`session_scheduler_lag_ms_violated`。声明 Session 时钟但缺少区间、样本或样本的 target 时间戳时，
+观察值为 null，原因为 `session_scheduler_lag_unavailable`，不填零或借用 Request 证据。
+未声明 Session 时钟时不增加此校验；未请求负载资格的普通运行仍为 not_applicable。
+
+`min_duration_s` 比较发压区间与所选正式窗口交集的持续时间，保存在有效性观察值
 `request_offering_duration` 中，不包含 drain。条件所需窗口、指标或
 单位不匹配时为不确定，不回退到其他窗口。存在时钟落后但未配置容忍度时，也不能确认容量。
 闭环目标压力覆盖已由同一 Metrics 有效性判断中的时间加权在途数或活跃 Session 检查；
@@ -290,7 +302,9 @@ settings:
 Metrics 分别验证 Session、Request 的 offered 和 admitted 压力。会话进入正常但后续轮供给不足，
 或请求速率正常但会话准入被 `max_active_sessions` 限制，均为 `indeterminate`；即使另有 SLO 超标，
 也不建立服务失败上界。`max_concurrency` 也是上限，不自动提高它或会话率来补足目标压力。
-当前 `max_scheduler_lag_ms` 检查 Attempt 的调度滞后；Session 到达不另作最大滞后判定。
+`max_scheduler_lag_ms` 同时检查 Request 与 Session 各自到达时钟的最大滞后。
+Session 延迟后补发即使恢复总施压量，仍可能因到达节奏不合格而使搜索结论为 indeterminate；
+它不改写请求或执行状态，不建立服务失败上界，也不能参与重复资格的有效样本。
 
 在无重试、会话完整执行的长期稳态下，`2 sessions/s × 3 turns` 约提供 `6 requests/s` 的请求需求；
 把 Request 目标设为 8，不保证真的施加了 8 RPS。该估算不是启动硬约束：实际轮数、失败中止、重试和

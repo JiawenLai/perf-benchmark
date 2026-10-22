@@ -63,12 +63,25 @@ def assess(backend, fact, points, windows):
             end = (scheduling.session_offering_finished_ns if kind == "session" else stop)
             if end is None:
                 reasons.append(kind + "_offering_interval_unavailable")
+                if kind == "session":
+                    observations.append(("session_scheduler_lag_max", None, "ms"))
+                    reasons.append("session_scheduler_lag_unavailable")
                 continue
             end = min(end, stop, window.end_ns)
             elapsed = (end - start) / 1e9
             table = "sessions" if kind == "session" else "attempts"
-            offered = backend._one(f"SELECT count(*) FROM {table} WHERE trial_id=? AND offered_ns>=? AND offered_ns<?",
-                                   [fact.trial_id, start, end])[0]
+            projection = ("count(*), count(offered_ns-target_ns), max(offered_ns-target_ns)/1000000.0"
+                          if kind == "session" else "count(*)")
+            cohort = backend._one(f"SELECT {projection} FROM {table} WHERE trial_id=? AND offered_ns>=? AND offered_ns<?",
+                                  [fact.trial_id, start, end])
+            offered = cohort[0]
+            if kind == "session":
+                session_lag = cohort[2] if cohort[1] == offered else None
+                observations.append(("session_scheduler_lag_max", session_lag, "ms"))
+                if session_lag is None:
+                    reasons.append("session_scheduler_lag_unavailable")
+                elif requirements.max_scheduler_lag_ms is not None and session_lag > requirements.max_scheduler_lag_ms:
+                    reasons.append("session_scheduler_lag_ms_violated")
             expected = target * elapsed + (start == scheduling.offering_started_ns)
             ratio = offered / expected if elapsed > 0 and expected > 0 else None
             observations.extend(((kind + "_offered", offered, kind + "s"),

@@ -13,7 +13,7 @@ from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
 def _metric(statistic, value):
     return {
         "unit": "tok/s",
-        "formula_version": "standard-window-v10",
+        "formula_version": "standard-window-v11",
         "availability": "available",
         "unavailable_reason": None,
         "source": "test",

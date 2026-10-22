@@ -1,8 +1,8 @@
 # 服务压测指标对照
 
-本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。SQLite schema 仍是 20。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v11` 新增 Session 到达时钟最大滞后资格证据，Request 指标沿用 v10。SQLite schema 仍是 20。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
 
-<!-- tinkabot: prose pass on the output-event section below. Locked: bit values 1/2/4/8, TTFT is the first observable output event, one SSE frame is one sample, ITL 0 is not corrected, TPOT denominator stays completion_tokens-1, schema stays 20, contract id is standard-window-v10. -->
+<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema stays 20; current contract is standard-window-v11. -->
 
 上游阅读日期为 2026-10-18：
 

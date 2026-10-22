@@ -425,10 +425,11 @@ impl Http {
             }
         }
         // Facts are frozen before bounded reuse cleanup or connection task shutdown.
-        let succeeded = out.status == "succeeded";
+        let reuse_eligible = out.status == "succeeded"
+            || (out.error_origin == Some("service") && cmd.connection_scope != "request");
         let _ = result.send(out);
         let mut reusable = false;
-        if succeeded {
+        if reuse_eligible {
             if let Some(response) = response.as_mut() {
                 let cleanup_deadline = deadline.min(Instant::now() + Duration::from_millis(100));
                 reusable = tokio::select! {

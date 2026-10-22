@@ -286,7 +286,8 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 #62341 排除 content-free 帧；PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench` 仍计入。这些帧没有
 单独时间戳，不在本契约里用 E2E 代替 vLLM E2EL。
 
-公式版本为 `standard-window-v10`。v9 增加 Effective/Active 时间加权吞吐和
+测量契约为 `standard-window-v11`，新增 Session 到达时钟最大滞后资格证据，复用既有阈值，
+不改变 v10 的 Request 正式指标及其取样口径；见 [SLO 负载资格](sweep-slo.md)。v9 增加 Effective/Active 时间加权吞吐和
 `effective_latency`。v10 把输出事件收成 Chat 与 Responses 共用的组件掩码，
 TTFT / ITL 的成员因此包含 reasoning 与工具参数增量。TTFT、ITL、TPOT、E2E 的单位与分母仍与 v8 相同，
 SQLite schema 仍是 20。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT 和 effective_latency）使用 s；
@@ -339,7 +340,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 运行期由 SQLite 可靠提交正式事实；全部收尾与 writer 关闭后，由同源 Parquet 保存永久汇总和七天明细。SQLite 继续承担七天请求下钻，版本与明细期限固定，不双写测量热路径；`artifact_meta` 同时保存
-artifact schema version 20 与 `standard-window-v10` measurement contract。schema 20 独立保存 typed
+artifact schema version 20 与 `standard-window-v11` measurement contract。schema 20 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact），并增加
 `quality_samples`，按 `request_id` 连接导入的样本分数与 perf Turn。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
@@ -414,7 +415,7 @@ worker、retry 和 next-turn 机制。`trace-timeline` 复用同一 `SchedulerBa
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/概要时间随 Metrics →
 Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，不进入 SQLite；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 20 / observation-v2 与 standard-window-v10 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 20 / observation-v2 与 standard-window-v11 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。
