@@ -1,0 +1,52 @@
+# plugin id: global_mmlu
+# scenario: knowledge-mcq / multilingual
+# source: https://huggingface.co/datasets/CohereLabs/Global-MMLU
+# license: Apache-2.0
+# Canonical Hub id is CohereLabs/Global-MMLU (renamed from CohereForAI).
+# Default language zh, split test. Loader config name is the language code.
+# Optional Lite subset: dataset CohereLabs/Global-MMLU-Lite, same plugin.
+# See docs/dataset-plugins.md.
+name: global-mmlu
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/global-mmlu.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: global_mmlu
+    settings:
+      language: zh
+      split: test
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 16
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/global-mmlu.db
+  exporter: {}

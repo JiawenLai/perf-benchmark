@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -35,6 +35,14 @@
 | `nemotron_agentic` | agent / 多轮 tool-use | [nvidia/Nemotron-Agentic-v1](https://huggingface.co/datasets/nvidia/Nemotron-Agentic-v1) | CC-BY-4.0。Glaive 衍生部分另有 Apache-2.0 声明；再分发须保留 CC-BY-4.0 归因，不要写成只有 Apache |
 | `terminalbench_traj` | agent / terminal 轨迹 | [yoonholee/terminalbench-trajectories](https://huggingface.co/datasets/yoonholee/terminalbench-trajectories) | Apache-2.0 |
 | `multihop_rag` | rag / 新闻跨文档 | [yixuantt/MultiHopRAG](https://huggingface.co/datasets/yixuantt/MultiHopRAG) | ODC-BY。这是数据库许可，须归因；不是 Apache，也不是 MIT |
+
+## day-4
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `global_mmlu` | knowledge-mcq / 多语 | [CohereLabs/Global-MMLU](https://huggingface.co/datasets/CohereLabs/Global-MMLU) | Apache-2.0 |
+| `toolace` | agent / tool-use | [Team-ACE/ToolACE](https://huggingface.co/datasets/Team-ACE/ToolACE) | Apache-2.0 |
+| `ds1000` | coding / 数据科学库 | [xlangai/DS-1000](https://huggingface.co/datasets/xlangai/DS-1000) | CC-BY-SA-4.0。这是 share-alike，不是 Apache，也不是 MIT |
 
 ## TraceLab
 
@@ -183,4 +191,49 @@ HF config 必须是 `MultiHopRAG`（约 2,556 条 query）。`corpus` config 不
 `question_type=null_query` 是数据集里的一种题型，通常没有 evidence，答案多为 “Insufficient information.”。它不是 JSON null 的 query。
 
 示例见 [examples/multihop-rag.yaml](../examples/multihop-rag.yaml)。不要求加载 `corpus.json`。
+
+## `global_mmlu`
+
+来源是 [CohereLabs/Global-MMLU](https://huggingface.co/datasets/CohereLabs/Global-MMLU)，许可 Apache-2.0，ungated。Hub 已从 `CohereForAI/Global-MMLU` 改名；Loader 和文档都用 `CohereLabs/Global-MMLU`。不要再写 `CohereForAI`，datasets-server 会报 rename。它补的是 `mmlu_pro` 之外的多语选择题，包含中文。不并入 `mmlu_pro`。
+
+HF config 是语言代码。默认 `language: zh`、`split: test`（zh test 约 14042 行）。省略这两项时也是这个默认值。`language` 必须是数据集上存在的 config：`am`、`ar`、`bn`、`cs`、`de`、`el`、`en`、`es`、`fa`、`fil`、`fr`、`ha`、`he`、`hi`、`id`、`ig`、`it`、`ja`、`ko`、`ky`、`lt`、`mg`、`ms`、`ne`、`nl`、`ny`、`pl`、`pt`、`ro`、`ru`、`si`、`sn`、`so`、`sr`、`sv`、`sw`、`te`、`tr`、`uk`、`vi`、`yo`、`zh`。`split` 只能是 `test` 或 `dev`。其它值在 settings 解析时报错。
+
+正式加载：
+
+```yaml
+dataset: CohereLabs/Global-MMLU
+split: test
+load_kwargs:
+  name: zh
+```
+
+`question` 与 `option_a` … `option_d` 组成单轮 user，字母固定 A–D，末尾要求只回答字母，句式与 `mmlu_pro` 相同。`answer` 必须是 `A`、`B`、`C` 或 `D`，只作为参考输出，不进入请求。没有 `tools`。样本 id 用 `sample_id`（例如 `abstract_algebra/test/0`）。
+
+`subject` 和 `subject_category` 可以写入 metadata。`required_knowledge`、`time_sensitive`、`reference`、`culture`、`region`、`country`、`cultural_sensitivity_label` 和 `is_annotated` 只进 metadata，不进请求，也不当作过滤条件。空 `question`、缺任一选项、答案不是 A–D，都抛 `ValueError` 或 `TypeError`。
+
+[CohereLabs/Global-MMLU-Lite](https://huggingface.co/datasets/CohereLabs/Global-MMLU-Lite) 是可选的同一插件子集：Loader 把 `dataset` 换成这个 id，`language` / `split` 仍然用本插件。Lite 不是首刀必需，CI 用本地 fixture，不拉全量多语。示例见 [examples/global-mmlu.yaml](../examples/global-mmlu.yaml)。
+
+## `toolace`
+
+来源是 [Team-ACE/ToolACE](https://huggingface.co/datasets/Team-ACE/ToolACE)，许可 Apache-2.0，ungated。单文件 `data.json`，Hub 默认 split `train`（约 11300 行）。它补的是 `bfcl` 和 `toucan` 之外的多轮工具调用。不并入这两个插件。
+
+`system` 在说明文字之后嵌一段函数 JSON 数组，数组后面还有格式说明。插件用 JSON 解码器截取第一个非空对象数组；截不到或不是函数对象就报错，不静默跳过。函数名原样保留，可以含空格（例如 `Market Trends API`）。
+
+参数走和 `bfcl` / `toucan` 相同的 JSON Schema 闸，并且递归：`dict`→`object`、`float`→`number`、`list`→`array`。ToolACE 还使用 `int`，闸把它收成 `integer`。根参数必须是 `object`。未知类型报错。转换后的 `tools` JSON 计入 `token_texts`，和 `bfcl` / `toucan` 一样。
+
+`conversations` 是 ShareGPT `{from, value}`，`from` 只接受 `user`、`assistant`、`tool`。首刀是 textify：助手的方括号调用（例如 `[Market Trends API(trend_type="MARKET_INDEXES", country="us")]`）留在 assistant `content`，同时仍然发出 `tools`。v1 不把方括号解析成 OpenAI `tool_calls`，也不合成 `tool_call_id`；这是后续项。最后一条没有方括号调用的 assistant 作为 `recorded_response`，不进入 outbound messages。outbound 至少一条 user，并带上 `tools`。`system` 只用来解析函数，不整段写进 messages，避免把同一份函数 JSON 再发一遍。
+
+没有函数列表、`conversations` 为空、schema 非法，都抛 `ValueError` 或 `TypeError`。这是以工具调用为核心的数据集，`dataset.tool_content=text` 会在准备阶段拒绝。
+
+示例是本地 JSONL，见 [examples/toolace.yaml](../examples/toolace.yaml)。不要把 11300 行全量塞进 CI。正式加载 `dataset: Team-ACE/ToolACE`、`split: train`。
+
+## `ds1000`
+
+来源是 [xlangai/DS-1000](https://huggingface.co/datasets/xlangai/DS-1000)，许可 **CC-BY-SA-4.0**。这是 share-alike：衍生作品再分发时要使用相同许可。它不是 Apache，也不是 MIT。使用和对外分发的合规由使用方负责。它和 `hotpot_qa` 同属 CC-BY-SA-4.0。场景是数据科学库编程（Pandas、NumPy 等），不并入 `livecodebench`、`mbpp` 或 `bigcodebench`，也不执行数据集自带的测试 harness。
+
+`split` 必须是 `test`（1000 行）。省略时也是 `test`。`prompt` 成为单轮 user。`reference_code` 只作为 `recorded_response` 和参考输出，不作为 outbound assistant。`metadata.problem_id` 是样本 id（`ds1000-{problem_id}`）。`library`、`perturbation_type` 以及 `library_problem_id`、`test_case_cnt`、`perturbation_origin_id` 可以写入 metadata。
+
+`code_context` 含测试生成代码。首刀禁止把它拼进 user，也禁止写入会发出去的请求。插件不提供把它送出的 settings。空 `prompt`、缺 `reference_code`、缺 `metadata.problem_id` 抛 `ValueError` 或 `TypeError`。没有 `tools`。
+
+正式加载 `dataset: xlangai/DS-1000`、`split: test`。示例见 [examples/ds1000.yaml](../examples/ds1000.yaml)。本地 JSONL 的 loader split 仍是 `train`。
 

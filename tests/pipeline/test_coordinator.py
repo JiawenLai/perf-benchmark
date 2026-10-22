@@ -15,7 +15,9 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
         "loader": ("hf-datasets",),
         "normalization": (
             "agentx", "arena_hard", "azure-2024", "bfcl", "bigcodebench", "burstgpt",
+            "ds1000",
             "embedding",
+            "global_mmlu",
             "gsm8k",
             "hotpot_qa",
             "ifeval",
@@ -39,6 +41,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "sharegpt",
             "swebench_verified",
             "terminalbench_traj",
+            "toolace",
             "toucan",
             "tracelab",
             "wildbench",

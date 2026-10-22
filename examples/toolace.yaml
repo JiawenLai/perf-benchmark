@@ -1,0 +1,50 @@
+# plugin id: toolace
+# scenario: agent / tool-use
+# source: https://huggingface.co/datasets/Team-ACE/ToolACE
+# license: Apache-2.0
+# First knife keeps bracket tool calls in assistant content and still emits tools.
+# Bracket-to-tool_calls parsing is a follow-up. Reject dataset.tool_content=text.
+# Real load: dataset Team-ACE/ToolACE, split train.
+# See docs/dataset-plugins.md.
+name: toolace
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/toolace.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: toolace
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 128
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/toolace.db
+  exporter: {}

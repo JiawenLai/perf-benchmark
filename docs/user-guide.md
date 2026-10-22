@@ -306,6 +306,9 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | Nemotron-Agentic interactive_agent | `nemotron_agentic` | `uuid`, `messages`, `tools` | 多轮 tool-use |
 | Terminal-Bench 轨迹 | `terminalbench_traj` | `trial_id`, `steps` | 有文本 terminal agent 轨迹 |
 | MultiHop-RAG | `multihop_rag` | `query`, `evidence_list` | 新闻跨文档 RAG |
+| Global-MMLU | `global_mmlu` | `sample_id`, `question`, `option_a`…`option_d` | 多语选择题，默认 zh/test |
+| ToolACE | `toolace` | `system`, `conversations` | 多轮工具调用，方括号调用留在文本 |
+| DS-1000 | `ds1000` | `prompt`, `reference_code`, `metadata.problem_id` | 数据科学库编程，CC-BY-SA-4.0 |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 
