@@ -8,12 +8,12 @@ vi.mock("../src/Plot", () => ({
   default: ({
     rows,
     identity,
-    playhead,
+    observation,
     timeRegions,
   }: {
     rows: Row[];
     identity: string;
-    playhead?: unknown;
+    observation?: unknown;
     timeRegions?: unknown;
   }) => (
     <div
@@ -21,7 +21,7 @@ vi.mock("../src/Plot", () => ({
       data-identity={identity}
       data-start={rows[0]?.time}
       data-rows={JSON.stringify(rows)}
-      data-playhead={JSON.stringify(playhead)}
+      data-observation={JSON.stringify(observation)}
       data-regions={JSON.stringify(timeRegions)}
     />
   ),
@@ -80,12 +80,12 @@ it("shows the Session rate axis and retains a bucket overlapping the scheduling 
       );
     const rows = JSON.parse(plot?.getAttribute("data-rows") ?? "[]") as Row[];
     expect(
-      rows.find((item) => item.metric === "actual_session_rate"),
+      rows.find((item) => item.metric === "actual_session_rate" && item.series_kind !== "planned"),
     ).toMatchObject({ time: 1000000, value: 4, unit: "sessions/s" });
     expect(
       rows.some(
         (item) =>
-          item.series === "目标计划" &&
+          item.series_kind === "planned" &&
           item.value === 5 &&
           item.unit === "sessions/s",
       ),
@@ -197,6 +197,45 @@ it("does not substitute Trial creation time when the reliable load clock is abse
   expect(screen.getByText(/真实调度起点或时钟尚未提交/)).toBeTruthy();
 });
 
+it("shares the live observation and omits the duplicate plan summary when embedded", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ items: [] }))),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  const observation = {
+    at: 1012000,
+    from: 1000000,
+    to: 1020000,
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <LoadSchedule
+        id="run"
+        trials={[trial("history", 1000000)]}
+        observation={observation}
+        embedded
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId("load-plot")).toHaveLength(2),
+  );
+  for (const plot of screen.getAllByTestId("load-plot"))
+    expect(JSON.parse(plot.getAttribute("data-observation")!)).toEqual(
+      { ...observation, to: 1360000 },
+    );
+  expect(screen.queryByLabelText("当前负载进度")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "爬坡与保持负载" })).toBeNull();
+  expect(
+    screen.getByRole("columnheader", { name: "目标保持 hold" }),
+  ).toBeTruthy();
+});
+
 it("advances the planned load from server observations while keeping measured concurrency independent", async () => {
   vi.stubGlobal(
     "fetch",
@@ -245,13 +284,11 @@ it("advances the planned load from server observations while keeping measured co
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.getByText("1.4")).toBeTruthy());
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-    "20",
-  );
+  expect(screen.queryByRole("progressbar")).toBeNull();
   await waitFor(() =>
     expect(
-      screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
-    ).toContain('"at":1020000'),
+      screen.getAllByTestId("load-plot")[0].getAttribute("data-observation"),
+    ).toBeNull(),
   );
   expect(
     screen.getAllByTestId("load-plot")[0].getAttribute("data-regions"),
@@ -269,13 +306,11 @@ it("advances the planned load from server observations while keeping measured co
   );
   expect(screen.getByText("保持", { selector: ".load-stage" })).toBeTruthy();
   expect(screen.getByText(/已暂停更新/)).toBeTruthy();
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-    "65",
-  );
+  expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByText("1.4")).toBeTruthy();
   expect(
-    screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
-  ).toContain('"at":1065000');
+    screen.getAllByTestId("load-plot")[0].getAttribute("data-observation"),
+  ).toBeNull();
 });
 
 it("freezes an early stop before the hold period and never presents the final target as achieved", async () => {
@@ -302,13 +337,12 @@ it("freezes an early stop before the hold period and never presents the final ta
   );
   expect(screen.getByText("停止时计划并发")).toBeTruthy();
   expect(screen.getByText("保持未完整覆盖")).toBeTruthy();
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
-    "12",
-  );
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByText(/12 \/ 360/)).toBeTruthy();
   await waitFor(() =>
     expect(
-      screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
-    ).toContain('"at":1012000'),
+      screen.getAllByTestId("load-plot")[0].getAttribute("data-observation"),
+    ).toBeNull(),
   );
 });
 

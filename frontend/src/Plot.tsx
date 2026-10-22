@@ -11,12 +11,10 @@ import {
   windowLabel,
 } from "./labels";
 
-export interface ScenePlayhead {
-  mode: "live" | "replay";
+export interface SceneObservation {
   at: number;
   from: number;
   to: number;
-  playing: boolean;
 }
 
 const StableGraph = memo(Graph);
@@ -34,7 +32,7 @@ export default function Plot({
   scopeLabels,
   chartType = "line",
   height = 300,
-  playhead,
+  observation,
   timeRegions,
 }: {
   rows: Row[];
@@ -45,13 +43,12 @@ export default function Plot({
   height?: number;
   scopeLabels?: Record<string, string>;
   onRange?: (from: number, to: number) => void;
-  playhead?: ScenePlayhead;
+  observation?: SceneObservation;
   timeRegions?: { from: number; to: number; label: string; color: string }[];
 }) {
-  const from = playhead?.from;
-  const to = playhead?.to;
-  const regionPosition = timeRegions ? playhead?.at : undefined;
-  const hasPlayhead = !!playhead;
+  const from = observation?.from;
+  const to = observation?.to;
+  const hasObservation = !!observation;
   const hasValues = useMemo(
     () =>
       comparison
@@ -162,7 +159,7 @@ export default function Plot({
       autosize: true,
       height,
       uirevision: identity,
-      margin: { l: 60, r: 20, t: hasPlayhead ? 66 : 38, b: 50 },
+      margin: { l: 60, r: 20, t: hasObservation ? 66 : 38, b: 50 },
       legend: timeRegions ? { ...legend, y: 1.16 } : legend,
       colorway: ["#72e996", "#a178ff", "#ee4f79", "#efd44d"],
       xaxis: comparison
@@ -223,19 +220,6 @@ export default function Plot({
         font: { size: 11 },
       })),
     };
-    if (regionPosition !== undefined) {
-      layout.shapes?.push({
-        type: "line",
-        xref: "x",
-        yref: "paper",
-        x0: new Date(regionPosition).toISOString(),
-        x1: new Date(regionPosition).toISOString(),
-        y0: 0,
-        y1: 1,
-        line: { color: "#72e996", width: 1.5 },
-        layer: "above",
-      });
-    }
     return { traces, layout, singleTime };
   }, [
     rows,
@@ -246,9 +230,8 @@ export default function Plot({
     height,
     from,
     to,
-    hasPlayhead,
+    hasObservation,
     timeRegions,
-    regionPosition,
   ]);
   const config = useMemo<Partial<Config>>(
     () => ({
@@ -307,7 +290,7 @@ export default function Plot({
   }
   return (
     <div className="plot" role="group" aria-label={title}>
-      {singleTime && !playhead && (
+      {singleTime && !observation && (
         <p className="plot-context">仅有一个采样时刻，暂时无法观察趋势。</p>
       )}
       <div className="plot-figure">
@@ -319,14 +302,12 @@ export default function Plot({
           style={GRAPH_STYLE}
           onRelayout={relayout}
         />
-        {playhead && !timeRegions && playhead.to > playhead.from && (
+        {observation && observation.to > observation.from && (
           <div className="plot-cursor-track" aria-hidden="true">
             <div
               className="plot-time-cursor"
-              data-playing={playhead.playing}
-              data-mode={playhead.mode}
               style={{
-                transform: `translateX(${Math.max(0, Math.min(1, (playhead.at - playhead.from) / (playhead.to - playhead.from))) * 100}%)`,
+                transform: `translateX(${Math.max(0, Math.min(1, (observation.at - observation.from) / (observation.to - observation.from))) * 100}%)`,
               }}
             />
           </div>

@@ -176,6 +176,13 @@ describe("Run switching", () => {
   });
 
   it("integrates into the workbench and reads a directory only while open, without joining Run polling", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
     const calls = mockDirectory();
     const client = app("/runs/run-a?panel=results", true);
     await screen.findByRole("heading", { name: "同名测试" });

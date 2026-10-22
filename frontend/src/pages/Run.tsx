@@ -27,11 +27,10 @@ import TimeRangeForm from "../TimeRangeForm";
 import DeskDiagnostics from "../DeskDiagnostics";
 import "../run-desk.css";
 import RunScene from "../RunScene";
-import { SceneMetricPreview } from "../SceneCharts";
+import { RunLoadView, SceneMetricPreview } from "../SceneCharts";
 import RunSwitcher from "../RunSwitcher";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
-import LoadSchedule from "../LoadSchedule";
 import { windowLabel } from "../labels";
 const ResultDashboard = lazy(() => import("../ResultDashboard"));
 
@@ -566,10 +565,12 @@ export default function Run({
             ← 返回工作台
           </Link>
           {resultSection === "charts" && (
-            <LoadSchedule
+            <RunLoadView
               id={id}
               trials={trials.data?.items ?? []}
-              selectedTrial={query.trial}
+              params={params}
+              scopeLabels={scopeLabels}
+              active={!!row && !terminal(row.status)}
               paused={paused}
             />
           )}
@@ -623,12 +624,16 @@ export default function Run({
                 全部图表与统计 ↗
               </Link>
             </header>
-            <LoadSchedule
-              id={id}
-              trials={trials.data?.items ?? []}
-              selectedTrial={query.trial}
-              paused={paused}
-            />
+            {view === "results" && (
+              <RunLoadView
+                id={id}
+                trials={trials.data?.items ?? []}
+                params={params}
+                scopeLabels={scopeLabels}
+                active={!!row && !terminal(row.status)}
+                paused={paused}
+              />
+            )}
             <div
               id="run-stage-panel"
               role="tabpanel"
@@ -650,6 +655,7 @@ export default function Run({
                     metrics={values.data?.items ?? []}
                     updatedAt={values.dataUpdatedAt}
                     stale={!!values.error}
+                    paused={paused}
                     params={params}
                     onTrial={(trial) => change("trial", trial)}
                     onRange={range}

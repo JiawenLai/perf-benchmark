@@ -58,37 +58,6 @@
 .load-stage[data-stage="ramp"] {
   color: #c5a430;
 }
-.load-progress {
-  position: relative;
-  height: 8px;
-  margin: 24px 5px;
-}
-.load-progress-phases {
-  display: flex;
-  height: 100%;
-  gap: 3px;
-}
-.load-progress-ramp {
-  background: rgba(239, 212, 77, 0.28);
-}
-.load-progress-hold {
-  background: var(--wb-accent-soft);
-}
-.load-progress-fill {
-  position: absolute;
-  top: 0;
-  height: 100%;
-  background: var(--wb-accent);
-  opacity: 0.5;
-}
-.load-progress-position {
-  position: absolute;
-  top: -4px;
-  height: 16px;
-  width: 3px;
-  background: var(--wb-accent);
-  transform: translateX(-50%);
-}
 @media (max-width: 600px) {
   .load-summary {
     grid-template-columns: 1fr;

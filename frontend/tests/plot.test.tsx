@@ -234,11 +234,9 @@ describe("truthful empty chart presentation", () => {
       },
     ];
     const head = {
-      mode: "replay" as const,
       at: 100,
       from: 0,
       to: 1000,
-      playing: true,
     };
     const view = render(
       <Suspense fallback={<div>加载图表</div>}>
@@ -247,7 +245,7 @@ describe("truthful empty chart presentation", () => {
           title="TTFT"
           identity="cursor"
           height={195}
-          playhead={head}
+          observation={head}
         />
       </Suspense>,
     );
@@ -269,7 +267,7 @@ describe("truthful empty chart presentation", () => {
           title="TTFT"
           identity="cursor"
           height={195}
-          playhead={{ ...head, at: 200 }}
+          observation={{ ...head, at: 200 }}
         />
       </Suspense>,
     );
@@ -285,16 +283,12 @@ describe("truthful empty chart presentation", () => {
           title="TTFT"
           identity="cursor"
           height={195}
-          playhead={{ ...head, at: 400, playing: false }}
+          observation={undefined}
         />
       </Suspense>,
     );
-    expect(graphRenders).toHaveLength(count);
-    expect(
-      view.container
-        .querySelector(".plot-time-cursor")
-        ?.getAttribute("data-playing"),
-    ).toBe("false");
+    expect(graphRenders).toHaveLength(count + 1);
+    expect(view.container.querySelector(".plot-time-cursor")).toBeNull();
   });
 
   it("retains live scene figures across unchanged polling updates and refreshes changed trial labels", async () => {
@@ -365,7 +359,7 @@ describe("truthful empty chart presentation", () => {
     );
     fireEvent.load(document.head.querySelector("script[src]")!);
     await waitFor(() =>
-      expect(screen.getAllByTestId("plotly-graph")).toHaveLength(6),
+      expect(screen.getAllByTestId("plotly-graph")).toHaveLength(7),
     );
     const count = graphRenders.length;
     view.rerender(scene(trials, 2));
@@ -373,7 +367,7 @@ describe("truthful empty chart presentation", () => {
 
     view.rerender(scene([{ ...trials[0], name: "更新轮次" }], 3));
     expect(graphRenders.length).toBeGreaterThan(count);
-    for (const graph of screen.getAllByTestId("plotly-graph")) {
+    for (const graph of view.container.querySelectorAll('.scene-monitor-card [data-testid="plotly-graph"]')) {
       expect(JSON.parse(graph.textContent!)[0].name).toContain("更新轮次");
     }
     view.unmount();

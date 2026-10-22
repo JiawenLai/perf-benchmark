@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { numeric, path, text, useRead, type Row } from "./api";
+import { numeric, path, terminal, text, useRead, type Row } from "./api";
 import { ChartBoundary, ErrorMessage, State, Updated } from "./components";
 import { metricHelp, metricLabel, reasonLabel, statisticLabel } from "./labels";
 import {
@@ -7,8 +7,9 @@ import {
   displayValue,
   formatResultNumber,
 } from "./result-dashboard-model";
-import type { ScenePlayhead } from "./Plot";
-import { useScenePlayback } from "./ScenePlayback";
+import type { SceneObservation } from "./Plot";
+import { useSceneLoadView } from "./SceneLoadView";
+import LoadSchedule from "./LoadSchedule";
 import "./run-scene.css";
 
 const Plot = lazy(() => import("./Plot"));
@@ -65,6 +66,68 @@ interface SeriesProps {
   params: URLSearchParams;
   scopeLabels?: Record<string, string>;
   onRange?: (from: number, to: number) => void;
+}
+
+interface LoadViewProps extends SeriesProps {
+  active?: boolean;
+  trials?: Row[];
+  paused?: boolean;
+}
+
+function observationIsActive(
+  active: boolean,
+  trials: Row[],
+  params: URLSearchParams,
+) {
+  const selected = trials.find(
+    (trial) => trial.trial_id === params.get("trial"),
+  );
+  return active && (!selected || !terminal(selected.status));
+}
+
+function LoadDetails({
+  id,
+  trials,
+  params,
+  paused,
+  observation,
+}: {
+  id: string;
+  trials: Row[];
+  params: URLSearchParams;
+  paused: boolean;
+  observation?: SceneObservation;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = params.get("trial");
+  const trial = selected
+    ? trials.find((row) => row.trial_id === selected)
+    : trials.length === 1
+      ? trials[0]
+      : undefined;
+  if (!trial)
+    return trials.some((row) => row.load_schedule) ? (
+      <p className="muted">选择一个测试轮次，查看对应的负载计划与保持统计。</p>
+    ) : null;
+  if (!trial.load_schedule) return null;
+  return (
+    <details
+      className="scene-load-details"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>负载曲线与保持统计</summary>
+      {open && (
+        <LoadSchedule
+          id={id}
+          trials={trials}
+          selectedTrial={text(trial.trial_id)}
+          paused={paused}
+          observation={observation}
+          embedded
+        />
+      )}
+    </details>
+  );
 }
 
 function MetricSelect({
@@ -153,7 +216,7 @@ function MetricPanel({
   onStatistics,
   index,
   preview = false,
-  playhead,
+  observation,
 }: SeriesProps & {
   metric: string;
   onMetric: (metric: string) => void;
@@ -161,7 +224,7 @@ function MetricPanel({
   onStatistics?: (statistics: string) => void;
   index?: number;
   preview?: boolean;
-  playhead?: ScenePlayhead;
+  observation?: SceneObservation;
 }) {
   const container = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
@@ -209,28 +272,14 @@ function MetricPanel({
     }
     return { byTime, times: [...byTime.keys()].sort((a, b) => a - b) };
   }, [rows]);
-  const cutoff =
-    playhead?.mode === "replay"
-      ? recordedTime(buckets.times, playhead.at)
-      : null;
-  const plottedRows = useMemo(
-    () =>
-      playhead?.mode === "replay"
-        ? rows.filter((row) => {
-            const time = numeric(row.time);
-            return time === null
-              ? row.availability !== "available"
-              : cutoff !== null && time <= cutoff;
-          })
-        : rows,
-    [rows, playhead?.mode, cutoff],
-  );
-  const cursorTime = playhead ? recordedTime(buckets.times, playhead.at) : null;
+  const cursorTime = observation
+    ? recordedTime(buckets.times, observation.at)
+    : null;
   const currentRows =
-    playhead && cursorTime !== null
+    observation && cursorTime !== null
       ? (buckets.byTime.get(cursorTime) ?? []).filter((row) => {
           const end = numeric(row.end_time);
-          return end !== null && playhead.at < end;
+          return end !== null && observation.at < end;
         })
       : [];
   const currentTime = currentRows.length ? cursorTime : null;
@@ -289,16 +338,14 @@ function MetricPanel({
           </div>
         </details>
       </div>
-      {playhead && (
+      {observation && (
         <div
           className="scene-cursor-values"
           role="group"
           aria-label={title + "游标采样值"}
-          data-mode={playhead.mode}
-          data-playing={playhead.playing}
         >
           <span className="scene-cursor-bucket">
-            {playhead.mode === "replay" ? "回放桶" : "记录桶"}
+            记录桶
             {currentTime !== null && (
               <time dateTime={new Date(currentTime).toISOString()}>
                 {new Date(currentTime).toISOString().slice(11, 19)} UTC
@@ -365,7 +412,7 @@ function MetricPanel({
             }
           >
             <Plot
-              rows={plottedRows}
+              rows={rows}
               title={title}
               identity={[
                 id,
@@ -379,7 +426,7 @@ function MetricPanel({
               height={preview ? 170 : 195}
               onRange={onRange}
               scopeLabels={scopeLabels}
-              playhead={playhead}
+              observation={observation}
             />
           </Suspense>
         </ChartBoundary>
@@ -390,13 +437,17 @@ function MetricPanel({
 
 export function SceneMonitoring({
   active = false,
+  trials = [],
+  paused = false,
   ...props
-}: SeriesProps & { active?: boolean }) {
-  const playback = useScenePlayback({
+}: LoadViewProps) {
+  const loadView = useSceneLoadView({
     id: props.id,
     params: props.params,
     scopeLabels: props.scopeLabels,
-    active,
+    active: observationIsActive(active, trials, props.params),
+    trials,
+    paused,
   });
   const [metrics, setMetrics] = useState([
     "ttft",
@@ -411,9 +462,17 @@ export function SceneMonitoring({
     <section
       className="scene-monitoring"
       aria-label="测试过程监控"
-      ref={playback.ref}
+      ref={loadView.ref}
     >
-      {playback.panel}
+      {loadView.panel}
+      <LoadDetails
+        key={`${props.id}-${props.params.get("trial") ?? ""}`}
+        id={props.id}
+        trials={trials}
+        params={props.params}
+        paused={paused}
+        observation={loadView.observation}
+      />
       <div className="scene-monitor-toolbar">
         <label>
           分布曲线
@@ -433,7 +492,7 @@ export function SceneMonitoring({
             metric={metric}
             statistics={statistics}
             index={index}
-            playhead={playback.playhead}
+            observation={loadView.observation}
             onMetric={(next) =>
               setMetrics((current) =>
                 current.map((value, item) => (item === index ? next : value)),
@@ -442,6 +501,39 @@ export function SceneMonitoring({
           />
         ))}
       </div>
+    </section>
+  );
+}
+
+export function RunLoadView({
+  active = false,
+  trials = [],
+  paused = false,
+  ...props
+}: LoadViewProps) {
+  const loadView = useSceneLoadView({
+    id: props.id,
+    params: props.params,
+    scopeLabels: props.scopeLabels,
+    active: observationIsActive(active, trials, props.params),
+    trials,
+    paused,
+  });
+  return (
+    <section
+      className="scene-monitoring"
+      aria-label="负载过程"
+      ref={loadView.ref}
+    >
+      {loadView.panel}
+      <LoadDetails
+        key={`${props.id}-${props.params.get("trial") ?? ""}`}
+        id={props.id}
+        trials={trials}
+        params={props.params}
+        paused={paused}
+        observation={loadView.observation}
+      />
     </section>
   );
 }

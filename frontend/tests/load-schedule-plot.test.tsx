@@ -50,12 +50,10 @@ it("distinguishes planned load from measured load and marks ramp and hold on the
           unit: "requests",
         },
       ]}
-      playhead={{
+      observation={{
         from: 1000,
         to: 5000,
         at: 2000,
-        mode: "live",
-        playing: false,
       }}
       timeRegions={[
         { from: 1000, to: 3000, label: "爬坡", color: "rgba(239,212,77,.07)" },
@@ -78,17 +76,11 @@ it("distinguishes planned load from measured load and marks ramp and hold on the
       x1: new Date(5000).toISOString(),
       layer: "below",
     },
-    {
-      type: "line",
-      x0: new Date(2000).toISOString(),
-      x1: new Date(2000).toISOString(),
-      layer: "above",
-    },
   ]);
   expect(layout.annotations).toMatchObject([
     { text: "爬坡" },
     { text: "保持" },
   ]);
   expect(layout.legend).toMatchObject({ y: 1.16 });
-  expect(document.querySelector(".plot-time-cursor")).toBeNull();
+  expect(document.querySelector<HTMLElement>(".plot-time-cursor")?.style.transform).toBe("translateX(25%)");
 });

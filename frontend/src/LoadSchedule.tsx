@@ -3,6 +3,8 @@ import { numeric, path, text, useRead, type Row } from "./api";
 import { ChartBoundary } from "./components";
 import { metricLabel, reasonLabel } from "./labels";
 import { formatResultNumber, objectRow } from "./result-dashboard-model";
+import type { SceneObservation } from "./Plot";
+import { plannedLoadRows } from "./load-trend";
 
 const Plot = lazy(() => import("./Plot"));
 const phases: Record<string, string> = {
@@ -41,16 +43,21 @@ export default function LoadSchedule({
   trials,
   selectedTrial,
   paused = false,
+  observation,
+  embedded = false,
 }: {
   id: string;
   trials: Row[];
   selectedTrial?: string;
   paused?: boolean;
+  observation?: SceneObservation;
+  embedded?: boolean;
 }) {
   const trial = selectedTrial
     ? trials.find((row) => row.trial_id === selectedTrial)
-    : (trials.find((row) => row.status === "running" && row.load_schedule) ??
-      trials.find((row) => row.load_schedule));
+    : trials.length === 1
+      ? trials[0]
+      : undefined;
   const timing = objectRow(trial?.load_schedule);
   const profile = objectRow(timing.profile);
   const trialId = trial ? text(trial.trial_id) : undefined;
@@ -93,7 +100,6 @@ export default function LoadSchedule({
   const targetR = numeric(profile.target_request_rate);
   const targetSessionR = numeric(profile.target_session_rate);
   const elapsed = numeric(timing.elapsed_s);
-  const position = numeric(timing.position_ms);
   const holdStart = numeric(timing.hold_start_ms);
   const duration = ramp + holding;
   const progress =
@@ -113,16 +119,14 @@ export default function LoadSchedule({
   const targetLabel = targetC !== null ? "并发" : "到达率";
   const targetUnit = targetC !== null ? "请求" : "req/s";
   const phaseLabel = phases[stage] ?? stage;
-  const playhead =
-    start !== null && end !== null && position !== null
+  const chartObservation =
+    observation && start !== null && end !== null
       ? {
-          from: start,
-          to: end,
-          at: position,
-          playing: false,
-          mode: finished ? ("replay" as const) : ("live" as const),
+          ...observation,
+          from: Math.min(observation.from, start),
+          to: Math.max(observation.to, end),
         }
-      : undefined;
+      : observation;
   const timeRegions =
     start !== null && holdStart !== null && end !== null
       ? [
@@ -151,54 +155,15 @@ export default function LoadSchedule({
       series: metricLabel(text(row.metric)),
       statistic: undefined,
     }));
-  const targetRows = (
-    target: number,
-    concurrency: boolean,
-    unit?: string,
-  ): Row[] => {
-    if (start === null || end === null) return [];
-    const steps = ramp > 0 ? Math.min(200, concurrency ? target - 1 : 100) : 0;
-    const rows = Array.from({ length: steps + 1 }, (_, i) => {
-      const elapsed = steps ? (ramp * i) / steps : 0;
-      const value =
-        ramp === 0
-          ? target
-          : concurrency
-            ? 1 + Math.floor(((target - 1) * elapsed) / ramp)
-            : (target * elapsed) / ramp;
-      return {
-        time: start + elapsed * 1000,
-        value,
-        series: "目标计划",
-        series_kind: "planned",
-        availability: "available",
-        unit: unit ?? (concurrency ? "requests" : "req/s"),
-        basis: "配置曲线，不代表实际施压量",
-      };
-    }).flatMap((row, i, samples) =>
-      concurrency && i > 0
-        ? [{ ...row, value: samples[i - 1].value }, row]
-        : [row],
-    );
-    rows.push({
-      time: end,
-      value: target,
-      series: "目标计划",
-      series_kind: "planned",
-      availability: "available",
-      unit: unit ?? (concurrency ? "requests" : "req/s"),
-      basis: "配置曲线，不代表实际施压量",
-    });
-    return rows;
-  };
+  const planned = trial ? plannedLoadRows(trial) : [];
   const pressure = [
-    ...(targetC === null ? [] : targetRows(targetC, true)),
+    ...planned.filter((row) => row.unit === "requests"),
     ...observedRows(active.data?.items),
     ...observedRows(before.data?.items),
     ...observedRows(after.data?.items),
   ];
   const rates = [
-    ...(targetR === null ? [] : targetRows(targetR, false)),
+    ...planned.filter((row) => row.unit === "req/s"),
     ...observedRows(offered.data?.items),
     ...observedRows(admitted.data?.items),
     ...observedRows(completed.data?.items),
@@ -215,97 +180,79 @@ export default function LoadSchedule({
     full,
     hold,
   ].filter((r) => r.error);
+  const Statistics = embedded ? "div" : "details";
   return (
     <section className="result-load-schedule" aria-label="爬坡与保持负载">
-      <header>
-        <h2>爬坡与保持负载</h2>
-        <p>
-          {text(trial?.name)} · 计划阶段：
-          <strong className="load-stage" data-stage={stage}>
-            {phaseLabel}
-          </strong>
-          {paused && " · 已暂停更新"}
-        </p>
-      </header>
-      <div className="load-summary" aria-label="当前负载进度">
-        <div>
-          <span>
-            {finished ? "停止时" : stage === "drain" ? "排空前" : "当前"}计划
-            {targetLabel}
-          </span>
-          <strong>
-            {currentTarget === null
-              ? "尚未取得"
-              : formatResultNumber(currentTarget)}{" "}
-            {currentTarget !== null && <small>{targetUnit}</small>}
-          </strong>
-          <span>
-            终点目标{" "}
-            {targetC === null && targetR === null
-              ? "未配置"
-              : formatResultNumber((targetC ?? targetR)!)}{" "}
-            {targetUnit}
-          </span>
-        </div>
-        <div>
-          <span>最近已提交平均并发</span>
-          <strong>
-            {actual === null ? "尚未取得" : formatResultNumber(actual)}{" "}
-            {actual !== null && <small>请求</small>}
-          </strong>
-          <span>10 秒桶平均 · 可能回填</span>
-          {observedTime !== null && (
-            <span>
-              采样起点 {new Date(observedTime).toISOString().slice(11, 19)} UTC
-            </span>
-          )}
-        </div>
-        <div>
-          <span>{finished ? "停止发压位置" : "计划进度"}</span>
-          <strong>
-            {progress === null
-              ? "尚未取得"
-              : `${Math.round(progress * 10) / 10} / ${formatResultNumber(duration)}`}{" "}
-            {progress !== null && <small>秒</small>}
-          </strong>
-          <span>
-            {finished
-              ? timing.hold_completed
-                ? "完整保持已确认"
-                : "保持未完整覆盖"
-              : "从已记录的调度起点计算"}
-          </span>
-        </div>
-      </div>
-      {progress !== null && duration > 0 && (
-        <div
-          className="load-progress"
-          role="progressbar"
-          aria-label="爬坡与保持进度"
-          aria-valuemin={0}
-          aria-valuemax={duration}
-          aria-valuenow={progress}
-          aria-valuetext={`${phaseLabel}，${formatResultNumber(progress)} / ${formatResultNumber(duration)} 秒`}
-        >
-          <div className="load-progress-phases">
-            {ramp > 0 && (
-              <span className="load-progress-ramp" style={{ flex: ramp }} />
-            )}
-            <span className="load-progress-hold" style={{ flex: holding }} />
+      {!embedded && (
+        <>
+          <header>
+            <h2>爬坡与保持负载</h2>
+            <p>
+              {text(trial?.name)} · 计划阶段：
+              <strong className="load-stage" data-stage={stage}>
+                {phaseLabel}
+              </strong>
+              {paused && " · 已暂停更新"}
+            </p>
+          </header>
+          <div className="load-summary" aria-label="当前负载进度">
+            <div>
+              <span>
+                {finished ? "停止时" : stage === "drain" ? "排空前" : "当前"}
+                计划
+                {targetLabel}
+              </span>
+              <strong>
+                {currentTarget === null
+                  ? "尚未取得"
+                  : formatResultNumber(currentTarget)}{" "}
+                {currentTarget !== null && <small>{targetUnit}</small>}
+              </strong>
+              <span>
+                终点目标{" "}
+                {targetC === null && targetR === null
+                  ? "未配置"
+                  : formatResultNumber((targetC ?? targetR)!)}{" "}
+                {targetUnit}
+              </span>
+            </div>
+            <div>
+              <span>最近已提交平均并发</span>
+              <strong>
+                {actual === null ? "尚未取得" : formatResultNumber(actual)}{" "}
+                {actual !== null && <small>请求</small>}
+              </strong>
+              <span>10 秒桶平均 · 可能回填</span>
+              {observedTime !== null && (
+                <span>
+                  采样起点 {new Date(observedTime).toISOString().slice(11, 19)}{" "}
+                  UTC
+                </span>
+              )}
+            </div>
+            <div>
+              <span>{finished ? "停止发压位置" : "计划进度"}</span>
+              <strong>
+                {progress === null
+                  ? "尚未取得"
+                  : `${Math.round(progress * 10) / 10} / ${formatResultNumber(duration)}`}{" "}
+                {progress !== null && <small>秒</small>}
+              </strong>
+              <span>
+                {finished
+                  ? timing.hold_completed
+                    ? "完整保持已确认"
+                    : "保持未完整覆盖"
+                  : "从已记录的调度起点计算"}
+              </span>
+            </div>
           </div>
-          <div
-            className="load-progress-fill"
-            style={{ width: `${(100 * progress) / duration}%` }}
-          />
-          <span
-            className="load-progress-position"
-            style={{ left: `${(100 * progress) / duration}%` }}
-          />
-        </div>
+        </>
       )}
       <p className="muted">
-        虚线为目标计划，竖线标记{finished ? "停止发压位置" : "当前计划位置"}
-        ；实测为 10 秒桶平均，可能回填。
+        虚线为目标计划；实测为 10 秒桶平均，可能回填。
+        {observation &&
+          "竖线标记最近完整实测桶，当前计划由调度时钟计算，二者时刻可能不同。"}
         {paused
           ? "已暂停自动更新。"
           : finished
@@ -327,7 +274,7 @@ export default function LoadSchedule({
               title="请求在途与目标并发"
               identity={`${id}-${trialId}-load-pressure`}
               height={260}
-              playhead={playhead}
+              observation={chartObservation}
               timeRegions={timeRegions}
             />
             <Plot
@@ -335,27 +282,27 @@ export default function LoadSchedule({
               title="目标到达与实际 offer / 准入 / 完成速率"
               identity={`${id}-${trialId}-load-rates`}
               height={260}
-              playhead={playhead}
+              observation={chartObservation}
               timeRegions={timeRegions}
             />
             {targetSessionR !== null && (
               <Plot
                 rows={[
-                  ...targetRows(targetSessionR, false, "sessions/s"),
+                  ...planned.filter((row) => row.unit === "sessions/s"),
                   ...observedRows(sessionRate.data?.items),
                 ]}
                 title="Session 目标到达与实际到达间隔速率"
                 identity={`${id}-${trialId}-load-sessions`}
                 height={260}
-                playhead={playhead}
+                observation={chartObservation}
                 timeRegions={timeRegions}
               />
             )}
           </Suspense>
         </ChartBoundary>
       )}
-      <details className="load-details">
-        <summary>保持统计与测量口径</summary>
+      <Statistics className="load-details">
+        {!embedded && <summary>保持统计与测量口径</summary>}
         <p>
           爬坡 {ramp} 秒 → 保持 {holding} 秒 → 排空。保持完成：
           {timing.hold_completed ? "是" : "尚未确认"}；已观测保持{" "}
@@ -404,7 +351,7 @@ export default function LoadSchedule({
           {text(cohorts.carry_out_completions)}； 已 offer、排空时才准入{" "}
           {text(cohorts.deferred_admissions)}。
         </p>
-      </details>
+      </Statistics>
     </section>
   );
 }

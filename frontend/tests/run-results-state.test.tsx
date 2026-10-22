@@ -27,6 +27,7 @@ vi.mock("../src/RunScene", () => ({
 }));
 vi.mock("../src/SceneCharts", () => ({
   SceneMetricPreview: () => <div />,
+  RunLoadView: () => <div data-testid="load-view" />,
 }));
 vi.mock("../src/DeskDiagnostics", () => ({
   default: ({ activity }: { activity: ReactNode }) => <>{activity}</>,

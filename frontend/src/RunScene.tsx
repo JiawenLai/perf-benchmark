@@ -18,6 +18,7 @@ interface RunSceneProps {
   onDiagnostic: (relative?: string) => void;
   metricControls: ReactNode;
   timeControls: ReactNode;
+  paused?: boolean;
 }
 
 function trialLabel(row: Row) {
@@ -38,6 +39,7 @@ export default function RunScene({
   onDiagnostic,
   metricControls,
   timeControls,
+  paused = false,
 }: RunSceneProps) {
   const selected = params.get("trial") || "";
   const window = params.get("window") || "overall";
@@ -160,6 +162,8 @@ export default function RunScene({
         )}
         onRange={onRange}
         scopeLabels={scopeLabels}
+        trials={trials}
+        paused={paused}
       />
     </section>
   );

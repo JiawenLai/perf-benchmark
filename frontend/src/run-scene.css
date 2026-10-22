@@ -233,9 +233,6 @@
   font-weight: 400;
   font-style: normal;
 }
-.scene-cursor-values[data-playing="false"] .scene-cursor-value {
-  animation: none;
-}
 .plot-figure {
   position: relative;
   min-width: 0;
@@ -253,6 +250,8 @@
   position: absolute;
   inset: 0;
   border-left: 1px solid var(--wb-accent, #6ad5ae);
+  transition: transform 200ms linear;
+  will-change: transform;
 }
 .plot-time-cursor::before {
   content: "";
@@ -260,10 +259,6 @@
   inset: 0 auto 0 0;
   width: 8px;
   background: linear-gradient(90deg, #6ad5ae24, transparent);
-}
-.plot-time-cursor[data-playing="true"] {
-  transition: transform 200ms linear;
-  will-change: transform;
 }
 @keyframes scene-value-change {
   from {

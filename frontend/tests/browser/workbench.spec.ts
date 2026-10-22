@@ -36,6 +36,17 @@ const defaultSceneMetrics = [
   "actual_in_flight_concurrency",
   "input_tokens",
 ];
+const loadSceneMetrics = [
+  "actual_in_flight_concurrency",
+  "workload_completion",
+  "offered_rps",
+  "pre_output_concurrency",
+  "output_concurrency",
+  "completed_rps",
+];
+const defaultSceneRequests = [
+  ...new Set([...defaultSceneMetrics, ...loadSceneMetrics]),
+];
 const scalarMetrics = new Set([
   "workload_prompt",
   "workload_completion",
@@ -130,6 +141,9 @@ async function assertResultCharts(page: Page) {
     fullResults ? ".result-dashboard" : ".result-dashboard-focus",
   );
   await expect(dashboard).toBeVisible();
+  // The shared load panel precedes this lazy chart region; scroll it into view
+  // just as a user does before checking the actual Plotly data.
+  await dashboard.scrollIntoViewIfNeeded();
   await expect(
     dashboard.getByRole("combobox", {
       name: fullResults ? "负载横轴" : "主图",
@@ -247,6 +261,22 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(
     page.getByRole("tab", { name: "测试结果", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("heading", { name: "负载与响应", exact: true }),
+  ).toBeVisible();
+  const load = page.locator(".traffic-frame").first();
+  await expect(page.locator(".scene-traffic")).toHaveAttribute("data-state", "complete");
+  await expect(page.getByRole("slider")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: /回放速度|倍速/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /播放|回放|跟随|完整曲线/ })).toHaveCount(0);
+  await expect(load.locator(".traffic-trend .js-plotly-plot")).toBeVisible();
+  await expect(page.locator(".traffic-stream, .traffic-profile")).toHaveCount(0);
+  const phases = load.locator(".traffic-phase-details");
+  await expect(phases).toHaveJSProperty("open", false);
+  await phases.getByText("请求阶段明细", { exact: true }).click();
+  await expect(phases.getByText("首输出前", { exact: true })).toBeVisible();
+  await phases.getByText("请求阶段明细", { exact: true }).click();
+  await expect(phases).toHaveJSProperty("open", false);
   await assertResultCharts(page);
   const sceneTab = page.getByRole("tab", { name: "压测现场", exact: true });
   const scene = page.locator(".run-scene");
@@ -533,7 +563,7 @@ test("scene controls stay with their data across desktop and mobile layouts", as
       exact: true,
     });
     await expect(select).toHaveValue(metric);
-    await expect(select.locator("option")).toHaveCount(14);
+    await expect(select.locator("option")).toHaveCount(19);
   }
   await expect(
     monitoring.getByRole("combobox", { name: "监控分布曲线", exact: true }),
@@ -784,7 +814,7 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
   expect(errors).toEqual([]);
 });
 
-test("results workspace compares typed load points without time series and preserves the matrix", async ({
+test("results workspace compares typed load points with only shared load sampling and preserves the matrix", async ({
   page,
 }, testInfo) => {
   const pending = new Set<object>();
@@ -812,7 +842,13 @@ test("results workspace compares typed load points without time series and prese
   await expect(
     page.getByRole("tab", { name: "趋势分析", exact: true }),
   ).toHaveCount(0);
-  expect(reads.some((url) => url.pathname.endsWith("/series"))).toBe(false);
+  expect(
+    new Set(
+      reads
+        .filter((url) => url.pathname.endsWith("/series"))
+        .map((url) => url.searchParams.get("metric")),
+    ),
+  ).toEqual(new Set(loadSceneMetrics));
   expect(
     reads
       .filter((url) => url.pathname.endsWith("/metrics"))
@@ -863,6 +899,7 @@ test("results workspace compares typed load points without time series and prese
     fullPage: false,
   });
 
+  const beforeMatrix = reads.length;
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   const matrix = page.getByRole("table", {
     name: "请求延迟 · 分布",
@@ -921,7 +958,9 @@ test("results workspace compares typed load points without time series and prese
     path: testInfo.outputPath("results-matrix.png"),
     fullPage: false,
   });
-  expect(reads.some((url) => url.pathname.endsWith("/series"))).toBe(false);
+  expect(
+    reads.slice(beforeMatrix).some((url) => url.pathname.endsWith("/series")),
+  ).toBe(false);
 
   await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
   await page.getByRole("tab", { name: "压测现场", exact: true }).click();
@@ -1168,13 +1207,13 @@ test("manual time drafts stay local and Apply or Enter commits both bounds toget
       () =>
         reads.filter((url) => new URL(url).pathname.endsWith("/series")).length,
     )
-    .toBe(defaultSceneMetrics.length);
+    .toBe(defaultSceneRequests.length);
   await expect.poll(() => pending.size).toBe(0);
   const appliedSeries = reads
     .map((url) => new URL(url))
     .filter((url) => url.pathname.endsWith("/series"));
   expect(new Set(appliedSeries.map((url) => url.href)).size).toBe(
-    defaultSceneMetrics.length,
+    defaultSceneRequests.length,
   );
   for (const url of appliedSeries) {
     expect(url.searchParams.get("from")).toBe("1790639998000");
@@ -1198,7 +1237,7 @@ test("manual time drafts stay local and Apply or Enter commits both bounds toget
       () =>
         reads.filter((url) => new URL(url).pathname.endsWith("/series")).length,
     )
-    .toBe(defaultSceneMetrics.length);
+    .toBe(defaultSceneRequests.length);
   await expect.poll(() => pending.size).toBe(0);
   for (const url of reads
     .map((value) => new URL(value))
@@ -1439,7 +1478,8 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
           () =>
             document.querySelectorAll(".js-plotly-plot").length -
             document.querySelectorAll(".result-dashboard .js-plotly-plot")
-              .length,
+              .length -
+            document.querySelectorAll(".traffic-trend .js-plotly-plot").length,
         ),
       )
       .toBe(0);
@@ -1495,7 +1535,7 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
-  await expect(page.locator(".js-plotly-plot")).toHaveCount(0);
+  await expect(page.locator(".js-plotly-plot:not(.traffic-trend .js-plotly-plot)")).toHaveCount(0);
 });
 
 test("real committed Trace opens its actual Attempt and output spans in the same page", async ({
@@ -1647,8 +1687,8 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     const heap = (await cdp.send("Runtime.getHeapUsage")).usedSize;
     const dom = await cdp.send("Memory.getDOMCounters");
     const chart = await page.evaluate(() => ({
-      plots: document.querySelectorAll(".js-plotly-plot").length,
-      points: [...document.querySelectorAll(".js-plotly-plot")].reduce(
+      plots: document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot").length,
+      points: [...document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot")].reduce(
         (count, e) =>
           count +
           (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(
@@ -1665,7 +1705,7 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
   // point count, rather than requiring every chart to manufacture a series.
   await page.waitForFunction(
     (expected) =>
-      [...document.querySelectorAll(".js-plotly-plot")].reduce(
+      [...document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot")].reduce(
         (n, e) =>
           n +
           (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(

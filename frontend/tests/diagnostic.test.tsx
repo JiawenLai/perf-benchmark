@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   act,
   cleanup,
@@ -15,7 +23,7 @@ import Run from "../src/pages/Run";
 import RunDetail from "../src/pages/RunDetail";
 import Requests from "../src/pages/Requests";
 
-vi.mock("../src/Plot", () => ({ default: () => <div data-testid="plot" /> }));
+vi.mock("../src/Plot", () => ({ default: ({ title }: { title: string }) => <div data-testid={title === "目标与实际负载" ? "load-trend" : "plot"} /> }));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({
     presentation,
@@ -51,6 +59,10 @@ vi.mock("../src/ResultDashboard", () => ({
   ),
 }));
 
+beforeAll(async () => {
+  // Keep the lazy result module's first load outside the navigation assertions.
+  await import("../src/ResultDashboard");
+});
 beforeEach(() => {
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.stubGlobal(
@@ -259,7 +271,7 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
-  it("opens full results from the desk without scene reads and preserves the statistics query across diagnostics", async () => {
+  it("opens full results with shared load sampling but no detail reads and preserves the statistics query across diagnostics", async () => {
     const view = app(
       "/runs/run?panel=results&trial=trial&window=last30s&view=means",
     );
@@ -270,10 +282,26 @@ describe("desk diagnostics and detail routes", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(
-      view.fetch.mock.calls.some(([url]) =>
-        /\/(requests|series)$/.test(url.pathname),
-      ),
+      view.fetch.mock.calls.some(([url]) => /\/requests$/.test(url.pathname)),
     ).toBe(false);
+    await waitFor(() =>
+      expect(
+        new Set(
+          view.fetch.mock.calls
+            .filter(([url]) => url.pathname.endsWith("/series"))
+            .map(([url]) => url.searchParams.get("metric")),
+        ),
+      ).toEqual(
+        new Set([
+          "actual_in_flight_concurrency",
+          "workload_completion",
+          "offered_rps",
+          "pre_output_concurrency",
+          "output_concurrency",
+          "completed_rps",
+        ]),
+      ),
+    );
     expect(
       (screen.getByRole("combobox", { name: "高亮轮次" }) as HTMLSelectElement)
         .value,
@@ -352,6 +380,7 @@ describe("desk diagnostics and detail routes", () => {
     const option = await screen.findByRole("option", { name: "最后 30 秒" });
     expect(option.getAttribute("value")).toBe("last30s");
     expect(screen.queryByTestId("plot")).toBeNull();
+    expect(screen.getByTestId("load-trend")).toBeTruthy();
     const before = view.fetch.mock.calls.length;
     fireEvent.change(screen.getByRole("combobox", { name: "统计范围" }), {
       target: { value: "last30s" },
@@ -398,6 +427,7 @@ describe("desk diagnostics and detail routes", () => {
     fireEvent.click(screen.getByRole("tab", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
     expect(screen.queryByTestId("plot")).toBeNull();
+    expect(screen.getByTestId("load-trend")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "压测现场" }));
     await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(7));
     expect(view.container.querySelector("iframe")).toBeNull();
@@ -484,6 +514,10 @@ describe("desk diagnostics and detail routes", () => {
         "workload_completion",
         "actual_in_flight_concurrency",
         "input_tokens",
+        "offered_rps",
+        "pre_output_concurrency",
+        "output_concurrency",
+        "completed_rps",
       ]),
     );
     fireEvent.click(screen.getByRole("button", { name: "暂停更新" }));

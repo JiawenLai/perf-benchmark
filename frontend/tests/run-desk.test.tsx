@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -15,7 +15,7 @@ import Run from "../src/pages/Run";
 import RunDetail from "../src/pages/RunDetail";
 
 vi.mock("../src/Plot", () => ({
-  default: () => <div data-testid="time-plot" />,
+  default: ({ title }: { title: string }) => <div data-testid={title === "目标与实际负载" ? "load-trend" : "time-plot"} />,
 }));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({
@@ -57,6 +57,10 @@ vi.mock("../src/ResultDashboard", () => ({
 }));
 
 const clients: QueryClient[] = [];
+beforeAll(async () => {
+  // Navigation tests exercise rendering and data scope, not lazy module loading latency.
+  await import("../src/ResultDashboard");
+});
 afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
@@ -274,7 +278,10 @@ describe("single-page benchmark desk", () => {
         "aria-selected",
         "true",
       );
-      expect(view.urls("series")).toHaveLength(0);
+      await waitFor(() => expect(view.urls("series")).toHaveLength(6));
+      expect(
+        screen.getByRole("region", { name: "负载与响应" }),
+      ).toBeInTheDocument();
       expect(view.urls("requests")).toHaveLength(0);
       expect(
         screen.getByRole("region", { name: "请求与资源诊断摘要" }),
@@ -298,7 +305,7 @@ describe("single-page benchmark desk", () => {
         "true",
       );
       expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
-      expect(view.urls("series")).toHaveLength(7);
+      expect(view.urls("series")).toHaveLength(11);
       expect(view.urls("stages")).toHaveLength(0);
       expect(
         new Set(
@@ -313,6 +320,10 @@ describe("single-page benchmark desk", () => {
           "workload_completion",
           "actual_in_flight_concurrency",
           "input_tokens",
+          "offered_rps",
+          "pre_output_concurrency",
+          "output_concurrency",
+          "completed_rps",
         ]),
       );
       expect(
@@ -423,7 +434,18 @@ describe("single-page benchmark desk", () => {
     expect(
       screen.queryByRole("region", { name: "请求与资源诊断摘要" }),
     ).not.toBeInTheDocument();
-    expect(view.urls("series")).toHaveLength(0);
+    expect(
+      new Set(view.urls("series").map((url) => url.searchParams.get("metric"))),
+    ).toEqual(
+      new Set([
+        "actual_in_flight_concurrency",
+        "workload_completion",
+        "offered_rps",
+        "pre_output_concurrency",
+        "output_concurrency",
+        "completed_rps",
+      ]),
+    );
     fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
     await screen.findByTestId("result-overview");
     const before = view.fetch.mock.calls.length;

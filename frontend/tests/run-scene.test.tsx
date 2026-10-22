@@ -14,18 +14,18 @@ import RunScene from "../src/RunScene";
 import { SceneMetricPreview } from "../src/SceneCharts";
 import type { Row } from "../src/api";
 import { metricLabel, reasonLabel } from "../src/labels";
-import type { ScenePlayhead } from "../src/Plot";
+import type { SceneObservation } from "../src/Plot";
 
 const plot = vi.hoisted(() => vi.fn());
-const playback = vi.hoisted(() => ({
-  initial: undefined as ScenePlayhead | undefined,
-  update: undefined as ((value: ScenePlayhead | undefined) => void) | undefined,
+const sampling = vi.hoisted(() => ({
+  initial: undefined as SceneObservation | undefined,
+  update: undefined as ((value: SceneObservation | undefined) => void) | undefined,
 }));
-vi.mock("../src/ScenePlayback", () => ({
-  useScenePlayback: () => {
-    const [playhead, setPlayhead] = useState(playback.initial);
-    playback.update = setPlayhead;
-    return { ref: { current: null }, playhead, panel: <div>回放控制</div> };
+vi.mock("../src/SceneLoadView", () => ({
+  useSceneLoadView: () => {
+    const [observation, setObservation] = useState(sampling.initial);
+    sampling.update = setObservation;
+    return { ref: { current: null }, observation, panel: <div>实测负载</div> };
   },
 }));
 vi.mock("../src/Plot", () => ({
@@ -48,8 +48,8 @@ vi.mock("../src/Plot", () => ({
 }));
 const clients: QueryClient[] = [];
 beforeEach(() => {
-  playback.initial = undefined;
-  playback.update = undefined;
+  sampling.initial = undefined;
+  sampling.update = undefined;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -95,11 +95,11 @@ function app(
     selected?: string;
     metrics?: Row[];
     preview?: boolean;
-    playhead?: ScenePlayhead;
+    observation?: SceneObservation;
     seriesFetch?: (url: URL, signal?: AbortSignal) => Promise<Response>;
   } = {},
 ) {
-  playback.initial = options.playhead;
+  sampling.initial = options.observation;
   const read = vi.fn(async (input: URL, init?: RequestInit) =>
     options.seriesFetch
       ? options.seriesFetch(input, init?.signal ?? undefined)
@@ -513,7 +513,7 @@ describe("测试过程多指标监控", () => {
     expect(ttft[0].value).toBe(1.25);
     expect(ttft[0].unit).toBe("s");
   });
-  it("reveals saved history only at recorded bucket boundaries without requesting cursor frames", async () => {
+  it("keeps complete curves while showing only recorded current bucket values without extra requests", async () => {
     const facts = [
       {
         series: "first-am",
@@ -550,15 +550,13 @@ describe("测试过程多指标监控", () => {
         reason: "non_streaming_response",
       },
     ];
-    const head: ScenePlayhead = {
-      mode: "replay",
+    const head: SceneObservation = {
       at: 5000,
       from: 0,
       to: 40000,
-      playing: true,
     };
     const view = app({
-      playhead: head,
+      observation: head,
       seriesFetch: async (url) =>
         new Response(
           JSON.stringify({
@@ -572,24 +570,24 @@ describe("测试过程多指标监控", () => {
         .filter(([props]) => props.title === metricLabel("ttft"))
         .at(-1)![0].rows;
     const first = lastRows();
-    expect(first.map((row: Row) => row.time)).toEqual([0]);
+    expect(first.map((row: Row) => row.time)).toEqual([0, 10000, 30000]);
     expect(
       screen.getByRole("group", { name: metricLabel("ttft") + "游标采样值" })
         .textContent,
     ).toContain("1,000");
-    act(() => playback.update?.({ ...head, at: 5200 }));
+    act(() => sampling.update?.({ ...head, at: 5200 }));
     expect(lastRows()).toBe(first);
     expect(view.read).toHaveBeenCalledTimes(6);
-    act(() => playback.update?.({ ...head, at: 15000 }));
-    expect(lastRows().map((row: Row) => row.time)).toEqual([0, 10000]);
+    act(() => sampling.update?.({ ...head, at: 15000 }));
+    expect(lastRows()).toBe(first);
     const values = screen.getByRole("group", {
       name: metricLabel("ttft") + "游标采样值",
     });
     expect(values.textContent).toContain("0 ms");
-    act(() => playback.update?.({ ...head, at: 25000 }));
+    act(() => sampling.update?.({ ...head, at: 25000 }));
     expect(values.textContent).toContain("该 10 秒桶无记录");
-    expect(lastRows().map((row: Row) => row.time)).toEqual([0, 10000]);
-    act(() => playback.update?.({ ...head, at: 35000 }));
+    expect(lastRows()).toBe(first);
+    act(() => sampling.update?.({ ...head, at: 35000 }));
     expect(within(values).getByText("N/A").getAttribute("title")).toBe(
       reasonLabel("non_streaming_response"),
     );
@@ -625,7 +623,7 @@ describe("测试过程多指标监控", () => {
       },
     ];
     app({
-      playhead: { mode: "live", at: 5000, from: 0, to: 20000, playing: true },
+      observation: { at: 5000, from: 0, to: 20000 },
       seriesFetch: async (url) =>
         new Response(
           JSON.stringify({
@@ -640,9 +638,9 @@ describe("测试过程多指标监控", () => {
         .at(-1)![0];
     expect(latest().rows).toHaveLength(2);
     const complete = latest().rows;
-    act(() => playback.update?.(undefined));
+    act(() => sampling.update?.(undefined));
     expect(latest().rows).toBe(complete);
-    expect(latest().playhead).toBeUndefined();
+    expect(latest().observation).toBeUndefined();
     expect(
       screen.queryByRole("group", { name: metricLabel("ttft") + "游标采样值" }),
     ).toBeNull();
