@@ -69,7 +69,8 @@ def main() -> None:
                 records = [record for record in json.load(file)["records"] if not record["probe"]]
             success = [record for record in records if record["status"] == 200 and record["content_ms"]]
             gaps = [b - a for record in success for a, b in zip(record["content_ms"], record["content_ms"][1:])]
-            mean = lambda values: sum(values) / len(values) if values else None
+            def mean(values):
+                return sum(values) / len(values) if values else None
             run["server_send_means_ms"] = {"first": mean([r["content_ms"][0] for r in success]), "last": mean([r["content_ms"][-1] for r in success]), "json": mean([r["last_json_ms"] for r in success]), "done": mean([r["done_ms"] for r in success]), "content_gap": mean(gaps)}
             run["workload_verified_from_ledger"] = bool(records) and all(r["prompt"].split() == ["A"] * 32 and r["requested_tokens"] == 8 and r["stream"] == run["stream"] for r in records)
         runs.append(run)

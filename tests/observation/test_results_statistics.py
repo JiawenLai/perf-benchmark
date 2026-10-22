@@ -5,7 +5,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from perf_benchmark.app.results import create_app
 from perf_benchmark.core.models import MetricWindowMeasurement
 from perf_benchmark.pipeline.contracts.results import MetricPoint
-from tests.observation.test_results_service import BASE, MONO, store
+from tests.observation.test_results_service import BASE, MONO, store as store
 
 
 async def test_statistics_windows_means_and_time_range_are_independent(store):

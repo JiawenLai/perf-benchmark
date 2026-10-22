@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pyarrow as pa
 import pytest
 import yaml
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import LoaderContext, NormalizationContext, SelectorContext
 from perf_benchmark.pipeline.contracts.normalization import NORMALIZED_SCHEMA, TurnDraft
-from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN, LoaderHost
+from perf_benchmark.pipeline.preparation.datasets import LoaderHost
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.preparation.streaming import NormalizationHost, SelectorHost
 from perf_benchmark.plugins import create_registry
