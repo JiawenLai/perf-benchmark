@@ -218,6 +218,12 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert overall[("prefill_throughput", "hm")].value == 200.0
     assert overall[("ttft", "tm")].value == 0.1
     assert overall[("workload_rps", "value")].value == pytest.approx(1 / 0.350000001)
+    for name in ("prefix_cache_query_tokens", "prefix_cache_hit_tokens", "prefix_cache_hit_rate"):
+        missing = overall[(name, "value")]
+        assert missing.availability == "unavailable"
+        assert missing.unavailable_reason == "prefix_cache_not_configured"
+        assert missing.value is None
+        assert missing.formula_version == "standard-window-v12"
     for window in trial.measurements.metric_windows:
         if window.window.startswith("timeline:") or window.availability != "available":
             continue
@@ -229,6 +235,13 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
                     and point.metric == "workload_rps" and point.statistic == "value")
         completed_in_window = int(window.start_ns <= 1_350_000_000 < window.end_ns)
         assert rate.value * duration.value == pytest.approx(completed_in_window)
+        prefix = next(point for point in points if point.window == window.window
+                      and point.metric == "prefix_cache_hit_rate" and point.statistic == "value")
+        assert prefix.availability == "unavailable" and prefix.value is None
+        assert prefix.unavailable_reason == (
+            "prefix_cache_not_configured" if window.window == "overall"
+            else "prefix_cache_overall_window_only"
+        )
     assert trial.measurements.diagnostics["itl_contract"] == ("output_event_interval")
     assert overall[("goodput_rate", "value")].unavailable_reason == "slo_not_configured"
 

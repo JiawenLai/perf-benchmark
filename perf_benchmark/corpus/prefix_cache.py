@@ -1,10 +1,12 @@
-"""Offline delta of saved vLLM prefix-cache token counters.
+"""Delta of saved vLLM prefix-cache token counters.
 
 ``dataset generate`` does not call this module and it does not scrape Prometheus.
 Pass two ``/metrics`` text snapshots taken around a sequential run, then compare
 the delta with the manifest's ``theoretical_prefix_hit_rate``. Timestamped samples
-use the last scrape before the measured window as the baseline. The counters are
-service observations; they are not a second definition of the synthetic rate.
+use the last scrape before the measured window as the baseline. A run observer may
+pass those samples; this module still does not scrape, persist metrics, or redefine
+usage ``token_cache_*``. The counters are service observations, not a second
+definition of the synthetic rate.
 """
 
 import math

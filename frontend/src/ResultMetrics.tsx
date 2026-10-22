@@ -188,7 +188,8 @@ const GROUPS = [
   {
     id: "cache",
     label: "Token 缓存",
-    description: "缓存用量、命中率与可观测覆盖分别展示。",
+    description:
+      "usage 缓存与 vLLM Prometheus 测量窗口差分分开显示；观测失败标为不可用。",
     sections: [
       {
         label: "缓存用量",
@@ -212,6 +213,14 @@ const GROUPS = [
         metrics: [
           "token_cache_observable_requests",
           "token_cache_observation_rate",
+        ],
+      },
+      {
+        label: "vLLM 前缀缓存",
+        metrics: [
+          "prefix_cache_query_tokens",
+          "prefix_cache_hit_tokens",
+          "prefix_cache_hit_rate",
         ],
       },
     ],

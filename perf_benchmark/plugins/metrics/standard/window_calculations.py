@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from perf_benchmark.integrations.prefix_cache_observation import (
+    NOT_CONFIGURED,
+    OVERALL_ONLY,
+    SOURCE,
+    ZERO_QUERIES,
+)
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
@@ -354,6 +360,38 @@ class WindowCalculations:
                 goodput_missing_required_metric=goodput_missing,
             )
         self._window_diagnostics[window.name] = diagnostics
+        points.extend(self._prefix_cache_points(trial_id, window.name))
+        return points
+
+    def _prefix_cache_points(self, trial_id: str, window: str) -> list[MetricPoint]:
+        names = (
+            ("prefix_cache_query_tokens", "query_tokens"),
+            ("prefix_cache_hit_tokens", "hit_tokens"),
+            ("prefix_cache_hit_rate", "hit_rate"),
+        )
+        observation = getattr(self, "_prefix_cache", None)
+        if window != "overall":
+            reason = OVERALL_ONLY
+        elif observation is None:
+            reason = NOT_CONFIGURED
+        elif observation.reason:
+            reason = observation.reason
+        else:
+            reason = None
+        points = []
+        for metric, key in names:
+            value = None if reason is not None else getattr(observation, key)
+            if reason is None and metric == "prefix_cache_hit_rate" and value is None:
+                points.append(self._point(
+                    trial_id, window, metric, "value", None, "unavailable", ZERO_QUERIES, None,
+                ))
+                continue
+            points.append(self._point(
+                trial_id, window, metric, "value", value,
+                "unavailable" if reason is not None or value is None else "available",
+                reason if reason is not None or value is None else None,
+                SOURCE if reason is None and value is not None else None,
+            ))
         return points
 
     def _flow_counts(self, trial_id, start, end):

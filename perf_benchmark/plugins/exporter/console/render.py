@@ -85,6 +85,9 @@ _OPERATIONAL_METRICS = (
     "token_cache_observation_rate",
     "token_cache_request_hit_rate",
     "token_cache_token_hit_rate",
+    "prefix_cache_query_tokens",
+    "prefix_cache_hit_tokens",
+    "prefix_cache_hit_rate",
     "successful_concurrency",
     "actual_in_flight_concurrency",
     "actual_active_sessions",
@@ -144,6 +147,9 @@ _LABEL_OVERRIDES = {
     "e2e": "E2EL",
     "session_first_turn_ttft": "Session first-turn TTFT",
     "session_subsequent_turn_ttft": "Session subsequent-turn TTFT",
+    "prefix_cache_query_tokens": "Prefix cache query tokens",
+    "prefix_cache_hit_tokens": "Prefix cache hit tokens",
+    "prefix_cache_hit_rate": "Prefix cache hit rate",
 }
 
 

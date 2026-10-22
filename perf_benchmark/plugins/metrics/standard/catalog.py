@@ -101,6 +101,10 @@ def _definitions() -> tuple[MetricDefinition, ...]:
         MetricDefinition("token_cache_observation_rate", "ratio", scalar),
         MetricDefinition("token_cache_request_hit_rate", "ratio", scalar),
         MetricDefinition("token_cache_token_hit_rate", "ratio", scalar),
+        # vLLM Prometheus measured-window counters. Not usage token_cache_*.
+        MetricDefinition("prefix_cache_query_tokens", "tokens", scalar),
+        MetricDefinition("prefix_cache_hit_tokens", "tokens", scalar),
+        MetricDefinition("prefix_cache_hit_rate", "ratio", scalar),
         MetricDefinition("successful_concurrency", "requests", scalar),
         MetricDefinition("actual_in_flight_concurrency", "requests", scalar),
         MetricDefinition("actual_active_sessions", "sessions", scalar),

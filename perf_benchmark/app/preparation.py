@@ -9,6 +9,7 @@ from perf_benchmark.core.models import Trial, freeze_snapshot, thaw_snapshot
 from perf_benchmark.core.profiles import Continuation, GENERATION_KEYS
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.context import ExecutorContext
+from perf_benchmark.integrations.prefix_cache_observation import capture_baseline
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan
 from perf_benchmark.pipeline.contracts.preparation import PreparationFact
 from perf_benchmark.pipeline.preparation.streaming import DatasetExhausted
@@ -63,6 +64,7 @@ class ServicePreparation:
         completed = 0
         attempted = 0
         runtime = None
+        base = headers = None
         try:
             async with asyncio.timeout(settings.get("timeout_seconds", 60)):
                 sessions = corpus.warmup_sessions(Trial(id=trial.id), count)
@@ -125,6 +127,20 @@ class ServicePreparation:
         finally:
             if runtime is not None:
                 await runtime.close()
+        # Exclusive vLLM preparation is the observation gate. The scrape is after
+        # warmup and before the formal Trial, on the perf_counter_ns clock.
+        if settings.get("adapter") == "vllm":
+            try:
+                await asyncio.to_thread(
+                    capture_baseline, trial.id, base, headers,
+                    settings.get("timeout_seconds", 60), bool(target.get("verify_ssl", False)),
+                )
+            except asyncio.CancelledError as exc:
+                fact = PreparationFact(
+                    settings["adapter"], count, completed, "salt_sent_backend_unverified",
+                    failure_reason=cancellation.reason or "cancelled",
+                )
+                raise PreparationCancelled(fact) from exc
         return PreparationFact(settings["adapter"], count, completed, "salt_sent_backend_unverified")
 
 

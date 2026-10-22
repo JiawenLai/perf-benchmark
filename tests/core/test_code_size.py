@@ -33,7 +33,9 @@ NON_CORE = {
          "integrations/diagnostic_queries.py",  # Concrete bounded Prometheus projections; no Run lifecycle.
          "app/nsight.py", "app/results/observation.py",
          "app/results/monitor.py",  # Fixed Prometheus diagnostic previews; no execution or formal metrics.
-         "app/evidence.py", "app/preparation.py"),
+         "app/evidence.py", "app/preparation.py",
+         # vLLM /metrics window scrape. Calls the corpus counter window; no formula or Run status.
+         "integrations/prefix_cache_observation.py"),
     ),
     "hook": (
         "Concrete Hooks, plus background-call deadline parsing and the bounded await",
@@ -44,7 +46,7 @@ NON_CORE = {
         "Independent offline dataset tools, outside the Run execution lifecycle",
         ("corpus/__init__.py", "corpus/cache.py", "corpus/common.py", "corpus/compare.py", "corpus/generation.py",
          "corpus/inspect.py",
-         "corpus/prefix_cache.py",  # Offline vLLM prefix-cache counter delta; no scrape, Run, or Observation.
+         "corpus/prefix_cache.py",  # Pure vLLM prefix-cache counter window. No scrape and no result lifecycle.
          "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py", "corpus/synthetic.py",
          "corpus/text_workloads.py",  # Offline embedding/rerank inputs; no Run lifecycle or formal metrics.
          "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",

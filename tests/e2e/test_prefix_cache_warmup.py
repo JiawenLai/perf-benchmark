@@ -34,12 +34,27 @@ def _record(samples, queries, hits):
     samples.append((perf_counter_ns(), _exposition(queries, hits)))
 
 
-async def _mock_vllm(samples):
-    counters = {"queries": 0, "hits": 0}
+def _legacy(queries, hits):
+    return (
+        "# TYPE vllm:gpu_prefix_cache_hits_total counter\n"
+        f'vllm:gpu_prefix_cache_hits_total{{engine="0"}} {hits}\n'
+        "# TYPE vllm:gpu_prefix_cache_queries_total counter\n"
+        f'vllm:gpu_prefix_cache_queries_total{{engine="0"}} {queries}\n'
+    )
+
+
+async def _mock_vllm(samples, *, metrics_status=200, legacy=False):
+    counters = {"queries": 0, "hits": 0, "scrapes": 0}
     seen = []
 
     async def metrics(_request):
-        return web.Response(text=_exposition(counters["queries"], counters["hits"]))
+        counters["scrapes"] += 1
+        if metrics_status != 200:
+            return web.Response(status=metrics_status, text="unavailable")
+        text = _legacy(counters["queries"], counters["hits"]) if legacy else _exposition(
+            counters["queries"], counters["hits"],
+        )
+        return web.Response(text=text)
 
     async def models(_request):
         return web.json_response({"data": [{"id": "mock"}]})
@@ -65,7 +80,7 @@ async def _mock_vllm(samples):
     app.router.add_post("/v1/chat/completions", complete)
     server = TestServer(app)
     await server.start_server()
-    return server, seen
+    return server, seen, counters
 
 
 def _dataset(path):
@@ -82,7 +97,7 @@ def _dataset(path):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def _config(source, base_url, database, warmup_requests):
+def _config(source, base_url, database, warmup_requests, adapter="vllm"):
     config = {
         "name": "prefix-cache-window",
         "logging": {"level": "WARNING", "stream": "stderr"},
@@ -127,7 +142,7 @@ def _config(source, base_url, database, warmup_requests):
         config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
         config["application"] = {
             "preparation": {
-                "adapter": "vllm",
+                "adapter": adapter,
                 "exclusive": True,
                 "warmup_requests": warmup_requests,
             },
@@ -158,7 +173,7 @@ async def test_explicit_zero_warmup_requests_matches_tip(tmp_path):
     source, database = root / "prompts.jsonl", root / "run.sqlite"
     _dataset(source)
     samples = []
-    server, seen = await _mock_vllm(samples)
+    server, seen, counters = await _mock_vllm(samples)
     _record(samples, 0, 0)
     try:
         config = _config(source, str(server.make_url("")).rstrip("/"), database, 0)
@@ -167,6 +182,7 @@ async def test_explicit_zero_warmup_requests_matches_tip(tmp_path):
     finally:
         await server.close()
     assert seen == []
+    assert counters["scrapes"] == 0
     assert samples == [(samples[0][0], _exposition(0, 0))]
     assert not database.exists()
 
@@ -182,7 +198,7 @@ async def _assert_measured_window(root, warmup_requests):
     source, database = root / "prompts.jsonl", root / "run.sqlite"
     _dataset(source)
     samples = []
-    server, seen = await _mock_vllm(samples)
+    server, seen, counters = await _mock_vllm(samples)
     _record(samples, 0, 0)
     try:
         config = _config(source, str(server.make_url("")).rstrip("/"), database, warmup_requests)
@@ -224,5 +240,115 @@ async def _assert_measured_window(root, warmup_requests):
     if warmup_requests:
         assert whole_run["query_tokens"] == measured_queries + PROMPT_TOKENS * warmup_requests
         assert window["query_tokens"] != whole_run["query_tokens"]
+        assert counters["scrapes"] >= 2
     else:
         assert window == whole_run
+        assert counters["scrapes"] == 0
+    _assert_published_prefix(
+        run, database, metrics,
+        available=bool(warmup_requests),
+        queries=measured_queries,
+        hits=measured_hits,
+    )
+
+
+def _assert_published_prefix(run, database, metrics, *, available, queries, hits):
+    reader = SQLiteResultReader(database)
+    trial_id = reader.trials(run.id)[0]["trial_id"]
+    stored = reader.metric_points(run.id, scope="trial", scope_id=trial_id, window="overall")
+    api = {
+        item["metric"]: item for item in metrics["items"]
+        if item["scope"] == "trial" and item["statistic"] == "value"
+        and item["metric"].startswith("prefix_cache_")
+    }
+    names = ("prefix_cache_query_tokens", "prefix_cache_hit_tokens", "prefix_cache_hit_rate")
+    assert set(api) == set(names)
+    usage = stored["total_cached_tokens"]
+    assert usage["availability"] == "unavailable"
+    assert stored["token_cache_token_hit_rate"]["source"] != "vllm_prometheus"
+    for name in names:
+        point, row = stored[name], api[name]
+        assert point["formula_version"] == row["formula_version"] == "standard-window-v12"
+        if not available:
+            assert point["availability"] == row["availability"] == "unavailable"
+            assert point["unavailable_reason"] == row["reason"] == "prefix_cache_not_configured"
+            assert point["statistics"]["value"] is None and row["value"] is None
+            continue
+        if name == "prefix_cache_hit_rate":
+            assert point["statistics"]["value"] == row["value"] == hits / queries
+        else:
+            expected = queries if name.endswith("query_tokens") else hits
+            assert point["statistics"]["value"] == row["value"] == expected
+        assert point["availability"] == row["availability"] == "available"
+        assert point["source"] == row["source"] == "vllm_prometheus"
+        assert point["unavailable_reason"] is None and row["reason"] is None
+
+
+async def _run_unavailable(tmp_path, *, metrics_status=200, legacy=False, skip_baseline=False, adapter="vllm"):
+    root = tmp_path / "unavailable"
+    root.mkdir()
+    source, database = root / "prompts.jsonl", root / "run.sqlite"
+    _dataset(source)
+    samples = []
+    server, _seen, counters = await _mock_vllm(samples, metrics_status=metrics_status, legacy=legacy)
+    if skip_baseline:
+        from perf_benchmark.integrations.prefix_cache_observation import PrefixCacheWatch
+        original = PrefixCacheWatch.scrape
+        calls = {"n": 0}
+
+        def scrape(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return
+            original(self)
+
+        PrefixCacheWatch.scrape = scrape
+    try:
+        config = _config(source, str(server.make_url("")).rstrip("/"), database, 2, adapter=adapter)
+        run = await execute_config(config, root)
+    finally:
+        if skip_baseline:
+            PrefixCacheWatch.scrape = original
+        await server.close()
+    assert run.status == "succeeded"
+    _listed, _detail, _requests, metrics = await _runs_view(root, run.id)
+    reader = SQLiteResultReader(database)
+    trial_id = reader.trials(run.id)[0]["trial_id"]
+    stored = reader.metric_points(run.id, scope="trial", scope_id=trial_id, window="overall")
+    return run, stored, metrics, counters
+
+
+def _assert_unavailable(stored, metrics, reason):
+    api = {
+        item["metric"]: item for item in metrics["items"]
+        if item["scope"] == "trial" and item["statistic"] == "value"
+        and item["metric"].startswith("prefix_cache_")
+    }
+    for name in ("prefix_cache_query_tokens", "prefix_cache_hit_tokens", "prefix_cache_hit_rate"):
+        point, row = stored[name], api[name]
+        assert point["availability"] == row["availability"] == "unavailable"
+        assert point["unavailable_reason"] == row["reason"] == reason
+        assert point["statistics"]["value"] is None and row["value"] is None
+
+
+async def test_missing_baseline_scrape_stays_unavailable(tmp_path):
+    _run, stored, metrics, _counters = await _run_unavailable(tmp_path, skip_baseline=True)
+    _assert_unavailable(stored, metrics, "prefix_cache_baseline_missing")
+
+
+async def test_metrics_http_failure_stays_unavailable(tmp_path):
+    _run, stored, metrics, counters = await _run_unavailable(tmp_path, metrics_status=500)
+    assert counters["scrapes"] >= 1
+    _assert_unavailable(stored, metrics, "prefix_cache_metrics_http_failed")
+
+
+async def test_legacy_block_counters_stay_unavailable(tmp_path):
+    _run, stored, metrics, counters = await _run_unavailable(tmp_path, legacy=True)
+    assert counters["scrapes"] >= 2
+    _assert_unavailable(stored, metrics, "prefix_cache_legacy_block_counters")
+
+
+async def test_sglang_preparation_does_not_scrape_vllm_counters(tmp_path):
+    _run, stored, metrics, counters = await _run_unavailable(tmp_path, adapter="sglang")
+    assert counters["scrapes"] == 0
+    _assert_unavailable(stored, metrics, "prefix_cache_not_configured")

@@ -397,6 +397,12 @@ export default function ResultDashboard({
             label: "可观测覆盖",
             color: RESULT_COLORS[4],
           },
+          {
+            metric: "prefix_cache_hit_rate",
+            statistic: "value",
+            label: "Prometheus 命中率",
+            color: RESULT_COLORS[1],
+          },
         ],
         "bars",
       ),

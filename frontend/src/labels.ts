@@ -82,6 +82,9 @@ const metrics: Record<string, string> = {
   token_cache_observation_rate: "token 缓存可观测比例",
   token_cache_request_hit_rate: "请求的 token 缓存命中率",
   token_cache_token_hit_rate: "输入 token 缓存命中率",
+  prefix_cache_query_tokens: "vLLM 前缀缓存查询 token 数",
+  prefix_cache_hit_tokens: "vLLM 前缀缓存命中 token 数",
+  prefix_cache_hit_rate: "vLLM 前缀缓存命中率",
 };
 
 const help: Record<string, string> = {
@@ -102,6 +105,12 @@ const help: Record<string, string> = {
     "根据服务用量与接收事件数估算，不能还原单个事件的真实 token 数。",
   speculative_acceptance_proxy:
     "客户端代理估算；没有服务端逐 token 证据时不能当作真实接受率。",
+  prefix_cache_query_tokens:
+    "正式测量窗口内 vLLM Prometheus prefix_cache_queries 的增量，不含 warmup。来源 vllm_prometheus，不是 usage 的 token_cache，也不是 manifest 的 theoretical_prefix_hit_rate。",
+  prefix_cache_hit_tokens:
+    "正式测量窗口内 vLLM Prometheus prefix_cache_hits 的增量，不含 warmup。来源 vllm_prometheus，不是 usage 的 cached token。",
+  prefix_cache_hit_rate:
+    "测量窗口内命中 token / 查询 token。查询增量为 0 时不可用，不记成 0。与 token_cache_token_hit_rate 和 theoretical_prefix_hit_rate 不是同一个数。",
 };
 
 const statistics: Record<string, string> = {
@@ -183,6 +192,21 @@ const reasons: Record<string, string> = {
   no_output_events: "未收到有效输出，无法计算",
   unbounded_by_scheduler: "本轮未设置并发上限，无法划定稳定并发时段",
   unknown: "未取得相关信息",
+  prefix_cache_not_configured: "未配置 vLLM prefix cache 观测",
+  prefix_cache_endpoint_missing: "服务未提供 /metrics",
+  prefix_cache_metrics_http_failed: "抓取 /metrics 失败",
+  prefix_cache_parse_failed: "无法解析 /metrics 中的 prefix cache 计数",
+  prefix_cache_baseline_missing: "测量窗口开始前没有 /metrics 采样",
+  prefix_cache_window_sample_missing: "测量窗口内没有 /metrics 采样",
+  prefix_cache_legacy_block_counters:
+    "旧版 GPU prefix cache 计数单位是 block，不能当作 token",
+  prefix_cache_series_mismatch: "两次 /metrics 的 prefix cache 序列不一致",
+  prefix_cache_counter_reset: "prefix cache 计数器回退",
+  prefix_cache_hits_without_queries: "命中增加但查询没有增加",
+  prefix_cache_counters_missing: "/metrics 中没有 vLLM prefix cache token 计数",
+  prefix_cache_observation_failed: "prefix cache 观测失败",
+  prefix_cache_zero_queries: "查询 token 增量为 0，命中率无定义",
+  prefix_cache_overall_window_only: "该指标只统计整个正式测量窗口",
 };
 
 const fields: Record<string, string> = {

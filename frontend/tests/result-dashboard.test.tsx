@@ -443,9 +443,15 @@ describe("final result dashboard", () => {
     const chart = JSON.parse(
       within(card).getByTestId("dashboard-chart").getAttribute("data-figure")!,
     );
-    expect(chart.data.map((trace: { y: unknown }) => trace.y)).toEqual([
-      [null],
-      [0],
+    expect(
+      chart.data.map((trace: { name: string; y: unknown }) => [
+        trace.name,
+        trace.y,
+      ]),
+    ).toEqual([
+      ["输入 Token 命中率", [null]],
+      ["可观测覆盖", [0]],
+      ["Prometheus 命中率", [null]],
     ]);
   });
 });

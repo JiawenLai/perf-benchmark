@@ -138,6 +138,38 @@ token counter 差分。使用 `prometheus-client` 的标准文本解析器处理
 [agentx-harness#57](https://github.com/SemiAnalysisAI/agentx-harness/pull/57)
 `0ba8193fa812a3348a3b220232be9f6e6f3c4836`。
 
+正式 Run 在 Trial 可以观测 vLLM Prometheus prefix cache 时接上这条窗口差分。条件是
+`application.preparation.adapter: vllm` 且 `exclusive: true`（独占 vLLM 准备；同一准备入口
+还要求 Executor `cache_salt_enabled: true`，见[实验、质量关联与交互入口](experiments-and-control.md)）。
+每个 Trial 在 warmup 结束、正式流量开始前抓取一次带时间戳的服务 `/metrics`，指标收尾再抓一次，
+对正式测量窗口调用已有的 `prefix_cache_counter_window`。基线仍是窗口开始前的最后一次采样，
+warmup 留在基线里，差分只覆盖正式测量窗口，对齐
+[agentx-harness#57](https://github.com/SemiAnalysisAI/agentx-harness/pull/57)
+`0ba8193fa812a3348a3b220232be9f6e6f3c4836`。
+
+落盘的是三个 Trial overall 标量：`prefix_cache_query_tokens`、`prefix_cache_hit_tokens`
+和 `prefix_cache_hit_rate`（命中 token / 查询 token）。可用时来源为 `vllm_prometheus`。
+它们写入 SQLite，由 `GET /api/runs/{id}/metrics` 读出，并显示在工作台 `#/runs`。
+这三项只写 overall；其他窗口的 `unavailable_reason` 为 `prefix_cache_overall_window_only`。
+查询增量为 0 时命中率无定义，该项 `availability` 为 `unavailable`，reason 为
+`prefix_cache_zero_queries`，不记成 0；查询与命中 token 数仍按实测差分写入。
+
+抓取、解析、窗口或 counter 失败时，三项的 `availability` 均为 `unavailable`，并带稳定的
+`unavailable_reason`。抓取失败为 `prefix_cache_metrics_http_failed`；解析失败为
+`prefix_cache_parse_failed` 或 `prefix_cache_counters_missing`；窗口缺少采样为
+`prefix_cache_baseline_missing` 或 `prefix_cache_window_sample_missing`；正式窗口没有起点时为
+`measurement_window_unavailable`；counter 不能按 token 差分时为
+`prefix_cache_legacy_block_counters`、`prefix_cache_series_mismatch`、
+`prefix_cache_counter_reset` 或 `prefix_cache_hits_without_queries`；其余观测异常为
+`prefix_cache_observation_failed`。这些失败只留下不可用，不把本来成功的 Trial 或 Run
+标成失败或取消，也不把没有算出的差分写成 0。没有 preparation、适配器不是 vLLM，或服务没有
+`/metrics` 时，同样三项不可用：前两种原因为 `prefix_cache_not_configured`，缺少 `/metrics`
+（没有地址或 HTTP 404）为 `prefix_cache_endpoint_missing`。
+
+三处来源保持分开。这里的 Prometheus 测量窗口来源是 `vllm_prometheus`。请求 usage 的
+`token_cache_*` 与 `total_cached_tokens` 是另一组用量。manifest 的 `theoretical_prefix_hit_rate`
+是生成时由整数 PrefixLen 重算的采样比例。三者分母和采样边界不同，只并列查看。
+
 两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
 当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
 记录 input_length_unit，exact_input_lengths=false。原有 random 模式继续按完整模板

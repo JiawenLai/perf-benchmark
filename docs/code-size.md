@@ -20,8 +20,10 @@ Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均
 `corpus/rust/src/lib.rs` 只负责 Run 外的生产 Trace hash 正文生成，按离线 corpus 职责计入 corpus；
 `corpus/cache.py` 只复用 `dataset generate` 离线产物，不管理 Run 的结果或请求执行生命周期，按 corpus 计入；
 `corpus/synthetic.py` 实现 Run 外的 string/tokenid 合成算法与长度分布，按 corpus 计入。
-`corpus/prefix_cache.py` 只解析调用方保存的 Prometheus 文本，计算 vLLM prefix cache counter 差分；
-它不发起采集、不参与 `dataset generate`，也不进入 Run、Observation 或正式指标。
+`corpus/prefix_cache.py` 只解析调用方传入的 Prometheus 文本，计算 vLLM prefix cache counter 差分；
+它不发起采集、不参与 `dataset generate`，也不拥有 Run 生命周期或正式指标公式。
+`integrations/prefix_cache_observation.py` 在 vLLM exclusive preparation 之后抓取 `/metrics`，
+并调用该函数；失败只返回 unavailable reason，不改 Run 状态，按精确路径计入 integration。
 `corpus/text_workloads.py` 只在 `dataset generate` 的离线线程内生成 Embedding/Rerank 文本负载、
 Parquet 和本地计数画像，复用现有 tokenizer、长度采样与 RowsWriter。它不参与 Run 生命周期、
 请求执行、正式指标计算或结果交接，按精确路径归入 corpus；公共 Host 不导入该模块，未移动公共代码或放宽门槛。
@@ -160,3 +162,10 @@ PyO3 组装目录 rust_bindings 不属于已注册具体协议目录，其绑定
 它不产生正式指标、不写入结果、不管理压测执行或公共资源生命周期；没有移动既有公共代码。
 ResultReader 新增的请求排序契约仍计入核心，SQLite 内的正式指标还原与排名属于具体 Saver Plugin。
 预警与 10,500 行硬门槛保持不变。
+
+## 2026-10-21 vLLM prefix-cache 窗口观测
+
+`integrations/prefix_cache_observation.py` 只在 Trial 测量窗两侧抓取 vLLM `/metrics` 文本，
+并调用 `corpus.prefix_cache.prefix_cache_counter_window`。它不重写差分、不改
+`token_cache_*`，也不因观测失败改变 Run 状态。按精确路径计入 integration。
+标准指标目录里的三个标量仍由 Metrics Plugin 发布，公共 Host 未增加采集逻辑。

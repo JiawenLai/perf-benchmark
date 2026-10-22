@@ -34,6 +34,10 @@ from perf_benchmark.plugins.metrics.standard.storage import (
     TURN_SCHEMA, ITL_SCHEMA, ATTEMPT_SCHEMA, _SESSION_SCHEMA, _OCCUPANCY_SCHEMA,
     turn_row, _duckdb_connection, _arrow_table,
 )
+from perf_benchmark.integrations.prefix_cache_observation import (
+    discard_prefix_cache,
+    finish_prefix_cache,
+)
 from perf_benchmark.plugins.metrics.standard.window_calculations import WindowCalculations
 from perf_benchmark.plugins.metrics.standard.distribution_calculations import (
     DistributionCalculations, FORMULA_VERSION,
@@ -285,6 +289,10 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             load=fact.load_profile.load,
             scheduling=fact.scheduling,
         )
+        overall_window = next(window for window in windows if window.name == "overall")
+        self._prefix_cache = finish_prefix_cache(
+            trial_id, overall_window.start_ns if overall_window.available else None,
+        )
         points: list[MetricPoint] = []
         window_rows: list[MetricWindowRecord] = []
         self._window_diagnostics: dict[str, dict[str, int]] = {}
@@ -374,6 +382,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         )
 
     def release_trial(self, trial_id: str) -> None:
+        discard_prefix_cache(trial_id)
         self.timeline.release(trial_id)
         assert self.db is not None
         for rows in self._pending.values():
