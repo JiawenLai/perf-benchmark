@@ -77,6 +77,7 @@ from .facts import (
     ComparisonPoint as ComparisonPoint,
     GraphCoverage as GraphCoverage,
     LoadProfile as LoadProfile,
+    RampHoldPlan as RampHoldPlan,
     RepetitionPlan as RepetitionPlan,
     ResourceLimits as ResourceLimits,
     TrialFact as TrialFact,
@@ -94,6 +95,7 @@ from .metrics import (
     ResultPublisher as ResultPublisher,
     TrialMetricReport as TrialMetricReport,
 )
+from perf_benchmark.pipeline.results.measurement import LoadStartedFact as LoadStartedFact
 from .saver import (
     SaverArtifact as SaverArtifact,
     SaverBackend as SaverBackend,

@@ -8,7 +8,7 @@ from time import monotonic
 
 from perf_benchmark.core.models import MetricWindowMeasurement
 from perf_benchmark.pipeline.contracts.results import MetricSeries
-from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, TurnFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
 
 BUCKET_NS = 10_000_000_000
 STATISTICS = frozenset(("am", "p50", "p90", "p95", "p99", "min", "max"))
@@ -27,14 +27,20 @@ class Timeline:
     def observe(self, facts):
         for fact in facts:
             if isinstance(fact, TurnFact) and not isinstance(fact, AttemptFact):
-                for stamp in (fact.request_ns, fact.response_completed_ns):
+                for stamp in (fact.offered_ns, fact.admitted_ns, fact.request_ns, fact.first_ns, fact.response_completed_ns):
                     if stamp is not None:
                         self.dirty.add((fact.trial_id, stamp // BUCKET_NS * BUCKET_NS))
+                if fact.request_ns is not None and fact.response_completed_ns is not None:
+                    start = fact.request_ns // BUCKET_NS * BUCKET_NS
+                    self.dirty.update((fact.trial_id, t) for t in
+                                      range(start, fact.response_completed_ns, BUCKET_NS))
             elif isinstance(fact, OccupancyFact) and fact.kind == "in_flight":
                 bucket = fact.at_ns // BUCKET_NS * BUCKET_NS
                 previous = self.last_occupancy.get(fact.trial_id, (fact.at_ns, fact.value))[0] // BUCKET_NS * BUCKET_NS
                 self.dirty.update((fact.trial_id, t) for t in range(previous, bucket + 1, BUCKET_NS))
                 self.last_occupancy[fact.trial_id] = (fact.at_ns, fact.value)
+            elif isinstance(fact, SessionFact) and fact.offered_ns is not None:
+                self.dirty.add((fact.trial_id, fact.offered_ns // BUCKET_NS * BUCKET_NS))
 
     def emit(self, backend, *, force=False, final_trial=None):
         if not force and monotonic() < self.next_publish:
@@ -42,7 +48,7 @@ class Timeline:
         self.next_publish = monotonic() + 1
         selected = sorted(self.dirty)
         if not force:
-            selected = selected[:4]  # At most 4 * 74 persisted points per publication.
+            selected = selected[:4]  # Bound the number of buckets per publication.
         if not selected:
             return ()
         backend._flush_pending(force=True)
@@ -66,6 +72,19 @@ class Timeline:
             points.extend(p for p in throughput if p.metric in {
                 "workload_prompt", "workload_completion", "workload_total",
             })
+            for metric, count in zip(("offered_rps", "admitted_rps", "completed_rps"),
+                                     backend._flow_counts(trial, start, end)):
+                points.append(backend._point(trial, name, metric, "value", count / (BUCKET_NS / 1e9),
+                                             "available", None, "final_turn_facts"))
+            points.extend(backend._phase_occupancy_points(trial, name, start, end))
+            session_rate = backend._one(
+                "SELECT CASE WHEN count(*)>1 AND max(offered_ns)>min(offered_ns) "
+                "THEN (count(*)-1)*1000000000.0/(max(offered_ns)-min(offered_ns)) END "
+                "FROM sessions WHERE trial_id=? AND offered_ns>=? AND offered_ns<?", params,
+            )[0]
+            points.append(backend._point(trial, name, "actual_session_rate", "value", session_rate,
+                                         "available" if session_rate is not None else "unavailable",
+                                         None if session_rate is not None else "insufficient_arrivals", "session_offers"))
             observed = self.last_occupancy.get(trial)
             covered = observed is not None and (observed[0] >= end or
                       (final_trial == trial and observed[1] == 0))

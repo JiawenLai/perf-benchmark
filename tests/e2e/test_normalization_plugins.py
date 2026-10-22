@@ -81,6 +81,55 @@ def _config(
     }
 
 
+@pytest.mark.parametrize("mode", ["turn-closed-loop", "turn-open-loop", "session-closed-loop", "session-open-loop"])
+async def test_ramp_hold_four_modes_commit_exact_hold_and_archive(tmp_path, mode):
+    source, database = tmp_path / "load.jsonl", tmp_path / "load.sqlite"
+    source.write_text(json.dumps({"id": "load-1", "question": "hello", "answer": "world",
+                                  "input_tokens": 3, "output_tokens": 2}) + "\n")
+    requests = []
+    server = await _mock_server(requests)
+    try:
+        config = _config(source, "gsm8k", {}, str(server.make_url("/")).rstrip("/"), database)
+        config["pipeline"]["scheduler"]["settings"] = {
+            "max_concurrency": 4, "load": {"ramp_up_s": .1, "hold_s": .2},
+            "on_exhausted": "cycle",
+        }
+        scheduler = config["pipeline"]["scheduler"]
+        scheduler["plugin"] = mode
+        if mode.startswith("session"):
+            scheduler["settings"]["max_active_sessions"] = 4
+        if mode.endswith("open-loop"):
+            scheduler["settings"].update(request_rate=40, max_pending_requests=64)
+            if mode.startswith("session"):
+                scheduler["settings"].update(session_rate=40, max_pending_sessions=64)
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    finally:
+        await server.close()
+    # A timed stop can leave a started Session with an unoffered pending Turn.
+    # Its cancellation remains a domain fact; the scheduler execution still succeeds.
+    assert run.status in {"succeeded", "cancelled"}
+
+    def read_results():
+        hot = SQLiteResultReader(database)
+        trial = hot.trials(run.id)[0]
+        timing = hot.measurements(run.id, scope="trial", scope_id=trial["trial_id"])["load_started"]
+        archived = SQLiteSaver.open_reader(str(database))
+        windows = hot.metric_windows(run.id, scope="trial", scope_id=trial["trial_id"])
+        return trial, timing, windows, archived.metric_windows(run.id, scope="trial", scope_id=trial["trial_id"])
+
+    trial, timing, windows, archived_windows = await asyncio.to_thread(read_results)
+    assert trial["execution_status"] == "succeeded"
+    assert trial["scheduling"]["termination_reason"] == "load_duration_elapsed"
+    assert trial["scheduling"]["load_completed"] is True
+    assert timing["started_ns"] == trial["scheduling"]["offering_started_ns"]
+    hold = next(w for w in windows if w["window"] == "hold")
+    assert hold["availability"] == "available"
+    assert hold["duration_s"] == pytest.approx(.2)
+    assert hold["start_ns"] == timing["started_ns"] + 100_000_000
+    assert windows == archived_windows
+    assert len(requests) > 4
+
+
 async def _mock_server(requests):
     async def complete(request):
         requests.append(await request.json())

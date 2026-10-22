@@ -1,5 +1,6 @@
 """Real SQLite/WAL and HTTP tests; fixture values are not model benchmark evidence."""
 from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
+from perf_benchmark.pipeline.contracts import RampHoldPlan
 from tests.result_records import frozen_record
 
 from perf_benchmark.pipeline.results.saver import SaverRuntime
@@ -231,7 +232,7 @@ async def test_trials_expose_stored_load_axes_and_validity_without_reading_names
     closed_loop = mode == "turn-closed-loop"
     profile = (LoadProfile(mode, target_concurrency=4, max_concurrency=4)
                if closed_loop else LoadProfile(mode, target_request_rate=12.5, max_concurrency=4,
-                                               ramp_duration_s=20, ramp_end_multiplier=2))
+                                               load=RampHoldPlan(20, 30)))
     comparison = ComparisonPoint("load-point", "max_concurrency", 4, "requests") if closed_loop else None
     validity = TrialValidity(trial.id, "succeeded", "indeterminate", ("min_duration_s_not_configured",))
     fact = TrialFact(trial.id, "succeeded", profile, ResourceLimits(4, 8, 16), comparison,

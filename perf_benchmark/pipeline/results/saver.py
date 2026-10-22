@@ -115,6 +115,8 @@ class SaverRuntime:
     def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(
             batch.turns + batch.sessions + batch.attempts
+            + tuple(MeasurementRecord(self.run.id, "trial", fact.trial_id, "load_started",
+                                      _freeze({"started_ns": fact.started_ns})) for fact in batch.load_starts)
             + tuple(record for series in batch.series for record in (
                 _snapshot(MetricWindowResultRecord, series.window, run_id=self.run.id,
                           scope="trial", scope_id=series.trial_id),

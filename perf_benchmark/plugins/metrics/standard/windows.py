@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from perf_benchmark.pipeline.contracts.facts import RampHoldPlan, TrialSchedulingFact
 
 WINDOW_ORDER = (
     "overall",
+    "hold",
     "last30s",
     "drop_first_20pct",
     "steady_occupancy",
@@ -43,14 +45,18 @@ def measurement_windows(
     *,
     min_ratio: float,
     min_duration_s: float,
+    load: RampHoldPlan | None = None,
+    scheduling: TrialSchedulingFact | None = None,
 ) -> tuple[tuple[MeasurementWindow, ...], dict[str, float | int | str | None]]:
     start_ns, end_ns = bounds
+    hold, hold_diagnostics = hold_window(load, scheduling)
     if start_ns is None or end_ns is None or end_ns <= start_ns:
         windows = tuple(
-            MeasurementWindow(name, None, None, "measurement_window_unavailable")
+            hold if name == "hold" else MeasurementWindow(name, None, None, "measurement_window_unavailable")
             for name in WINDOW_ORDER
         )
         return windows, {
+            **hold_diagnostics,
             "steady_occupancy_threshold": (
                 math.ceil(target_concurrency * min_ratio) if target_concurrency is not None else None
             ),
@@ -98,11 +104,29 @@ def measurement_windows(
         )
     return (
         MeasurementWindow("overall", start_ns, end_ns),
+        hold,
         MeasurementWindow("last30s", last30_start, end_ns),
         MeasurementWindow("drop_first_20pct", drop_start, end_ns),
         steady,
         stripped,
-    ), diagnostics
+    ), {**diagnostics, **hold_diagnostics}
+
+
+def hold_window(load: RampHoldPlan | None, scheduling: TrialSchedulingFact | None):
+    diagnostics = {"hold_observed_duration_s": 0.0}
+    if load is None:
+        return MeasurementWindow("hold", None, None, "load_not_configured"), diagnostics
+    if scheduling is None or scheduling.offering_started_ns is None:
+        return MeasurementWindow("hold", None, None, "hold_not_started"), diagnostics
+    start = scheduling.offering_started_ns + load.ramp_ns
+    end = scheduling.offering_started_ns + load.duration_ns
+    observed_end = scheduling.offering_stopped_ns
+    observed_ns = max(0, min(end, observed_end) - start) if observed_end is not None else 0
+    diagnostics["hold_observed_duration_s"] = observed_ns / 1e9
+    if scheduling.load_completed and observed_end is not None and observed_end >= end:
+        return MeasurementWindow("hold", start, end), diagnostics
+    reason = "hold_incomplete" if observed_ns else "hold_not_started"
+    return MeasurementWindow("hold", None, None, reason), diagnostics
 
 
 def _steady_window(

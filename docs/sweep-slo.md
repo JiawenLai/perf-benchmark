@@ -4,8 +4,7 @@
 普通运行保持标量参数；扫描轴不能同时在 settings 中重复声明。旧 `max_concurrency: [1, 2]`
 已删除，改用 `sweep: {axis: max_concurrency, values: [1, 2]}`。
 `sweep.kind: guidellm` 是另一条多阶段序列（同步、吞吐、再插值 constant 或 Poisson），不走 axis/search。
-`rampup_duration` 传给 throughput 和 constant 步；Poisson 步保持 0。见
-[GuideLLM prefetch 与 sweep rampup](guidellm-prefetch-rampup.md)。
+各步共享 Scheduler.settings.load；有 load 时基线从正式 hold 吞吐读取，无 load 时使用预先选定的 overall。缺少所需窗口/指标会失败，不发生窗口回退。
 
 ```yaml
 pipeline:
@@ -103,7 +102,7 @@ SLO 名称 `e2el` 对应该处的 `e2e`，结束点仍是本项目的协议完�
 
 ## 窗口与判定
 
-`window` 默认 `overall`，可显式选择 Metrics 提供的其他窗口；不存在自动窗口回退。
+不配置 load 时 `window` 默认 `overall`。load 容量 search 省略时在解析期规范化为 hold，显式其他窗口被拒绝；运行期不回退。
 延迟/成功率沿用 request-start cohort，token 吞吐沿用成功 response-completion cohort，
 Session 指标沿用各自既有 cohort。overall 的边界遵循正式测量窗口，不包含准备或数据库耗时。
 

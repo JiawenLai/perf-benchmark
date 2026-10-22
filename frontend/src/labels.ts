@@ -7,6 +7,11 @@ const metrics: Record<string, string> = {
   e2e: "请求总耗时（E2E）",
   input_tokens: "输入 token 数",
   output_tokens: "输出 token 数",
+  offered_rps: "请求 offer 速率",
+  admitted_rps: "请求准入速率",
+  completed_rps: "已观测响应完成速率",
+  pre_output_concurrency: "首输出前在途",
+  output_concurrency: "首输出后在途",
   prefill_throughput: "输入阶段吞吐",
   decode_throughput: "输出阶段吞吐",
   workload_prompt: "整体输入吞吐",
@@ -121,6 +126,7 @@ const statistics: Record<string, string> = {
 
 const windows: Record<string, string> = {
   overall: "整个测试时段",
+  hold: "目标负载保持时段",
   last30s: "最后 30 秒",
   drop_first_20pct: "去除开始 20% 时长",
   steady_occupancy: "并发稳定时段",
@@ -160,6 +166,12 @@ const states: Record<string, string> = {
 };
 
 const reasons: Record<string, string> = {
+  load_duration_elapsed: "爬坡与保持计划完成",
+  load_not_configured: "本轮未配置爬坡与保持负载",
+  hold_not_started: "尚未进入保持阶段",
+  hold_incomplete: "保持阶段未完整覆盖",
+  partial_phase_timing: "部分请求缺少有效阶段计时",
+  insufficient_arrivals: "到达样本不足",
   non_streaming_response: "非流式响应，无法计算逐输出指标",
   non_text_output: "响应不是文本，此指标不适用",
   usage_not_reported: "服务未返回 token 用量",

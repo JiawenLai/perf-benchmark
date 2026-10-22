@@ -339,6 +339,9 @@ class ExecutionEngine:
         self.scheduling_fact = fact
         self.trial.measurements.diagnostics.update(thaw_snapshot(asdict(fact)))
 
+    def record_load_started(self, started_ns: int) -> None:
+        self.metrics.record_load_started(started_ns)
+
     async def worker_started(self, index: int) -> None:
         await self._scheduler_event(
             lifecycle.SCHEDULER_WORKER_STARTED,

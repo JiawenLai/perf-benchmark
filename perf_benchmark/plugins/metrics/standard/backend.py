@@ -132,8 +132,11 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         self._append("occupancy", [], _OCCUPANCY_SCHEMA)
 
     def consume(self, facts):
+        from perf_benchmark.pipeline.results.measurement import LoadStartedFact
         turns, attempts, sessions, occupancy, intervals, output = [], [], [], [], [], []
         for fact in facts:
+            if isinstance(fact, LoadStartedFact):
+                continue
             if isinstance(fact, OccupancyFact):
                 occupancy.append((fact.trial_id, fact.kind, fact.at_ns, fact.value))
             elif isinstance(fact, SessionFact):
@@ -279,6 +282,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             target,
             min_ratio=self.min_ratio,
             min_duration_s=self.min_duration_s,
+            load=fact.load_profile.load,
+            scheduling=fact.scheduling,
         )
         points: list[MetricPoint] = []
         window_rows: list[MetricWindowRecord] = []

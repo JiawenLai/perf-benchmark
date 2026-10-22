@@ -11,11 +11,11 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
     parse_common_settings,
     run_workload,
     stop_plan,
+    load_plan,
 )
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.scheduler.turn_open_loop.guidellm import (
-    GuidellmBaselineStrategy,
     apply_prefetch,
     open_sessions,
     parse_guidellm_settings,
@@ -57,15 +57,14 @@ class TurnOpenLoopScheduler(SchedulerBase):
         sweep = self.settings.get("sweep")
         if isinstance(sweep, Mapping) and sweep.get("kind") == "guidellm":
             capabilities = metrics.describe()
-            if "overall" not in capabilities.windows or not any(
+            window = "hold" if "load" in self.settings else "overall"
+            if window not in capabilities.windows or not any(
                 item.name == "workload_rps" and item.unit == "req/s" and "value" in item.statistics
                 for item in capabilities.metrics
             ):
-                raise ValueError("GuideLLM sweep requires overall workload_rps.value in req/s")
+                raise ValueError(f"GuideLLM sweep requires {window} workload_rps.value in req/s")
 
     def create_strategy(self, plan: TrialPlan, started_ns: int, *, seed: int) -> StandardTurnStrategy:
-        if plan.metadata.get("guidellm_strategy") in {"synchronous", "throughput"}:
-            return GuidellmBaselineStrategy(self.settings, plan, started_ns, seed=seed)
         return StandardTurnStrategy(
             self.settings, plan, started_ns, seed=seed, reuse_session_arrival=True,
         )
@@ -99,8 +98,7 @@ class TurnOpenLoopScheduler(SchedulerBase):
                 "turn-open-loop",
                 arrival_distribution=settings["arrival_distribution"],
                 gamma_shape=settings.get("gamma_shape"),
-                ramp_duration_s=settings.get("arrival_ramp", {}).get("duration_s"),
-                ramp_end_multiplier=settings.get("arrival_ramp", {}).get("end_multiplier"),
+                load=load_plan(settings),
                 target_session_rate=float(cast(int | float, settings["request_rate"])),
                 target_request_rate=float(cast(int | float, settings["request_rate"])),
                 max_active_sessions=maximum,

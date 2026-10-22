@@ -79,6 +79,9 @@ class _Trials:
             def record_queue(self, kind, value):
                 pass
 
+            def record_load_started(self, started_ns):
+                owner.load_started_ns = started_ns
+
             def record_scheduling(self, fact):
                 owner.scheduling.append(fact)
 
@@ -462,18 +465,15 @@ def test_gamma_arrivals_have_seeded_unscaled_intervals():
     ]
 
 
-@pytest.mark.parametrize("end", [0.2, 1.0, 4.0])
-def test_linear_ramp_follows_elapsed_time_and_integrated_rate(end):
-    clock = RateClock(10, "constant", 0, started_ns=0,
-                      ramp={"duration_s": 2.0, "end_multiplier": end})
+@pytest.mark.parametrize("duration", [0.2, 2.0, 10.0])
+def test_linear_ramp_integrates_from_zero_to_target(duration):
+    clock = RateClock(10, "constant", 0, started_ns=0, ramp_up_s=duration)
     for _ in range(100):
-        assert clock.next_ns is not None
         start = clock.next_ns / 1e9
         interval = clock.interval_ns()
         finish = start + interval / 1e9
         def integral(t):
-            ramp_t = min(t, 2.0)
-            return ramp_t + (end - 1) / 4 * ramp_t**2 + max(0, t - 2) * end
+            return t*t/(2*duration) if t < duration else t-duration/2
         assert integral(finish) - integral(start) == pytest.approx(0.1, abs=4e-9)
         clock.next_ns += interval
 

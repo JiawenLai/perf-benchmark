@@ -118,6 +118,10 @@ def pipeline_resources(*, fail=None, cancel=None):
         def __init__(self, settings):
             pass
 
+        def describe(self):
+            from perf_benchmark.pipeline.contracts import MetricsCapabilities
+            return MetricsCapabilities((), ())
+
         def create_backend(self, *, seed: int):
             return self
 

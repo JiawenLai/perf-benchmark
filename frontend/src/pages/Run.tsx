@@ -31,6 +31,7 @@ import { SceneMetricPreview } from "../SceneCharts";
 import RunSwitcher from "../RunSwitcher";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
+import LoadSchedule from "../LoadSchedule";
 import { windowLabel } from "../labels";
 const ResultDashboard = lazy(() => import("../ResultDashboard"));
 
@@ -614,6 +615,11 @@ export default function Run({
                 全部图表与统计 ↗
               </Link>
             </header>
+            <LoadSchedule
+              id={id}
+              trials={trials.data?.items ?? []}
+              selectedTrial={query.trial}
+            />
             <div
               id="run-stage-panel"
               role="tabpanel"

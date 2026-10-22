@@ -2,6 +2,30 @@
   margin-top: var(--wb-space);
   min-width: 0;
 }
+.result-load-schedule {
+  margin: var(--wb-space) 0;
+  padding: 18px;
+  background: var(--wb-surface-muted);
+  border: 1px solid var(--wb-border);
+  border-radius: var(--wb-radius);
+  min-width: 0;
+}
+.result-load-schedule h2 {
+  margin: 0 0 8px;
+}
+.result-load-schedule p {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.result-load-schedule table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.result-load-schedule th,
+.result-load-schedule td {
+  padding: 8px;
+  text-align: left;
+}
 .results-toolbar {
   display: flex;
   align-items: center;

@@ -11,6 +11,7 @@ import pytest
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -127,7 +128,8 @@ async def test_openqa_example_with_mock_openai(tmp_path, tokenizer_path, config_
     trials = reader.trials(run.id)
     for trial in trials:
         windows = reader.metric_windows(run.id, scope="trial", scope_id=trial["trial_id"])
-        assert len([w for w in windows if not w["window"].startswith("timeline:")]) == 5
+        assert {w["window"] for w in windows if not w["window"].startswith("timeline:")} == set(WINDOW_ORDER)
+        assert next(w for w in windows if w["window"] == "hold")["unavailable_reason"] == "load_not_configured"
         assert any(w["window"].startswith("timeline:") for w in windows)
     overall = reader.metric_points(
         run.id,

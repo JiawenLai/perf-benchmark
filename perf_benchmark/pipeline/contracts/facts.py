@@ -11,6 +11,31 @@ from .sweep import TrialValidity
 
 
 @dataclass(frozen=True, slots=True)
+class RampHoldPlan:
+    ramp_up_s: float
+    hold_s: float
+
+    def __post_init__(self) -> None:
+        positive_number(self.ramp_up_s, "load.ramp_up_s", allow_zero=True)
+        positive_number(self.hold_s, "load.hold_s")
+        positive_number(self.ramp_up_s + self.hold_s, "load duration")
+        if self.duration_s > (2**63 - 1) / 1e9 or self.hold_s * 1e9 < 1 or 0 < self.ramp_up_s * 1e9 < 1:
+            raise ValueError("load duration must fit positive nanosecond timestamps")
+
+    @property
+    def duration_s(self) -> float:
+        return self.ramp_up_s + self.hold_s
+
+    @property
+    def ramp_ns(self) -> int:
+        return int(self.ramp_up_s * 1e9)
+
+    @property
+    def duration_ns(self) -> int:
+        return self.ramp_ns + int(self.hold_s * 1e9)
+
+
+@dataclass(frozen=True, slots=True)
 class LoadProfile:
     mode: str
     target_concurrency: int | None = None
@@ -20,9 +45,7 @@ class LoadProfile:
     max_concurrency: int | None = None
     arrival_distribution: str = "constant"
     gamma_shape: float | None = None
-    ramp_duration_s: float | None = None
-    ramp_end_multiplier: float | None = None
-    rampup_duration: float | None = None  # GuideLLM e608371f68; not guidellm==0.8.1
+    load: RampHoldPlan | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, str) or not self.mode:
@@ -37,11 +60,8 @@ class LoadProfile:
         positive_number(self.gamma_shape, "gamma_shape", optional=self.arrival_distribution != "gamma")
         if self.gamma_shape is not None and self.arrival_distribution != "gamma":
             raise ValueError("gamma_shape requires gamma arrivals")
-        if (self.ramp_duration_s is None) != (self.ramp_end_multiplier is None):
-            raise ValueError("ramp requires both duration and end multiplier")
-        positive_number(self.ramp_duration_s, "ramp_duration_s", optional=True)
-        positive_number(self.ramp_end_multiplier, "ramp_end_multiplier", optional=True)
-        positive_number(self.rampup_duration, "rampup_duration", optional=True, allow_zero=True)
+        if self.load is not None and not isinstance(self.load, RampHoldPlan):
+            raise TypeError("load requires a RampHoldPlan")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +153,8 @@ class TrialSchedulingFact:
     demand_exhausted: bool = False
     termination_reason: str | None = None
     graph_coverage: tuple[GraphCoverage, ...] = ()
+    offering_stopped_ns: int | None = None
+    load_completed: bool = False
 
     def __post_init__(self) -> None:
         for name in (

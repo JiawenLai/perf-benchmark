@@ -13,6 +13,7 @@ from perf_benchmark.core.models import (
 )
 
 from perf_benchmark.pipeline.contracts.facts import TrialFact
+from perf_benchmark.pipeline.results.measurement import LoadStartedFact
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord
 
 
@@ -180,6 +181,7 @@ class ComputedResultBatch:
     sessions: tuple[SessionResultRecord, ...] = ()
     attempts: tuple[AttemptResultRecord, ...] = ()
     series: tuple[MetricSeries, ...] = ()
+    load_starts: tuple[LoadStartedFact, ...] = ()
 
 
 class RecordPage(TypedDict):

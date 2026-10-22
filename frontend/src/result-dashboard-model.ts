@@ -56,11 +56,11 @@ export function loadDescription(trial: Row): string {
   if (sessionRate !== null) descriptions.push(`目标 ${sessionRate} sessions/s`);
   const cap = numeric(profile.max_concurrency);
   if (cap !== null && cap !== concurrency) descriptions.push(`并发上限 ${cap}`);
-  const ramp = numeric(profile.ramp_duration_s);
-  if (ramp !== null && ramp > 0)
-    descriptions.push(
-      `爬坡 ${ramp}s${numeric(profile.ramp_end_multiplier) !== null ? ` → ${profile.ramp_end_multiplier}×` : ""}`,
-    );
+  const load = objectRow(profile.load);
+  const ramp = numeric(load.ramp_up_s);
+  const hold = numeric(load.hold_s);
+  if (ramp !== null) descriptions.push(`爬坡 ${ramp}s`);
+  if (hold !== null) descriptions.push(`保持 ${hold}s`);
   if (profile.arrival_distribution)
     descriptions.push(String(profile.arrival_distribution));
   return descriptions.join(" · ") || "未记录目标负载";

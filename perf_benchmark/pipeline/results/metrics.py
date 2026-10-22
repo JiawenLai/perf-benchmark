@@ -21,13 +21,13 @@ from perf_benchmark.pipeline.contracts.results import (
     MetricSeries,
     ScalarMetricRecord,
 )
-from perf_benchmark.pipeline.results.measurement import AttemptFact, OccupancyFact, SessionFact, TurnFact
+from perf_benchmark.pipeline.results.measurement import AttemptFact, LoadStartedFact, OccupancyFact, SessionFact, TurnFact
 
 logger = logging.getLogger("perf_benchmark.metrics")
 
 
 def _key(fact):
-    if isinstance(fact, OccupancyFact):
+    if isinstance(fact, (OccupancyFact, LoadStartedFact)):
         return None
     if isinstance(fact, AttemptFact):
         return "attempt", fact.id, fact.attempts
@@ -129,7 +129,8 @@ class _MetricProcessor:
                                 fact.trace_context, stamps, fact.output_event_count, len(stamps) < fact.output_event_count))
                         except Exception:
                             logger.exception("sampled output diagnostic delivery failed")
-        return ComputedResultBatch(tuple(turns), tuple(sessions), tuple(attempts), tuple(series)) if expected or series else None
+        starts = tuple(f for f in facts if isinstance(f, LoadStartedFact))
+        return ComputedResultBatch(tuple(turns), tuple(sessions), tuple(attempts), tuple(series), starts) if expected or series or starts else None
 
 
 class MetricsRuntime:
@@ -179,6 +180,7 @@ class MetricsCollector:
     def __init__(self, runtime, trial_id):
         self.runtime, self.trial_id = runtime, trial_id
         self.closed = self.finalized = False
+        self.load_started_ns = None
 
     def _submit(self, fact):
         if self.closed or self.finalized:
@@ -244,11 +246,19 @@ class MetricsCollector:
     def record_occupancy(self, kind, at_ns, value):
         self._submit(OccupancyFact(self.trial_id, kind, at_ns, value))
 
+    def record_load_started(self, started_ns):
+        if self.load_started_ns is not None:
+            raise ValueError("load start may be recorded only once")
+        self._submit(LoadStartedFact(self.trial_id, started_ns))
+        self.load_started_ns = started_ns
+
     async def finalize(self, trial, fact: TrialFact):
         if self.closed or self.finalized or trial.id != self.trial_id:
             raise ValueError("metrics collector finalized for a closed or different Trial")
         if fact.trial_id != trial.id or fact.status != trial.status:
             raise ValueError("TrialFact belongs to another Trial state")
+        if fact.load_profile.load is not None and fact.scheduling.offering_started_ns != self.load_started_ns:
+            raise ValueError("load start differs from final scheduling facts")
         self.finalized = True
         report = await self.runtime.writer.call(self.runtime.backend.finalize_trial, fact)
         trial.measurements.metric_windows = report.windows

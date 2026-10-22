@@ -171,6 +171,36 @@ def _overall(points, name, statistic="value"):
     return found[0]
 
 
+async def test_client_phase_occupancy_includes_failed_and_cancelled_turns(stage_context):
+    second = 1_000_000_000
+    turns = [
+        _turn("success", 0, 0, second, 4 * second, 4 * second, 10, 2),
+        _turn("failed", second, second, 2 * second, 5 * second, 5 * second, 10, 2),
+        _turn("cancelled", 2 * second, 2 * second, None, None, 3 * second, 10, 0),
+    ]
+    turns[1].status = "failed"
+    turns[2].status = "cancelled"
+    for turn in turns:
+        turn.measurements.request.admitted_ns = turn.measurements.request.started_ns
+    _, points = await _finalize(stage_context, turns)
+    duration = (5 * second + 1) / second
+    assert _overall(points, "pre_output_concurrency").value == pytest.approx(3 / duration)
+    assert _overall(points, "output_concurrency").value == pytest.approx(6 / duration)
+    for name in ("offered_rps", "admitted_rps", "completed_rps"):
+        assert _overall(points, name).value == pytest.approx(3 / duration)
+    assert _overall(points, "workload_rps").value == pytest.approx(1 / duration)
+
+
+@pytest.mark.parametrize("mode,first", [("non_stream", 1), ("stream", -1)])
+async def test_client_phase_occupancy_rejects_partial_or_invalid_timing(stage_context, mode, first):
+    turn = _turn("unknown", 0, 0, first, 2, 3, 10, 2, mode=mode)
+    _, points = await _finalize(stage_context, [turn])
+    for name in ("pre_output_concurrency", "output_concurrency"):
+        point = _overall(points, name)
+        assert point.value is None
+        assert point.unavailable_reason == "partial_phase_timing"
+
+
 async def test_backend_locks_sparse_overlap_and_credit_gap(stage_context):
     # A and C share one prefill/decode burst. B repeats it after a long idle gap.
     # Each offer is 50 ms before send, so effective_latency includes that wait.
@@ -223,7 +253,7 @@ async def test_backend_locks_sparse_overlap_and_credit_gap(stage_context):
         assert point.availability == "available"
         assert point.unit == "tok/s"
         assert point.source == "time_weighted_phase"
-        assert point.formula_version == "standard-window-v11"
+        assert point.formula_version == "standard-window-v12"
         assert point.value == pytest.approx(expected)
 
     # Record means stay the per-request average. Overlap makes Active larger.

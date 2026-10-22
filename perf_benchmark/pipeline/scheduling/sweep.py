@@ -62,8 +62,6 @@ def parse_sweep(settings, parser, axes):
     for key, value in validity.items():
         positive_number(value, key, allow_zero=key != "min_duration_s")
     ValidityRequirements(**validity)
-    if "search" in sweep and "arrival_ramp" in settings:
-        raise ValueError("capacity search requires stationary arrivals; use sweep.values for ramp")
     settings.setdefault("repetitions", 3)
     axis = sweep["axis"]
     if (axis not in axes and axis not in _DIMENSION_AXES) or axis in settings or ("values" in sweep) == ("search" in sweep):
@@ -101,7 +99,9 @@ def parse_sweep(settings, parser, axes):
                 raise ValueError("request_rate search requires sweep.validity fields: " + ", ".join(missing))
     if "slo" in sweep:
         slo = dict(_object(sweep["slo"], {"window", "min_samples", "rules"}, {"rules"}))
-        slo.setdefault("window", "overall")
+        slo.setdefault("window", "hold" if "load" in settings else "overall")
+        if "search" in sweep and "load" in settings and slo["window"] != "hold":
+            raise ValueError("capacity search with load requires the hold window")
         positive_int(slo.setdefault("min_samples", 1), "min_samples")
         if not isinstance(slo["rules"], list) or not slo["rules"]:
             raise ValueError("slo.rules must be non-empty")
@@ -192,7 +192,7 @@ class Sweep:
             dims = {key: value if key == self.spec["axis"] else self.spec[key] for key in _DIMENSION_AXES if key == self.spec["axis"] or key in self.spec}
             metadata = {**plan.metadata, "sweep_group": group, "sweep_phase": phase, **({"sweep_dimensions": dims} if dims else {})}
             plan = replace(plan, validity_requirements=ValidityRequirements(
-                               window=slo.get("window", "overall"), min_samples=slo.get("min_samples", 1), **self.spec["validity"]), name=f"{group}-repetition-{index}",
+                               window=slo.get("window", "hold" if "load" in self.scheduler.settings else "overall"), min_samples=slo.get("min_samples", 1), **self.spec["validity"]), name=f"{group}-repetition-{index}",
                            comparison=ComparisonPoint(group, self.spec["axis"], value, _AXIS_UNITS[self.spec["axis"]]),
                            repetition=RepetitionPlan(index, self.repetitions),
                            metadata=metadata)

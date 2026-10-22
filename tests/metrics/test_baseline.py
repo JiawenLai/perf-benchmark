@@ -122,7 +122,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v11" if value == "standard-window-v3" else value for value in row]
+            ["standard-window-v12" if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]
@@ -152,10 +152,17 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         legacy = {(row[2], row[3], row[4]) for row in expected}
         actual = [list(asdict(p).values()) for p in points if (p.window, p.metric, p.statistic) in legacy]
         assert_same(actual, expected)
-        windows = [asdict(w) for w in report.windows if not w.window.startswith("timeline:")]
+        hold = next(w for w in report.windows if w.window == "hold")
+        assert hold.unavailable_reason == "load_not_configured"
+        windows = [asdict(w) for w in report.windows if not w.window.startswith("timeline:") and w.window != "hold"]
         assert_same(windows, fixture["windows"])
+        diagnostics = dict(report.diagnostics)
+        diagnostics.pop("hold_observed_duration_s")
+        diagnostics["window_cohorts"] = {key: {k: v for k, v in values.items()
+            if k not in {"carry_in_completions", "carry_out_completions", "deferred_admissions"}}
+            for key, values in diagnostics["window_cohorts"].items() if key != "hold"}
         assert_same(
-            {**report.diagnostics, "metric_windows": windows, "metric_counts": report.counts},
+            {**diagnostics, "metric_windows": windows, "metric_counts": report.counts},
             fixture["diagnostics"],
         )
     finally:

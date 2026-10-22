@@ -136,17 +136,15 @@ Run
 
 预热、正式首个 cycle、后续 cycle 使用不同盐。不主动清空服务缓存；已经发送盐不代表后端缓存隔离已经验证。因此，这种预热不能直接解释成“让正式请求命中同一批 prefix cache”，也不等同于每个 Trial 前重启模型或完全冷启动。
 
-### 预热、ramp、plateau、prefetch 各自做什么
+### 预热、load、prefetch 各自做什么
 
 | 能力 | 发生在哪 | 效果与边界 |
 | --- | --- | --- |
 | `warmup_requests` | 每个 Trial 正式调度前 | 发真实准备请求，不进入正式请求指标 |
-| `arrival_ramp` | 开环正式 Trial 内 | 从初始速率线性变化至目标倍数，然后保持；属于正式负载 |
-| GuideLLM `rampup_duration` | 特定 sweep 步内 | throughput 展开启动请求，constant 插值步从零渐增速率；Poisson 插值步不采用它 |
-| `plateau` | 有目标并发的闭环 Trial 内 | 第一次达到占用阈值后继续施压指定时间；占用下降不会重置计时 |
+| `load` | 正式 Trial 内 | 共享 ramp_up_s/hold_s；闭环控制请求并发许可，开环从零升至目标率；GuideLLM各步也复用同一计划 |
 | `prefetch` | 单轮开环测量时钟前 | 准备客户端输入，不是向服务发送预热请求；`all` 只适用于有限输入 |
 
-`plateau` 既不是预热，也不自动排除前段指标；稳态指标窗口由 Metrics 单独决定。
+load 与 stop 互斥；formal hold 与 overall 并列，metrics.steady 仍只定义占用窗口。
 
 ## 6. Sweep 可以怎么组合
 
@@ -170,7 +168,7 @@ Run
 重要约束：
 
 - `values` 与 `search` 二选一；`search` 必须有 SLO。
-- `search` 不能与 `arrival_ramp` 组合；固定 `values` 可以使用 ramp。
+- `search` 可与 load 组合，但其 SLO/validity 使用完整 hold；显式选择其他窗口会拒绝。
 - 同一普通 sweep 不支持同时扫 C 和 R；二维网格需拆成多份配置或外层串行实验。
 - 多轮闭环的每个扫描点都必须满足 `S >= C`。
 - 普通非 sweep 的 `repetitions` 默认是 **1**；普通 sweep 未指定时默认是 **3**。
@@ -287,7 +285,7 @@ application:
 
 ## 9. 本次核对范围与源码入口
 
-执行了 15 组直接配置解析检查，确认四种基础配置可接受，以及以下边界：闭环拒绝 request_rate；多轮闭环拒绝 S<C；拒绝 per_user/think_time；拒绝并发列表；普通 sweep 默认重复 3 次；支持 Gamma；多轮开环要求双速率；GuideLLM 接受 repetitions 但拒绝普通 slo；容量 search 拒绝 arrival_ramp。
+执行了 15 组直接配置解析检查，确认四种基础配置可接受，以及以下边界：闭环拒绝 request_rate；多轮闭环拒绝 S<C；拒绝 per_user/think_time；拒绝并发列表；普通 sweep 默认重复 3 次；支持 Gamma；多轮开环要求双速率；GuideLLM 接受 repetitions 但拒绝普通 slo；容量 search 的 load 选窗规则见 2026-10-22 的爬坡与保持说明。
 
 GuideLLM 重复未展开、预热串行、同 Session 轮次串行等结论来自当前执行代码。本次调整统一 Scheduler 命名与引用，未改变调度算法和计时语义；未运行真实服务性能测试，也未据此声称真实负载或后端缓存隔离已验收。
 
@@ -297,7 +295,7 @@ GuideLLM 重复未展开、预热串行、同 Session 轮次串行等结论来�
 | [单轮开环](../perf_benchmark/plugins/scheduler/turn_open_loop/__init__.py#L26) | 速率、可选并发、GuideLLM 分支 |
 | [多轮闭环](../perf_benchmark/plugins/scheduler/session_closed_loop/__init__.py#L20) | S/C 校验和分离 |
 | [多轮开环](../perf_benchmark/plugins/scheduler/session_open_loop/__init__.py#L20) | 双速率与双上限 |
-| [公共调度](../perf_benchmark/pipeline/scheduling/mechanics.py#L61) | 公共参数、到达分布、停止、plateau、重发与轮次决策 |
+| [公共调度](../perf_benchmark/pipeline/scheduling/mechanics.py#L61) | 公共参数、到达分布、停止、load、重发与轮次决策 |
 | [普通 sweep](../perf_benchmark/pipeline/scheduling/sweep.py#L41) | 扫描限制、重复默认值、搜索与有效性 |
 | [GuideLLM sweep](../perf_benchmark/plugins/scheduler/turn_open_loop/guidellm.py#L465) | 实际步骤循环，不展开 repetitions |
 | [预热实现](../perf_benchmark/app/preparation.py#L30) | 配置约束、串行请求、结果与失败处理 |
