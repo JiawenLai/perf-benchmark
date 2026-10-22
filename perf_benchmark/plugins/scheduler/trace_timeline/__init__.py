@@ -14,7 +14,7 @@ def parse_settings(settings):
     positive_int(parsed.get("max_concurrency"), "max_concurrency")
     positive_int(parsed.get("max_pending_requests"), "max_pending_requests")
     positive_number(parsed.setdefault("time_scale", 1.0), "time_scale")
-    if "stop" in parsed or "retry" in settings:
+    if "stop" in parsed or "load" in parsed or "retry" in settings:
         raise ValueError("trace-timeline replays a finite source once without retry or cycling")
     return parsed
 

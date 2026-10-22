@@ -24,8 +24,7 @@ def _trial(trial_id, rate=None, *, mode="open-loop", distribution="constant", ra
         "arrival_distribution": distribution,
     }
     if ramp:
-        profile["ramp_duration_s"] = 30.0
-        profile["ramp_end_multiplier"] = 2.0
+        profile["load"] = {"ramp_up_s": 30.0, "hold_s": 60.0}
     return {"trial_id": trial_id, "load_profile": profile}
 
 

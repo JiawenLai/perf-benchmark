@@ -159,6 +159,8 @@ class WindowCalculations:
             "policy_cancellation_rate": policy_cancelled / attempt_count if attempt_count else 0.0,
             "success_rate": succeeded / admitted if admitted else 0.0,
             "workload_rps": completed_succeeded / duration,
+            **dict(zip(("offered_rps", "admitted_rps", "completed_rps"),
+                       (count / duration for count in self._flow_counts(trial_id, start, end)))),
             "target_concurrency": target,
             "attempts": attempts,
             "retries": max(0, attempts - admitted),
@@ -315,6 +317,7 @@ class WindowCalculations:
             )
         )
         points.extend(self._phase_rate_points(trial_id, window.name, start, end))
+        points.extend(self._phase_occupancy_points(trial_id, window.name, start, end))
         diagnostics = {
             "offered": int(offered),
             "started": int(admitted),
@@ -332,6 +335,16 @@ class WindowCalculations:
                 ),
             ),
             "cross_window_completions": int(crossed),
+            "carry_in_completions": int(self._one(
+                "SELECT count(*) FROM turns WHERE trial_id=? AND request_ns<? "
+                "AND response_completed_ns>=? AND response_completed_ns<?",
+                [trial_id, start, start, end])[0]),
+            "carry_out_completions": int(self._one(
+                "SELECT count(*) FROM turns WHERE trial_id=? AND request_ns>=? AND request_ns<? "
+                "AND response_completed_ns>=?", [trial_id, start, end, end])[0]),
+            "deferred_admissions": int(self._one(
+                "SELECT count(*) FROM attempts WHERE trial_id=? AND offered_ns>=? AND offered_ns<? "
+                "AND admitted_ns>=?", [trial_id, start, end, end])[0]),
         }
         if self.goodput_rules:
             assert goodput_qualified is not None and goodput_missing is not None
@@ -342,6 +355,33 @@ class WindowCalculations:
             )
         self._window_diagnostics[window.name] = diagnostics
         return points
+
+    def _flow_counts(self, trial_id, start, end):
+        return self._one(
+            "SELECT " + ", ".join(
+                f"(SELECT count(*) FROM turns WHERE trial_id=? AND {stamp}>=? AND {stamp}<?)"
+                for stamp in ("offered_ns", "admitted_ns", "response_completed_ns")
+            ), [trial_id, start, end] * 3,
+        )
+
+    def _phase_occupancy_points(self, trial_id, window, start, end):
+        # Client-visible final Turn intervals, including queue/network and partial outcomes.
+        eligible, observed, before, after = self._one(
+            "SELECT count(*), count(*) FILTER (response_mode='stream' AND output_kind='text' "
+            "AND response_completed_ns>=request_ns AND coalesce(first_ns,response_completed_ns) BETWEEN request_ns AND response_completed_ns), "
+            "sum(CASE WHEN response_mode='stream' AND output_kind='text' AND response_completed_ns>=request_ns "
+            "AND coalesce(first_ns,response_completed_ns) BETWEEN request_ns AND response_completed_ns "
+            "THEN greatest(0,least(coalesce(first_ns,response_completed_ns),?)-greatest(request_ns,?)) END), "
+            "sum(CASE WHEN response_mode='stream' AND output_kind='text' AND first_ns>=request_ns "
+            "AND response_completed_ns>=first_ns THEN greatest(0,least(response_completed_ns,?)-greatest(first_ns,?)) END) "
+            "FROM turns WHERE trial_id=? AND request_ns<? AND coalesce(response_completed_ns,?)>?",
+            [end, start, end, start, trial_id, end, end, start],
+        )
+        reason = "no_samples" if not eligible else "partial_phase_timing" if eligible != observed else None
+        return [self._point(trial_id, window, name, "value",
+                           float(value or 0) / (end-start) if reason is None else None,
+                           "available" if reason is None else "unavailable", reason, "client_output_boundary")
+                for name, value in (("pre_output_concurrency", before), ("output_concurrency", after))]
 
     def _serving_goodput_points(self, trial_id, window, started_where, params, duration):
         slos = getattr(self, "goodput_slos", {})

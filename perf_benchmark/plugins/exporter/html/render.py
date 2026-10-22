@@ -21,6 +21,7 @@ from perf_benchmark.pipeline.contracts import (
     RunRecord,
     SweepRecord,
     TrialResultRecord,
+    TrialFactRecord,
 )
 
 
@@ -76,6 +77,9 @@ def projection(record, trial_id):
                 )
             },
         }
+    if isinstance(record, TrialFactRecord):
+        return {"kind": "load", "trial_id": record.fact.trial_id,
+                "profile": plain(record.fact.load_profile), "scheduling": plain(record.fact.scheduling)}
     if isinstance(record, (MetricPoint, MetricWindowResultRecord, GroupedMetricRecord)):
         kind = (
             "point"

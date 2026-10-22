@@ -1,13 +1,13 @@
 """Per-request latency formulas.
 
-The measurement contract is standard-window-v11. v11 adds Session arrival lag
+The measurement contract is standard-window-v12. v11 adds Session arrival lag
 qualification without changing v10 Request metrics. v9 added Effective/Active
 time-weighted throughput and effective_latency. v10 keeps that and the v8
 TTFT / ITL / TPOT / E2E units and denominators. It changes output-event
 membership: a sample counts when ``output_components`` is non-zero. Chat and
 Responses share that mask (content, reasoning, tool, refusal), so a Responses
 reasoning or tool-argument delta is an output event. The in-memory row is
-``(received_ns, delta_chars, output_components)``. SQLite schema stays 20.
+``(received_ns, delta_chars, output_components)``. SQLite schema is 21. v12 adds exact ramp/hold windows, load timing and flow/phase occupancy metrics.
 Older artifacts are rejected so different qualification and output-event
 contracts are not mixed.
 

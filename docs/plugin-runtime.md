@@ -256,10 +256,12 @@ parameters 和 metadata。`trial.before_start` 只能生成允许修改 name、m
 `TurnStrategy` 通过 `TurnControl.send/retry/cancel` 和 `next_turn` 决策，不访问 Executor runtime、
 Metrics collector 或 Saver。`contracts.scheduler` 声明 `SessionAdmission`、`AttemptGate` 和
 `TurnStrategy`；公共 `pipeline.scheduling` 提供绝对单调时间 `RateClock`、ready/pending queue、
-gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。可选 `plateau` 也在这条公共路径上：
-闭环 in-flight 第一次达到 `ceil(min_ratio × target_concurrency)` 后，再发压 `pressure_s` 秒。
-Plugin 只组合负载模型；Poisson arrival distribution、retry 和 plateau 参数保持在 Scheduler settings
-内。稳态窗口比例仍是 `metrics.steady.min_ratio`，默认 0.95，与 plateau 默认相同。plateau 不写入 `LoadProfile`，也不另建公式。
+gate、worker、retry、stop/drain 和 `TrialSchedulingFact` 收集。四个普通 Scheduler 共享
+`load: {ramp_up_s, hold_s}`，与 stop 互斥；目标值沿用各模式的并发/到达率。
+冻结 RampHoldPlan 写入 LoadProfile，并派生总 duration。闭环逐步增加 Semaphore 许可，
+开环用统一积分强度曲线；hold 按计划时间进入，负载是否实现另行判定。
+调度起点 LoadStartedFact 经 Metrics → Saver 可靠持久化，收尾核对同源时钟。
+占用窗口仍由 metrics.steady 独立控制，详见 [爬坡与保持](steady-state-pressure.md)。
 
 Trial 结束时 Host 生成 `TrialFact`：
 
@@ -405,11 +407,8 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 20，measurement contract 是
-`standard-window-v11`；旧 schema/contract 立即拒绝，不执行 migration。v11 增加 Session 到达时钟
-最大滞后资格证据，复用 `max_scheduler_lag_ms`，按现有 Session 施压区间中的 offered cohort
-计算；超标或证据缺失使资格 indeterminate，不改变 v10 的 Request 正式指标、请求事实或 execution_status。
-SQLite 物理表结构不变，资格观察值与原因由 TrialValidity 保存。窗口和不可用语义见
+Turn，也不重新实现后台队列。当前 artifact 是 schema 21，measurement contract 是
+`standard-window-v12`；旧 schema/contract 立即拒绝，不执行 migration。v12 增加冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用；既有传输延迟公式不变。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改
 v8 的 TTFT、ITL、TPOT、E2E 单位和分母；它把输出事件收成共用组件掩码。
@@ -558,17 +557,12 @@ usage 缺失保留未知；请求中声明固定长度不代表服务端已被�
 开环的 absolute target 不因客户端落后而重设。时钟在 Executor prepare 完成、进入实际调度时
 启动；duration 不消耗在 Rust 构建和 runtime prepare 中。随机间隔不事后归一化。
 Gamma 配置为 `arrival_distribution: gamma` 加正数 `gamma_shape`，小于一表示更强突发。
-可附加 `arrival_ramp: {duration_s: 60, end_multiplier: 2}`，在 60 秒内将配置的初始速率
-线性提高到两倍，之后保持两倍；两个开环时钟各按自身初始速率变化。实现按积分速率求解
-下次绝对到达时刻，因此跨 ramp 终点不会丢失间隔面积。上述设置写入 typed LoadProfile。
+load 在指定 ramp_up_s 内将两个开环时钟各从零增加到其目标，随后保持 hold_s；按累计积分求绝对目标。Poisson/Gamma 间隔保留 seed 与分布语义，不在事后归一化。
 
 `turn-open-loop` 的 `prefetch` 默认 `0`，按身份返回数据集，不在测量时钟前缓冲。
 正整数 N 按 request node 缓冲，跨过 N 的 graph 整图保留；`all` / `-1` 只物化有限数据集，
 无限源或 `on_exhausted: cycle` 且没有 `session_count` 的运行在迭代前拒绝；`start` 只取
-启动并发，不走完无限迭代器。`sweep.kind: guidellm` 的 throughput 与插值 constant 步继承
-`rampup_duration`；Poisson 步仍为 0，公共 Poisson 间隔公式不变。上游 pin 为 GuideLLM
-`a50aefb994`（#1280）和 `e608371f68`（#1288），不是 PyPI `guidellm==0.8.1`。见
-[guidellm-prefetch-rampup.md](guidellm-prefetch-rampup.md)。
+启动并发，不走完无限迭代器。`sweep.kind: guidellm` 保留同步、吞吐基线和 constant/Poisson 插值序列；各步共享 load，基线吞吐从预先选定的正式 hold 或 overall 窗口读取，不回退。详见 [GuideLLM](guidellm-prefetch-rampup.md)。
 
 ## causal 与应用准备入口
 

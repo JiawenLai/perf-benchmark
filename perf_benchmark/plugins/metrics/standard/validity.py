@@ -53,7 +53,7 @@ def assess(backend, fact, points, windows):
     observations.append(("started_requests", count, "requests"))
     if count < requirements.min_samples:
         reasons.append("insufficient_samples")
-    if profile.ramp_duration_s is not None:
+    if profile.load is not None and profile.load.ramp_ns > 0 and start < scheduling.offering_started_ns + profile.load.ramp_ns:
         reasons.append("nonstationary_load")
     targets = [("request", profile.target_request_rate), ("session", profile.target_session_rate)]
     if any(target is not None for _, target in targets):

@@ -17,6 +17,7 @@ from perf_benchmark.app.sweep_capacity import (
 
 WINDOW_LABELS = {
     "overall": "Overall",
+    "hold": "Hold",
     "last30s": "Last 30 s",
     "drop_first_20pct": "Drop first 20%",
     "steady_occupancy": "Steady occupancy",
@@ -375,8 +376,10 @@ def _render_full_vs_steady(
     table.add_column("Metric")
     table.add_column("Statistic")
     table.add_column("Full window", justify="right")
+    table.add_column("Hold window", justify="right")
     table.add_column("Steady window", justify="right")
     full = matrix.get("overall", {})
+    hold = matrix.get("hold", {})
     steady = matrix.get("steady_occupancy", {})
     for name, statistic in _HEADLINE:
         full_point = full.get(name)
@@ -386,6 +389,7 @@ def _render_full_vs_steady(
             _label(name),
             STATISTIC_LABELS.get(statistic, statistic),
             _cell(full_point, statistic, unit),
+            _cell(hold.get(name), statistic, unit),
             _cell(steady_point, statistic, unit),
         )
     console.print(table)

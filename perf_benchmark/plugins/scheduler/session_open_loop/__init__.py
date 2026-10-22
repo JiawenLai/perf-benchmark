@@ -8,6 +8,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
     StandardTurnStrategy,
     parse_common_settings,
     stop_plan,
+    load_plan,
 )
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
@@ -68,8 +69,7 @@ class SessionOpenLoopScheduler(SchedulerBase):
                 "session-open-loop",
                 arrival_distribution=settings["arrival_distribution"],
                 gamma_shape=settings.get("gamma_shape"),
-                ramp_duration_s=settings.get("arrival_ramp", {}).get("duration_s"),
-                ramp_end_multiplier=settings.get("arrival_ramp", {}).get("end_multiplier"),
+                load=load_plan(settings),
                 target_session_rate=float(cast(int | float, settings["session_rate"])),
                 target_request_rate=float(cast(int | float, settings["request_rate"])),
                 max_active_sessions=cast(int | None, settings.get("max_active_sessions")),

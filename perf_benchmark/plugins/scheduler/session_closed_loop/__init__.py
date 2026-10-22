@@ -8,6 +8,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
     StandardTurnStrategy,
     parse_common_settings,
     stop_plan,
+    load_plan,
 )
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
@@ -52,6 +53,7 @@ class SessionClosedLoopScheduler(SchedulerBase):
             LoadProfile(
                 "session-closed-loop",
                 target_concurrency=maximum,
+                load=load_plan(settings),
                 max_active_sessions=active,
                 max_concurrency=maximum,
             ),

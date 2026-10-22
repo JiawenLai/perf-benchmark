@@ -206,11 +206,11 @@ describe("测试过程多指标监控", () => {
       ),
     ).toHaveLength(2);
   });
-  it("offers fourteen grouped metrics per card and replaces only the selected card", async () => {
+  it("offers nineteen grouped metrics per card and replaces only the selected card", async () => {
     const view = app();
     await ready();
     const select = screen.getByRole("combobox", { name: "监控指标 1" });
-    expect(within(select).getAllByRole("option")).toHaveLength(14);
+    expect(within(select).getAllByRole("option")).toHaveLength(19);
     expect(select.querySelectorAll("optgroup")).toHaveLength(4);
     fireEvent.change(select, { target: { value: "workload_prompt" } });
     const chart = await screen.findByRole("button", {

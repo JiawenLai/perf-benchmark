@@ -41,7 +41,7 @@ async def test_search_evidence_roundtrips_through_sqlite_changes_and_report(tmp_
         page = reader.read_updates()
         changes = [c.record for c in page.updates if isinstance(c.record, SweepRecord)]
         assert changes == [definition, probe, final]
-        assert page.measurement_contract == "standard-window-v11"
+        assert page.measurement_contract == "standard-window-v12"
         output = StringIO()
         await ConsoleExporter({}, console=Console(file=output, width=200)).export(run.id, reader, stage_context("exporter"))
         text = output.getvalue()

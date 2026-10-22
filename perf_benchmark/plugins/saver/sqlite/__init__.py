@@ -24,7 +24,7 @@ from perf_benchmark.plugins.saver.sqlite import summaries
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule, TrialValidity
 from perf_benchmark.pipeline.contracts.facts import (
-    ComparisonPoint, LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
+    ComparisonPoint, LoadProfile, RampHoldPlan, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
 )
 from perf_benchmark.pipeline.contracts.results import (
     ComparisonRecord,
@@ -88,8 +88,11 @@ def _result_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
         )
         scheduling: dict[str, Any] = dict(values["scheduling"])
         scheduling["graph_coverage"] = tuple(GraphCoverage(**g) for g in scheduling["graph_coverage"])
+        profile = dict(values["load_profile"])
+        if profile["load"] is not None:
+            profile["load"] = RampHoldPlan(**profile["load"])
         record = TrialFactRecord(TrialFact(
-            trial_id, values["status"], LoadProfile(**values["load_profile"]),
+            trial_id, values["status"], LoadProfile(**profile),
             ResourceLimits(**values["resource_limits"]), comparison,
             RepetitionPlan(values["repetition_index"], values["expected_repetitions"]),
             TrialSchedulingFact(**scheduling),

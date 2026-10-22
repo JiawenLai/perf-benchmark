@@ -76,6 +76,11 @@ class TrialPlan:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
             raise ValueError("TrialPlan.name must not be empty")
+        if self.load_profile.load is not None and (
+            self.stop.session_count is not None
+            or self.stop.duration_s != self.load_profile.load.duration_s
+        ):
+            raise ValueError("load duration must match the Trial stop duration")
         if not isinstance(self.request_parameters, Mapping):
             raise TypeError("TrialPlan.request_parameters must be a mapping")
         if not isinstance(self.metadata, Mapping):
@@ -175,6 +180,7 @@ class SessionRunner(Protocol):
     async def cancel(self, session: Session, reason: str) -> None: ...
     def record_queue(self, kind: str, value: int) -> None: ...
     def record_scheduling(self, fact: TrialSchedulingFact) -> None: ...
+    def record_load_started(self, started_ns: int) -> None: ...
     async def worker_started(self, index: int) -> None: ...
     async def worker_stopped(self, index: int) -> None: ...
 

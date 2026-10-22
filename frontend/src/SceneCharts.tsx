@@ -17,6 +17,11 @@ const scalarSeries = new Set([
   "workload_completion",
   "workload_total",
   "actual_in_flight_concurrency",
+  "offered_rps",
+  "admitted_rps",
+  "completed_rps",
+  "pre_output_concurrency",
+  "output_concurrency",
 ]);
 const chartGroups = [
   { id: "latency", label: "请求延迟", metrics: ["ttft", "tpot", "itl", "e2e"] },
@@ -38,6 +43,11 @@ const chartGroups = [
       "prefill_throughput",
       "decode_throughput",
       "actual_in_flight_concurrency",
+      "pre_output_concurrency",
+      "output_concurrency",
+      "offered_rps",
+      "admitted_rps",
+      "completed_rps",
     ],
   },
   {

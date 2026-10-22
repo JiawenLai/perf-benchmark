@@ -12,6 +12,7 @@ from perf_benchmark.pipeline.scheduling.mechanics import (
     StandardTurnStrategy,
     parse_common_settings,
     stop_plan,
+    load_plan,
 )
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.scheduling.sweep import parse_sweep
@@ -49,7 +50,7 @@ class TurnClosedLoopScheduler(SchedulerBase):
         return TrialPlan(
             point, stop_plan(settings), ResourceLimits(maximum, maximum, maximum),
             LoadProfile("turn-closed-loop", target_concurrency=maximum,
-                        max_active_sessions=maximum, max_concurrency=maximum),
+                        max_active_sessions=maximum, max_concurrency=maximum, load=load_plan(settings)),
             comparison=ComparisonPoint(point, "max_concurrency", maximum, "requests"),
         )
 

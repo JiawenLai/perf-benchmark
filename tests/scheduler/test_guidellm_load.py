@@ -1,7 +1,4 @@
-"""GuideLLM prefetch (a50aefb994) and sweep rampup (e608371f68).
-
-Not covered by PyPI guidellm==0.8.1.
-"""
+"""GuideLLM prefetch and sweep over the common load implementation."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -96,41 +93,34 @@ def test_prefetch_start_on_synthetic_does_not_materialize_the_iterator():
     assert finite.pulled == 2
 
 
-def test_constant_rampup_interval_does_not_change_poisson():
-    clock = RateClock(2, "constant", 0, started_ns=0, rampup_duration=2)
-    clock.next_ns = 0
-    assert clock.interval_ns() == 2_000_000_000
-    plain = [RateClock(100000, "poisson", 7).interval_ns() for _ in range(4)]
-    ramped = [RateClock(100000, "poisson", 7, rampup_duration=10).interval_ns() for _ in range(4)]
-    assert plain == ramped
+@pytest.mark.parametrize("distribution", ["constant", "poisson", "gamma"])
+def test_ramp_changes_all_arrival_distributions(distribution):
+    plain = RateClock(100, distribution, 7, started_ns=0)
+    ramped = RateClock(100, distribution, 7, started_ns=0, ramp_up_s=10)
+    assert ramped.interval_ns() > plain.interval_ns()
 
 
-def test_constant_step_preserves_rampup_duration():
-    profile = GuidellmSweepProfile(5, "constant", 10.0, None, 42)
+def test_constant_step_interpolates_successful_throughput():
+    profile = GuidellmSweepProfile(5, "constant", None, 42)
     steps = profile.strategies()
     synchronous = next(steps)
     assert synchronous.type_ == "synchronous"
-    assert synchronous.rampup_duration == 0.0
 
     throughput = steps.send(SweepBenchmark(2.0, concurrency=2.0, latency=1.0))
     assert throughput.type_ == "throughput"
-    assert throughput.rampup_duration == 10.0
 
     constant = steps.send(SweepBenchmark(10.0, concurrency=10.0, latency=1.0))
     assert constant.type_ == "constant"
-    assert constant.rampup_duration == 10.0
     assert constant.rate == pytest.approx(2 + (10 - 2) / 3)
 
 
-def test_poisson_sweep_step_keeps_zero_rampup():
-    profile = GuidellmSweepProfile(5, "poisson", 10.0, 8, 7)
+def test_poisson_sweep_step_preserves_seed_and_concurrency():
+    profile = GuidellmSweepProfile(5, "poisson", 8, 7)
     steps = profile.strategies()
     next(steps)
-    throughput = steps.send(SweepBenchmark(2.0))
-    assert throughput.rampup_duration == 10.0
+    steps.send(SweepBenchmark(2.0))
     poisson = steps.send(SweepBenchmark(10.0))
     assert poisson.type_ == "poisson"
-    assert poisson.rampup_duration == 0.0
     assert poisson.random_seed == 7
     assert poisson.max_concurrency == 8
 
@@ -146,38 +136,36 @@ def _open_loop(**extra):
             "kind": "guidellm",
             "sweep_size": 3,
             "strategy_type": "constant",
-            "rampup_duration": 10,
             "max_concurrency": 2,
         },
     }
     settings.update(extra)
+    if "load" in extra:
+        settings.pop("stop", None)
     return _plugin("turn-open-loop", settings)
 
 
-def test_executed_constant_plan_carries_rampup_and_poisson_plan_does_not():
-    scheduler = _open_loop()
-    profile = GuidellmSweepProfile(4, "constant", 10.0, 2, 0)
-    steps = profile.strategies()
-    next(steps)
-    throughput = steps.send(SweepBenchmark(2.0))
-    constant = steps.send(SweepBenchmark(8.0))
-    throughput_plan = plan_for_step(scheduler, throughput)
-    constant_plan = plan_for_step(scheduler, constant)
-    assert throughput_plan.load_profile.rampup_duration == 10.0
-    assert constant_plan.load_profile.rampup_duration == 10.0
-    assert constant_plan.load_profile.arrival_distribution == "constant"
+@pytest.mark.parametrize("kind", ["synchronous", "throughput", "constant", "poisson"])
+def test_every_step_consumes_the_same_load_plan(kind):
+    scheduler = _open_loop(load={"ramp_up_s": 10, "hold_s": 20})
+    step = SweepStrategy(kind, rate=4 if kind in {"constant", "poisson"} else None, max_concurrency=2)
+    plan = plan_for_step(scheduler, step)
+    assert plan.load_profile.load.ramp_up_s == 10
+    assert plan.load_profile.load.hold_s == 20
+    assert plan.stop.duration_s == 30
+    if kind in {"constant", "poisson"}:
+        assert plan.load_profile.arrival_distribution == kind
 
-    poisson_profile = GuidellmSweepProfile(4, "poisson", 10.0, 2, 1)
-    poisson_steps = poisson_profile.strategies()
-    next(poisson_steps)
-    poisson_steps.send(SweepBenchmark(2.0))
-    poisson = poisson_steps.send(SweepBenchmark(8.0))
-    poisson_plan = plan_for_step(scheduler, poisson)
-    assert poisson.type_ == "poisson"
-    assert poisson.rampup_duration == 0.0
-    assert poisson_plan.load_profile.rampup_duration is None
-    assert poisson_plan.load_profile.arrival_distribution == "poisson"
-    assert poisson_plan.load_profile.ramp_duration_s is None
+
+def test_guidellm_load_requires_a_bounded_throughput_baseline():
+    with pytest.raises(ValueError, match="max_concurrency"):
+        _plugin("turn-open-loop", {
+            "request_rate": 50,
+            "max_pending_requests": 8,
+            "load": {"ramp_up_s": 1, "hold_s": 2},
+            "on_exhausted": "cycle",
+            "sweep": {"kind": "guidellm", "sweep_size": 3, "strategy_type": "constant"},
+        })
 
 
 @pytest.mark.parametrize("kind,concurrency", [("synchronous", 1), ("throughput", 2)])
@@ -194,41 +182,28 @@ async def test_guidellm_baselines_fill_concurrency_without_initial_rate_limit(ki
     assert plan.resources.ready_capacity == concurrency
 
 
-async def test_guidellm_throughput_only_spreads_startup_requests(monkeypatch):
-    from perf_benchmark.pipeline.scheduling import mechanics
-
-    now = 0
-
-    async def sleep(delay):
-        nonlocal now
-        now += round(delay * 1e9)
-
-    monkeypatch.setattr(mechanics, "perf_counter_ns", lambda: now)
-    monkeypatch.setattr(mechanics.asyncio, "sleep", sleep)
-    scheduler = _open_loop(request_rate=0.001)
-    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2, rampup_duration=2))
+async def test_guidellm_uses_common_concurrency_ramp():
+    scheduler = _open_loop(load={"ramp_up_s": 2, "hold_s": 1})
+    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2))
     strategy = scheduler.create_strategy(plan, 0, seed=0)
-    strategy.start_clock(0)
-    arrivals = [await strategy.offer_session(None) for _ in range(5)]
-    assert [arrival.target_ns for arrival in arrivals] == [0, 1_000_000_000, 2_000_000_000, 2_000_000_000, 2_000_000_000]
-    strategy.start_clock(0)
-    now = 0
-    assert (await strategy.offer_session(None)).target_ns == 0
+    from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy
+    assert type(strategy) is StandardTurnStrategy
+    assert plan.load_profile.target_concurrency == 2
 
 
 async def test_guidellm_throughput_without_concurrency_limit_does_not_apply_startup_ramp():
     scheduler = _open_loop(request_rate=0.001, max_concurrency=None, stop={"session_count": 3})
-    plan = plan_for_step(scheduler, SweepStrategy("throughput", rampup_duration=60))
+    plan = plan_for_step(scheduler, SweepStrategy("throughput"))
     trials = _Trials(3, delay=0.01, execute_attempts=True)
     await asyncio.wait_for(scheduler.execute_plan(plan, trials, _ctx()), 1)
     assert trials.maximum == 3
     assert trials.scheduling[-1].completed_attempts == 3
 
 
-async def test_guidellm_startup_ramp_can_be_cancelled_without_offering_remaining_requests():
-    scheduler = _open_loop(request_rate=0.001, stop={"session_count": 3})
-    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2, rampup_duration=60))
-    trials, ctx = _Trials(3), _ctx()
+async def test_guidellm_load_can_be_cancelled_without_starting_another_trial():
+    scheduler = _open_loop(request_rate=0.001, load={"ramp_up_s": 60, "hold_s": 1})
+    plan = plan_for_step(scheduler, SweepStrategy("throughput", max_concurrency=2))
+    trials, ctx = _Trials(10000), _ctx()
     task = asyncio.create_task(scheduler.execute_plan(plan, trials, ctx))
     try:
         async with asyncio.timeout(1):
@@ -240,7 +215,8 @@ async def test_guidellm_startup_ramp_can_be_cancelled_without_offering_remaining
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    assert trials.scheduling[-1].offered_sessions == 1
+    assert trials.scheduling[-1].offered_sessions > 0
+    assert trials.scheduling[-1].load_completed is False
     assert trials.scheduling[-1].termination_reason == "user_stop"
 
 
@@ -331,7 +307,7 @@ class _GuidellmTrials(_Trials):
 
 async def test_guidellm_sweep_uses_committed_successful_rates_for_failed_trials():
     scheduler = _open_loop(sweep={"kind": "guidellm", "sweep_size": 4,
-                                  "strategy_type": "constant", "rampup_duration": 0})
+                                  "strategy_type": "constant"})
     trials = _GuidellmTrials(1, rates=(1.0, 7.0, 4.0, 7.0), status="failed")
     await scheduler.schedule(trials, _ctx())
     assert [plan.load_profile.target_request_rate for plan in trials.plans[2:]] == [4.0, 7.0]
@@ -380,16 +356,10 @@ def test_guidellm_requires_successful_throughput_capability_before_execution(cap
         _open_loop().validate_metrics(Metrics())
 
 
-async def test_guidellm_sweep_runs_constant_steps_with_rampup():
+async def test_guidellm_sweep_keeps_fixed_workloads_without_load():
     plugin = _open_loop(stop={"session_count": 1}, on_exhausted="error")
     trials = _GuidellmTrials(1, delay=0.001)
     await plugin.schedule(trials, _ctx())
-    carried = [plan.load_profile.rampup_duration for plan in trials.plans]
-    assert carried[0] is None
-    assert carried[1] == 10.0
-    assert carried[2] == 10.0
+    assert len(trials.plans) == 3
+    assert all(plan.load_profile.load is None for plan in trials.plans)
     assert trials.plans[2].load_profile.arrival_distribution == "constant"
-    assert all(
-        plan.load_profile.arrival_distribution != "poisson" or plan.load_profile.rampup_duration is None
-        for plan in trials.plans
-    )

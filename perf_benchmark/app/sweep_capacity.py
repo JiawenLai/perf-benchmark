@@ -87,10 +87,11 @@ def describe_arrival(
     *,
     axis_name: str | None = None,
     axis_value: object = None,
+    window: str = "overall",
 ) -> ArrivalRate:
     """Configured arrival rate. ``constant@x`` is not completed throughput."""
     profile = profile or {}
-    if profile.get("ramp_duration_s") is not None or profile.get("ramp_end_multiplier") is not None:
+    if window != "hold" and isinstance(profile.get("load"), Mapping) and profile["load"]["ramp_up_s"] > 0:
         return ArrivalRate(None, "n/a", "ramped_arrival")
     rate = profile.get("target_request_rate")
     if rate is None and axis_name == "request_rate":
@@ -184,7 +185,7 @@ def _measured_point(value, rows, trials, results, run_id, window, axis) -> _Meas
         if trial_id in trials
     ]
     arrivals = [
-        describe_arrival(profile, axis_name=axis, axis_value=value) for profile in profiles
+        describe_arrival(profile, axis_name=axis, axis_value=value, window=window) for profile in profiles
     ] or [describe_arrival(None, axis_name=axis, axis_value=value)]
     arrival = arrivals[0]
     if len({item.label for item in arrivals}) != 1:

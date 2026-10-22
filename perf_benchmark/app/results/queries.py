@@ -10,6 +10,7 @@ from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.registry import StageRegistry
 from .projections import PAGE_SIZE, choice, dashboard, integer, metric_rows, request_timeline, request_view, run_view, time_range, unix_ms
 from .statistics import exact_value, result_state, result_summary, statistics_table, window_records
+from .projections import load_schedule
 
 def query_run(reader, run_id, operation, query):
     if operation == "request-top" and set(query) - {"trial", "from", "to"}:
@@ -46,10 +47,11 @@ def query_run(reader, run_id, operation, query):
                            "observation_enabled": observation.get("settings", {}).get("enabled", False),
                            "clock": {key: str(value) for key, value in observation.get("clock", {}).items()}}]}
     if operation == "trials":
-        return {"items": [{key: row[key] for key in (
+        return {"items": [{**{key: row[key] for key in (
             "trial_id", "name", "ordinal", "status", "started_at", "finished_at", "turn_count",
             "load_profile", "resource_limits", "comparison", "repetition", "validity", "execution_status",
-        )} for row in reader.trials(run_id)]}
+        )}, "load_schedule": load_schedule(reader, run_id, row, observation.get("clock"))}
+                          for row in reader.trials(run_id)]}
     trial = choice(query, "trial")
     if trial and trial not in {row["trial_id"] for row in reader.trials(run_id)}:
         raise web.HTTPNotFound(text="Trial not found in Run")
@@ -96,7 +98,10 @@ def query_run(reader, run_id, operation, query):
         if result["total"] > len(result["items"]):
             raise ValueError("time range exceeds 10000 metric points; select a shorter range or one Trial")
         statistics = query.get("statistics", "am,p50,p90,p95,p99,min,max,value").split(",")
-        basis = ("响应完成时间；token 总量 / 固定10秒" if metric.startswith("workload_") else
+        basis = ("最终 Turn 已观测响应完成计数 / 固定10秒；缺失响应时钟的领域终态不计入" if metric == "completed_rps" else
+                 "最终 Turn 对应事件计数 / 固定10秒" if metric in {"offered_rps", "admitted_rps"} else
+                 "已提交最终 Turn 的客户端首输出边界时间加权占用，可能回填；不是 GPU 阶段" if metric in {"pre_output_concurrency", "output_concurrency"} else
+                 "响应完成时间；token 总量 / 固定10秒" if metric.startswith("workload_") else
                  "桶内实际在途并发的时间加权值" if metric == "actual_in_flight_concurrency" else
                  "最终 Attempt 开始于桶内的成功 Turn；原始输出事件间隔" if metric == "itl" else
                  "最终 Attempt 开始于桶内的成功 Turn")

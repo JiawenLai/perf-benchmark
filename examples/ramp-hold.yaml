@@ -1,10 +1,10 @@
 # 闭环稳态压力示例。先在另一个终端启动 Mock：
 #   uv run python examples/scenarios/mock_server.py
 # 然后：
-#   uv run perf-benchmark run examples/steady-plateau.yaml
+#   uv run perf-benchmark run examples/ramp-hold.yaml
 # 每次重跑请换一个 SQLite/HTML 路径。Mock 不代表模型服务性能。
 # 口径见 docs/steady-state-pressure.md。
-name: steady-plateau
+name: ramp-hold
 seed: 42
 logging:
   level: INFO
@@ -36,29 +36,27 @@ pipeline:
     plugin: turn-closed-loop
     settings:
       # 样本建议 >= 5 × max_concurrency。这里并发是 2，建议至少 10 个已开始请求。
-      # 数据集只有 2 条，靠 cycle 在 pressure 期间重复；不够 10 条也不会让 Run 失败。
+      # 数据集只有 2 条，靠 cycle 持续施压；缓存隔离与业务负载需另行固定。
       max_concurrency: 2
-      stop:
-        duration_s: 120
+      load:
+        ramp_up_s: 5
+        hold_s: 15
       on_exhausted: cycle
-      plateau:
-        min_ratio: 0.95
-        pressure_s: 15
   metrics:
     plugin: standard
     settings:
       steady:
-        # 默认已是 0.95。这里显式写出，与 plateau.min_ratio 相同。
+        # 占用窗口独立于 load 的计划保持窗口。
         min_ratio: 0.95
         min_duration_s: 1.0
   saver:
     plugin: sqlite
     settings:
-      path: debug/results/steady-plateau-001.db
+      path: debug/results/ramp-hold-001.db
   exporter:
     plugins:
       - plugin: html
         settings:
-          output: debug/results/steady-plateau-001.html
+          output: debug/results/ramp-hold-001.html
 observation:
   enabled: false

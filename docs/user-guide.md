@@ -856,10 +856,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 ### 为什么稳态窗口和全窗口不一样
 
 全窗口 `overall` 覆盖整个 Trial。稳态窗口 `steady_occupancy` 只保留占用达到阈值的最长连续时段。
-可选 `scheduler.plateau` 在闭环并发第一次达到 `ceil(0.95 × 目标并发)` 后继续发压，默认 15 秒。
-发压比例和 `metrics.steady.min_ratio` 分开配置，两边默认都是 0.95。示例把两边都写成 0.95。
-报告里的「全窗口与稳态窗口」表同时给出两边的吞吐和延迟。样本建议不少于 5 倍目标并发，小数据集
-不够也不会因此失败。口径、与 AIPerf / AISBench 的差别和检查步骤见
+使用 `scheduler.load: {ramp_up_s: 60, hold_s: 300}` 可以先爬坡 60 秒，再保持 300 秒；与 stop 互斥。闭环控制活动请求许可，开环控制到达率。报告并列展示 overall、hold 与独立的占用窗口；hold 不完整时保留不可用原因。样本建议不少于 5 倍目标并发，小数据集不足不因此失败。口径、与 AIPerf / AISBench 的差别和检查步骤见
 [稳态压力与统计窗口](steady-state-pressure.md)。
 
 ### 为什么实际速率低于配置速率
@@ -868,7 +865,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 20，measurement contract 为 `standard-window-v11`。v11 新增 Session 到达时钟最大滞后资格校验，复用 `max_scheduler_lag_ms`，Request 正式指标沿用 v10。schema 20 增加 `quality_samples`，用 `request_id` 连接导入的样本分数和同一条 perf Turn 上已保存的 `ttft` / `tpot` / `e2e`。v10 在同一套表上把输出事件收成组件掩码。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 21，measurement contract 为 `standard-window-v12`。新增负载计划、可靠起点、精确 hold 与客户端流量/首输出边界占用；既有请求延迟公式不变。旧数据库直接拒绝，不提供 migration 或兼容读取。
 
 ## 11. 进阶能力索引
 

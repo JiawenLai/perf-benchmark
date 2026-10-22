@@ -8,6 +8,7 @@ from typing import Any
 from typing import TypeAlias
 from perf_benchmark.core.observation import TraceContext
 from perf_benchmark.core.models import ResponseMode
+from perf_benchmark.core.validation import positive_int
 
 
 OutputEventSample: TypeAlias = tuple[int, int, int]  # received_ns, delta_chars, mask; exact tuples stay untracked by GC
@@ -100,4 +101,15 @@ class OccupancyFact:
     value: int
 
 
-MeasurementFact = TurnFact | AttemptFact | SessionFact | OccupancyFact
+@dataclass(frozen=True, slots=True)
+class LoadStartedFact:
+    trial_id: str
+    started_ns: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.trial_id, str) or not self.trial_id:
+            raise ValueError("load start requires a Trial identity")
+        positive_int(self.started_ns, "load started_ns", allow_zero=True)
+
+
+MeasurementFact = TurnFact | AttemptFact | SessionFact | OccupancyFact | LoadStartedFact

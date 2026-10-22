@@ -294,17 +294,15 @@ pipeline:
       stop:                            # 可选；省略整个 stop 时默认把选择后的数据集运行一遍。
         session_count: 100             # 与 duration_s 二选一；整数 >=1；Session 数，不是 Turn/Attempt 数。
         # duration_s: 1200             # 有限数 >0，秒；20min=1200，7day=604800；不可写 "20min"/"7d"。
-      on_exhausted: cycle              # 有 stop 时必填；只能 cycle | error；无 stop 时必须省略这个键。
+      on_exhausted: cycle              # 有 stop 或 load 时必填；只能 cycle | error；两者均无时省略。
       # cycle：耗尽后从头生成新 Session/Turn 身份；error：显式目标尚未满足就耗尽时失败。
       # stop 是负载终止条件，准备/资源启动/收尾耗时可能使总墙钟时间更长。
       # 到时可能留下 cancelled Session；最终 Run 也可能 cancelled，不代表丢弃已完成结果。
-      # plateau:                       # 可选；只给有 target_concurrency 的闭环 Scheduler。省略则不改变发压。
-      #   min_ratio: 0.95              # 默认 0.95；有限数 (0,1]；首次 in-flight >= ceil(目标并发 × min_ratio) 后开始计时。
-      #   pressure_s: 15               # 默认 15；有限数 [1,86400]，秒。达到阈值后继续发压这么久，然后停止新请求。
-      # 计时从第一次越过阈值开始，中途占用下降不重置。stop.duration_s 仍是从 Trial 起点算的硬上限，谁先到谁停。
-      # 硬上限更早结束时 termination_reason 仍是 duration_elapsed；pressure 先结束时是 plateau_pressure_elapsed。
-      # 小数据集要撑满 pressure_s，使用 on_exhausted: cycle。开环没有 target_concurrency，配置 plateau 会在开跑时失败。
-      # 发压比例不改写 metrics.steady.min_ratio。两边默认都是 0.95。样本建议仍是 >= 5 × 目标并发，不足不失败。
+      # load:                          # 与 stop 互斥；配置后必须显式填写 on_exhausted。
+      #   ramp_up_s: 60                # 有限数 >=0；闭环从并发1升至目标，开环从零速率升至目标。
+      #   hold_s: 300                  # 有限数 >0；保持时间，总发压时间=爬坡+保持；drain另计。
+      # load 覆盖四种普通 Scheduler；Trace 回放拒绝此配置。
+      # 达到计划时间即进入保持，实际负载资格另判；不因占用不足自动延长。
       retry:                           # 可省略；省略时 max_attempts=1，不重试；四个 Scheduler 共用。
         model: constant                # 默认 constant；当前唯一允许值，固定概率独立抽样。
         probability: 1.0               # 默认 1.0；有限数 [0,1]；每次满足资格时是否再发一个 Attempt。
@@ -430,10 +428,10 @@ pipeline:
       # 例如 64MB/1GB；不接受 0MB、1.5GB、512MiB；是 DuckDB 内存预算，不是整个进程 RSS 上限。
       # temp_directory: /tmp/perf-benchmark-metrics  # 可选非空目录；默认 Host 创建的临时目录。
       # 显式相对 temp_directory 当前相对进程工作目录 CWD，不是 YAML 目录；建议填绝对路径，支持 ~。
-      steady:                          # 可选对象；只影响稳态窗口选取，不改变原始 TTFT/TPOT 计时。发压保持见 scheduler.plateau。
+      steady:                          # 可选对象；只影响稳态窗口选取，不改变原始 TTFT/TPOT 计时。发压保持见 scheduler.load。
         min_ratio: 0.95                # 默认 0.95；有限数 (0,1]；占用阈值为 ceil(target_concurrency*min_ratio)。
         min_duration_s: 1.0            # 默认 1.0；有限数 >0，秒；满足占用阈值的连续段至少要这么长。
-      # 本字段决定稳态窗口阈值，默认 0.95。scheduler.plateau.min_ratio 只决定何时开始 pressure 计时，默认也是 0.95。两边独立。
+      # 占用稳态窗口与计划 hold 独立；占用达标不等于吞吐或排队稳定。
       # goodput:                       # 可选；定义逐请求联合 SLO，不从 scheduler.sweep.slo 自动推导。
       #   rules:                       # 必填非空列表；所有规则 AND，请求成功且全部达标才计入 goodput。
       #     - {metric: ttft, op: le, value: 1s}    # metric 仅支持 ttft | tpot | e2e；op 仅 le | ge。
@@ -446,11 +444,11 @@ pipeline:
       # 写出 request_goodput（num_good/窗口秒，req/s）、slo_attainment（num_good/sent）、
       # slo_attainment_<key>（该 SLO 满足数/sent）。未传 flag 不写这些指标。
       # 这不是上面的 goodput.rules，也不改 TTFT/ITL/TPOT/E2E 公式。output_len<=1 时这条判定的 TPOT 取 0。
-      # 窗口固定产生：overall、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
+      # 窗口固定产生：overall、hold、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
       # last30s=最后最多30秒；drop_first_20pct=裁掉整体时间轴前20%；不是删除前20%的请求数。
       # steady_occupancy=满足阈值的最长连续稳态段；steady_strip_10pct=再裁去其首尾各10%。
       # Scheduler 没有 target_concurrency 时稳态窗口可 unavailable，不能将无稳态误写为 0。
-      # 不存在 percentile_list/window_seconds/warmup_seconds 等可配置键。压力时长用 scheduler.plateau.pressure_s。
+      # 不存在 percentile_list/window_seconds/warmup_seconds 等可配置键。保持时长用 scheduler.load.hold_s。
 
   saver:                               # 每个 Run 一个 SQLite 权威结果；不保存请求/响应正文和凭据。
     plugin: sqlite                     # 必填；当前唯一值 sqlite。

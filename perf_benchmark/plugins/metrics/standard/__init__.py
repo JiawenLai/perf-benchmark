@@ -91,7 +91,7 @@ def parse_settings(settings: dict) -> dict:
 @register_plugin(
     stage="metrics",
     name="standard",
-    description="Run-level five-window metrics and repetition aggregates",
+    description="Run-level measurement windows and repetition aggregates",
     settings_parser=parse_settings,
 )
 class StandardMetrics:

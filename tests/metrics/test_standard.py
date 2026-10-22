@@ -211,7 +211,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert per_gpu.value is None
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v11"
+    assert overall[("itl", "p50")].formula_version == "standard-window-v12"
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -681,6 +681,9 @@ async def test_window_metrics_use_separate_start_and_completion_cohorts(
         "latency_eligible": 3,
         "latency_missing": 0,
         "cross_window_completions": 2,
+        "carry_in_completions": 1,
+        "carry_out_completions": 2,
+        "deferred_admissions": 0,
         "goodput_denominator": 4,
         "goodput_qualified": 1,
         "goodput_missing_required_metric": 1,
@@ -844,12 +847,12 @@ async def test_steady_ratio_sets_threshold_and_sample_guidance(stage_context):
         wait_for_results=lambda: asyncio.sleep(0),
     )
     try:
-        trial = Trial(id="plateau-trial", status="succeeded")
+        trial = Trial(id="occupancy-trial", status="succeeded")
         collector = await runtime.open_trial(trial)
         collector.record_occupancy("in_flight", 1_000_000_000, 19)
         collector.record_turn(
             Turn(
-                id="turn-plateau",
+                id="turn-occupancy",
                 status="succeeded",
                 request_payload_ref=PayloadRef(0, 1),
                 measurements=TurnMeasurements(

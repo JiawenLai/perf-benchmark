@@ -65,6 +65,9 @@ const GROUPS = [
       {
         label: "到达速率",
         metrics: [
+          "offered_rps",
+          "admitted_rps",
+          "completed_rps",
           "actual_request_rate",
           "target_request_rate",
           "actual_session_rate",
@@ -110,6 +113,8 @@ const GROUPS = [
         label: "请求并发",
         metrics: [
           "actual_in_flight_concurrency",
+          "pre_output_concurrency",
+          "output_concurrency",
           "target_concurrency",
           "successful_concurrency",
           "request_pending_depth",

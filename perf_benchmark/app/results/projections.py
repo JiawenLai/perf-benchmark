@@ -49,6 +49,41 @@ def run_view(record: RunRecord):
     row["run_url"] = dashboard("perf-run", record.id, start, end if end is not None else "now", trial="$__all")
     return row
 
+
+def load_schedule(reader, run_id, trial, clock):
+    profile = trial["load_profile"]
+    if profile is None and trial["status"] in {"pending", "running"}:
+        profile = trial["parameters"].get("load_profile")
+    load = profile.get("load") if profile else None
+    if load is None:
+        return None
+    saved = reader.measurements(run_id, scope="trial", scope_id=trial["trial_id"])
+    started = saved.get("load_started", {}).get("started_ns")
+    scheduling = trial.get("scheduling") or {}
+    diagnostics = saved.get("diagnostics", {})
+    result = {"ramp_up_s": load["ramp_up_s"], "hold_s": load["hold_s"],
+              "profile": profile, "stage": "not_started", "phase_basis": "planned_timing",
+              "hold_completed": scheduling.get("load_completed", False),
+              "hold_observed_duration_s": diagnostics.get("hold_observed_duration_s"),
+              "drain_duration_ms": scheduling.get("drain_duration_ms"),
+              "termination_reason": scheduling.get("termination_reason"),
+              "window_cohorts": diagnostics.get("window_cohorts", {})}
+    if started is None:
+        return result
+    ramp_end = started + int(load["ramp_up_s"] * 1e9)
+    hold_end = ramp_end + int(load["hold_s"] * 1e9)
+    for key, value in (("start", started), ("hold_start", ramp_end), ("hold_end", hold_end)):
+        result[key + "_ns"] = str(value)
+        result[key + "_ms"] = (value + clock["unix_ns"] - clock["monotonic_ns"]) // 1_000_000 if clock else None
+    if trial["status"] in TERMINAL:
+        result["stage"] = "finished"
+    elif clock:
+        now = int(time() * 1e9) - clock["unix_ns"] + clock["monotonic_ns"]
+        result["stage"] = "ramp" if now < ramp_end else "hold" if now < hold_end else "drain"
+    else:
+        result["stage"] = "clock_not_observed"
+    return result
+
 def choice(query, name):
     value = query.get(name)
     return None if value in (None, "", "all", "$__all", ".*") else value

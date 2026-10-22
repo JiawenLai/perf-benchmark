@@ -2,10 +2,72 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from perf_benchmark.pipeline.results.measurement import OccupancyFact
+from perf_benchmark.pipeline.results.measurement import OccupancyFact, SessionFact
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from perf_benchmark.plugins.metrics.standard.formulas import request_metrics, request_values
 from tests.metrics.test_groups import fact
+
+
+def test_flow_counts_keep_independent_half_open_event_cohorts():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        backend.consume((
+            replace(fact("before"), offered_ns=9, admitted_ns=10, response_completed_ns=11),
+            replace(fact("fail"), status="failed", offered_ns=10, admitted_ns=20, response_completed_ns=19),
+            replace(fact("cancel"), status="cancelled", offered_ns=19, admitted_ns=11, response_completed_ns=20),
+            replace(fact("end"), offered_ns=20, admitted_ns=9, response_completed_ns=None),
+            replace(fact("unknown"), offered_ns=None, admitted_ns=None, response_completed_ns=None),
+            replace(fact("other"), trial_id="other", offered_ns=11, admitted_ns=11, response_completed_ns=11),
+        ))
+        backend._flush_pending(force=True)
+        assert backend._flow_counts("trial", 10, 20) == (2, 2, 2)
+    finally:
+        backend.close()
+
+
+def test_late_long_turn_backfills_previously_published_interior_phase_buckets():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        second = 1_000_000_000
+        backend.consume((OccupancyFact("trial", "in_flight", second, 1),
+                         OccupancyFact("trial", "in_flight", 31 * second, 0)))
+        published = {series.window.window: series for series in backend.timeline.emit(backend, force=True)}
+        assert next(p for p in published["timeline:10000000000"].points
+                    if p.metric == "output_concurrency").value is None
+        backend.consume((replace(fact("long"), request_ns=second, first_ns=2 * second,
+                                 last_ns=31 * second, response_completed_ns=31 * second),))
+        updated = {series.window.window: series for series in backend.timeline.emit(backend, force=True)}
+        for start in (10 * second, 20 * second):
+            series = updated[f"timeline:{start}"]
+            assert next(p for p in series.points if p.metric == "output_concurrency").value == 1
+            assert next(p for p in series.points if p.metric == "pre_output_concurrency").value == 0
+    finally:
+        backend.close()
+
+
+def test_session_rate_timeline_backfills_the_original_offer_bucket():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        sessions = tuple(
+            SessionFact(str(i), "trial", i, "succeeded", None, None, None, {}, 1,
+                        offered, offered, offered, offered, 30_000_000_000, 1)
+            for i, offered in enumerate((1_000_000_000, 3_000_000_000))
+        )
+        backend.consume(sessions[:1])
+        initial = backend.timeline.emit(backend, force=True)[0]
+        point = next(p for p in initial.points if p.metric == "actual_session_rate")
+        assert point.unavailable_reason == "insufficient_arrivals"
+        backend.consume(sessions[1:])
+        updated = backend.timeline.emit(backend, force=True)[0]
+        assert updated.window.window == "timeline:0"
+        point = next(p for p in updated.points if p.metric == "actual_session_rate")
+        assert point.value == .5
+        assert point.unit == "sessions/s"
+    finally:
+        backend.close()
 
 
 def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals():
@@ -36,15 +98,15 @@ def test_late_completion_replaces_start_bucket_and_itl_uses_individual_intervals
         late_updates = backend.consume((late,))
         assert late_updates[0].metrics['itl'].statistics == {'am': 50}
         series = backend.timeline.emit(backend, force=True)
-        assert [s.window.window for s in series] == ['timeline:0','timeline:20000000000']
+        assert [s.window.window for s in series] == ['timeline:0','timeline:10000000000','timeline:20000000000']
         updated = series[0]
         assert values(updated, 'itl')['am'] == pytest.approx(160/3)
         assert values(updated, 'itl')['p50'] == 50
         assert values(updated, 'e2e')['max'] == 20
         assert values(updated, 'e2e')['min'] == 2
         assert values(updated, 'workload_completion')['value'] == .4
-        assert values(series[1], 'workload_completion')['value'] == .4
-        assert all(p.value is None for p in series[1].points if p.metric=='e2e')
+        assert values(series[2], 'workload_completion')['value'] == .4
+        assert all(p.value is None for p in series[2].points if p.metric=='e2e')
         assert backend.timeline.emit(backend, force=True) == ()
     finally:
         backend.close()

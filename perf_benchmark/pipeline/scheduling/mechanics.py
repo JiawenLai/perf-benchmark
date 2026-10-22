@@ -15,7 +15,7 @@ from typing import cast
 
 from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
-from perf_benchmark.pipeline.contracts.facts import TrialSchedulingFact, RepetitionPlan, ValidityRequirements
+from perf_benchmark.pipeline.contracts.facts import RampHoldPlan, TrialSchedulingFact, RepetitionPlan, ValidityRequirements
 from perf_benchmark.pipeline.contracts.scheduler import (
     AttemptTicket as TicketIdentity,
     NextTurn,
@@ -37,25 +37,7 @@ class SchedulerOverloaded(RuntimeError):
     pass
 
 
-_DEADLINE_REASONS = frozenset({"duration_elapsed", "plateau_pressure_elapsed"})
-
-
-def parse_plateau(value: object) -> dict[str, float]:
-    if not isinstance(value, dict):
-        raise ValueError("plateau must be an object")
-    unknown = set(value) - {"min_ratio", "pressure_s"}
-    if unknown:
-        raise ValueError(f"unknown plateau setting: {sorted(unknown)[0]}")
-    ratio = value.get("min_ratio", 0.95)
-    pressure = value.get("pressure_s", 15)
-    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
-        raise ValueError("plateau.min_ratio must be in (0, 1]")
-    if not 0 < ratio <= 1:
-        raise ValueError("plateau.min_ratio must be in (0, 1]")
-    pressure = positive_number(pressure, "plateau.pressure_s")
-    if pressure < 1 or pressure > 86400:
-        raise ValueError("plateau.pressure_s must be in [1, 86400]")
-    return {"min_ratio": float(ratio), "pressure_s": pressure}
+_DEADLINE_REASONS = frozenset({"duration_elapsed", "load_duration_elapsed"})
 
 
 def parse_common_settings(
@@ -74,10 +56,10 @@ def parse_common_settings(
         "control",
         "continue_on_cancel",
         "retain_partial",
-        "plateau",
+        "load",
     }
     if open_loop:
-        common.update({"arrival_distribution", "gamma_shape", "arrival_ramp"})
+        common.update({"arrival_distribution", "gamma_shape"})
     unknown = set(settings) - common - allowed
     if unknown:
         raise ValueError(f"unknown scheduler settings: {', '.join(sorted(unknown))}")
@@ -85,9 +67,20 @@ def parse_common_settings(
     if "validity" in parsed:
         if not isinstance(parsed["validity"], dict):
             raise ValueError("validity must be an object")
+        if "load" in parsed:
+            parsed["validity"].setdefault("window", "hold")
         ValidityRequirements(**parsed["validity"])
     positive_int(parsed.setdefault("repetitions", 1), "repetitions")
-    if "stop" not in parsed:
+    if "load" in parsed:
+        value = parsed["load"]
+        if not isinstance(value, dict) or set(value) != {"ramp_up_s", "hold_s"}:
+            raise ValueError("load requires exactly ramp_up_s and hold_s")
+        RampHoldPlan(**value)
+        if "stop" in parsed:
+            raise ValueError("load cannot be combined with stop")
+        if not isinstance(parsed.get("on_exhausted"), str) or parsed["on_exhausted"] not in {"cycle", "error"}:
+            raise ValueError("on_exhausted must be cycle or error with load")
+    elif "stop" not in parsed:
         if "on_exhausted" in parsed:
             raise ValueError("on_exhausted requires an explicit stop")
     else:
@@ -115,18 +108,13 @@ def parse_common_settings(
             raise ValueError("gamma_shape requires gamma arrivals")
         if distribution == "gamma":
             positive_number(parsed.get("gamma_shape"), "gamma_shape")
-        if "arrival_ramp" in parsed:
-            ramp = parsed["arrival_ramp"]
-            if not isinstance(ramp, dict) or set(ramp) != {"duration_s", "end_multiplier"}:
-                raise ValueError("arrival_ramp requires duration_s and end_multiplier")
-            for key, value in ramp.items():
-                positive_number(value, key)
-    if "plateau" in parsed:
-        parsed["plateau"] = parse_plateau(parsed["plateau"])
     return parsed
 
 
 def stop_plan(settings: Mapping[str, object]) -> StopPlan:
+    load = load_plan(settings)
+    if load is not None:
+        return StopPlan(duration_s=load.duration_s, on_exhausted=str(settings["on_exhausted"]))
     value = settings.get("stop")
     if value is None:
         return StopPlan()
@@ -134,27 +122,27 @@ def stop_plan(settings: Mapping[str, object]) -> StopPlan:
     return StopPlan(**value, on_exhausted=str(settings["on_exhausted"]))
 
 
+def load_plan(settings: Mapping[str, object]) -> RampHoldPlan | None:
+    value = settings.get("load")
+    return RampHoldPlan(**value) if isinstance(value, Mapping) else None
+
+
 class RateClock:
     def __init__(self, rate: float, distribution: str, seed: int, *,
-                 started_ns: int | None = None, gamma_shape: float = 1.0,
-                 ramp: Mapping[str, float] | None = None, rampup_duration: float = 0.0):
+                 started_ns: int | None = None, gamma_shape: float = 1.0, ramp_up_s: float = 0.0):
         self.rate, self.distribution = rate, distribution
         self.random = random.Random(seed)
-        self.next_ns = self.started_ns = started_ns
-        self.gamma_shape, self.ramp = gamma_shape, ramp
-        self.rampup_duration, self._ramp_index = rampup_duration, 1
+        self.gamma_shape, self.ramp_up_s = gamma_shape, ramp_up_s
         self.lock = asyncio.Lock()
         self.late_arrivals = 0
+        self.reset(started_ns)
+
+    def reset(self, started_ns: int | None) -> None:
+        self.next_ns = self.started_ns = started_ns
+        self.work_seconds = 0.0
+        self.first_target = True
 
     def interval_ns(self) -> int:
-        # Constant from-zero ramp (GuideLLM e608371f68). Poisson stays on expovariate.
-        if self.distribution == "constant" and self.ramp is None and self.rampup_duration > 0:
-            self._ramp_index += 1
-            index, rate, duration = self._ramp_index, self.rate, self.rampup_duration
-            knee = rate * duration / 2
-            elapsed = ((self.next_ns or 0) - (self.started_ns or 0)) / 1e9
-            target = math.sqrt(2 * index * duration / rate) if index <= knee else duration + (index - knee) / rate
-            return max(1, int((target - elapsed) * 1e9))
         seconds = (
             1.0 / self.rate
             if self.distribution == "constant"
@@ -162,18 +150,13 @@ class RateClock:
             if self.distribution == "gamma"
             else self.random.expovariate(self.rate)
         )
-        if self.ramp is not None:
-            duration, end = self.ramp["duration_s"], self.ramp["end_multiplier"]
-            elapsed = ((self.next_ns or 0) - (self.started_ns or 0)) / 1e9
-            slope = (end - 1) / duration
-            remaining = max(0.0, duration - elapsed)
-            current = 1 + slope * min(elapsed, duration)
-            area = current * remaining + slope * remaining * remaining / 2
-            if seconds >= area:
-                seconds = remaining + (seconds - area) / end
-            else:
-                # Solve integrated linear rate; stable also for a decreasing ramp.
-                seconds = 2 * seconds / (current + math.sqrt(current * current + 2 * slope * seconds))
+        if self.ramp_up_s > 0:
+            self.work_seconds += seconds
+            duration = self.ramp_up_s
+            target = (math.sqrt(2 * duration * self.work_seconds)
+                      if self.work_seconds < duration / 2 else self.work_seconds + duration / 2)
+            elapsed_ns = (self.next_ns or 0) - (self.started_ns or 0)
+            return max(1, int(target * 1e9) - elapsed_ns)
         return max(1, int(seconds * 1e9))
 
     async def arrive(self, deadline_ns: int | None) -> SessionAdmission:
@@ -183,21 +166,26 @@ class RateClock:
                 raise SchedulingStopped("duration_elapsed")
             if self.next_ns is None:
                 self.next_ns = self.started_ns = now
+            if self.first_target:
+                if self.ramp_up_s > 0:
+                    self.next_ns += self.interval_ns()
+                self.first_target = False
             target = self.next_ns
             if target < now:
                 self.late_arrivals += 1
             if deadline_ns is not None and target >= deadline_ns:
+                # A sparse arrival still owns the offering interval until its deadline.
+                while now < deadline_ns:
+                    await asyncio.sleep(max((deadline_ns - now) / 1e9, .001))
+                    now = perf_counter_ns()
                 raise SchedulingStopped("duration_elapsed")
             while target > now:
-                # Recheck early timer wakes; uvloop rounds sub-millisecond waits
-                # to zero, so wait at least one timer tick without busy polling.
                 await asyncio.sleep(max((target - now) / 1e9, .001))
                 now = perf_counter_ns()
             if deadline_ns is not None and now >= deadline_ns:
                 raise SchedulingStopped("duration_elapsed")
             self.next_ns = target + self.interval_ns()
             return SessionAdmission(target, perf_counter_ns())
-
 
 @dataclass(slots=True, eq=False)
 class AttemptTicket:
@@ -237,7 +225,6 @@ class BoundedAttemptGate:
         self.capacity, self.clock, self.deadline_ns = capacity, clock, deadline_ns
         self.reuse_session_arrival = reuse_session_arrival
         self.semaphore = asyncio.Semaphore(concurrency) if concurrency is not None else None
-        self.on_inflight: Callable[[int], None] | None = None
         self.queue: deque[AttemptTicket] = deque()
         self.changed = asyncio.Condition()
         self.failure: SchedulerOverloaded | None = None
@@ -283,7 +270,6 @@ class BoundedAttemptGate:
         if self.semaphore is not None:
             await self.semaphore.acquire()
         self.admitted += 1
-        self._notify_inflight()
         return AttemptLease(
             ticket.target_ns,
             ticket.offered_ns,
@@ -302,12 +288,7 @@ class BoundedAttemptGate:
 
     def _completed(self) -> None:
         self.completed += 1
-        self._notify_inflight()
 
-    def _notify_inflight(self) -> None:
-        callback = self.on_inflight
-        if callback is not None:
-            callback(self.admitted - self.completed)
 
 
 class StandardTurnStrategy:
@@ -321,32 +302,17 @@ class StandardTurnStrategy:
         )
         self.hard_deadline_ns = self.deadline_ns
         self.deadline_reason = "duration_elapsed"
-        self.plateau_reached_ns: int | None = None
-        plateau = settings.get("plateau")
-        target = plan.load_profile.target_concurrency
-        if isinstance(plateau, Mapping):
-            if target is None:
-                raise ValueError("plateau requires target_concurrency from a closed-loop scheduler")
-            self.plateau_pressure_ns = int(float(plateau["pressure_s"]) * 1e9)
-            self.plateau_threshold = math.ceil(target * float(plateau["min_ratio"]))
-        else:
-            self.plateau_pressure_ns = None
-            self.plateau_threshold = None
         self.seed = seed
         profile = plan.load_profile
         distribution = profile.arrival_distribution
         if distribution == "timeline":
             distribution = str(settings.get("arrival_distribution", "constant"))
         gamma_shape = float(profile.gamma_shape or 1.0)
-        ramp = None if profile.ramp_duration_s is None else {
-            "duration_s": profile.ramp_duration_s,
-            "end_multiplier": profile.ramp_end_multiplier,
-        }
         session_rate, request_rate = profile.target_session_rate, profile.target_request_rate
-        rampup = float(profile.rampup_duration or 0.0) if distribution == "constant" else 0.0
+        rampup = profile.load.ramp_up_s if profile.load is not None else 0.0
         self.session_clock = (
             RateClock(session_rate, distribution, seed + 1, started_ns=started_ns, gamma_shape=gamma_shape,
-                      ramp=ramp, rampup_duration=rampup)
+                      ramp_up_s=rampup)
             if session_rate is not None
             else None
         )
@@ -354,48 +320,57 @@ class StandardTurnStrategy:
             self.session_clock
             if reuse_session_arrival
             else RateClock(request_rate, distribution, seed + 2, started_ns=started_ns,
-                           gamma_shape=gamma_shape, ramp=ramp, rampup_duration=rampup)
+                           gamma_shape=gamma_shape, ramp_up_s=rampup)
             if request_rate is not None
             else None
         )
         self.attempts = BoundedAttemptGate(
             plan.resources.max_pending_requests,
-            plan.load_profile.max_concurrency,
+            1 if profile.load is not None and profile.load.ramp_up_s > 0 and profile.target_concurrency is not None
+            else plan.load_profile.max_concurrency,
             request_clock,
             self.deadline_ns,
             reuse_session_arrival=reuse_session_arrival,
         )
-        if self.plateau_threshold is not None:
-            self.attempts.on_inflight = self.note_inflight
+        self.ramp_handle: asyncio.TimerHandle | None = None
+        self.ramp_started_ns = started_ns
+        self.ramp_opened = 1
 
-    def note_inflight(self, inflight: int) -> None:
-        if self.plateau_threshold is None or self.plateau_reached_ns is not None:
-            return
-        if inflight < self.plateau_threshold:
-            return
-        now = perf_counter_ns()
-        self.plateau_reached_ns = now
-        assert self.plateau_pressure_ns is not None
-        pressure_deadline = now + self.plateau_pressure_ns
-        if self.hard_deadline_ns is not None and self.hard_deadline_ns <= pressure_deadline:
-            self.deadline_ns = self.hard_deadline_ns
-            self.deadline_reason = "duration_elapsed"
-        else:
-            self.deadline_ns = pressure_deadline
-            self.deadline_reason = "plateau_pressure_elapsed"
-        self.attempts.deadline_ns = self.deadline_ns
+    def _grow_concurrency(self) -> None:
+        load, target = self.plan.load_profile.load, self.plan.load_profile.target_concurrency
+        assert load is not None and target is not None and self.attempts.semaphore is not None
+        duration_ns = int(load.ramp_up_s * 1e9)
+        elapsed = max(0, perf_counter_ns() - self.ramp_started_ns)
+        allowed = 1 + (target - 1) * min(elapsed, duration_ns) // duration_ns
+        for _ in range(allowed - self.ramp_opened):
+            self.attempts.semaphore.release()
+        self.ramp_opened = allowed
+        self.ramp_handle = None
+        if allowed < target:
+            next_ns = self.ramp_started_ns + (allowed * duration_ns + target - 2) // (target - 1)
+            delay = max((next_ns - perf_counter_ns()) / 1e9, .001)
+            self.ramp_handle = asyncio.get_running_loop().call_later(delay, self._grow_concurrency)
+
+    def close_clock(self) -> None:
+        if self.ramp_handle is not None:
+            self.ramp_handle.cancel()
+            self.ramp_handle = None
 
     def start_clock(self, started_ns: int) -> None:
         self.hard_deadline_ns = (
-            started_ns + int(self.plan.stop.duration_s * 1e9) if self.plan.stop.duration_s else None
+            started_ns + self.plan.load_profile.load.duration_ns if self.plan.load_profile.load is not None
+            else started_ns + int(self.plan.stop.duration_s * 1e9) if self.plan.stop.duration_s else None
         )
-        self.plateau_reached_ns = None
         self.deadline_ns = self.hard_deadline_ns
-        self.deadline_reason = "duration_elapsed"
+        self.deadline_reason = "load_duration_elapsed" if self.plan.load_profile.load is not None else "duration_elapsed"
         for clock in (self.session_clock, self.attempts.clock):
             if clock is not None:
-                clock.next_ns = clock.started_ns = started_ns
+                clock.reset(started_ns)
         self.attempts.deadline_ns = self.deadline_ns
+        profile = self.plan.load_profile
+        if profile.load is not None and profile.load.ramp_up_s > 0 and profile.target_concurrency is not None:
+            self.ramp_started_ns = started_ns
+            self._grow_concurrency()
 
     async def offer_session(self, session: Session) -> SessionAdmission:
         if self.attempts.failed.is_set():
@@ -484,19 +459,24 @@ async def run_workload(
         or plan.load_profile.arrival_distribution == "timeline"
     )
     offering_started_ns = perf_counter_ns()
+    if plan.load_profile.load is not None:
+        execution.runner.record_load_started(offering_started_ns)
     strategy.start_clock(offering_started_ns)
     queue: asyncio.Queue = asyncio.Queue(maxsize=pending_limit)
     stop = object()
     producer_failure: BaseException | None = None
     producer_done_ns: int | None = None
+    stop_requested_ns: int | None = None
     offered_sessions = admitted_sessions = completed_sessions = 0
     demand_exhausted = False
     termination_reason: str | None = None
     aborting = False
+    load_completed = False
 
     async def produce() -> None:
         nonlocal producer_failure, producer_done_ns, offered_sessions
         nonlocal demand_exhausted, termination_reason, aborting
+        nonlocal load_completed
         try:
             async for session in execution.sessions:
                 if ctx.cancellation.is_cancelled():
@@ -553,7 +533,10 @@ async def run_workload(
         except BaseException as exc:
             producer_failure = exc
         finally:
-            producer_done_ns = perf_counter_ns()
+            producer_done_ns = stop_requested_ns if stop_requested_ns is not None else perf_counter_ns()
+            load_completed = (plan.load_profile.load is not None and strategy.deadline_ns is not None
+                              and producer_done_ns >= strategy.deadline_ns)
+            strategy.close_clock()
             if not aborting:
                 for _ in range(active_limit or 1):
                     await queue.put(stop)
@@ -587,8 +570,11 @@ async def run_workload(
     guards = [asyncio.create_task(ctx.cancellation.wait()), asyncio.create_task(strategy.attempts.failed.wait())]
 
     def interrupt_producer(guard):
+        nonlocal stop_requested_ns
         # Once offering ends, producer owns stop delivery even if its queue is full.
         if not guard.cancelled() and producer_done_ns is None and not aborting and not producer.cancelling():
+            stop_requested_ns = perf_counter_ns()
+            strategy.close_clock()
             producer.cancel()
 
     for guard in guards:
@@ -596,6 +582,7 @@ async def run_workload(
     tasks = [producer]
     workers: list[asyncio.Task] = []
     failure: BaseException | None = None
+    joined = None
     try:
         if active_limit is None:
 
@@ -614,43 +601,56 @@ async def run_workload(
             tasks.append(asyncio.create_task(dispatch()))
         else:
             tasks.extend(asyncio.create_task(worker(index)) for index in range(active_limit))
-        await asyncio.gather(*tasks)
+        joined = asyncio.gather(*tasks)
+        # Observe caller cancellation before forwarding it into slow child cleanup.
+        await asyncio.shield(joined)
     except BaseException as exc:
         failure = exc
+        if producer_done_ns is None and stop_requested_ns is None:
+            stop_requested_ns = perf_counter_ns()
+        strategy.close_clock()
         if ctx.cancellation.is_cancelled():
             termination_reason = ctx.cancellation.reason
+        elif isinstance(exc, asyncio.CancelledError):
+            termination_reason = "task_cancelled"
         aborting = True
 
         async def drain() -> None:
             for task in [*tasks, *workers]:
                 if not task.done() and not task.cancelling():
                     task.cancel()
-            await asyncio.gather(*tasks, *workers, return_exceptions=True)
+            await asyncio.gather(*tasks, *workers, *([joined] if joined is not None else []),
+                                 return_exceptions=True)
 
         await finish_task(asyncio.create_task(drain()))
     finally:
+        strategy.close_clock()
         for guard in guards:
             guard.cancel()
-        await finish_task(asyncio.gather(*guards, return_exceptions=True))
-    drain_ms = (perf_counter_ns() - producer_done_ns) / 1e6 if producer_done_ns else 0.0
-    execution.runner.record_scheduling(
-        TrialSchedulingFact(
-            offered_sessions=offered_sessions,
-            admitted_sessions=admitted_sessions,
-            completed_sessions=completed_sessions,
-            offered_attempts=strategy.attempts.offered,
-            admitted_attempts=strategy.attempts.admitted,
-            completed_attempts=strategy.attempts.completed,
-            offering_started_ns=offering_started_ns,
-            session_offering_finished_ns=min(producer_done_ns, strategy.deadline_ns) if producer_done_ns and strategy.deadline_ns else producer_done_ns,
-            request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and termination_reason in _DEADLINE_REASONS
-                                           else strategy.attempts.last_offered_ns + 1 if strategy.attempts.last_offered_ns is not None else None),
-            drain_duration_ms=drain_ms,
-            demand_limited=strategy.demand_limited(),
-            demand_exhausted=demand_exhausted,
-            termination_reason=termination_reason,
-        )
-    )
+        try:
+            await finish_task(asyncio.gather(*guards, return_exceptions=True))
+        finally:
+            drain_ms = (perf_counter_ns() - producer_done_ns) / 1e6 if producer_done_ns else 0.0
+            execution.runner.record_scheduling(
+                TrialSchedulingFact(
+                    offered_sessions=offered_sessions,
+                    admitted_sessions=admitted_sessions,
+                    completed_sessions=completed_sessions,
+                    offered_attempts=strategy.attempts.offered,
+                    admitted_attempts=strategy.attempts.admitted,
+                    completed_attempts=strategy.attempts.completed,
+                    offering_started_ns=offering_started_ns,
+                    session_offering_finished_ns=min(producer_done_ns, strategy.deadline_ns) if producer_done_ns and strategy.deadline_ns else producer_done_ns,
+                    request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and (termination_reason in _DEADLINE_REASONS or load_completed)
+                                                   else strategy.attempts.last_offered_ns + 1 if strategy.attempts.last_offered_ns is not None else None),
+                    drain_duration_ms=drain_ms,
+                    demand_limited=strategy.demand_limited(),
+                    demand_exhausted=demand_exhausted,
+                    termination_reason=termination_reason,
+                    offering_stopped_ns=producer_done_ns,
+                    load_completed=load_completed,
+                )
+            )
     failure = failure or producer_failure or strategy.attempts.failure
     if failure is not None:
         raise failure
@@ -668,7 +668,10 @@ class SchedulerBase(SchedulerPlugin):
     def validate_metrics(self, metrics) -> None:
         from perf_benchmark.pipeline.scheduling.sweep import resolve_rules
         sweep = cast(Mapping[str, object], self.settings.get("sweep", {}))
-        self.slo_rules = resolve_rules(sweep, metrics.describe()) if "slo" in sweep else ()
+        capabilities = metrics.describe()
+        if "load" in self.settings and "hold" not in capabilities.windows:
+            raise ValueError("load requires a Metrics Plugin with the hold window")
+        self.slo_rules = resolve_rules(sweep, capabilities) if "slo" in sweep else ()
 
     def trial_plan(self, settings) -> TrialPlan:
         raise NotImplementedError

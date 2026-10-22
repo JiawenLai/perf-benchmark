@@ -9,7 +9,7 @@ import math
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 
-FORMULA_VERSION = "standard-window-v11"
+FORMULA_VERSION = "standard-window-v12"
 _DISTRIBUTION_SOURCES = {
     "input_tokens": "server_usage",
     "output_tokens": "server_usage",

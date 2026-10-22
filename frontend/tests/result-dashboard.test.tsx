@@ -247,11 +247,11 @@ describe("final result load and metric semantics", () => {
     const ramp = trial("b", 2, {
       load_profile: {
         target_request_rate: 10,
-        ramp_duration_s: 30,
-        ramp_end_multiplier: 2,
+        load: { ramp_up_s: 30, hold_s: 60 },
       },
     });
-    expect(loadDescription(ramp)).toContain("爬坡 30s → 2×");
+    expect(loadDescription(ramp)).toContain("爬坡 30s");
+    expect(loadDescription(ramp)).toContain("保持 60s");
     expect(loadValue(ramp, "request_rate")).toBe(10);
   });
 
