@@ -223,7 +223,7 @@ async def test_backend_locks_sparse_overlap_and_credit_gap(stage_context):
         assert point.availability == "available"
         assert point.unit == "tok/s"
         assert point.source == "time_weighted_phase"
-        assert point.formula_version == "standard-window-v9"
+        assert point.formula_version == "standard-window-v10"
         assert point.value == pytest.approx(expected)
 
     # Record means stay the per-request average. Overlap makes Active larger.

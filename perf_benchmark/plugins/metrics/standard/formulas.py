@@ -1,6 +1,7 @@
 """Per-request latency formulas.
 
-The measurement contract is standard-window-v9. v9 adds Effective/Active
+The measurement contract is standard-window-v10. v10 adds Session arrival lag
+qualification without changing Request metrics. v9 adds Effective/Active
 time-weighted throughput and effective_latency. TTFT, ITL, TPOT, E2E,
 record prefill/decode throughput, and goodput keep the standard-window-v8
 definitions, units, and denominators.

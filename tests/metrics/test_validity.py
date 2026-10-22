@@ -9,6 +9,8 @@ from perf_benchmark.pipeline.contracts import (
 from perf_benchmark.pipeline.results.measurement import AttemptFact, SessionFact, OccupancyFact
 from perf_benchmark.pipeline.scheduling.sweep import evaluate
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
+from perf_benchmark.plugins.metrics.standard.validity import assess
+from perf_benchmark.plugins.metrics.standard.windows import MeasurementWindow
 from tests.metrics.test_groups import fact as turn_fact
 
 
@@ -123,16 +125,17 @@ def test_service_failures_do_not_turn_successful_tool_execution_into_missing_evi
     assert success.value < 1 and success.valid_sample_count == 101
 
 
-def measured_multiturn_trial(backend, *, session_target=50, request_target=100, tail_ns=0):
-    identity, origin, end = "multiturn", 1_000_000_000, 2_000_000_001
+def measured_multiturn_trial(backend, *, identity="multiturn", session_target=50, request_target=100, tail_ns=0,
+                             session_changes=None, requirements=None, repetition=1, expected=1):
+    origin, end = 1_000_000_000, 2_000_000_001
     for index in range(50):
-        session_id = f"session-{index}"
+        session_id = f"{identity}-session-{index}"
         first = origin + index * 20_000_000
         for ordinal in range(2):
             start = first + ordinal * 10_000_000
             finished = start + 1_000_000 + (tail_ns if index == 49 and ordinal == 1 else 0)
             turn = replace(
-                turn_fact(f"turn-{index}-{ordinal}", start=start),
+                turn_fact(f"{identity}-turn-{index}-{ordinal}", start=start),
                 trial_id=identity, session_id=session_id, ordinal=ordinal,
                 target_ns=start, offered_ns=start, admitted_ns=start, request_ns=start,
                 first_ns=start+1_000_000, last_ns=finished, response_completed_ns=finished,
@@ -140,21 +143,22 @@ def measured_multiturn_trial(backend, *, session_target=50, request_target=100, 
                 response_samples=((1, start+1_000_000, 1), (2, finished, 1)),
             )
             backend.consume((AttemptFact(**asdict(turn)), turn))
-        backend.consume((SessionFact(
+        session = SessionFact(
             session_id, identity, index, "succeeded", None, None, None, {}, 2,
             first, first, first, first, finished, 2,
-        ),))
+        )
+        backend.consume((replace(session, **(session_changes or {}).get(index, {})),))
     return backend.finalize_trial(TrialFact(
         identity, "succeeded", LoadProfile("session-open-loop", target_session_rate=session_target,
                                           target_request_rate=request_target),
         ResourceLimits(128, 128, 128), ComparisonPoint("point", "request_rate", request_target, "req/s"),
-        RepetitionPlan(), TrialSchedulingFact(
+        RepetitionPlan(repetition, expected), TrialSchedulingFact(
             offered_sessions=50, admitted_sessions=50, completed_sessions=50,
             offered_attempts=100, admitted_attempts=100, completed_attempts=100,
             offering_started_ns=origin, session_offering_finished_ns=first+1,
             request_offering_finished_ns=end,
-        ), ValidityRequirements(min_samples=50, min_duration_s=0.9, max_scheduler_lag_ms=5,
-                                load_tolerance_ratio=0.1), execution_status="succeeded",
+        ), requirements or ValidityRequirements(min_samples=50, min_duration_s=0.9, max_scheduler_lag_ms=5,
+                                                load_tolerance_ratio=0.1), execution_status="succeeded",
     ))
 
 
@@ -197,3 +201,96 @@ def test_session_slo_cannot_borrow_turn_samples(backend):
     assert checks[0].status == "pass" and checks[0].valid_samples == 100
     assert all(check.status == "indeterminate" and check.reason == "insufficient_samples" for check in checks[1:])
     assert all(check.valid_samples == 50 for check in checks[1:])
+
+
+@pytest.mark.parametrize("lag_ns,expected", [(0, "pass"), (5_000_000, "pass"), (5_000_001, "indeterminate")])
+def test_session_lag_reuses_threshold_without_changing_request_metrics(backend, lag_ns, expected):
+    baseline = measured_multiturn_trial(backend, identity="baseline")
+    report = measured_multiturn_trial(backend, session_changes={10: {"target_ns": 1_200_000_000-lag_ns}})
+    assert report.validity.status == expected
+    assert report.validity.reasons == (() if expected == "pass" else ("session_scheduler_lag_ms_violated",))
+    observed = {key: value for key, value, unit in report.validity.observations}
+    assert observed["session_scheduler_lag_max"] == lag_ns / 1e6
+    assert observed["scheduler_lag_max"] == 0
+    assert observed["session_load_ratio"] == pytest.approx(1)
+    assert tuple(replace(point, scope_id="same") for point in report.points) == tuple(
+        replace(point, scope_id="same") for point in baseline.points
+    )
+    assert report.validity.execution_status == "succeeded"
+
+
+def test_session_admission_wait_is_not_clock_lag(backend):
+    report = measured_multiturn_trial(backend, session_changes={10: {"admitted_ns": 1_210_000_000}})
+    assert report.validity.status == "pass"
+    assert dict((key, value) for key, value, unit in report.validity.observations)["session_scheduler_lag_max"] == 0
+    queue = next(p for p in report.points if p.window == "overall" and p.metric == "session_queue_delay")
+    assert queue.value > 0
+
+
+@pytest.mark.parametrize("changes", [{10: {"target_ns": None}}, {index: {"target_ns": None} for index in range(50)}])
+def test_session_lag_requires_complete_timestamp_evidence(backend, changes):
+    report = measured_multiturn_trial(backend, session_changes=changes)
+    assert report.validity.reasons == ("session_scheduler_lag_unavailable",)
+    assert report.validity.status == "indeterminate"
+    assert ("session_scheduler_lag_max", None, "ms") in report.validity.observations
+
+
+def test_session_clock_not_declared_is_not_checked(backend):
+    report = measured_multiturn_trial(backend, session_target=None, session_changes={10: {"target_ns": None}})
+    assert report.validity.status == "pass"
+    assert not any(key == "session_scheduler_lag_max" for key, value, unit in report.validity.observations)
+
+
+def test_session_lag_invalidates_repetition_qualification(backend):
+    measured_multiturn_trial(backend, identity="baseline", expected=2)
+    report = measured_multiturn_trial(backend, identity="delayed", expected=2, repetition=2,
+                                     session_changes={10: {"target_ns": 1_100_000_000}})
+    assert report.validity.reasons == ("session_scheduler_lag_ms_violated",)
+    points = {(p.metric, p.statistic): p for p in backend.finalize_run("run") if p.window == "overall"}
+    assert points["repetition_valid", "value"].value == 1
+    assert points["repetition_qualified", "value"].value == 0
+
+
+@pytest.mark.parametrize("index,window_end,session_end,expected_lag", [
+    (5, 1_600_000_000, 1_800_000_000, 0),  # Offered before the selected window.
+    (10, 1_600_000_000, 1_800_000_000, 100),  # Left edge included, target outside.
+    (29, 1_600_000_000, 1_800_000_000, 100),
+    (30, 1_600_000_000, 1_800_000_000, 0),  # Right edge excluded.
+    (30, 2_000_000_000, 1_600_000_000, 0),  # Session offering end clips the window.
+])
+def test_session_lag_uses_its_offered_cohort(backend, index, window_end, session_end, expected_lag):
+    measured_multiturn_trial(backend, tail_ns=5_000_000_000,
+                             session_changes={index: {"target_ns": 900_000_000+index*20_000_000}})
+    fact = TrialFact(
+        "multiturn", "succeeded", LoadProfile("session-open-loop", target_session_rate=50, target_request_rate=100),
+        ResourceLimits(128, 128, 128), None, RepetitionPlan(),
+        TrialSchedulingFact(offered_sessions=50, admitted_sessions=50, completed_sessions=50,
+                            offered_attempts=100, admitted_attempts=100, completed_attempts=100,
+                            offering_started_ns=1_000_000_000, session_offering_finished_ns=session_end,
+                            request_offering_finished_ns=2_000_000_000),
+        ValidityRequirements(window="selected", min_samples=1, min_duration_s=0.1,
+                             max_scheduler_lag_ms=5, load_tolerance_ratio=0.1), execution_status="succeeded",
+    )
+    validity = assess(backend, fact, (), (MeasurementWindow("selected", 1_200_000_000, window_end),))
+    observed = {key: value for key, value, unit in validity.observations}
+    assert observed["session_scheduler_lag_max"] == expected_lag
+    assert observed["scheduler_lag_max"] == 0
+    assert validity.status == ("indeterminate" if expected_lag else "pass")
+
+
+@pytest.mark.parametrize("end", [None, 1_000_000_000])
+def test_session_lag_missing_or_empty_interval_is_unavailable(backend, end):
+    measured_multiturn_trial(backend)
+    fact = TrialFact(
+        "multiturn", "succeeded", LoadProfile("session-open-loop", target_session_rate=50, target_request_rate=100),
+        ResourceLimits(128, 128, 128), None, RepetitionPlan(),
+        TrialSchedulingFact(offered_sessions=50, admitted_sessions=50, completed_sessions=50,
+                            offered_attempts=100, admitted_attempts=100, completed_attempts=100,
+                            offering_started_ns=1_000_000_000, session_offering_finished_ns=end,
+                            request_offering_finished_ns=2_000_000_000),
+        ValidityRequirements(min_samples=1, min_duration_s=0.1, max_scheduler_lag_ms=5, load_tolerance_ratio=0.1),
+        execution_status="succeeded",
+    )
+    validity = assess(backend, fact, (), (MeasurementWindow("overall", 1_000_000_000, 2_000_000_000),))
+    assert validity.status == "indeterminate" and "session_scheduler_lag_unavailable" in validity.reasons
+    assert ("session_scheduler_lag_max", None, "ms") in validity.observations

@@ -840,7 +840,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 20，measurement contract 为 `standard-window-v9`。schema 20 增加 `quality_samples`，用 `request_id` 连接导入的样本分数和同一条 perf Turn 上已保存的 `ttft` / `tpot` / `e2e`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
+当前 schema 为 20，measurement contract 为 `standard-window-v10`。v10 新增 Session 到达时钟最大滞后资格校验，复用 `max_scheduler_lag_ms`，Request 正式指标不变。schema 20 增加 `quality_samples`，用 `request_id` 连接导入的样本分数和同一条 perf Turn 上已保存的 `ttft` / `tpot` / `e2e`。项目不保留 migration 或兼容 fallback；旧数据库会直接被拒绝。
 
 ## 11. 进阶能力索引
 

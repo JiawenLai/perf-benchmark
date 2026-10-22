@@ -10,6 +10,9 @@ from aiohttp.test_utils import TestServer
 from perf_benchmark.app.config import load_config
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.pipeline.scheduling.mechanics import StandardTurnStrategy
+from dataclasses import replace
+from time import perf_counter_ns
 
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/sharegpt-recorded-openai.yaml"
@@ -64,9 +67,22 @@ def config_for(tmp_path, tokenizer_path, base_url, mode):
     ("session_limited", "recorded", "indeterminate"),
     ("request_limited", "recorded", "indeterminate"),
     ("supply_limited", "recorded", "indeterminate"),
+    ("session_lag", "recorded", "indeterminate"),
 ])
-async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokenizer_path, scenario, mode, expected):
+async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokenizer_path, scenario, mode, expected, monkeypatch):
     received, violations, active, progress = [], [], set(), {}
+
+    if scenario == "session_lag":
+        offer_session = StandardTurnStrategy.offer_session
+
+        async def delayed_offer(strategy, session):
+            arrival = await offer_session(strategy, session)
+            if session.ordinal == 2:
+                await asyncio.sleep(0.2)
+                return replace(arrival, offered_ns=perf_counter_ns())
+            return arrival
+
+        monkeypatch.setattr(StandardTurnStrategy, "offer_session", delayed_offer)
 
     async def complete(request):
         body = await request.json()
@@ -105,7 +121,7 @@ async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokeniz
     async with TestServer(app) as server:
         config, base = config_for(tmp_path, tokenizer_path, str(server.make_url("")).rstrip("/"), mode)
         settings = config["pipeline"]["scheduler"]["settings"]
-        if scenario != "pass":
+        if scenario not in {"pass", "session_lag"}:
             settings["sweep"]["slo"]["rules"][0]["value"] = "0s"
         if scenario == "session_limited":
             settings["max_active_sessions"] = 1
@@ -113,6 +129,8 @@ async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokeniz
             settings["max_concurrency"] = 1
         elif scenario == "supply_limited":
             settings["session_rate"] = 2
+        elif scenario == "session_lag":
+            settings["sweep"]["validity"]["max_scheduler_lag_ms"] = 100
         run = await Coordinator().execute(config, base_dir=base)
 
     assert not violations and not active
@@ -148,6 +166,7 @@ async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokeniz
         assert trial["scheduling"]["completed_attempts"] == SESSION_COUNT*TURNS
         assert trial["validity"]["status"] == validity.status
         assert tuple(trial["validity"]["reasons"]) == validity.reasons
+        assert tuple(tuple(row) for row in trial["validity"]["observations"]) == validity.observations
         points = reader.metric_points(run.id, scope="trial", scope_id=trial["trial_id"], window="overall")
         assert record.checks[0].value == points["e2e"]["statistics"]["p99"]
     if scenario in {"pass", "slo_failure"}:
@@ -159,13 +178,20 @@ async def test_multiturn_rps_search_keeps_both_load_dimensions(tmp_path, tokeniz
     else:
         assert len(trials) == 1
         assert records[-1].lower is None and records[-1].upper is None
-        assert all(record.status == "indeterminate" and record.checks[0].status == "fail" for record in evidence)
+        assert all(record.status == "indeterminate" for record in evidence)
+        assert all(record.checks[0].status == ("pass" if scenario == "session_lag" else "fail") for record in evidence)
         validity = evidence[0].validity[0]
         observations = {key: value for key, value, unit in validity.observations}
         if scenario == "session_limited":
             assert "client_session_admission_pressure_outside_tolerance" in validity.reasons
             assert observations["session_load_ratio"] == pytest.approx(1, abs=0.2)
             assert observations["request_admitted_ratio"] == pytest.approx(1, abs=0.2)
+        elif scenario == "session_lag":
+            assert validity.reasons == ("session_scheduler_lag_ms_violated",)
+            assert observations["session_scheduler_lag_max"] > 100
+            assert observations["scheduler_lag_max"] < 100
+            assert observations["session_load_ratio"] == pytest.approx(1, abs=0.2)
+            assert observations["request_load_ratio"] == pytest.approx(1, abs=0.2)
         else:
             reason = ("request_pressure_outside_tolerance" if scenario == "supply_limited"
                       else "client_request_admission_pressure_outside_tolerance")

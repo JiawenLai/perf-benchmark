@@ -34,7 +34,7 @@ function initializeReport(){
  function options(id,values){$(id).replaceChildren();values.forEach(([value,label])=>{const option=text('option',label,$(id));option.value=value})}
  const sweeps=records.filter(r=>r.kind==='sweep').sort((a,b)=>a.sequence-b.sequence), final=sweeps.at(-1);
  $('capacity-summary').textContent=final?`${final.axis}: ${final.status}；观测通过点 ${fmt(final.lower)}；观测失败点 ${fmt(final.upper)}；停止原因 ${final.reason??'未知'}。只有 boundary_confirmed 表示区间边界已复测确认；unstable 表示存在冲突证据，不能据此确认容量。边界之间及未验证范围不能视为已确认容量。`:'本次 Run 没有容量搜索记录。';
- table('capacity-validity',['负载点','阶段','Trial','执行状态','有效性','原因'],sweeps.flatMap(r=>r.validity.map(v=>[r.value,r.phase,v.trial_id,v.execution_status,v.status,v.reasons.join('; ')])));
+ table('capacity-validity',['负载点','阶段','Trial','执行状态','有效性','原因','资格观察值'],sweeps.flatMap(r=>r.validity.map(v=>[r.value,r.phase,v.trial_id,v.execution_status,v.status,v.reasons.join('; '),v.observations.map(([name,value,unit])=>`${name}=${value??'不可用'} ${unit}`).join('; ')])));
  table('capacity-slo',['负载点','Trial','指标','规则','观测值','SLO','原因'],sweeps.flatMap(r=>r.checks.map(c=>[r.value,c.trial_id,`${c.rule.metric}.${c.rule.statistic}`,`${c.rule.op} ${c.rule.original}`,c.value,c.status,c.reason])));
  options('trial',trials.map(r=>[r.id,`${r.ordinal} · ${r.name} · ${r.status}`]));
  const summary=$('summary');[['Run 状态',run?.status??'未知'],['Turn',trials.reduce((n,t)=>n+t.turn_count,0)],['Trial',trials.length]].forEach(([label,value])=>{const d=text('div','',summary);text('small',label,d);text('strong',fmt(value),d)});

@@ -651,12 +651,14 @@ def _render_sweep(console, records):
     console.print(table)
 
     validity = Table(title="Load validity (indeterminate points do not establish capacity)")
-    for label in ("Point", "Trial", "Execution", "Validity", "Reasons"):
+    for label in ("Point", "Trial", "Execution", "Validity", "Reasons", "Observations"):
         validity.add_column(label)
     for record in records:
         for item in record.validity:
             validity.add_row(str(record.value), item.trial_id, item.execution_status,
-                             item.status, "; ".join(item.reasons) or "-")
+                             item.status, "; ".join(item.reasons) or "-",
+                             "; ".join(f"{name}={'unavailable' if value is None else value} {unit}"
+                                       for name, value, unit in item.observations) or "-")
     console.print(validity)
 
 

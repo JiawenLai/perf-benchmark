@@ -136,7 +136,7 @@ class ExecutorPlugin:
 
 正式交接对象是冻结的 `ExecutorTrial` 和 `AttemptInput`；runtime 的每个 Attempt 必须经过
 `prepare_attempt -> execute_attempt -> release`，并提供 `prepare`、`close_session` 和 `close`。
-`execute_attempt` 在协议响应事实冻结后交付结果，不等待成功请求的连接复用清理；`release`
+`execute_attempt` 在协议响应事实冻结后交付结果，不等待具备复用条件的响应的连接清理；`release`
 立即移交正文资源所有权，并可返回清理完成的 awaitable。Engine 用它归还单独的正文资源名额，
 Trial `close` 必须等待所有清理完成。取消的 Attempt 仍等待自身连接和 buffer lease 释放。
 `PreparedAttempt` 携带对应 input 与 `TurnRequestFacts`，`AttemptResult` 返回测量事实、usage、错误、
@@ -202,7 +202,7 @@ Session 关闭启动后台清理，Trial 关闭汇合所有 HTTP 任务、正文
 仍被拒绝。HTTP 按不超过 64 KiB 的共享切片发送。导出缓冲存活至网络层释放最后一个引用，
 之后才能释放 Python memoryview。无共享内存 IPC，不承诺 TLS 或内核发送零拷贝。
 
-HTTP 使用 Hyper 和显式连接任务；失败、取消或清理超限时 abort 并等待连接任务退出，
+HTTP 使用 Hyper 和显式连接任务；传输/协议/工具失败、取消或清理超限时 abort 并等待连接任务退出，
 避免未完成上传继续持有 mmap。一次连接租约属于一个 Attempt，HTTP/2 通过 TLS ALPN 协商，
 同一连接不隐式承载其他并发 Attempt；并发使用 Trial 池内的多条连接。
 可捕获的 Rust task panic 或桥接失败属于工具故障，停止 Run 并保留已提交结果。
@@ -229,10 +229,14 @@ HTTPS 跳过证书链及主机名校验；设置为 `true` 使用系统信任链
 长连接是复用策略，服务端关闭、传输失败或响应清理超限后，下次请求会重新建连。
 连接池创建在请求开始打点前；实际 TCP/TLS 建连在请求计时内，指标公式不变。
 
-成功请求先冻结协议完成状态和原始接收时间戳并独立交付结果，再在后台读完 HTTP 响应体并关闭，使连接可复用。
+成功请求先冻结协议完成状态和原始接收时间戳并独立交付结果，再在后台读完 HTTP 响应体，使连接可复用。
+允许长连接复用的连接域中，HTTP 4xx/5xx 服务错误也使用同一清理路径：仍保存失败状态、错误来源、
+HTTP 状态和原有时间戳，完整读完消息体才允许复用。HTTP 错误状态本身不等于连接已失效，
+遵循 [RFC 9112 §9.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3) 的消息体完整性要求。
 `[DONE]` 与 HTTP EOF 可以分开发送；EOF 清理不产生响应 samples，也不进入 TTFT / E2E。
 清理最多读取 64 KiB、等待 100 ms，同时受请求 deadline 和父级取消约束；清理取消不改写已冻结事实。
-失败或取消的请求直接关闭响应体。达到清理上限时关闭连接，不等待服务端结束 HTTP 消息。
+传输/协议/工具/场景失败、取消，以及 `request` 域的服务错误直接关闭响应体。
+错误响应体不完整或达到清理上限时关闭连接，不等待服务端结束 HTTP 消息，也不改写已冻结的失败事实。
 
 ### Scheduler
 
@@ -399,7 +403,11 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 20，measurement contract 是
-`standard-window-v9`；旧 schema/contract 立即拒绝，不执行 migration。v9 增加
+`standard-window-v10`；旧 schema/contract 立即拒绝，不执行 migration。v10 增加 Session 到达时钟
+最大滞后资格证据，复用 `max_scheduler_lag_ms`，按现有 Session 施压区间中的 offered cohort
+计算；超标或证据缺失使资格 indeterminate，不改变 Request 正式指标、请求事实或 execution_status。
+SQLite 物理表结构不变，资格观察值与原因由 TrialValidity 保存。窗口和不可用语义见
+[sweep SLO](sweep-slo.md)。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`，不改变 v8 的 TTFT、ITL、TPOT、
 E2E、逐请求吞吐分布和 goodput。口径见 [服务压测指标对照](serving-benchmark-metrics.md)。
 SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exporter 最终 Stage 状态。
