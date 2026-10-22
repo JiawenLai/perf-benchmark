@@ -67,7 +67,10 @@ def load_schedule(reader, run_id, trial, clock):
               "hold_observed_duration_s": diagnostics.get("hold_observed_duration_s"),
               "drain_duration_ms": scheduling.get("drain_duration_ms"),
               "termination_reason": scheduling.get("termination_reason"),
-              "window_cohorts": diagnostics.get("window_cohorts", {})}
+              "window_cohorts": diagnostics.get("window_cohorts", {}),
+              "elapsed_s": None, "position_ms": None,
+              "planned_concurrency": None, "planned_request_rate": None,
+              "planned_session_rate": None}
     if started is None:
         return result
     ramp_end = started + int(load["ramp_up_s"] * 1e9)
@@ -77,11 +80,27 @@ def load_schedule(reader, run_id, trial, clock):
         result[key + "_ms"] = (value + clock["unix_ns"] - clock["monotonic_ns"]) // 1_000_000 if clock else None
     if trial["status"] in TERMINAL:
         result["stage"] = "finished"
+        observed = scheduling.get("offering_stopped_ns")
     elif clock:
-        now = int(time() * 1e9) - clock["unix_ns"] + clock["monotonic_ns"]
-        result["stage"] = "ramp" if now < ramp_end else "hold" if now < hold_end else "drain"
+        observed = int(time() * 1e9) - clock["unix_ns"] + clock["monotonic_ns"]
+        result["stage"] = "ramp" if observed < ramp_end else "hold" if observed < hold_end else "drain"
     else:
         result["stage"] = "clock_not_observed"
+        observed = None
+    if observed is not None:
+        elapsed = max(0, observed - started)
+        result["elapsed_s"] = elapsed / 1e9
+        position = started + min(elapsed, hold_end - started)
+        result["position_ms"] = (position + clock["unix_ns"] - clock["monotonic_ns"]) // 1_000_000 if clock else None
+        ramp_ns = ramp_end - started
+        fraction = min(elapsed, ramp_ns) / ramp_ns if ramp_ns else 1.0
+        target = profile.get("target_concurrency")
+        if target is not None:
+            result["planned_concurrency"] = 1 + (target - 1) * min(elapsed, ramp_ns) // ramp_ns if ramp_ns else target
+        for axis in ("request_rate", "session_rate"):
+            target = profile.get("target_" + axis)
+            if target is not None:
+                result["planned_" + axis] = target * fraction
     return result
 
 def choice(query, name):

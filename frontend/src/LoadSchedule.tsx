@@ -40,10 +40,12 @@ export default function LoadSchedule({
   id,
   trials,
   selectedTrial,
+  paused = false,
 }: {
   id: string;
   trials: Row[];
   selectedTrial?: string;
+  paused?: boolean;
 }) {
   const trial = selectedTrial
     ? trials.find((row) => row.trial_id === selectedTrial)
@@ -90,6 +92,58 @@ export default function LoadSchedule({
   const targetC = numeric(profile.target_concurrency);
   const targetR = numeric(profile.target_request_rate);
   const targetSessionR = numeric(profile.target_session_rate);
+  const elapsed = numeric(timing.elapsed_s);
+  const position = numeric(timing.position_ms);
+  const holdStart = numeric(timing.hold_start_ms);
+  const duration = ramp + holding;
+  const progress =
+    elapsed === null ? null : Math.min(duration, Math.max(0, elapsed));
+  const stage = text(timing.stage);
+  const finished = stage === "finished";
+  const latestActive = [...(active.data?.items ?? [])]
+    .sort((a, b) => (numeric(b.time) ?? 0) - (numeric(a.time) ?? 0))
+    .find(
+      (row) => row.availability === "available" && numeric(row.value) !== null,
+    );
+  const actual = numeric(latestActive?.value);
+  const observedTime = numeric(latestActive?.time);
+  const currentTarget = numeric(
+    targetC !== null ? timing.planned_concurrency : timing.planned_request_rate,
+  );
+  const targetLabel = targetC !== null ? "并发" : "到达率";
+  const targetUnit = targetC !== null ? "请求" : "req/s";
+  const phaseLabel = phases[stage] ?? stage;
+  const playhead =
+    start !== null && end !== null && position !== null
+      ? {
+          from: start,
+          to: end,
+          at: position,
+          playing: false,
+          mode: finished ? ("replay" as const) : ("live" as const),
+        }
+      : undefined;
+  const timeRegions =
+    start !== null && holdStart !== null && end !== null
+      ? [
+          ...(ramp > 0
+            ? [
+                {
+                  from: start,
+                  to: holdStart,
+                  label: `爬坡 · ${ramp} 秒`,
+                  color: "rgba(239, 212, 77, 0.07)",
+                },
+              ]
+            : []),
+          {
+            from: holdStart,
+            to: end,
+            label: `保持 · ${holding} 秒`,
+            color: "rgba(114, 233, 150, 0.07)",
+          },
+        ]
+      : undefined;
   const observedRows = (rows: Row[] = []) =>
     rows.map((row) => ({
       ...row,
@@ -116,6 +170,7 @@ export default function LoadSchedule({
         time: start + elapsed * 1000,
         value,
         series: "目标计划",
+        series_kind: "planned",
         availability: "available",
         unit: unit ?? (concurrency ? "requests" : "req/s"),
         basis: "配置曲线，不代表实际施压量",
@@ -129,6 +184,7 @@ export default function LoadSchedule({
       time: end,
       value: target,
       series: "目标计划",
+      series_kind: "planned",
       availability: "available",
       unit: unit ?? (concurrency ? "requests" : "req/s"),
       basis: "配置曲线，不代表实际施压量",
@@ -165,28 +221,96 @@ export default function LoadSchedule({
         <h2>爬坡与保持负载</h2>
         <p>
           {text(trial?.name)} · 计划阶段：
-          {phases[text(timing.stage)] ?? text(timing.stage)}
+          <strong className="load-stage" data-stage={stage}>
+            {phaseLabel}
+          </strong>
+          {paused && " · 已暂停更新"}
         </p>
       </header>
-      <p>
-        爬坡 {ramp} 秒 → 保持 {holding} 秒 → 排空。保持完成：
-        {timing.hold_completed ? "是" : "尚未确认"}； 已观测保持{" "}
-        {text(timing.hold_observed_duration_s)} 秒；排空{" "}
-        {text(timing.drain_duration_ms)} ms。
-      </p>
-      <p>
-        结束原因：
-        {timing.termination_reason
-          ? reasonLabel(text(timing.termination_reason))
-          : "尚未结束"}
-        。
-        {numeric(timing.hold_start_ms) !== null &&
-          `保持边界：${new Date(Number(timing.hold_start_ms)).toISOString()} → ${new Date(Number(end)).toISOString()}。`}
-      </p>
+      <div className="load-summary" aria-label="当前负载进度">
+        <div>
+          <span>
+            {finished ? "停止时" : stage === "drain" ? "排空前" : "当前"}计划
+            {targetLabel}
+          </span>
+          <strong>
+            {currentTarget === null
+              ? "尚未取得"
+              : formatResultNumber(currentTarget)}{" "}
+            {currentTarget !== null && <small>{targetUnit}</small>}
+          </strong>
+          <span>
+            终点目标{" "}
+            {targetC === null && targetR === null
+              ? "未配置"
+              : formatResultNumber((targetC ?? targetR)!)}{" "}
+            {targetUnit}
+          </span>
+        </div>
+        <div>
+          <span>最近已提交平均并发</span>
+          <strong>
+            {actual === null ? "尚未取得" : formatResultNumber(actual)}{" "}
+            {actual !== null && <small>请求</small>}
+          </strong>
+          <span>10 秒桶平均 · 可能回填</span>
+          {observedTime !== null && (
+            <span>
+              采样起点 {new Date(observedTime).toISOString().slice(11, 19)} UTC
+            </span>
+          )}
+        </div>
+        <div>
+          <span>{finished ? "停止发压位置" : "计划进度"}</span>
+          <strong>
+            {progress === null
+              ? "尚未取得"
+              : `${Math.round(progress * 10) / 10} / ${formatResultNumber(duration)}`}{" "}
+            {progress !== null && <small>秒</small>}
+          </strong>
+          <span>
+            {finished
+              ? timing.hold_completed
+                ? "完整保持已确认"
+                : "保持未完整覆盖"
+              : "从已记录的调度起点计算"}
+          </span>
+        </div>
+      </div>
+      {progress !== null && duration > 0 && (
+        <div
+          className="load-progress"
+          role="progressbar"
+          aria-label="爬坡与保持进度"
+          aria-valuemin={0}
+          aria-valuemax={duration}
+          aria-valuenow={progress}
+          aria-valuetext={`${phaseLabel}，${formatResultNumber(progress)} / ${formatResultNumber(duration)} 秒`}
+        >
+          <div className="load-progress-phases">
+            {ramp > 0 && (
+              <span className="load-progress-ramp" style={{ flex: ramp }} />
+            )}
+            <span className="load-progress-hold" style={{ flex: holding }} />
+          </div>
+          <div
+            className="load-progress-fill"
+            style={{ width: `${(100 * progress) / duration}%` }}
+          />
+          <span
+            className="load-progress-position"
+            style={{ left: `${(100 * progress) / duration}%` }}
+          />
+        </div>
+      )}
       <p className="muted">
-        实际曲线使用已提交的最终 Turn 与在途事实，按 10
-        秒桶展示并可能回填。首输出前包含排队与网络；不代表 GPU prefill。 精确
-        hold 指标单独聚合，曲线框选不重算。
+        虚线为目标计划，竖线标记{finished ? "停止发压位置" : "当前计划位置"}
+        ；实测为 10 秒桶平均，可能回填。
+        {paused
+          ? "已暂停自动更新。"
+          : finished
+            ? "结果已保存。"
+            : "页面约每 5 秒更新。"}
       </p>
       {errors.length > 0 && (
         <p role="status">部分负载数据读取失败，保留上次结果；请刷新。</p>
@@ -203,12 +327,16 @@ export default function LoadSchedule({
               title="请求在途与目标并发"
               identity={`${id}-${trialId}-load-pressure`}
               height={260}
+              playhead={playhead}
+              timeRegions={timeRegions}
             />
             <Plot
               rows={rates}
               title="目标到达与实际 offer / 准入 / 完成速率"
               identity={`${id}-${trialId}-load-rates`}
               height={260}
+              playhead={playhead}
+              timeRegions={timeRegions}
             />
             {targetSessionR !== null && (
               <Plot
@@ -219,38 +347,64 @@ export default function LoadSchedule({
                 title="Session 目标到达与实际到达间隔速率"
                 identity={`${id}-${trialId}-load-sessions`}
                 height={260}
+                playhead={playhead}
+                timeRegions={timeRegions}
               />
             )}
           </Suspense>
         </ChartBoundary>
       )}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>指标</th>
-              <th>全程 overall</th>
-              <th>目标保持 hold</th>
-            </tr>
-          </thead>
-          <tbody>
-            {headline.map(([metric, stat]) => (
-              <tr key={`${metric}-${stat}`}>
-                <th>
-                  {metricLabel(metric)} {stat === "value" ? "" : stat}
-                </th>
-                <td>{metricCell(full.data?.items ?? [], metric, stat)}</td>
-                <td>{metricCell(hold.data?.items ?? [], metric, stat)}</td>
+      <details className="load-details">
+        <summary>保持统计与测量口径</summary>
+        <p>
+          爬坡 {ramp} 秒 → 保持 {holding} 秒 → 排空。保持完成：
+          {timing.hold_completed ? "是" : "尚未确认"}；已观测保持{" "}
+          {text(timing.hold_observed_duration_s)} 秒； 排空{" "}
+          {text(timing.drain_duration_ms)} ms。
+        </p>
+        <p>
+          结束原因：
+          {timing.termination_reason
+            ? reasonLabel(text(timing.termination_reason))
+            : "尚未结束"}
+          。
+          {holdStart !== null &&
+            end !== null &&
+            `保持边界：${new Date(holdStart).toISOString()} → ${new Date(end).toISOString()}。`}
+        </p>
+        <p className="muted">
+          实际曲线使用已提交的最终 Turn
+          与在途事实。首输出前包含排队与网络，不代表 GPU prefill。 精确 hold
+          指标单独聚合，曲线框选不重算。计划进度不代表实际负载已经达标。
+        </p>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>指标</th>
+                <th>全程 overall</th>
+                <th>目标保持 hold</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p>
-        保持窗口跨界：带入完成 {text(cohorts.carry_in_completions)}；带出完成{" "}
-        {text(cohorts.carry_out_completions)}； 已 offer、排空时才准入{" "}
-        {text(cohorts.deferred_admissions)}。
-      </p>
+            </thead>
+            <tbody>
+              {headline.map(([metric, stat]) => (
+                <tr key={`${metric}-${stat}`}>
+                  <th>
+                    {metricLabel(metric)} {stat === "value" ? "" : stat}
+                  </th>
+                  <td>{metricCell(full.data?.items ?? [], metric, stat)}</td>
+                  <td>{metricCell(hold.data?.items ?? [], metric, stat)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          保持窗口跨界：带入完成 {text(cohorts.carry_in_completions)}；带出完成{" "}
+          {text(cohorts.carry_out_completions)}； 已 offer、排空时才准入{" "}
+          {text(cohorts.deferred_admissions)}。
+        </p>
+      </details>
     </section>
   );
 }

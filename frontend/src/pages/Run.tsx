@@ -565,6 +565,14 @@ export default function Run({
           >
             ← 返回工作台
           </Link>
+          {resultSection === "charts" && (
+            <LoadSchedule
+              id={id}
+              trials={trials.data?.items ?? []}
+              selectedTrial={query.trial}
+              paused={paused}
+            />
+          )}
           {resultWorkspace}
         </>
       ) : (
@@ -619,6 +627,7 @@ export default function Run({
               id={id}
               trials={trials.data?.items ?? []}
               selectedTrial={query.trial}
+              paused={paused}
             />
             <div
               id="run-stage-panel"

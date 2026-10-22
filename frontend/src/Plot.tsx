@@ -35,6 +35,7 @@ export default function Plot({
   chartType = "line",
   height = 300,
   playhead,
+  timeRegions,
 }: {
   rows: Row[];
   title: string;
@@ -45,9 +46,11 @@ export default function Plot({
   scopeLabels?: Record<string, string>;
   onRange?: (from: number, to: number) => void;
   playhead?: ScenePlayhead;
+  timeRegions?: { from: number; to: number; label: string; color: string }[];
 }) {
   const from = playhead?.from;
   const to = playhead?.to;
+  const regionPosition = timeRegions ? playhead?.at : undefined;
   const hasPlayhead = !!playhead;
   const hasValues = useMemo(
     () =>
@@ -115,6 +118,12 @@ export default function Plot({
                 type: "scatter" as const,
                 mode: "lines+markers" as const,
                 connectgaps: false,
+                line: {
+                  dash:
+                    points[0]?.series_kind === "planned"
+                      ? ("dash" as const)
+                      : ("solid" as const),
+                },
               }),
           name:
             points[0]?.statistic != null
@@ -154,7 +163,7 @@ export default function Plot({
       height,
       uirevision: identity,
       margin: { l: 60, r: 20, t: hasPlayhead ? 66 : 38, b: 50 },
-      legend,
+      legend: timeRegions ? { ...legend, y: 1.16 } : legend,
       colorway: ["#72e996", "#a178ff", "#ee4f79", "#efd44d"],
       xaxis: comparison
         ? CHART_THEME.xaxis
@@ -191,7 +200,42 @@ export default function Plot({
       },
       hovermode: "closest",
       barmode: "group",
+      shapes: timeRegions?.map((region) => ({
+        type: "rect",
+        xref: "x",
+        yref: "paper",
+        x0: new Date(region.from).toISOString(),
+        x1: new Date(region.to).toISOString(),
+        y0: 0,
+        y1: 1,
+        fillcolor: region.color,
+        line: { width: 0 },
+        layer: "below",
+      })),
+      annotations: timeRegions?.map((region) => ({
+        x: new Date((region.from + region.to) / 2).toISOString(),
+        y: 1,
+        xref: "x",
+        yref: "paper",
+        text: region.label,
+        showarrow: false,
+        yanchor: "bottom",
+        font: { size: 11 },
+      })),
     };
+    if (regionPosition !== undefined) {
+      layout.shapes?.push({
+        type: "line",
+        xref: "x",
+        yref: "paper",
+        x0: new Date(regionPosition).toISOString(),
+        x1: new Date(regionPosition).toISOString(),
+        y0: 0,
+        y1: 1,
+        line: { color: "#72e996", width: 1.5 },
+        layer: "above",
+      });
+    }
     return { traces, layout, singleTime };
   }, [
     rows,
@@ -203,6 +247,8 @@ export default function Plot({
     from,
     to,
     hasPlayhead,
+    timeRegions,
+    regionPosition,
   ]);
   const config = useMemo<Partial<Config>>(
     () => ({
@@ -273,7 +319,7 @@ export default function Plot({
           style={GRAPH_STYLE}
           onRelayout={relayout}
         />
-        {playhead && playhead.to > playhead.from && (
+        {playhead && !timeRegions && playhead.to > playhead.from && (
           <div className="plot-cursor-track" aria-hidden="true">
             <div
               className="plot-time-cursor"

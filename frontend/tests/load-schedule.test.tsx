@@ -5,12 +5,24 @@ import LoadSchedule from "../src/LoadSchedule";
 import type { Row } from "../src/api";
 
 vi.mock("../src/Plot", () => ({
-  default: ({ rows, identity }: { rows: Row[]; identity: string }) => (
+  default: ({
+    rows,
+    identity,
+    playhead,
+    timeRegions,
+  }: {
+    rows: Row[];
+    identity: string;
+    playhead?: unknown;
+    timeRegions?: unknown;
+  }) => (
     <div
       data-testid="load-plot"
       data-identity={identity}
       data-start={rows[0]?.time}
       data-rows={JSON.stringify(rows)}
+      data-playhead={JSON.stringify(playhead)}
+      data-regions={JSON.stringify(timeRegions)}
     />
   ),
 }));
@@ -183,4 +195,143 @@ it("does not substitute Trial creation time when the reliable load clock is abse
   );
   expect(screen.queryAllByTestId("load-plot")).toHaveLength(0);
   expect(screen.getByText(/真实调度起点或时钟尚未提交/)).toBeTruthy();
+});
+
+it("advances the planned load from server observations while keeping measured concurrency independent", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async (url: URL) =>
+        new Response(
+          JSON.stringify({
+            items:
+              url.searchParams.get("metric") === "actual_in_flight_concurrency"
+                ? [
+                    {
+                      time: 1000000,
+                      value: 1.4,
+                      availability: "available",
+                      metric: "actual_in_flight_concurrency",
+                    },
+                    {
+                      time: 1010000,
+                      value: null,
+                      availability: "unavailable",
+                      unavailable_reason: "bucket_in_progress",
+                      metric: "actual_in_flight_concurrency",
+                    },
+                  ]
+                : [],
+          }),
+        ),
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  const row = trial("live", 1000000);
+  row.status = "running";
+  Object.assign(row.load_schedule as Row, {
+    stage: "ramp",
+    elapsed_s: 20,
+    position_ms: 1020000,
+    planned_concurrency: 3,
+    hold_completed: false,
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <LoadSchedule id="run" trials={[row]} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByText("1.4")).toBeTruthy());
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "20",
+  );
+  await waitFor(() =>
+    expect(
+      screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
+    ).toContain('"at":1020000'),
+  );
+  expect(
+    screen.getAllByTestId("load-plot")[0].getAttribute("data-regions"),
+  ).toContain("爬坡 · 60 秒");
+  Object.assign(row.load_schedule as Row, {
+    stage: "hold",
+    elapsed_s: 65,
+    position_ms: 1065000,
+    planned_concurrency: 8,
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <LoadSchedule id="run" trials={[row]} paused />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("保持", { selector: ".load-stage" })).toBeTruthy();
+  expect(screen.getByText(/已暂停更新/)).toBeTruthy();
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "65",
+  );
+  expect(screen.getByText("1.4")).toBeTruthy();
+  expect(
+    screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
+  ).toContain('"at":1065000');
+});
+
+it("freezes an early stop before the hold period and never presents the final target as achieved", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ items: [] }))),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  const row = trial("cancelled", 1000000);
+  row.status = "cancelled";
+  Object.assign(row.load_schedule as Row, {
+    elapsed_s: 12,
+    position_ms: 1012000,
+    planned_concurrency: 2,
+    hold_completed: false,
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <LoadSchedule id="run" trials={[row]} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("停止时计划并发")).toBeTruthy();
+  expect(screen.getByText("保持未完整覆盖")).toBeTruthy();
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "12",
+  );
+  await waitFor(() =>
+    expect(
+      screen.getAllByTestId("load-plot")[0].getAttribute("data-playhead"),
+    ).toContain('"at":1012000'),
+  );
+});
+
+it("does not manufacture live progress or zero concurrency when timing and observations are absent", () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ items: [] }))),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  const row = trial("unknown", 1000000);
+  Object.assign(row.load_schedule as Row, {
+    elapsed_s: null,
+    position_ms: null,
+    planned_concurrency: null,
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <LoadSchedule id="run" trials={[row]} />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getAllByText("尚未取得").length).toBe(3);
 });
