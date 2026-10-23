@@ -1,0 +1,207 @@
+.run-stages {
+  margin: 14px 0;
+  padding: 16px 18px;
+  border: 1px solid var(--wb-line-soft);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  border-radius: var(--wb-radius);
+}
+.run-stages-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+.run-stages-heading h2 {
+  font-size: 14px;
+  margin: 0;
+}
+.run-stages-heading > span,
+.run-stages-note,
+.run-stages-notice {
+  font-size: 11px;
+  color: var(--wb-muted);
+}
+.run-stages-note {
+  margin: 7px 0 12px;
+}
+.run-stages-notice {
+  margin: 6px 0;
+}
+.run-stages[data-stale="true"] .run-stages-notice {
+  color: var(--wb-warning);
+}
+.run-stages-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.run-stage-group {
+  min-width: 0;
+  padding: 0 14px;
+  border-right: 1px solid var(--wb-line-soft);
+}
+.run-stage-group:first-child {
+  padding-left: 0;
+}
+.run-stage-group:last-child {
+  padding-right: 0;
+  border-right: 0;
+}
+.run-stage-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.run-stage-trigger:hover {
+  background: var(--wb-hover);
+}
+.run-stage-trigger:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 3px;
+}
+.run-stage-marker {
+  width: 16px;
+  flex: 0 0 16px;
+  font-size: 15px;
+  text-align: center;
+  color: var(--wb-muted);
+}
+.run-stage-label {
+  position: relative;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.run-stage-status {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--wb-muted);
+}
+.run-stage-chevron {
+  color: var(--wb-muted);
+  transition: transform 160ms var(--wb-ease-out);
+}
+.run-stage-trigger[data-state="open"] .run-stage-chevron {
+  transform: rotate(180deg);
+}
+.run-stage-group[data-current="true"] .run-stage-marker {
+  color: var(--wb-accent);
+}
+.run-stage-group[data-current="true"] .run-stage-label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--wb-ink) 13%, transparent),
+    transparent
+  );
+  transform: translateX(-110%);
+  animation: run-stage-shimmer 2.2s ease-in-out infinite;
+}
+.run-stage-group[data-status="completed"] .run-stage-marker {
+  color: var(--wb-success);
+}
+.run-stage-group[data-status="failed"] .run-stage-marker,
+.run-stage-records li[data-status="failed"] .run-stage-record-status {
+  color: var(--wb-danger);
+}
+.run-stage-group[data-status="cancelled"] .run-stage-marker,
+.run-stage-records li[data-status="cancelled"] .run-stage-record-status {
+  color: var(--wb-warning);
+}
+.run-stage-content {
+  overflow: hidden;
+}
+.run-stage-content-inner {
+  padding: 8px 0 2px 24px;
+}
+.run-stage-records {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.run-stage-records li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--wb-line-soft);
+  font-size: 11px;
+}
+.run-stage-record-label {
+  color: var(--wb-ink);
+}
+.run-stage-record-status {
+  color: var(--wb-muted);
+  font-size: 10px;
+}
+.run-stage-duration {
+  grid-column: 1 / -1;
+  color: var(--wb-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.run-stage-trial {
+  margin: 0 0 8px;
+  color: var(--wb-ink);
+  font-size: 11px;
+}
+.run-stage-trial span {
+  display: block;
+  margin-top: 4px;
+  color: var(--wb-muted);
+  font-size: 10px;
+}
+.run-stages[data-stale="true"] .run-stage-label::after,
+.run-stages[data-paused="true"] .run-stage-label::after,
+.run-stages[data-terminal="true"] .run-stage-label::after {
+  content: none;
+  animation: none;
+}
+@keyframes run-stage-shimmer {
+  to {
+    transform: translateX(110%);
+  }
+}
+@media (max-width: 800px) {
+  .run-stages {
+    padding: 14px;
+  }
+  .run-stages-list {
+    grid-template-columns: 1fr;
+  }
+  .run-stage-group,
+  .run-stage-group:first-child,
+  .run-stage-group:last-child {
+    padding: 5px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--wb-line-soft);
+  }
+  .run-stage-group:last-child {
+    border-bottom: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-stage-label::after {
+    content: none !important;
+    animation: none !important;
+  }
+  .run-stage-chevron {
+    transition: none;
+  }
+}

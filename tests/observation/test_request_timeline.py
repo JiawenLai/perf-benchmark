@@ -111,6 +111,7 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert len(selected["coverage"]) == 1
         assert selected["coverage"][0]["output_evidence"] == "未采样：无逐输出细节"
         assert selected["coverage"][0]["truncated"] is False
+        assert next(row for row in selected["items"] if row["phase"] == "output_receive")["duration_ms"] == 599
         selected = await (await client.get(url + "&detail=1&selected_turn=turn-001")).json()
         assert {row["turn_id"] for row in selected["outputs"]} == {"turn-001"}
         complete_context = await (await client.get(
@@ -127,6 +128,14 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert data["outputs"][0]["interval_ms"] is None
         assert data["outputs"][1]["interval_ms"] == 1
         assert data["outputs"][0]["time"] == BASE + 1
+        assert len({row["id"] for row in data["items"]}) == len(data["items"])
+        assert {row["turn_id"] for row in data["items"]} == {"turn-001"}
+        assert {row["attempt"] for row in data["items"]} == {1, 2}
+        assert all(row["label"] for row in data["items"])
+        assert all(row["source"] == "diagnostic_trace" for row in data["items"] if row["phase"] == "output_interval")
+        assert all(row["source"] == "client_observed" for row in data["items"] if row["phase"] != "output_interval")
+        assert not any(row["phase"] == "output_receive" for row in data["items"])
+        assert {row["status"] for row in data["items"] if row["attempt"] == 1} == {"cancelled"}
         assert any(row["state"].startswith("输出细节已截断") for row in data["items"])
         assert {row["request"] for row in data["items"]} == {"Trial 1 / Session 1 / Turn 2"}
         assert all("TPOT：" in row["state"] for row in data["items"] if "诊断采样" not in row["state"] and row["state"] != "输出细节已截断")
@@ -154,6 +163,39 @@ async def test_real_roundtrip_trace_gate_sampling_retry_and_missing_tail(store):
         assert (await client.get(url + "&timeline_page=0")).status == 400
         assert "SENSITIVE" not in str(data)
         assert all("sample" not in row for row in data["outputs"])
+
+
+async def test_selected_client_waterfall_uses_committed_facts_without_trace_collection(store, monkeypatch):
+    root, _, sink, run, _ = store
+    import perf_benchmark.app.results.observation as observation
+
+    async def forbidden(*args):
+        pytest.fail("client timing facts must not require a diagnostic backend")
+
+    monkeypatch.setattr(observation, "get_json", forbidden)
+    await sink.write_run_measurement("observation", {
+        "clock": {"monotonic_ns": MONO, "unix_ns": BASE * 1_000_000, "uncertainty_ns": 7},
+        "settings": {"enabled": False, "trace_mode": "benchmark"},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(None, count=3)),)))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        url = f"/api/runs/{run.id}/timeline"
+        overview = await (await client.get(url)).json()
+        assert overview["state"] == "trace_disabled"
+        detail_url = url + "?detail=1&selected_turn=turn-001"
+        result = await (await client.get(detail_url)).json()
+        repeated = await (await client.get(detail_url)).json()
+    assert result["state"] == "committed_turn_attempts"
+    assert result["outputs"] == []
+    assert result["coverage"][0]["output_evidence"] == "未创建 Trace"
+    assert [(row["phase"], row["start"], row["end"], row["duration_ms"]) for row in result["items"]] == [
+        ("first_output_wait", BASE, BASE + 1, 1),
+        ("output_receive", BASE + 1, BASE + 3, 2),
+        ("protocol_finish", BASE + 3, BASE + 4, 1),
+    ]
+    assert [row["id"] for row in result["items"]] == [row["id"] for row in repeated["items"]]
+    assert all(row["source"] == "client_observed" for row in result["items"])
 
 
 async def test_selected_turn_keeps_unsampled_retry_context_across_pages(store):

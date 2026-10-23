@@ -364,14 +364,15 @@ async def enrich_timeline(request, result):
                                 raise ValueError('invalid output coverage')
                             row.update(captured_outputs=len(stamps), truncated=truncated,
                                        output_evidence='已截断' if truncated else '可用')
-                            missing = [item for item in result['items'] if item['request'] == row['request']
-                                       and item['state'].startswith('输出细节未获得')
-                                       and f"Attempt {row['attempt']}\n" in item['state']]
+                            missing = [item for item in result['items'] if item['turn_id'] == row['turn_id']
+                                       and item['attempt'] == row['attempt'] and item['phase'] == 'output_receive']
                             for item in missing:
                                 result['items'].remove(item)
                                 tail = (stamps[-1] + offset) / 1_000_000
                                 if truncated and item['end'] > tail:
                                     result['items'].append({**item, 'start': tail,
+                                        'id': f"{row['turn_id']}:{row['attempt']}:output_unobserved",
+                                        'phase': 'output_unobserved', 'label': '输出细节已截断',
                                         'duration_ms': item['end'] - tail, 'state': '输出细节已截断'})
                             for i, stamp in enumerate(stamps):
                                 delta = None if i == 0 else (stamp-stamps[i-1])/1_000_000
@@ -379,9 +380,13 @@ async def enrich_timeline(request, result):
                                     'attempt':row['attempt'],'output_index':i+1,'timestamp_ns':str(stamp),
                                     'time':(stamp+offset)/1_000_000,'interval_ms':delta})
                                 if delta is not None and delta > 0 and row['phase_source'] == 'client_observed':
-                                    result['items'].append({'request':row['request'],'start':(stamps[i-1]+offset)/1_000_000,
+                                    result['items'].append({'id': f"{row['turn_id']}:{row['attempt']}:output:{i}",
+                                        'turn_id': row['turn_id'], 'attempt': row['attempt'], 'status': row['status'],
+                                        'phase': 'output_interval', 'source': 'diagnostic_trace',
+                                        'label': f'输出 #{i} → #{i+1}（诊断间隔）',
+                                        'request':row['request'],'start':(stamps[i-1]+offset)/1_000_000,
                                         'end':(stamp+offset)/1_000_000,'duration_ms':delta,
-                                        'state':f'ITL · 输出 #{i} → #{i+1} · 诊断采样'})
+                                        'state':f'输出间隔 · 输出 #{i} → #{i+1} · 诊断采样'})
                         except (KeyError, TypeError, ValueError, IndexError):
                             row['output_evidence'] = '后端响应无效'
                         break

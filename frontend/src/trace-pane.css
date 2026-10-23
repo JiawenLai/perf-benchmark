@@ -18,7 +18,6 @@
 .trace-pane-header,
 .trace-column-heading,
 .trace-request-title,
-.trace-interval-meta,
 .trace-coverage-heading {
   display: flex;
   justify-content: space-between;
@@ -107,8 +106,7 @@
   color: var(--wb-muted);
 }
 
-.trace-request-list,
-.trace-intervals {
+.trace-request-list {
   padding: 0;
   margin: 0;
   list-style: none;
@@ -194,8 +192,7 @@
   font-size: 12px;
 }
 
-.trace-request-title strong,
-.trace-interval-meta span {
+.trace-request-title strong {
   overflow-wrap: anywhere;
 }
 
@@ -388,51 +385,6 @@
     11px ui-monospace,
     monospace;
   margin: 8px 0 20px;
-}
-
-.trace-intervals li {
-  border-bottom: 1px dashed var(--wb-line);
-  padding-bottom: 12px;
-  margin-bottom: 14px;
-}
-
-.trace-interval-meta {
-  align-items: flex-start;
-  font-size: 11px;
-  color: var(--wb-muted);
-}
-
-.trace-interval-meta strong {
-  font:
-    600 12px ui-monospace,
-    monospace;
-  flex-shrink: 0;
-  color: var(--wb-ink);
-}
-
-.trace-interval-track {
-  position: relative;
-  height: 13px;
-  border-radius: 4px;
-  background: var(--wb-surface-muted);
-  margin-top: 8px;
-  overflow: hidden;
-}
-
-.trace-interval-track span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: var(--wb-accent-line);
-  border-radius: 3px;
-}
-
-.trace-intervals p {
-  white-space: pre-line;
-  font-size: 11px;
-  line-height: 1.6;
-  margin: 7px 0 0;
-  overflow-wrap: anywhere;
 }
 
 .trace-coverage {

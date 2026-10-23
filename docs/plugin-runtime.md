@@ -384,6 +384,11 @@ Backend 只同步实现 `artifact`、`open`、`write_batch(Sequence[ResultRecord
 `close`。输入是 immutable snapshot records；`finalize` 返回 `ResultReader`，不关闭 backend。
 在 `close` 前仍接受低频 Run measurements（例如 Saver/Exporter 自身的终态耗时）；
 Host 在关闭前确认这些补记提交，不重新执行 Exporter。
+Coordinator 将最终 Saver 关闭和 Run 终态事件置于部分结果恢复范围之外：关闭开始后，
+取消或交付失败不得重新 finalize、补写已关闭 writer，或改写已提交的 Run 状态与结束时间。
+已有 benchmark cancellation token 时，最终交付继续等待清理完成并保留该取消结果；
+仅外层任务取消时，先完成已取得资源的关闭，再向调用方传播 `CancelledError`。
+关闭前的 Exporter 失败仍更新失败 Run 并保留请求事实；关闭/封存失败传播原错误。
 `ResultRecord` 在 `contracts/results.py` 定义并由公共目录导出，包含 Run、Trial、TrialFact、Session、
 Turn、Attempt、Measurement、MetricWindow 和 MetricPoint。`read_updates()` 复用这些记录，
 `ResultUpdate` 显式携带 `revision/entity_kind/internal_record_id/key/record/run_id/trial_id`，不暴露 SQLite 表名和行字典。

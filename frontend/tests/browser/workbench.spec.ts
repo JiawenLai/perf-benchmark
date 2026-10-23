@@ -265,12 +265,21 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     page.getByRole("heading", { name: "负载与响应", exact: true }),
   ).toBeVisible();
   const load = page.locator(".traffic-frame").first();
-  await expect(page.locator(".scene-traffic")).toHaveAttribute("data-state", "complete");
+  await expect(page.locator(".scene-traffic")).toHaveAttribute(
+    "data-state",
+    "complete",
+  );
   await expect(page.getByRole("slider")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: /回放速度|倍速/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /播放|回放|跟随|完整曲线/ })).toHaveCount(0);
+  await expect(
+    page.getByRole("combobox", { name: /回放速度|倍速/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /播放|回放|跟随|完整曲线/ }),
+  ).toHaveCount(0);
   await expect(load.locator(".traffic-trend .js-plotly-plot")).toBeVisible();
-  await expect(page.locator(".traffic-stream, .traffic-profile")).toHaveCount(0);
+  await expect(page.locator(".traffic-stream, .traffic-profile")).toHaveCount(
+    0,
+  );
   const phases = load.locator(".traffic-phase-details");
   await expect(phases).toHaveJSProperty("open", false);
   await phases.getByText("请求阶段明细", { exact: true }).click();
@@ -363,9 +372,23 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   );
   expect(timelineResponse.ok()).toBe(true);
   const timeline = await timelineResponse.json();
-  await expect(evidence.locator(".trace-intervals > li")).toHaveCount(
-    timeline.items.length,
-  );
+  const intervals = evidence.getByTestId("trace-waterfall-viewport");
+  if (timeline.items.length) {
+    await expect(intervals).toBeVisible();
+    const rendered = intervals.locator("[data-interval-id]");
+    expect(await rendered.count()).toBeGreaterThan(0);
+    expect(await rendered.count()).toBeLessThanOrEqual(timeline.items.length);
+    const ids = await rendered.evaluateAll((rows) =>
+      rows.map((row) => row.getAttribute("data-interval-id")),
+    );
+    expect(
+      ids.every((id) =>
+        timeline.items.some((item: { id: string }) => item.id === id),
+      ),
+    ).toBe(true);
+  } else {
+    await expect(intervals).toHaveCount(0);
+  }
   if (timeline.summary?.[0]?.state === "trace_disabled")
     await expect(evidence).toContainText(
       "本次测试未开启 Trace，正式请求指标仍可查看。",
@@ -788,10 +811,10 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
     await expect(
       page
         .getByRole("table", { name: "请求", exact: true })
-        .locator("tbody tr"),
+        .getByTestId("request-summary-row"),
     ).toHaveCount(50);
     await page
-      .getByRole("button", { name: "详情", exact: true })
+      .getByRole("button", { name: /^展开请求详情 / })
       .first()
       .click();
     await page
@@ -802,7 +825,6 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
     ).toContainText(expected.items[0].turn_id);
     await expect(page.getByText("1,000,000", { exact: true })).toBeVisible();
   }
-  await page.getByRole("button", { name: "详情", exact: true }).first().click();
   await expect(
     page.getByRole("heading", { name: "全部执行记录" }),
   ).toBeVisible();
@@ -1268,7 +1290,7 @@ test("expiration and late responses do not display cached details or overwrite a
   await expect(
     page.getByRole("table", { name: "请求", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "详情", exact: true }).first().click();
+  await page.getByRole("button", { name: /^展开请求详情 / }).first().click();
   await expect(
     page.getByRole("table", { name: "执行记录", exact: true }),
   ).toBeVisible();
@@ -1535,7 +1557,9 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
-  await expect(page.locator(".js-plotly-plot:not(.traffic-trend .js-plotly-plot)")).toHaveCount(0);
+  await expect(
+    page.locator(".js-plotly-plot:not(.traffic-trend .js-plotly-plot)"),
+  ).toHaveCount(0);
 });
 
 test("real committed Trace opens its actual Attempt and output spans in the same page", async ({
@@ -1553,7 +1577,7 @@ test("real committed Trace opens its actual Attempt and output spans in the same
   await expect(
     page.getByRole("table", { name: "请求", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "详情", exact: true }).first().click();
+  await page.getByRole("button", { name: /^展开请求详情 / }).first().click();
   const original = page.url();
   const tabs = page.context().pages().length;
   expect(tabs).toBe(1);
@@ -1687,8 +1711,14 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     const heap = (await cdp.send("Runtime.getHeapUsage")).usedSize;
     const dom = await cdp.send("Memory.getDOMCounters");
     const chart = await page.evaluate(() => ({
-      plots: document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot").length,
-      points: [...document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot")].reduce(
+      plots: document.querySelectorAll(
+        ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+      ).length,
+      points: [
+        ...document.querySelectorAll(
+          ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+        ),
+      ].reduce(
         (count, e) =>
           count +
           (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(
@@ -1705,7 +1735,11 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
   // point count, rather than requiring every chart to manufacture a series.
   await page.waitForFunction(
     (expected) =>
-      [...document.querySelectorAll(".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot")].reduce(
+      [
+        ...document.querySelectorAll(
+          ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+        ),
+      ].reduce(
         (n, e) =>
           n +
           (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(

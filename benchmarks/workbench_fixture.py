@@ -180,6 +180,30 @@ async def _build(root):
         run.measurements.lifecycle.completed_ns = last_ns
         await saver.write_metric_points(await metrics.finalize(run))
         await saver.write_run_measurement("browser_fixture", provenance)
+        # Synthetic lifecycle facts exercise the real stages endpoint and UI.
+        # These fixed intervals are not measured stage-performance evidence.
+        stages = {}
+        for stage, plugin, begin_ms, finish_ms, status in (
+            ("loader", "local", 0, 20, "completed"),
+            ("normalization", "openai", 5, 30, "completed"),
+            ("selector", "all", 20, 40, "completed"),
+            ("executor", "openai_chat", 40, 200, "failed"),
+            ("scheduler", "closed_loop", 40, 205, "completed"),
+            ("metrics", "standard", 0, 208, "completed"),
+            ("saver", "sqlite", 0, 211, "completed"),
+            ("exporter", "html", 211, 212, "completed"),
+        ):
+            origin = datetime.fromisoformat(STARTED_AT)
+            stages[stage] = {
+                "plugin": plugin,
+                "status": status,
+                "started_at": (origin + timedelta(milliseconds=begin_ms)).isoformat(),
+                "completed_at": (origin + timedelta(milliseconds=finish_ms)).isoformat(),
+                "duration_s": (finish_ms - begin_ms) / 1000,
+                "started_ns": MONOTONIC_NS + begin_ms * 1_000_000,
+                "completed_ns": MONOTONIC_NS + finish_ms * 1_000_000,
+            }
+        await saver.write_run_measurement("stages", stages)
         observation_settings = {"enabled": False, "trace_mode": "benchmark", "targets": {}}
         await saver.write_run_measurement("observation_mode", observation_settings)
         await saver.write_run_measurement(

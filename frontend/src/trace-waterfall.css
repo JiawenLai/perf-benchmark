@@ -1,0 +1,354 @@
+.trace-waterfall {
+  --trace-name-width: 176px;
+  --trace-wait: #a2b1ff;
+  --trace-output: #58c6ba;
+  --trace-diagnostic: #7eacd9;
+  --trace-finish: #c0a3df;
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-control-radius);
+  overflow: hidden;
+  background: var(--wb-surface);
+}
+
+.trace-waterfall-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 12px;
+  color: var(--wb-muted);
+  font:
+    11px ui-monospace,
+    monospace;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.trace-waterfall-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.trace-waterfall-canvas {
+  min-width: 596px;
+}
+
+.trace-waterfall-axis {
+  display: grid;
+  grid-template-columns: var(--trace-name-width) minmax(0, 1fr);
+  min-height: 34px;
+  align-items: center;
+  border-bottom: 1px solid var(--wb-line);
+  background: var(--wb-surface-muted);
+  color: var(--wb-muted);
+  font:
+    10px ui-monospace,
+    monospace;
+}
+
+.trace-waterfall-axis > span {
+  padding-left: 12px;
+}
+
+.trace-waterfall-ticks {
+  position: relative;
+  height: 34px;
+  margin-right: 12px;
+  border-left: 1px solid var(--wb-line);
+}
+
+.trace-waterfall-ticks > span {
+  position: absolute;
+  top: 10px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.trace-waterfall-ticks > span:first-child {
+  transform: none;
+  padding-left: 5px;
+}
+
+.trace-waterfall-ticks > span:last-child {
+  transform: translateX(-100%);
+}
+
+.trace-waterfall-viewport {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+
+.trace-waterfall-rows {
+  position: relative;
+  width: 100%;
+}
+
+.trace-waterfall-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.trace-waterfall .trace-waterfall-row-button {
+  display: grid;
+  grid-template-columns: var(--trace-name-width) minmax(0, 1fr);
+  align-items: stretch;
+  height: 100%;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  color: var(--wb-ink);
+  cursor: pointer;
+}
+
+.trace-waterfall-attempt {
+  background: var(--wb-surface-muted);
+  font-weight: 600;
+}
+
+.trace-waterfall-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 10px;
+  border-right: 1px solid var(--wb-line);
+}
+
+.trace-waterfall-name > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-waterfall-name small {
+  color: var(--wb-muted);
+  font:
+    10px ui-monospace,
+    monospace;
+}
+
+.trace-waterfall-status {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  color: var(--wb-danger);
+  background: var(--wb-danger-soft);
+  font:
+    600 10px ui-monospace,
+    monospace;
+}
+
+.trace-waterfall-status[data-status="cancelled"] {
+  color: var(--wb-warning);
+  background: var(--wb-warning-soft);
+}
+
+.trace-waterfall-glyph {
+  flex-shrink: 0;
+  color: var(--wb-muted);
+}
+
+.trace-waterfall-interval .trace-waterfall-glyph {
+  padding-left: 8px;
+  opacity: 0.7;
+}
+
+.trace-waterfall-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-right: 12px;
+  background-image: linear-gradient(
+    to right,
+    transparent calc(100% - 1px),
+    var(--wb-line) calc(100% - 1px)
+  );
+  background-size: 25% 100%;
+}
+
+.trace-waterfall-bar {
+  position: absolute;
+  height: 15px;
+  border-radius: 3px;
+  opacity: 0.8;
+  transition: opacity 120ms ease-out;
+}
+
+.trace-phase-attempt {
+  height: 5px;
+  opacity: 0.45;
+  background: var(--wb-muted);
+}
+
+.trace-phase-first_output_wait {
+  background-color: var(--trace-wait);
+}
+.trace-phase-output_receive {
+  background-color: var(--trace-output);
+}
+.trace-phase-output_interval {
+  background-color: var(--trace-diagnostic);
+}
+.trace-phase-protocol_finish {
+  background-color: var(--trace-finish);
+}
+.trace-phase-response {
+  background-color: var(--wb-muted);
+}
+.trace-phase-no_output {
+  background-color: var(--wb-warning);
+}
+.trace-phase-output_unobserved {
+  background-color: var(--wb-surface-muted);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    var(--wb-muted) 4px 5px
+  );
+  border: 1px dashed var(--wb-muted);
+}
+
+.trace-waterfall-instant {
+  position: absolute;
+  width: 2px;
+  height: 13px;
+  background: var(--wb-muted);
+}
+
+.trace-waterfall-row-duration {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: var(--wb-surface);
+  color: var(--wb-muted);
+  font:
+    10px ui-monospace,
+    monospace;
+}
+
+.trace-waterfall-row:hover,
+.trace-waterfall-row[data-selected="true"] {
+  background: var(--wb-accent-soft);
+}
+
+.trace-waterfall-row[data-selected="true"] {
+  box-shadow: inset 2px 0 var(--wb-accent);
+}
+
+.trace-waterfall-row:hover .trace-waterfall-bar,
+.trace-waterfall-row[data-selected="true"] .trace-waterfall-bar {
+  opacity: 1;
+}
+
+.trace-waterfall-row-button:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: -2px;
+}
+
+.trace-waterfall-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 13px;
+  padding: 12px 12px 0;
+  color: var(--wb-muted);
+  font-size: 10px;
+}
+
+.trace-waterfall-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.trace-waterfall-legend i {
+  width: 10px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.trace-waterfall-help,
+.trace-waterfall-selection {
+  margin: 10px 12px;
+  color: var(--wb-muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.trace-waterfall-detail {
+  border-top: 1px solid var(--wb-line);
+  padding: 12px;
+  background: var(--wb-surface-muted);
+}
+
+.trace-waterfall-detail header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.trace-waterfall-detail header > span {
+  color: var(--wb-muted);
+  font-size: 10px;
+}
+
+.trace-waterfall-detail header button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.trace-waterfall-detail p {
+  overflow-wrap: anywhere;
+  color: var(--wb-muted);
+  font-size: 11px;
+  line-height: 1.7;
+  margin: 7px 0 0;
+}
+
+.trace-waterfall-detail dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+  font-size: 11px;
+}
+
+.trace-waterfall-detail dt {
+  color: var(--wb-muted);
+}
+.trace-waterfall-detail dd {
+  margin: 5px 0 0;
+  color: var(--wb-ink);
+  font:
+    11px ui-monospace,
+    monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-waterfall *,
+  .trace-waterfall *::before,
+  .trace-waterfall *::after {
+    transition: none;
+    animation: none;
+    scroll-behavior: auto;
+  }
+}

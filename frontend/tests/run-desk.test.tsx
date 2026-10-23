@@ -306,7 +306,7 @@ describe("single-page benchmark desk", () => {
       );
       expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
       expect(view.urls("series")).toHaveLength(11);
-      expect(view.urls("stages")).toHaveLength(0);
+      expect(view.urls("stages")).toHaveLength(1);
       expect(
         new Set(
           view.urls("series").map((url) => url.searchParams.get("metric")),

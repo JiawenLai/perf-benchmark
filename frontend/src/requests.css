@@ -1,0 +1,279 @@
+.requests-page {
+  min-width: 0;
+}
+
+.request-list {
+  table-layout: fixed;
+}
+
+.request-list > thead th:first-child {
+  width: 34%;
+}
+
+.request-list > thead th:nth-child(2) {
+  width: 12%;
+}
+
+.request-list > thead th:last-child {
+  width: 82px;
+}
+
+.request-list .request-summary-row > td {
+  vertical-align: top;
+  padding: 14px 10px;
+}
+
+.request-identity-cell > strong,
+.request-trial,
+.request-identity-cell > .identity {
+  display: block;
+}
+
+.request-identity-cell > strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.request-trial {
+  margin: 4px 0;
+  color: var(--wb-muted);
+  font-size: 11px;
+}
+
+.request-list .request-summary-row[data-selected="true"] > td {
+  background: var(--wb-accent-soft);
+  border-bottom-color: var(--wb-accent-line);
+}
+
+.request-summary-row[data-selected="true"] > td:first-child {
+  box-shadow: inset 2px 0 var(--wb-accent);
+}
+
+.request-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-metric strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.request-mobile-label {
+  display: none;
+}
+
+.request-unavailable {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--wb-muted);
+}
+
+.request-unavailable small {
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.request-action-cell > button {
+  white-space: nowrap;
+  padding: 6px 8px;
+}
+
+.request-list .request-detail-row > td {
+  max-width: none;
+  padding: 0;
+  background: var(--wb-surface-muted);
+}
+
+.request-detail {
+  min-width: 0;
+  border-left: 2px solid var(--wb-accent);
+}
+
+.request-detail > .panel {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--wb-accent-line);
+  background: var(--wb-surface-muted);
+}
+
+.request-detail .panel-head > h2 {
+  scroll-margin-block: calc(36px + var(--wb-space)) var(--wb-space);
+}
+
+.request-detail table[aria-label="请求指标"] {
+  min-width: 720px;
+}
+
+.request-detail table[aria-label="请求指标"] td:first-child {
+  min-width: 144px;
+}
+
+.request-detail table[aria-label="执行记录"] {
+  min-width: 1040px;
+}
+
+.request-detail-identity {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-identity > .identity {
+  display: block;
+  margin-top: 5px;
+}
+
+.request-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 8px;
+  padding: 12px 0;
+  border-block: 1px solid var(--wb-line-soft);
+}
+
+.request-detail-facts dt {
+  color: var(--wb-muted);
+  font-size: 11px;
+}
+
+.request-detail-facts dd {
+  margin: 5px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.request-list-empty {
+  padding: 24px 12px;
+  color: var(--wb-muted);
+  text-align: center;
+}
+
+.request-outside-page {
+  margin: 16px 0;
+}
+
+.request-outside-page > .notice {
+  margin-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .request-list,
+  .request-list > tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .request-list > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .request-list > tbody {
+    margin: 12px 0;
+    border: 1px solid var(--wb-line-soft);
+  }
+
+  .request-list .request-summary-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+    padding: 12px;
+  }
+
+  .request-list .request-summary-row > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .request-list .request-summary-row[data-selected="true"] {
+    background: var(--wb-accent-soft);
+    box-shadow: inset 2px 0 var(--wb-accent);
+  }
+
+  .request-summary-row[data-selected="true"] > td:first-child {
+    box-shadow: none;
+  }
+
+  .request-list .request-identity-cell {
+    grid-column: 1 / -1;
+    padding-right: 64px;
+  }
+
+  .request-state-cell {
+    grid-column: 1 / -1;
+  }
+
+  .request-mobile-label {
+    display: block;
+    color: var(--wb-muted);
+    font-size: 10px;
+  }
+
+  .request-metric strong {
+    font-size: 11px;
+  }
+
+  .request-action-cell {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+
+  .request-list .request-detail-row,
+  .request-list .request-detail-row > td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .request-detail > .panel {
+    padding: 12px;
+  }
+
+  .request-detail .panel-head {
+    align-items: center;
+    gap: 8px;
+  }
+
+  .request-detail .panel-head > h2 {
+    font-size: 15px;
+  }
+
+  .request-detail .panel-head > button {
+    flex-shrink: 0;
+  }
+
+  .request-detail-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .request-detail .table-scroll,
+  .request-detail pre {
+    max-width: 100%;
+  }
+
+  .requests-page > .toolbar > label {
+    min-width: 110px;
+  }
+
+  .request-detail .pager {
+    flex-wrap: wrap;
+  }
+}
+
+.request-list [hidden] {
+  display: none;
+}

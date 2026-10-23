@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   grafanaLink,
@@ -18,11 +18,48 @@ import {
   Pager,
   Panel,
   RunTitle,
+  State,
   Table,
   Updated,
 } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
-import { fieldLabel, stateLabel } from "../labels";
+import { fieldLabel, metricHelp, reasonLabel, stateLabel } from "../labels";
+import "../requests.css";
+
+type RequestMetric = "ttft" | "tpot" | "e2e";
+const requestNumber = new Intl.NumberFormat("zh-CN", {
+  maximumSignificantDigits: 6,
+});
+const countNumber = new Intl.NumberFormat("zh-CN");
+
+function metricText(row: Row, name: RequestMetric) {
+  const value = numeric(row[name]);
+  const unit = row[`${name}_unit`];
+  return value === null
+    ? `不可用 · ${reasonLabel(row[`${name}_reason`] ?? "未记录可用测量")}`
+    : `${requestNumber.format(value)} ${typeof unit === "string" && unit.trim() ? unit : "单位未记录"}`;
+}
+
+function RequestMetricValue({ row, name }: { row: Row; name: RequestMetric }) {
+  const available = numeric(row[name]) !== null;
+  return (
+    <span className="request-metric" data-metric={name}>
+      <span className="request-mobile-label" aria-hidden="true">
+        {name.toUpperCase()}
+      </span>
+      {available ? (
+        <strong>{metricText(row, name)}</strong>
+      ) : (
+        <span className="request-unavailable">
+          <span>不可用</span>
+          <small title={text(row[`${name}_reason`])}>
+            {reasonLabel(row[`${name}_reason`] ?? "未记录可用测量")}
+          </small>
+        </span>
+      )}
+    </span>
+  );
+}
 
 type TraceSelection = {
   relative: string;
@@ -40,6 +77,7 @@ function Detail({
   settings,
   trace,
   changeTrace,
+  onClose,
 }: {
   id: string;
   turn: string;
@@ -48,6 +86,7 @@ function Detail({
   settings?: Settings;
   trace: TraceSelection | null;
   changeTrace: (trace: TraceSelection | null) => void;
+  onClose: () => void;
 }) {
   const offset = Math.max(0, Number(params.get("attempt_offset")) || 0);
   const detail = useRead(path(id, "turn", { turn_id: turn }));
@@ -101,14 +140,12 @@ function Detail({
       });
   };
   return (
-    <Panel
-      title="请求详情"
-      aside={
-        <button onClick={() => update("selected_turn", "")}>关闭详情</button>
-      }
-    >
+    <Panel title="请求详情" aside={<button onClick={onClose}>关闭详情</button>}>
       <ErrorMessage error={detail.error} />
       <ErrorMessage error={attempts.error} />
+      {detail.isPending && !detail.error && (
+        <p role="status">正在读取请求详情…</p>
+      )}
       <DiagnosticScopeNote sessionId={sessionId} />
       {trace && row ? (
         <>
@@ -130,6 +167,35 @@ function Detail({
         <>
           {row && (
             <>
+              <p className="request-detail-identity">
+                <strong>
+                  {row.request == null || row.request === ""
+                    ? turn
+                    : text(row.request)}
+                </strong>
+                <span className="identity">{turn}</span>
+              </p>
+              <dl className="request-detail-facts" aria-label="请求来源与用量">
+                {[
+                  ["来源记录", row.source_record],
+                  ["输入 Token", row.input_tokens],
+                  ["输出 Token", row.output_tokens],
+                  ["缓存 Token", row.cached_tokens],
+                ].map(([label, value]) => (
+                  <div key={String(label)}>
+                    <dt>{String(label)}</dt>
+                    <dd>
+                      {numeric(value) === null
+                        ? "未记录"
+                        : countNumber.format(Number(value))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="muted">
+                来源记录按输入数据顺序计数；Token
+                用量来自服务端上报，未记录不代表零。
+              </p>
               <div className="toolbar">
                 <span>数据来源记录 {text(row.source_record)}</span>
                 {link ? (
@@ -145,6 +211,7 @@ function Detail({
                 )}
               </div>
               <Table
+                label="请求指标"
                 rows={detail.data?.metrics ?? []}
                 columns={[
                   "metric",
@@ -177,14 +244,17 @@ function Detail({
             缺少信息时会显示对应状态。首个输出耗时是客户端观测值，不等同于服务端处理输入的耗时。
           </p>
           <Table
-            rows={attempts.data?.items ?? []}
+            rows={(attempts.data?.items ?? []).map((item) => ({
+              ...item,
+              e2e: metricText(item, "e2e"),
+              ttft: metricText(item, "ttft"),
+              tpot: metricText(item, "tpot"),
+            }))}
             columns={[
               "attempt",
               "status",
               "e2e",
-              "e2e_unit",
               "ttft",
-              "ttft_unit",
               "tpot",
               "retry_wait_ms",
               "retry_wait_state",
@@ -215,12 +285,14 @@ function Detail({
               )
             }
           />
-          <Pager
-            offset={offset}
-            size={50}
-            total={attempts.data?.total ?? 0}
-            onPage={(n) => update("attempt_offset", String(n))}
-          />
+          <nav aria-label="执行记录分页">
+            <Pager
+              offset={offset}
+              size={50}
+              total={attempts.data?.total ?? 0}
+              onPage={(n) => update("attempt_offset", String(n))}
+            />
+          </nav>
           <details>
             <summary>查看精确计时与执行指标</summary>
             <Json
@@ -255,6 +327,11 @@ function Detail({
 export default function Requests({ settings }: { settings?: Settings }) {
   const id = useParams().runId!;
   const [params, setParams] = useSearchParams();
+  const triggers = useRef(new Map<string, HTMLButtonElement>());
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<string | null>(null);
+  const lastRevealed = useRef<string | null>(null);
+  const detailRegion = useRef<HTMLElement>(null);
   const [traceSelection, setTraceSelection] = useState<{
     scope: string;
     trace: TraceSelection;
@@ -262,6 +339,14 @@ export default function Requests({ settings }: { settings?: Settings }) {
   const trace =
     traceSelection?.scope === params.toString() ? traceSelection.trace : null;
   const query = Object.fromEntries(params);
+  useEffect(() => {
+    if (!query.selected_turn && returnFocus.current) {
+      (
+        triggers.current.get(returnFocus.current) ?? refreshButton.current
+      )?.focus();
+      returnFocus.current = null;
+    }
+  }, [query.selected_turn]);
   const offset = Math.max(0, Number(query.offset) || 0);
   const size = Number(query.page_size) || 50;
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
@@ -277,6 +362,21 @@ export default function Requests({ settings }: { settings?: Settings }) {
     page_size: query.page_size ?? 50,
   });
   const page = useRead(pagePath, !trace);
+  useLayoutEffect(() => {
+    if (!query.selected_turn) {
+      lastRevealed.current = null;
+      return;
+    }
+    const selection = `${id}:${query.selected_turn}`;
+    if (lastRevealed.current === selection) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = detailRegion.current?.querySelector("h2");
+      if (!heading) return;
+      lastRevealed.current = selection;
+      heading.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [id, query.selected_turn, page.data]);
   usePageCache(`/api/runs/${encodeURIComponent(id)}`, "requests", pagePath);
   useRefresh(
     !run.data?.items?.[0] || !terminal(run.data.items[0].status),
@@ -294,8 +394,41 @@ export default function Requests({ settings }: { settings?: Settings }) {
     setParams(next);
   };
   const total = numeric(page.data?.total) ?? 0;
+  const rows = page.data?.items ?? [];
+  const selectedOnPage = rows.some(
+    (item) => item.turn_id === query.selected_turn,
+  );
+  const closeDetail = () => {
+    returnFocus.current = query.selected_turn;
+    change("selected_turn", "");
+  };
+  const detail =
+    query.selected_turn && page.data ? (
+      <section
+        ref={detailRegion}
+        id={`request-detail-${encodeURIComponent(query.selected_turn)}`}
+        className="request-detail"
+        aria-label={`请求详情 ${query.selected_turn}`}
+      >
+        <Detail
+          key={`${id}-${query.selected_turn}`}
+          id={id}
+          turn={query.selected_turn}
+          params={params}
+          update={change}
+          settings={settings}
+          trace={trace}
+          changeTrace={(next) =>
+            setTraceSelection(
+              next ? { scope: params.toString(), trace: next } : null,
+            )
+          }
+          onClose={closeDetail}
+        />
+      </section>
+    ) : null;
   return (
-    <>
+    <div className="requests-page">
       <RunTitle id={id} title="请求与执行记录" />
       <Link to={`/runs/${encodeURIComponent(id)}?${params}`}>
         ← 返回工作台（保留筛选）
@@ -357,7 +490,9 @@ export default function Requests({ settings }: { settings?: Settings }) {
             ))}
           </select>
         </label>
-        <button onClick={() => void page.refetch()}>刷新本页</button>
+        <button ref={refreshButton} onClick={() => void page.refetch()}>
+          刷新本页
+        </button>
       </div>
       <p className="muted">
         留空查看整个测试过程。手动填写时间时使用毫秒时间戳；结束时间可填
@@ -393,63 +528,131 @@ export default function Requests({ settings }: { settings?: Settings }) {
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
       <ErrorMessage error={page.error} />
-      {!trace && (
+      {detail && !selectedOnPage && (
+        <section
+          className="request-outside-page"
+          aria-label="当前页外的所选请求"
+        >
+          <p className="notice">
+            所选请求不在当前分页或筛选结果中；下方保留该请求的完整详情。
+          </p>
+          {detail}
+        </section>
+      )}
+      {(!trace || selectedOnPage) && (
         <Panel
           title="已记录的请求"
           aside={<Updated time={page.dataUpdatedAt} stale={!!page.error} />}
         >
-          <Table
-            rows={(page.data?.items ?? []).map((item) => ({
-              ...item,
-              trial_name:
+          <table className="request-list" aria-label="请求">
+            <thead hidden={!!trace}>
+              <tr>
+                <th scope="col">请求 / 测试轮次</th>
+                <th scope="col">状态</th>
+                {(["ttft", "tpot", "e2e"] as const).map((name) => (
+                  <th scope="col" key={name} title={metricHelp(name)}>
+                    {name.toUpperCase()}
+                  </th>
+                ))}
+                <th scope="col">详情</th>
+              </tr>
+            </thead>
+            {rows.map((row) => {
+              const turnId = text(row.turn_id);
+              const selected = turnId === query.selected_turn;
+              const trialName =
                 trials.data?.items?.find(
-                  (trial) => trial.trial_id === item.trial_id,
-                )?.name ?? item.trial_id,
-            }))}
-            columns={[
-              "trial_name",
-              "status",
-              "source_record",
-              "input_tokens",
-              "output_tokens",
-              "e2e",
-              "e2e_unit",
-              "ttft",
-              "tpot",
-            ]}
-            label="请求"
-            action={(row) => (
-              <button
-                onClick={() => change("selected_turn", text(row.turn_id))}
-              >
-                详情
-              </button>
-            )}
-          />
-          <Pager
-            offset={offset}
-            size={size}
-            total={total}
-            onPage={(n) => change("offset", String(n))}
-          />
+                  (trial) => trial.trial_id === row.trial_id,
+                )?.name ?? row.trial_id;
+              return (
+                <tbody key={turnId} hidden={!!trace && !selected}>
+                  <tr
+                    className="request-summary-row"
+                    data-testid="request-summary-row"
+                    data-turn-id={turnId}
+                    data-selected={selected || undefined}
+                    hidden={!!trace}
+                  >
+                    <td className="request-identity-cell">
+                      <strong>
+                        {row.request == null || row.request === ""
+                          ? turnId
+                          : text(row.request)}
+                      </strong>
+                      <span className="request-trial">
+                        {trialName == null || trialName === ""
+                          ? "轮次未记录"
+                          : text(trialName)}
+                      </span>
+                      <span className="identity" title={turnId}>
+                        {turnId.length > 24
+                          ? `${turnId.slice(0, 8)}…${turnId.slice(-8)}`
+                          : turnId}
+                      </span>
+                    </td>
+                    <td className="request-state-cell">
+                      <State value={row.status} />
+                    </td>
+                    {(["ttft", "tpot", "e2e"] as const).map((name) => (
+                      <td className="request-metric-cell" key={name}>
+                        <RequestMetricValue row={row} name={name} />
+                      </td>
+                    ))}
+                    <td className="request-action-cell">
+                      <button
+                        ref={(button) => {
+                          if (button) triggers.current.set(turnId, button);
+                          else triggers.current.delete(turnId);
+                        }}
+                        aria-label={`${selected ? "收起" : "展开"}请求详情 ${turnId}`}
+                        aria-expanded={selected}
+                        aria-controls={
+                          selected
+                            ? `request-detail-${encodeURIComponent(turnId)}`
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (selected) closeDetail();
+                          else change("selected_turn", turnId);
+                        }}
+                      >
+                        {selected ? "收起" : "详情"}
+                        <span aria-hidden="true">{selected ? " −" : " +"}</span>
+                      </button>
+                    </td>
+                  </tr>
+                  {selected && detail && (
+                    <tr
+                      className="request-detail-row"
+                      data-testid="request-detail-row"
+                      data-turn-id={turnId}
+                    >
+                      <td colSpan={6}>{detail}</td>
+                    </tr>
+                  )}
+                </tbody>
+              );
+            })}
+          </table>
+          {!trace && !rows.length && (
+            <p className="request-list-empty" role="status">
+              {page.isPending
+                ? "正在读取请求…"
+                : page.error
+                  ? "当前没有可显示的请求记录。"
+                  : "当前分页没有符合条件的请求。"}
+            </p>
+          )}
+          <nav aria-label="请求列表分页" hidden={!!trace}>
+            <Pager
+              offset={offset}
+              size={size}
+              total={total}
+              onPage={(n) => change("offset", String(n))}
+            />
+          </nav>
         </Panel>
       )}
-      {query.selected_turn && page.data && (
-        <Detail
-          key={`${id}-${query.selected_turn}`}
-          id={id}
-          turn={query.selected_turn}
-          params={params}
-          update={change}
-          settings={settings}
-          trace={trace}
-          changeTrace={(next) =>
-            setTraceSelection(
-              next ? { scope: params.toString(), trace: next } : null,
-            )
-          }
-        />
-      )}
-    </>
+    </div>
   );
 }

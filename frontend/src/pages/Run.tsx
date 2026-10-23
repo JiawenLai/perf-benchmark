@@ -29,6 +29,7 @@ import "../run-desk.css";
 import RunScene from "../RunScene";
 import { RunLoadView, SceneMetricPreview } from "../SceneCharts";
 import RunSwitcher from "../RunSwitcher";
+import RunStages from "../RunStages";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
 import { windowLabel } from "../labels";
@@ -555,6 +556,15 @@ export default function Run({
         <div className="notice">
           测试已取消或失败，仅保留已保存的结果，不能作为完整测试结论。
         </div>
+      )}
+      {!fullResults && row && (
+        <RunStages
+          id={id}
+          run={row}
+          trials={trials.data?.items ?? []}
+          stale={!!run.error || !!trials.error}
+          paused={paused}
+        />
       )}
       {fullResults ? (
         <>

@@ -159,7 +159,7 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
     selected = choice(query, "selected_turn")
     if detail and not selected:
         return {**empty, "state": "select_turn"}
-    if not settings.get("enabled") or settings.get("trace_mode", "benchmark") == "benchmark":
+    if not detail and (not settings.get("enabled") or settings.get("trace_mode", "benchmark") == "benchmark"):
         return {**empty, "state": "trace_disabled"}
     clock = observation.get("clock")
     if not clock:
@@ -201,26 +201,28 @@ def request_timeline(reader, run_id, observation, query, trial, start, end):
                      if tpot.get("availability") == "available" and tpot_value is not None
                      else 'TPOT：不可用（' + (tpot.get("unavailable_reason") or "未记录") + '）')
 
-        def interval(begin, finish, state):
+        def interval(begin, finish, phase, label):
             if begin is not None and finish is not None and finish > begin:
-                items.append({"request": lane,
+                items.append({"id": f'{row["turn_id"]}:{row["attempt"]}:{phase}',
+                              "turn_id": row["turn_id"], "attempt": row["attempt"],
+                              "request": lane, "status": row["status"],
+                              "phase": phase, "label": label, "source": "client_observed",
                               "start": (begin + offset) / 1_000_000,
                               "end": (finish + offset) / 1_000_000,
-                              "state": f'{state} · {(finish - begin) / 1_000_000:.6g} ms'
+                              "state": f'{label} · {(finish - begin) / 1_000_000:.6g} ms'
                               f' · Attempt {row["attempt"]}\n{tpot_text}\n{source_text}',
                               "duration_ms": (finish - begin) / 1_000_000})
 
         streaming_text = request["response_mode"] == "stream" and request["output_kind"] == "text"
         if streaming_text:
-            interval(request["started_ns"], request["first_output_ns"], "客户端等待首输出")
+            interval(request["started_ns"], request["first_output_ns"], "first_output_wait", "客户端等待首输出")
         else:
-            interval(request["started_ns"], request["response_completed_ns"], "非流式或非文本响应")
-        if streaming_text and sampled:
-            interval(request["first_output_ns"], request["last_output_ns"], "输出细节未获得或已过期")
+            interval(request["started_ns"], request["response_completed_ns"], "response", "非流式或非文本响应")
         if streaming_text:
-            interval(request["last_output_ns"], request["response_completed_ns"], "等待协议结束")
+            interval(request["first_output_ns"], request["last_output_ns"], "output_receive", "客户端接收输出")
+            interval(request["last_output_ns"], request["response_completed_ns"], "protocol_finish", "等待协议结束")
         if streaming_text and request["first_output_ns"] is None:
-            interval(request["started_ns"], request["response_completed_ns"], "未观测到首输出")
+            interval(request["started_ns"], request["response_completed_ns"], "no_output", "未观测到首输出")
         first, last, sent = request["first_output_ns"], request["last_output_ns"], request["started_ns"]
         coverage.append({**common, "captured_outputs": captured,
                          "total_outputs": request["output_event_count"], "truncated": truncated,

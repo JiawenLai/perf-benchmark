@@ -445,6 +445,118 @@ async def test_cancelled_run_closes_acquired_resources_once(tmp_path):
     assert saved == ["cancelled"]
 
 
+@pytest.mark.parametrize("token_cancelled", [False, True])
+@pytest.mark.parametrize("close_failure", [False, True])
+async def test_task_cancellation_during_saver_close_does_not_reopen_results(
+    tmp_path, token_cancelled, close_failure,
+):
+    import asyncio
+    import threading
+
+    cancellation = CancellationToken()
+    coordinator, config, closed, saved = pipeline_resources(
+        cancel=cancellation if token_cancelled else None,
+    )
+    saver = coordinator.registry.bind("saver", "test", {}).plugin
+    loop = asyncio.get_running_loop()
+    closing = asyncio.Event()
+    release = threading.Event()
+    writer_threads = []
+    failure = RuntimeError("saver close failed")
+
+    class GatedSaver:
+        def __init__(self, settings):
+            pass
+
+        def create_backend(self, run, ctx):
+            backend = saver.create_backend(run, ctx)
+            original_close = backend.close
+
+            def close():
+                writer_threads.append(threading.current_thread())
+                loop.call_soon_threadsafe(closing.set)
+                assert release.wait(5), "test did not release saver close"
+                original_close()
+                if close_failure:
+                    raise failure
+
+            backend.close = close
+            return backend
+
+    coordinator.registry.register(stage="saver", name="test", description="gated saver close",
+                                  settings_parser=lambda value: value, replace=True)(GatedSaver)
+    running = asyncio.create_task(coordinator.execute(config, base_dir=tmp_path, cancellation=cancellation))
+    try:
+        await asyncio.wait_for(closing.wait(), 5)
+        running.cancel()
+        await asyncio.sleep(0)
+        running.cancel()
+        await asyncio.sleep(0)
+        assert not running.done(), "cancellation must wait for writer cleanup"
+        release.set()
+        if close_failure:
+            with pytest.raises(RuntimeError, match="saver close failed") as retained:
+                await asyncio.wait_for(running, 5)
+            assert retained.value is failure
+        elif token_cancelled:
+            run = await asyncio.wait_for(running, 5)
+            assert run.status == "cancelled"
+            assert run.event_counts["run.cancelled"] == 1
+            assert running.cancelling() == 0
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(running, 5)
+    finally:
+        release.set()
+        await asyncio.gather(running, return_exceptions=True)
+
+    assert saved == ["cancelled" if token_cancelled else "succeeded"]
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+    assert len(writer_threads) == 1
+    assert not writer_threads[0].is_alive()
+
+
+@pytest.mark.parametrize("token_cancelled", [False, True])
+async def test_terminal_event_cancellation_does_not_reopen_results(tmp_path, monkeypatch, token_cancelled):
+    import asyncio
+    from perf_benchmark.runtime.events import EventDispatcher
+
+    cancellation = CancellationToken()
+    coordinator, config, closed, saved = pipeline_resources(
+        cancel=cancellation if token_cancelled else None,
+    )
+    emitting, release = asyncio.Event(), asyncio.Event()
+    original_emit = EventDispatcher.emit
+
+    async def emit(self, event, *args, **kwargs):
+        if event in {"run.completed", "run.cancelled"}:
+            emitting.set()
+            await release.wait()
+        return await original_emit(self, event, *args, **kwargs)
+
+    monkeypatch.setattr(EventDispatcher, "emit", emit)
+    running = asyncio.create_task(coordinator.execute(config, base_dir=tmp_path, cancellation=cancellation))
+    try:
+        await asyncio.wait_for(emitting.wait(), 5)
+        running.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        if token_cancelled:
+            run = await asyncio.wait_for(running, 5)
+            assert run.status == "cancelled"
+            assert run.event_counts["run.cancelled"] == 1
+            assert running.cancelling() == 0
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(running, 5)
+    finally:
+        release.set()
+        await asyncio.gather(running, return_exceptions=True)
+
+    assert saved == ["cancelled" if token_cancelled else "succeeded"]
+    assert closed == {"source": 1, "runtime": 1, "collector": 1, "metrics": 1, "saver": 1}
+
+
 async def test_exporter_failure_updates_saved_run_and_closes_once(tmp_path):
     coordinator, config, closed, saved = pipeline_resources(fail="exporter")
     with pytest.raises(ValueError, match="exporter"):

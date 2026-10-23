@@ -26,7 +26,7 @@ from perf_benchmark.pipeline.hooks import (
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.pipeline.registry import StageRegistry
-from perf_benchmark.pipeline.resources import own
+from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
 from perf_benchmark.pipeline.preparation.tool_content import parse_dataset_config
@@ -324,10 +324,6 @@ class Coordinator:
                         await stages.emit("exporter.output.completed", kind=output.kind,
                                           location=output.location, format=output.format)
                 await stages.finish("exporter", status=run.status)
-                await close_sink()
-                terminal = "completed" if run.status == "succeeded" else run.status
-                await stages.emit(f"run.{terminal}", status=run.status)
-                return run
             except ResultArchiveError:
                 logger.exception("result archive delivery failed run_id=%s", run.id)
                 raise
@@ -352,6 +348,25 @@ class Coordinator:
                 except Exception:
                     logger.exception("run.failed hook failed")
                 raise
+
+            async def deliver():
+                # Closing seals the result. Later cancellation/errors must not
+                # re-enter partial finalization or change its terminal facts.
+                await close_sink()
+                terminal = "completed" if run.status == "succeeded" else run.status
+                await stages.emit(f"run.{terminal}", status=run.status)
+
+            delivery = asyncio.create_task(deliver())
+            try:
+                await finish_task(delivery)
+            except asyncio.CancelledError:
+                if delivery.cancelled() or not ctx.cancellation.is_cancelled():
+                    raise
+                current = asyncio.current_task()
+                if current is not None:
+                    while current.cancelling():
+                        current.uncancel()
+            return run
 
     @staticmethod
     def _validate(config: dict) -> None:

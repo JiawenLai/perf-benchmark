@@ -23,6 +23,11 @@ import Run from "../src/pages/Run";
 import RunDetail from "../src/pages/RunDetail";
 import Requests from "../src/pages/Requests";
 
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  "scrollIntoView",
+);
+
 vi.mock("../src/Plot", () => ({ default: ({ title }: { title: string }) => <div data-testid={title === "目标与实际负载" ? "load-trend" : "plot"} /> }));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({
@@ -64,6 +69,10 @@ beforeAll(async () => {
   await import("../src/ResultDashboard");
 });
 beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.stubGlobal(
     "IntersectionObserver",
@@ -84,6 +93,13 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (originalScrollIntoView)
+    Object.defineProperty(
+      HTMLElement.prototype,
+      "scrollIntoView",
+      originalScrollIntoView,
+    );
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
 function LocationProbe() {

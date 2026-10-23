@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -12,6 +12,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import TracePane from "../src/TracePane";
 import type { Row } from "../src/api";
+import type { TraceInterval } from "../src/TraceWaterfall";
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(360);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(740);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(740);
+});
 
 const clients: QueryClient[] = [];
 afterEach(() => {
@@ -19,21 +26,27 @@ afterEach(() => {
   clients.forEach((client) => client.clear());
   clients.length = 0;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-const intervalState =
-  "客户端等待首输出 · 120 ms · Attempt 2\nTPOT：不可用（未记录）";
+const intervalLabel = "客户端等待首输出";
 
 function pane(
   query = "",
   state = "committed_turn_attempts",
-  intervals = [
+  intervals: TraceInterval[] = [
     {
+      id: "turn:2:first_output_wait",
+      turn_id: "turn",
+      attempt: 2,
+      phase: "first_output_wait",
+      label: intervalLabel,
+      status: "succeeded",
+      source: "client_observed",
       request: "Trial 1 / Session 2 / Turn 1",
       start: 1000,
       end: 1120,
       duration_ms: 120,
-      state: intervalState,
     },
   ],
   traceExport = false,
@@ -219,7 +232,9 @@ describe("Trace evidence pane", () => {
     expect(
       screen.getByRole("link", { name: "完整请求列表" }).getAttribute("href"),
     ).toBe(`/runs/run/requests?${query}`);
-    await screen.findByText(intervalState, { normalizer: (text) => text });
+    await screen.findByRole("button", {
+      name: `查看 Attempt 2 · ${intervalLabel}`,
+    });
   });
 
   it("reads a scoped request slice, keeps units and availability, and defers Trace until selection", async () => {
@@ -300,7 +315,9 @@ describe("Trace evidence pane", () => {
     const view = pane(
       "trial=trial&from=100&to=200&status=succeeded&selected_turn=turn",
     );
-    await screen.findByText(intervalState, { normalizer: (text) => text });
+    await screen.findByRole("button", {
+      name: `查看 Attempt 2 · ${intervalLabel}`,
+    });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await screen.findByRole("button", {
       name: /Trial 1 \/ Session 2 \/ Turn 7/,
@@ -310,7 +327,7 @@ describe("Trace evidence pane", () => {
       within(screen.getByLabelText("当前请求指标")).getByText("7.125 ms"),
     ).toBeTruthy();
     expect(
-      screen.getByText(intervalState, { normalizer: (text) => text }),
+      screen.getByRole("button", { name: `查看 Attempt 2 · ${intervalLabel}` }),
     ).toBeTruthy();
     expect(view.onRequest).not.toHaveBeenCalled();
     const pages = view.fetch.mock.calls
@@ -383,49 +400,72 @@ describe("Trace evidence pane", () => {
   it("keeps zero-duration evidence as text and draws positive intervals at their exact scale", async () => {
     pane("selected_turn=turn", "committed_turn_attempts", [
       {
+        id: "zero",
+        turn_id: "turn",
+        attempt: 2,
+        phase: "first_output_wait",
+        label: "零时长区间",
+        status: "succeeded",
+        source: "client_observed",
         request: "请求",
         start: 1000,
         end: 1000,
         duration_ms: 0,
-        state: "零时长区间",
       },
       {
+        id: "full",
+        turn_id: "turn",
+        attempt: 2,
+        phase: "output_receive",
+        label: "完整区间",
+        status: "succeeded",
+        source: "client_observed",
         request: "请求",
         start: 1000,
         end: 2000,
         duration_ms: 1000,
-        state: "完整区间",
       },
       {
+        id: "short",
+        turn_id: "turn",
+        attempt: 2,
+        phase: "protocol_finish",
+        label: "短区间",
+        status: "succeeded",
+        source: "client_observed",
         request: "请求",
         start: 1999,
         end: 2000,
         duration_ms: 1,
-        state: "短区间",
       },
     ]);
-    const zero = (await screen.findByText("零时长区间")).closest("li")!;
+    const zero = (await screen.findByText("零时长区间")).closest(
+      "[data-interval-id]",
+    )!;
     expect(zero.textContent).toContain("0 ms");
-    expect(zero.querySelector(".trace-interval-track span")).toBeNull();
+    expect(zero.querySelector(".trace-waterfall-bar")).toBeNull();
+    expect(zero.querySelector(".trace-waterfall-instant")).toBeTruthy();
     const full = screen
       .getByText("完整区间")
-      .closest("li")!
-      .querySelector<HTMLElement>(".trace-interval-track span")!;
+      .closest("[data-interval-id]")!
+      .querySelector<HTMLElement>(".trace-waterfall-bar")!;
     const short = screen
       .getByText("短区间")
-      .closest("li")!
-      .querySelector<HTMLElement>(".trace-interval-track span")!;
+      .closest("[data-interval-id]")!
+      .querySelector<HTMLElement>(".trace-waterfall-bar")!;
     expect(full.style.width).toBe("100%");
     expect(short.style.width).toBe("0.1%");
     expect(short.style.left).toBe("99.9%");
   });
 
-  it("uses the selected terminal intervals verbatim and sends complete evidence to existing diagnostics", async () => {
+  it("uses structured terminal intervals and sends complete evidence to existing diagnostics", async () => {
     const view = pane(
       "selected_turn=turn&trial=trial&from=100&to=200&timeline_page=2",
     );
     expect(
-      await screen.findByText(intervalState, { normalizer: (text) => text }),
+      await screen.findByRole("button", {
+        name: `查看 Attempt 2 · ${intervalLabel}`,
+      }),
     ).toBeTruthy();
     const url = view.fetch.mock.calls.find(([url]) =>
       url.pathname.endsWith("/timeline"),
@@ -476,7 +516,9 @@ describe("Trace evidence pane", () => {
 
   it("removes cached timeline evidence when a refresh fails", async () => {
     const view = pane("selected_turn=turn");
-    await screen.findByText(intervalState, { normalizer: (text) => text });
+    await screen.findByRole("button", {
+      name: `查看 Attempt 2 · ${intervalLabel}`,
+    });
     view.fail();
     await act(() =>
       view.client.refetchQueries({
@@ -485,7 +527,9 @@ describe("Trace evidence pane", () => {
     );
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(
-      screen.queryByText(intervalState, { normalizer: (text) => text }),
+      screen.queryByRole("button", {
+        name: `查看 Attempt 2 · ${intervalLabel}`,
+      }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: /查看请求 Trace/ })).toBeNull();
     expect(screen.queryByLabelText("执行采集覆盖")).toBeNull();

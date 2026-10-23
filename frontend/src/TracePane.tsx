@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   numeric,
@@ -10,7 +10,10 @@ import {
 } from "./api";
 import { ErrorMessage, Pager } from "./components";
 import { metricHelp, reasonLabel, stateLabel } from "./labels";
+import type { TraceInterval } from "./TraceWaterfall";
 import "./trace-pane.css";
+
+const TraceWaterfall = lazy(() => import("./TraceWaterfall"));
 
 type Props = {
   id: string;
@@ -20,7 +23,10 @@ type Props = {
   onDiagnostic: (relative?: string) => void;
 };
 
-type TimelineDocument = Document & { coverage?: Row[] };
+type TimelineDocument = Omit<Document, "items"> & {
+  items?: TraceInterval[];
+  coverage?: Row[];
+};
 const REQUEST_PAGE_SIZE = 6;
 
 const readable = (value: unknown, empty = "未记录") =>
@@ -102,45 +108,6 @@ function RequestMeasurements({ row }: { row: Row }) {
   );
 }
 
-function Timeline({ items }: { items: Row[] }) {
-  const starts = items
-    .map((item) => numeric(item.start))
-    .filter((n) => n !== null);
-  const ends = items.map((item) => numeric(item.end)).filter((n) => n !== null);
-  const begin = starts.length ? Math.min(...starts) : 0;
-  const finish = ends.length ? Math.max(...ends) : begin;
-  const span = finish - begin;
-  return (
-    <ol className="trace-intervals" aria-label="客户端终态区间">
-      {items.map((item, i) => {
-        const start = numeric(item.start);
-        const end = numeric(item.end);
-        const positioned =
-          start !== null && end !== null && end > start && span > 0;
-        return (
-          <li key={`${readable(item.request)}-${readable(item.start)}-${i}`}>
-            <div className="trace-interval-meta">
-              <span>{readable(item.request)}</span>
-              <strong>{duration(item.duration_ms, "ms")}</strong>
-            </div>
-            <div className="trace-interval-track" aria-hidden="true">
-              {positioned && (
-                <span
-                  style={{
-                    left: `${((start - begin) / span) * 100}%`,
-                    width: `${((end - start) / span) * 100}%`,
-                  }}
-                />
-              )}
-            </div>
-            <p>{readable(item.state, "区间状态未记录")}</p>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 export default function TracePane({
   id,
   params,
@@ -196,7 +163,6 @@ export default function TracePane({
   const summary = document?.summary?.[0];
   const state = selected ? (summary?.state ?? document?.state) : "select_turn";
   const items = document?.items ?? [];
-  const visibleIntervals = items.slice(0, 80);
   const detail = error ? undefined : turn.data?.items?.[0];
   const selectedRequest = (requests.data?.items ?? []).find(
     (row) => row.turn_id === selected,
@@ -389,22 +355,12 @@ export default function TracePane({
                   )}
                 </div>
               )}
-              {items.length > 0 && <Timeline items={visibleIntervals} />}
-              {items.length > visibleIntervals.length && (
-                <div className="trace-overflow">
-                  <p>
-                    当前面板展示前 80 个客户端区间，完整区间请在诊断视图查看。
-                  </p>
-                  <button
-                    onClick={() =>
-                      onDiagnostic(
-                        typeof detailUrl === "string" ? detailUrl : undefined,
-                      )
-                    }
-                  >
-                    查看完整区间
-                  </button>
-                </div>
+              {items.length > 0 && (
+                <Suspense
+                  fallback={<div className="empty">加载请求时间轴…</div>}
+                >
+                  <TraceWaterfall key={`${id}:${selected}`} items={items} />
+                </Suspense>
               )}
               {coverage.length > 0 && (
                 <div className="trace-coverage" aria-label="执行采集覆盖">
