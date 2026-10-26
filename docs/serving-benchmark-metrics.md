@@ -39,6 +39,8 @@ TTFT 与 ITL 看组件掩码，不看 Turn 的 text / non_text 标签来决定�
 
 PyPI `vllm==0.32.0` 没有这条过滤。vLLM 仓内 `rust/src/bench` 自 2026-10-06 起未跟随 #62341，仍把带 `choices` 的 content-free 帧算作 streamed output。本仓库的 Rust Chat decoder 已按该规则过滤。Python 不另做一套 SSE 计数。TTFT / ITL / TPOT / E2E 的公式、单位和分母没有改。
 
+HTTP 200 的 Chat SSE 里，非空 `error` 或扁平 `object: "error"`（EvalScope [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14，旧 vLLM 也用后一种）使该请求失败。失败不进入成功数、goodput 或 succeed 分母，已收到的部分输出和 usage 也不计入成功请求的 TTFT 或 completion token 均值。`error: null` 不是这条失败。上面的 TTFT / ITL / TPOT / E2E 公式行不变。
+
 因此在流式文本请求上：
 
 ```text

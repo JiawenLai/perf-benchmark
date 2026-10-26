@@ -296,6 +296,7 @@ token，各算一次。Responses 的 `reasoning_text.delta` 与 `function_call_a
 role + 空 content、空 reasoning、空 `tool_calls`、空 delta、usage、finish、ping 和 `[DONE]` 不算。
 非空 `reasoning_content` 仍算。PyPI `vllm==0.32.0` 和 vLLM `rust/src/bench`（止于 2026-10-06）
 仍把 content-free 的 `choices` 帧算进 TTFT/ITL。TTFT / ITL / TPOT / E2E 的单位和分母未改。
+HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`，该请求记为失败，不进入成功数、goodput 或成功请求的 TTFT / completion token 均值。这与 EvalScope [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14 一致；`error: null` 不是这条失败。
 
 `perf-benchmark run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 `request_goodput`
 （达标数 / 窗口时长）、`slo_attainment`（达标数 / sent）和已列出键的 `slo_attainment_<key>`
@@ -330,7 +331,7 @@ perf-benchmark 的负载构造、协议适配、测量口径和验收设计参�
 | SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。`--goodput` 对齐 `benchmark/goodput.py` #43967（`3671503e44`，不在 `sglang==0.5.22`）。 |
 | GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。prefetch 与 sweep rampup 对齐 #1280（`a50aefb994`）和 #1288（`e608371f68`），不是 `guidellm==0.8.1`。 |
 | AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。AgentX SPAWN sticky 对齐 #1567（`d1f80b6f04`）：子会话用自己的 correlation id，不是 FORK。raw payload 与 system prompt 对齐 #1328（`3fc7d4c542`，不是 `aiperf==0.13.0`）。 |
-| EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。 |
+| EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。Chat HTTP 200 SSE 的非空 `error` 与扁平 `object:"error"` 记为失败，对齐 [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14。 |
 | vllm-bench | [https://github.com/vllm-project/vllm-bench](https://github.com/vllm-project/vllm-bench) | Rust 压测客户端、到达控制，以及相同负载下的客户端开销校准。复现入口：`uv run python -m benchmarks.client_overhead`。 |
 
 补充对标调研还包括以下项目，用于评估能力差距和完善验收方法：

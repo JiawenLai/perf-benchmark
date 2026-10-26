@@ -300,6 +300,62 @@ fn same_frame_multi_type_is_one_sample() {
 }
 
 #[test]
+fn http200_sse_in_band_error_fails_before_the_tokenless_gate() {
+    // EvalScope #1887 / v1.14. Non-null `error`, or flat `object:"error"`.
+    // `error: null` is not this failure. Flat error after output must fail in
+    // feed(); the tokenless `!saw_output` finish gate would let that stream succeed.
+    let nested =
+        br#"{"error":{"message":"engine failed","type":"InternalServerError","code":500}}"#;
+    let flat =
+        br#"{"object":"error","message":"engine failed","type":"InternalServerError","code":500}"#;
+    let token = br#"{"choices":[{"delta":{"content":"partial"}}]}"#;
+    let open = || {
+        decoder::create(&Command {
+            stream: true,
+            ..Default::default()
+        })
+    };
+    assert!(open().feed(nested, true).is_err(), "error_first");
+    assert!(open().feed(flat, true).is_err(), "flat_error_first");
+    let mut null_error = open();
+    let frame = null_error
+        .feed(
+            br#"{"error":null,"choices":[{"delta":{"content":"ok"}}]}"#,
+            true,
+        )
+        .expect("error:null is not an in-band error");
+    assert_eq!(frame.output_components, OUTPUT_CONTENT);
+    let mut after = open();
+    after.feed(token, true).unwrap();
+    assert!(after.feed(nested, true).is_err(), "error_after_output");
+    let mut flat_after = open();
+    flat_after.feed(token, true).unwrap();
+    assert!(
+        flat_after.feed(flat, true).is_err(),
+        "flat object error after output"
+    );
+    let mut completed = open();
+    completed
+        .feed(br#"{"choices":[{"delta":{"content":"par"}}]}"#, true)
+        .unwrap();
+    completed
+        .feed(br#"{"choices":[{"delta":{"content":"tial"}}]}"#, true)
+        .unwrap();
+    completed
+        .feed(
+            br#"{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}"#,
+            true,
+        )
+        .unwrap();
+    completed.feed(b"[DONE]", true).unwrap();
+    let (content, error) = completed.finish("succeeded");
+    assert!(error.is_none(), "completed");
+    assert_eq!(content.chars, 7);
+    assert_eq!(content.usage["completion_tokens"], 2);
+    assert_eq!(content.usage["prompt_tokens"], 7);
+}
+
+#[test]
 fn role_usage_and_ping_never_enter_samples() {
     for body in [
         br#"{"choices":[{"delta":{"role":"assistant","content":""}}]}"#.as_slice(),

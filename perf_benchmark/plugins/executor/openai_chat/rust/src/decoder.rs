@@ -74,6 +74,14 @@ fn output_mask(delta: &Value) -> i64 {
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
+// EvalScope #1887 / v1.14: HTTP 200 SSE `{"error": ...}` (non-null) or flat
+// `{"object":"error",...}` (older vLLM) is a protocol failure. `error: null`
+// is not. This runs in feed(), so a later `[DONE]` cannot succeed via the
+// tokenless `!saw_output` finish gate after partial output.
+fn in_band_error(value: &Value) -> bool {
+    value.get("error").is_some_and(|error| !error.is_null())
+        || value.get("object").and_then(Value::as_str) == Some("error")
+}
 fn count(v: &Value) -> i64 {
     text(v).chars().count() as i64
 }
@@ -141,7 +149,7 @@ impl Decoder for Chat {
             return Ok(frame(0, 0, true));
         }
         let v: Value = serde_json::from_slice(data)?;
-        if !v.is_object() || v.get("error").is_some() {
+        if !v.is_object() || in_band_error(&v) {
             return Err(DecodeError::Protocol);
         }
         for key in ["prompt_tokens", "completion_tokens", "total_tokens"] {
