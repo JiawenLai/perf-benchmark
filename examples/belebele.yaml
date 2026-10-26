@@ -1,0 +1,53 @@
+# plugin id: belebele
+# scenario: reading-mcq / multilingual
+# source: https://huggingface.co/datasets/facebook/belebele
+# license: CC-BY-SA-4.0
+# Share-alike. This is not Apache-2.0 and not MIT.
+# Default language zho_Hans, split test. Loader config name is the dialect.
+# Passage, question, and four options are one user turn.
+# correct_answer_num is the string "1".."4" and is recorded as A..D.
+# See docs/dataset-plugins.md.
+name: belebele
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/belebele.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: belebele
+    settings:
+      language: zho_Hans
+      split: test
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 16
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/belebele.db
+  exporter: {}

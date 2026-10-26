@@ -1,0 +1,52 @@
+# plugin id: hermes_fc
+# scenario: agent / tools
+# source: https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1
+# license: Apache-2.0
+# First knife config func_calling_singleturn. <tool_call> stays in assistant content.
+# Do not build OpenAI tool_calls. Reject dataset.tool_content=text.
+# Real load: dataset NousResearch/hermes-function-calling-v1, split train,
+# load_kwargs.name func_calling_singleturn.
+# See docs/dataset-plugins.md.
+name: hermes-fc
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/hermes-fc.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: hermes_fc
+    settings:
+      config: func_calling_singleturn
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 128
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/hermes-fc.db
+  exporter: {}

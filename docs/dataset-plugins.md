@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -43,6 +43,14 @@
 | `global_mmlu` | knowledge-mcq / 多语 | [CohereLabs/Global-MMLU](https://huggingface.co/datasets/CohereLabs/Global-MMLU) | Apache-2.0 |
 | `toolace` | agent / tool-use | [Team-ACE/ToolACE](https://huggingface.co/datasets/Team-ACE/ToolACE) | Apache-2.0 |
 | `ds1000` | coding / 数据科学库 | [xlangai/DS-1000](https://huggingface.co/datasets/xlangai/DS-1000) | CC-BY-SA-4.0。这是 share-alike，不是 Apache，也不是 MIT |
+
+## day-5
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `numinamath_cot` | math-hard CoT | [AI-MO/NuminaMath-CoT](https://huggingface.co/datasets/AI-MO/NuminaMath-CoT) | Apache-2.0 |
+| `hermes_fc` | agent / tools | [NousResearch/hermes-function-calling-v1](https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1) | Apache-2.0 |
+| `belebele` | reading-mcq / 多语 | [facebook/belebele](https://huggingface.co/datasets/facebook/belebele) | CC-BY-SA-4.0。这是 share-alike，不是 Apache，也不是 MIT |
 
 ## TraceLab
 
@@ -236,4 +244,56 @@ load_kwargs:
 `code_context` 含测试生成代码。首刀禁止把它拼进 user，也禁止写入会发出去的请求。插件不提供把它送出的 settings。空 `prompt`、缺 `reference_code`、缺 `metadata.problem_id` 抛 `ValueError` 或 `TypeError`。没有 `tools`。
 
 正式加载 `dataset: xlangai/DS-1000`、`split: test`。示例见 [examples/ds1000.yaml](../examples/ds1000.yaml)。本地 JSONL 的 loader split 仍是 `train`。
+
+## `numinamath_cot`
+
+来源是 [AI-MO/NuminaMath-CoT](https://huggingface.co/datasets/AI-MO/NuminaMath-CoT)，许可 **Apache-2.0**，ungated。Config 是 `default`。`test` 100 行，`train` 约 859494 行。它补的是 `math_500` 之外的大规模数学 CoT。不并入 `math_500` 或 `gsm8k`。
+
+默认 `split: test`。省略时也是 `test`。`split` 只能是 `test` 或 `train`。`train` 必须同时给出正整数 `max_rows`，否则 settings 解析失败；`max_rows` 按 `source_order` 截断，超出的行跳过，不写成失败请求。`test` 可以不设 `max_rows`。可选 `source` 是非空字符串，用来只保留该 `source` 的行（例如 `aops_forum`、`cn_k12`、`synthetic_math`）；插件不枚举全部 source，空字符串或非字符串会报错。不匹配的行跳过。
+
+`problem` 按 GSM8K / `math_500` 句式组成单轮 user：题面后换行，再接 “Please reason step by step, and put your final answer within \boxed{}.”。`solution` 只作为 `recorded_response` 和参考输出，不作为 outbound assistant。`messages` 是同一题的 chat 副本，首刀不读，不进入请求，也不写入 metadata，避免和 `problem` / `solution` 两条路径漂移。`source` 只进 metadata。没有 `tools`。样本 id 是 `numinamath_cot/{split}/{source_order}`。
+
+空 `problem`、缺 `problem`、`solution` 不是非空文本，都抛 `ValueError`。正式加载 `dataset: AI-MO/NuminaMath-CoT`、`split: test`。示例见 [examples/numinamath-cot.yaml](../examples/numinamath-cot.yaml)。本地 JSONL 的 loader split 仍是 `train`。不要把 train 全量塞进 CI。
+
+## `hermes_fc`
+
+来源是 [NousResearch/hermes-function-calling-v1](https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1)，许可 **Apache-2.0**，ungated。首刀 config 锁定 `func_calling_singleturn`（约 1893 行）。Hub split 名是 `train`。`func_calling`、`glaive_func_calling`、`json_mode_agentic`、`json_mode_singleturn` 不在本插件范围内，传入其他 config 会报错。它补的是 `bfcl`、`toolace`、`toucan` 之外的 OpenAI tools JSON。不并入这几个插件，也不并入 `nemotron_agentic`。
+
+`tools` 是 OpenAI function 定义的 JSON **字符串**。插件 `json.loads`；非法 JSON、空列表、非列表都报错，不静默跳过。已经解析好的 list 也接受。参数走和 `bfcl` / `toucan` / `toolace` 相同的 JSON Schema 闸（#45），并且递归：`dict`→`object`、`float`→`number`、`list`→`array`，`int`→`integer`。根参数必须是 `object`。未知类型报错。转换后的 `tools` JSON 计入 `token_texts`。
+
+`conversations` 是 ShareGPT `{from, value}`。`from` 只接受 `system`、`human`、`gpt`，分别变成 `system`、`user`、`assistant`。首刀是 textify：助手正文里的 `<tool_call>…</tool_call>` 留在 assistant `content`。不把这段文本解析成 OpenAI `tool_calls`，也不合成 `tool_call_id`；源里没有该字段就不发明。bracket→`tool_calls` 是后续项。最后一条**没有** `<tool_call>` 的 assistant 可以作为 `recorded_response`，不进入 outbound messages。outbound 至少一条 user，并带上合法 `tools`。
+
+system 里常有一段 `<tools>…</tools>`，内容和独立的 `tools` 列重复。已经从 `tools` 列发出 tools 时，插件删掉这个 XML 块，保留块外面的说明文字；删完变成空的 system 消息会丢掉。未闭合的 `<tools>` 报错。这样工具定义不会在 system 正文和 `tools` 里各计一次。
+
+没有合法 tools、`conversations` 为空、没有 user、schema 非法，都抛 `ValueError` 或 `TypeError`。这是以工具调用为核心的数据集，`dataset.tool_content=text` 会在准备阶段拒绝。样本 id 用源 `id`。`category`、`subcategory`、`task` 可以写入 metadata。
+
+示例是本地 JSONL，见 [examples/hermes-fc.yaml](../examples/hermes-fc.yaml)。不要把全量塞进 CI。正式加载：
+
+```yaml
+dataset: NousResearch/hermes-function-calling-v1
+split: train
+load_kwargs:
+  name: func_calling_singleturn
+```
+
+## `belebele`
+
+来源是 [facebook/belebele](https://huggingface.co/datasets/facebook/belebele)，许可 **CC-BY-SA-4.0**。这是 share-alike：衍生作品再分发时要使用相同许可。它不是 Apache，也不是 MIT。使用和对外分发的合规由使用方负责。它和 `hotpot_qa`、`ds1000` 同属 CC-BY-SA-4.0。场景是多语阅读理解选择题（122 个方言 config，每个 `test` 900 行），包含 `zho_Hans`。这和 `global_mmlu` / `mmlu_pro` 的知识选择题不是同一题型。不并入这两个插件。
+
+默认 `language: zho_Hans`、`split: test`。省略时也是这个默认值。`language` 必须是数据集上存在的 dialect config（例如 `zho_Hans`、`zho_Hant`、`eng_Latn`）；`zh` 不是 Belebele 的 config。`split` 只能是 `test`。其它值在 settings 解析时报错。行内 `dialect` 必须和 `language` 一致。
+
+正式加载：
+
+```yaml
+dataset: facebook/belebele
+split: test
+load_kwargs:
+  name: zho_Hans
+```
+
+`flores_passage`、`question` 和 `mc_answer1` … `mc_answer4` 组成单轮 user：先是 passage，空行，然后问题，再是 `A.` 到 `D.` 四个选项，末尾要求只回答字母，句式与 `global_mmlu` / `mmlu_pro` 相同。`correct_answer_num` 必须是字符串 `"1"`、`"2"`、`"3"` 或 `"4"`，依次对应字母 A–D。它不是整数；传入 int 会 `TypeError`，不把 `1` 当成 `"1"`。映射后的字母只作为 `recorded_response` 和参考输出，不进入请求。没有 `tools`。
+
+`question_number` 会在不同 passage 上重复，所以样本 id 是 `belebele/{dialect}/{question_number}/{link}`。`link`、`question_number`、`dialect` 和 `ds` 只进 metadata。`ds` 可以是文本或 timestamp，timestamp 写成 UTC ISO-8601。空 passage、空 question、缺任一选项、答案不是 `"1"`–`"4"`，都抛 `ValueError` 或 `TypeError`。
+
+CI 用本地 fixture，不拉 122 个语种。示例见 [examples/belebele.yaml](../examples/belebele.yaml)。本地 JSONL 的 loader split 仍是 `train`。
 

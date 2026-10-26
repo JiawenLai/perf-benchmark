@@ -309,6 +309,9 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | Global-MMLU | `global_mmlu` | `sample_id`, `question`, `option_a`…`option_d` | 多语选择题，默认 zh/test |
 | ToolACE | `toolace` | `system`, `conversations` | 多轮工具调用，方括号调用留在文本 |
 | DS-1000 | `ds1000` | `prompt`, `reference_code`, `metadata.problem_id` | 数据科学库编程，CC-BY-SA-4.0 |
+| NuminaMath-CoT | `numinamath_cot` | `problem`, `solution` | 数学 CoT，默认 test；solution 只作 recorded |
+| Hermes Function Calling v1 | `hermes_fc` | `id`, `conversations`, `tools` | 单轮工具调用，默认 `func_calling_singleturn`；`<tool_call>` 留在文本 |
+| Belebele | `belebele` | `flores_passage`, `question`, `mc_answer1`…`mc_answer4` | 多语阅读选择题，默认 zho_Hans/test，CC-BY-SA-4.0 |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

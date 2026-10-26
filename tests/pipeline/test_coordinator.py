@@ -14,11 +14,12 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     expected = {
         "loader": ("hf-datasets",),
         "normalization": (
-            "agentx", "arena_hard", "azure-2024", "bfcl", "bigcodebench", "burstgpt",
+            "agentx", "arena_hard", "azure-2024", "belebele", "bfcl", "bigcodebench", "burstgpt",
             "ds1000",
             "embedding",
             "global_mmlu",
             "gsm8k",
+            "hermes_fc",
             "hotpot_qa",
             "ifeval",
             "instructcoder",
@@ -32,6 +33,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "mooncake",
             "multihop_rag",
             "nemotron_agentic",
+            "numinamath_cot",
             "openai-messages",
             "openai-responses",
             "openqa",
