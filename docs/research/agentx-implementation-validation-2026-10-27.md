@@ -1,5 +1,8 @@
 # AgentX 能力补齐与验证
 
+本文保留该次交付的实现与测试快照。其中 v2 completion 准备格式已由后续 v3 Chat 重建替换，
+当前正文、分支等待、配置及官方数据验收见[1.0.7 对齐记录](agentx-1.0.7-alignment-validation-2026-10-27.md)。
+
 日期：2026-10-27。实现基于 `e36eab999ecb0c298af348091e0a20719f165bed`，
 方法参考固定官方版本 `agentx-v1.0.7`（`0f885254c30522e58b601848ca70d5bed1662694`）。
 提交 PR 前已同步主分支 `815a2aecb0c5aa5b39d308c81339411377cf5140`，保留新增 Normalization 与 Chat SSE 错误处理；

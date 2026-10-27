@@ -32,7 +32,8 @@ def _sha256(path):
 
 def _prepared_row(source, entry, request, kind, metadata, requested_output_tokens):
     return {
-        "artifact_version": 2, "trace_source": source, "session_id": entry["session"],
+        "artifact_version": 3 if source == "agentx" else 2,
+        "trace_source": source, "session_id": entry["session"],
         "turn_id": entry["id"], "turn_order_key": entry.get("turn_order_key", 0),
         "created_at": entry["created"], "input_kind": kind,
         "request_json": json.dumps(request, ensure_ascii=False, separators=(",", ":")),
@@ -58,13 +59,41 @@ def _binding(source, mode, destination):
     }
 
 
+def _counted_agentx_requests(entries, tokenizer):
+    """Bound full-snapshot tokenization work without changing source request order."""
+    batch, source_tokens = [], 0
+
+    def counted():
+        counts = tokenizer.count_chat_batch([entry["request"]["messages"] for entry in batch])
+        for entry, count in zip(batch, counts, strict=True):
+            yield {**entry, "input": count, "metadata": {
+                **entry["metadata"], "source_input_tokens": entry["input"],
+                "input_token_count_method": "local_chat_template",
+            }}
+
+    for entry in entries:
+        if batch and (len(batch) == 4 or source_tokens + entry["input"] > 1_048_576):
+            yield from counted()
+            batch, source_tokens = [], 0
+        batch.append(entry)
+        source_tokens += entry["input"]
+    if batch:
+        yield from counted()
+
+
 def prepare_trace(config, base, destination):
     if set(config) - {"source", "input", "source_uri", "source_revision", "model", "seed", "workers", "queue_capacity", "cache_max_bytes",
-                       "root_interval_s", "mode", "servegen"}:
+                       "root_interval_s", "mode", "servegen", "text_corpus"}:
         raise ValueError("unknown production trace preparation setting")
     source = config.get("source")
     if source not in {"agentx", "qwen-bailian", "mooncake", "burstgpt", "azure-2024", "servegen"}:
         raise ValueError("source must name one of the six official production trace sources")
+    if source != "agentx" and "text_corpus" in config:
+        raise ValueError("text_corpus is only supported by AgentX")
+    if source == "agentx" and not config.get("text_corpus"):
+        raise ValueError("AgentX requires an explicit local text_corpus")
+    if source == "agentx" and set(config) & {"workers", "queue_capacity", "cache_max_bytes"}:
+        raise ValueError("AgentX does not use workers, queue_capacity or cache_max_bytes")
     model = config.get("model")
     if not isinstance(model, dict) or set(model) != {"path", "context_tokens"}:
         raise ValueError("model settings are required")
@@ -96,7 +125,14 @@ def prepare_trace(config, base, destination):
         revision = config.get("source_revision")
         if not isinstance(revision, str) or not revision:
             raise ValueError("source_revision is required for official trace provenance")
-        entries = source_requests(source, input_path, root_interval_s=config.get("root_interval_s"), mode=config.get("mode", "timeline"))
+        if source == "agentx":
+            from .agentx_reconstruction import agentx_requests
+            text_corpus = local_path(base, config["text_corpus"])
+            entries = _counted_agentx_requests(agentx_requests(
+                input_path, root_interval_s=config.get("root_interval_s"), mode=mode,
+                tokenizer=tokenizer, text_corpus=text_corpus, seed=seed), tokenizer)
+        else:
+            entries = source_requests(source, input_path, root_interval_s=config.get("root_interval_s"), mode=mode)
         source_uri = config.get("source_uri")
         if source_uri is not None and (not isinstance(source_uri, str) or not source_uri.strip()):
             raise ValueError("source_uri must be a non-empty string")
@@ -104,7 +140,9 @@ def prepare_trace(config, base, destination):
             "uri": source_uri if source_uri is not None else input_path.resolve().as_uri(),
             "declared_revision": revision,
         }
-    block_sizes = {"qwen-bailian": 16, "mooncake": 512, "agentx": 64}
+        if source == "agentx":
+            inputs.append(text_corpus)
+    block_sizes = {"qwen-bailian": 16, "mooncake": 512}
     workers = positive(config.get("workers", 4), "workers")
     capacity = positive(config.get("queue_capacity", max(1, 1_048_576 // block_sizes[source])
                                    if source in block_sizes else 32), "queue_capacity")
@@ -139,8 +177,8 @@ def prepare_trace(config, base, destination):
                         key = entry.get("hash_scope", "dataset")
                         assert sampler is not None
                         if key != scope_key:
-                            if scope_key is not None and source != "agentx":
-                                raise ValueError("non-AgentX hash scope changed")
+                            if scope_key is not None:
+                                raise ValueError("hash scope changed")
                             sampler.set_scope(key)
                             scope_key = key
                         prompt = sampler.inflate(length, entry["hashes"])
@@ -172,7 +210,8 @@ def prepare_trace(config, base, destination):
             hash_stats = {"hits": hits, "misses": misses,
                           "partial_blocks": partial_blocks,
                           "peak_cache_bytes": peak_cache_bytes}
-        manifest = {"version": 2, "source": source, "rows": count, "model_tokenizer": str(tokenizer.path),
+        manifest = {"version": 3 if source == "agentx" else 2,
+                    "source": source, "rows": count, "model_tokenizer": str(tokenizer.path),
                     "tokenizer_fingerprint": tokenizer.fingerprint, "context_tokens": context,
                     "output_token_adjustments": output_adjustments,
                     "seed": seed, "hash_block_sampling": "scoped_seeded_v1" if sampler else None,
@@ -183,6 +222,14 @@ def prepare_trace(config, base, destination):
                                         "stats": hash_stats} if sampler else None),
                     "inputs": [{"path": str(path.resolve()), "sha256": _sha256(path)} for path in inputs],
                     "upstream": upstream, "generated_at": datetime.now(timezone.utc).isoformat()}
+        if source == "agentx":
+            manifest["reconstruction"] = {
+                "reference": "agentx-harness-1.0.7",
+                "revision": "0f885254c30522e58b601848ca70d5bed1662694",
+                "context_mode": "snapshot", "input_kind": "chat",
+                "input_token_count_method": "local_chat_template",
+                "text_corpus_sha256": _sha256(text_corpus),
+            }
         write_yaml(output / "manifest.yaml", manifest)
         write_yaml(output / "input.yaml", _binding(source, config.get("mode", "timeline"), destination))
         return manifest

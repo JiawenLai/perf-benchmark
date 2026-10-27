@@ -93,9 +93,9 @@ def test_subagent_chains_preserve_their_individual_first_request_offsets(tmp_pat
     parent, first, second, joined = rows
     assert first["session"] != second["session"]
     assert first["causal"]["dependencies"] == [
-        {"node_id": parent["id"], "event": "completed", "delay_ns": 7_000_000_000}]
+        {"node_id": parent["id"], "event": "completed", "delay_ns": 3_000_000_000}]
     assert second["causal"]["dependencies"] == [
-        {"node_id": parent["id"], "event": "completed", "delay_ns": 8_000_000_000}]
+        {"node_id": parent["id"], "event": "completed", "delay_ns": 4_000_000_000}]
     assert {dependency["node_id"] for dependency in joined["causal"]["dependencies"]} == {
         parent["id"], first["id"], second["id"]}
     assert first["metadata"]["join"] and second["metadata"]["join"]
@@ -170,7 +170,7 @@ def test_wrapper_without_model_requests_propagates_ancestor_launch(tmp_path):
         request(12, [1, 2])])
     parent, child, following = rows
     assert child["causal"]["dependencies"] == [
-        {"node_id": parent["id"], "event": "completed", "delay_ns": 4_000_000_000}]
+        {"node_id": parent["id"], "event": "completed", "delay_ns": 3_000_000_000}]
     assert child["metadata"]["source_spawn_node_id"] == parent["id"]
     assert child["metadata"]["source_spawn_s"] == 4
     assert {edge["node_id"] for edge in following["causal"]["dependencies"]} == {parent["id"], child["id"]}
@@ -205,11 +205,11 @@ def test_rootless_subagent_is_retained_without_moving_first_parent_earlier(tmp_p
         {"node_id": rows[0]["id"], "event": "completed", "delay_ns": None}]
 
 
-def test_equal_start_zero_width_cross_model_requests_are_not_completion_ordered(tmp_path):
+def test_equal_start_zero_width_cross_model_spawn_waits_for_parent_completion(tmp_path):
     rows = replay(tmp_path, [request(0, [1], duration=0), request(0, [1, 2], model="haiku")])
     assert rows[0]["session"] != rows[1]["session"]
     assert rows[1]["causal"]["dependencies"] == [
-        {"node_id": rows[0]["id"], "event": "started", "delay_ns": 0}]
+        {"node_id": rows[0]["id"], "event": "completed", "delay_ns": 0}]
 
 
 def test_timeline_preserves_all_requests_without_causal_constraints(tmp_path):

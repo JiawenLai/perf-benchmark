@@ -1,4 +1,4 @@
-# Prepare AgentX causal artifact v2 first; replace the data path and model endpoint.
+# Prepare AgentX causal Chat artifact v3 first; replace the data path and model endpoint.
 # This exercises whole-tree replay and snapshot warmup, not official submission certification.
 name: agentx-replay
 seed: 42
@@ -17,7 +17,7 @@ pipeline:
     plugin: trace-causal
     settings: {}
   executor:
-    plugin: openai-completions
+    plugin: openai-chat
     settings:
       base_url: http://127.0.0.1:8000
       model: target-model

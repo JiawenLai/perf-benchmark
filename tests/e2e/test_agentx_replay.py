@@ -24,13 +24,16 @@ def snapshot_source(tmp_path, *, branches=("main",), turns=4):
             node = CausalNode("source-tree", node_id, branch, 0, index * 2_000_000,
                              (Dependency(f"{branch}-{index - 1}", "completed", 0),) if index else ())
             rows.append({
-                "artifact_version": 2, "trace_source": "agentx", "input_kind": "completion",
+                "artifact_version": 3, "trace_source": "agentx", "input_kind": "chat",
                 "session_id": branch, "source_session_id": branch, "turn_id": node_id,
-                "turn_order_key": index, "request_json": json.dumps({"prompt": f"{branch}-{index}"}),
+                "turn_order_key": index,
+                "request_json": json.dumps({"messages": [{"role": "user", "content": f"{branch}-{index}"}]}),
                 "input_tokens": 1, "source_output_tokens": 2, "requested_output_tokens": 2,
                 "created_at": "2026-01-01T00:00:00+00:00", "causal_json": json.dumps(asdict(node)),
                 "metadata_json": json.dumps({"source_block_size": 64, "hash_id_scope": "local",
-                                              "trace_mode": "causal", "correlation_id": branch}),
+                                              "trace_mode": "causal", "correlation_id": branch,
+                                              "source_input_tokens": 1,
+                                              "input_token_count_method": "local_chat_template"}),
             })
     source = tmp_path / "snapshot.parquet"
     pq.write_table(pa.Table.from_pylist(rows), source)
@@ -43,7 +46,7 @@ def snapshot_config(tmp_path, source, server, *, warmup_requests=1, warmup_timeo
             "dataset": "parquet", "split": "train", "data_files": str(source)}},
         "normalization": {"plugin": "agentx", "settings": {}},
         "selector": {"plugin": "trace-causal", "settings": {}},
-        "executor": {"plugin": "openai-completions", "settings": {
+        "executor": {"plugin": "openai-chat", "settings": {
             "base_url": str(server.make_url("")).rstrip("/"), "model": "mock", "cache_isolation": "salt"}},
         "scheduler": {"plugin": "agentx-replay", "settings": {
             "max_active_graphs": 1, "max_concurrency": 2, "duration_s": duration,
@@ -55,8 +58,8 @@ def snapshot_config(tmp_path, source, server, *, warmup_requests=1, warmup_timeo
     }}
 
 
-def completion_response(body):
-    chunk = {"choices": [{"index": 0, "text": "ok", "finish_reason": "length"}],
+def chat_response(body):
+    chunk = {"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "length"}],
              "usage": {"prompt_tokens": 1, "completion_tokens": body["max_tokens"]}}
     return web.Response(text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n",
                         content_type="text/event-stream")
@@ -116,9 +119,10 @@ def resource_closes(monkeypatch):
 
 
 def isolated_request(body, mode):
+    content = body["messages"][0]["content"]
     if mode == "salt":
-        return body["cache_salt"], body["prompt"]
-    marker, prompt = body["prompt"].split("\n\n", 1)
+        return body["cache_salt"], content
+    marker, prompt = content.split("\n\n", 1)
     assert marker.startswith("[rid:") and marker.endswith("]") and "cache_salt" not in body
     return marker, prompt
 
@@ -130,15 +134,17 @@ async def test_graph_replay_has_unique_facts_shared_tree_isolation_and_saved_der
     rows = []
     for node in nodes:
         rows.append({
-            "artifact_version": 2, "trace_source": "agentx", "input_kind": "completion",
+            "artifact_version": 3, "trace_source": "agentx", "input_kind": "chat",
             "session_id": node.branch_id, "source_session_id": node.branch_id,
             "turn_id": node.node_id, "turn_order_key": 0,
-            "request_json": json.dumps({"prompt": node.node_id}),
+            "request_json": json.dumps({"messages": [{"role": "user", "content": node.node_id}]}),
             "input_tokens": 1, "source_output_tokens": 2, "requested_output_tokens": 2,
             "created_at": "2026-01-01T00:00:00+00:00",
             "causal_json": json.dumps(asdict(node)),
             "metadata_json": json.dumps({"source_block_size": 64, "hash_id_scope": "local",
-                                          "trace_mode": "causal", "correlation_id": node.branch_id}),
+                                          "trace_mode": "causal", "correlation_id": node.branch_id,
+                                          "source_input_tokens": 1,
+                                          "input_token_count_method": "local_chat_template"}),
         })
     source = tmp_path / "prepared.parquet"
     pq.write_table(pa.Table.from_pylist(rows), source)
@@ -148,20 +154,17 @@ async def test_graph_replay_has_unique_facts_shared_tree_isolation_and_saved_der
         body = await request.json()
         received.append(body)
         await asyncio.sleep(.002)
-        chunk = {"choices": [{"index": 0, "text": "ok", "finish_reason": "length"}],
-                 "usage": {"prompt_tokens": 1, "completion_tokens": body["max_tokens"]}}
-        return web.Response(text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n",
-                            content_type="text/event-stream")
+        return chat_response(body)
 
     app = web.Application()
-    app.router.add_post("/v1/completions", complete)
+    app.router.add_post("/v1/chat/completions", complete)
     report = tmp_path / "report.html"
     async with TestServer(app) as server:
         config = {"name": "agentx-tree-replay", "seed": 42, "pipeline": {
             "loader": {"plugin": "hf-datasets", "settings": {"dataset": "parquet", "split": "train", "data_files": str(source)}},
             "normalization": {"plugin": "agentx", "settings": {}},
             "selector": {"plugin": "trace-causal", "settings": {}},
-            "executor": {"plugin": "openai-completions", "settings": {
+            "executor": {"plugin": "openai-chat", "settings": {
                 "base_url": str(server.make_url("")).rstrip("/"), "model": "mock", "cache_isolation": mode}},
             "scheduler": {"plugin": "agentx-replay", "settings": {"max_active_graphs": 1, "max_concurrency": 2,
                                                                       "duration_s": .15}},
@@ -197,15 +200,15 @@ async def test_snapshot_warmup_handoff_preserves_cache_scope_and_excludes_warmup
         body = await request.json()
         received.append(body)
         await asyncio.sleep(.002)
-        return completion_response(body)
+        return chat_response(body)
 
     app = web.Application()
-    app.router.add_post("/v1/completions", complete)
+    app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         config = snapshot_config(tmp_path, source, server, duration=.12)
         config["pipeline"]["executor"]["settings"]["cache_isolation"] = mode
         run = await Coordinator().execute(config, base_dir=tmp_path)
-    assert run.status == "succeeded", (run.error, [(body["prompt"], body["max_tokens"]) for body in received[:5]])
+    assert run.status == "succeeded", (run.error, [(body["messages"], body["max_tokens"]) for body in received[:5]])
     assert [(isolated_request(body, mode)[1], body["max_tokens"]) for body in received[:3]] == [
         ("request-1", 2), ("request-2", 1), ("request-3", 2),
     ]
@@ -232,10 +235,10 @@ async def test_warmup_timeout_fails_and_releases_an_inflight_real_request(tmp_pa
         received.append(body)
         entered.set()
         await release.wait()
-        return completion_response(body)
+        return chat_response(body)
 
     app = web.Application()
-    app.router.add_post("/v1/completions", complete)
+    app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         config = snapshot_config(tmp_path, source, server, warmup_timeout=.2)
         try:
@@ -265,16 +268,16 @@ async def test_warmup_http_failure_cancels_other_inflight_branch_and_keeps_failu
     async def complete(request):
         body = await request.json()
         received.append(body)
-        if body["prompt"] == "blocked-1":
+        if body["messages"][0]["content"] == "blocked-1":
             blocked_entered.set()
             await release.wait()
-            return completion_response(body)
-        assert body["prompt"] == "fail-1"
+            return chat_response(body)
+        assert body["messages"][0]["content"] == "fail-1"
         await blocked_entered.wait()
         return web.json_response({"error": {"message": "test warmup failure"}}, status=500)
 
     app = web.Application()
-    app.router.add_post("/v1/completions", complete)
+    app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         config = snapshot_config(tmp_path, source, server)
         try:
@@ -308,15 +311,15 @@ async def test_warmup_quota_spans_recycled_graphs_before_profiling(tmp_path, res
         body = await request.json()
         received.append(body)
         await asyncio.sleep(.002)
-        return completion_response(body)
+        return chat_response(body)
 
     app = web.Application()
-    app.router.add_post("/v1/completions", complete)
+    app.router.add_post("/v1/chat/completions", complete)
     async with TestServer(app) as server:
         config = snapshot_config(tmp_path, source, server, warmup_requests=8)
         run = await asyncio.wait_for(Coordinator().execute(config, base_dir=tmp_path), 10)
     assert run.status == "succeeded", run.error
-    assert [(body["prompt"], body["max_tokens"]) for body in received[:10]] == [
+    assert [(body["messages"][0]["content"], body["max_tokens"]) for body in received[:10]] == [
         ("main-1", 2), ("main-2", 1), ("main-3", 1),
         ("main-0", 1), ("main-1", 1), ("main-2", 1), ("main-3", 1),
         ("main-0", 1), ("main-1", 1), ("main-2", 2),

@@ -98,7 +98,7 @@ def test_official_agentx_nested_graph_and_local_hashes():
                if "/" in row["metadata"]["source_branch_id"])
 
 
-def test_agentx_prepared_hash_cache_is_root_local(tmp_path):
+def test_agentx_prepared_corpus_blocks_are_root_local(tmp_path):
     root = samples()
     records = json.loads((root / "agentx.sample.json").read_text())["rows"][:2]
     assert records[0]["row"]["requests"][0]["hash_ids"][0] == records[1]["row"]["requests"][0]["hash_ids"][0]
@@ -109,16 +109,19 @@ def test_agentx_prepared_hash_cache_is_root_local(tmp_path):
             row["requests"] = row["requests"][:1]
             stream.write(json.dumps(row) + "\n")
     output = tmp_path / "prepared"
+    corpus = tmp_path / "corpus.txt"
+    corpus.write_text(" ".join(f"word{index}" for index in range(3000)))
     prepare_trace({"source": "agentx", "source_revision": "8fecd2fc56694469f758f0afbbb6335ad3043740",
                    "input": str(source), "root_interval_s": 1.0, "mode": "causal",
+                   "text_corpus": str(corpus),
                    "model": {"path": str(root / "qwen-tokenizer"), "context_tokens": 32768}}, tmp_path, output)
     rows = pq.read_table(output / "data.parquet").to_pylist()
     assert len(rows) == 2
     assert rows[0]["source_session_id"] != rows[1]["source_session_id"]
-    prompts = [json.loads(row["request_json"])["prompt"] for row in rows]
-    assert prompts[0] != prompts[1]
+    messages = [json.loads(row["request_json"])["messages"] for row in rows]
+    assert messages[0] != messages[1]
     tokenizer = ModelTokenizer(root / "qwen-tokenizer")
-    assert [len(tokenizer.encode(prompt)) for prompt in prompts] == [row["input_tokens"] for row in rows]
+    assert [len(tokenizer.encode_chat(value)) for value in messages] == [row["input_tokens"] for row in rows]
 
 
 def test_mooncake_512_token_blocks_prepare_exact_length(tmp_path):

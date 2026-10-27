@@ -8,8 +8,9 @@ from perf_benchmark.pipeline.contracts.normalization import FixedTokens, TurnDra
 
 
 def prepared_turn(record, source):
-    if record.get("trace_source") != source or record.get("artifact_version") != 2:
-        raise ValueError(f"{source} requires its version 2 prepared trace artifact")
+    version = 3 if source == "agentx" else 2
+    if record.get("trace_source") != source or record.get("artifact_version") != version:
+        raise ValueError(f"{source} requires its version {version} prepared trace artifact")
     if not isinstance(record.get("request_json"), str):
         raise ValueError("prepared request_json is missing")
     request = json.loads(record["request_json"])
@@ -27,6 +28,12 @@ def prepared_turn(record, source):
             or metadata.get("adjustment_reason") != ("agentx_min_output_tokens" if adjusted else None)):
         raise ValueError("prepared output adjustment does not match the source replay policy")
     kind = record["input_kind"]
+    if source == "agentx" and (
+        kind != "chat" or type(metadata.get("source_input_tokens")) is not int
+        or metadata["source_input_tokens"] <= 0
+        or metadata.get("input_token_count_method") != "local_chat_template"
+    ):
+        raise ValueError("AgentX requires a Chat snapshot with source and local template counts")
     if kind == "completion":
         if not isinstance(request.get("prompt"), str) or not request["prompt"]:
             raise ValueError("prepared completion prompt is missing")

@@ -57,7 +57,8 @@ uv run perf-benchmark dataset prepare-trace /local/qwen-prepare.yaml --output /l
 `uv run perf-benchmark run /local/run.yaml`。发送的输出 token 预算固定，输入长度加发送预算超过
 目标上下文时立即失败，不截断。来源 token 数、发送预算与受测服务返回的 usage 分别保存。
 
-当前准备包的 `artifact_version` 和 manifest `version` 均为 **2**。Parquet 使用
+AgentX 准备包的 `artifact_version` 和 manifest `version` 为 **3**，只保存完整 Chat 快照；
+旧 AgentX v2 随机 completion 产物必须重新准备，读取时直接拒绝。其他来源的格式仍为 **2**。Parquet 使用
 `source_output_tokens` 保存原始来源输出数，使用 `requested_output_tokens` 保存发送预算。
 AgentX 的来源 `out == 0` 请求不会被丢弃：参照固定官方 release 的
 [`_cap_output`](https://github.com/SemiAnalysisAI/agentx-harness/blob/0f885254c30522e58b601848ca70d5bed1662694/src/aiperf/dataset/loader/weka_trace.py#L1029-L1041)，
@@ -68,16 +69,15 @@ AgentX 的来源 `out == 0` 请求不会被丢弃：参照固定官方 release �
 响应实际 usage 原样保留，不由这两个值补成 1。源记录没有独立请求终态时，不由零输出推断
 失败或取消。读取准备包时校验当前版本，版本不符直接拒绝。
 
-Qwen / Mooncake / AgentX 的 hash 文本块在 corpus 的 Rust `_native.TraceHashInflator` 中生成，
-分别使用 16、512、64 token 块。解码后再编码的采样方法源自
+Qwen / Mooncake 的 hash 文本块在 corpus 的 Rust `_native.TraceHashInflator` 中生成，
+分别使用 16、512 token 块。解码后再编码的采样方法源自
 [trace-replayer](https://github.com/blitz-serving/trace-replayer/tree/84c9193ac67ebbf0e08db161bc9b048d597c2f80)
 的 Apache-2.0 实现；当前生成器使用本项目的 `scoped_seeded_v1` 契约，算法名为
 `sha256-chacha8-v1`。`seed` 为 `[0, 2**64)` 内的整数，默认 0，实际传入 Rust。
 
-每个块由 `seed`、`hash_scope`、`hash_id` 和 `block_tokens` 共同确定随机流。AgentX 的 scope 是
-源数据中的稳定根身份，Qwen / Mooncake 使用数据集作用域。固定 tokenizer、算法和这些输入时，
-同一个 hash 块的内容不受 worker 数、队列容量、缓存命中或访问顺序影响；离开某个根再重访时仍可
-重建相同内容。完整块与不同长度尾块分别缓存，不相互覆盖，也不因同一 hash 同时用于完整块和
+每个块由 `seed`、`hash_scope`、`hash_id` 和 `block_tokens` 共同确定随机流。Qwen / Mooncake 使用
+数据集作用域。固定 tokenizer、算法和这些输入时，同一个 hash 块的内容不受 worker 数、队列容量、
+缓存命中或访问顺序影响。完整块与不同长度尾块分别缓存，不相互覆盖，也不因同一 hash 同时用于完整块和
 尾块而报长度冲突。相同完整块保留精确的共享 token 前缀；不同长度尾块独立生成，不承诺彼此是
 逐 token 前缀。这不承诺与官方工具在相同 seed 下生成逐字节相同的文本。
 
@@ -85,8 +85,7 @@ Qwen / Mooncake / AgentX 的 hash 文本块在 corpus 的 Rust `_native.TraceHas
 `tokenizers` 0.22.2 解码和重编码采样，每个块均校验目标长度；拼接后还用目标 tokenizer 对
 **整条 prompt 再次验长**。没有稳定边界的 tokenizer 会明确失败，不替换 tokenizer 或静默改变
 长度。目前验证范围是实际 Qwen2.5 tokenizer 与本地训练的非 Qwen ByteLevel BPE tokenizer；
-这不代表任意 tokenizer 或真实模型服务均已验收。AgentX 缺少 hash 证据的模型请求仍保留，
-按长度生成正文并标记 `hash_evidence: unavailable`，不能据此宣称还原其前缀复用。
+这不代表任意 tokenizer 或真实模型服务均已验收。
 
 `workers` 是 Rust 生产线程数，采样和拼接释放 Python GIL；带身份的任务和结果队列由
 `queue_capacity` 限制，默认容量对应约 1M 个来源 token 的块数。hash 缓存按 Rust 分配容量计数，
@@ -105,7 +104,7 @@ Qwen / Mooncake / AgentX 的 hash 文本块在 corpus 的 Rust `_native.TraceHas
 | --- | --- | --- |
 | Qwen-Bailian | 是，16-token 块 | 同一 trace 中的 hash ID 保留请求间的前缀复用。 |
 | Mooncake FAST'25 | 是，512-token 块 | 官方 trace/replayer 使用 512-token 块；不能沿用 16-token 切块。 |
-| AgentX | 有 hash 证据时使用，64-token 块 | hash ID 仅在同一稳定根身份内有效；根之间隔离缓存和随机流。原始 Claude 内容及服务端 tokenizer 不可得，本地目标模型生成的 token 长度是回放近似。 |
+| AgentX | 官方语料重建，64-token 块 | 对齐 AgentX 1.0.7 的根作用域 hash→语料窗口映射与 Chat 历史；不用 Qwen/Mooncake 的词表随机采样器。原始 Claude 内容不可恢复，官方方法本身也是合成正文。 |
 | BurstGPT、Azure 2024 | 否 | 只有请求长度、时间及部分会话字段，没有可恢复前缀复用的块 hash；仅按长度合成正文。 |
 | ServeGen language/reason/mm-image | 否 | 官方生成器输出统计合成的请求参数；mm-image 的模态 token 数还需另行生成可发送图片。 |
 | ServeGen hashed conversations | 否 | `input_tokens` 的元素数与 `input_token_count` 不对应固定块大小，官方未提供可照搬的块边界；只保留会话/依赖结构。 |
@@ -113,6 +112,28 @@ Qwen / Mooncake / AgentX 的 hash 文本块在 corpus 的 Rust `_native.TraceHas
 ServeGen 另有 `data/offline/trace_a`–`trace_c`，官方说明包含全局 16-token hash，
 但它们属于**整批提交**的离线作业，没有逐请求到达时间，且 content-hash 文件没有输出长度。
 它们可复用块采样器，但不能直接当作当前在线 trace 回放输入。
+
+### AgentX 正文与 Chat 快照
+
+准备入口见 [`examples/agentx-prepare.yaml`](../examples/agentx-prepare.yaml)。`text_corpus` 必须显式
+指向本地 UTF-8 语料。与官方默认重建比较时，使用固定 AgentX 1.0.7 的
+[`shakespeare.txt`](https://github.com/SemiAnalysisAI/agentx-harness/blob/0f885254c30522e58b601848ca70d5bed1662694/src/aiperf/dataset/generator/assets/shakespeare.txt)，
+固定同一个 tokenizer 与 seed；准备过程中不联网下载。语料作为第二个 input 保存路径与 SHA-256。
+
+正文按原官方语料块映射、partial/missing-hash 尾部规则及链内 delta/reset 恢复，输出每次请求的
+完整 `messages` 快照。assistant 历史来自 trace 合成，不拼接本轮服务返回的回答。Run 使用现有
+`openai-chat` Executor 和 snapshot 路径；`trace-causal` 完整有限源示例见
+[`examples/trace-causal.yaml`](../examples/trace-causal.yaml)。
+
+`metadata.source_input_tokens` 保留 trace 的原始 `in`；Parquet `input_tokens` 是目标 tokenizer
+对完整 Chat 模板的本地计数，`metadata.input_token_count_method=local_chat_template`。该计数包含
+角色、历史及 generation prompt，不是服务端 usage；上下文检查使用本地完整计数加发送输出预算。
+源长度不能覆盖模板计数，超过容量则失败，不截断或删请求。
+
+完整快照复用公共 `ModelTokenizer.count_chat_batch`。每批最多 4 条请求、累计源输入预算
+1,048,576 tokens；超过预算的单条请求独占一批，预算不是严格字节内存上限。
+生成顺序、正文和计数语义不随分批改变。原 Rust 专用的 `workers`、`queue_capacity`、
+`cache_max_bytes` 不适用于 AgentX，配置时直接拒绝。
 
 ### AgentX 的链、时间与数据覆盖
 
@@ -153,6 +174,11 @@ AgentX causal 准备配置另加 `mode: causal` 与 `root_interval_s: 1.0`，运
 同时开始的请求不凭时间强行排序，相接的区间可形成完成依赖。能够确定的启动锚点保存为
 `source_spawn_node_id` / `source_spawn_s`；缺少锚点的请求仍保留其来源时间下限。
 
+SPAWN 等待对齐 AgentX 1.0.7：仅当父请求有正的有效 `api_time` 且 spawn 严格早于父结束时，
+从父实际开始等待 `child_first − parent_start`；其他情况等待父完成，再等待
+`child_first − recorded_spawn`。缺失或零宽父区间走完成依赖。这里保存源时间差，运行时再由
+`time_scale` 缩放；不能把它当作受控加速回放的实测休眠时间。
+
 子代理结束时间优先取 marker 的 `duration_ms`，否则由同步作用域推断：包括自身请求区间、同步子任务
 的有效结束时间和直接子任务的已知启动时刻，不纳入异步后代的完成时间，分别记录
 `source_subagent_end_source: recorded_duration` 或 `inferred_request_intervals`。JOIN 只在存在
@@ -173,10 +199,13 @@ AgentX causal 准备配置另加 `mode: causal` 与 `root_interval_s: 1.0`，运
 `8fecd2fc56694469f758f0afbbb6335ad3043740`，其 rows API URL 未绑定 revision；本轮只确认本地文件
 SHA-256 与该 manifest 一致，没有重新核实服务器端版本。
 
-[官方目录](https://inferencex.semianalysis.com/api/v1/datasets) 当前列出的 full 与 256k 两份发布各有
-393 个根。该数字是官方目录统计，**两份完整发布尚未完成本地全量验收**：Hugging Face 元数据、
-Parquet 分发 API 和已知固定版本 `traces.jsonl` 的 HEAD 均连接超时，完整文件大小及当前 revision
-未能确认，未启动大文件下载。上述样本通过不能替代完整发布的请求守恒与 DAG 验收。
+随后已下载两份完整发布并完成源图检查：full 为 393 根/98,827 请求，256k 为 393 根/68,266 请求。
+另选 2 个完整根、150 请求做代表性正文与受控 HTTP 验证。下载、校验和及历史验证边界见
+[完整数据验证记录](research/agentx-official-dataset-validation-2026-10-27.md)；旧随机 completion
+实现与原官方的差异见[修复前一致性核验](research/agentx-official-reconstruction-parity-2026-10-27.md)。
+v3 的正文一致性、完整准备性能对照及 Chat HTTP 闭环见
+[1.0.7 对齐验证](research/agentx-1.0.7-alignment-validation-2026-10-27.md)。完整正文及真实模型性能
+没有据此记为通过。
 
 Causal 行携带 sticky 身份，对齐 AIPerf #1567（`d1f80b6f04`）与 agentx-harness #52：
 

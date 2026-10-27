@@ -1,4 +1,5 @@
-# AgentX causal replay. Subagent rows are SPAWN, not FORK.
+# AgentX v3 Chat snapshot causal replay. Prepare with examples/agentx-prepare.yaml.
+# Subagent rows are SPAWN, not FORK.
 # correlation_id is this branch. parent_correlation_id names the immediate parent only.
 # SPAWN pins a sticky worker under its own correlation_id. The first turn may follow
 # the parent's worker while that entry is live; later turns stay on the child's entry.
@@ -24,7 +25,7 @@ pipeline:
     plugin: trace-causal
     settings: {}
   executor:
-    plugin: openai-completions
+    plugin: openai-chat
     settings:
       base_url: http://127.0.0.1:8000
       model: target-model

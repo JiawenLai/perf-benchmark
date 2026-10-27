@@ -156,11 +156,11 @@ def _preamble(normals):
 
 
 def context_chains(normals):
-    """Return the main chain, then worker chains; retain every source request."""
+    """Return live main/worker chain details, retaining requests and fork facts."""
     ordered = sorted(normals, key=lambda item: (item[1]["t"], item[0]))
     preamble, ordered = _preamble(ordered)
     if not ordered:
-        return [preamble] if preamble else []
+        return [_Chain(requests=preamble)] if preamble else []
     chains, owners, forks, requests = [], {}, {}, dict(ordered)
     for index, request in ordered:
         if not request["hash_ids"]:
@@ -191,8 +191,8 @@ def context_chains(normals):
     workers = [index for index, chain in enumerate(chains)
                if chain.spliced_into is None and index != main]
     workers.sort(key=lambda index: (chains[index].requests[0][1]["t"], chains[index].requests[0][0]))
-    return [sorted(preamble + chains[main].requests, key=lambda item: (item[1]["t"], item[0])),
-            *(chains[index].requests for index in workers)]
+    chains[main].requests = sorted(preamble + chains[main].requests, key=lambda item: (item[1]["t"], item[0]))
+    return [chains[main], *(chains[index] for index in workers)]
 
 
 def completion_frontiers(chains):

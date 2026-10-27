@@ -1,0 +1,11 @@
+# AgentX Harness 1.0.7 body reconstruction; all inputs are local and explicitly chosen.
+source: agentx
+input: /absolute/path/to/traces.jsonl
+source_revision: 8fecd2fc56694469f758f0afbbb6335ad3043740
+text_corpus: /absolute/path/to/agentx-harness-1.0.7/src/aiperf/dataset/generator/assets/shakespeare.txt
+mode: causal
+root_interval_s: 1.0
+seed: 42
+model:
+  path: /absolute/path/to/target-tokenizer
+  context_tokens: 262144

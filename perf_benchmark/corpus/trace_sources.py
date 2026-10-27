@@ -136,9 +136,12 @@ def _agentx(row, root_index, interval, mode):
         dependencies.append(value)
 
     def launch(first, predecessor, source, spawn_at):
-        end = interval_end(source)
-        event = "completed" if source["t"] < spawn_at and end <= spawn_at + 1e-6 else "started"
-        anchor = end if event == "completed" else source["t"]
+        duration = recorded_duration(source)
+        overlap = duration is not None and duration > 0 and spawn_at < source["t"] + duration
+        # AgentX 1.0.7 dispatches overlapping SPAWN at parent issue; otherwise
+        # it waits for completion and replays only the child's in-branch offset.
+        event = "started" if overlap else "completed"
+        anchor = source["t"] if overlap else spawn_at
         edge(first, predecessor, event, first["metadata"]["source_relative_s"] - anchor)
         first["metadata"]["source_spawn_node_id"] = predecessor["id"]
         anchored.add(first["id"])
@@ -175,7 +178,7 @@ def _agentx(row, root_index, interval, mode):
                 raise ValueError("AgentX hash_ids must be a list")
             request = {**request, "hash_ids": hashes}
             normals.append((index, request))
-        chains = context_chains(normals)
+        chains = [chain.requests for chain in context_chains(normals)]
         main = chains[0] if chains else []
         own_session = f"agentx:{root}:{branch}"
         rows, by_index, streams = [], {}, []
