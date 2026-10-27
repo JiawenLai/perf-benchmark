@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -51,6 +51,17 @@
 | `numinamath_cot` | math-hard CoT | [AI-MO/NuminaMath-CoT](https://huggingface.co/datasets/AI-MO/NuminaMath-CoT) | Apache-2.0 |
 | `hermes_fc` | agent / tools | [NousResearch/hermes-function-calling-v1](https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1) | Apache-2.0 |
 | `belebele` | reading-mcq / 多语 | [facebook/belebele](https://huggingface.co/datasets/facebook/belebele) | CC-BY-SA-4.0。这是 share-alike，不是 Apache，也不是 MIT |
+
+## day-6
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `frames` | rag-multihop / factuality | [google/frames-benchmark](https://huggingface.co/datasets/google/frames-benchmark) | Apache-2.0 |
+| `longwriter` | long-output SFT | [zai-org/LongWriter-6k](https://huggingface.co/datasets/zai-org/LongWriter-6k) | Apache-2.0 |
+| `helpsteer3` | preference / helpfulness | [nvidia/HelpSteer3](https://huggingface.co/datasets/nvidia/HelpSteer3) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT |
+| `cruxeval` | code reasoning | [cruxeval-org/cruxeval](https://huggingface.co/datasets/cruxeval-org/cruxeval) | MIT |
+
+本批 Hub 正文不进 Git。Mac 上的归档 SoT 是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。仓库内相对路径是 `repository/datasets/`；其它环境使用同一相对路径，或部署时配置的等价目录。语料正文不进 Git，说明见 [本地语料资源](../repository/datasets/README.md) 和 [Git 文件边界](git-tracking.md)。CI 的 `examples/data/` JSONL 只覆盖字段映射。这些 fixture 不是后续 CLEAR 的唯一语料。CLEAR 真实下载在 Mac 上执行，并用各插件的 split、`max_rows` 或 `max_osl` 取子集；本仓库测试不访问 Hub。
 
 ## TraceLab
 
@@ -296,4 +307,82 @@ load_kwargs:
 `question_number` 会在不同 passage 上重复，所以样本 id 是 `belebele/{dialect}/{question_number}/{link}`。`link`、`question_number`、`dialect` 和 `ds` 只进 metadata。`ds` 可以是文本或 timestamp，timestamp 写成 UTC ISO-8601。空 passage、空 question、缺任一选项、答案不是 `"1"`–`"4"`，都抛 `ValueError` 或 `TypeError`。
 
 CI 用本地 fixture，不拉 122 个语种。示例见 [examples/belebele.yaml](../examples/belebele.yaml)。本地 JSONL 的 loader split 仍是 `train`。
+
+## `frames`
+
+来源是 [google/frames-benchmark](https://huggingface.co/datasets/google/frames-benchmark)，许可 **Apache-2.0**。场景是多跳事实问答（FRAMES：factuality、retrieval、reasoning）。Hub 只有 config `default`、split `test`，824 行（2026-10-27 datasets-server size）。不并入 `hotpot_qa` 或 `multihop_rag`。
+
+默认 `split: test`。省略时也是 `test`。`split` 只能是 `test`。Hub 没有 train。可选正整数 `max_rows` 按 `source_order` 截断，超出的行跳过，不写成失败请求。不设 `max_rows` 时保留该 split 的全部行。824 行不强制子集门；CLEAR 仍可加 `max_rows`。字段名是大写的 `Prompt` 和 `Answer`，不是 `prompt` / `answer`。
+
+`Prompt` 原样成为单轮 user。`Answer` 只作为 `recorded_response` 和参考输出，不进入请求。没有 `tools`。样本 id 是 `frames/test/{Unnamed: 0}`。`Unnamed: 0` 是 TSV 行号，接受非负整数或数字字符串。这一列缺失时，id 改为 `frames/test/{sha256(Prompt)}`。行号不进入请求，也不写入 metadata。
+
+`wikipedia_link_1` … `wikipedia_link_10` 和 `wikipedia_link_11+` 里的非空文本收成 metadata `wikipedia_links`。这些列是稀疏的，空单元格直接省略，不报错。`wiki_links` 按原样写入 metadata：TSV 里常见的是字符串，已经解析好的字符串列表也接受。`reasoning_types` 只进 metadata。这些字段都不进入请求。插件不请求、不下载、不打开任何 Wikipedia 页面。
+
+空 `Prompt`、缺 `Prompt`、`Answer` 不是非空文本、链接列不是文本，都抛 `ValueError` 或 `TypeError`。
+
+正式加载：
+
+```yaml
+dataset: google/frames-benchmark
+split: test
+```
+
+归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/frames.yaml](../examples/frames.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/frames.jsonl` 至少三行 `Prompt` + `Answer`，只说明字段形状，不是 CLEAR 的唯一语料。真实下载和冒烟留在 Mac。
+
+## `longwriter`
+
+来源是 [zai-org/LongWriter-6k](https://huggingface.co/datasets/zai-org/LongWriter-6k)，许可 **Apache-2.0**。场景是超长输出 SFT（OSL）。助手正文可以到约 2.2 万字符，全集约 2k–32k 词，中英都有。Hub 只有 config `default`、split `train`，6000 行，没有 test；原始 `long.jsonl` 约 149MB（2026-10-27）。这和 `longbench_v1` / `longbench_v2` 的长输入（ISL，限制的是 prompt / context）不是同一侧长度。不并入这两个插件，也不并入 `longalpaca`。没有 `max_rows` 或 `max_osl` 时会把整份超长输出收进来，存在内存风险。
+
+默认 `split: train`。省略时也是 `train`。`split` 只能是 `train`。空 settings 不能用：必须给出正整数 `max_rows`，或正整数 `max_osl`，或两者都给。缺这道硬限制时 settings 解析失败。CI 示例必须设置 `max_rows`，并且不超过 200。`max_rows` 按 `source_order` 截断，超出的行在校验前跳过，不写成失败请求。`max_osl` 是助手回复的字符上限（输出长度，不是输入长度）。更长的合法行跳过，不截断、不改写 recorded 文本。结构非法的行仍然报错。
+
+`messages` 是 `{role, content}` 列表。必须非空，至少一条 `user`，并且恰好以一条 assistant 结尾。user 以及其它非 assistant 角色按原顺序进入 outbound messages。这条结尾 assistant 是长回复，只作为 `recorded_response` 和参考输出，不进入 outbound。助手 `content` 不是非空字符串、中间再出现 assistant、或 assistant 后面还有消息，都抛 `ValueError`。没有 `tools`。样本 id 是 `longwriter/{split}/{source_order}`。
+
+正式加载 `dataset: zai-org/LongWriter-6k`、`split: train`，并带上 `max_rows` 或 `max_osl`。若 Hub `load_dataset` 在 `messages` 上 cast 失败，把 `long.jsonl` 落到归档目录，用 Loader `dataset: json` 读取，和 `bfcl` 的本地 JSONL 路径一样。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/longwriter.yaml](../examples/longwriter.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/longwriter.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。不要把 6000 行超长输出塞进 CI。真实下载和冒烟留在 Mac。
+
+## `helpsteer3`
+
+来源是 [nvidia/HelpSteer3](https://huggingface.co/datasets/nvidia/HelpSteer3)，许可 **CC-BY-4.0**。这是署名许可：使用和再分发须保留归因。它不是 Apache，也不是 MIT。使用和对外分发的合规由使用方负责。场景是有帮助性偏好。不并入 `arena_hard` 或 `wildbench`。
+
+首刀 config 锁定 `preference`。Hub 上还有 `feedback`、`edit`、`edit_quality`、`principle`，传入这些 config 会报错，本插件不实现它们。`preference` 共 40476 行：`train` 38459，`validation` 2017（2026-10-27 datasets-server size）。默认 split 用 Hub 暴露的名字 `validation`，不是 `val` 或 `dev`。省略时也是 `validation`。`train` 必须同时给出正整数 `max_rows`。`validation` 可以不设 `max_rows`；设了则按 `source_order` 截断。
+
+`context` 是 OpenAI Chat 消息列表，成为 outbound `messages`。每条只保留 `role` 和 `content`；`role` 只接受 `system`、`user`、`assistant`，并且至少一条 user。`response1` 和 `response2` 必须是非空文本。两条回复都不进入 outbound，也不同时发出。没有 `tools`。
+
+`overall_preference` 必须是整数 -3 到 3，布尔值和浮点都不接受。分数表：
+
+| overall_preference | recorded |
+| --- | --- |
+| -3、-2、-1 | `response1` |
+| 0 | 由 `on_tie` 决定，默认跳过 |
+| +1、+2、+3 | `response2` |
+
+负分固定记录 `response1`，正分固定记录 `response2`。`on_tie` 不改写非零分。`on_tie` 只能是 `skip`、`response1` 或 `response2`，省略时是 `skip`。`skip` 不产生 TurnDraft，也不写成失败请求。`response1` / `response2` 只在分数为 0 时选用对应回复作为 `recorded_response`，另一条仍不进入请求。跳过或选用之前仍校验 context、两条回复、分数、`domain` 和 `language`，非法行照样报错。
+
+`domain`、`language`、原始 `overall_preference` 和 `individual_preference` 只进 metadata。`individual_preference` 按 JSON 值复制；缺省时不写这个键。它不进入请求正文。非 JSON 值抛 `TypeError`。样本 id 是 `helpsteer3/preference/{split}/{source_order}`，其中 index 是 loader 的 `source_order`。metadata 还记录 `chosen`（`response1` 或 `response2`）。许可记为 `cc-by-4.0`。
+
+空 context、缺 user、回复不是非空文本、分数越界，都抛 `ValueError` 或 `TypeError`。
+
+正式加载：
+
+```yaml
+dataset: nvidia/HelpSteer3
+split: validation
+load_kwargs:
+  name: preference
+```
+
+归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/helpsteer3.yaml](../examples/helpsteer3.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/helpsteer3.jsonl` 覆盖负分、正分和零分，只说明字段形状，不是 CLEAR 的唯一语料。
+
+## `cruxeval`
+
+来源是 [cruxeval-org/cruxeval](https://huggingface.co/datasets/cruxeval-org/cruxeval)，许可 **MIT**。场景是已知代码一侧、预测另一侧的输入/输出推理（CRUXEval-O / CRUXEval-I），不是完整题解生成。`livecodebench`、`mbpp`、`bigcodebench` 和 `ds1000` 要的是写出或改写程序；本插件不并入它们，也不在 normalize 里运行代码。Hub 只有 config `default`、split `test`，800 行（2026-10-27），原始文件是 `test.jsonl`。
+
+默认 `split: test`、`mode: predict_output`。省略时也是这两个值。`split` 只能是 `test`。`mode` 只能是 `predict_output` 或 `predict_input`。可选正整数 `max_rows` 按 `source_order` 截断。800 行不强制子集门；CLEAR 仍可加 `max_rows`。
+
+用户消息由任务说明、本行 `code`、以及断言的可见一侧组成。`predict_output` 给出 `code` 和 `input`，要求预测 `output`；金标 `output` 只作为 `recorded_response`。`predict_input` 给出 `code` 和 `output`，要求预测 `input`；金标 `input` 只作为 `recorded_response`。这不是 `facebookresearch/cruxeval` 的 few-shot 模板，也不附加固定示例。没有 `tools`。
+
+`input` 和 `output` 是字符串化的 Python 字面量（例如 `{1: None}`、`[(4, 1)]`）。插件原样嵌入，不调用 `json.loads`，也不调用 `exec` 或 `eval`。`json.loads` 会拒绝这些字面量，不能拿来还原字段。样本 id 是 `cruxeval/test/{id}`。`mode` 只进 metadata，不写进 id，所以两种模式共用同一条样本 id。
+
+空 `code`、空 `input`、空 `output`、缺 `id`，都抛 `ValueError`。
+
+正式加载 `dataset: cruxeval-org/cruxeval`、`split: test`。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/cruxeval.yaml](../examples/cruxeval.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/cruxeval.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。
 

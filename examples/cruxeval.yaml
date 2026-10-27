@@ -1,0 +1,56 @@
+# plugin id: cruxeval
+# scenario: code reasoning
+# source: https://huggingface.co/datasets/cruxeval-org/cruxeval
+# license: MIT
+# Default split test (800 rows) and mode predict_output. predict_input is optional.
+# I/O prediction, not full solution generation. Gold is recorded only.
+# input/output are stringified Python literals. Embed them as-is. Do not json.loads.
+# Never execute the function. Identity: cruxeval/test/{id}.
+# Real load: dataset cruxeval-org/cruxeval, split test.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/cruxeval.jsonl is a fixture, not the sole CLEAR corpus.
+# See docs/dataset-plugins.md.
+name: cruxeval
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/cruxeval.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: cruxeval
+    settings:
+      split: test
+      mode: predict_output
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/cruxeval.db
+  exporter: {}

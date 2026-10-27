@@ -312,6 +312,10 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | NuminaMath-CoT | `numinamath_cot` | `problem`, `solution` | 数学 CoT，默认 test；solution 只作 recorded |
 | Hermes Function Calling v1 | `hermes_fc` | `id`, `conversations`, `tools` | 单轮工具调用，默认 `func_calling_singleturn`；`<tool_call>` 留在文本 |
 | Belebele | `belebele` | `flores_passage`, `question`, `mc_answer1`…`mc_answer4` | 多语阅读选择题，默认 zho_Hans/test，CC-BY-SA-4.0 |
+| FRAMES | `frames` | `Prompt`, `Answer` | 多跳事实问答，默认 test；wiki 链接只进 metadata |
+| LongWriter-6k | `longwriter` | `messages` | 超长输出 OSL，默认 train；必须设 `max_rows` 或 `max_osl` |
+| HelpSteer3 preference | `helpsteer3` | `context`, `response1`, `response2`, `overall_preference` | 偏好对，默认 validation / preference，CC-BY-4.0；负分记 response1，零分默认跳过 |
+| CRUXEval | `cruxeval` | `code`, `input`, `output`, `id` | I/O 预测，默认 test / `predict_output`；字面量原样嵌入，不执行代码 |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

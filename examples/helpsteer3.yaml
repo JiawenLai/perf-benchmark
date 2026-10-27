@@ -1,0 +1,59 @@
+# plugin id: helpsteer3
+# scenario: preference / helpfulness
+# source: https://huggingface.co/datasets/nvidia/HelpSteer3
+# license: CC-BY-4.0
+# This is attribution, not Apache-2.0. First knife config is preference only.
+# Default split validation (2017 rows). train requires max_rows.
+# Score -3..-1 records response1; +1..+3 records response2.
+# score == 0 uses on_tie (skip|response1|response2, default skip).
+# context is the outbound messages. individual_preference is metadata only.
+# Identity: helpsteer3/preference/{split}/{source_order}.
+# Real load: dataset nvidia/HelpSteer3, split validation, load_kwargs.name preference.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/helpsteer3.jsonl is a fixture, not the sole CLEAR corpus.
+# See docs/dataset-plugins.md.
+name: helpsteer3
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/helpsteer3.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: helpsteer3
+    settings:
+      config: preference
+      split: validation
+      on_tie: skip
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 512
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/helpsteer3.db
+  exporter: {}

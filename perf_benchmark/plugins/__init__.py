@@ -18,7 +18,7 @@ def create_registry() -> StageRegistry:
     from .normalization import burstgpt, mooncake, qwen_bailian, servegen, bfcl, swebench_verified  # noqa: F401
     from .normalization import longbench_v2, livecodebench, instructcoder, ifeval, math_500  # noqa: F401
     from .normalization import mbpp, bigcodebench, hotpot_qa, arena_hard, wildbench, mmlu_pro  # noqa: F401
-    from .normalization import multihop_rag, nemotron_agentic, terminalbench_traj, toucan, tracelab, ds1000, global_mmlu, toolace, belebele, hermes_fc, numinamath_cot  # noqa: F401
+    from .normalization import multihop_rag, nemotron_agentic, terminalbench_traj, toucan, tracelab, ds1000, global_mmlu, toolace, belebele, hermes_fc, numinamath_cot, frames, longwriter, helpsteer3, cruxeval  # noqa: F401
     from .saver import sqlite  # noqa: F401
     from .scheduler import session_closed_loop, session_open_loop, turn_closed_loop  # noqa: F401
     from .scheduler import turn_open_loop, trace_timeline, trace_causal  # noqa: F401

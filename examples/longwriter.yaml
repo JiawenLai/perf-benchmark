@@ -1,0 +1,56 @@
+# plugin id: longwriter
+# scenario: long-output SFT
+# source: https://huggingface.co/datasets/zai-org/LongWriter-6k
+# license: Apache-2.0
+# Default split train only (6000 rows, no test). Assistant text can be ~22k chars (OSL).
+# CI must set max_rows, suggested ceiling 200. max_osl is the assistant character cap.
+# User and other non-assistant roles are outbound. The trailing assistant is recorded only.
+# This is long output, not LongBench long input (ISL).
+# If load_dataset cannot cast messages, point hf-datasets at local long.jsonl (dataset: json).
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/longwriter.jsonl is a fixture, not the sole CLEAR corpus.
+# See docs/dataset-plugins.md.
+name: longwriter
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/longwriter.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: longwriter
+    settings:
+      split: train
+      max_rows: 2
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 120
+      max_tokens: 512
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/longwriter.db
+  exporter: {}
