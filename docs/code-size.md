@@ -21,6 +21,10 @@ Rust HTTP/PyO3 与 Python 请求准备承载连接、测量及资源约束，均
 `corpus/cache.py` 只复用 `dataset generate` 离线产物，不管理 Run 的结果或请求执行生命周期，按 corpus 计入；
 `corpus/synthetic.py` 实现 Run 外的 string/tokenid 合成算法与长度分布，按 corpus 计入。
 `corpus/agentx_chains.py` 仅在离线准备中恢复 WEKA 上下文链与源区间关系，按精确路径计入 corpus。
+`corpus/agentx_reconstruction.py` 只在离线准备里，按 AgentX 1.0.7 记录上下文重建合成 token 几何
+（`agentx_requests`）。公共契约是该函数返回的离线请求行；唯一生产依赖方向是
+`corpus/trace_prepare.py` 调用它，公共 Host、Executor 与结果交接都不导入该模块。
+它不参与 Run 执行、测量时钟或结果生命周期，按精确路径计入 corpus。
 AgentX 新增的 `pipeline/preparation/graph_replay.py`、共享 `pipeline/scheduling/causal.py`
 和 `sticky.py` 承担公共计划、依赖执行和路由机制，全部计入核心；没有借 Plugin 目录排除公共能力。
 `corpus/prefix_cache.py` 只解析调用方传入的 Prometheus 文本，计算 vLLM prefix cache counter 差分；
@@ -172,3 +176,9 @@ ResultReader 新增的请求排序契约仍计入核心，SQLite 内的正式指
 并调用 `corpus.prefix_cache.prefix_cache_counter_window`。它不重写差分、不改
 `token_cache_*`，也不因观测失败改变 Run 状态。按精确路径计入 integration。
 标准指标目录里的三个标量仍由 Metrics Plugin 发布，公共 Host 未增加采集逻辑。
+
+## 2026-10-28 软核心回到 11,000 以内
+
+`5c72e1a6`（#89 只改前端标签与测试；生产源码与 `14042314`、`f62b0a8f` 同为 12,189 行）之后，核心为 10,938 行
+（相对该 tip −1,251）。其中 334 行是把离线 `corpus/agentx_reconstruction.py` 改记入 corpus；
+其余 917 行是折叠公共 Python 括号内原有换行。测量、公式、插件目录和 Run 行为不变。

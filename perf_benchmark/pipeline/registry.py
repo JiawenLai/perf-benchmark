@@ -15,12 +15,9 @@ FactoryT = TypeVar("FactoryT", bound=Callable[[object], object])
 SettingsParser = Callable[[dict[str, Any]], object]
 
 # Former scheduler names. Read only when formatting a failed lookup.
-_RETIRED_SCHEDULER_NAMES = {
-    "single-turn-closed-loop": "turn-closed-loop",
-    "single-turn-open-loop": "turn-open-loop",
-    "multi-turn-closed-loop": "session-closed-loop",
-    "multi-turn-open-loop": "session-open-loop",
-}
+_RETIRED_SCHEDULER_NAMES = {"single-turn-closed-loop": "turn-closed-loop",
+    "single-turn-open-loop": "turn-open-loop", "multi-turn-closed-loop": "session-closed-loop",
+    "multi-turn-open-loop": "session-open-loop",}
 
 
 def _plugin_not_found_message(stage: str, name: str) -> str:
@@ -69,23 +66,14 @@ class ExporterBindings:
 
 
 class StageRegistry:
-    STAGES = (
-        "loader", "normalization", "selector", "executor",
-        "scheduler", "metrics", "saver", "exporter",
-    )
+    STAGES = ("loader", "normalization", "selector", "executor",
+        "scheduler", "metrics", "saver", "exporter",)
 
     def __init__(self) -> None:
         self._specs: dict[tuple[str, str], PluginSpec] = {}
 
-    def register(
-        self,
-        *,
-        stage: str,
-        name: str,
-        description: str,
-        settings_parser: SettingsParser,
-        replace: bool = False,
-    ) -> Callable[[FactoryT], FactoryT]:
+    def register(self, *, stage: str, name: str, description: str, settings_parser: SettingsParser,
+        replace: bool = False,) -> Callable[[FactoryT], FactoryT]:
         """Register a class or factory without constructing or wrapping it."""
         def decorate(factory: FactoryT) -> FactoryT:
             if stage not in self.STAGES:
@@ -95,8 +83,7 @@ class StageRegistry:
                 raise ValueError(f"plugin already registered: {stage}:{name}")
             self._specs[key] = PluginSpec(name, stage, factory, description, settings_parser)
             logger.debug(
-                "registered stage plugin stage=%s plugin=%s replace=%s", stage, name, replace,
-            )
+                "registered stage plugin stage=%s plugin=%s replace=%s", stage, name, replace,)
             return factory
 
         return decorate
@@ -117,15 +104,11 @@ class StageRegistry:
         spec = self.resolve(stage, name)
         parsed = freeze_snapshot(spec.settings_parser(deepcopy(settings)))
         plugin = spec.factory(parsed)
-        logger.debug(
-            "bound stage plugin stage=%s plugin=%s implementation=%s",
-            stage, name, type(plugin).__name__,
-        )
+        logger.debug("bound stage plugin stage=%s plugin=%s implementation=%s",
+            stage, name, type(plugin).__name__,)
         return StageBinding(spec, parsed, plugin)
 
-    def bind_pipeline(
-        self,
-        pipeline: Mapping[str, object],
+    def bind_pipeline(self, pipeline: Mapping[str, object],
     ) -> Mapping[str, StageBinding | ExporterBindings]:
         unknown = set(pipeline) - set(self.STAGES)
         if unknown:
@@ -163,10 +146,8 @@ class StageRegistry:
                 raise ValueError(f"pipeline.exporter.plugins[{index}] must be an object")
             unknown = set(selected) - {"plugin", "settings"}
             if unknown:
-                raise ValueError(
-                    f"unknown pipeline.exporter.plugins[{index}] fields: "
-                    f"{', '.join(sorted(unknown))}"
-                )
+                raise ValueError(f"unknown pipeline.exporter.plugins[{index}] fields: "
+                    f"{', '.join(sorted(unknown))}")
             name = selected.get("plugin")
             if not isinstance(name, str) or not name:
                 raise ValueError(f"pipeline.exporter.plugins[{index}].plugin is required")
@@ -183,16 +164,13 @@ class StageRegistry:
                 raise ValueError(f"pipeline.exporter.{path}.settings must be an object")
             spec = self.resolve("exporter", name)
             parsed_exporters.append(
-                (spec, freeze_snapshot(spec.settings_parser(deepcopy(raw_settings))))
-            )
+                (spec, freeze_snapshot(spec.settings_parser(deepcopy(raw_settings)))))
         bound: dict[str, StageBinding | ExporterBindings] = {
             spec.stage: StageBinding(spec, settings, spec.factory(settings))
-            for spec, settings in parsed
-        }
+            for spec, settings in parsed}
         bound["exporter"] = ExporterBindings(tuple(
             StageBinding(spec, settings, spec.factory(settings))
-            for spec, settings in parsed_exporters
-        ))
+            for spec, settings in parsed_exporters))
         return MappingProxyType(bound)
 
     def names(self, stage: str) -> tuple[str, ...]:

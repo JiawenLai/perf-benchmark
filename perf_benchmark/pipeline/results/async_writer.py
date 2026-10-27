@@ -30,15 +30,9 @@ class AsyncBatchWriter(Generic[_Published]):
     rejection: BatchWriterOverloaded | None
     batch_seconds: float
 
-    def __init__(
-        self,
-        backend,
-        *,
-        capacity: int = 8192,
-        batch_size: int = 100,
+    def __init__(self, backend, *, capacity: int = 8192, batch_size: int = 100,
         publish: Callable[[_Published], None] | None = None,
-        on_error: Callable[[str], None] | None = None,
-    ) -> None:
+        on_error: Callable[[str], None] | None = None,) -> None:
         if capacity <= 0 or not 0 < batch_size <= 100:
             raise ValueError("writer capacity must be positive and batch_size must be in [1, 100]")
         self.backend, self.publish, self.on_error = backend, publish, on_error
@@ -91,8 +85,7 @@ class AsyncBatchWriter(Generic[_Published]):
         with self.submit_lock:
             if self.queue.unfinished_tasks + len(items) > self.queue.maxsize:
                 self.rejection = BatchWriterOverloaded(
-                    "background writer queue is full; measurement is invalid"
-                )
+                    "background writer queue is full; measurement is invalid")
                 if self.on_error is not None and self.loop is not None:
                     self.loop.call_soon_threadsafe(self.on_error, str(self.rejection))
                 self._wake_waiters()

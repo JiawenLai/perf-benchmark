@@ -3,11 +3,8 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from perf_benchmark.core.observation import (
-    ClockAnchor as ClockAnchor,
-    ObservationSettings as ObservationSettings,
-    TraceContext as TraceContext,
-)
+from perf_benchmark.core.observation import (ClockAnchor as ClockAnchor,
+    ObservationSettings as ObservationSettings, TraceContext as TraceContext,)
 
 
 @dataclass(frozen=True, slots=True)

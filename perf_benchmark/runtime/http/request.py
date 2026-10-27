@@ -21,12 +21,8 @@ import orjson
 if TYPE_CHECKING:
     from perf_benchmark._native import PreparedBody as NativeBody
 
-from perf_benchmark.pipeline.contracts.executor import (
-    AttemptInput,
-    ExecutorPlugin,
-    ExecutorTrial,
-    TurnRequestFacts,
-)
+from perf_benchmark.pipeline.contracts.executor import (AttemptInput, ExecutorPlugin, ExecutorTrial,
+    TurnRequestFacts,)
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.core import validation
 
@@ -176,11 +172,9 @@ class HttpRequestPlugin(ExecutorPlugin):
         self._api_keys = tuple(keys)
         self._api_key_cumulative_weights = (
             tuple(accumulate(entry["weight"] for entry in settings["api_keys"]))
-            if settings.get("api_key_sampling") == "weighted" else None
-        )
+            if settings.get("api_key_sampling") == "weighted" else None)
 
-    def request_headers(
-        self, settings: Mapping[str, object], value: AttemptInput | None = None,
+    def request_headers(self, settings: Mapping[str, object], value: AttemptInput | None = None,
     ) -> dict[str, str]:
         headers = {"Content-Type": "application/json", **settings.get("extra_headers", {})}
         if value is not None and value.turn.extra_headers_payload_ref is not None:
@@ -193,8 +187,7 @@ class HttpRequestPlugin(ExecutorPlugin):
         if self._api_keys:
             if any(name.lower() == "authorization" for name in headers):
                 raise ValueError("extra_headers conflicts with managed Authorization header")
-            key = (
-                random.choice(self._api_keys) if self._api_key_cumulative_weights is None
+            key = (random.choice(self._api_keys) if self._api_key_cumulative_weights is None
                 else random.choices(self._api_keys, cum_weights=self._api_key_cumulative_weights, k=1)[0]
             )
             headers["Authorization"] = f"Bearer {key}"
@@ -228,8 +221,7 @@ class HttpRequestPlugin(ExecutorPlugin):
     def settings_for_trial(self, trial: ExecutorTrial) -> Mapping[str, object]: ...
 
     @abstractmethod
-    def build_request(
-        self, value: AttemptInput, settings: Mapping[str, object]
+    def build_request(self, value: AttemptInput, settings: Mapping[str, object]
     ) -> HttpRequestSpec: ...
 
 
@@ -274,9 +266,7 @@ class RequestRuntime:
         body = await spec.build_body(spec)
         if not isinstance(body, PreparedBody):
             raise TypeError("Rust execution requires a segmented PreparedBody")
-        request_facts = spec.request_facts or TurnRequestFacts(
-            value.turn.requested_output_tokens
-        )
+        request_facts = spec.request_facts or TurnRequestFacts(value.turn.requested_output_tokens)
         prepared = PreparedRequest(value, spec, body, request_facts)
         self._prepared[id(prepared)] = prepared
         return prepared

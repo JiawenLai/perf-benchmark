@@ -22,6 +22,5 @@ class ExportResult:
 
 
 class ExporterPlugin(Protocol):
-    async def export(
-        self, run_id: str, results: ResultReader, ctx: ExporterContext
+    async def export(self, run_id: str, results: ResultReader, ctx: ExporterContext
     ) -> ExportResult: ...

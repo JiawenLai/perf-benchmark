@@ -58,15 +58,10 @@ EXPORTER_OUTPUT_COMPLETED = "exporter.output.completed"
 HANDLER_FAILED = "handler.failed"
 
 EVENT_NAMES = frozenset(
-    value for name, value in tuple(globals().items()) if name.isupper() and isinstance(value, str)
-)
+    value for name, value in tuple(globals().items()) if name.isupper() and isinstance(value, str))
 
-INTERCEPTOR_FIELDS = MappingProxyType(
-    {
-        RUN_BEFORE_START: frozenset({"name", "metadata"}),
-        TRIAL_BEFORE_START: frozenset({"name", "metadata", "request_parameters"}),
-    }
-)
+INTERCEPTOR_FIELDS = MappingProxyType({RUN_BEFORE_START: frozenset({"name", "metadata"}),
+        TRIAL_BEFORE_START: frozenset({"name", "metadata", "request_parameters"}),})
 
 INTERCEPTOR_EVENTS = frozenset(INTERCEPTOR_FIELDS)
 
@@ -85,7 +80,5 @@ class LifecycleEvent:
     data: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            item.name: dict(self.data) if item.name == "data" else getattr(self, item.name)
-            for item in fields(self)
-        }
+        return {item.name: dict(self.data) if item.name == "data" else getattr(self, item.name)
+            for item in fields(self)}

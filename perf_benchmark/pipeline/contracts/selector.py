@@ -23,9 +23,7 @@ class SelectionResult:
     """Final normalized row order selected by a Selector Plugin."""
 
     indices: pa.Array
-    diagnostics: Mapping[str, int] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    diagnostics: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
 
 
 class SelectorPlugin(ABC):

@@ -53,9 +53,7 @@ class BlobStore:
             return
         self._stream.flush()
         if self._size:
-            self._mapping = mmap.mmap(
-                self._stream.fileno(), self._size, access=mmap.ACCESS_READ
-            )
+            self._mapping = mmap.mmap(self._stream.fileno(), self._size, access=mmap.ACCESS_READ)
         if self._mapping is not None:
             _sealed_mappings.add(self._mapping)
         self._sealed = True
@@ -102,9 +100,7 @@ class BlobStore:
         if byte_length == 0:
             return memoryview(b"")
         assert self._mapping is not None
-        return memoryview(self._mapping)[
-            offset:offset + byte_length
-        ]
+        return memoryview(self._mapping)[offset:offset + byte_length]
 
     def close(self) -> None:
         if self._closed:

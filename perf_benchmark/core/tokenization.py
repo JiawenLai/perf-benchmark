@@ -50,8 +50,7 @@ class ModelTokenizer:
         finally:
             logger.removeFilter(tokenizer_only)
         self._tokenizer = AutoTokenizer.from_pretrained(
-            self.path, local_files_only=True, trust_remote_code=False, use_fast=True,
-        )
+            self.path, local_files_only=True, trust_remote_code=False, use_fast=True,)
         if not self._tokenizer.is_fast:
             raise ValueError("a fast Transformers tokenizer is required")
 
@@ -61,10 +60,8 @@ class ModelTokenizer:
     def count_batch(self, texts):
         if not texts:
             return []
-        encoded = self._tokenizer(
-            texts, add_special_tokens=False, padding=False, truncation=False,
-            return_attention_mask=False, return_token_type_ids=False, verbose=False,
-        )
+        encoded = self._tokenizer(texts, add_special_tokens=False, padding=False, truncation=False,
+            return_attention_mask=False, return_token_type_ids=False, verbose=False,)
         return [len(ids) for ids in encoded["input_ids"]]
 
     def decode(self, tokens):
@@ -82,8 +79,7 @@ class ModelTokenizer:
         try:
             encoded = self._tokenizer.apply_chat_template(
                 conversations, chat_template=template, tokenize=True,
-                tokenizer_kwargs={"verbose": False}, **self.options,
-            )
+                tokenizer_kwargs={"verbose": False}, **self.options,)
         except Exception:
             raise ValueError("local chat template rejected the snapshot") from None
         return [len(ids) for ids in encoded]
@@ -99,8 +95,7 @@ class ModelTokenizer:
         try:
             return self._tokenizer.apply_chat_template(
                 messages, tools=tools, chat_template=template, tokenize=True,
-                tokenizer_kwargs={"verbose": False}, **self.options,
-            )
+                tokenizer_kwargs={"verbose": False}, **self.options,)
         except Exception:
             # Jinja raise_exception() may contain private message text.
             raise ValueError("local chat template rejected the snapshot") from None

@@ -30,11 +30,7 @@ class HookContext:
 
 
 class LifecycleHook(Protocol):
-    async def handle(
-        self,
-        event: LifecycleEvent,
-        payload: object,
-        ctx: HookContext,
+    async def handle(self, event: LifecycleEvent, payload: object, ctx: HookContext,
     ) -> object | None: ...
 
 
@@ -88,13 +84,11 @@ def create_registry() -> HookRegistry:
 def require_request_parameters(value: object) -> dict:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise TypeError("request_parameters must be an object with string keys")
-    forbidden = set(value) & {
-        "messages", "input", "prompt", "query", "documents", "audio", "file",
+    forbidden = set(value) & {"messages", "input", "prompt", "query", "documents", "audio", "file",
         "headers", "extra_headers", "extra_body", "api_key", "api_keys", "api_key_sampling",
         "base_url", "endpoint", "model", "stream", "max_tokens", "max_completion_tokens",
         "cache_salt", "cache_isolation", "stream_options", "encoding_format",
-        "return_documents", "store",
-    }
+        "return_documents", "store",}
     if forbidden:
         raise ValueError(f"request_parameters cannot contain: {', '.join(sorted(forbidden))}")
     encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode()

@@ -12,15 +12,8 @@ from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Protocol
 
-from perf_benchmark.core.models import (
-    ContextMode,
-    InputKind,
-    JsonValue,
-    RequestMeasurements,
-    Session,
-    Turn,
-    freeze_snapshot,
-)
+from perf_benchmark.core.models import (ContextMode, InputKind, JsonValue, RequestMeasurements,
+    Session, Turn, freeze_snapshot,)
 from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.results.measurement import ResponseTrace
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
@@ -51,10 +44,8 @@ class AttemptPlan:
             raise ValueError("control action must be cancel or fail")
         if self.expected_status not in {None, "succeeded", "failed", "cancelled"}:
             raise ValueError("invalid expected status")
-        if self.expected_http_status is not None and (
-            not isinstance(self.expected_http_status, int)
-            or not 100 <= self.expected_http_status <= 599
-        ):
+        if self.expected_http_status is not None and (not isinstance(self.expected_http_status, int)
+            or not 100 <= self.expected_http_status <= 599):
             raise ValueError("expected_http_status must be an HTTP status code")
 
 
@@ -65,9 +56,7 @@ class PayloadReader(Protocol):
 @dataclass(frozen=True, slots=True)
 class ExecutorTrial:
     id: str
-    request_parameters: Mapping[str, object] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    request_parameters: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
@@ -122,15 +111,8 @@ class AttemptInput:
     trace_context: TraceContext | None = None
 
     @classmethod
-    def capture(
-        cls,
-        session: Session,
-        turn: Turn,
-        live_history: Mapping[str, Continuation],
-        *,
-        attempt: int,
-        payloads: PayloadReader,
-        trace_context: TraceContext | None = None,
+    def capture(cls, session: Session, turn: Turn, live_history: Mapping[str, Continuation], *,
+        attempt: int, payloads: PayloadReader, trace_context: TraceContext | None = None,
     ) -> "AttemptInput":
         positive_int(attempt, "attempt")
         try:
@@ -138,16 +120,12 @@ class AttemptInput:
         except StopIteration:
             raise ValueError(f"Turn is not part of Session: {turn.id}") from None
         history = dict(live_history)
-        return cls(
-            session=ExecutorSession(session.id, freeze_snapshot(session.metadata)),
+        return cls(session=ExecutorSession(session.id, freeze_snapshot(session.metadata)),
             turn=ExecutorTurn.capture(turn),
             previous_turns=tuple(ExecutorTurn.capture(item) for item in session.turns[:index]),
-            live_history=MappingProxyType(history),
-            attempt=attempt,
-            is_final_turn=index == len(session.turns) - 1,
-            payloads=payloads,
-            trace_context=trace_context,
-        )
+            live_history=MappingProxyType(history), attempt=attempt,
+            is_final_turn=index == len(session.turns) - 1, payloads=payloads,
+            trace_context=trace_context,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,8 +177,7 @@ class AttemptControl(Protocol):
 
     def bind(self, callback) -> None: ...
     def observe(self, count: int, received_ns: int) -> None: ...
-    def trigger(
-        self, reason: str, at_ns: int | None = None, *, action: str | None = None
+    def trigger(self, reason: str, at_ns: int | None = None, *, action: str | None = None
     ) -> None: ...
     def close(self) -> None: ...
 
@@ -213,8 +190,7 @@ class PreparedAttempt(Protocol):
 class ExecutorRuntime(Protocol):
     async def prepare(self) -> None: ...
     async def prepare_attempt(self, value: AttemptInput) -> PreparedAttempt: ...
-    async def execute_attempt(
-        self, prepared: PreparedAttempt, signal: AttemptControl
+    async def execute_attempt(self, prepared: PreparedAttempt, signal: AttemptControl
     ) -> AttemptResult: ...
     async def release(self, prepared: PreparedAttempt) -> Awaitable[None] | None: ...
     async def close_session(self, session_id: str) -> None: ...
@@ -228,6 +204,5 @@ class ExecutorPlugin(ABC):
         """Validate managed tracing before any requests are admitted."""
 
     @abstractmethod
-    async def create_runtime(
-        self, trial: ExecutorTrial, ctx: ExecutorContext
+    async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext
     ) -> ExecutorRuntime: ...

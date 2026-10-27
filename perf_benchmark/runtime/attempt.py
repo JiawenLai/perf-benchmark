@@ -7,23 +7,16 @@ from collections.abc import Callable
 from threading import Lock
 from time import perf_counter_ns
 
-from perf_benchmark.pipeline.contracts.executor import (
-    AttemptPlan,
-    AttemptResult,
-)
+from perf_benchmark.pipeline.contracts.executor import (AttemptPlan, AttemptResult,)
 
 
 def assess_result(result: AttemptResult, plan: AttemptPlan) -> None:
     result.plan = plan
     if plan.expected_status is not None or plan.expected_http_status is not None:
-        result.scenario_passed = (
-            result.fatal_error is None
-            and (plan.expected_status is None or result.status == plan.expected_status)
-            and (
+        result.scenario_passed = (result.fatal_error is None
+            and (plan.expected_status is None or result.status == plan.expected_status) and (
                 plan.expected_http_status is None
-                or result.request.http_status == plan.expected_http_status
-            )
-        )
+                or result.request.http_status == plan.expected_http_status))
 
 
 class AttemptSignal:
@@ -48,13 +41,7 @@ class AttemptSignal:
         if self.reason is not None:
             self._apply()
 
-    def trigger(
-        self,
-        reason: str,
-        at_ns: int | None = None,
-        *,
-        action: str | None = None,
-    ) -> None:
+    def trigger(self, reason: str, at_ns: int | None = None, *, action: str | None = None,) -> None:
         with self.lock:
             if self.closed or self.reason is not None:
                 return

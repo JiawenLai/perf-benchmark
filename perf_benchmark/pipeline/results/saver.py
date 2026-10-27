@@ -19,17 +19,9 @@ from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
-from perf_benchmark.pipeline.contracts.results import (
-    ComputedResultBatch,
-    MetricPoint,
-    GroupedMetricRecord,
-    MeasurementRecord,
-    MetricWindowResultRecord,
-    RunRecord,
-    SessionResultRecord,
-    TrialFactRecord,
-    TrialResultRecord,
-)
+from perf_benchmark.pipeline.contracts.results import (ComputedResultBatch, MetricPoint,
+    GroupedMetricRecord, MeasurementRecord, MetricWindowResultRecord, RunRecord,
+    SessionResultRecord, TrialFactRecord, TrialResultRecord,)
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend, SaverPlugin
 
 
@@ -38,8 +30,7 @@ def _freeze(value):
         return value
     if is_dataclass(value):
         return MappingProxyType(
-            {name: _freeze(getattr(value, name)) for name in _record_fields(type(value))}
-        )
+            {name: _freeze(getattr(value, name)) for name in _record_fields(type(value))})
     if isinstance(value, Mapping):
         return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
@@ -56,21 +47,17 @@ def _snapshot(record_type, source, **overrides):
     """Copy only the fields declared by the persistence contract, never bodies."""
     return record_type(**{
         name: _freeze(overrides[name] if name in overrides else getattr(source, name))
-        for name in _record_fields(record_type)
-    })
+        for name in _record_fields(record_type)})
 
 
 def _trial_records(trial: Trial, fact: TrialFact | None):
     if trial.run_id is None:
         raise ValueError("cannot persist a Trial before it is registered with a Run")
-    yield _snapshot(
-        TrialResultRecord, trial,
-        failed_or_cancelled_turns=trial.failed_turns + trial.cancelled_turns,
-    )
+    yield _snapshot(TrialResultRecord, trial,
+        failed_or_cancelled_turns=trial.failed_turns + trial.cancelled_turns,)
     for name in ("lifecycle", "metric_counts", "diagnostics"):
         yield MeasurementRecord(
-            trial.run_id, "trial", trial.id, name, _freeze(getattr(trial.measurements, name)),
-        )
+            trial.run_id, "trial", trial.id, name, _freeze(getattr(trial.measurements, name)),)
     for window in trial.measurements.metric_windows:
         yield _snapshot(
             MetricWindowResultRecord, window, run_id=trial.run_id, scope="trial", scope_id=trial.id,
@@ -113,16 +100,13 @@ class SaverRuntime:
         self.writer.submit(MeasurementRecord(self.run.id, "run", self.run.id, name, _freeze(value)))
 
     def write_results(self, batch: ComputedResultBatch) -> None:
-        self.writer.submit_many(
-            batch.turns + batch.sessions + batch.attempts
+        self.writer.submit_many(batch.turns + batch.sessions + batch.attempts
             + tuple(MeasurementRecord(self.run.id, "trial", fact.trial_id, "load_started",
                                       _freeze({"started_ns": fact.started_ns})) for fact in batch.load_starts)
             + tuple(record for series in batch.series for record in (
                 _snapshot(MetricWindowResultRecord, series.window, run_id=self.run.id,
                           scope="trial", scope_id=series.trial_id),
-                *(_snapshot(MetricPoint, point) for point in series.points),
-            ))
-        )
+                *(_snapshot(MetricPoint, point) for point in series.points),)))
 
     async def write_session(self, session: Session) -> None:
         self.writer.submit(_snapshot(SessionResultRecord, session, turn_count=len(session.turns)))

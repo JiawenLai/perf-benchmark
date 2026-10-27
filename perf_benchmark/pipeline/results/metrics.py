@@ -4,23 +4,14 @@ from contextlib import AsyncExitStack
 import logging
 from types import MappingProxyType
 
-from perf_benchmark.core.models import (
-    RequestMeasurements,
-    freeze_snapshot,
-)
+from perf_benchmark.core.models import (RequestMeasurements, freeze_snapshot,)
 from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import MetricsContext
 from perf_benchmark.pipeline.contracts.observation import SampledOutputTrace
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.metrics import MetricsBackend, MetricsPlugin, ResultPublisher
-from perf_benchmark.pipeline.contracts.results import (
-    AttemptResultRecord,
-    ComputedResultBatch,
-    SessionResultRecord,
-    TurnResultRecord,
-    MetricSeries,
-    ScalarMetricRecord,
-)
+from perf_benchmark.pipeline.contracts.results import (AttemptResultRecord, ComputedResultBatch,
+    SessionResultRecord, TurnResultRecord, MetricSeries, ScalarMetricRecord,)
 from perf_benchmark.pipeline.results.measurement import AttemptFact, LoadStartedFact, OccupancyFact, SessionFact, TurnFact
 
 logger = logging.getLogger("perf_benchmark.metrics")
@@ -36,14 +27,11 @@ def _key(fact):
 
 _RESULT_FIELDS = {
     cls: tuple(f.name for f in fields(cls) if f.name not in {"metrics", "measurements", "metadata", "usage"})
-    for cls in (TurnResultRecord, SessionResultRecord)
-}
+    for cls in (TurnResultRecord, SessionResultRecord)}
 
-_REQUEST_FIELDS = {
-    item.name: {"started_ns": "request_ns", "first_output_ns": "first_ns",
+_REQUEST_FIELDS = {item.name: {"started_ns": "request_ns", "first_output_ns": "first_ns",
                 "last_output_ns": "last_ns"}.get(item.name, item.name)
-    for item in fields(RequestMeasurements)
-}
+    for item in fields(RequestMeasurements)}
 
 
 def _computed(fact: TurnFact | SessionFact, metrics):
@@ -59,8 +47,7 @@ def _computed(fact: TurnFact | SessionFact, metrics):
             measurements=MappingProxyType(dict(
                 lifecycle=MappingProxyType(dict(started_ns=fact.started_ns, completed_ns=fact.completed_ns)),
                 target_ns=fact.target_ns, offered_ns=fact.offered_ns, admitted_ns=fact.admitted_ns,
-            )), metadata=fact.metadata, metrics=metrics,
-        )
+            )), metadata=fact.metadata, metrics=metrics,)
     request = {name: getattr(fact, source) for name, source in _REQUEST_FIELDS.items()}
     for name in ("profile", "trace_context"):
         value = request[name]
@@ -72,18 +59,15 @@ def _computed(fact: TurnFact | SessionFact, metrics):
         return AttemptResultRecord(
             fact.id, fact.session_id, fact.attempts, fact.status, fact.error, fact.error_origin,
             request, fact.usage, metrics, fact.scenario_passed, fact.trigger_ns,
-            fact.decision_ns, fact.applied_ns, fact.plan,
-        )
+            fact.decision_ns, fact.applied_ns, fact.plan,)
     return TurnResultRecord(
         **{name: getattr(fact, name) for name in _RESULT_FIELDS[TurnResultRecord]},
-        metadata=fact.metadata, usage=fact.usage,
-        measurements=MappingProxyType(dict(
+        metadata=fact.metadata, usage=fact.usage, measurements=MappingProxyType(dict(
             lifecycle=MappingProxyType(dict(started_ns=fact.turn_started_ns, completed_ns=fact.turn_completed_ns)),
             request=request, total_started_ns=fact.total_started_ns,
             eligibility_started_ns=fact.eligibility_started_ns, eligibility_finished_ns=fact.eligibility_finished_ns,
             eligibility_target_ns=fact.eligibility_target_ns, dependency_ready_ns=fact.dependency_ready_ns,
-        )), metrics=metrics,
-    )
+        )), metrics=metrics,)
 
 
 class _MetricProcessor:
@@ -102,8 +86,7 @@ class _MetricProcessor:
             if isinstance(update, MetricSeries):
                 if update.trial_id not in trials or any(
                     p.scope != "trial" or p.scope_id != update.trial_id or p.window != update.window.window
-                    for p in update.points
-                ):
+                    for p in update.points):
                     raise ValueError("metric series belongs to another Trial or window")
                 series.append(update)
                 continue
@@ -134,13 +117,8 @@ class _MetricProcessor:
 
 
 class MetricsRuntime:
-    def __init__(
-        self,
-        backend: MetricsBackend,
-        ctx: MetricsContext,
-        publish_results: ResultPublisher,
-        wait_for_results: Callable[[], Awaitable[None]],
-    ) -> None:
+    def __init__(self, backend: MetricsBackend, ctx: MetricsContext,
+        publish_results: ResultPublisher, wait_for_results: Callable[[], Awaitable[None]],) -> None:
         self.backend, self.ctx = backend, ctx
         self.wait_for_results = wait_for_results
         self.writer = AsyncBatchWriter(
@@ -151,14 +129,8 @@ class MetricsRuntime:
         self.active_trial = None
 
     @classmethod
-    async def create(
-        cls,
-        plugin: MetricsPlugin,
-        ctx: MetricsContext,
-        *,
-        publish_results: ResultPublisher,
-        wait_for_results: Callable[[], Awaitable[None]],
-    ):
+    async def create(cls, plugin: MetricsPlugin, ctx: MetricsContext, *,
+        publish_results: ResultPublisher, wait_for_results: Callable[[], Awaitable[None]],):
         runtime = cls(plugin.create_backend(seed=ctx.seed), ctx, publish_results, wait_for_results)
         await runtime.writer.start()
         return runtime
@@ -202,8 +174,7 @@ class MetricsCollector:
         extras = {}
         if result is not None:
             extras = {name: getattr(result, name) for name in (
-                "error_origin", "trigger_ns", "decision_ns", "applied_ns",
-            )}
+                "error_origin", "trigger_ns", "decision_ns", "applied_ns",)}
             extras["plan"] = freeze_snapshot(asdict(result.plan) if result.plan else {})
         values = {name: getattr(turn, name) for name in _RESULT_FIELDS[TurnResultRecord]}
         values.update({name: getattr(result if result is not None else turn, name)
@@ -220,8 +191,7 @@ class MetricsCollector:
             eligibility_started_ns=turn.measurements.eligibility_started_ns,
             eligibility_finished_ns=turn.measurements.eligibility_finished_ns,
             eligibility_target_ns=turn.measurements.eligibility_target_ns,
-            dependency_ready_ns=turn.measurements.dependency_ready_ns, **extras,
-        )
+            dependency_ready_ns=turn.measurements.dependency_ready_ns, **extras,)
 
 
     def record_turn(self, turn, trace=None):
@@ -238,10 +208,8 @@ class MetricsCollector:
             session.id, session.trial_id, session.ordinal, session.status, session.started_at,
             session.finished_at, session.error, freeze_snapshot(session.metadata), len(session.turns),
             session.measurements.target_ns, session.measurements.offered_ns,
-            session.measurements.admitted_ns,
-            lifecycle.started_ns, lifecycle.completed_ns,
-            sum(turn.status == "succeeded" for turn in session.turns),
-        ))
+            session.measurements.admitted_ns, lifecycle.started_ns, lifecycle.completed_ns,
+            sum(turn.status == "succeeded" for turn in session.turns),))
 
     def record_occupancy(self, kind, at_ns, value):
         self._submit(OccupancyFact(self.trial_id, kind, at_ns, value))
@@ -264,12 +232,8 @@ class MetricsCollector:
         trial.measurements.metric_windows = report.windows
         trial.measurements.metric_counts = report.counts
         trial.measurements.diagnostics.update(report.diagnostics)
-        logger.info(
-            "stage=metrics event=metrics.calculated trial_id=%s status=%s points=%s",
-            trial.id,
-            trial.status,
-            len(report.points),
-        )
+        logger.info("stage=metrics event=metrics.calculated trial_id=%s status=%s points=%s",
+            trial.id, trial.status, len(report.points),)
         return report
 
     async def close(self):

@@ -14,15 +14,12 @@ from perf_benchmark.core.models import Run, StageMeasurements, now, require_meta
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import (
-    ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,
-)
+    ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,)
 from perf_benchmark.pipeline.contracts import (
-    ExecutorPlugin, ExporterPlugin, ExportResult, MetricsPlugin, SaverPlugin, SchedulerPlugin,
-)
+    ExecutorPlugin, ExporterPlugin, ExportResult, MetricsPlugin, SaverPlugin, SchedulerPlugin,)
 from perf_benchmark.pipeline.hooks import (
     HookContext, HookRegistry, create_registry as create_hook_registry,
-    load_configured as load_configured_hooks,
-)
+    load_configured as load_configured_hooks,)
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.pipeline.registry import StageRegistry
@@ -51,8 +48,7 @@ class _StageLifecycle:
     async def emit(self, event: str, *, at_ns=None, **data):
         stage = event.split(".")[0]
         await self.ctx.events.emit(
-            event, stage="coordinator" if stage == "run" else stage, data=data, at_ns=at_ns,
-        )
+            event, stage="coordinator" if stage == "run" else stage, data=data, at_ns=at_ns,)
 
     async def publish(self):
         if self.sink is not None:
@@ -61,8 +57,7 @@ class _StageLifecycle:
     async def start(self, stage: str):
         binding = self.ctx.binding(stage)
         timing = self.timings[stage] = StageMeasurements(
-            plugin=binding.name, started_ns=perf_counter_ns(), started_at=now(),
-        )
+            plugin=binding.name, started_ns=perf_counter_ns(), started_at=now(),)
         await self.publish()
         await self.emit(f"{stage}.started", plugin=binding.name, at_ns=timing.started_ns)
         return binding.plugin
@@ -111,8 +106,7 @@ class _Results:
                 'output_messages_sent': self.observation.outputs_sent,
                 'output_messages_dropped': self.observation.outputs_dropped,
                 'observer': self.observation.summary,
-                'availability': 'observed' if self.observation.summary is not None else 'unknown',
-            })
+                'availability': 'observed' if self.observation.summary is not None else 'unknown',})
             await self.sink.flush()
         return reader
 
@@ -130,8 +124,7 @@ class _Results:
         metrics_error = None
         try:
             await _finish_shielded(
-                asyncio.create_task(self.finalize_metrics(run)), self.stages.ctx.cancellation,
-            )
+                asyncio.create_task(self.finalize_metrics(run)), self.stages.ctx.cancellation,)
         except BaseException as exc:
             logger.exception("partial metrics finalization failed")
             metrics_error = exc
@@ -263,11 +256,9 @@ class Coordinator:
                     else:
                         conditions.pop("tool_content", None)
                 await sink.write_run_measurement("evidence", evidence)
-                tool_record = {
-                    "mode": tool_content, "comparable_with_send": tool_content == "send",
+                tool_record = {"mode": tool_content, "comparable_with_send": tool_content == "send",
                     "converted_tool_calls": int(run.metadata.get("converted_tool_calls", 0)),
-                    "converted_tool_results": int(run.metadata.get("converted_tool_results", 0)),
-                }
+                    "converted_tool_results": int(run.metadata.get("converted_tool_results", 0)),}
                 if "tool_content_input_token_delta" in run.metadata:
                     tool_record["input_token_delta"] = run.metadata["tool_content_input_token_delta"]
                 await sink.write_run_measurement("tool_content", tool_record)
@@ -295,8 +286,7 @@ class Coordinator:
                     # token shutdown makes the producer drop its stop sentinel and
                     # the worker then blocks forever in queue.get().
                     workload = asyncio.create_task(
-                        scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed))
-                    )
+                        scheduler.schedule(trials, SchedulerContext(ctx.cancellation, ctx.seed)))
                     await _finish_shielded(workload, ctx.cancellation)
                 run.finish(ctx.cancellation.reason if ctx.cancellation.is_cancelled() else None)
                 await stages.finish("scheduler", "executor", status=run.status,

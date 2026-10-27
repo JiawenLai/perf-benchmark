@@ -7,10 +7,7 @@ import math
 from types import MappingProxyType
 from typing import Any, Protocol, TypedDict, TypeAlias, NotRequired
 
-from perf_benchmark.core.models import (
-    MetricWindowMeasurement,
-    ResponseMode,
-)
+from perf_benchmark.core.models import (MetricWindowMeasurement, ResponseMode,)
 
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.results.measurement import LoadStartedFact
@@ -224,23 +221,11 @@ class ResultReader(Protocol):
 
     def iter_attempt_records(self, run_id: str) -> Iterator[dict[str, Any]]: ...
 
-    def metric_windows(
-        self,
-        run_id: str,
-        *,
-        scope: str,
-        scope_id: str,
+    def metric_windows(self, run_id: str, *, scope: str, scope_id: str,
     ) -> tuple[MetricWindowRecord, ...]: ...
 
-    def metric_points(
-        self,
-        run_id: str,
-        *,
-        scope: str,
-        scope_id: str,
-        window: str,
-        names: Collection[str] | None = None,
-    ) -> Mapping[str, MetricRecord]: ...
+    def metric_points(self, run_id: str, *, scope: str, scope_id: str, window: str,
+        names: Collection[str] | None = None,) -> Mapping[str, MetricRecord]: ...
 
     def comparison_points(self, run_id: str) -> tuple[ComparisonRecord, ...]: ...
 
@@ -293,8 +278,7 @@ class SessionSnapshot(TypedDict):
 
 FORBIDDEN_FACT_FIELDS = frozenset({
     "messages", "request_messages", "response_messages", "body", "content",
-    "authorization", "api_key", "access_token", "api-key", "x-api-key",
-})
+    "authorization", "api_key", "access_token", "api-key", "x-api-key",})
 
 
 @lru_cache(maxsize=256)
@@ -382,19 +366,9 @@ class MetricWindowResultRecord(MetricWindowMeasurement):
     scope: str
     scope_id: str
 
-ResultRecord: TypeAlias = (
-    SweepRecord
-    | RunRecord
-    | TrialResultRecord
-    | TrialFactRecord
-    | SessionResultRecord
-    | TurnResultRecord
-    | AttemptResultRecord
-    | MeasurementRecord
-    | MetricWindowResultRecord
-    | MetricPoint
-    | GroupedMetricRecord
-)
+ResultRecord: TypeAlias = (SweepRecord | RunRecord | TrialResultRecord | TrialFactRecord
+    | SessionResultRecord | TurnResultRecord | AttemptResultRecord | MeasurementRecord
+    | MetricWindowResultRecord | MetricPoint | GroupedMetricRecord)
 
 
 @dataclass(frozen=True, slots=True)

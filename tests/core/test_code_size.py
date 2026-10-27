@@ -51,6 +51,8 @@ NON_CORE = {
          "corpus/text_workloads.py",  # Offline embedding/rerank inputs; no Run lifecycle or formal metrics.
          "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",
          "corpus/agentx_chains.py",  # Offline source context-chain reconstruction; no execution lifecycle.
+         # Offline AgentX 1.0.7 recorded-context token geometry. Called only by corpus.trace_prepare.
+         "corpus/agentx_reconstruction.py",
          "corpus/trace_text.py",
          "corpus/rust/src/lib.rs"),
     ),

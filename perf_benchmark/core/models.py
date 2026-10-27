@@ -41,9 +41,7 @@ def freeze_snapshot(value: Any) -> Any:
             if item.init:
                 updates[item.name] = frozen
             elif frozen is not current:
-                raise TypeError(
-                    f"parsed dataclass setting {item.name!r} must already be immutable"
-                )
+                raise TypeError(f"parsed dataclass setting {item.name!r} must already be immutable")
         return replace(value, **updates)
     return value
 
@@ -304,11 +302,7 @@ class Trial:
         elif session.status == "failed" and self.failed_sessions == 1:
             self.error = session.error or "session failed"
 
-    def finish(
-        self,
-        *,
-        cancellation_reason: str | None = None,
-        failure_reason: str | None = None,
+    def finish(self, *, cancellation_reason: str | None = None, failure_reason: str | None = None,
     ) -> None:
         if cancellation_reason is not None:
             self.status = "cancelled"
@@ -368,11 +362,9 @@ class Run:
     def observe_trial(self, trial: Trial) -> None:
         self.trial_outcomes.append((trial.status, trial.error))
         self.counts["trials"] = len(self.trial_outcomes)
-        for key, value in (
-            ("sessions", trial.session_count), ("turns", trial.turn_count),
+        for key, value in (("sessions", trial.session_count), ("turns", trial.turn_count),
             ("succeeded_turns", trial.succeeded_turns), ("failed_turns", trial.failed_turns),
-            ("cancelled_turns", trial.cancelled_turns),
-        ):
+            ("cancelled_turns", trial.cancelled_turns),):
             self.counts[key] = self.counts.get(key, 0) + value
 
     def finish(self, cancellation_reason: str | None = None) -> None:

@@ -20,12 +20,9 @@ CAUSAL_SCHEMA = pa.struct([
     pa.field("graph_id", pa.string()), pa.field("node_id", pa.string()), pa.field("branch_id", pa.string()),
     pa.field("root_ns", pa.int64()), pa.field("not_before_ns", pa.int64()),
     pa.field("dependencies", pa.list_(pa.struct([pa.field("node_id", pa.string()),
-             pa.field("event", pa.string()), pa.field("delay_ns", pa.int64())]))),
-])
+             pa.field("event", pa.string()), pa.field("delay_ns", pa.int64())]))),])
 
-NORMALIZED_SCHEMA = pa.schema(
-    [
-        pa.field("source_order", pa.int64(), nullable=False),
+NORMALIZED_SCHEMA = pa.schema([pa.field("source_order", pa.int64(), nullable=False),
         pa.field("session_id", pa.string(), nullable=False),
         pa.field("turn_id", pa.string(), nullable=False),
         pa.field("turn_order_key", pa.int64(), nullable=False),
@@ -40,13 +37,9 @@ NORMALIZED_SCHEMA = pa.schema(
         pa.field("estimated_input_tokens", pa.int32(), nullable=False),
         pa.field("reference_output_tokens", pa.int32()),
         pa.field("requested_output_tokens", pa.int32()),
-        pa.field("created_at", pa.timestamp("us", tz="UTC")),
-        pa.field("causal", CAUSAL_SCHEMA),
+        pa.field("created_at", pa.timestamp("us", tz="UTC")), pa.field("causal", CAUSAL_SCHEMA),
         pa.field("metadata_json", pa.string(), nullable=False),
-        pa.field("profile_json", pa.string()),
-        pa.field("recorded_profile_json", pa.string()),
-    ]
-)
+        pa.field("profile_json", pa.string()), pa.field("recorded_profile_json", pa.string()),])
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,8 +133,7 @@ class RecordNormalizationPlugin(NormalizationPlugin):
                         raise TypeError("normalization plugin must yield TurnDraft values")
                     if draft.source_order not in (None, source_order):
                         raise ValueError("TurnDraft source_order does not match source row")
-                    yield _dataset_tokens(
-                        record,
+                    yield _dataset_tokens(record,
                         _profile_draft(replace(draft, source_order=source_order, extra_headers=headers)),
                     )
             except BaseException as exc:
@@ -150,31 +142,20 @@ class RecordNormalizationPlugin(NormalizationPlugin):
                 raise RecordNormalizationError(source_order, exc) from exc
 
     @abstractmethod
-    def normalize_record(
-        self,
-        record: Mapping[str, Any],
-        source_order: int,
+    def normalize_record(self, record: Mapping[str, Any], source_order: int,
     ) -> Iterable[TurnDraft]:
         raise NotImplementedError
 
 
-def parse_record_settings(
-    settings: dict[str, Any],
-    *,
-    plugin: str,
-    extra: Iterable[str] = (),
+def parse_record_settings(settings: dict[str, Any], *, plugin: str, extra: Iterable[str] = (),
 ) -> dict[str, Any]:
     allowed = {"tokenizer_path", *extra}
     unknown = sorted(set(settings) - allowed)
     if unknown:
-        raise ValueError(
-            f"unknown {plugin} normalization settings: " + ", ".join(unknown)
-        )
+        raise ValueError(f"unknown {plugin} normalization settings: " + ", ".join(unknown))
     parsed = dict(settings)
     tokenizer_path = parsed.get("tokenizer_path")
-    if tokenizer_path is not None and (
-        not isinstance(tokenizer_path, str) or not tokenizer_path
-    ):
+    if tokenizer_path is not None and (not isinstance(tokenizer_path, str) or not tokenizer_path):
         raise TypeError("tokenizer_path must be a non-empty path")
     return parsed
 
@@ -185,24 +166,13 @@ def _dataset_tokens(record: Mapping[str, Any], draft: TurnDraft) -> TurnDraft:
     requested = record.get("requested_output_tokens")
     if requested is None:
         requested = draft.requested_output_tokens
-    return replace(
-        draft,
-        requested_output_tokens=requested,
-        metadata={
-            **draft.metadata,
-            "reference_output_source": (
-                "dataset_count"
-                if output_count is not None or (
+    return replace(draft, requested_output_tokens=requested, metadata={**draft.metadata,
+            "reference_output_source": ("dataset_count" if output_count is not None or (
                     isinstance(draft.reference_output_tokens, FixedTokens) and "source_output_tokens" in record
-                )
-                else "tokenized_reference"
-                if draft.reference_output_tokens is not None
-                else "unavailable"
-            ),
-        },
+                ) else "tokenized_reference" if draft.reference_output_tokens is not None
+                else "unavailable"),},
         estimated_input_tokens=_choose_token(draft.estimated_input_tokens, input_count),
-        reference_output_tokens=_choose_token(draft.reference_output_tokens, output_count),
-    )
+        reference_output_tokens=_choose_token(draft.reference_output_tokens, output_count),)
 
 
 def _choose_token(fallback: TokenValue | None, declared: int | None) -> TokenValue | None:
@@ -211,11 +181,7 @@ def _choose_token(fallback: TokenValue | None, declared: int | None) -> TokenVal
     return fallback if declared is None else declared
 
 
-def _declared_token(
-    record: Mapping[str, Any],
-    usage_name: str,
-    top_level_name: str,
-) -> int | None:
+def _declared_token(record: Mapping[str, Any], usage_name: str, top_level_name: str,) -> int | None:
     usage = record.get("usage")
     if usage is not None:
         if not isinstance(usage, Mapping):
@@ -255,8 +221,7 @@ def fixed_tokens(value: int) -> FixedTokens:
 def message_tokens(message: Mapping[str, Any], fallback_text: str) -> TokenValue:
     value = message.get("token_count")
     return token_texts(fallback_text) if value is None else positive_int(
-        value, "message token_count", allow_zero=True
-    )
+        value, "message token_count", allow_zero=True)
 
 
 def combine_tokens(*values: TokenValue) -> TokenValue:
@@ -296,11 +261,8 @@ def parse_created(value: object) -> datetime:
     if isinstance(value, bool):
         raise TypeError("created must be an epoch timestamp or ISO-8601 text")
     if isinstance(value, datetime):
-        return (
-            value.replace(tzinfo=timezone.utc)
-            if value.tzinfo is None
-            else value.astimezone(timezone.utc)
-        )
+        return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None
+            else value.astimezone(timezone.utc))
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, tz=timezone.utc)
     if isinstance(value, str) and value:
@@ -316,17 +278,14 @@ def message_profile(messages):
     contents = []
     for message in messages:
         content = message.get("content")
-        texts = [content] if isinstance(content, str) else [
-            part["text"] for part in content
+        texts = [content] if isinstance(content, str) else [part["text"] for part in content
             if isinstance(part, Mapping) and part.get("type") in {"text", "input_text", "output_text"}
-            and isinstance(part.get("text"), str)
-        ] if isinstance(content, (list, tuple)) else []
+            and isinstance(part.get("text"), str)] if isinstance(content, (list, tuple)) else []
         contents.append((message.get("role"), "".join(texts)))
     system = tuple(text for role, text in contents if role == "system")
     developer = tuple(text for role, text in contents if role == "developer")
     last_user = next((i for i in range(len(contents) - 1, -1, -1) if contents[i][0] == "user"), None)
-    return RequestProfile(
-        message_count=len(contents),
+    return RequestProfile(message_count=len(contents),
         history_message_count=(sum(role not in {"system", "developer"} for role, _ in contents[:last_user])
                                if last_user is not None else None),
         text_chars=sum(len(text) for _, text in contents),

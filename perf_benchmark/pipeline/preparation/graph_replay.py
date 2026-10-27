@@ -51,9 +51,7 @@ def _graph_nodes(plans: tuple[_SessionPlan, ...]):
     return nodes
 
 
-def graph_snapshot(
-    plans: tuple[_SessionPlan, ...], *, t_star_ns: int,
-) -> GraphSnapshot | None:
+def graph_snapshot(plans: tuple[_SessionPlan, ...], *, t_star_ns: int,) -> GraphSnapshot | None:
     """Select live chains, their one-request primers, and deferred future chains.
 
     Plans remain unchanged. ``completed_node_ids`` are the exact skipped
@@ -81,8 +79,7 @@ def graph_snapshot(
             raise ValueError("source spawn must be a finite nonnegative time")
         spawn_ns = round(spawn * 1e9) if spawn is not None else first.causal.not_before_ns - root_ns
         active = (next_index > 0 or metadata.get("parent_correlation_id") is None
-                  or spawn_ns <= t_star_ns
-                  or metadata.get("source_spawn_node_id") in completed)
+                  or spawn_ns <= t_star_ns or metadata.get("source_spawn_node_id") in completed)
         if not active:
             future.append(plan.ordinal)
             continue
@@ -93,17 +90,14 @@ def graph_snapshot(
                                    and edge.node_id not in own_ids))
         states.append(ChainSnapshot(
             plan.ordinal, next_index, next_index - 1 if next_index else None,
-            max(0, next_node.not_before_ns - root_ns - t_star_ns), bool(gates), gates,
-        ))
+            max(0, next_node.not_before_ns - root_ns - t_star_ns), bool(gates), gates,))
     if not states:
         return None
     return GraphSnapshot(t_star_ns, tuple(states), completed, tuple(future))
 
 
-def sample_graph_snapshot(
-    plans: tuple[_SessionPlan, ...], *, seed: int, lane: int | None = None,
-    min_ratio: float = 0.25, max_ratio: float = 0.75,
-) -> GraphSnapshot | None:
+def sample_graph_snapshot(plans: tuple[_SessionPlan, ...], *, seed: int, lane: int | None = None,
+    min_ratio: float = 0.25, max_ratio: float = 0.75,) -> GraphSnapshot | None:
     """Use AgentX's SHA-256 lane seed and uniform request-start time range."""
     if (not all(isinstance(value, (int, float)) and not isinstance(value, bool)
                 and math.isfinite(value) for value in (min_ratio, max_ratio))

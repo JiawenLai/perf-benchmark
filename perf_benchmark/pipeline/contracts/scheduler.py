@@ -16,19 +16,9 @@ from perf_benchmark.core.models import JsonValue, Session, Turn, freeze_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
-from perf_benchmark.pipeline.contracts.facts import (
-    ComparisonPoint,
-    LoadProfile,
-    RepetitionPlan,
-    ResourceLimits,
-    TrialSchedulingFact,
-    ValidityRequirements,
-)
-from perf_benchmark.pipeline.contracts.executor import (
-    AttemptPlan,
-    AttemptResult,
-    ExecutorTrial,
-)
+from perf_benchmark.pipeline.contracts.facts import (ComparisonPoint, LoadProfile, RepetitionPlan,
+    ResourceLimits, TrialSchedulingFact, ValidityRequirements,)
+from perf_benchmark.pipeline.contracts.executor import (AttemptPlan, AttemptResult, ExecutorTrial,)
 
 
 class SchedulingStopped(Exception):
@@ -81,9 +71,7 @@ class TrialPlan:
     load_profile: LoadProfile
     comparison: ComparisonPoint | None = None
     repetition: RepetitionPlan = field(default_factory=RepetitionPlan)
-    request_parameters: Mapping[str, object] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    request_parameters: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
     validity_requirements: ValidityRequirements | None = None
     graph_replay: GraphReplayPlan | None = None
@@ -93,10 +81,8 @@ class TrialPlan:
             raise ValueError("TrialPlan.name must not be empty")
         if self.graph_replay is not None and not isinstance(self.graph_replay, GraphReplayPlan):
             raise TypeError("graph_replay requires a GraphReplayPlan")
-        if self.load_profile.load is not None and (
-            self.stop.session_count is not None
-            or self.stop.duration_s != self.load_profile.load.duration_s
-        ):
+        if self.load_profile.load is not None and (self.stop.session_count is not None
+            or self.stop.duration_s != self.load_profile.load.duration_s):
             raise ValueError("load duration must match the Trial stop duration")
         if not isinstance(self.request_parameters, Mapping):
             raise TypeError("TrialPlan.request_parameters must be a mapping")
@@ -117,9 +103,7 @@ class EffectiveTrial:
     def __post_init__(self) -> None:
         if not self.id or not self.name:
             raise ValueError("EffectiveTrial id and name must not be empty")
-        object.__setattr__(
-            self, "request_parameters", freeze_snapshot(self.request_parameters)
-        )
+        object.__setattr__(self, "request_parameters", freeze_snapshot(self.request_parameters))
         object.__setattr__(self, "metadata", freeze_snapshot(self.metadata))
 
     def executor_trial(self) -> ExecutorTrial:
@@ -166,9 +150,7 @@ class TurnControl(Protocol):
     def session_ordinal(self) -> int: ...
 
     async def send(self, plan: AttemptPlan | None = None) -> AttemptResult | None: ...
-    async def retry(
-        self, delay_s: float, plan: AttemptPlan | None = None
-    ) -> AttemptResult | None:
+    async def retry(self, delay_s: float, plan: AttemptPlan | None = None) -> AttemptResult | None:
         """Resend a safe completed success/failure with the same pre-Turn history."""
         ...
     def cancel(self, reason: str) -> None: ...
@@ -230,10 +212,7 @@ class TrialExecution:
 class TrialHost(Protocol):
     async def record_sweep(self, record: SweepRecord) -> None: ...
 
-    def open(
-        self,
-        plan: TrialPlan,
-        strategy: TurnStrategy,
+    def open(self, plan: TrialPlan, strategy: TurnStrategy,
     ) -> AbstractAsyncContextManager[TrialExecution]: ...
 
 

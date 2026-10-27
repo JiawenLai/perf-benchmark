@@ -60,17 +60,14 @@ class RustHttpExecutorRuntime(RequestRuntime):
                 "headers": {"Content-Type": prepared.body.content_type, **spec.headers},
                 "body_length": prepared.body.content_length, "stream": spec.streaming,
                 "retain": spec.retain_output, "timeout": self.settings.get("timeout_seconds", 300),
-                "plan": asdict(signal.plan),
-                "session_id": prepared.input.session.id,
+                "plan": asdict(signal.plan), "session_id": prepared.input.session.id,
                 "connection_scope": self.settings.get("connection_scope", "session"),
                 "verify_ssl": self.settings.get("verify_ssl", False),
             }, cancelled=signal.reason is not None or task.cancelling() > 0)
             prepared.native_attempt = handle
             operation = asyncio.ensure_future(handle.result())
-            started = (
-                asyncio.create_task(self._notify_start(handle, signal))
-                if signal.started_callback is not None else None
-            )
+            started = (asyncio.create_task(self._notify_start(handle, signal))
+                if signal.started_callback is not None else None)
             cancelled = False
             try:
                 value = await asyncio.shield(operation)

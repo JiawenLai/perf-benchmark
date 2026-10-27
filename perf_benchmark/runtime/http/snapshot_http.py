@@ -13,8 +13,7 @@ from perf_benchmark.core.validation import positive_number, validate_extra_heade
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
     PreparedBody, HttpRequestSpec, execution_fingerprint, json_prefix_segments, tool_content_record,
-    validate_api_keys, validate_cache_isolation, validate_extra_body,
-)
+    validate_api_keys, validate_cache_isolation, validate_extra_body,)
 
 
 def http_settings(settings, *, stream=False, prefix=False, owned_body=None):

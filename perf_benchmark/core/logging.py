@@ -33,13 +33,9 @@ def configure_logging(value: Any) -> None:
     root = logging.getLogger("perf_benchmark")
     root.setLevel(level)
     root.propagate = False
-    sink = logging.StreamHandler(
-        sys.stdout if stream_name == "stdout" else sys.stderr
-    )
+    sink = logging.StreamHandler(sys.stdout if stream_name == "stdout" else sys.stderr)
     sink.setLevel(level)
-    sink.setFormatter(logging.Formatter(
-        "%(asctime)s %(levelname)s %(name)s %(message)s"
-    ))
+    sink.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     queue: SimpleQueue[logging.LogRecord] = SimpleQueue()
     handler = _LocalQueueHandler(queue)
     handler.setLevel(level)

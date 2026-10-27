@@ -96,8 +96,7 @@ class RunContext:
     def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
         return TrialContext(
             domain_run, trial, self.events, self.cancellation, self.payloads, measurements,
-            self.observation, self.seed,
-        )
+            self.observation, self.seed,)
 
 
 @dataclass(slots=True)

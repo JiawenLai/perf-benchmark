@@ -52,8 +52,7 @@ class ObservationRuntime:
 
     async def start(self, sink, saver_config, run, *, snapshot_socket=None, prometheus_url=None, display_pid=None):
         await sink.write_run_measurement("observation", {
-            "clock": asdict(ClockAnchor.capture()), "settings": asdict(self.settings),
-        })
+            "clock": asdict(ClockAnchor.capture()), "settings": asdict(self.settings),})
         if not self.settings.enabled:
             return
         await sink.flush()
@@ -65,16 +64,14 @@ class ObservationRuntime:
         self.channel = parent
         try:
             extra = (["--snapshot-socket", snapshot_socket, "--prometheus-url", prometheus_url,
-                      "--display-pid", str(display_pid)]
-                     if snapshot_socket is not None else [])
+                      "--display-pid", str(display_pid)] if snapshot_socket is not None else [])
             self.process = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "perf_benchmark.app.observe", sink.artifact.location,
                 "--registration-id", self.registration.identity,
                 "--saver-config", orjson.dumps(saver_config).decode(), "--control-fd", str(child.fileno()),
                 "--parent-pid", str(os.getpid()), "--settings", orjson.dumps(asdict(self.settings)).decode(),
                 *extra, pass_fds=(child.fileno(),), stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
+                stderr=asyncio.subprocess.DEVNULL,)
             assert self.process.stdout is not None
             async with asyncio.timeout(10):
                 response = await self.process.stdout.readline()

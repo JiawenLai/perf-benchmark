@@ -11,10 +11,8 @@ from perf_benchmark.core.validation import positive_int, positive_number
 def parse_scenarios(settings: dict) -> None:
     retry = settings.setdefault("retry", {})
     cancel = settings.get("cancel")
-    for name, policy, extra in (
-        ("retry", retry, {"on_status", "max_attempts", "delay_s"}),
-        ("cancel", cancel, {"after_outputs", "after_first_output_ms"}),
-    ):
+    for name, policy, extra in (("retry", retry, {"on_status", "max_attempts", "delay_s"}),
+        ("cancel", cancel, {"after_outputs", "after_first_output_ms"}),):
         if name == "cancel" and "cancel" not in settings:
             continue
         if not isinstance(policy, dict):
@@ -57,8 +55,7 @@ def parse_scenarios(settings: dict) -> None:
                         allow_zero=True)
 
 
-def scenario_random(
-    seed: int, turn: Turn, attempt: int, purpose: str, session_ordinal: int,
+def scenario_random(seed: int, turn: Turn, attempt: int, purpose: str, session_ordinal: int,
 ) -> random.Random:
     # Runtime ordinals distinguish cycle occurrences without Run IDs or shared RNG state.
     return random.Random(f"{seed}:{purpose}:{session_ordinal}:{turn.ordinal}:{attempt}")
@@ -73,8 +70,7 @@ def selected(
     return scenario_random(seed, turn, attempt, purpose, session_ordinal).random() < probability
 
 
-def cancellation_trigger(
-    policy: Mapping, turn: Turn, attempt: int, session_ordinal: int, seed: int,
+def cancellation_trigger(policy: Mapping, turn: Turn, attempt: int, session_ordinal: int, seed: int,
 ) -> dict:
     if not selected(policy, turn, attempt, "cancel", session_ordinal, seed):
         return {}
@@ -83,6 +79,5 @@ def cancellation_trigger(
     threshold = policy["after_outputs"]
     if isinstance(threshold, Mapping):
         threshold = scenario_random(seed, turn, attempt, "cancel-threshold", session_ordinal).randint(
-            threshold["min"], threshold["max"],
-        )
+            threshold["min"], threshold["max"],)
     return {"after_outputs": threshold, "action": "cancel"}

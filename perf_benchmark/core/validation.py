@@ -39,16 +39,12 @@ def positive_number(value, name, *, optional=False, allow_zero=False):
 
 
 def validate_extra_headers(value: object) -> dict[str, str]:
-    if not isinstance(value, dict) or any(
-        not isinstance(key, str) or not isinstance(item, str)
-        for key, item in value.items()
-    ):
+    if not isinstance(value, dict) or any(not isinstance(key, str) or not isinstance(item, str)
+        for key, item in value.items()):
         raise ValueError("extra_headers must contain string keys and values")
-    if any(
-        re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", key) is None
+    if any(re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", key) is None
         or re.search(r"[\x00-\x08\x0a-\x1f\x7f\ud800-\udfff]", item) is not None
-        for key, item in value.items()
-    ):
+        for key, item in value.items()):
         raise ValueError("extra_headers contains an invalid header name or value")
     names = [key.lower() for key in value]
     if len(names) != len(set(names)):

@@ -54,8 +54,7 @@ def cache_key(ctx, source):
         if not implementation.is_relative_to(package):
             files.update(_python_files(implementation.parent))
     tokenizer = bindings[1].plugin.tokenizer_path
-    identity = {
-        "format": FORMAT_VERSION, "source": source.fingerprint,
+    identity = {"format": FORMAT_VERSION, "source": source.fingerprint,
         "schema": hashlib.sha256(source.schema.serialize()).hexdigest(),
         "base_dir": str(ctx.base_dir.resolve()), "seed": ctx.seed,
         "tool_content": getattr(ctx, "tool_content", "send"),
@@ -64,10 +63,8 @@ def cache_key(ctx, source):
                    for binding in bindings],
         "tokenizer": tokenizer_assets(tokenizer, base_dir=ctx.base_dir) if tokenizer else None,
         "code": [(str(path), _digest(path)) for path in sorted(files)],
-        "python": list(sys.version_info[:3]),
-        "dependencies": {name: version(name) for name in
-                         ("datasets", "pyarrow", "duckdb", "transformers", "tokenizers")},
-    }
+        "python": list(sys.version_info[:3]), "dependencies": {name: version(name) for name in
+                         ("datasets", "pyarrow", "duckdb", "transformers", "tokenizers")},}
     encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()
 

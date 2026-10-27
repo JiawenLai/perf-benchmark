@@ -194,8 +194,7 @@ class Sweep:
             plan = replace(plan, validity_requirements=ValidityRequirements(
                                window=slo.get("window", "hold" if "load" in self.scheduler.settings else "overall"), min_samples=slo.get("min_samples", 1), **self.spec["validity"]), name=f"{group}-repetition-{index}",
                            comparison=ComparisonPoint(group, self.spec["axis"], value, _AXIS_UNITS[self.spec["axis"]]),
-                           repetition=RepetitionPlan(index, self.repetitions),
-                           metadata=metadata)
+                           repetition=RepetitionPlan(index, self.repetitions), metadata=metadata)
             self.used += 1
             execution = await self.scheduler.execute_plan(plan, self.trials, self.ctx)
             outcome = execution.outcome
@@ -211,11 +210,9 @@ class Sweep:
             status = verdict(current) if evidence.status == "pass" and all(c.status != "indeterminate" for c in current) else "indeterminate"
             await self.record(phase, status, value=value, trial_ids=(outcome.trial_id,), checks=current, validity=(evidence,))
         status = verdict(checks) if all(item.status == "pass" for item in validity) and all(c.status != "indeterminate" for c in checks) else "indeterminate"
-        if self.search and any(
-            (other < value and old[0] == "fail" and status == "pass") or
+        if self.search and any((other < value and old[0] == "fail" and status == "pass") or
             (other > value and old[0] == "pass" and status == "fail")
-            for other, old in self.samples.items()
-        ):
+            for other, old in self.samples.items()):
             return "unstable"
         self.samples[value] = status, tuple(checks)
         return status
@@ -265,12 +262,10 @@ class Sweep:
                 self.lower = value
             else:
                 self.upper = value
-            terminal = (
-                "upper_limit_passed" if self.lower == self.search["max"] else
+            terminal = ("upper_limit_passed" if self.lower == self.search["max"] else
                 "no_feasible_point" if self.upper == self.search["min"] else
                 "boundary_confirmed" if self.lower is not None and self.upper is not None
-                and self.upper - self.lower <= self.search["resolution"] else None
-            )
+                and self.upper - self.lower <= self.search["resolution"] else None)
             if terminal:
                 endpoints = [(self.lower, "pass"), (self.upper, "fail")]
                 endpoints = [(point, expected) for point, expected in endpoints if point is not None]

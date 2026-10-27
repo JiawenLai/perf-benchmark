@@ -3,15 +3,8 @@
 import copy
 from dataclasses import replace
 
-from perf_benchmark.pipeline.contracts.normalization import (
-    RecordNormalizationError,
-    TokenTexts,
-    compact_json_text,
-    message_profile,
-    resolve_token,
-    token_plan,
-    token_texts,
-)
+from perf_benchmark.pipeline.contracts.normalization import (RecordNormalizationError, TokenTexts,
+    compact_json_text, message_profile, resolve_token, token_plan, token_texts,)
 
 # Schemas are dropped, not copied into the prompt.
 DROPPED_FIELDS = ("tools", "tool_choice", "parallel_tool_calls")
@@ -78,8 +71,7 @@ def apply_draft(draft):
     recorded, recorded_calls, recorded_results = draft.recorded_response, 0, 0
     if isinstance(recorded, dict) and (
         "messages" in recorded or "input" in recorded or "role" in recorded
-        or any(key in recorded for key in DROPPED_FIELDS)
-    ):
+        or any(key in recorded for key in DROPPED_FIELDS)):
         recorded, recorded_calls, recorded_results = convert_request(recorded)
     calls += recorded_calls
     results += recorded_results
@@ -94,13 +86,11 @@ def apply_draft(draft):
         profile = replace(profile, tool_count=0, **extra)
     elif profile is not None:
         profile = replace(profile, tool_count=0)
-    updated = replace(
-        draft, request=converted, recorded_response=recorded, profile=profile,
+    updated = replace(draft, request=converted, recorded_response=recorded, profile=profile,
         estimated_input_tokens=token_texts(compact_json_text(converted)),
         system_tokens=system_tokens, developer_tokens=developer_tokens,
         metadata={**draft.metadata, "tool_content": "text", "converted_tool_calls": calls,
-                  "converted_tool_results": results},
-    )
+                  "converted_tool_results": results},)
     return updated, draft.estimated_input_tokens, calls, results
 
 
@@ -133,8 +123,7 @@ def record_length_deltas(resolved, send_plans, tokenizer, stats):
             draft = replace(draft, metadata={
                 **draft.metadata, "tool_content_send_input_tokens": send_length,
                 "tool_content_text_input_tokens": text_length,
-                "tool_content_input_token_delta": send_length - text_length,
-            })
+                "tool_content_input_token_delta": send_length - text_length,})
         if stats is not None:
             stats["send_input_tokens"] += send_length
             stats["text_input_tokens"] += text_length

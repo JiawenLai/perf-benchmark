@@ -8,11 +8,8 @@ import pyarrow as pa
 
 from perf_benchmark.core.lifecycle import LOADER_BATCH_LOADED
 from perf_benchmark.pipeline.context import LoaderContext
-from perf_benchmark.pipeline.contracts.loader import (
-    LoaderPlugin,
-    RawBatchSource,
-    SOURCE_ORDER_COLUMN,
-)
+from perf_benchmark.pipeline.contracts.loader import (LoaderPlugin, RawBatchSource,
+    SOURCE_ORDER_COLUMN,)
 
 
 _END = object()
@@ -23,12 +20,7 @@ class _EventSink(Protocol):
 
 
 class _HostedDatasetSource:
-    def __init__(
-        self,
-        raw: RawBatchSource,
-        ctx: LoaderContext,
-        events: _EventSink,
-    ) -> None:
+    def __init__(self, raw: RawBatchSource, ctx: LoaderContext, events: _EventSink,) -> None:
         self._raw = raw
         self._ctx = ctx
         self._events = events
@@ -65,15 +57,9 @@ class _HostedDatasetSource:
             order += value.num_rows
             self.rows_read = order
             output = value.append_column(SOURCE_ORDER_COLUMN, orders)
-            await self._events.emit(
-                LOADER_BATCH_LOADED,
-                stage="loader",
-                data={
-                    "batch_index": batch_index,
-                    "rows": output.num_rows,
-                    "source_bytes": output.nbytes,
-                },
-            )
+            await self._events.emit(LOADER_BATCH_LOADED, stage="loader", data={
+                    "batch_index": batch_index, "rows": output.num_rows,
+                    "source_bytes": output.nbytes,},)
             batch_index += 1
             yield output
 
@@ -96,9 +82,7 @@ class LoaderHost:
             if not isinstance(schema, pa.Schema):
                 raise TypeError("loader source schema must be an Arrow schema")
             if SOURCE_ORDER_COLUMN in schema.names:
-                raise ValueError(
-                    f"loader data contains reserved column {SOURCE_ORDER_COLUMN}"
-                )
+                raise ValueError(f"loader data contains reserved column {SOURCE_ORDER_COLUMN}")
             if not isinstance(raw.fingerprint, str) or not raw.fingerprint.strip():
                 raise TypeError("loader source fingerprint must be a non-empty string")
         except BaseException:

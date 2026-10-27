@@ -31,8 +31,7 @@ def prepared_turn(record, source):
     if source == "agentx" and (
         kind != "chat" or type(metadata.get("source_input_tokens")) is not int
         or metadata["source_input_tokens"] <= 0
-        or metadata.get("input_token_count_method") != "local_chat_template"
-    ):
+        or metadata.get("input_token_count_method") != "local_chat_template"):
         raise ValueError("AgentX requires a Chat snapshot with source and local template counts")
     if kind == "completion":
         if not isinstance(request.get("prompt"), str) or not request["prompt"]:
@@ -55,10 +54,8 @@ def prepared_turn(record, source):
                             node["root_ns"], node["not_before_ns"],
                             tuple(Dependency(edge["node_id"], edge["event"], edge.get("delay_ns"))
                                   for edge in node["dependencies"]))
-    return TurnDraft(
-        record["session_id"], record["turn_id"], record["turn_order_key"], request,
+    return TurnDraft(record["session_id"], record["turn_id"], record["turn_order_key"], request,
         FixedTokens(input_tokens), FixedTokens(source_output),
         input_kind=kind, created_at=created, metadata=metadata,
         requested_output_tokens=requested_output,
-        source_session_id=record.get("source_session_id"), causal=causal,
-    )
+        source_session_id=record.get("source_session_id"), causal=causal,)

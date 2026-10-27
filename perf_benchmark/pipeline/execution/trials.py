@@ -10,23 +10,13 @@ import hashlib
 import json
 from types import MappingProxyType
 
-from perf_benchmark.core.lifecycle import (
-    METRICS_CALCULATED,
-    TRIAL_BEFORE_START,
-    TRIAL_COMPLETED,
-    TRIAL_STARTED,
-)
+from perf_benchmark.core.lifecycle import (METRICS_CALCULATED, TRIAL_BEFORE_START, TRIAL_COMPLETED,
+    TRIAL_STARTED,)
 from perf_benchmark.core.models import Trial, require_metadata, thaw_snapshot
 from perf_benchmark.pipeline.context import ExecutorContext, RunContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact, TrialSchedulingFact
-from perf_benchmark.pipeline.contracts.scheduler import (
-    TrialOutcome,
-    EffectiveTrial,
-    StopPlan,
-    TrialExecution,
-    TrialPlan,
-    TurnStrategy,
-)
+from perf_benchmark.pipeline.contracts.scheduler import (TrialOutcome, EffectiveTrial, StopPlan,
+    TrialExecution, TrialPlan, TurnStrategy,)
 from perf_benchmark.pipeline.execution.engine import ExecutionEngine
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.pipeline.preparation.tool_content import strip_dataset_tool_fields
@@ -36,23 +26,15 @@ from perf_benchmark.pipeline.registry import StageBinding
 
 
 def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
-    stop = (
-        {"session_count": plan.stop.session_count}
-        if plan.stop.session_count is not None
-        else {"duration_s": plan.stop.duration_s}
-    )
-    return {
-        "stop": stop,
-        "stop_source": stop_source,
-        "on_exhausted": plan.stop.on_exhausted,
-        "load_profile": asdict(plan.load_profile),
-        "resource_limits": asdict(plan.resources),
+    stop = ({"session_count": plan.stop.session_count} if plan.stop.session_count is not None
+        else {"duration_s": plan.stop.duration_s})
+    return {"stop": stop, "stop_source": stop_source, "on_exhausted": plan.stop.on_exhausted,
+        "load_profile": asdict(plan.load_profile), "resource_limits": asdict(plan.resources),
         "comparison": asdict(plan.comparison) if plan.comparison is not None else None,
         "repetition": asdict(plan.repetition),
         "validity_requirements": asdict(plan.validity_requirements) if plan.validity_requirements else None,
         "request_parameters": thaw_snapshot(plan.request_parameters),
-        "graph_replay": asdict(plan.graph_replay) if plan.graph_replay is not None else None,
-    }
+        "graph_replay": asdict(plan.graph_replay) if plan.graph_replay is not None else None,}
 
 
 class TrialController:
@@ -91,22 +73,13 @@ class TrialController:
         self.active = True
         stop_source = "scheduler"
         if plan.stop.session_count is None and plan.stop.duration_s is None:
-            plan = replace(
-                plan,
-                stop=StopPlan(
-                    session_count=self.streaming_input.session_count,
-                    on_exhausted="error",
-                ),
-            )
+            plan = replace(plan, stop=StopPlan(session_count=self.streaming_input.session_count,
+                    on_exhausted="error",),)
             stop_source = "selector"
         ordinal = len(self.run.trial_ids)
-        trial = Trial(
-            id=f"{self.run.id}:trial-{ordinal + 1}",
-            name=plan.name,
-            ordinal=ordinal,
+        trial = Trial(id=f"{self.run.id}:trial-{ordinal + 1}", name=plan.name, ordinal=ordinal,
             parameters=_plan_parameters(plan, stop_source=stop_source),
-            metadata=thaw_snapshot(plan.metadata),
-        )
+            metadata=thaw_snapshot(plan.metadata),)
         emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         metrics = close_engine = close_metrics = close_stream = engine = None
         error = None
@@ -114,53 +87,28 @@ class TrialController:
         try:
             async with AsyncExitStack() as resources:
                 try:
-                    payload = await emit(
-                        TRIAL_BEFORE_START,
-                        {
-                            "name": trial.name,
-                            "metadata": dict(trial.metadata),
-                            "request_parameters": deepcopy(
-                                trial.parameters["request_parameters"]
-                            ),
-                        },
-                    )
-                    if (
-                        not isinstance(payload, dict)
-                        or not isinstance(payload["name"], str)
-                        or not payload["name"]
-                    ):
+                    payload = await emit(TRIAL_BEFORE_START, {"name": trial.name,
+                            "metadata": dict(trial.metadata), "request_parameters": deepcopy(
+                                trial.parameters["request_parameters"]),},)
+                    if (not isinstance(payload, dict) or not isinstance(payload["name"], str)
+                        or not payload["name"]):
                         raise TypeError("trial.before_start requires a non-empty name")
                     trial.name = payload["name"]
-                    trial.metadata = require_metadata(
-                        payload["metadata"], event=TRIAL_BEFORE_START
-                    )
-                    request_parameters = require_request_parameters(
-                        payload["request_parameters"]
-                    )
+                    trial.metadata = require_metadata(payload["metadata"], event=TRIAL_BEFORE_START)
+                    request_parameters = require_request_parameters(payload["request_parameters"])
                     if self.run.metadata.get("tool_content") == "text":
                         request_parameters = strip_dataset_tool_fields(request_parameters)
                     trial.parameters["request_parameters"] = request_parameters
                     scheduler = self.ctx.binding("scheduler")
                     assert isinstance(scheduler, StageBinding)
                     trial.metadata["scheduler_plugin"] = scheduler.name
-                    trial.metadata["scheduler_fingerprint"] = hashlib.sha256(
-                        json.dumps(
-                            {
+                    trial.metadata["scheduler_fingerprint"] = hashlib.sha256(json.dumps({
                                 "plugin": scheduler.name,
                                 "settings": thaw_snapshot(scheduler.settings),
-                                "seed": self.ctx.seed,
-                            },
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        ).encode()
-                    ).hexdigest()
-                    effective = EffectiveTrial(
-                        trial.id,
-                        trial.name,
-                        plan,
-                        request_parameters,
-                        trial.metadata,
-                    )
+                                "seed": self.ctx.seed,}, sort_keys=True, separators=(",", ":"),
+                        ).encode()).hexdigest()
+                    effective = EffectiveTrial(trial.id, trial.name, plan, request_parameters,
+                        trial.metadata,)
                     self.run.register_trial(trial)
                     if self.preparation is not None:
                         try:
@@ -178,27 +126,16 @@ class TrialController:
                         trial, seed=self.ctx.seed, replay_plan=plan.graph_replay,
                         initial_graphs=plan.load_profile.max_active_graphs or 0,
                     ) if plan.load_profile.mode == "agentx-replay" else self.streaming_input.session_stream(
-                        trial,
-                        session_count=plan.stop.session_count,
-                        on_exhausted=plan.stop.on_exhausted,
-                    )
+                        trial, session_count=plan.stop.session_count,
+                        on_exhausted=plan.stop.on_exhausted,)
                     close_stream = own(resources, sessions.aclose)
                     metrics = await self.metrics_runtime.open_trial(trial)
                     close_metrics = own(resources, metrics.close)
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
-                    runtime = await self.executor_plugin.create_runtime(
-                        effective.executor_trial(),
-                        ExecutorContext(self.ctx.cancellation),
-                    )
-                    engine = ExecutionEngine(
-                        self.run,
-                        runtime,
-                        metrics,
-                        self.sink,
-                        trial_ctx,
-                        strategy,
-                        resource_concurrency=plan.load_profile.max_concurrency,
-                    )
+                    runtime = await self.executor_plugin.create_runtime(effective.executor_trial(),
+                        ExecutorContext(self.ctx.cancellation),)
+                    engine = ExecutionEngine(self.run, runtime, metrics, self.sink, trial_ctx,
+                        strategy, resource_concurrency=plan.load_profile.max_concurrency,)
                     close_engine = own(resources, engine.close)
                     self.diagnostics = engine.diagnostics
                     ready = await engine.open()
@@ -206,15 +143,8 @@ class TrialController:
                         engine.open_ready_window(plan.resources.ready_capacity)
                         trial.start()
                         await self.sink.write_trial(trial)
-                        await emit(
-                            TRIAL_STARTED,
-                            data={
-                                "name": trial.name,
-                                "parameters": MappingProxyType(
-                                    deepcopy(trial.parameters)
-                                ),
-                            },
-                        )
+                        await emit(TRIAL_STARTED, data={"name": trial.name,
+                                "parameters": MappingProxyType(deepcopy(trial.parameters)),},)
                     execution = TrialExecution(sessions, engine)
                     yield execution
                 except BaseException as exc:
@@ -222,29 +152,14 @@ class TrialController:
                     raise
                 finally:
                     if trial.run_id is not None:
-                        outcome = await self._finish(
-                            trial,
-                            plan,
-                            engine,
-                            metrics,
-                            (close_stream, close_engine),
-                            close_metrics,
-                            error,
-                        )
+                        outcome = await self._finish(trial, plan, engine, metrics,
+                            (close_stream, close_engine), close_metrics, error,)
                         if execution is not None and error is None:
                             execution._outcome = outcome
         finally:
             self.active = False
 
-    async def _finish(
-        self,
-        trial,
-        plan,
-        engine,
-        metrics,
-        execution_resources,
-        close_metrics,
-        error,
+    async def _finish(self, trial, plan, engine, metrics, execution_resources, close_metrics, error,
     ):
         emit = partial(self.ctx.events.emit, stage="scheduler", trial_id=trial.id)
         failure = None if isinstance(error, asyncio.CancelledError) else error
@@ -255,29 +170,16 @@ class TrialController:
                     await close()
                 except BaseException as exc:
                     failure = failure or exc
-        trial.finish(
-            failure_reason=f"{type(failure).__name__}: {failure}" if failure else None,
-            cancellation_reason=(
-                self.ctx.cancellation.reason
+        trial.finish(failure_reason=f"{type(failure).__name__}: {failure}" if failure else None,
+            cancellation_reason=(self.ctx.cancellation.reason
                 if failure is None and self.ctx.cancellation.is_cancelled()
-                else "task_cancelled" if isinstance(error, asyncio.CancelledError) else None
-            ),
-        )
-        scheduling = (
-            engine.scheduling_fact
-            if engine is not None and engine.scheduling_fact is not None
-            else TrialSchedulingFact(
-                termination_reason=(
-                    self.ctx.cancellation.reason
-                    if self.ctx.cancellation.is_cancelled()
-                    else "trial_setup_failed"
-                    if failure is not None
-                    else "scheduler_returned_without_facts"
-                )
-            )
-        )
-        fact = TrialFact(
-            trial.id, trial.status, plan.load_profile, plan.resources,
+                else "task_cancelled" if isinstance(error, asyncio.CancelledError) else None),)
+        scheduling = (engine.scheduling_fact
+            if engine is not None and engine.scheduling_fact is not None else TrialSchedulingFact(
+                termination_reason=(self.ctx.cancellation.reason
+                    if self.ctx.cancellation.is_cancelled() else "trial_setup_failed"
+                    if failure is not None else "scheduler_returned_without_facts")))
+        fact = TrialFact(trial.id, trial.status, plan.load_profile, plan.resources,
             plan.comparison, plan.repetition, scheduling, plan.validity_requirements,
             execution_status="failed" if failure is not None else "cancelled" if self.ctx.cancellation.is_cancelled() or isinstance(error, asyncio.CancelledError) else "succeeded",
         )
@@ -288,15 +190,9 @@ class TrialController:
                 fact = replace(fact, validity=validity)
                 await self.sink.write_metric_points(points)
                 await self.sink.write_metric_points(report.groups)
-                await emit(
-                    METRICS_CALCULATED,
-                    stage="metrics",
-                    data={
+                await emit(METRICS_CALCULATED, stage="metrics", data={
                         "metrics": len({point.metric for point in points}),
-                        "windows": len(trial.measurements.metric_windows),
-                        "points": len(points),
-                    },
-                )
+                        "windows": len(trial.measurements.metric_windows), "points": len(points),},)
             except BaseException as exc:
                 failure = failure or exc
             finally:
@@ -313,16 +209,9 @@ class TrialController:
             await self.sink.write_trial(trial, fact)
             await self.sink.flush()
             self.run.observe_trial(trial)
-            await emit(
-                TRIAL_COMPLETED,
-                data={
-                    "status": trial.status,
-                    "name": trial.name,
-                    "parameters": deepcopy(trial.parameters),
-                    "sessions": trial.session_count,
-                    "turns": trial.turn_count,
-                },
-            )
+            await emit(TRIAL_COMPLETED, data={"status": trial.status, "name": trial.name,
+                    "parameters": deepcopy(trial.parameters), "sessions": trial.session_count,
+                    "turns": trial.turn_count,},)
         except BaseException as exc:
             failure = failure or exc
         if failure is not None and (error is None or isinstance(error, asyncio.CancelledError)):

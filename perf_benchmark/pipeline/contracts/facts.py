@@ -90,9 +90,7 @@ class ComparisonPoint:
             raise ValueError("comparison group_id must not be empty")
         if not self.axis_name:
             raise ValueError("comparison axis_name must not be empty")
-        if isinstance(self.axis_value, bool) or not isinstance(
-            self.axis_value, (int, float, str)
-        ):
+        if isinstance(self.axis_value, bool) or not isinstance(self.axis_value, (int, float, str)):
             raise TypeError("comparison axis_value must be a number or string")
         if isinstance(self.axis_value, float) and not math.isfinite(self.axis_value):
             raise ValueError("comparison axis_value must be finite")
@@ -192,14 +190,8 @@ class TrialSchedulingFact:
     agentx: AgentXReplayFact | None = None
 
     def __post_init__(self) -> None:
-        for name in (
-            "offered_sessions",
-            "admitted_sessions",
-            "completed_sessions",
-            "offered_attempts",
-            "admitted_attempts",
-            "completed_attempts",
-        ):
+        for name in ("offered_sessions", "admitted_sessions", "completed_sessions",
+            "offered_attempts", "admitted_attempts", "completed_attempts",):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")

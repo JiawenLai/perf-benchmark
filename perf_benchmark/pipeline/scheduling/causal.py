@@ -132,14 +132,9 @@ class CausalStrategy(StandardTurnStrategy):
         meta = turn.metadata
         parent = meta.get("parent_correlation_id")
         mode = meta.get("branch_mode")
-        return StickyTurn(
-            str(meta.get("correlation_id") or session.id),
-            index,
-            len(session.turns),
-            str(parent) if parent is not None else None,
-            str(mode) if mode is not None else None,
-            bool(meta.get("has_forks")),
-        )
+        return StickyTurn(str(meta.get("correlation_id") or session.id), index, len(session.turns),
+            str(parent) if parent is not None else None, str(mode) if mode is not None else None,
+            bool(meta.get("has_forks")),)
 
     def next_turn(self, turn, result):
         graph, node = self.graphs[turn.causal.graph_id], turn.causal.node_id

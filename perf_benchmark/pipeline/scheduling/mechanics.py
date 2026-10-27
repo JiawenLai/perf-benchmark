@@ -16,18 +16,9 @@ from typing import cast
 from perf_benchmark.core.models import Session, Turn, thaw_snapshot
 from perf_benchmark.pipeline.context import SchedulerContext
 from perf_benchmark.pipeline.contracts.facts import RampHoldPlan, TrialSchedulingFact, RepetitionPlan, ValidityRequirements
-from perf_benchmark.pipeline.contracts.scheduler import (
-    AttemptTicket as TicketIdentity,
-    NextTurn,
-    SchedulerPlugin,
-    SchedulingStopped,
-    SessionAdmission,
-    StopPlan,
-    TrialExecution,
-    TrialHost,
-    TrialPlan,
-    TurnEligibility,
-)
+from perf_benchmark.pipeline.contracts.scheduler import (AttemptTicket as TicketIdentity, NextTurn,
+    SchedulerPlugin, SchedulingStopped, SessionAdmission, StopPlan, TrialExecution, TrialHost,
+    TrialPlan, TurnEligibility,)
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.contracts.executor import AttemptPlan, AttemptResult
 from perf_benchmark.pipeline.scheduling.scenarios import cancellation_trigger, parse_scenarios, selected
@@ -40,24 +31,11 @@ class SchedulerOverloaded(RuntimeError):
 _DEADLINE_REASONS = frozenset({"duration_elapsed", "load_duration_elapsed"})
 
 
-def parse_common_settings(
-    settings: dict,
-    *,
-    allowed: set[str],
-    open_loop: bool = False,
-) -> dict:
+def parse_common_settings(settings: dict, *, allowed: set[str], open_loop: bool = False,) -> dict:
     if not isinstance(settings, dict):
         raise ValueError("scheduler settings must be an object")
-    common = {
-        "stop", "repetitions", "validity",
-        "on_exhausted",
-        "retry",
-        "cancel",
-        "control",
-        "continue_on_cancel",
-        "retain_partial",
-        "load",
-    }
+    common = {"stop", "repetitions", "validity", "on_exhausted", "retry", "cancel", "control",
+        "continue_on_cancel", "retain_partial", "load",}
     if open_loop:
         common.update({"arrival_distribution", "gamma_shape"})
     unknown = set(settings) - common - allowed
@@ -143,13 +121,9 @@ class RateClock:
         self.first_target = True
 
     def interval_ns(self) -> int:
-        seconds = (
-            1.0 / self.rate
-            if self.distribution == "constant"
+        seconds = (1.0 / self.rate if self.distribution == "constant"
             else self.random.gammavariate(self.gamma_shape, 1.0 / (self.rate * self.gamma_shape))
-            if self.distribution == "gamma"
-            else self.random.expovariate(self.rate)
-        )
+            if self.distribution == "gamma" else self.random.expovariate(self.rate))
         if self.ramp_up_s > 0:
             self.work_seconds += seconds
             duration = self.ramp_up_s
@@ -213,15 +187,8 @@ class AttemptLease:
 
 
 class BoundedAttemptGate:
-    def __init__(
-        self,
-        capacity: int,
-        concurrency: int | None,
-        clock: RateClock | None,
-        deadline_ns: int | None,
-        *,
-        reuse_session_arrival: bool = False,
-    ) -> None:
+    def __init__(self, capacity: int, concurrency: int | None, clock: RateClock | None,
+        deadline_ns: int | None, *, reuse_session_arrival: bool = False,) -> None:
         self.capacity, self.clock, self.deadline_ns = capacity, clock, deadline_ns
         self.reuse_session_arrival = reuse_session_arrival
         self.semaphore = asyncio.Semaphore(concurrency) if concurrency is not None else None
@@ -235,20 +202,15 @@ class BoundedAttemptGate:
     async def offer(self, preset: SessionAdmission | None = None) -> AttemptTicket:
         if self.failure is not None:
             raise SchedulingStopped("attempt_pending_overflow")
-        arrival = (
-            preset
-            if preset is not None and self.reuse_session_arrival
-            else await self.clock.arrive(self.deadline_ns)
-            if self.clock is not None
-            else SessionAdmission(perf_counter_ns(), perf_counter_ns())
-        )
+        arrival = (preset if preset is not None and self.reuse_session_arrival
+            else await self.clock.arrive(self.deadline_ns) if self.clock is not None
+            else SessionAdmission(perf_counter_ns(), perf_counter_ns()))
         if self.deadline_ns is not None and arrival.offered_ns >= self.deadline_ns:
             raise SchedulingStopped("duration_elapsed")
         async with self.changed:
             if len(self.queue) >= self.capacity:
                 self.failure = SchedulerOverloaded(
-                    f"Attempt pending queue exceeded max_pending_requests={self.capacity}"
-                )
+                    f"Attempt pending queue exceeded max_pending_requests={self.capacity}")
                 self.failed.set()
                 self.changed.notify_all()
                 raise SchedulingStopped("attempt_pending_overflow")
@@ -270,13 +232,8 @@ class BoundedAttemptGate:
         if self.semaphore is not None:
             await self.semaphore.acquire()
         self.admitted += 1
-        return AttemptLease(
-            ticket.target_ns,
-            ticket.offered_ns,
-            perf_counter_ns(),
-            self.semaphore,
-            self._completed,
-        )
+        return AttemptLease(ticket.target_ns, ticket.offered_ns, perf_counter_ns(), self.semaphore,
+            self._completed,)
 
     async def cancel(self, ticket: TicketIdentity) -> None:
         ticket = cast(AttemptTicket, ticket)
@@ -295,11 +252,8 @@ class StandardTurnStrategy:
     def __init__(self, settings: Mapping[str, object], plan: TrialPlan, started_ns: int,
                  *, seed: int, reuse_session_arrival: bool):
         self.settings, self.plan = settings, plan
-        self.deadline_ns = (
-            started_ns + int(plan.stop.duration_s * 1e9)
-            if plan.stop.duration_s is not None
-            else None
-        )
+        self.deadline_ns = (started_ns + int(plan.stop.duration_s * 1e9)
+            if plan.stop.duration_s is not None else None)
         self.hard_deadline_ns = self.deadline_ns
         self.deadline_reason = "duration_elapsed"
         self.seed = seed
@@ -312,26 +266,15 @@ class StandardTurnStrategy:
         rampup = profile.load.ramp_up_s if profile.load is not None else 0.0
         self.session_clock = (
             RateClock(session_rate, distribution, seed + 1, started_ns=started_ns, gamma_shape=gamma_shape,
-                      ramp_up_s=rampup)
-            if session_rate is not None
-            else None
-        )
-        request_clock = (
-            self.session_clock
-            if reuse_session_arrival
+                      ramp_up_s=rampup) if session_rate is not None else None)
+        request_clock = (self.session_clock if reuse_session_arrival
             else RateClock(request_rate, distribution, seed + 2, started_ns=started_ns,
-                           gamma_shape=gamma_shape, ramp_up_s=rampup)
-            if request_rate is not None
-            else None
-        )
-        self.attempts = BoundedAttemptGate(
-            plan.resources.max_pending_requests,
+                           gamma_shape=gamma_shape, ramp_up_s=rampup) if request_rate is not None
+            else None)
+        self.attempts = BoundedAttemptGate(plan.resources.max_pending_requests,
             1 if profile.load is not None and profile.load.ramp_up_s > 0 and profile.target_concurrency is not None
-            else plan.load_profile.max_concurrency,
-            request_clock,
-            self.deadline_ns,
-            reuse_session_arrival=reuse_session_arrival,
-        )
+            else plan.load_profile.max_concurrency, request_clock, self.deadline_ns,
+            reuse_session_arrival=reuse_session_arrival,)
         self.ramp_handle: asyncio.TimerHandle | None = None
         self.ramp_started_ns = started_ns
         self.ramp_opened = 1
@@ -401,22 +344,16 @@ class StandardTurnStrategy:
     def retry_delay(self, turn: Turn, result: AttemptResult, *, session_ordinal: int) -> float | None:
         retry = self.settings["retry"]
         assert isinstance(retry, Mapping)
-        return (
-            float(retry["delay_s"])
-            if result.status in retry["on_status"]
-            and (result.status == "succeeded" or result.retryable)
-            and result.recoverable
-            and result.fatal_error is None
-            and result.attempt < retry["max_attempts"]
-            and selected(retry, turn, result.attempt, "retry", session_ordinal, self.seed)
-            else None
+        return (float(retry["delay_s"]) if result.status in retry["on_status"]
+            and (result.status == "succeeded" or result.retryable) and result.recoverable
+            and result.fatal_error is None and result.attempt < retry["max_attempts"]
+            and selected(retry, turn, result.attempt, "retry", session_ordinal, self.seed) else None
         )
 
     async def run_turn(self, turn: Turn, control) -> AttemptResult | None:
         result = await control.send()
         while result is not None and (delay := self.retry_delay(
-            turn, result, session_ordinal=control.session_ordinal,
-        )) is not None:
+            turn, result, session_ordinal=control.session_ordinal,)) is not None:
             if self.deadline_ns is not None:
                 remaining = max(0.0, (self.deadline_ns - perf_counter_ns()) / 1e9)
                 if delay >= remaining:
@@ -434,8 +371,7 @@ class StandardTurnStrategy:
         if self.deadline_ns is not None and perf_counter_ns() >= self.deadline_ns:
             return NextTurn(False, cancel_reason=self.deadline_reason)
         proceed = result.status == "succeeded" or (
-            result.status == "cancelled" and bool(self.settings["continue_on_cancel"])
-        )
+            result.status == "cancelled" and bool(self.settings["continue_on_cancel"]))
         return NextTurn(proceed, bool(self.settings["retain_partial"]))
 
     def demand_limited(self) -> bool:
@@ -443,21 +379,13 @@ class StandardTurnStrategy:
         return any(clock is not None and clock.late_arrivals for clock in clocks)
 
 
-async def run_workload(
-    execution: TrialExecution,
-    strategy: StandardTurnStrategy,
-    plan: TrialPlan,
-    ctx: SchedulerContext,
-    *,
-    expected_turns: int | None,
-) -> None:
+async def run_workload(execution: TrialExecution, strategy: StandardTurnStrategy, plan: TrialPlan,
+    ctx: SchedulerContext, *, expected_turns: int | None,) -> None:
     active_limit = plan.load_profile.max_active_sessions
     pending_limit = plan.resources.max_pending_sessions
-    open_loop = (
-        plan.load_profile.target_session_rate is not None
+    open_loop = (plan.load_profile.target_session_rate is not None
         or plan.load_profile.target_request_rate is not None
-        or plan.load_profile.arrival_distribution == "timeline"
-    )
+        or plan.load_profile.arrival_distribution == "timeline")
     offering_started_ns = perf_counter_ns()
     if plan.load_profile.load is not None:
         execution.runner.record_load_started(offering_started_ns)
@@ -486,12 +414,9 @@ async def run_workload(
                     termination_reason = strategy.deadline_reason
                     break
                 if not session.turns or (
-                    expected_turns is not None and len(session.turns) != expected_turns
-                ):
-                    raise ValueError(
-                        f"{plan.load_profile.mode} received a Session with "
-                        f"{len(session.turns)} Turns; expected {expected_turns or 'at least 1'}"
-                    )
+                    expected_turns is not None and len(session.turns) != expected_turns):
+                    raise ValueError(f"{plan.load_profile.mode} received a Session with "
+                        f"{len(session.turns)} Turns; expected {expected_turns or 'at least 1'}")
                 admission = await strategy.offer_session(session)
                 try:
                     queue.put_nowait((session, admission))
@@ -499,21 +424,16 @@ async def run_workload(
                     if not open_loop:
                         await queue.put((session, admission))
                     else:
-                        producer_failure = SchedulerOverloaded(
-                            "Session pending queue exceeded "
-                            f"max_pending_sessions={pending_limit}"
-                        )
+                        producer_failure = SchedulerOverloaded("Session pending queue exceeded "
+                            f"max_pending_sessions={pending_limit}")
                         termination_reason = "session_pending_overflow"
                         break
                 offered_sessions += 1
                 execution.runner.record_queue("session_pending", queue.qsize())
             else:
                 demand_exhausted = True
-                termination_reason = (
-                    "session_count_reached"
-                    if plan.stop.session_count is not None
-                    else "source_exhausted"
-                )
+                termination_reason = ("session_count_reached" if plan.stop.session_count is not None
+                    else "source_exhausted")
         except asyncio.CancelledError:
             if ctx.cancellation.is_cancelled():
                 termination_reason = ctx.cancellation.reason
@@ -528,8 +448,7 @@ async def run_workload(
                 raise
         except SchedulingStopped as exc:
             termination_reason = (
-                strategy.deadline_reason if exc.reason == "duration_elapsed" else exc.reason
-            )
+                strategy.deadline_reason if exc.reason == "duration_elapsed" else exc.reason)
         except BaseException as exc:
             producer_failure = exc
         finally:
@@ -631,10 +550,8 @@ async def run_workload(
             await finish_task(asyncio.gather(*guards, return_exceptions=True))
         finally:
             drain_ms = (perf_counter_ns() - producer_done_ns) / 1e6 if producer_done_ns else 0.0
-            execution.runner.record_scheduling(
-                TrialSchedulingFact(
-                    offered_sessions=offered_sessions,
-                    admitted_sessions=admitted_sessions,
+            execution.runner.record_scheduling(TrialSchedulingFact(
+                    offered_sessions=offered_sessions, admitted_sessions=admitted_sessions,
                     completed_sessions=completed_sessions,
                     offered_attempts=strategy.attempts.offered,
                     admitted_attempts=strategy.attempts.admitted,
@@ -643,14 +560,9 @@ async def run_workload(
                     session_offering_finished_ns=min(producer_done_ns, strategy.deadline_ns) if producer_done_ns and strategy.deadline_ns else producer_done_ns,
                     request_offering_finished_ns=(strategy.deadline_ns if strategy.deadline_ns is not None and (termination_reason in _DEADLINE_REASONS or load_completed)
                                                    else strategy.attempts.last_offered_ns + 1 if strategy.attempts.last_offered_ns is not None else None),
-                    drain_duration_ms=drain_ms,
-                    demand_limited=strategy.demand_limited(),
-                    demand_exhausted=demand_exhausted,
-                    termination_reason=termination_reason,
-                    offering_stopped_ns=producer_done_ns,
-                    load_completed=load_completed,
-                )
-            )
+                    drain_duration_ms=drain_ms, demand_limited=strategy.demand_limited(),
+                    demand_exhausted=demand_exhausted, termination_reason=termination_reason,
+                    offering_stopped_ns=producer_done_ns, load_completed=load_completed,))
     failure = failure or producer_failure or strategy.attempts.failure
     if failure is not None:
         raise failure
