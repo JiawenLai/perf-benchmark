@@ -16,6 +16,7 @@ from perf_benchmark.pipeline.contracts.facts import (
 )
 from perf_benchmark.pipeline.results.measurement import OccupancyFact, TurnFact
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 
 
 def _output_samples(row):
@@ -122,7 +123,7 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
         )
         points = sorted(report.points, key=lambda p: (p.window, p.metric, p.statistic))
         expected = [
-            ["standard-window-v12" if value == "standard-window-v3" else value for value in row]
+            [FORMULA_VERSION if value == "standard-window-v3" else value for value in row]
             for row in fixture["points"]
             if row[3] != "session_arrival_rate"
         ]

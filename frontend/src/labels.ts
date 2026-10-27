@@ -192,6 +192,7 @@ const reasons: Record<string, string> = {
   no_output_events: "未收到有效输出，无法计算",
   unbounded_by_scheduler: "本轮未设置并发上限，无法划定稳定并发时段",
   unknown: "未取得相关信息",
+  measurement_window_unavailable: "没有可用的测量窗口",
   prefix_cache_not_configured: "未配置 vLLM prefix cache 观测",
   prefix_cache_endpoint_missing: "服务未提供 /metrics",
   prefix_cache_metrics_http_failed: "抓取 /metrics 失败",

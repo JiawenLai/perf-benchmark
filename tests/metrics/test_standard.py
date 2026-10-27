@@ -26,6 +26,7 @@ from perf_benchmark.pipeline.contracts.facts import (
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.plugins.metrics.standard import StandardMetrics, parse_settings
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 from perf_benchmark.plugins.metrics.standard.distributions import (
     repetition_statistics,
 )
@@ -211,7 +212,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
     assert per_gpu.value is None
     assert overall[("itl", "p50")].value == 20.0
     assert overall[("itl", "p50")].source == "protocol_output_event"
-    assert overall[("itl", "p50")].formula_version == "standard-window-v12"
+    assert overall[("itl", "p50")].formula_version == FORMULA_VERSION
     assert overall[("e2e", "p50")].value == 0.35
     assert overall[("time_to_last_output", "p50")].value == 300.0
     assert overall[("response_drain", "p50")].value == 50.0
@@ -223,7 +224,7 @@ async def test_standard_metrics_builds_complete_five_window_matrix(
         assert missing.availability == "unavailable"
         assert missing.unavailable_reason == "prefix_cache_not_configured"
         assert missing.value is None
-        assert missing.formula_version == "standard-window-v12"
+        assert missing.formula_version == FORMULA_VERSION
     for window in trial.measurements.metric_windows:
         if window.window.startswith("timeline:") or window.availability != "available":
             continue

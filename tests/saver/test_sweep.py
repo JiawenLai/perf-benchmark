@@ -9,6 +9,7 @@ import pytest
 from perf_benchmark.core.models import Run, freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloRule, SloCheck, TrialValidity
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 from perf_benchmark.plugins.exporter.console import ConsoleExporter
 from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
 
@@ -41,7 +42,7 @@ async def test_search_evidence_roundtrips_through_sqlite_changes_and_report(tmp_
         page = reader.read_updates()
         changes = [c.record for c in page.updates if isinstance(c.record, SweepRecord)]
         assert changes == [definition, probe, final]
-        assert page.measurement_contract == "standard-window-v12"
+        assert page.measurement_contract == FORMULA_VERSION
         output = StringIO()
         await ConsoleExporter({}, console=Console(file=output, width=200)).export(run.id, reader, stage_context("exporter"))
         text = output.getvalue()

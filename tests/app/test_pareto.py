@@ -8,12 +8,13 @@ from perf_benchmark.app.pareto import Y_METRIC, pareto_chart
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
 from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 
 
 def _metric(statistic, value):
     return {
         "unit": "tok/s",
-        "formula_version": "standard-window-v12",
+        "formula_version": FORMULA_VERSION,
         "availability": "available",
         "unavailable_reason": None,
         "source": "test",

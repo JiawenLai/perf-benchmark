@@ -1,5 +1,7 @@
 """Prefix-cache window reasons stay unavailable and do not invent a zero delta."""
 
+from pathlib import Path
+
 from perf_benchmark.integrations.prefix_cache_observation import (
     NOT_CONFIGURED,
     OVERALL_ONLY,
@@ -9,6 +11,25 @@ from perf_benchmark.integrations.prefix_cache_observation import (
     finish_prefix_cache,
 )
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
+
+_PUBLISHED_REASONS = (
+    "measurement_window_unavailable",
+    NOT_CONFIGURED,
+    "prefix_cache_endpoint_missing",
+    "prefix_cache_metrics_http_failed",
+    "prefix_cache_parse_failed",
+    "prefix_cache_baseline_missing",
+    "prefix_cache_window_sample_missing",
+    "prefix_cache_legacy_block_counters",
+    "prefix_cache_series_mismatch",
+    "prefix_cache_counter_reset",
+    "prefix_cache_hits_without_queries",
+    "prefix_cache_counters_missing",
+    "prefix_cache_observation_failed",
+    ZERO_QUERIES,
+    OVERALL_ONLY,
+)
 
 
 def _exposition(queries, hits, family="vllm:prefix_cache"):
@@ -45,7 +66,7 @@ def test_measured_window_uses_library_keys_and_zero_queries_have_no_rate():
     assert rate.availability == "unavailable"
     assert rate.unavailable_reason == ZERO_QUERIES
     assert rate.value is None
-    assert rate.formula_version == "standard-window-v12"
+    assert rate.formula_version == FORMULA_VERSION
 
 
 def test_counter_failures_stay_unavailable_without_a_zero_delta():
@@ -80,3 +101,13 @@ def test_unconfigured_and_non_overall_windows_do_not_publish_a_delta():
     points = _backend(None)._prefix_cache_points("trial", "last30s")
     assert {point.unavailable_reason for point in points} == {OVERALL_ONLY}
     assert {point.value for point in points} == {None}
+
+
+def test_published_reasons_have_frontend_labels():
+    text = Path(__file__).resolve().parents[2].joinpath("frontend/src/labels.ts").read_text(
+        encoding="utf-8",
+    )
+    start = text.index("const reasons: Record<string, string> = {")
+    block = text[start:text.index("};", start)]
+    missing = [reason for reason in _PUBLISHED_REASONS if f"{reason}:" not in block]
+    assert missing == []

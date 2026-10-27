@@ -14,6 +14,7 @@ from perf_benchmark.pipeline.contracts.results import (
     ScalarMetricRecord, SessionResultRecord, TurnResultRecord,
 )
 from perf_benchmark.pipeline.results.saver import SaverRuntime, _snapshot, _trial_records
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 from perf_benchmark.plugins.saver import sqlite as sqlite_saver
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 from perf_benchmark.plugins.saver.sqlite import archive
@@ -58,7 +59,7 @@ def _association(tmp_path):
 def _latency(value, unit):
     return ScalarMetricRecord(
         unit=unit, availability="available", unavailable_reason=None, source="stored",
-        formula_version="standard-window-v12", statistics={"value": value},
+        formula_version=FORMULA_VERSION, statistics={"value": value},
     )
 
 

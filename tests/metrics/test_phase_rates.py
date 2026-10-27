@@ -22,6 +22,7 @@ from perf_benchmark.pipeline.contracts.facts import (
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.plugins.metrics.standard import StandardMetrics
+from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
 from perf_benchmark.plugins.metrics.standard.phase_rates import (
     PhaseSeries,
     classify_phases,
@@ -253,7 +254,7 @@ async def test_backend_locks_sparse_overlap_and_credit_gap(stage_context):
         assert point.availability == "available"
         assert point.unit == "tok/s"
         assert point.source == "time_weighted_phase"
-        assert point.formula_version == "standard-window-v12"
+        assert point.formula_version == FORMULA_VERSION
         assert point.value == pytest.approx(expected)
 
     # Record means stay the per-request average. Overlap makes Active larger.
