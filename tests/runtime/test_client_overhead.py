@@ -12,6 +12,35 @@ from benchmarks import client_overhead
 from benchmarks.client_overhead import annotate, calibrate, main, strip_overhead
 
 
+def test_client_intervals_read_received_ns_not_the_following_field():
+    started = 1_000_000_000
+    # Index 1 is a 100 ms decoy. Using it as the clock would report TTFT 150 ms.
+    samples = tuple(
+        (started + int((50 + index * 10) * 1e6), started + int((150 + index * 10) * 1e6), 1)
+        for index in range(4)
+    )
+    parsed = client_overhead._client_intervals(SimpleNamespace(
+        status="succeeded",
+        started_ns=started,
+        usage={"completion_tokens": 4},
+        samples=samples,
+    ))
+    assert parsed == (50.0, [10.0, 10.0, 10.0])
+
+
+def test_client_intervals_reject_a_row_that_is_not_the_received_ns_triple():
+    started = 1_000_000_000
+    base = dict(status="succeeded", started_ns=started, usage={"completion_tokens": 4})
+    short = client_overhead._client_intervals(SimpleNamespace(
+        **base, samples=[(started, 1)] * 4,
+    ))
+    assert short == "content sample must be a received_ns, delta_chars, output_components triple"
+    wrong_clock = client_overhead._client_intervals(SimpleNamespace(
+        **base, samples=[("not-a-timestamp", 1, 1)] * 4,
+    ))
+    assert wrong_clock == "content sample index 0 is not an integer received_ns"
+
+
 def test_strip_overhead_annotates_without_replacing_the_measured_value():
     annotated = strip_overhead(78.0, 28.0)
     assert annotated["measured_ms"] == 78.0
@@ -66,12 +95,79 @@ async def test_calibration_records_complete_measurements(concurrency, requests):
         assert level["client_ms"][metric]["min_ms"] >= 0, details
     assert level["annotation"]["ttft"]["stripped_ms"]["p50_ms"] == pytest.approx(50.0)
     assert level["annotation"]["ttft"]["formal_metric"] == "unchanged"
+    assert report["kind"] == "client-overhead-calibration-v2"
     assert report["formal_metrics"] == "unchanged"
+    assert report["reference"]["mean_ttft_error_ms"] == {"python": 294.42, "rust": 28.08}
+    assert "p50 acceptance threshold" in report["improvement_path"]
+    assert "does not claim that host root cause is fixed" in report["improvement_path"]
     phases = level["ttft_phase_ms"]
     assert phases["request_start_to_mock_origin"]["n"] == requests
     assert phases["first_emit_marker_to_client_read"]["n"] == requests
     paired = level["client_overhead_vs_server_emit_ms"]["ttft"]["mean_ms"]
     assert sum(phase["mean_ms"] for phase in phases.values()) == pytest.approx(paired)
+
+
+async def test_malformed_content_sample_counts_as_request_failure(monkeypatch):
+    ledger = client_overhead._Ledger()
+    started_ns = 1_000_000_000
+
+    async def wave(trial, url, count, concurrency, ids):
+        results = []
+        for index in range(count):
+            request_id = next(ids)
+            ledger.add(request_id, started_ns, [50.0, 60.0, 70.0, 80.0])
+            if index == 0:
+                samples = [(started_ns + 50_000_000, 1)] * 4
+            else:
+                samples = [
+                    (started_ns + int((50 + offset * 10) * 1e6), 1, 1) for offset in range(4)
+                ]
+            results.append((request_id, SimpleNamespace(
+                status="succeeded",
+                started_ns=started_ns,
+                usage={"completion_tokens": 4},
+                samples=samples,
+            )))
+        return results
+
+    monkeypatch.setattr(client_overhead, "_wave", wave)
+    level = await client_overhead.measure_level(None, "unused", ledger, 1, 2, map(str, count()))
+    assert level["failed"] == 1
+    assert level["failure_samples"] == [
+        "1: content sample must be a received_ns, delta_chars, output_components triple",
+    ]
+    assert level["client_ms"]["ttft"]["p50_ms"] == pytest.approx(50.0)
+    assert level["client_ms"]["itl"]["p50_ms"] == pytest.approx(10.0)
+    assert not level["performance_gate"]["passed"]
+    assert level["annotation"]["ttft"]["formal_metric"] == "unchanged"
+    assert level["annotation"]["ttft"]["availability"] == "estimated"
+
+
+async def test_connections_seen_excludes_accepts_from_earlier_levels(monkeypatch):
+    ledger = client_overhead._Ledger()
+    ledger.add_connection()
+    ledger.add_connection()
+    started_ns = 1_000_000_000
+
+    async def wave(trial, url, count, concurrency, ids):
+        ledger.add_connection()
+        results = []
+        for _ in range(count):
+            request_id = next(ids)
+            ledger.add(request_id, started_ns, [50.0, 60.0, 70.0, 80.0])
+            results.append((request_id, SimpleNamespace(
+                status="succeeded",
+                started_ns=started_ns,
+                usage={"completion_tokens": 4},
+                samples=[(started_ns + int((50 + offset * 10) * 1e6), 1, 1) for offset in range(4)],
+            )))
+        return results
+
+    monkeypatch.setattr(client_overhead, "_wave", wave)
+    level = await client_overhead.measure_level(None, "unused", ledger, 1, 2, map(str, count()))
+    assert level["server"]["connections_seen"] == 2
+    assert level["server"]["requests"] == 2
+    assert level["failed"] == 0
 
 
 @pytest.mark.parametrize("with_failure", [False, True])

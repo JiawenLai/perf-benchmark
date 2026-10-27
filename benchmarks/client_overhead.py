@@ -10,8 +10,11 @@ The 1 ms C1 and 28 ms C1000 limits are local p50 performance budgets. They are
 not timing-formula tolerances or portable guarantees for every development host.
 The cited upstream experiment reports mean TTFT errors of 294.42 ms for Python
 and 28.08 ms for Rust under a different workload; those means do not define our
-p50 TTFT or ITL limits. Real-time acceptance is opt-in through the existing
-PERF_BENCHMARK_PERFORMANCE_GUARDRAILS test entry point.
+p50 TTFT or ITL limits. A budget miss, including an unfixed host IP-delivery
+stall, is not a formal-clock or formula failure, and this report does not claim
+that host root cause is fixed. Real-time acceptance stays opt-in through
+PERF_BENCHMARK_PERFORMANCE_GUARDRAILS. Client intervals read sample index 0 as
+received_ns on the unified (received_ns, delta_chars, output_components) row.
 
     uv run python -m benchmarks.client_overhead
     uv run python -m benchmarks.client_overhead --concurrency 1
@@ -36,6 +39,9 @@ from time import perf_counter_ns
 SCHEDULE_TTFT_MS = 50.0
 SCHEDULE_ITL_MS = 10.0
 CONTENT_EVENTS = 4
+# Post-#69 unified output row. Index 0 is the read clock; index 1 is not.
+_RECEIVED_NS_INDEX = 0
+_OUTPUT_SAMPLE_WIDTH = 3
 CONCURRENCY_1_ERROR_LIMIT_MS = 1.0
 _SPIN_WINDOW_NS = 2_000_000
 # Keep the existing local budgets; external mean TTFT measurements are not limits.
@@ -188,6 +194,10 @@ class _Ledger:
         with self._lock:
             self.connections += 1
 
+    def connections_accepted(self) -> int:
+        with self._lock:
+            return self.connections
+
     def add(self, request_id: str, origin_ns: int, emits_ms: Sequence[float]) -> None:
         with self._lock:
             self.by_id[request_id] = origin_ns, list(emits_ms)
@@ -258,18 +268,19 @@ class _Mock:
                 conn.sock.shutdown(socket.SHUT_WR)
             except OSError:
                 pass
-        timed_out = self._thread.is_alive()
+        thread_stuck = self._thread.is_alive()
+        recv_timed_out = False
         unexpected_data = False
         for conn in connections:
             remaining = (deadline - perf_counter_ns()) / 1e9
             if remaining <= 0:
-                timed_out = True
+                recv_timed_out = True
             else:
                 try:
                     conn.sock.settimeout(remaining)
                     unexpected_data |= bool(conn.sock.recv(1))
                 except TimeoutError:
-                    timed_out = True
+                    recv_timed_out = True
                 except OSError:
                     pass
             self._drop(conn)
@@ -280,8 +291,17 @@ class _Mock:
                 pass
             sock.close()
         self._sel.close()
-        if timed_out or unexpected_data:
-            raise RuntimeError("calibration peer did not finish its TCP shutdown")
+        if thread_stuck or recv_timed_out or unexpected_data:
+            reasons = []
+            if thread_stuck:
+                reasons.append("mock thread still running")
+            if recv_timed_out:
+                reasons.append("timed out waiting for peer EOF")
+            if unexpected_data:
+                reasons.append("unexpected bytes during peer shutdown")
+            raise RuntimeError(
+                "calibration peer did not finish its TCP shutdown: " + "; ".join(reasons)
+            )
 
     def _run(self) -> None:
         while True:
@@ -570,14 +590,32 @@ async def _wave(trial, url: str, count: int, concurrency: int, ids: Iterator[str
     return await asyncio.gather(*(once(request_id) for request_id in request_ids))
 
 
+def _received_ns(sample: object) -> int | str:
+    """Read the post-#69 clock. Index 0 is received_ns; index 1 is delta_chars."""
+    if isinstance(sample, (str, bytes)) or not isinstance(sample, Sequence):
+        return "content sample must be a received_ns, delta_chars, output_components triple"
+    if len(sample) != _OUTPUT_SAMPLE_WIDTH:
+        return "content sample must be a received_ns, delta_chars, output_components triple"
+    received = sample[_RECEIVED_NS_INDEX]
+    if isinstance(received, bool) or not isinstance(received, int):
+        return "content sample index 0 is not an integer received_ns"
+    return received
+
+
 def _client_intervals(result) -> tuple[float, list[float]] | str:
     if result.status != "succeeded" or result.started_ns is None:
         return result.error or result.status
     if len(result.samples) != CONTENT_EVENTS:
         return f"expected {CONTENT_EVENTS} content events, got {len(result.samples)}"
-    if result.usage.get("completion_tokens") != CONTENT_EVENTS:
+    usage = result.usage
+    if not isinstance(usage, Mapping) or usage.get("completion_tokens") != CONTENT_EVENTS:
         return "usage completion_tokens does not match the mock schedule"
-    times = [sample[0] for sample in result.samples]
+    times: list[int] = []
+    for sample in result.samples:
+        received = _received_ns(sample)
+        if isinstance(received, str):
+            return received
+        times.append(received)
     ttft = (times[0] - result.started_ns) / 1e6
     intervals = [(right - left) / 1e6 for left, right in zip(times, times[1:])]
     return ttft, intervals
@@ -627,6 +665,7 @@ async def measure_level(
 ) -> dict[str, object]:
     if concurrency < 1 or requests < 1:
         raise ValueError("concurrency and requests must be positive")
+    connections_before = ledger.connections_accepted()
     await _wave(trial, url, concurrency, concurrency, ids)
     ledger.take()
     results = await _wave(trial, url, requests, concurrency, ids)
@@ -644,15 +683,16 @@ async def measure_level(
         parsed = _client_intervals(result)
         server_record = server_by_id.get(request_id)
         if isinstance(parsed, str):
-            failures.append(parsed)
+            failures.append(f"{request_id}: {parsed}")
             continue
         if server_record is None or len(server_record[1]) != CONTENT_EVENTS:
-            failures.append("mock did not record an emit time for the request")
+            failures.append(f"{request_id}: mock did not record an emit time for the request")
             continue
         origin_ns, emits = server_record
         client_ttft, client_itl = parsed
+        received_ns = result.samples[0][_RECEIVED_NS_INDEX]
         before_origin.append((origin_ns - result.started_ns) / 1e6)
-        after_emit_marker.append((result.samples[0][0] - origin_ns) / 1e6 - emits[0])
+        after_emit_marker.append((received_ns - origin_ns) / 1e6 - emits[0])
         server_gaps = _intervals(emits)
         ttft.append(client_ttft)
         itl.extend(client_itl)
@@ -666,7 +706,10 @@ async def measure_level(
         "warmup_requests": concurrency,
         "failed": len(failures),
         "failure_samples": failures[:8],
-        "server": {"requests": len(server_by_id), "connections_seen": connections},
+        "server": {
+            "requests": len(server_by_id),
+            "connections_seen": connections - connections_before,
+        },
     }
     if not ttft or not itl or not server_ttft or not server_itl:
         level["performance_gate"] = _performance_gate(concurrency, None, None, len(failures) or 1)
@@ -750,7 +793,10 @@ async def calibrate(concurrencies: Sequence[int], requests: int | None = None) -
             "The upstream mean TTFT reference is not a p50 acceptance threshold. "
             "p99 fields keep the tail. "
             "The gap includes connection setup, request delivery/dispatch and client reads; "
-            "paired server emits do not isolate server dispatch waiting. No formula is changed."
+            "paired server emits do not isolate server dispatch waiting. No formula is changed. "
+            "A local budget miss, including an unfixed host IP-delivery stall, is not a "
+            "formal-clock or formula failure, and this report does not claim that host "
+            "root cause is fixed."
         ),
         "levels": levels,
         "performance_passed": all(bool(level["performance_gate"]["passed"]) for level in levels),

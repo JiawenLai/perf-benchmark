@@ -64,6 +64,14 @@ PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest -s tests/performance/test_
 报告的是 C1000 **平均 TTFT 误差**：Python 为 294.42 ms，Rust 为 28.08 ms；并非 Python 28 ms、
 Rust 0.15 ms。该实验使用 4 核 x86_64 Linux VM、输出长度 100，与本地 4 个内容事件的 Mock 不同。
 这些均值只作为带来源的实验参考，不用于定义本地 p50 TTFT 或 ITL 门槛，也不宣称同条件胜出。
+本地预算未通过只表示该 p50 预算未满足。开发主机上尚未修复的 IP 交付等待见
+[问题记录](../docs/c1000-latency-issue-2026-10-21.md)；它不改写正式 TTFT/ITL/TPOT/E2E，
+本校准也不声称该主机根因已经修复。
+
+客户端间隔使用统一输出行的 index 0（`received_ns`）。行形状是
+`(received_ns, delta_chars, output_components)`，index 1 的 `delta_chars` 不是时钟。
+不符合该形状的样本记入带请求 id 的 `failure_samples`，不改写其他请求的实测值。
+`server.connections_seen` 只计当前级别从 warmup 开始新接受的连接，不含更早级别。
 
 校准命令可以独立保存完整报告，正式 TTFT/ITL/E2E 不作校准扣减：
 
