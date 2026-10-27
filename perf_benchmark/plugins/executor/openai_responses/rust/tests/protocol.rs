@@ -1,8 +1,8 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
 use perf_rusthttp::{
-    sse::Framer, Command, DecodedFrame, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_REFUSAL,
-    OUTPUT_TOOL,
+    sse::Framer, Command, DecodeError, DecodedFrame, OUTPUT_CONTENT, OUTPUT_REASONING,
+    OUTPUT_REFUSAL, OUTPUT_TOOL,
 };
 fn row(frame: DecodedFrame, at: i64) -> Option<[i64; 3]> {
     (frame.output_components != 0).then(|| [at, frame.delta_chars.max(0), frame.output_components])
@@ -222,4 +222,124 @@ fn reasoning_tool_and_refusal_deltas_are_samples_without_double_counting() {
     assert!(events.is_empty());
     let (content, _) = decoder.finish("cancelled");
     assert_eq!(content.chars, 0);
+}
+
+fn reasoning_stream_sample() -> Vec<serde_json::Value> {
+    serde_json::from_str(include_str!(
+        "../../../../../../examples/protocol/samples/responses-reasoning-stream.json"
+    ))
+    .unwrap()
+}
+
+fn feed_sse(
+    decoder: &mut dyn perf_rusthttp::Decoder,
+    events: &[serde_json::Value],
+) -> Vec<DecodedFrame> {
+    let mut bytes = Vec::new();
+    for event in events {
+        bytes.extend_from_slice(b"data: ");
+        bytes.extend(serde_json::to_vec(event).unwrap());
+        bytes.extend_from_slice(b"\n\n");
+    }
+    let mut framer = Framer::default();
+    let mut frames = Vec::new();
+    for byte in bytes {
+        if let Some(payload) = framer.push(byte).unwrap() {
+            frames.push(decoder.feed(payload.as_bytes(), true).unwrap());
+        }
+    }
+    frames
+}
+
+#[test]
+fn responses_reasoning_stream_golden_smoke() {
+    // Offline golden from examples/protocol/samples/responses-reasoning-stream.json,
+    // replayed as SSE data frames into the Rust openai-responses decoder.
+    // Aligned with vLLM #59489: reasoning deltas are timing samples (including ""),
+    // done/snapshot events do not add samples, and finish("succeeded") without
+    // response.completed / response.incomplete is Incomplete.
+    let events = reasoning_stream_sample();
+    assert!(events.len() > 1);
+    assert_eq!(events.last().unwrap()["type"], "response.completed");
+    let mut decoder = decoder::create(&Command::default());
+    let frames = feed_sse(&mut *decoder, &events);
+    assert_eq!(frames.len(), events.len());
+    let mut reasoning = 0;
+    let mut content = 0;
+    for (event, frame) in events.iter().zip(&frames) {
+        match event["type"].as_str().unwrap() {
+            "response.reasoning_text.delta" => {
+                let chars = event["delta"].as_str().unwrap().chars().count() as i64;
+                assert_eq!(*frame, decoder::frame(OUTPUT_REASONING, chars, false));
+                assert_eq!(row(*frame, 1), Some([1, chars, OUTPUT_REASONING]));
+                reasoning += 1;
+            }
+            "response.output_text.delta" => {
+                let chars = event["delta"].as_str().unwrap().chars().count() as i64;
+                assert_eq!(*frame, decoder::frame(OUTPUT_CONTENT, chars, false));
+                assert_eq!(row(*frame, 1), Some([1, chars, OUTPUT_CONTENT]));
+                content += 1;
+            }
+            "response.completed" => {
+                assert_eq!(*frame, decoder::frame(0, 0, true));
+                assert!(row(*frame, 1).is_none());
+            }
+            _ => {
+                assert_eq!(*frame, decoder::frame(0, 0, false), "{}", event["type"]);
+                assert!(row(*frame, 1).is_none(), "{}", event["type"]);
+            }
+        }
+    }
+    assert!(reasoning >= 1 && content >= 1);
+    let (body, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(body.chars, 2);
+    assert_eq!(body.finish, "completed");
+    assert_eq!(body.usage["prompt_tokens"], 11);
+    assert_eq!(body.usage["completion_tokens"], 8);
+    assert_eq!(body.usage["total_tokens"], 19);
+    assert_eq!(body.usage["cached_tokens"], 0);
+
+    let mut open = decoder::create(&Command::default());
+    let partial: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] != "response.completed")
+        .cloned()
+        .collect();
+    for frame in feed_sse(&mut *open, &partial) {
+        assert!(!frame.completed);
+    }
+    assert!(matches!(
+        open.finish("succeeded").1,
+        Some(DecodeError::Incomplete)
+    ));
+
+    let mut empty = decoder::create(&Command::default());
+    assert_eq!(
+        empty
+            .feed(
+                br#"{"type":"response.reasoning_text.delta","delta":""}"#,
+                true
+            )
+            .unwrap(),
+        decoder::frame(OUTPUT_REASONING, 0, false)
+    );
+    assert_eq!(
+        empty
+            .feed(
+                br#"{"type":"response.reasoning_text.done","text":"Let me think."}"#,
+                true,
+            )
+            .unwrap(),
+        decoder::frame(0, 0, false)
+    );
+    assert!(matches!(
+        empty
+            .feed(
+                br#"{"type":"response.incomplete","response":{"status":"incomplete"}}"#,
+                true,
+            )
+            .unwrap_err(),
+        DecodeError::Incomplete
+    ));
 }

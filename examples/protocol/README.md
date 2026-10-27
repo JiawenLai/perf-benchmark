@@ -53,6 +53,19 @@ Embedding 小样与 Chat / LongBench / Rerank 三套入口的路径见 [M2 场�
 
 非流式 HTTP body 就是 `ResponsesReasoningCompleted`，一次读完，没有 SSE。输出字符只累计 `output_text` 全文（这里是 `42`）。`reasoning` item 不产生输出字符。TTFT、ITL、TPOT 的 `unavailable_reason` 为 `non_streaming_response`。usage 映射与流式终态相同。
 
+## 离线冒烟
+
+`samples/responses-reasoning-stream.json` 是离线 golden。事件按 SSE `data: <event json>\n\n` 送进 Rust `openai-responses` decoder，不经 Python 重写解码。事件角色见上一节的表。TTFT、ITL、TPOT、E2E 的公式、单位和分母不因这次冒烟改动。
+
+对齐 [vLLM #59489](https://github.com/vllm-project/vllm/pull/59489)（2026-10-20 合入）：`response.reasoning_text.delta` 产生 reasoning 样本，空串也算且 `delta_chars` 为 0；`response.output_text.delta` 产生 content 样本；`response.completed` 映射 `prompt_tokens` / `completion_tokens` / `total_tokens`，有 `cached_tokens` 时一并写入。`*.done` 与结构事件不另计样本或字符。流在 `finish("succeeded")` 时如果没有 `response.completed`，也没有 `response.incomplete` 终态，请求失败（decoder `Incomplete`，执行结果 `IncompleteResponse`）。
+
+```bash
+cd perf_benchmark && cargo test -p perf-openai-responses --test protocol --locked responses_reasoning_stream_golden_smoke
+uv run pytest tests/executor/test_responses_reasoning_smoke.py -q
+```
+
+`tests/executor/test_protocol_fixtures.py` 只核对样本形状和 Stage 绑定，不喂 Rust decoder。上面两条才是这条冒烟。
+
 ## Rerank
 
 `rerank` Executor 请求路径是 `/v1/rerank`，body 为 `{model, query, documents, return_documents: false}`，另加可选 `top_n`。数据集行是 random-rerank 风格的 `query` + `documents`。`input_items` 等于 documents 长度；省略 `top_n` 时结果条数必须等于该长度。

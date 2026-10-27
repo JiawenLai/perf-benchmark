@@ -248,6 +248,8 @@ slow 用例：
 改动 tool_content 热路径、准备路径或 AC7 相关测试的 PR，贴上 `pytest -m slow` 或该脚本的输出。未改这些路径的 PR 不必跑 slow。这里不新增 GitHub Actions slow job。
 AC7d（head `tool_content=send` 相对 tip base）的 rate 口径、intra-mode CV 条件门禁和 succeeded-only 规则写在 `tests/pipeline/test_tool_content_perf.py` 模块说明里。
 
+Responses reasoning 离线冒烟对齐 [vLLM #59489](https://github.com/vllm-project/vllm/pull/59489)：把 `examples/protocol/samples/responses-reasoning-stream.json` 按 SSE 送进 Rust `openai-responses` decoder（reasoning / content 样本、completed usage、缺终态则 `Incomplete`）。事件表与命令见 [协议样本说明](examples/protocol/README.md)。不改 TTFT / ITL / TPOT / E2E 公式。`uv run pytest` 会跑 `tests/executor/test_responses_reasoning_smoke.py`。
+
 默认 E2E 读取 `examples/openqa-ollama.yaml`，但替换为临时 OpenQA 数据、测试 tokenizer、mock
 OpenAI SSE 服务和临时 SQLite，因此不要求本地模型服务。
 
