@@ -86,12 +86,25 @@ class Definitions:
 
 
 
+# Internal decoder handoff. Not part of saved token usage. Keep identical to
+# perf_benchmark.plugins.metrics.standard.formulas.SERVER_TIMING_USAGE_KEYS.
+SERVER_TIMING_USAGE_KEYS = frozenset(
+    {
+        "server_timing_seen",
+        "server_queue_time_ms_bits",
+        "server_ttft_ms_bits",
+    }
+)
+
+
 def request_row(request, usage, profiles):
     for name in REQUEST_COLUMNS:
         value = request.get(name)
         if value is not None and (not isinstance(value, str) if name in REQUEST_TEXT else type(value) is not int):
             raise TypeError(f'request fact {name} has an invalid scalar type')
     names = (*REQUEST_COLUMNS, 'profile', 'trace_context')
+    if not SERVER_TIMING_USAGE_KEYS.isdisjoint(usage):
+        usage = {key: value for key, value in usage.items() if key not in SERVER_TIMING_USAGE_KEYS}
     present = sum(1 << i for i, name in enumerate(names) if name in request)
     profile = request.get('profile')
     return (present, *(request.get(name) for name in REQUEST_COLUMNS),

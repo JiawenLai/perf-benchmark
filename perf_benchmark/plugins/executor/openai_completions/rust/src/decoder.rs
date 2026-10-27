@@ -39,8 +39,36 @@ struct Response {
     choices: Vec<Choice>,
     #[serde(default, deserialize_with = "perf_rusthttp::null_default")]
     usage: BTreeMap<String, Value>,
+    #[serde(default)]
+    metrics: Value,
     #[serde(default, deserialize_with = "perf_rusthttp::error_present")]
     error: bool,
+}
+// Same vLLM #55809 object as Chat: queue_time_ms and time_to_first_token_ms
+// are milliseconds on the final usage chunk or the non-stream body.
+fn remember_server_timing(usage: &mut BTreeMap<String, i64>, metrics: &Value) {
+    let Some(object) = metrics.as_object() else {
+        return;
+    };
+    usage.remove("server_queue_time_ms_bits");
+    usage.remove("server_ttft_ms_bits");
+    usage.remove("server_timing_seen");
+    let queue = metric_ms_bits(object.get("queue_time_ms"));
+    let ttft = metric_ms_bits(object.get("time_to_first_token_ms"));
+    if queue.is_none() && ttft.is_none() {
+        return;
+    }
+    usage.insert("server_timing_seen".into(), 1);
+    if let Some(bits) = queue {
+        usage.insert("server_queue_time_ms_bits".into(), bits);
+    }
+    if let Some(bits) = ttft {
+        usage.insert("server_ttft_ms_bits".into(), bits);
+    }
+}
+fn metric_ms_bits(value: Option<&Value>) -> Option<i64> {
+    let ms = value?.as_f64().filter(|ms| ms.is_finite())?;
+    Some(ms.to_bits() as i64)
 }
 impl Decoder for Completion {
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
@@ -73,6 +101,7 @@ impl Decoder for Completion {
                 .ok_or(DecodeError::Protocol)?;
             self.usage.insert("cached_tokens".into(), n);
         }
+        remember_server_timing(&mut self.usage, &v.metrics);
         let mut chars = 0;
         for choice in v.choices {
             if choice.index != 0 {

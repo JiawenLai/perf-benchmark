@@ -45,17 +45,25 @@ Substituting protocol E2E is not that formula. See
 docs/serving-benchmark-metrics.md. Non-streaming TTFT is unavailable
 (``non_streaming_response``), not copied from E2E. One completion token does
 not become TPOT 0. Missing usage is not filled by a local tokenizer.
+
+``server_queue_time`` and ``server_ttft`` are optional per-request diagnostics
+from a vLLM ``metrics`` object (``#55809``). Public unit is seconds. They are
+not client TTFT and are not inputs to the equations above.
 """
 
 from __future__ import annotations
 
 import math
+import struct
 from statistics import fmean
 
-from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
+from perf_benchmark.plugins.metrics.standard.catalog import (
+    METRIC_CATALOG,
+    MetricDefinition,
+    public_value,
+)
 
 from perf_benchmark.pipeline.contracts.results import ScalarMetricRecord
-from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
 
 
 def _component_samples(fact):
@@ -111,6 +119,64 @@ def scalar(
 
 def integer(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+# Internal handoff from the Chat/Completions decoder. Not token usage.
+# The saver drops these keys before usage_json is written. Keep the set
+# identical to perf_benchmark.plugins.saver.sqlite.entities.SERVER_TIMING_USAGE_KEYS.
+SERVER_TIMING_USAGE_KEYS = frozenset(
+    {
+        "server_timing_seen",
+        "server_queue_time_ms_bits",
+        "server_ttft_ms_bits",
+    }
+)
+_SERVER_TIMING_FIELDS = (
+    ("server_queue_time", "server_queue_time_ms_bits"),
+    ("server_ttft", "server_ttft_ms_bits"),
+)
+_SERVER_TIMING_DEFINITIONS = {
+    name: MetricDefinition(name, "s", ("value",)) for name, _key in _SERVER_TIMING_FIELDS
+}
+
+
+def _ms_from_bits(bits):
+    if type(bits) is not int:
+        return None
+    try:
+        value = struct.unpack("<d", struct.pack("<q", bits))[0]
+    except struct.error:
+        return None
+    if not math.isfinite(value):
+        return None
+    return value
+
+
+def _server_request_metrics(usage):
+    """Project vLLM per-request milliseconds into public seconds.
+
+    The decoder stores IEEE bits of ``queue_time_ms`` and
+    ``time_to_first_token_ms``. ``scalar`` divides a seconds-unit value by
+    1000, which is the #55809 conversion. Both fields are omitted when the
+    chunk had no usable metric. A missing side is null, not client TTFT.
+    """
+    if type(usage.get("server_timing_seen")) is not int or usage.get("server_timing_seen") != 1:
+        return {}
+    samples = tuple(
+        (name, _ms_from_bits(usage[key]) if key in usage else None)
+        for name, key in _SERVER_TIMING_FIELDS
+    )
+    if all(value is None for _name, value in samples):
+        return {}
+    return {
+        name: scalar(
+            _SERVER_TIMING_DEFINITIONS[name],
+            value,
+            source="server_per_request_metrics",
+            reason="server_metric_not_reported",
+        )
+        for name, value in samples
+    }
 
 
 def request_values(fact):
@@ -240,7 +306,7 @@ def request_metrics(turn, derived):
         ("output_tokens_per_event_estimate", derived["output_tokens_per_event_estimate"], "estimated_protocol_events"),
         ("speculative_acceptance_proxy", derived["speculative_acceptance_proxy"], "estimated_protocol_events"),
     )
-    return {
+    metrics = {
         name: scalar(
             METRIC_CATALOG[name],
             value,
@@ -262,6 +328,8 @@ def request_metrics(turn, derived):
         )
         for name, value, source in values
     }
+    metrics.update(_server_request_metrics(turn.usage))
+    return metrics
 
 
 def _turn_unavailable_reason(

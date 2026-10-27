@@ -373,3 +373,149 @@ fn role_usage_and_ping_never_enter_samples() {
         .collect();
     assert!(events.is_empty());
 }
+
+fn finish_chat(chunks: &[&[u8]]) -> perf_rusthttp::Content {
+    let mut decoder = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    for chunk in chunks {
+        decoder.feed(chunk, true).unwrap();
+    }
+    decoder.feed(b"[DONE]", true).unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    content
+}
+
+#[test]
+fn final_usage_chunk_extracts_server_queue_and_ttft_without_an_output_event() {
+    // vLLM #55809: metrics ride on the final usage chunk. Milliseconds stay
+    // as IEEE bits until the metric boundary divides by 1000 into seconds.
+    let mut decoder = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    let text = decoder
+        .feed(
+            br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+            true,
+        )
+        .unwrap();
+    assert_eq!(text.output_components, OUTPUT_CONTENT);
+    let usage = decoder
+        .feed(
+            br#"{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2},"metrics":{"queue_time_ms":12.5,"time_to_first_token_ms":0}}"#,
+            true,
+        )
+        .unwrap();
+    assert_eq!(usage.output_components, 0);
+    assert_eq!(usage.delta_chars, 0);
+    assert!(row(usage, 1).is_none());
+    decoder.feed(b"[DONE]", true).unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.usage["prompt_tokens"], 7);
+    assert_eq!(content.usage["completion_tokens"], 2);
+    assert_eq!(content.usage["server_timing_seen"], 1);
+    assert_eq!(
+        content.usage["server_queue_time_ms_bits"],
+        12.5f64.to_bits() as i64
+    );
+    assert_eq!(
+        content.usage["server_ttft_ms_bits"],
+        0.0f64.to_bits() as i64
+    );
+}
+
+#[test]
+fn usage_chunk_without_server_metrics_stays_succeeded_and_omits_both() {
+    let content = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}"#,
+    ]);
+    assert_eq!(content.usage["prompt_tokens"], 7);
+    assert_eq!(content.usage["completion_tokens"], 2);
+    assert!(content.usage.get("server_timing_seen").is_none());
+    assert!(content.usage.get("server_queue_time_ms_bits").is_none());
+    assert!(content.usage.get("server_ttft_ms_bits").is_none());
+}
+
+#[test]
+fn unavailable_server_metrics_are_omitted_and_one_sided_values_stay_null() {
+    let omitted = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":null,"time_to_first_token_ms":true,"speculative_decoding":{"n":1}}}"#,
+    ]);
+    assert!(omitted.usage.get("server_timing_seen").is_none());
+    let strings = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":"12.5","time_to_first_token_ms":false}}"#,
+    ]);
+    assert!(strings.usage.get("server_timing_seen").is_none());
+    let one = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":85.2,"time_to_first_token_ms":null}}"#,
+    ]);
+    assert_eq!(one.usage["server_timing_seen"], 1);
+    assert_eq!(
+        one.usage["server_queue_time_ms_bits"],
+        85.2f64.to_bits() as i64
+    );
+    assert!(one.usage.get("server_ttft_ms_bits").is_none());
+}
+
+#[test]
+fn later_metrics_object_replaces_server_timing_and_null_does_not() {
+    let replaced = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"}}]}"#,
+        br#"{"choices":[],"metrics":{"queue_time_ms":12.5,"time_to_first_token_ms":3}}"#,
+        br#"{"choices":[{"delta":{},"finish_reason":"stop"}],"metrics":{"queue_time_ms":4,"time_to_first_token_ms":1}}"#,
+    ]);
+    assert_eq!(
+        replaced.usage["server_queue_time_ms_bits"],
+        4.0f64.to_bits() as i64
+    );
+    assert_eq!(
+        replaced.usage["server_ttft_ms_bits"],
+        1.0f64.to_bits() as i64
+    );
+    let kept = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"metrics":{"queue_time_ms":12.5,"time_to_first_token_ms":8}}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":null}"#,
+    ]);
+    assert_eq!(
+        kept.usage["server_queue_time_ms_bits"],
+        12.5f64.to_bits() as i64
+    );
+    let cleared = finish_chat(&[
+        br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"metrics":{"queue_time_ms":12.5,"time_to_first_token_ms":8}}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{}}"#,
+    ]);
+    assert!(cleared.usage.get("server_timing_seen").is_none());
+    assert_eq!(cleared.usage["completion_tokens"], 1);
+}
+
+#[test]
+fn nonstream_chat_reads_the_same_top_level_metrics_object() {
+    let mut decoder = decoder::create(&Command::default());
+    decoder
+        .feed(
+            br#"{"choices":[{"message":{"content":"a"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1},"metrics":{"queue_time_ms":8,"time_to_first_token_ms":2.5}}"#,
+            false,
+        )
+        .unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.usage["server_timing_seen"], 1);
+    assert_eq!(
+        content.usage["server_queue_time_ms_bits"],
+        8.0f64.to_bits() as i64
+    );
+    assert_eq!(
+        content.usage["server_ttft_ms_bits"],
+        2.5f64.to_bits() as i64
+    );
+}

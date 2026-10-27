@@ -52,6 +52,31 @@ e2e_ms = time_to_last_output_ms + response_drain_ms
 
 非流式、非文本、usage 缺失、输出事件不足或首尾时间不递增时，相应指标为 unavailable，并保留 reason。不把非流式 TTFT 设成 E2E，不把 `completion_tokens <= 1` 的 TPOT 设成 0，也不用本地 tokenizer 或事件数填造服务端 token。
 
+## 服务端 queue 与 server TTFT（诊断，≠ client TTFT）
+
+vLLM [#55809](https://github.com/vllm-project/vllm/pull/55809)（2026-10-22 合入）在 Chat Completions 与 Completions 的最终 usage chunk，以及非流式响应正文上，可以带 per-request `metrics`。字段是毫秒：`queue_time_ms`（调度队列等待）和 `time_to_first_token_ms`（从被调度到服务端首 token）。本项目在该对象出现时抽出两个**可选**逐请求字段，公开单位与 client TTFT 相同，是**秒**（毫秒除以 1000）：
+
+| 字段 | 含义 | 单位 |
+| --- | --- | --- |
+| `server_queue_time` | 服务端调度队列等待 | s |
+| `server_ttft` | 服务端从调度到首 token | s |
+
+这两个字段 **不是** client `ttft`。client TTFT 仍是「首个可观察输出事件 − 请求发出」。分解是：
+
+```text
+client_ttft ≈ server_queue_time + server_ttft + frontend/network
+```
+
+残差 `frontend/network` 包含 tokenization、chat template、多模态预处理、detokenize 和网络，不是第三条已发布指标。不要用 `server_ttft` 替换 client TTFT，也不要把它放进 goodput、SLO 或 headline 表。控制台不汇总 server_* 的均值或 P99。上面的 TTFT / ITL / TPOT / E2E 公式行、单位和分母都不因这两个字段改变。
+
+服务端必须打开 per-request metrics，否则响应里没有 `metrics`，两个字段都省略：
+
+```bash
+vllm serve … --enable-per-request-metrics
+```
+
+高并发下这个服务端开关会增加 CPU 开销。带上它的运行是诊断，不是 headline 性能数字。没有客户端开关：服务端没发 metrics，或对象里没有可用的 queue / TTFT（`null`、布尔、字符串、仅 speculative decoding）时，两个字段都不写入。一边有有限数值、另一边没有时，两边都落盘，缺失的一边 statistic `value` 为 null，reason 为 `server_metric_not_reported`。数值 0 是测到的 0 秒，不是缺失。多个带 `metrics` 对象的 chunk 以最后一个为准；`metrics: null` 不抹掉已经读到的值。默认报告在没有这些 metrics 时不增加必填字段。
+
 ## 工具参数分片与 ITL / TPOT
 
 ITL 是相邻输出事件的接收间隔，单位毫秒。非空 `tool_calls` 增量算一次输出事件：`delta.tool_calls` 数组非空即算，`function.name` 与 `function.arguments` 即使是空字符串也算。Responses 的 `response.function_call_arguments.delta` 同样算一次，空串也算。因此每一片工具参数增量都进入 ITL 池。ITL 样本数是输出事件数减 1。Chat 的 `reasoning` 与 Responses 的 `response.reasoning_text.delta` 都进入同一 ITL 池。

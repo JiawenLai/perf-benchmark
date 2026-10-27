@@ -82,6 +82,33 @@ fn in_band_error(value: &Value) -> bool {
     value.get("error").is_some_and(|error| !error.is_null())
         || value.get("object").and_then(Value::as_str) == Some("error")
 }
+// Milliseconds stay as IEEE-754 bits. The metric boundary divides by 1000
+// into public seconds. Booleans, strings, null, and non-finite numbers are
+// unavailable. Neither value being usable omits both fields.
+fn remember_server_timing(usage: &mut BTreeMap<String, i64>, metrics: &Value) {
+    let Some(object) = metrics.as_object() else {
+        return;
+    };
+    usage.remove("server_queue_time_ms_bits");
+    usage.remove("server_ttft_ms_bits");
+    usage.remove("server_timing_seen");
+    let queue = metric_ms_bits(object.get("queue_time_ms"));
+    let ttft = metric_ms_bits(object.get("time_to_first_token_ms"));
+    if queue.is_none() && ttft.is_none() {
+        return;
+    }
+    usage.insert("server_timing_seen".into(), 1);
+    if let Some(bits) = queue {
+        usage.insert("server_queue_time_ms_bits".into(), bits);
+    }
+    if let Some(bits) = ttft {
+        usage.insert("server_ttft_ms_bits".into(), bits);
+    }
+}
+fn metric_ms_bits(value: Option<&Value>) -> Option<i64> {
+    let ms = value?.as_f64().filter(|ms| ms.is_finite())?;
+    Some(ms.to_bits() as i64)
+}
 fn count(v: &Value) -> i64 {
     text(v).chars().count() as i64
 }
@@ -159,6 +186,12 @@ impl Decoder for Chat {
         }
         if let Some(n) = v["usage"]["prompt_tokens_details"]["cached_tokens"].as_i64() {
             self.usage.insert("cached_tokens".into(), n);
+        }
+        // vLLM #55809 puts per-request metrics on the final usage chunk.
+        // A later metrics object replaces the previous one. Null is not an object
+        // and leaves an earlier reading in place. This does not create an output event.
+        if let Some(metrics) = v.get("metrics") {
+            remember_server_timing(&mut self.usage, metrics);
         }
         let choices = v["choices"].as_array();
         if !streaming {
