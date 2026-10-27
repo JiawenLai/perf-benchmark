@@ -36,7 +36,7 @@ pipeline:
       api_keys:
         - env: PERF_TARGET_API_KEY
       api_key_sampling: uniform
-      cache_salt_enabled: false
+      cache_isolation: none
       max_tokens: 64
   scheduler:
     plugin: turn-closed-loop

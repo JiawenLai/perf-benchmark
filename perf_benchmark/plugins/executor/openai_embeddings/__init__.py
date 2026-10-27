@@ -7,13 +7,13 @@ from perf_benchmark.runtime.http.snapshot_http import http_settings, snapshot_re
 
 
 def parameters(value):
-    validate_extra_body(value, owned={"input", "model", "encoding_format", "cache_salt", "cache_salt_enabled"})
+    validate_extra_body(value, owned={"input", "model", "encoding_format", "cache_salt", "cache_isolation"})
     if "dimensions" in value:
         positive_int(value["dimensions"], "dimensions")
 
 
 def validate(settings):
-    parsed = http_settings(settings, owned_body={"input", "model", "encoding_format", "cache_salt", "cache_salt_enabled"})
+    parsed = http_settings(settings, owned_body={"input", "model", "encoding_format", "cache_salt", "cache_isolation"})
     parameters(parsed["extra_body"])
     return parsed
 

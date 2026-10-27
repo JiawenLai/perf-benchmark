@@ -1,4 +1,5 @@
 
+from perf_benchmark import _native
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
@@ -7,7 +8,7 @@ from perf_benchmark.runtime.http.snapshot_http import http_settings, snapshot_re
 
 
 def parameters(value):
-    validate_extra_body(value, owned={"input", "model", "stream", "store", "cache_salt", "cache_salt_enabled"})
+    validate_extra_body(value, owned={"input", "model", "stream", "store", "cache_salt", "cache_isolation"})
     if "max_output_tokens" in value:
         positive_int(value["max_output_tokens"], "max_output_tokens")
     for key in ("temperature", "top_p"):
@@ -20,7 +21,8 @@ def parameters(value):
 
 
 def validate(settings):
-    parsed = http_settings(settings, stream=True, owned_body={"input", "model", "stream", "store", "cache_salt", "cache_salt_enabled"})
+    parsed = http_settings(settings, stream=True, prefix=True,
+                           owned_body={"input", "model", "stream", "store", "cache_salt", "cache_isolation"})
     parameters(parsed["extra_body"])
     return parsed
 
@@ -42,4 +44,5 @@ class ResponsesExecutor(HttpRequestPlugin):
             options["cache_salt"] = salt
         options = merge_extra_body(options, settings["extra_body"])
         return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses",
-                                headers=self.request_headers(settings, value))
+                                headers=self.request_headers(settings, value), marker=self.cache_marker(value, settings),
+                                locate_prefix=lambda payload: _native.first_turn_prefix_offset("openai-responses", payload))

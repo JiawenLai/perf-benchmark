@@ -189,6 +189,7 @@ async def test_session_open_loop_schedules_both_rates_and_reports_final_fact(tur
 
 def test_registry_exposes_explicit_scheduler_plugins():
     assert create_registry().names("scheduler") == (
+        "agentx-replay",
         "session-closed-loop",
         "session-open-loop",
         "trace-causal",

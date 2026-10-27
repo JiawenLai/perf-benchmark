@@ -8,7 +8,8 @@ import pytest
 from perf_benchmark.core.causal import CausalNode, Dependency, validate_graph
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
-from perf_benchmark.plugins.scheduler.trace_causal import Graph, TraceCausalScheduler, CausalStrategy, parse_settings
+from perf_benchmark.pipeline.scheduling.causal import Graph, CausalStrategy
+from perf_benchmark.plugins.scheduler.trace_causal import TraceCausalScheduler, parse_settings
 from perf_benchmark.pipeline.contracts import LoadProfile, ResourceLimits, StopPlan, TrialPlan
 from perf_benchmark.runtime.cancellation import CancellationToken
 

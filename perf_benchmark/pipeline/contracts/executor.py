@@ -34,8 +34,15 @@ class AttemptPlan:
     action: str = "cancel"
     expected_status: str | None = None
     expected_http_status: int | None = None
+    phase: str = "profiling"
+    output_tokens: int | None = None
 
     def __post_init__(self) -> None:
+        if self.phase not in {"warmup", "profiling"}:
+            raise ValueError("Attempt phase must be warmup or profiling")
+        positive_int(self.output_tokens, "output_tokens", optional=True)
+        if self.output_tokens is not None and self.phase != "warmup":
+            raise ValueError("Attempt output_tokens override is only valid for warmup")
         positive_int(self.after_outputs, "after_outputs", optional=True)
         positive_number(self.after_first_output_ms, "after_first_output_ms", optional=True, allow_zero=True)
         if self.after_outputs is not None and self.after_first_output_ms is not None:

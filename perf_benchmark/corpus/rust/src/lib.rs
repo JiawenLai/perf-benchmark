@@ -1,15 +1,16 @@
-//! Offline hash prompt inflation based on blitz-serving/trace-replayer.
+//! Offline, deterministic hash prompt inflation. Python owns source parsing and
+//! atomic Parquet publishing. Sampling uses tokenizers for all text boundaries;
+//! worker scheduling never participates in a block's random seed.
 //!
-//! Upstream commit 84c9193ac67ebbf0e08db161bc9b048d597c2f80,
-//! src/token_sampler.rs and src/dataset.rs, Apache-2.0. The v2 batch sampler,
-//! bounded full-block channel and Bailian/Mooncake hash-cache rules are retained.
-//! Partial blocks are requested lazily so a 512-token trace does not prewarm
-//! 511 separate queues. Python owns source parsing and atomic Parquet publishing.
+//! The decode/re-encode batch sampling approach is derived from the Apache-2.0
+//! blitz-serving/trace-replayer, commit 84c9193ac67ebbf0e08db161bc9b048d597c2f80.
 
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, SendTimeoutError, Sender};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use rand::Rng;
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use ring::digest::{Context, SHA256};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -21,27 +22,61 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokenizers::Tokenizer;
 
-const PAD: u32 = 151643;
-const BOS: u32 = 151644;
-const EOS: u32 = 151645;
 const WAIT: Duration = Duration::from_millis(20);
+type BlockKey = (u64, usize);
+type BlockJob = (BlockKey, [u8; 32]);
+type BlockResult = (BlockKey, String);
 
-fn validate_tokenizer(config_path: &str) -> Result<(), String> {
-    let raw = fs::read_to_string(config_path).map_err(|e| format!("tokenizer config: {e}"))?;
-    let config: Value = serde_json::from_str(&raw).map_err(|e| format!("tokenizer config: {e}"))?;
-    if config["tokenizer_class"] != "Qwen2Tokenizer" {
-        return Err("text block sampling requires Qwen2Tokenizer".into());
-    }
-    for (id, token) in [
-        (PAD, "<|endoftext|>"),
-        (BOS, "<|im_start|>"),
-        (EOS, "<|im_end|>"),
-    ] {
-        if config["added_tokens_decoder"][id.to_string()]["content"] != token {
-            return Err("Qwen2 special token configuration differs from upstream replayer".into());
+fn boundary_token(
+    tokenizer: &Tokenizer,
+    tokenizer_path: &str,
+    config_path: &str,
+) -> Result<String, String> {
+    let config: Value = serde_json::from_str(
+        &fs::read_to_string(config_path).map_err(|e| format!("tokenizer config: {e}"))?,
+    )
+    .map_err(|e| format!("tokenizer config: {e}"))?;
+    let definition: Value = serde_json::from_str(
+        &fs::read_to_string(tokenizer_path).map_err(|e| format!("tokenizer definition: {e}"))?,
+    )
+    .map_err(|e| format!("tokenizer definition: {e}"))?;
+    let preferred = config["eos_token"]
+        .as_str()
+        .or_else(|| config["eos_token"]["content"].as_str());
+    let mut candidates: Vec<(u64, &str)> = definition["added_tokens"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|token| token["special"] == true)
+        .filter_map(|token| Some((token["id"].as_u64()?, token["content"].as_str()?)))
+        .collect();
+    candidates.sort_by_key(|(id, text)| (Some(*text) != preferred, *id));
+    for (_, text) in candidates {
+        let Some(id) = tokenizer.token_to_id(text) else {
+            continue;
+        };
+        let once = tokenizer.encode(text, false).map_err(|e| e.to_string())?;
+        let twice = tokenizer
+            .encode(text.repeat(2), false)
+            .map_err(|e| e.to_string())?;
+        if once.get_ids() == [id] && twice.get_ids() == [id, id] {
+            return Ok(text.to_string());
         }
     }
-    Ok(())
+    Err("hash prompt generation requires a special token that round-trips as a stable one-token boundary".into())
+}
+
+fn block_seed(seed: u64, scope: &str, key: BlockKey) -> [u8; 32] {
+    let mut digest = Context::new(&SHA256);
+    digest.update(b"perf-trace-hash-v1\0");
+    digest.update(&seed.to_le_bytes());
+    digest.update(&(scope.len() as u64).to_le_bytes());
+    digest.update(scope.as_bytes());
+    digest.update(&key.0.to_le_bytes());
+    digest.update(&(key.1 as u64).to_le_bytes());
+    let mut result = [0; 32];
+    result.copy_from_slice(digest.finish().as_ref());
+    result
 }
 
 struct BatchSampleContext {
@@ -55,19 +90,21 @@ impl BatchSampleContext {
         Self {
             tokens: Vec::new(),
             begin: 0,
-            batch_size: 2048.max(block_size * 4),
+            batch_size: 64.max(block_size * 4),
         }
     }
 
-    fn reload(&mut self, tokenizer: &Tokenizer, rng: &mut impl Rng) -> Result<(), String> {
-        // Upstream BatchSampleContext.reload(): sample vocabulary IDs, then
-        // decode and re-encode them so subsequent slices are valid text tokens.
-        let vocab_size = tokenizer.get_vocab_size(true) as u32;
-        if vocab_size == 0 {
+    fn reload(
+        &mut self,
+        tokenizer: &Tokenizer,
+        vocab: &[u32],
+        rng: &mut impl Rng,
+    ) -> Result<(), String> {
+        if vocab.is_empty() {
             return Err("tokenizer vocabulary is empty".into());
         }
         let ids: Vec<u32> = (0..self.batch_size)
-            .map(|_| rng.gen_range(0..vocab_size))
+            .map(|_| vocab[rng.gen_range(0..vocab.len())])
             .collect();
         let decoded = tokenizer.decode(&ids, false).map_err(|e| e.to_string())?;
         self.tokens = tokenizer
@@ -80,111 +117,74 @@ impl BatchSampleContext {
     }
 }
 
-enum BlockOutcome {
-    Exact(String),
-    OtherLength(String, usize),
-    EndOfContext,
-}
-
-fn sample_from_context(
-    tokenizer: &Tokenizer,
-    size: usize,
-    ctx: &mut BatchSampleContext,
-) -> Result<BlockOutcome, String> {
-    if size == 1 {
-        return Ok(BlockOutcome::Exact("<|endoftext|>".into()));
-    }
-    if size == 2 {
-        return Ok(BlockOutcome::Exact("<|im_start|><|im_end|>".into()));
-    }
-    let begin = ctx.begin;
-    let mut end = begin + size - 2;
-    while end <= ctx.tokens.len() {
-        let mut ids = Vec::with_capacity(end - begin + 2);
-        ids.push(BOS);
-        ids.extend_from_slice(&ctx.tokens[begin..end]);
-        ids.push(EOS);
-        let text = tokenizer.decode(&ids, false).map_err(|e| e.to_string())?;
-        let count = tokenizer
-            .encode(text.as_str(), false)
-            .map_err(|e| e.to_string())?
-            .get_ids()
-            .len();
-        if count == size {
-            ctx.begin = end;
-            return Ok(BlockOutcome::Exact(text));
-        }
-        if count > size {
-            ctx.begin = end;
-            return Ok(BlockOutcome::OtherLength(text, count));
-        }
-        end += 1;
-    }
-    Ok(BlockOutcome::EndOfContext)
-}
-
 fn generate_block(
     tokenizer: &Tokenizer,
+    vocab: &[u32],
+    boundary: &str,
     size: usize,
-    ctx: &mut BatchSampleContext,
-    ragged_txs: &[Sender<String>],
-    rng: &mut impl Rng,
+    seed: [u8; 32],
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    while !stop.load(Ordering::Acquire) {
-        if ctx.begin + size > ctx.tokens.len() {
-            ctx.reload(tokenizer, rng)?;
-        }
-        match sample_from_context(tokenizer, size, ctx)? {
-            BlockOutcome::Exact(text) => return Ok(text),
-            BlockOutcome::OtherLength(text, actual) => {
-                // The upstream v2 sampler recycles a valid overshoot into the
-                // matching partial-block channel rather than throwing it away.
-                if actual > 0 && actual <= ragged_txs.len() {
-                    let _ = ragged_txs[actual - 1].try_send(text);
-                }
-            }
-            BlockOutcome::EndOfContext => ctx.reload(tokenizer, rng)?,
-        }
+    if size <= 2 {
+        return Ok(boundary.repeat(size));
     }
-    Err("trace block producer stopped".into())
+    let mut rng = ChaCha8Rng::from_seed(seed);
+    let mut ctx = BatchSampleContext::new(size);
+    // A finite bound makes an unsupported tokenizer fail instead of hanging.
+    for _ in 0..4096 {
+        if stop.load(Ordering::Acquire) {
+            return Err("trace block producer stopped".into());
+        }
+        if ctx.begin + size > ctx.tokens.len() {
+            ctx.reload(tokenizer, vocab, &mut rng)?;
+        }
+        let begin = ctx.begin;
+        let mut end = begin + size - 2;
+        while end <= ctx.tokens.len() {
+            let body = tokenizer
+                .decode(&ctx.tokens[begin..end], false)
+                .map_err(|e| e.to_string())?;
+            let text = format!("{boundary}{body}{boundary}");
+            let count = tokenizer
+                .encode(text.as_str(), false)
+                .map_err(|e| e.to_string())?
+                .len();
+            if count == size {
+                return Ok(text);
+            }
+            if count > size {
+                break;
+            }
+            end += 1;
+        }
+        ctx.begin = end.min(ctx.tokens.len());
+    }
+    Err(format!(
+        "tokenizer could not produce an exact {size}-token hash block"
+    ))
 }
 
 fn producer_loop(
     tokenizer: Tokenizer,
-    block_size: usize,
-    full_tx: Sender<String>,
-    ragged_commands: Receiver<usize>,
-    ragged_txs: Vec<Sender<String>>,
+    vocab: Arc<Vec<u32>>,
+    boundary: Arc<String>,
+    jobs: Receiver<BlockJob>,
+    results: Sender<BlockResult>,
     stop: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let mut rng = rand::thread_rng();
-    let mut ctx = BatchSampleContext::new(block_size);
     while !stop.load(Ordering::Acquire) {
-        if let Ok(size) = ragged_commands.try_recv() {
-            let block = generate_block(&tokenizer, size, &mut ctx, &ragged_txs, &mut rng, &stop)?;
-            let _ = ragged_txs[size - 1].try_send(block);
-            continue;
-        }
-        let block = generate_block(
-            &tokenizer,
-            block_size,
-            &mut ctx,
-            &ragged_txs,
-            &mut rng,
-            &stop,
-        )?;
-        let mut pending = block;
+        let (key, seed) = match jobs.recv_timeout(WAIT) {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        };
+        let text = generate_block(&tokenizer, &vocab, &boundary, key.1, seed, &stop)?;
+        let mut pending = (key, text);
         while !stop.load(Ordering::Acquire) {
-            match full_tx.send_timeout(pending, WAIT) {
+            match results.send_timeout(pending, WAIT) {
                 Ok(()) => break,
                 Err(SendTimeoutError::Disconnected(_)) => return Ok(()),
-                Err(SendTimeoutError::Timeout(block)) => pending = block,
-            }
-            if let Ok(size) = ragged_commands.try_recv() {
-                let block =
-                    generate_block(&tokenizer, size, &mut ctx, &ragged_txs, &mut rng, &stop)?;
-                let _ = ragged_txs[size - 1].try_send(block);
+                Err(SendTimeoutError::Timeout(value)) => pending = value,
             }
         }
     }
@@ -193,9 +193,9 @@ fn producer_loop(
 
 struct TokenSampler {
     block_size: usize,
-    full_rx: Receiver<String>,
-    ragged_command_tx: Sender<usize>,
-    ragged_rxs: Vec<Receiver<String>>,
+    capacity: usize,
+    job_tx: Sender<BlockJob>,
+    result_rx: Receiver<BlockResult>,
     stop: Arc<AtomicBool>,
     active: Arc<AtomicUsize>,
     error: Arc<Mutex<Option<String>>>,
@@ -205,6 +205,7 @@ struct TokenSampler {
 impl TokenSampler {
     fn new(
         tokenizer: Tokenizer,
+        boundary: String,
         block_size: usize,
         workers: usize,
         capacity: usize,
@@ -212,32 +213,31 @@ impl TokenSampler {
         if block_size == 0 || workers == 0 || capacity == 0 {
             return Err("block_size, workers and queue_capacity must be positive".into());
         }
-        let (full_tx, full_rx) = bounded(capacity);
-        let (ragged_command_tx, ragged_commands) = bounded(workers * 4);
-        let mut ragged_txs = Vec::with_capacity(block_size.saturating_sub(1));
-        let mut ragged_rxs = Vec::with_capacity(block_size.saturating_sub(1));
-        for _ in 1..block_size {
-            let (tx, rx) = bounded(2);
-            ragged_txs.push(tx);
-            ragged_rxs.push(rx);
-        }
+        let mut ids: Vec<u32> = tokenizer.get_vocab(true).into_values().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let vocab = Arc::new(ids);
+        let boundary = Arc::new(boundary);
+        let (job_tx, job_rx) = bounded(capacity);
+        let (result_tx, result_rx) = bounded(capacity);
         let stop = Arc::new(AtomicBool::new(false));
         let active = Arc::new(AtomicUsize::new(workers));
         let error = Arc::new(Mutex::new(None));
         let mut threads = Vec::with_capacity(workers);
         for index in 0..workers {
-            let (tokenizer, tx, commands, tails) = (
+            let (tokenizer, vocab, boundary, jobs, results) = (
                 tokenizer.clone(),
-                full_tx.clone(),
-                ragged_commands.clone(),
-                ragged_txs.clone(),
+                vocab.clone(),
+                boundary.clone(),
+                job_rx.clone(),
+                result_tx.clone(),
             );
             let (stopped, count, failure) = (stop.clone(), active.clone(), error.clone());
             let handle = thread::Builder::new()
                 .name(format!("trace-block-{index}"))
                 .spawn(move || {
                     let result = catch_unwind(AssertUnwindSafe(|| {
-                        producer_loop(tokenizer, block_size, tx, commands, tails, stopped.clone())
+                        producer_loop(tokenizer, vocab, boundary, jobs, results, stopped.clone())
                     }));
                     let message = match result {
                         Ok(Ok(())) => None,
@@ -266,9 +266,9 @@ impl TokenSampler {
         }
         Ok(Self {
             block_size,
-            full_rx,
-            ragged_command_tx,
-            ragged_rxs,
+            capacity,
+            job_tx,
+            result_rx,
             stop,
             active,
             error,
@@ -291,38 +291,47 @@ impl TokenSampler {
         Ok(())
     }
 
-    fn get(&self, size: usize) -> Result<String, String> {
-        if size == 0 || size > self.block_size {
+    fn get_many(&self, jobs: &[BlockJob]) -> Result<Vec<BlockResult>, String> {
+        if jobs
+            .iter()
+            .any(|(key, _)| key.1 == 0 || key.1 > self.block_size)
+        {
             return Err("invalid text block length".into());
         }
-        self.check()?;
-        let rx = if size == self.block_size {
-            &self.full_rx
-        } else {
-            let rx = &self.ragged_rxs[size - 1];
-            // Refill only the requested tail size, as in gen_string().
-            loop {
-                match self.ragged_command_tx.send_timeout(size, WAIT) {
-                    Ok(()) => break,
-                    Err(SendTimeoutError::Disconnected(_)) => {
-                        self.check()?;
-                        return Err("trace block producer stopped".into());
+        let mut output = Vec::with_capacity(jobs.len());
+        // At most capacity jobs are outstanding, so both channels remain bounded
+        // and sending a batch cannot deadlock against a full results channel.
+        for batch in jobs.chunks(self.capacity) {
+            for job in batch {
+                self.check()?;
+                loop {
+                    match self.job_tx.send_timeout(*job, WAIT) {
+                        Ok(()) => break,
+                        Err(SendTimeoutError::Disconnected(_)) => {
+                            self.check()?;
+                            return Err("trace block producer stopped".into());
+                        }
+                        Err(SendTimeoutError::Timeout(_)) => self.check()?,
                     }
-                    Err(SendTimeoutError::Timeout(_)) => self.check()?,
                 }
             }
-            rx
-        };
-        loop {
-            match rx.recv_timeout(WAIT) {
-                Ok(block) => return Ok(block),
-                Err(RecvTimeoutError::Disconnected) => {
-                    self.check()?;
-                    return Err("trace block producer stopped".into());
+            for _ in batch {
+                loop {
+                    match self.result_rx.recv_timeout(WAIT) {
+                        Ok(block) => {
+                            output.push(block);
+                            break;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            self.check()?;
+                            return Err("trace block producer stopped".into());
+                        }
+                        Err(RecvTimeoutError::Timeout) => self.check()?,
+                    }
                 }
-                Err(RecvTimeoutError::Timeout) => self.check()?,
             }
         }
+        Ok(output)
     }
 }
 
@@ -337,29 +346,26 @@ impl Drop for TokenSampler {
 
 struct Inflator {
     sampler: TokenSampler,
-    blocks: HashMap<u64, String>,
-    partial_lengths: HashMap<u64, usize>,
-    last_full_prompt: Option<(Vec<u64>, String)>,
+    seed: u64,
+    scope: Option<String>,
+    blocks: HashMap<BlockKey, String>,
+    last_prompt: Option<(usize, Vec<u64>, String)>,
     text_bytes: usize,
     cache_max_bytes: usize,
     hits: u64,
     misses: u64,
-    partial_overwrites: u64,
+    partial_blocks: u64,
     peak_cache_bytes: usize,
 }
 
 impl Inflator {
-    fn cache_bytes(&self) -> usize {
-        self.text_bytes
-            + self.blocks.capacity() * (size_of::<(u64, String)>() + 1)
-            + self.partial_lengths.capacity() * (size_of::<(u64, usize)>() + 1)
-            + self.last_full_prompt.as_ref().map_or(0, |(hashes, text)| {
+    fn check_budget(&mut self, additional_bytes: usize) -> Result<(), String> {
+        let bytes = self.text_bytes
+            + self.blocks.capacity() * (size_of::<(BlockKey, String)>() + 1)
+            + self.last_prompt.as_ref().map_or(0, |(_, hashes, text)| {
                 hashes.capacity() * size_of::<u64>() + text.capacity()
             })
-    }
-
-    fn check_budget(&mut self) -> Result<(), String> {
-        let bytes = self.cache_bytes();
+            + additional_bytes;
         self.peak_cache_bytes = self.peak_cache_bytes.max(bytes);
         if bytes > self.cache_max_bytes {
             return Err(format!(
@@ -370,26 +376,13 @@ impl Inflator {
         Ok(())
     }
 
-    fn reset_scope(&mut self) {
-        self.blocks = HashMap::new();
-        self.partial_lengths = HashMap::new();
-        self.last_full_prompt = None;
-        self.text_bytes = 0;
-    }
-
-    fn insert(&mut self, id: u64, text: String, partial: Option<usize>) -> Result<(), String> {
-        self.last_full_prompt = None;
-        self.text_bytes += text.capacity();
-        if let Some(previous) = self.blocks.insert(id, text) {
-            self.text_bytes -= previous.capacity();
+    fn set_scope(&mut self, scope: String) {
+        if self.scope.as_ref() != Some(&scope) {
+            self.blocks = HashMap::new();
+            self.last_prompt = None;
+            self.text_bytes = 0;
+            self.scope = Some(scope);
         }
-        if let Some(size) = partial {
-            self.partial_lengths.insert(id, size);
-            self.partial_overwrites += 1;
-        } else {
-            self.partial_lengths.remove(&id);
-        }
-        self.check_budget()
     }
 
     fn inflate(&mut self, length: usize, hashes: &[u64]) -> Result<String, String> {
@@ -397,49 +390,47 @@ impl Inflator {
         if length == 0 || hashes.len() != length.div_ceil(block_size) {
             return Err("hash_ids count does not match input_length".into());
         }
-        if length.is_multiple_of(block_size) {
-            if let Some((previous_hashes, prompt)) = &self.last_full_prompt {
-                if previous_hashes == hashes {
-                    self.hits += hashes.len() as u64;
-                    return Ok(prompt.clone());
-                }
+        let scope = self
+            .scope
+            .as_deref()
+            .ok_or("hash scope must be set before inflation")?;
+        if let Some((previous_length, previous_hashes, prompt)) = &self.last_prompt {
+            if *previous_length == length && previous_hashes == hashes {
+                self.hits += hashes.len() as u64;
+                return Ok(prompt.clone());
+            }
+        }
+        self.last_prompt = None;
+        let keys: Vec<BlockKey> = hashes
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (*id, block_size.min(length - index * block_size)))
+            .collect();
+        let mut missing = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for key in &keys {
+            if self.blocks.contains_key(key) || !seen.insert(*key) {
+                self.hits += 1;
+            } else {
+                missing.push((*key, block_seed(self.seed, scope, *key)));
+            }
+        }
+        for jobs in missing.chunks(self.sampler.capacity) {
+            for (key, text) in self.sampler.get_many(jobs)? {
+                self.text_bytes += text.capacity();
+                self.blocks.insert(key, text);
+                self.misses += 1;
+                self.partial_blocks += u64::from(key.1 < block_size);
+                self.check_budget(0)?;
             }
         }
         let mut prompt = String::with_capacity(length.saturating_mul(8));
-        let mut actual_length = 0;
-        for (index, id) in hashes.iter().enumerate() {
-            let size = block_size.min(length - index * block_size);
-            if size < block_size {
-                let block = self.sampler.get(size)?;
-                prompt.push_str(&block);
-                self.insert(*id, block, Some(size))?;
-                self.misses += 1;
-                actual_length += size;
-                continue;
-            }
-            if let Some(block) = self.blocks.get(id) {
-                if let Some(partial) = self.partial_lengths.get(id) {
-                    return Err(format!(
-                        "reused hash ID has a different token-block length: {partial} != {size}"
-                    ));
-                }
-                prompt.push_str(block);
-                self.hits += 1;
-            } else {
-                let block = self.sampler.get(size)?;
-                prompt.push_str(&block);
-                self.insert(*id, block, None)?;
-                self.misses += 1;
-            }
-            actual_length += size;
+        for key in keys {
+            prompt.push_str(&self.blocks[&key]);
         }
-        if actual_length != length {
-            return Err("inflated prompt token length differs from source".into());
-        }
-        if length.is_multiple_of(block_size) {
-            self.last_full_prompt = Some((hashes.to_vec(), prompt.clone()));
-            self.check_budget()?;
-        }
+        let candidate = (length, hashes.to_vec(), prompt.clone());
+        self.check_budget(candidate.1.capacity() * size_of::<u64>() + candidate.2.capacity())?;
+        self.last_prompt = Some(candidate);
         Ok(prompt)
     }
 }
@@ -459,60 +450,57 @@ impl TraceHashInflator {
         workers: usize,
         queue_capacity: usize,
         cache_max_bytes: usize,
+        seed: u64,
     ) -> PyResult<Self> {
-        validate_tokenizer(tokenizer_config_path).map_err(PyValueError::new_err)?;
         if cache_max_bytes == 0 {
             return Err(PyValueError::new_err("cache_max_bytes must be positive"));
         }
         let tokenizer = Tokenizer::from_file(tokenizer_path)
             .map_err(|e| PyValueError::new_err(format!("could not load tokenizer.json: {e}")))?;
-        for (id, token) in [
-            (PAD, "<|endoftext|>"),
-            (BOS, "<|im_start|>"),
-            (EOS, "<|im_end|>"),
-        ] {
-            if tokenizer.token_to_id(token) != Some(id) {
-                return Err(PyValueError::new_err(
-                    "tokenizer.json Qwen2 special token IDs differ from upstream replayer",
-                ));
-            }
-        }
-        let sampler = TokenSampler::new(tokenizer, block_size, workers, queue_capacity)
+        let boundary = boundary_token(&tokenizer, tokenizer_path, tokenizer_config_path)
+            .map_err(PyValueError::new_err)?;
+        let sampler = TokenSampler::new(tokenizer, boundary, block_size, workers, queue_capacity)
             .map_err(PyValueError::new_err)?;
         Ok(Self {
             inner: Mutex::new(Some(Inflator {
                 sampler,
+                seed,
+                scope: None,
                 blocks: HashMap::new(),
-                partial_lengths: HashMap::new(),
-                last_full_prompt: None,
+                last_prompt: None,
                 text_bytes: 0,
                 cache_max_bytes,
                 hits: 0,
                 misses: 0,
-                partial_overwrites: 0,
+                partial_blocks: 0,
                 peak_cache_bytes: 0,
             })),
         })
     }
 
     fn inflate(&self, py: Python<'_>, length: usize, hash_ids: Vec<u64>) -> PyResult<String> {
-        let result = py.detach(|| {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard
+        py.detach(|| {
+            self.inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
                 .as_mut()
                 .ok_or_else(|| "trace hash inflator is closed".to_string())?
                 .inflate(length, &hash_ids)
-        });
-        result.map_err(PyValueError::new_err)
+        })
+        .map_err(PyValueError::new_err)
     }
 
-    fn reset_scope(&self, py: Python<'_>) -> PyResult<()> {
+    fn set_scope(&self, py: Python<'_>, scope: String) -> PyResult<()> {
+        if scope.is_empty() {
+            return Err(PyValueError::new_err("hash scope must not be empty"));
+        }
         py.detach(|| {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard
+            self.inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
                 .as_mut()
                 .ok_or_else(|| "trace hash inflator is closed".to_string())?
-                .reset_scope();
+                .set_scope(scope);
             Ok::<(), String>(())
         })
         .map_err(PyValueError::new_err)
@@ -526,15 +514,14 @@ impl TraceHashInflator {
         Ok((
             inner.hits,
             inner.misses,
-            inner.partial_overwrites,
+            inner.partial_blocks,
             inner.peak_cache_bytes,
         ))
     }
 
     fn close(&self, py: Python<'_>) {
         py.detach(|| {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.take();
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).take();
         });
     }
 }
@@ -546,10 +533,9 @@ mod tests {
 
     #[test]
     fn producer_failure_is_reported_instead_of_blocking_consumer() {
-        // An empty vocabulary makes random sampling impossible. The producer
-        // must report its failure to a waiting consumer and remain joinable.
-        let sampler = TokenSampler::new(Tokenizer::new(BPE::default()), 16, 2, 2).unwrap();
-        let error = sampler.get(16).unwrap_err();
+        let sampler =
+            TokenSampler::new(Tokenizer::new(BPE::default()), "boundary".into(), 16, 2, 2).unwrap();
+        let error = sampler.get_many(&[((7, 16), [0; 32])]).unwrap_err();
         assert!(error.contains("tokenizer vocabulary is empty"), "{error}");
         let active = sampler.active.clone();
         drop(sampler);
@@ -558,8 +544,37 @@ mod tests {
 
     #[test]
     fn invalid_block_shape_is_rejected_before_sampling() {
-        let sampler = TokenSampler::new(Tokenizer::new(BPE::default()), 16, 1, 2).unwrap();
-        assert_eq!(sampler.get(0).unwrap_err(), "invalid text block length");
-        assert_eq!(sampler.get(17).unwrap_err(), "invalid text block length");
+        let sampler =
+            TokenSampler::new(Tokenizer::new(BPE::default()), "boundary".into(), 16, 1, 2).unwrap();
+        for size in [0, 17] {
+            assert_eq!(
+                sampler.get_many(&[((7, size), [0; 32])]).unwrap_err(),
+                "invalid text block length"
+            );
+        }
+    }
+
+    #[test]
+    fn seed_has_unambiguous_scope_and_hash_boundaries() {
+        assert_eq!(
+            block_seed(1, "root", (2, 64)),
+            block_seed(1, "root", (2, 64))
+        );
+        assert_ne!(
+            block_seed(1, "root", (2, 64)),
+            block_seed(2, "root", (2, 64))
+        );
+        assert_ne!(
+            block_seed(1, "root", (2, 64)),
+            block_seed(1, "other", (2, 64))
+        );
+        assert_ne!(
+            block_seed(1, "root", (2, 64)),
+            block_seed(1, "root", (3, 64))
+        );
+        assert_ne!(
+            block_seed(1, "root", (2, 64)),
+            block_seed(1, "root", (2, 32))
+        );
     }
 }

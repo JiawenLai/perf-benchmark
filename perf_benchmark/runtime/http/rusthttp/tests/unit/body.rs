@@ -54,3 +54,22 @@ fn waiting_for_python_release_does_not_block_http_polling() {
     });
     Python::attach(|_| drop(thread.join().unwrap()));
 }
+
+#[test]
+fn inspection_shares_original_bytes_and_releases_the_gil() {
+    support::initialize_python();
+    Python::attach(|py| {
+        let source = PyBytes::new(py, b"not copied");
+        let expected = source.as_bytes().as_ptr() as usize;
+        let length = inspect_immutable_bytes(py, source.as_any(), |data| {
+            assert_eq!(data.as_ptr() as usize, expected);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let thread = std::thread::spawn(move || Python::attach(|_| tx.send(()).unwrap()));
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+            thread.join().unwrap();
+            data.len()
+        })
+        .unwrap();
+        assert_eq!(length, 10);
+    });
+}

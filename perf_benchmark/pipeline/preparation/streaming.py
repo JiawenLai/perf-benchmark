@@ -495,6 +495,7 @@ def _materialize_session(
     *,
     cycle: int | None = None,
     tool_content: Mapping[str, object] | None = None,
+    replay_id: str | None = None,
 ) -> Session:
     turns = [
             Turn(
@@ -504,11 +505,29 @@ def _materialize_session(
             )
             for turn in plan.turns
     ]
+    if replay_id is not None:
+        from dataclasses import replace
+        for turn in turns:
+            source = turn.causal
+            assert source is not None
+            turn.causal = replace(
+                source, graph_id=replay_id, node_id=f"{replay_id}:{source.node_id}",
+                branch_id=f"{replay_id}:{source.branch_id}",
+                dependencies=tuple(replace(edge, node_id=f"{replay_id}:{edge.node_id}")
+                                   for edge in source.dependencies),
+            )
+            turn.metadata = {**turn.metadata, "source_graph_id": source.graph_id,
+                             "source_node_id": source.node_id, "causal": asdict(turn.causal)}
+            for key in ("correlation_id", "parent_correlation_id"):
+                if turn.metadata.get(key) is not None:
+                    turn.metadata[key] = f"{replay_id}:{turn.metadata[key]}"
     metadata: Metadata = {"source_session_id": plan.source_session_id}
     if tool_content:
         metadata.update(tool_content)
     if cycle is not None:
         metadata.update(cycle=cycle, source_session_ordinal=plan.ordinal)
+    if replay_id is not None:
+        metadata["replay_graph_id"] = replay_id
     if tool_content:
         metadata = MappingProxyType(metadata)
     session = Session(
@@ -517,6 +536,37 @@ def _materialize_session(
     )
     session.link()
     return session
+
+
+def _snapshot_plans(plans, snapshot):
+    """Materialize an index view without inventing events for the skipped prefix."""
+    from dataclasses import replace
+    states = {state.plan_ordinal: state for state in snapshot.states}
+    primers = {plans_by_ordinal.turns[state.primer_turn_index].causal.node_id
+               for plans_by_ordinal in plans
+               if (state := states.get(plans_by_ordinal.ordinal)) is not None
+               and state.primer_turn_index is not None}
+    skipped = snapshot.completed_node_ids - primers
+    selected = []
+    for plan in plans:
+        state = states.get(plan.ordinal)
+        if state is None and plan.ordinal not in snapshot.future_plan_ordinals:
+            continue
+        begin = (state.primer_turn_index if state.primer_turn_index is not None else state.next_turn_index) if state else 0
+        turns = []
+        for index in range(begin, len(plan.turns)):
+            turn = plan.turns[index]
+            primer = state is not None and index == state.primer_turn_index
+            metadata = {**turn.metadata, "source_turn_ordinal": turn.ordinal, "snapshot_primer": primer}
+            if state is not None and index == state.next_turn_index:
+                metadata.update(snapshot_resume_offset_ns=state.first_offset_ns,
+                                snapshot_waiting_on_children=state.waiting_on_children)
+            causal = replace(turn.causal, dependencies=() if primer else tuple(
+                edge for edge in turn.causal.dependencies if edge.node_id not in skipped))
+            turns.append(replace(turn, ordinal=len(turns), causal=causal, metadata=metadata))
+        selected.append(replace(plan, turns=tuple(turns)))
+    _validate_causal_plans(selected)
+    return tuple(selected)
 
 
 class DatasetExhausted(RuntimeError):
@@ -677,6 +727,48 @@ class PreparedCorpus:
                     tool_content=self.execution_tool_content,
                 )
                 ordinal += 1
+
+        return generate()
+
+    def graph_stream(self, trial: Trial, *, seed: int, initial_graphs: int = 0, replay_plan=None):
+        """Sample whole source graphs; each replay has independent execution identities."""
+        import random
+        graphs = {}
+        for plan in self.plans:
+            node = plan.turns[0].causal
+            if node is None:
+                raise ValueError("graph replay requires causal input")
+            graphs.setdefault(node.graph_id, []).append(plan)
+        if not graphs:
+            raise DatasetExhausted("dataset has 0 causal graphs")
+        sources = tuple(tuple(plans) for plans in graphs.values())
+        random_source = random.Random(seed)
+
+        async def generate():
+            ordinal = replay = 0
+            while True:
+                replay_id = f"{trial.id}:graph-{replay}"
+                selected = random_source.choice(sources)
+                snapshot = None
+                if replay_plan is not None and replay < initial_graphs:
+                    from perf_benchmark.pipeline.preparation.graph_replay import sample_graph_snapshot
+                    snapshot = sample_graph_snapshot(
+                        selected, seed=seed, lane=replay, min_ratio=replay_plan.min_start_ratio,
+                        max_ratio=replay_plan.max_start_ratio,
+                    )
+                    if snapshot is None:
+                        raise ValueError("sampled graph has no live stream at its start position")
+                    selected = _snapshot_plans(selected, snapshot)
+                for plan in selected:
+                    session = _materialize_session(
+                        plan, trial, ordinal, cycle=replay, replay_id=replay_id,
+                        tool_content=self.execution_tool_content,
+                    )
+                    if snapshot is not None:
+                        session.metadata = {**session.metadata, "snapshot_t_star_ns": snapshot.t_star_ns}
+                    yield session
+                    ordinal += 1
+                replay += 1
 
         return generate()
 

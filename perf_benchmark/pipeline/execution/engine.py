@@ -308,7 +308,10 @@ class ExecutionEngine:
         session.finish()
         if error is not None:
             session.status, session.error = "failed", type(error).__name__
-        elif cancellation_reason is not None:
+        elif cancellation_reason is not None and (
+            self.ctx.cancellation.is_cancelled()
+            or cancellation_reason not in {"duration_elapsed", "load_duration_elapsed"}
+        ):
             session.status, session.error = "cancelled", cancellation_reason
         self.metrics.record_session(session)
         await self._scheduler_event(
@@ -489,7 +492,7 @@ class TurnControl:
             assert engine.ready_slots is not None
             await engine.ready_slots.acquire()
             ready_slot = True
-            turn.requested_output_tokens = self.target
+            turn.requested_output_tokens = plan.output_tokens if plan.output_tokens is not None else self.target
             prepared = await engine.runtime.prepare_attempt(
                 AttemptInput.capture(
                     self.session,
@@ -559,6 +562,7 @@ class TurnControl:
             attempt,
         ):
             raise TypeError("runtime returned a result for another Attempt")
+        result.request.phase = plan.phase
         if admitted:
             assert lease is not None
             result.request.result_ready_ns = result_ready_ns

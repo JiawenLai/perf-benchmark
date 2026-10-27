@@ -84,7 +84,7 @@ def test_longbench_sweep_sample_opens():
     assert config["name"] == "02-sweep-single-longbench"
     assert config["pipeline"]["normalization"]["plugin"] == "longbench_v1"
     assert config["pipeline"]["scheduler"]["settings"]["sweep"]["values"] == [1, 2, 4, 8, 16]
-    assert config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] is False
+    assert config["pipeline"]["executor"]["settings"]["cache_isolation"] == "none"
     path = _data_paths(config, base)[0]
     assert path == (ROOT / "examples/scenarios/data/longbench_v1.jsonl").resolve()
     row = _rows(path)[0]

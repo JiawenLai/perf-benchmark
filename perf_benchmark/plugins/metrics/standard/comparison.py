@@ -3,6 +3,17 @@ import math
 from perf_benchmark.core.profiles import GENERATION_KEYS
 
 
+_SENT_ISOLATION = {
+    "salt_sent_backend_unverified": "salt",
+    "first_turn_prefix_sent_backend_unverified": "first_turn_prefix",
+}
+_ATTEMPTED_ISOLATION = {
+    **_SENT_ISOLATION,
+    "salt_attempted_backend_unverified": "salt",
+    "first_turn_prefix_attempted_backend_unverified": "first_turn_prefix",
+}
+
+
 def _send_if_unset(entry):
     """Treat a missing key the same as ``tool_content=send``.
 
@@ -36,8 +47,12 @@ def compare(baseline, candidate, specification):
     for side, group, trial_id in zip(conditions, trials, selected):
         selected_group = [t for t in group if t["trial_id"] == trial_id] if trial_id else group
         preparations = [t.get("metadata", {}).get("preparation", {}) for t in selected_group]
-        if preparations and all(p.get("cache_state") == "salt_sent_backend_unverified" for p in preparations):
-            side["cache_salt"] = {"status": "observed", "value": "sent"}
+        cache_states = [preparation.get("cache_state") for preparation in preparations]
+        if any(state in _ATTEMPTED_ISOLATION for state in cache_states):
+            side["cache_isolation"] = {
+                "status": "observed" if all(state in _SENT_ISOLATION for state in cache_states) else "unknown",
+                "value": sorted({_ATTEMPTED_ISOLATION[state] for state in cache_states if state in _ATTEMPTED_ISOLATION}),
+            }
             side["backend_cache_isolation"] = {"status": "unknown", "value": None}
         overrides = [t["parameters"].get("request_parameters", {}) for t in selected_group]
         side["effective_generation"] = {"status": "observed" if all(not set(row)-GENERATION_KEYS for row in overrides) else "unknown",

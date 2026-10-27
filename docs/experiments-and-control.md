@@ -55,11 +55,16 @@ SHA-256 和固定 Hub commit revision 单独记录在 Run 条件中，不会验�
 每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
 `warmup_requests` 个 Turn。多 Turn 保留 recorded/live 上下文，允许在 Session 中途停止；不足指定
 Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行，预热请求不写正式 Attempt/Turn 结果。
-预热与正式请求使用不同的顶层 `cache_salt`，正式每个 cycle 再分盐；必须启用
-`executor.settings.cache_salt_enabled: true`。不主动清空服务缓存，准备失败保留已提交结果并停止实验。
+必须配置 `executor.settings.cache_isolation: salt` 或 `first_turn_prefix`。
+服务准备与正式请求使用不同的缓存作用域，正式每个 cycle 再分域；`salt` 发送顶层字段，
+`first_turn_prefix` 在首条有效 user 内容或 completions prompt 前注入 marker。
+后者只适用于 Chat、Responses 和 Completions。不主动清空服务缓存，准备失败保留已提交结果并停止实验。
 
 预热使用与正式请求相同的 Executor 协议构造和响应校验，包括 Completions 固定输出长度。
-预热成功只证明客户端已发送盐，不证明后端缓存键已隔离；服务端不支持字段时直接失败。
+预热成功只证明客户端已发送所选机制，不证明后端缓存已隔离；服务端不支持 salt 字段时直接失败。
+准备事实按实际模式记录 `salt_sent_backend_unverified` 或 `first_turn_prefix_sent_backend_unverified`；
+发送后失败或取消使用对应的 `*_attempted_backend_unverified`，尚未发送则为 `not_sent`。
+marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 未清空的预热缓存仍占服务容量。这些准备动作只应配置在已声明独占的服务上；不自动部署或停止模型服务。
 
 ## 同一样本的质量分数与延迟

@@ -140,7 +140,7 @@ token counter 差分。使用 `prometheus-client` 的标准文本解析器处理
 
 正式 Run 在 Trial 可以观测 vLLM Prometheus prefix cache 时接上这条窗口差分。条件是
 `application.preparation.adapter: vllm` 且 `exclusive: true`（独占 vLLM 准备；同一准备入口
-还要求 Executor `cache_salt_enabled: true`，见[实验、质量关联与交互入口](experiments-and-control.md)）。
+还要求 Executor `cache_isolation: salt` 或 `first_turn_prefix`，见[实验、质量关联与交互入口](experiments-and-control.md)）。
 每个 Trial 在 warmup 结束、正式流量开始前抓取一次带时间戳的服务 `/metrics`，指标收尾再抓一次，
 对正式测量窗口调用已有的 `prefix_cache_counter_window`。基线仍是窗口开始前的最后一次采样，
 warmup 留在基线里，差分只覆盖正式测量窗口，对齐
@@ -181,7 +181,7 @@ warmup 留在基线里，差分只覆盖正式测量窗口，对齐
 [prefix-hit-rate.yaml](../examples/corpus/prefix-hit-rate.yaml) 和带 `block_size` 的
 [prefix-hit-rate-blocks.yaml](../examples/corpus/prefix-hit-rate-blocks.yaml)。生成后用
 [run-prefix.yaml](../examples/corpus/run-prefix.yaml) 发压；`stop.session_count` 要等于
-生成的 `sessions`，`cache_salt_enabled` 保持关闭，`max_concurrency: 1` 才符合上面的顺序假设：
+生成的 `sessions`，`cache_isolation` 保持 `none`，`max_concurrency: 1` 才符合上面的顺序假设：
 
 ```bash
 uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml --output /tmp/tokenid-corpus

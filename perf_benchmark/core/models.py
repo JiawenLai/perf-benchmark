@@ -72,6 +72,7 @@ Metadata: TypeAlias = dict[str, JsonValue]
 InputKind: TypeAlias = str
 ContextMode: TypeAlias = Literal["snapshot", "recorded", "live"]
 ResponseMode: TypeAlias = Literal["stream", "non_stream"]
+MeasurementPhase: TypeAlias = Literal["profiling", "warmup"]
 
 
 def require_metadata(value: object, *, event: str) -> Metadata:
@@ -129,6 +130,11 @@ class RequestMeasurements:
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None
     profile: RequestProfile | None = None
+    phase: MeasurementPhase = "profiling"
+
+    def __post_init__(self) -> None:
+        if self.phase not in ("profiling", "warmup"):
+            raise ValueError("request phase must be profiling or warmup")
 
 
 @dataclass(slots=True)

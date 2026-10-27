@@ -90,9 +90,24 @@ def tool_content_record(metadata: object) -> dict[str, object] | None:
             "converted_tool_results": _tool_count(metadata.get("converted_tool_results", 0))}
 
 
-def execution_fingerprint(url, parameters, *, cache_salt_enabled, tool_content=None) -> str:
+def validate_cache_isolation(settings: dict, *, prefix: bool = True) -> None:
+    mode = settings.setdefault("cache_isolation", "none")
+    if mode not in ("none", "salt", "first_turn_prefix"):
+        raise ValueError("cache_isolation must be none, salt or first_turn_prefix")
+    if mode == "first_turn_prefix" and not prefix:
+        raise ValueError("first_turn_prefix requires a text completion, chat or Responses executor")
+
+
+def json_prefix_segments(payload: memoryview, offset: int | None, marker: str):
+    """Splice a JSON-escaped prefix at a protocol-validated string offset."""
+    if offset is None:
+        raise ValueError("first_turn_prefix requires a first user text or prompt")
+    return payload[:offset], orjson.dumps(marker)[1:-1], payload[offset:]
+
+
+def execution_fingerprint(url, parameters, *, cache_isolation, tool_content=None) -> str:
     payload = [url, {key: item for key, item in parameters.items() if key not in {"cache_salt", "max_tokens"}},
-               {"cache_salt_enabled": cache_salt_enabled}]
+               {"cache_isolation": cache_isolation}]
     if tool_content is not None:
         payload.append(dict(tool_content))
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -151,7 +166,7 @@ class PreparedRequest:
 class HttpRequestPlugin(ExecutorPlugin):
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
-        self._cache_salt_key = secrets.token_bytes(32)
+        self._cache_isolation_key = secrets.token_bytes(32)
         keys = []
         for entry in settings.get("api_keys", ()):
             key = os.getenv(entry["env"])
@@ -186,13 +201,21 @@ class HttpRequestPlugin(ExecutorPlugin):
         return headers
 
     def cache_salt(self, value: AttemptInput, settings: Mapping[str, object]) -> str | None:
-        if not settings.get("cache_salt_enabled", False):
+        if settings.get("cache_isolation", "none") != "salt":
             return None
+        return base64.urlsafe_b64encode(self._cache_identity(value, settings)).rstrip(b"=").decode("ascii")
+
+    def cache_marker(self, value: AttemptInput, settings: Mapping[str, object]) -> str | None:
+        if settings.get("cache_isolation", "none") != "first_turn_prefix":
+            return None
+        return f"[rid:{self._cache_identity(value, settings).hex()[:12]}]\n\n"
+
+    def _cache_identity(self, value: AttemptInput, settings: Mapping[str, object]) -> bytes:
         phase = "warmup" if value.session.metadata.get("warmup") is True else "formal"
         cycle = value.session.metadata.get("cycle", 0) if phase == "formal" else 0
-        identity = f"{settings['_trial_id']}:{phase}:{cycle}".encode()
-        digest = hmac.digest(self._cache_salt_key, identity, "sha256")
-        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        scope = value.session.metadata.get("replay_graph_id", cycle)
+        identity = f"{settings['_trial_id']}:{phase}:{scope}".encode()
+        return hmac.digest(self._cache_isolation_key, identity, "sha256")
 
     def validate_observation(self):
         headers = self.settings.get("extra_headers", {})

@@ -5,7 +5,7 @@
 # FORK shares the parent entry via register_child_routing and is not an AgentX subagent.
 # join true/false records whether the parent waits (SPAWN_JOIN vs async). JOIN does not
 # share the parent sticky entry. max_concurrency is the sticky worker count.
-# Early-stop entries stay until this run ends. See docs/production-traces.md.
+# Entries are released when the whole graph leaves the scheduler. See docs/production-traces.md.
 name: agentx-causal
 seed: 7
 pipeline:

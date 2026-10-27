@@ -192,7 +192,9 @@ def _dataset_tokens(record: Mapping[str, Any], draft: TurnDraft) -> TurnDraft:
             **draft.metadata,
             "reference_output_source": (
                 "dataset_count"
-                if output_count is not None
+                if output_count is not None or (
+                    isinstance(draft.reference_output_tokens, FixedTokens) and "source_output_tokens" in record
+                )
                 else "tokenized_reference"
                 if draft.reference_output_tokens is not None
                 else "unavailable"

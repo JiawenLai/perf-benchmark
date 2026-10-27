@@ -919,6 +919,8 @@ dependencies = [
  "crossbeam-channel",
  "pyo3",
  "rand 0.8.8",
+ "rand_chacha 0.3.1",
+ "ring",
  "serde_json",
  "tokenizers",
 ]

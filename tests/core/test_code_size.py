@@ -50,6 +50,7 @@ NON_CORE = {
          "corpus/profile.py", "corpus/requests.py", "corpus/service.py", "corpus/source.py", "corpus/synthetic.py",
          "corpus/text_workloads.py",  # Offline embedding/rerank inputs; no Run lifecycle or formal metrics.
          "corpus/trace_prepare.py", "corpus/trace_sources.py", "corpus/trace_servegen.py",
+         "corpus/agentx_chains.py",  # Offline source context-chain reconstruction; no execution lifecycle.
          "corpus/trace_text.py",
          "corpus/rust/src/lib.rs"),
     ),

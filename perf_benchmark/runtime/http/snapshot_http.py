@@ -12,15 +12,15 @@ from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
-    PreparedBody, HttpRequestSpec, execution_fingerprint, tool_content_record,
-    validate_api_keys, validate_extra_body,
+    PreparedBody, HttpRequestSpec, execution_fingerprint, json_prefix_segments, tool_content_record,
+    validate_api_keys, validate_cache_isolation, validate_extra_body,
 )
 
 
-def http_settings(settings, *, stream=False, owned_body=None):
+def http_settings(settings, *, stream=False, prefix=False, owned_body=None):
     parsed = dict(settings)
     allowed = {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "timeout_seconds", "extra_body",
-               "connection_scope", "verify_ssl", "cache_salt_enabled"} | ({"stream"} if stream else set())
+               "connection_scope", "verify_ssl", "cache_isolation"} | ({"stream"} if stream else set())
     if unknown := set(parsed) - allowed:
         raise ValueError(f"unknown HTTP settings: {sorted(unknown)}")
     for key in ("base_url", "model"):
@@ -31,12 +31,13 @@ def http_settings(settings, *, stream=False, owned_body=None):
         raise ValueError("base_url must be an HTTP URL without credentials, query or fragment")
     if parsed.setdefault("connection_scope", "session") not in {"session", "request", "trial"}:
         raise ValueError("invalid connection_scope")
-    for key in ("verify_ssl", "cache_salt_enabled") + (("stream",) if stream else ()):
+    for key in ("verify_ssl",) + (("stream",) if stream else ()):
         if not isinstance(parsed.setdefault(key, key == "stream"), bool):
             raise ValueError(f"{key} must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
+    validate_cache_isolation(parsed, prefix=prefix)
     validate_extra_body(parsed.setdefault("extra_body", {}), owned=owned_body or set())
     return parsed
 
@@ -51,7 +52,8 @@ def trial_settings(settings, trial, validate):
     return result
 
 
-def snapshot_request(value, settings, *, path, parameters, input_kind, headers, expectations=None):
+def snapshot_request(value, settings, *, path, parameters, input_kind, headers, expectations=None,
+                     marker=None, locate_prefix=None):
     turn = value.turn
     if turn.input_kind != input_kind or turn.context_mode != "snapshot":
         raise ValueError(f"{path} requires a {input_kind} snapshot")
@@ -66,26 +68,41 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
             snapshot = orjson.loads(payload) if settings.get("extra_body") else None
             if snapshot is not None and (conflict := snapshot.keys() & spec.parameters.keys()):
                 raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(conflict))}")
-            prefix = payload[:-1]
+            if marker:
+                offset = locate_prefix(payload)
+                with payload[:-1] as prefix:
+                    pieces = json_prefix_segments(prefix, offset, marker)
+            else:
+                pieces = (payload[:-1],)
             suffix = (b"," if len(payload) > 2 else b"") + encoded[1:] if encoded != b"{}" else b"}"
-            result = PreparedBody((prefix, suffix), len(prefix) + len(suffix))
-        profile = replace(turn.profile or RequestProfile(), model=settings["model"],
-                          stream=bool(parameters.get("stream", False)), context_mode="snapshot",
-                          temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
-                          max_tokens=parameters.get("max_output_tokens"), body_bytes=result.content_length,
-                          cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
-        metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
-                     "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
-        record = tool_content_record(value.session.metadata)
-        if record is not None:
-            metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
-                spec.url, spec.parameters, cache_salt_enabled=bool(settings.get("cache_salt_enabled", False)),
-                tool_content=record)}
-        spec.request_facts = TurnRequestFacts(profile.max_tokens, metadata, profile)
-        return result
+            segments = (*pieces, suffix)
+            result = PreparedBody(segments, sum(map(len, segments)))
+        try:
+            profile = replace(turn.profile or RequestProfile(), model=settings["model"],
+                              stream=bool(parameters.get("stream", False)), context_mode="snapshot",
+                              temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
+                              max_tokens=parameters.get("max_output_tokens"), body_bytes=result.content_length,
+                              cache_isolation="first_turn_prefix_sent" if marker else
+                              "salt_sent" if "cache_salt" in parameters else "disabled")
+            if marker and profile.text_chars is not None:
+                profile = replace(profile, text_chars=profile.text_chars + len(marker))
+            metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+                         "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+            if marker:
+                metadata["cache_marker_applied"] = True
+            record = tool_content_record(value.session.metadata)
+            if record is not None:
+                metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
+                    spec.url, spec.parameters, cache_isolation=settings.get("cache_isolation", "none"),
+                    tool_content=record)}
+            spec.request_facts = TurnRequestFacts(profile.max_tokens, metadata, profile)
+            return result
+        except BaseException:
+            result.release()
+            raise
 
     async def prepare_body(spec):
-        if not settings.get("extra_body"):
+        if not settings.get("extra_body") and not marker:
             return body(spec)
         return await asyncio.to_thread(body, spec)
 

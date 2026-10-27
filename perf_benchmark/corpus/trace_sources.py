@@ -5,8 +5,17 @@ from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
+from urllib.parse import quote
 
 import pyarrow.parquet as pq
+
+from .agentx_chains import completion_frontiers, context_chains, interval_end, recorded_duration
+
+
+_AGENTX_NORMAL_FIELDS = {"t", "type", "model", "in", "out", "hash_ids", "input_types",
+                         "output_types", "stop", "api_time", "think_time", "ttft"}
+_AGENTX_SUBAGENT_FIELDS = {"t", "type", "agent_id", "subagent_type", "duration_ms", "total_tokens",
+                           "tool_use_count", "status", "requests", "models", "tool_tokens", "system_tokens"}
 
 
 def _number(value, name, *, positive=False):
@@ -105,73 +114,194 @@ def source_requests(source, path, *, root_interval_s=None, mode="timeline"):
 
 
 def _agentx(row, root_index, interval, mode):
-    if set(row) != {"id", "models", "block_size", "hash_id_scope", "requests"}:
+    required = {"id", "models", "block_size", "hash_id_scope", "requests"}
+    if not required <= row.keys() or set(row) - required - {"tool_tokens", "system_tokens", "totals"}:
         raise ValueError("AgentX row does not match WEKA schema")
     if row["block_size"] != 64 or row["hash_id_scope"] != "local":
         raise ValueError("AgentX requires local 64-token hashes")
     root = str(row["id"])
     origin = root_index * interval
     root_ns = round(origin * 1e9)
+    anchored = set()
 
-    def walk(requests, branch, incoming=(), parent_session=None, joined=None):
-        previous, last, pending = None, None, list(incoming)
-        rows = []
+    def edge(target, predecessor, event, delay):
+        if mode != "causal":
+            return
+        dependencies = target["causal"]["dependencies"]
+        value = {"node_id": predecessor["id"], "event": event, "delay_ns": round(max(0, delay) * 1e9)}
+        for existing in dependencies:
+            if (existing["node_id"], existing["event"]) == (value["node_id"], event):
+                existing["delay_ns"] = max(existing["delay_ns"], value["delay_ns"])
+                return
+        dependencies.append(value)
+
+    def launch(first, predecessor, source, spawn_at):
+        end = interval_end(source)
+        event = "completed" if source["t"] < spawn_at and end <= spawn_at + 1e-6 else "started"
+        anchor = end if event == "completed" else source["t"]
+        edge(first, predecessor, event, first["metadata"]["source_relative_s"] - anchor)
+        first["metadata"]["source_spawn_node_id"] = predecessor["id"]
+        anchored.add(first["id"])
+
+    def walk(requests, branch, parent_session=None, spawn_at=None, path=()):
+        normals, subagents = [], []
         for index, request in enumerate(requests):
             at = _number(request["t"], "AgentX request t")
-            if previous is not None and at < previous:
-                raise ValueError("AgentX branch timestamps are not ordered")
-            previous = at
-            identity = f"agentx:{root}:{branch}:{index}"
-            if request["type"] == "subagent":
-                launch = list(pending)
-                if last is not None:
-                    parent, source = last
-                    end = source["t"] + source["api_time"] if source.get("api_time") is not None else None
-                    event = "completed" if end is not None and end <= at else "started"
-                    anchor = end if event == "completed" else source["t"]
-                    launch.append({"node_id": parent, "event": event, "delay_ns": round((at - anchor) * 1e9)})
-                child = branch + "/" + str(request["agent_id"])
-                nested, terminals = walk(
-                    request["requests"], child, tuple(launch),
-                    f"agentx:{root}:{branch}" if mode == "causal" else None,
-                    request.get("status") != "async_launched",
-                )
-                rows.extend(nested)
-                if request.get("status") != "async_launched":
-                    pending.extend({"node_id": node, "event": "completed", "delay_ns": None} for node in terminals)
+            if spawn_at is not None and at + 1e-6 < spawn_at:
+                raise ValueError("AgentX child timestamp precedes its spawn; root-relative timestamps are required")
+            kind = request["type"]
+            allowed = (_AGENTX_SUBAGENT_FIELDS if kind == "subagent" else _AGENTX_NORMAL_FIELDS
+                       if kind == "s" else _AGENTX_NORMAL_FIELDS - {"ttft"})
+            extra = set(request) - allowed
+            # Arrow struct unions represent other variants' known fields as
+            # null. This is a container encoding, not another source schema.
+            if any(name not in _AGENTX_NORMAL_FIELDS | _AGENTX_SUBAGENT_FIELDS or request[name] is not None
+                   for name in extra):
+                raise ValueError("unsupported AgentX request schema")
+            request = {name: value for name, value in request.items() if name in allowed}
+            if kind == "subagent":
+                if not isinstance(request.get("agent_id"), str) or not request["agent_id"]:
+                    raise ValueError("AgentX agent_id must be non-empty text")
+                subagents.append((index, request))
                 continue
-            if request["type"] not in {"n", "s"}:
-                raise ValueError("unsupported AgentX request type")
-            edges = list(pending)
-            if last is not None:
-                parent, source = last
-                gap = request.get("think_time")
-                if gap is None and source.get("api_time") is not None:
-                    gap = at - source["t"] - source["api_time"]
-                    if gap < 0:
-                        gap = None
-                edges.append({"node_id": parent, "event": "completed", "delay_ns": round(gap * 1e9) if gap is not None else None})
-            causal = {"graph_id": root, "node_id": identity, "branch_id": branch, "root_ns": root_ns,
-                      "not_before_ns": root_ns + round(at * 1e9), "dependencies": edges} if mode == "causal" else None
-            metadata = {"source_block_size": 64, "hash_id_scope": "local", "source_time_basis": "synthetic_root_arrivals",
-                        "source_relative_s": at, "source_model": request.get("model"), "source_branch_id": branch,
-                        "trace_mode": mode, "dependency_source": "reconstructed_weka" if mode == "causal" else None}
-            if mode == "causal":
-                metadata["correlation_id"] = f"agentx:{root}:{branch}"
-                if parent_session is not None:
-                    # Subagents are SPAWN. join records a parent wait; it does not share the parent entry.
-                    metadata["parent_correlation_id"] = parent_session
-                    metadata["branch_mode"] = "spawn"
-                    metadata["join"] = bool(joined)
-            rows.append(dict(id=identity, session=f"agentx:{root}:{branch}" if mode == "causal" else identity,
+            if kind not in {"n", "s"}:
+                raise ValueError("unsupported AgentX request schema")
+            if not isinstance(request.get("model"), str) or not request["model"]:
+                raise ValueError("AgentX request model must be non-empty text")
+            hashes = request.get("hash_ids")
+            if hashes is None:
+                hashes = []
+            if not isinstance(hashes, list) or any(type(value) is not int for value in hashes):
+                raise ValueError("AgentX hash_ids must be a list")
+            request = {**request, "hash_ids": hashes}
+            normals.append((index, request))
+        chains = context_chains(normals)
+        main = chains[0] if chains else []
+        own_session = f"agentx:{root}:{branch}"
+        rows, by_index, streams = [], {}, []
+        for chain_index, chain in enumerate(chains):
+            chain_id = branch if chain_index == 0 else f"{branch}#chain-{chain_index}"
+            session = f"agentx:{root}:{chain_id}"
+            stream = []
+            for ordinal, (index, request) in enumerate(chain):
+                at, identity = request["t"], f"agentx:{root}:{branch}:{index}"
+                duration = recorded_duration(request)
+                think = request.get("think_time")
+                valid_think = (isinstance(think, (int, float)) and not isinstance(think, bool)
+                               and math.isfinite(think) and think >= 0)
+                metadata = {"source_block_size": 64, "hash_id_scope": "local",
+                            "source_time_basis": "synthetic_root_arrivals", "source_relative_s": at,
+                            "source_api_time_s": duration,
+                            "source_request_end_s": at + duration if duration is not None else None,
+                            "source_api_time_availability": "recorded" if duration is not None else
+                                "missing" if request.get("api_time") is None else "invalid",
+                            "source_think_time_s": think if valid_think else None,
+                            "source_think_time_availability": "recorded" if valid_think else
+                                "missing" if think is None else "invalid",
+                            "source_model": request["model"], "source_request_type": request["type"],
+                            "source_input_types": request.get("input_types") or [],
+                            "source_output_types": request.get("output_types") or [],
+                            "source_stop": request.get("stop"),
+                            "source_branch_id": branch, "source_chain_id": chain_id,
+                            "source_request_index": index, "source_request_path": [*path, index],
+                            "source_spawn_s": spawn_at if spawn_at is not None else chain[0][1]["t"] if chain_index else None,
+                            "hash_evidence": "recorded" if request["hash_ids"] else "unavailable",
+                            "trace_mode": mode, "dependency_source": "reconstructed_weka" if mode == "causal" else None,
+                            "dependency_revision": "0f885254c30522e58b601848ca70d5bed1662694",
+                            "dependency_interval_policy": "missing_or_invalid_duration_is_zero_width"}
+                if mode == "causal":
+                    metadata["correlation_id"] = session
+                    if parent_session is not None or chain_index:
+                        metadata.update(parent_correlation_id=parent_session or own_session,
+                                        branch_mode="spawn", join=False)
+                causal = {"graph_id": root, "node_id": identity, "branch_id": chain_id, "root_ns": root_ns,
+                          "not_before_ns": root_ns + round(at * 1e9), "dependencies": []} if mode == "causal" else None
+                entry = dict(id=identity, session=session if mode == "causal" else identity,
                              source_session=root, created=_time(origin + at), input=request["in"],
-                             output=request["out"], hashes=request["hash_ids"], metadata=metadata,
-                             causal=causal, turn_order_key=index, hash_scope=root))
-            last, pending = (identity, request), []
-        terminals = [edge["node_id"] for edge in pending]
-        if last is not None:
-            terminals.append(last[0])
-        return rows, terminals
+                             output=request["out"], hashes=request["hash_ids"] or None, metadata=metadata,
+                             causal=causal, turn_order_key=ordinal, hash_scope=root)
+                rows.append(entry)
+                by_index[index] = entry
+                stream.append(entry)
+                if ordinal:
+                    previous_index, previous = chain[ordinal - 1]
+                    edge(entry, by_index[previous_index], "completed", at - interval_end(previous))
+                    anchored.add(entry["id"])
+            streams.append(stream)
+        for index, predecessors in completion_frontiers(chains).items():
+            for predecessor in predecessors:
+                edge(by_index[index], by_index[predecessor], "completed", 0)
+        for chain, stream in zip(chains[1:], streams[1:]):
+            first_index, first = chain[0]
+            preceding = [(index, request) for index, request in main if index < first_index and request["t"] <= first["t"]]
+            if preceding and parent_session is None:
+                index, request = preceding[-1]
+                launch(stream[0], by_index[index], request, first["t"])
+            end = max(interval_end(request) for _, request in chain)
+            joined = next((by_index[index] for index, request in main
+                           if index > first_index and request["t"] + 1e-6 >= end), None)
+            if joined is not None and parent_session is None:
+                edge(joined, stream[-1], "completed", 0)
+                for entry in stream:
+                    entry["metadata"]["join"] = True
+        seen_children = set()
+        child_terminals = []
+        entry_streams = list(streams)
+        scope_end = max((interval_end(request) for _, request in normals),
+                        default=0 if spawn_at is None else spawn_at)
+        for outer_index, child in subagents:
+            agent_id = child["agent_id"]
+            if agent_id in seen_children:
+                raise ValueError("duplicate AgentX subagent identity")
+            seen_children.add(agent_id)
+            child_branch = branch + "/" + quote(agent_id, safe="")
+            nested, nested_streams, terminals, nested_end = walk(
+                child["requests"], child_branch, own_session, child["t"], (*path, outer_index))
+            rows.extend(nested)
+            preceding = [(index, request) for index, request in main
+                         if index < outer_index and request["t"] <= child["t"]]
+            if preceding:
+                index, request = preceding[-1]
+                for stream in nested_streams:
+                    launch(stream[0], by_index[index], request, child["t"])
+            else:
+                # A wrapper without a preceding model call inherits the nearest
+                # ancestor's launch anchor, including each descendant's offset.
+                entry_streams.extend(nested_streams)
+            duration_ms = child.get("duration_ms")
+            if duration_ms is not None:
+                end = child["t"] + _number(duration_ms, "AgentX subagent duration_ms") / 1000
+            else:
+                end = nested_end
+            scope_end = max(scope_end, child["t"])
+            joined = None
+            if child.get("status") != "async_launched":
+                scope_end = max(scope_end, end)
+                joined = next((by_index[index] for index, request in main
+                               if index > outer_index and request["t"] + 1e-6 >= end), None)
+                if joined is not None:
+                    for terminal in terminals:
+                        edge(joined, terminal, "completed", 0)
+                else:
+                    child_terminals.extend(terminals)
+            for entry in nested:
+                if entry["metadata"]["source_branch_id"] == child_branch:
+                    entry["metadata"]["source_agent_id"] = agent_id
+                    entry["metadata"]["source_subagent_status"] = child.get("status")
+                    entry["metadata"]["source_subagent_end_s"] = end
+                    entry["metadata"]["source_subagent_end_source"] = (
+                        "recorded_duration" if duration_ms is not None else "inferred_request_intervals")
+                    if mode == "causal":
+                        entry["metadata"]["join"] = joined is not None
+        terminals = [stream[-1] for stream in streams] + child_terminals
+        return rows, entry_streams, terminals, scope_end
 
-    rows, _ = walk(row["requests"], "main")
-    yield from rows
+    rows, _, _, _ = walk(row["requests"], "main")
+    for entry in rows:
+        if mode == "causal" and entry["id"] not in anchored:
+            # A retained rootless stream has an absolute source-time floor;
+            # any JOIN/frontier here is a barrier, not an invented idle delay.
+            for dependency in entry["causal"]["dependencies"]:
+                dependency["delay_ns"] = None
+    yield from sorted(rows, key=lambda entry: (entry["metadata"]["source_relative_s"],
+                                               entry["metadata"]["source_request_path"]))

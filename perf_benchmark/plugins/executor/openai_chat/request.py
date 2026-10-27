@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from collections.abc import Mapping
 from copy import deepcopy
 import json
 import orjson
 
+from perf_benchmark import _native
 from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
@@ -18,13 +20,13 @@ from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
 )
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
 from perf_benchmark.runtime.http.request import (
-    execution_fingerprint, merge_extra_body, tool_content_record,
+    execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
 )
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
 
 
-def build_chat_request(value, settings, headers, cache_salt=None):
+def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
     turn = value.turn
     if turn.input_kind != "chat":
         raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
@@ -84,17 +86,21 @@ def build_chat_request(value, settings, headers, cache_salt=None):
             metadata["cache_salt_applied"] = True
             metadata["cache_phase"] = "warmup" if value.session.metadata.get("warmup") else "formal"
             metadata["cache_cycle"] = value.session.metadata.get("cycle", 0)
+        if marker:
+            metadata["cache_marker_applied"] = True
         record, fingerprint = _trial_fingerprint(settings, value.session.metadata, spec.url, parameters)
         if record is not None:
             metadata.update(record)
         metadata["execution_fingerprint"] = fingerprint
         merge_out = []
-        body = _build_body(parameters, value, bool(extra), system_prompt, merge_out)
+        body = _build_body(parameters, value, bool(extra), system_prompt, merge_out, marker)
         try:
             profile = apply_system_profile(request_profile(
                 value, parameters, body.content_length,
-                "salt_sent" if cache_salt else "disabled",
+                "first_turn_prefix_sent" if marker else "salt_sent" if cache_salt else "disabled",
             ), merge_out[0] if merge_out else None)
+            if marker and profile.text_chars is not None:
+                profile = replace(profile, text_chars=profile.text_chars + len(marker))
             spec.request_facts = TurnRequestFacts(effective, metadata, profile)
             return body
         except BaseException:
@@ -104,7 +110,7 @@ def build_chat_request(value, settings, headers, cache_salt=None):
     async def prepare_body(spec):
         # Snapshot splicing does not parse, copy or scan the body. Only bounded
         # request parameters and already prepared profiles are processed here.
-        if turn.context_mode == "snapshot" and not extra:
+        if turn.context_mode == "snapshot" and not extra and not marker:
             return body(spec)
         return await asyncio.to_thread(body, spec)
 
@@ -124,7 +130,7 @@ def _trial_fingerprint(settings, session_metadata, url, parameters):
         return settings.get("_tool_content_record"), settings["_execution_fingerprint"]
     record = tool_content_record(session_metadata)
     fingerprint = execution_fingerprint(
-        url, parameters, cache_salt_enabled=settings.get("cache_salt_enabled", False), tool_content=record,
+        url, parameters, cache_isolation=settings.get("cache_isolation", "none"), tool_content=record,
     )
     if isinstance(settings, dict):
         settings["_tool_content_record"] = record
@@ -137,6 +143,7 @@ def _snapshot_body(
     snapshot: PayloadRef,
     payloads: BlobStore,
     check_collision: bool = False,
+    marker: str | None = None,
 ) -> PreparedBody:
     encoded = json.dumps(dict(parameters), ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
@@ -150,11 +157,14 @@ def _snapshot_body(
             raise ValueError("snapshot payload must be a JSON object")
         if check_collision and (collision := orjson.loads(value).keys() & parameters.keys()):
             raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(collision))}")
-        inner = value[1:-1]
-        return PreparedBody(
-            (prefix, inner, b"}"),
-            len(prefix) + len(inner) + 1,
-        )
+        if marker:
+            offset = _native.first_turn_prefix_offset("openai-chat", value)
+            with value[1:-1] as inner:
+                pieces = json_prefix_segments(inner, None if offset is None else offset - 1, marker)
+        else:
+            pieces = (value[1:-1],)
+        segments = (prefix, *pieces, b"}")
+        return PreparedBody(segments, sum(map(len, segments)))
     finally:
         value.release()
 
@@ -165,12 +175,12 @@ def _release_views(segments) -> None:
             segment.release()
 
 
-def _build_body(parameters, value, check_collision=False, system_prompt=None, merge_out=None):
+def _build_body(parameters, value, check_collision=False, system_prompt=None, merge_out=None, marker=None):
     turn = value.turn
     if turn.context_mode == "snapshot":
         if system_prompt:
             raise ValueError(VERBATIM_SYSTEM_PROMPT_ERROR)
-        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads, check_collision)
+        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads, check_collision, marker)
     messages = attempt_message_segments(value)
     dropped = ()
     try:
@@ -180,7 +190,7 @@ def _build_body(parameters, value, check_collision=False, system_prompt=None, me
             messages = merge.messages
             if merge_out is not None:
                 merge_out.append(merge)
-        return _request_body(parameters, messages)
+        return _request_body(parameters, messages, marker)
     except BaseException:
         _release_views(messages)
         raise
@@ -191,6 +201,7 @@ def _build_body(parameters, value, check_collision=False, system_prompt=None, me
 def _request_body(
     parameters: Mapping[str, object],
     messages: tuple[bytes | memoryview, ...],
+    marker: str | None = None,
 ) -> PreparedBody:
     encoded = json.dumps(
         dict(parameters),
@@ -202,10 +213,25 @@ def _request_body(
     prefix = b'{"messages":[' if encoded == b"{}" else encoded[:-1] + b',"messages":['
     suffix = b"]}"
     segments: list[bytes | memoryview] = [prefix]
+    target = None
+    if marker:
+        for index, value in enumerate(messages):
+            offset = _native.first_turn_prefix_offset("openai-chat", value, message_only=True)
+            if offset is not None:
+                target = index, offset
+                break
+        if target is None:
+            raise ValueError("first_turn_prefix requires a first user text")
     for index, value in enumerate(messages):
         if index:
             segments.append(b",")
-        segments.append(value)
+        if target is not None and index == target[0]:
+            with memoryview(value) as view:
+                segments.extend(json_prefix_segments(view, target[1], marker))
+            if isinstance(value, memoryview):
+                value.release()
+        else:
+            segments.append(value)
     segments.append(suffix)
     return PreparedBody(
         tuple(segments),

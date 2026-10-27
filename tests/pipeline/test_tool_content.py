@@ -424,7 +424,7 @@ def test_responses_snapshot_contains_no_function_items(tmp_path, tokenizer_path,
         assert spec.request_facts.metadata["converted_tool_calls"] == 1
         assert spec.request_facts.metadata["converted_tool_results"] == 1
         assert spec.request_facts.metadata["execution_fingerprint"] == execution_fingerprint(
-            spec.url, spec.parameters, cache_salt_enabled=False, tool_content=record,
+            spec.url, spec.parameters, cache_isolation="none", tool_content=record,
         )
         await corpus.close()
 
@@ -458,7 +458,7 @@ def test_send_chat_fingerprint_matches_the_base_payload():
         assert raw == prefix[:-1] + b"," + encoded[1:]
         assert tool_content_module.conversions == before
         assert spec.request_facts.metadata["execution_fingerprint"] == execution_fingerprint(
-            spec.url, spec.parameters, cache_salt_enabled=False,
+            spec.url, spec.parameters, cache_isolation="none",
         )
         assert "tool_content" not in spec.request_facts.metadata
         payloads.close()

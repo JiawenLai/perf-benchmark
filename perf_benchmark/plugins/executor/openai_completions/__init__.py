@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import orjson
 
+from perf_benchmark import _native
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, positive_int, validate_extra_headers
@@ -14,13 +15,14 @@ from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http.request import (PreparedBody, HttpRequestPlugin, HttpRequestSpec,
-    execution_fingerprint, merge_extra_body, tool_content_record, validate_api_keys, validate_extra_body)
+    execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
+    validate_api_keys, validate_cache_isolation, validate_extra_body)
 
 
 def validate(settings):
     parsed = dict(settings)
     if unknown := set(parsed) - {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "stream",
-                                "timeout_seconds", "extra_body", "max_tokens", "connection_scope", "verify_ssl", "cache_salt_enabled"}:
+                                "timeout_seconds", "extra_body", "max_tokens", "connection_scope", "verify_ssl", "cache_isolation"}:
         raise ValueError(f"unknown openai-completions settings: {sorted(unknown)}")
     for key in ("base_url", "model"):
         if not isinstance(parsed.get(key), str) or not parsed[key]:
@@ -30,12 +32,13 @@ def validate(settings):
         raise ValueError("base_url must be an HTTP URL without credentials, query or fragment")
     if parsed.setdefault("connection_scope", "session") not in {"session", "request", "trial"}:
         raise ValueError("invalid connection_scope")
-    for key, default in (("stream", True), ("verify_ssl", False), ("cache_salt_enabled", False)):
+    for key, default in (("stream", True), ("verify_ssl", False)):
         if not isinstance(parsed.setdefault(key, default), bool):
             raise ValueError(f"{key} must be boolean")
     positive_number(parsed.setdefault("timeout_seconds", 300.0), "timeout_seconds")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
+    validate_cache_isolation(parsed)
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     _parameters(parsed.setdefault("extra_body", {}))
     return parsed
@@ -43,7 +46,7 @@ def validate(settings):
 
 def _parameters(parameters):
     validate_extra_body(parameters, owned={"prompt", "messages", "model", "stream", "max_tokens",
-        "max_completion_tokens", "cache_salt", "cache_salt_enabled", "ignore_eos", "stream_options"})
+        "max_completion_tokens", "cache_salt", "cache_isolation", "ignore_eos", "stream_options"})
     if any(type(parameters.get(key, 1)) is not int or parameters.get(key, 1) != 1 for key in ("n", "best_of")) or parameters.get("echo", False) is not False:
         raise ValueError("completions requires n=best_of=1 and echo=false")
     if any(parameters.get(k) for k in ("stop", "stop_token_ids")):
@@ -88,6 +91,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
             parameters["stream_options"] = {"include_usage": True}
         parameters = merge_extra_body(parameters, extra)
         headers = self.request_headers(settings, value)
+        marker = self.cache_marker(value, settings)
 
         def body(spec):
             encoded = orjson.dumps(spec.parameters)
@@ -99,26 +103,42 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
                     raise ValueError("completion snapshot must be a JSON object containing prompt")
                 if extra and (conflict := orjson.loads(payload).keys() & parameters.keys()):
                     raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(conflict))}")
-                prefix, inner = encoded[:-1] + b",", payload[1:-1]
-                result = PreparedBody((prefix, inner, b"}"), len(prefix) + len(inner) + 1)
+                prefix = encoded[:-1] + b","
+                if marker:
+                    offset = _native.first_turn_prefix_offset("openai-completions", payload)
+                    with payload[1:-1] as inner:
+                        pieces = json_prefix_segments(inner, None if offset is None else offset - 1, marker)
+                else:
+                    pieces = (payload[1:-1],)
+                segments = (prefix, *pieces, b"}")
+                result = PreparedBody(segments, sum(map(len, segments)))
             finally:
                 payload.release()
-            profile = replace(turn.profile or RequestProfile(), model=settings["model"],
-                              stream=settings["stream"], max_tokens=maximum, context_mode="snapshot",
-                              temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
-                              body_bytes=result.content_length, cache_isolation="salt_sent" if "cache_salt" in parameters else "disabled")
-            metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
-                         "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
-            record = tool_content_record(value.session.metadata)
-            if record is not None:
-                metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
-                    spec.url, spec.parameters, cache_salt_enabled=bool(settings.get("cache_salt_enabled", False)),
-                    tool_content=record)}
-            spec.request_facts = TurnRequestFacts(maximum, metadata, profile)
-            return result
+            try:
+                profile = replace(turn.profile or RequestProfile(), model=settings["model"],
+                                  stream=settings["stream"], max_tokens=maximum, context_mode="snapshot",
+                                  temperature=parameters.get("temperature"), top_p=parameters.get("top_p"),
+                                  body_bytes=result.content_length, cache_isolation="first_turn_prefix_sent" if marker else
+                                  "salt_sent" if "cache_salt" in parameters else "disabled")
+                if marker and profile.text_chars is not None:
+                    profile = replace(profile, text_chars=profile.text_chars + len(marker))
+                metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+                             "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
+                if marker:
+                    metadata["cache_marker_applied"] = True
+                record = tool_content_record(value.session.metadata)
+                if record is not None:
+                    metadata = {**metadata, **record, "execution_fingerprint": execution_fingerprint(
+                        spec.url, spec.parameters, cache_isolation=settings.get("cache_isolation", "none"),
+                        tool_content=record)}
+                spec.request_facts = TurnRequestFacts(maximum, metadata, profile)
+                return result
+            except BaseException:
+                result.release()
+                raise
 
         async def prepare_body(spec):
-            if not extra:
+            if not extra and not marker:
                 return body(spec)
             return await asyncio.to_thread(body, spec)
 

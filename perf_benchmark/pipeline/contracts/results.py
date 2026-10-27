@@ -275,6 +275,7 @@ class RequestSnapshot(TypedDict):
     result_ready_ns: int | None
     trace_context: TraceSnapshot | None
     profile: Mapping[str, object] | None
+    phase: str
 
 
 class TurnSnapshot(TypedDict):

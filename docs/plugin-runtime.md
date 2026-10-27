@@ -272,6 +272,39 @@ Trial 结束时 Host 生成 `TrialFact`：
 
 Metrics、Saver、Exporter 只读这些 typed facts，不读取 Scheduler Plugin settings 或解析 Trial 参数键。
 
+#### AgentX 整图重放与阶段交接
+
+`agentx-replay` 的 `LoadProfile.max_active_graphs` 按整棵因果树计数，
+`max_concurrency` 仍限制 HTTP 请求；整图各分支结束后才补下一棵树。公共
+`pipeline.scheduling.causal` 负责依赖等待、事件发布与分支清理，`sticky` 负责路由身份，
+有限源 `trace-causal` 复用相同机制。正常 `duration_elapsed` / `load_duration_elapsed`
+停止后续 Turn 不把已完成的 Session 改为取消；未发送 Turn 保持 pending。
+
+可选的冻结 `TrialPlan.graph_replay: GraphReplayPlan` 保存起始比例范围。公共准备层从
+不可变 plans 构造 t* 快照，保留活跃链 primer、待恢复链、JOIN 和尚未启动分支；
+每个 replay 重映射图、节点、分支和依赖身份，并保留源身份。正文继续复用只读 BlobStore。
+首次 lanes 按快照初始化，后续补位从完整源树开头执行。此抽样执行不能替代有限源全量覆盖检查。
+
+具体 Scheduler 管理全局 primer 对齐时钟、每 lane 额外预热配额和交接屏障。
+primer 使用原请求输出预算，额外预热使用一个输出 token；所有已派发预热完成后开始正式计时。
+交接沿用同一 Executor runtime、图身份与所选缓存隔离作用域，恢复时间按共同的源时间轴计算，
+不把不同链的下一请求都重置为零延迟。预热失败或超时使本次执行失败。
+Executor 的 `cache_isolation` 取 `none`、`salt` 或 `first_turn_prefix`；后两者在同一重放树的
+所有分支及 warmup/profiling 中共享，新树重放和 Trial 更换。salt 作为顶层后端字段发送；
+marker 在每次完整请求的首条有效 user 内容或 completions prompt 前幂等插入，限 Chat、
+Responses、Completions。两者的发送事实均不能证明真实后端缓存效果。
+
+`AttemptPlan.phase` 明确为 `warmup` 或 `profiling`（默认）；可选 `output_tokens`
+仅用于 warmup 的发送预算。Engine 保存实际预算及 `RequestMeasurements.phase`，
+Attempt / Turn / SQLite / ResultReader 保留该事实，原始 reference 输出长度不改写。
+`AgentXReplayFact` 记录正式起止时间、计划时长、预热完成情况、缓存验证状态和图计数；
+不增加领域层级，也不让 Scheduler 访问 Metrics 内部状态。
+
+Standard Metrics 的独立 `agentx_profiling` 窗口仅选择明确分配到 profiling 的请求，包含 drain；
+预热请求仍可靠保存并保留在原有通用统计中。AgentX 派生公式使用独立名称和版本，
+不改变通用 ITL/TPOT/吞吐定义。未验证的场景锁、协议输出资格、context overflow 和缓存隔离
+保持 unknown，不能据普通运行成功宣布官方可提交。当前 SQLite schema 为 22，旧版本直接拒绝。
+
 #### 全局概率重发与取消
 
 `turn-closed-loop` / `turn-open-loop` 调度独立 Turn，严格要求每个 Session 一个 Turn，不自动拆平多轮会话。
@@ -595,7 +628,10 @@ TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不�
 `TrialPreparation`。Host 在冻结 EffectiveTrial、登记 Trial 后，正式测量资源与时钟启动前调用
 prepare，并提供已选 PreparedCorpus 与 Executor Plugin；返回 PreparationFact 写入现有 Trial metadata。
 应用层按 Session/Turn 顺序执行指定数量的预热请求，不写正式请求事实。prepare 不接收可变调度对象，
-也不能改变执行参数。实际请求由 Executor 构造和解析；缓存盐仅作为请求扩展字段，不作为命中证据。
+也不能改变执行参数。实际请求由 Executor 构造和解析；服务准备要求 `cache_isolation` 为
+`salt` 或 `first_turn_prefix`，与正式阶段分域。PreparationFact 按实际模式记录
+`salt_sent_backend_unverified` / `first_turn_prefix_sent_backend_unverified`；发送后失败或取消
+记录对应的 `*_attempted_backend_unverified`，尚未发送记录 `not_sent`。这些事实不作为命中证据。
 
 `MetricsPlugin.compare` 是跨 Run 公式入口，输入 ResultReader 与比较规范；结果是派生报告数据，
 不是第二套 Run 事实。公共 HTTP snapshot 模板只负责配置合并与 mmap 分段正文；Completions、Responses、

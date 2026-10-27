@@ -29,6 +29,7 @@ from perf_benchmark.plugins.metrics.standard.windows import (
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
 from perf_benchmark.plugins.metrics.standard.timeline import Timeline
 from perf_benchmark.plugins.metrics.standard.validity import assess
+from perf_benchmark.plugins.metrics.standard.agentx import profiling_report
 
 from perf_benchmark.plugins.metrics.standard.storage import (
     TURN_SCHEMA, ITL_SCHEMA, ATTEMPT_SCHEMA, _SESSION_SCHEMA, _OCCUPANCY_SCHEMA,
@@ -98,7 +99,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
               prefill DOUBLE, decode DOUBLE,
               decode_tokens BIGINT, decode_ns BIGINT, turn_total_duration DOUBLE, output_kind VARCHAR,
               system_tokens BIGINT, ttft_reason VARCHAR, tpot_reason VARCHAR, e2e_reason VARCHAR,
-              event_yield DOUBLE, acceptance_proxy DOUBLE, event_yield_reason VARCHAR
+              event_yield DOUBLE, acceptance_proxy DOUBLE, event_yield_reason VARCHAR,
+              phase VARCHAR
             );
             CREATE TEMP TABLE attempts(
               trial_id VARCHAR, turn_id VARCHAR, attempt BIGINT, status VARCHAR,
@@ -308,6 +310,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
                 }
             )
             points.extend(self._window_points(trial_id, window, target, fact))
+        agentx_points, agentx_windows, agentx_diagnostics = profiling_report(self.db, fact)
+        points.extend(agentx_points)
         validity = assess(self, fact, points, windows)
         self.db.execute(
             "INSERT OR REPLACE INTO trial_meta VALUES (?, ?, ?, ?, ?, ?)",
@@ -354,6 +358,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
                 None if target is None else RECOMMENDED_SAMPLES_PER_CONCURRENCY * int(target)
             ),
             "window_cohorts": {name: {**values} for name, values in self._window_diagnostics.items()},
+            **agentx_diagnostics,
         }
         counts = {
             "offered": int(offered), "admitted": int(admitted),
@@ -374,7 +379,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         series = self.timeline.emit(self, force=True, final_trial=fact.trial_id)
         return TrialMetricReport(
             (*points, *(point for bucket in series for point in bucket.points)),
-            (*tuple(MetricWindowMeasurement(**row) for row in window_rows), *(bucket.window for bucket in series)),
+            (*tuple(MetricWindowMeasurement(**row) for row in window_rows), *agentx_windows, *(bucket.window for bucket in series)),
             counts,
             diagnostics,
             grouped_metrics(self.db, trial_id, windows, FORMULA_VERSION),

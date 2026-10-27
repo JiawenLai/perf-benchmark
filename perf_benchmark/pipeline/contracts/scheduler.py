@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
+import math
 from types import MappingProxyType
 from typing import Protocol
 
@@ -60,6 +61,19 @@ class StopPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class GraphReplayPlan:
+    min_start_ratio: float
+    max_start_ratio: float
+
+    def __post_init__(self) -> None:
+        values = self.min_start_ratio, self.max_start_ratio
+        if (not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and math.isfinite(value) for value in values)
+                or not 0 <= self.min_start_ratio <= self.max_start_ratio <= 1):
+            raise ValueError("graph replay start ratios must satisfy 0 <= min <= max <= 1")
+
+
+@dataclass(frozen=True, slots=True)
 class TrialPlan:
     name: str
     stop: StopPlan
@@ -72,10 +86,13 @@ class TrialPlan:
     )
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
     validity_requirements: ValidityRequirements | None = None
+    graph_replay: GraphReplayPlan | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
             raise ValueError("TrialPlan.name must not be empty")
+        if self.graph_replay is not None and not isinstance(self.graph_replay, GraphReplayPlan):
+            raise TypeError("graph_replay requires a GraphReplayPlan")
         if self.load_profile.load is not None and (
             self.stop.session_count is not None
             or self.stop.duration_s != self.load_profile.load.duration_s

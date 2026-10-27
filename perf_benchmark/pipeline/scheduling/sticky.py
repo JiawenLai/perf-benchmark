@@ -1,4 +1,4 @@
-"""Sticky worker affinity for causal sessions.
+"""Shared sticky worker affinity for causal sessions.
 
 SPAWN children pin under their own correlation id. FORK children share the
 parent entry via ``register_child_routing`` and do not mint one of their own.
@@ -145,6 +145,19 @@ class StickyRouter:
 
     def copies(self, correlation_id: str) -> int:
         return sum(correlation_id in worker.user_sessions for worker in self.workers.values())
+
+    def discard(self, correlation_ids: set[str]) -> None:
+        """Release routing state when a whole graph ends, including unfinished turns."""
+        for key in correlation_ids:
+            entry = self.sticky.get(key)
+            if entry is not None:
+                self._pop(key, entry)
+                worker = self.workers.get(entry.worker_id)
+                if worker is not None and entry.root_key in worker.active_session_ids:
+                    worker.active_session_ids.remove(entry.root_key)
+                    worker.active_sessions -= 1
+            for worker in self.workers.values():
+                worker.user_sessions.pop(key, None)
 
     def _mint(self, key: str, worker_id: str) -> None:
         self.sticky[key] = _StickyEntry(worker_id, key)

@@ -144,6 +144,54 @@ async def test_execution_engine_owns_runtime_and_domain_lifecycle(trial_context)
     assert request.result_ready_ns <= timestamps["release_started"] < timestamps["release_finished"]
 
 
+@pytest.mark.parametrize("reason,expected", [
+    ("duration_elapsed", "succeeded"),
+    ("load_duration_elapsed", "succeeded"),
+    ("dependency_unsatisfied", "cancelled"),
+])
+async def test_session_stopping_between_turns_keeps_request_facts(trial_context, reason, expected):
+    strategy = _strategy()
+    closed = []
+
+    class Runtime:
+        async def prepare(self):
+            pass
+
+        async def prepare_attempt(self, value):
+            return value
+
+        async def execute_attempt(self, prepared, signal):
+            strategy.deadline_ns = perf_counter_ns()
+            strategy.deadline_reason = reason
+            return AttemptResult(prepared.turn.id, prepared.attempt)
+
+        async def release(self, prepared):
+            pass
+
+        async def close_session(self, session_id):
+            closed.append(session_id)
+
+        async def close(self):
+            pass
+
+    ctx = trial_context("scheduler")
+    ctx.trial.start()
+    metrics = Metrics()
+    engine = ExecutionEngine(ctx.domain_run, Runtime(), metrics, Sink(), ctx, strategy)
+    session = _session("completed", "unoffered")
+    await engine.open()
+    engine.open_ready_window(1)
+    try:
+        await engine.run(session, _admission())
+    finally:
+        await engine.close()
+    assert session.status == expected
+    assert [turn.status for turn in session.turns] == ["succeeded", "pending"]
+    assert metrics.completed == ["completed"]
+    assert ctx.trial.succeeded_turns == 1
+    assert closed == [session.id]
+
+
 async def test_result_releases_concurrency_before_body_budget(trial_context):
     settled = []
     started = asyncio.Queue()

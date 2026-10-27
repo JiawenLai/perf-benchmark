@@ -40,7 +40,7 @@ pipeline:
       stream: true
       timeout_seconds: 120
       connection_scope: session
-      cache_salt_enabled: false
+      cache_isolation: none
       max_tokens: 256
   scheduler:
     plugin: turn-closed-loop

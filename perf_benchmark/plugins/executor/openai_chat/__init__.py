@@ -14,7 +14,7 @@ from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
     resolve_system_prompt,
 )
 from perf_benchmark.runtime.http.request import HttpRequestPlugin
-from perf_benchmark.runtime.http.request import validate_api_keys, validate_extra_body
+from perf_benchmark.runtime.http.request import validate_api_keys, validate_cache_isolation, validate_extra_body
 from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
@@ -31,7 +31,7 @@ _SETTING_KEYS = {
     "timeout_seconds",
     "extra_body",
     "max_tokens",
-    "cache_salt_enabled",
+    "cache_isolation",
     "connection_scope",
     "verify_ssl",
     "system_prompt",
@@ -61,7 +61,7 @@ def validate(settings):
         value = parsed.setdefault(name, default)
         if not isinstance(value, str) or not value:
             raise TypeError(f"{name} must be a non-empty string")
-    for name, default in (("stream", True), ("cache_salt_enabled", False), ("verify_ssl", False)):
+    for name, default in (("stream", True), ("verify_ssl", False)):
         value = parsed.setdefault(name, default)
         if not isinstance(value, bool):
             raise TypeError(f"{name} must be a boolean")
@@ -70,9 +70,10 @@ def validate(settings):
         raise ValueError("timeout_seconds must be positive")
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
+    validate_cache_isolation(parsed)
     validate_extra_body(parsed.setdefault("extra_body", {}), owned={
         "messages", "model", "stream", "max_tokens", "max_completion_tokens",
-        "cache_salt", "cache_salt_enabled", "stream_options",
+        "cache_salt", "cache_isolation", "stream_options",
     })
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     parse_system_prompt_settings(parsed)
@@ -117,7 +118,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         parameters = thaw_snapshot(trial.request_parameters)
         validate_extra_body(parameters, owned={
             "messages", "model", "stream", "max_tokens", "max_completion_tokens",
-            "cache_salt", "cache_salt_enabled", "stream_options",
+            "cache_salt", "cache_isolation", "stream_options",
         })
         settings["extra_body"] = {**settings["extra_body"], **parameters}
         settings["_trial_id"] = trial.id
@@ -125,7 +126,8 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         return settings
 
     def build_request(self, value, settings):
-        return build_chat_request(value, settings, self.request_headers(settings, value), self.cache_salt(value, settings))
+        return build_chat_request(value, settings, self.request_headers(settings, value),
+                                  self.cache_salt(value, settings), self.cache_marker(value, settings))
 
 
 __all__ = ["OpenAIChatExecutor"]

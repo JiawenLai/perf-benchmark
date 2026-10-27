@@ -119,8 +119,8 @@ search:
   正式压测需要提供含 `question` 字段的数据；原始 `context/input` 格式不能直接传给这个适配器。
 - 全部使用 `selector: all` 保留完整 Session，避免 token 筛选或 limit 把长会话裁断。多轮内逐轮串行，不限制恰好两轮。
 - tokenizer：Mock 使用已提交的 `fixtures/tokenizer`。YAML 与 `--real` 仍指向仓内 `qwen3-5`；接入真实模型时改为与目标模型匹配的目录。
-- `on_exhausted: cycle` 重放数据直至满足 Session 数或时长。默认关闭 `cache_salt_enabled`，兼容普通 OpenAI-compatible 服务；启用时每个 Trial/cycle 分盐。
-  同一输入可能命中服务端前缀缓存。服务端支持 `cache_salt` 且要隔离循环缓存时可显式启用。
+- `on_exhausted: cycle` 重放数据直至满足 Session 数或时长。默认 `cache_isolation: none`，同一输入可能命中服务端前缀缓存。
+  要隔离循环缓存时可选择 `salt` 或 `first_turn_prefix`，每个 Trial/cycle 使用独立作用域；前者要求后端支持 `cache_salt`，后者会修改输入文本。
 
 ## Observation 与真实服务
 

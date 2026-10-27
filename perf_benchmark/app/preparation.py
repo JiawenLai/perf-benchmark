@@ -36,8 +36,8 @@ class ServicePreparation:
             raise ValueError("service preparation requires adapter vllm/sglang and exclusive=true")
         positive_int(settings.get("warmup_requests", 1), "warmup_requests")
         positive_number(settings.get("timeout_seconds", 60), "preparation timeout_seconds")
-        if executor["settings"].get("cache_salt_enabled") is not True:
-            raise ValueError("service preparation requires executor.settings.cache_salt_enabled=true")
+        if executor["settings"].get("cache_isolation") not in {"salt", "first_turn_prefix"}:
+            raise ValueError("service preparation requires executor.settings.cache_isolation=salt or first_turn_prefix")
         self.settings, self.executor = freeze_snapshot(settings), freeze_snapshot(executor)
 
     async def prepare(self, trial, cancellation, corpus, executor):
@@ -60,6 +60,7 @@ class ServicePreparation:
 
     async def _prepare(self, trial, cancellation, corpus, executor):
         settings, target = thaw_snapshot(self.settings), thaw_snapshot(self.executor)["settings"]
+        mode = target["cache_isolation"]
         count = settings.get("warmup_requests", 1)
         completed = 0
         attempted = 0
@@ -113,7 +114,7 @@ class ServicePreparation:
                         await runtime.close_session(session.id)
         except asyncio.CancelledError as exc:
             fact = PreparationFact(settings["adapter"], count, completed,
-                                   "salt_attempted_backend_unverified" if attempted else "not_sent",
+                                   f"{mode}_attempted_backend_unverified" if attempted else "not_sent",
                                    failure_reason=cancellation.reason or "cancelled")
             raise PreparationCancelled(fact) from exc
         except Exception as exc:
@@ -121,7 +122,7 @@ class ServicePreparation:
                 isinstance(exc, ValueError) and str(exc).startswith("warmup request ")
             ) else f"{type(exc).__name__}: preparation failed after {completed} requests"
             fact = PreparationFact(settings["adapter"], count, completed,
-                                   "salt_attempted_backend_unverified" if attempted else "not_sent",
+                                   f"{mode}_attempted_backend_unverified" if attempted else "not_sent",
                                    failure_reason=reason)
             raise PreparationFailed(fact) from exc
         finally:
@@ -137,11 +138,11 @@ class ServicePreparation:
                 )
             except asyncio.CancelledError as exc:
                 fact = PreparationFact(
-                    settings["adapter"], count, completed, "salt_sent_backend_unverified",
+                    settings["adapter"], count, completed, f"{mode}_sent_backend_unverified",
                     failure_reason=cancellation.reason or "cancelled",
                 )
                 raise PreparationCancelled(fact) from exc
-        return PreparationFact(settings["adapter"], count, completed, "salt_sent_backend_unverified")
+        return PreparationFact(settings["adapter"], count, completed, f"{mode}_sent_backend_unverified")
 
 
 class ApplicationPreparation:

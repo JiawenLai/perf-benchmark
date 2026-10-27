@@ -9,6 +9,53 @@ use pyo3::{
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+fn immutable_buffer(py: Python<'_>, segment: &Bound<'_, PyAny>) -> PyResult<PyBuffer<u8>> {
+    let buffer = PyBuffer::<u8>::get(segment)?;
+    if !buffer.readonly() || !buffer.is_c_contiguous() || buffer.dimensions() != 1 {
+        return Err(PyValueError::new_err(
+            "body must be contiguous, one-dimensional, immutable bytes",
+        ));
+    }
+    let root = if segment.is_instance_of::<PyMemoryView>() {
+        segment.getattr("obj")?
+    } else {
+        segment.clone()
+    };
+    if !root.is_exact_instance_of::<PyBytes>() {
+        let trusted: bool = py
+            .import("perf_benchmark.pipeline.preparation.payloads")?
+            .getattr("_is_sealed_mapping")?
+            .call1((&root,))?
+            .extract()?;
+        if !trusted || !PyBuffer::<u8>::get(&root)?.readonly() {
+            return Err(PyValueError::new_err(
+                "body mmap must belong to a sealed BlobStore",
+            ));
+        }
+    }
+    Ok(buffer)
+}
+
+/// Inspect pinned immutable storage without copying it or holding the GIL.
+pub fn inspect_immutable_bytes<T: Send, F: FnOnce(&[u8]) -> T + Send>(
+    py: Python<'_>,
+    payload: &Bound<'_, PyAny>,
+    inspect: F,
+) -> PyResult<T> {
+    let buffer = immutable_buffer(py, payload)?;
+    Ok(py.detach(|| {
+        let data = if buffer.len_bytes() == 0 {
+            &[]
+        } else {
+            // SAFETY: immutable_buffer accepts only immutable bytes or registered
+            // sealed mmap storage. The live export pins its contiguous u8 memory
+            // until inspection finishes and this thread reattaches to Python.
+            unsafe { std::slice::from_raw_parts(buffer.buf_ptr().cast(), buffer.len_bytes()) }
+        };
+        inspect(data)
+    }))
+}
+
 struct Lease {
     buffer: PyBuffer<u8>,
     released: Arc<Notify>,
@@ -59,29 +106,7 @@ impl Body {
         };
         let mut actual = 0usize;
         for segment in segments {
-            let buffer = PyBuffer::<u8>::get(&segment)?;
-            if !buffer.readonly() || !buffer.is_c_contiguous() || buffer.dimensions() != 1 {
-                return Err(PyValueError::new_err(
-                    "body must be contiguous, one-dimensional, immutable bytes",
-                ));
-            }
-            let root = if segment.is_instance_of::<PyMemoryView>() {
-                segment.getattr("obj")?
-            } else {
-                segment.clone()
-            };
-            if !root.is_exact_instance_of::<PyBytes>() {
-                let trusted: bool = py
-                    .import("perf_benchmark.pipeline.preparation.payloads")?
-                    .getattr("_is_sealed_mapping")?
-                    .call1((&root,))?
-                    .extract()?;
-                if !trusted || !PyBuffer::<u8>::get(&root)?.readonly() {
-                    return Err(PyValueError::new_err(
-                        "body mmap must belong to a sealed BlobStore",
-                    ));
-                }
-            }
+            let buffer = immutable_buffer(py, &segment)?;
             actual = actual
                 .checked_add(buffer.len_bytes())
                 .ok_or_else(|| PyValueError::new_err("body too large"))?;

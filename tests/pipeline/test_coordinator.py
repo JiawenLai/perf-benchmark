@@ -51,7 +51,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
         "selector": ("all", "created-turns", "token-length", "trace-causal", "trace-timeline"),
         "executor": ("openai-chat", "openai-completions", "openai-embeddings", "openai-responses", "rerank"),
         "scheduler": (
-            "session-closed-loop", "session-open-loop",
+            "agentx-replay", "session-closed-loop", "session-open-loop",
             "trace-causal", "trace-timeline", "turn-closed-loop", "turn-open-loop",
         ),
         "metrics": ("standard",),

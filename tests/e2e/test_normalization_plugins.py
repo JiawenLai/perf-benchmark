@@ -278,7 +278,7 @@ async def test_cycle_replays_receive_distinct_tool_generated_cache_salts(tmp_pat
         config["pipeline"]["scheduler"]["settings"].update(
             stop={"session_count": 3}, on_exhausted="cycle"
         )
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         run = await Coordinator().execute(config, base_dir=tmp_path)
     finally:
         await server.close()
@@ -314,7 +314,7 @@ async def test_selected_single_turn_warmup_is_separate_from_formal_cycles(tmp_pa
     server = await _mock_server(requests)
     try:
         config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         config["pipeline"]["scheduler"]["settings"].update(stop={"session_count": 2}, on_exhausted="cycle")
         config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 1}}
         run = await execute_config(config, tmp_path)
@@ -339,7 +339,7 @@ async def test_warmup_fails_when_selected_turns_are_insufficient(tmp_path):
     server = await _mock_server(requests)
     try:
         config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 2}}
         with pytest.raises(PreparationFailed, match="fewer Turns"):
             await execute_config(config, tmp_path)
@@ -368,7 +368,7 @@ async def test_warmup_rejects_service_that_rejects_cache_salt(tmp_path):
     app.router.add_post("/v1/chat/completions", unsupported)
     async with TestServer(app) as server:
         config = _config(source, "openai-messages", {}, str(server.make_url("")).rstrip("/"), database)
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 1}}
         with pytest.raises(PreparationFailed, match="HTTP 400"):
             await execute_config(config, tmp_path)
@@ -392,7 +392,7 @@ async def test_multiturn_warmup_stops_mid_session_and_replays_formal(tmp_path, t
         config = _config(source, "sharegpt", {"tokenizer_path": str(tokenizer_path),
                          "multi_turn": True, "live_continuation": mode == "live"},
                          str(server.make_url("")).rstrip("/"), database)
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         config["application"] = {"preparation": {"adapter": "vllm", "exclusive": True, "warmup_requests": 2}}
         run = await execute_config(config, tmp_path)
     finally:
@@ -1067,6 +1067,28 @@ async def test_request_preparation_error_is_a_tool_failure_without_fake_attempt(
         assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
         assert connection.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
         assert connection.execute("SELECT count(*) FROM turns").fetchone() == (0,)
+
+
+async def test_marker_structure_failure_does_not_persist_or_log_input(tmp_path, capsys):
+    secret_body = "BODY_CONTENT_SHOULD_NOT_ESCAPE"
+    source, database = tmp_path / "malformed.jsonl", tmp_path / "malformed.db"
+    _write(source, {
+        "id": "request", "token_name": "session", "created": "2026-09-03T00:00:00Z",
+        "messages": [{"role": "user", "content": [secret_body]}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+    })
+    config = _config(source, "openai-messages", {}, "http://127.0.0.1:1", database)
+    config["pipeline"]["executor"]["settings"]["cache_isolation"] = "first_turn_prefix"
+    with pytest.raises(ValueError, match="invalid JSON request structure") as failure:
+        await Coordinator().execute(config, base_dir=tmp_path)
+    assert secret_body not in str(failure.value)
+    captured = capsys.readouterr()
+    assert secret_body not in captured.out + captured.err
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("failed",)
+        assert connection.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+        assert secret_body not in "\n".join(connection.iterdump())
+    assert secret_body.encode() not in database.read_bytes()
 
 
 async def test_native_execution_failure_fails_run_and_keeps_committed_turn(tmp_path):

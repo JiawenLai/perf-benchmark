@@ -139,7 +139,7 @@ def _config(source, base_url, database, warmup_requests, adapter="vllm"):
         },
     }
     if warmup_requests is not None:
-        config["pipeline"]["executor"]["settings"]["cache_salt_enabled"] = True
+        config["pipeline"]["executor"]["settings"]["cache_isolation"] = "salt"
         config["application"] = {
             "preparation": {
                 "adapter": adapter,

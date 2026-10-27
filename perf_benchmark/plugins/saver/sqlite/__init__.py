@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from perf_benchmark.pipeline.contracts.facts import ValidityRequirements, GraphCoverage
+from perf_benchmark.pipeline.contracts.facts import AgentXReplayFact, ValidityRequirements, GraphCoverage
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -88,6 +88,8 @@ def _result_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
         )
         scheduling: dict[str, Any] = dict(values["scheduling"])
         scheduling["graph_coverage"] = tuple(GraphCoverage(**g) for g in scheduling["graph_coverage"])
+        if scheduling.get("agentx") is not None:
+            scheduling["agentx"] = AgentXReplayFact(**scheduling["agentx"])
         profile = dict(values["load_profile"])
         if profile["load"] is not None:
             profile["load"] = RampHoldPlan(**profile["load"])

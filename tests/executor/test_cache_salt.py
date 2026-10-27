@@ -23,7 +23,7 @@ CASES = (
 
 @pytest.mark.parametrize("module,cls,kind,payload", CASES)
 async def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
-    options = {"base_url": "http://127.0.0.1:1", "model": "model", "cache_salt_enabled": True}
+    options = {"base_url": "http://127.0.0.1:1", "model": "model", "cache_isolation": "salt"}
     if kind == "chat":
         options["max_tokens"] = 2
     plugin = cls(module.validate(options))
@@ -32,10 +32,12 @@ async def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
     payloads.seal()
     profile = RequestProfile(input_items=1)
 
-    async def request(trial_id, phase, cycle, session_id):
+    async def request(trial_id, phase, cycle, session_id, replay_id=None):
         turn = Turn(ref, input_kind=kind, requested_output_tokens=2,
                     profile=profile, id="turn-fixture-36")
         metadata = {"warmup": True} if phase == "warmup" else {"cycle": cycle}
+        if replay_id is not None:
+            metadata["replay_graph_id"] = replay_id
         session = Session(id=session_id, turns=[turn], metadata=metadata)
         session.link()
         settings = plugin.settings_for_trial(ExecutorTrial(trial_id))
@@ -58,13 +60,18 @@ async def test_cache_salt_scopes_all_protocols(module, cls, kind, payload):
         other = await request("trial-2", "formal", 0, "session-0")
         assert len({warmup["cache_salt"], first["cache_salt"], replay["cache_salt"], other["cache_salt"]}) == 4
         assert first["cache_salt"] == peer["cache_salt"]
+        tree = await request("trial", "formal", 0, "root", "graph-0")
+        child = await request("trial", "formal", 1, "child", "graph-0")
+        next_tree = await request("trial", "formal", 0, "root", "graph-1")
+        assert tree["cache_salt"] == child["cache_salt"]
+        assert next_tree["cache_salt"] != tree["cache_salt"]
         assert payload == json.loads(bytes(payloads.view(ref)))
     finally:
         payloads.close()
 
 
 @pytest.mark.parametrize("module,cls,kind,payload", CASES)
-@pytest.mark.parametrize("field", ["cache_salt", "cache_salt_enabled"])
+@pytest.mark.parametrize("field", ["cache_salt", "cache_isolation"])
 def test_cache_salt_cannot_be_supplied_as_request_parameter(module, cls, kind, payload, field):
     settings = {"base_url": "http://127.0.0.1:1", "model": "model",
                 "extra_body": {field: "manual"}}
@@ -74,3 +81,9 @@ def test_cache_salt_cannot_be_supplied_as_request_parameter(module, cls, kind, p
     plugin = cls(module.validate(clean))
     with pytest.raises((ValueError, TypeError)):
         plugin.settings_for_trial(ExecutorTrial("trial", {field: "manual"}))
+
+
+@pytest.mark.parametrize("module,cls,kind,payload", CASES)
+def test_removed_cache_salt_setting_is_unknown(module, cls, kind, payload):
+    with pytest.raises(ValueError, match="unknown"):
+        module.validate({"base_url": "http://127.0.0.1:1", "model": "model", "cache_salt_enabled": True})

@@ -1,0 +1,50 @@
+# Prepare AgentX causal artifact v2 first; replace the data path and model endpoint.
+# This exercises whole-tree replay and snapshot warmup, not official submission certification.
+name: agentx-replay
+seed: 42
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: parquet
+      data_files: /absolute/path/to/prepared/data.parquet
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: agentx
+    settings: {}
+  selector:
+    plugin: trace-causal
+    settings: {}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: target-model
+      stream: true
+      connection_scope: trial
+      cache_isolation: first_turn_prefix  # Official marker placement; choose salt for a supporting backend.
+  scheduler:
+    plugin: agentx-replay
+    settings:
+      max_active_graphs: 4
+      max_concurrency: 8
+      max_pending_requests: 64
+      duration_s: 1800
+      time_scale: 1.0
+      trajectory_start_min_ratio: 0.25
+      trajectory_start_max_ratio: 0.75
+      cache_warmup_requests_per_lane: 10
+      warmup_timeout_s: 1800
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/agentx-replay.sqlite
+  exporter:
+    plugins:
+    - plugin: html
+      settings:
+        output: results/agentx-replay.html

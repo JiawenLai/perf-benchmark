@@ -239,8 +239,8 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
 @pytest.mark.parametrize(
     "settings,parameters,match",
     [
-        ({"cache_salt_enabled": "yes"}, {}, "must be a boolean"),
-        ({}, {"request_parameters": {"cache_salt_enabled": False}}, "generated fields"),
+        ({"cache_isolation": "yes"}, {}, "cache_isolation"),
+        ({}, {"request_parameters": {"cache_isolation": "none"}}, "generated fields"),
         ({"cache_salt_on_cycle": True}, {}, "unknown"),
         ({"extra_body": {"cache_salt": "fixed"}}, {}, "generated fields"),
         ({}, {"request_parameters": {"cache_salt": "fixed"}}, "generated fields"),
@@ -276,8 +276,8 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
     for session in (original, replay, peer, disabled, warmup):
         session.link()
 
-    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test", "cache_salt_enabled": True}
-    disabled_settings = {**settings, "cache_salt_enabled": False}
+    settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test", "cache_isolation": "salt"}
+    disabled_settings = {**settings, "cache_isolation": "none"}
     runtime = await _plugin(settings).create_runtime(
         ExecutorTrial("trial"), stage_context("executor", settings)
     )

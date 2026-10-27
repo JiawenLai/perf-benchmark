@@ -1,9 +1,11 @@
 pub mod binding;
 mod body;
 pub mod http;
+pub mod json;
 pub mod sse;
 mod transport;
 pub mod types;
+pub use body::inspect_immutable_bytes;
 use std::collections::BTreeMap;
 pub use types::Command;
 

@@ -413,9 +413,14 @@ Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，
 它不触发 flush、改变请求结果或重算指标。schema 21 / observation-v2 与 standard-window-v12 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
-五种 Executor 可显式启用 `executor.settings.cache_salt_enabled: true`（默认关闭）。
-预热与正式请求使用不同的顶层 `cache_salt`；每个 Trial 的正式首轮与后续各 cycle 分盐，
-同一 cycle 的 Session 共享，Session 中的 Turn 和 retry 保持相同。salt 不改写正文、
-PayloadRef 或 token 计数，也不进入持久化、日志或 Hook；Turn metadata 只记录客户端
-已发送盐、阶段和 cycle。服务端是否按盐隔离缓存需要针对实际部署验证。用户不能通过
-`extra_body` 或 `request_parameters` 手工指定 `cache_salt`。
+Executor 使用 `executor.settings.cache_isolation: none | salt | first_turn_prefix`，默认 `none`。
+五种协议均可选择 `salt`，通过顶层 `cache_salt` 请求后端按盐隔离，不改写输入文本。
+Chat、Responses 和 Completions 还支持 `first_turn_prefix`：每次构建完整请求时，在首条有效
+user 内容或 completions prompt 前幂等插入 `[rid:…]` marker；后续 snapshot、recorded/live 请求
+仍保留相同前缀且不重复叠加。Embedding 和 Rerank 拒绝该文本 marker 模式。
+普通回放按 Trial/cycle 划分作用域，独立服务准备与正式阶段分域；`agentx-replay` 按重放树
+划分，同一树的所有分支及 t* warmup/profiling 共享，新的树重放和 Trial 使用新值。
+原始 PayloadRef 不变，盐值及 marker 不进入持久化、日志或 Hook；事实只描述采用的机制。
+marker 会增加实际输入文本，不宣称已经补偿 token 数；服务端 usage 保留实测口径。
+两种机制的真实后端缓存效果均需验证。用户不能通过 `extra_body` 或 `request_parameters`
+手工指定 `cache_salt` 或缓存隔离配置。

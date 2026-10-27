@@ -39,7 +39,7 @@ uv run pytest tests/e2e/test_m2_scenario_packs.py -q
 
 | 角色 | 路径 | 打开后能看到 |
 | --- | --- | --- |
-| 扫描配置 | [examples/scenarios/02-sweep-single-longbench.yaml](../examples/scenarios/02-sweep-single-longbench.yaml) | `longbench_v1`，`sweep.values: [1, 2, 4, 8, 16]`，`cache_salt_enabled: false` |
+| 扫描配置 | [examples/scenarios/02-sweep-single-longbench.yaml](../examples/scenarios/02-sweep-single-longbench.yaml) | `longbench_v1`，`sweep.values: [1, 2, 4, 8, 16]`，`cache_isolation: none` |
 | 可打开样本 | [examples/scenarios/data/longbench_v1.jsonl](../examples/scenarios/data/longbench_v1.jsonl) | 一条合成 `question`。这是格式样例，字段给 `longbench_v1` 使用 |
 
 ```bash
@@ -48,7 +48,7 @@ uv run --extra observation python examples/scenarios/run.py 02-sweep-single-long
 
 Mock 模式使用仓库内 `examples/scenarios/fixtures/tokenizer` 计数。`--real` 仍使用 YAML 里的模型 tokenizer。
 
-缓存对照沿用同一份 JSONL：把该 YAML 的 `cache_salt_enabled` 改为 `true` 再跑一次。未安装 Observation extra 时同样跳过 sweep，打开 JSONL 和 YAML。
+缓存对照沿用同一份 JSONL：把该 YAML 的 `cache_isolation` 改为 `salt`，或选择会修改输入文本的 `first_turn_prefix` 再跑一次。salt 需要后端支持；两种模式都需核对实际缓存事实，不能仅凭客户端配置判定隔离成功。未安装 Observation extra 时同样跳过 sweep，打开 JSONL 和 YAML。
 
 ## 3. Embedding + Rerank
 

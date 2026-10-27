@@ -6,6 +6,7 @@ from perf_benchmark.core.validation import positive_int
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.pipeline.contracts.metrics import MetricCapability, MetricsCapabilities
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
+from perf_benchmark.plugins.metrics.standard.agentx import METRICS as AGENTX_METRICS, WINDOW as AGENTX_WINDOW
 from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from perf_benchmark.plugins.metrics.standard.goodput import parse_goodput_slos
@@ -100,8 +101,8 @@ class StandardMetrics:
 
     def describe(self) -> MetricsCapabilities:
         return MetricsCapabilities(
-            tuple(MetricCapability(d.name, d.unit, d.statistics) for d in METRIC_CATALOG.values()),
-            WINDOW_ORDER,
+            tuple(MetricCapability(d.name, d.unit, d.statistics) for d in (*METRIC_CATALOG.values(), *AGENTX_METRICS)),
+            (*WINDOW_ORDER, AGENTX_WINDOW),
         )
 
     def compare(self, baseline, candidate, specification):

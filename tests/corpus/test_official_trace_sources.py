@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,8 +22,10 @@ def samples():
 
 def inflator(block_size, *, cache_max_bytes=4 * 1024**3):
     root = samples() / "qwen-tokenizer"
-    return TraceHashInflator(str(root / "tokenizer.json"), str(root / "tokenizer_config.json"),
-                             block_size, 2, 128, cache_max_bytes)
+    sampler = TraceHashInflator(str(root / "tokenizer.json"), str(root / "tokenizer_config.json"),
+                               block_size, 2, 128, cache_max_bytes, 0)
+    sampler.set_scope("dataset")
+    return sampler
 
 
 @pytest.mark.parametrize("source,name,block", [
@@ -113,7 +116,7 @@ def test_agentx_prepared_hash_cache_is_root_local(tmp_path):
     assert len(rows) == 2
     assert rows[0]["source_session_id"] != rows[1]["source_session_id"]
     prompts = [json.loads(row["request_json"])["prompt"] for row in rows]
-    assert prompts[0].split("<|im_end|>")[0] != prompts[1].split("<|im_end|>")[0]
+    assert prompts[0] != prompts[1]
     tokenizer = ModelTokenizer(root / "qwen-tokenizer")
     assert [len(tokenizer.encode(prompt)) for prompt in prompts] == [row["input_tokens"] for row in rows]
 
@@ -129,6 +132,30 @@ def test_mooncake_512_token_blocks_prepare_exact_length(tmp_path):
     row = pq.read_table(output / "data.parquet").to_pylist()[0]
     prompt = json.loads(row["request_json"])["prompt"]
     assert len(ModelTokenizer(root / "qwen-tokenizer").encode(prompt)) == row["input_tokens"]
+
+
+def test_preparation_seed_is_effective_worker_stable_and_provenance_is_actual(tmp_path):
+    root = samples()
+    source = tmp_path / "selected.jsonl"
+    source.write_text((root / "qwen_a.sample.txt").read_text().splitlines()[0] + "\n")
+    config = {"source": "qwen-bailian", "input": str(source), "source_revision": "selected-release",
+              "seed": 123, "workers": 1, "queue_capacity": 1,
+              "model": {"path": str(root / "qwen-tokenizer"), "context_tokens": 32768}}
+    first = tmp_path / "first"
+    manifest = prepare_trace(config, tmp_path, first)
+    assert manifest["upstream"] == {"uri": source.resolve().as_uri(), "declared_revision": "selected-release"}
+    assert manifest["inputs"] == [{"path": str(source.resolve()), "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}]
+    assert manifest["hash_block_sampling"] == "scoped_seeded_v1"
+    assert manifest["hash_generator"]["key"] == ["seed", "hash_scope", "hash_id", "block_tokens"]
+    second = tmp_path / "second"
+    upstream_uri = "https://example.org/actual-selected-trace"
+    declared = prepare_trace({**config, "workers": 4, "queue_capacity": 16, "source_uri": upstream_uri}, tmp_path, second)
+    assert declared["upstream"]["uri"] == upstream_uri
+    first_rows = pq.read_table(first / "data.parquet").to_pylist()
+    assert pq.read_table(second / "data.parquet").to_pylist() == first_rows
+    third = tmp_path / "third"
+    prepare_trace({**config, "seed": 124}, tmp_path, third)
+    assert pq.read_table(third / "data.parquet").to_pylist()[0]["request_json"] != first_rows[0]["request_json"]
 
 
 def test_servegen_parameter_files_are_not_requests_and_distributions_are_literals(tmp_path):
@@ -183,8 +210,8 @@ def test_official_bailian_reuses_hash_blocks_without_chaining():
     try:
         left = sampler.inflate(first["input_length"], first["hash_ids"])
         right = sampler.inflate(repeated["input_length"], repeated["hash_ids"])
-        prefix = left.split("<|im_end|>")[:common]
-        assert right.startswith("<|im_end|>".join(prefix) + "<|im_end|>")
+        tokenizer = ModelTokenizer(samples() / "qwen-tokenizer")
+        assert tokenizer.encode(left)[:common * 16] == tokenizer.encode(right)[:common * 16]
         assert sampler.stats()[0] >= common
     finally:
         sampler.close()
@@ -205,25 +232,28 @@ def test_sampled_block_joins_keep_exact_token_count(block_size):
         sampler.close()
 
 
-def test_partial_tail_overwrites_hash_id_as_official_replayer_does():
+def test_partial_and_full_blocks_have_independent_stable_cache_entries():
     sampler = inflator(16)
     try:
-        assert len(ModelTokenizer(samples() / "qwen-tokenizer").encode(sampler.inflate(4, [42]))) == 4
-        with pytest.raises(ValueError, match="different token-block length"):
-            sampler.inflate(16, [42])
+        tokenizer = ModelTokenizer(samples() / "qwen-tokenizer")
+        partial = sampler.inflate(4, [42])
+        full = sampler.inflate(16, [42])
+        assert len(tokenizer.encode(partial)) == 4
+        assert len(tokenizer.encode(full)) == 16
+        assert sampler.inflate(4, [42]) == partial
+        assert sampler.inflate(16, [42]) == full
         assert sampler.stats()[2] == 1
     finally:
         sampler.close()
 
 
-def test_full_prompt_fast_path_is_invalidated_by_partial_overwrite():
+def test_partial_generation_preserves_full_hash_content():
     sampler = inflator(16)
     try:
         first = sampler.inflate(16, [42])
         assert sampler.inflate(16, [42]) == first
         sampler.inflate(4, [42])
-        with pytest.raises(ValueError, match="different token-block length"):
-            sampler.inflate(16, [42])
+        assert sampler.inflate(16, [42]) == first
     finally:
         sampler.close()
 
@@ -237,14 +267,15 @@ def test_native_inflator_releases_threads_on_close():
         sampler.inflate(16, [2])
 
 
-def test_native_inflator_rejects_wrong_qwen_special_tokens(tmp_path):
+def test_native_inflator_rejects_tokenizers_without_stable_special_boundary(tmp_path):
     root = samples() / "qwen-tokenizer"
-    config = json.loads((root / "tokenizer_config.json").read_text())
-    config["added_tokens_decoder"]["151644"]["content"] = "<wrong>"
-    wrong = tmp_path / "tokenizer_config.json"
-    wrong.write_text(json.dumps(config))
+    definition = json.loads((root / "tokenizer.json").read_text())
+    for token in definition["added_tokens"]:
+        token["special"] = False
+    wrong = tmp_path / "tokenizer.json"
+    wrong.write_text(json.dumps(definition))
     with pytest.raises(ValueError, match="special token"):
-        TraceHashInflator(str(root / "tokenizer.json"), str(wrong), 16, 2, 128, 4 * 1024**3)
+        TraceHashInflator(str(wrong), str(root / "tokenizer_config.json"), 16, 2, 128, 4 * 1024**3, 0)
 
 
 def test_cache_budget_failure_does_not_publish(tmp_path):
@@ -274,6 +305,9 @@ def test_producer_failure_does_not_publish(tmp_path, monkeypatch):
 
         def inflate(self, length, hashes):
             raise ValueError("trace block producer failed")
+
+        def set_scope(self, scope):
+            self.inner.set_scope(scope)
 
         def close(self):
             closed.append(True)

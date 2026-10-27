@@ -22,6 +22,7 @@ def create_registry() -> StageRegistry:
     from .saver import sqlite  # noqa: F401
     from .scheduler import session_closed_loop, session_open_loop, turn_closed_loop  # noqa: F401
     from .scheduler import turn_open_loop, trace_timeline, trace_causal  # noqa: F401
+    from .scheduler import agentx_replay  # noqa: F401
     from .selector import all, created_turns, token_length  # noqa: F401
     from .selector import trace_timeline as trace_selector, trace_causal as causal_selector  # noqa: F401
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from perf_benchmark.plugins.saver.sqlite.layout import NORMALIZED_SCHEMA
 
-ARTIFACT_SCHEMA_VERSION = 21
+ARTIFACT_SCHEMA_VERSION = 22
 MEASUREMENT_CONTRACT = "standard-window-v12"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
@@ -19,7 +19,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (21, 'standard-window-v12');
+INSERT INTO artifact_meta VALUES (22, 'standard-window-v12');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v2');
 CREATE TABLE result_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);

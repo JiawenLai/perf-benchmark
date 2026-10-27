@@ -51,6 +51,7 @@ def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
         "repetition": asdict(plan.repetition),
         "validity_requirements": asdict(plan.validity_requirements) if plan.validity_requirements else None,
         "request_parameters": thaw_snapshot(plan.request_parameters),
+        "graph_replay": asdict(plan.graph_replay) if plan.graph_replay is not None else None,
     }
 
 
@@ -79,12 +80,14 @@ class TrialController:
         if self.ctx.cancellation.is_cancelled():
             raise RuntimeError("cannot open Trial after cancellation")
         if self.streaming_input.max_graph_branches:
-            if plan.load_profile.mode != "trace-causal":
-                raise ValueError("causal plans require trace-causal Scheduler")
-            if plan.load_profile.max_active_sessions is None or self.streaming_input.max_graph_branches > plan.load_profile.max_active_sessions:
+            if plan.load_profile.mode not in {"trace-causal", "agentx-replay"}:
+                raise ValueError("causal plans require a causal Scheduler")
+            if plan.load_profile.mode == "trace-causal" and (plan.load_profile.max_active_sessions is None or self.streaming_input.max_graph_branches > plan.load_profile.max_active_sessions):
                 raise ValueError("one graph exceeds max_active_sessions")
             if self.streaming_input.requires_start_notifications and not self.executor_plugin.supports_start_notifications:
                 raise ValueError("causal replay requires reliable execution start notifications")
+        elif plan.load_profile.mode == "agentx-replay":
+            raise ValueError("agentx-replay requires causal input")
         self.active = True
         stop_source = "scheduler"
         if plan.stop.session_count is None and plan.stop.duration_s is None:
@@ -171,7 +174,10 @@ class TrialController:
                         trial.metadata["preparation"] = asdict(prepared)
                         if self.ctx.cancellation.is_cancelled():
                             raise asyncio.CancelledError(self.ctx.cancellation.reason)
-                    sessions = self.streaming_input.session_stream(
+                    sessions = self.streaming_input.graph_stream(
+                        trial, seed=self.ctx.seed, replay_plan=plan.graph_replay,
+                        initial_graphs=plan.load_profile.max_active_graphs or 0,
+                    ) if plan.load_profile.mode == "agentx-replay" else self.streaming_input.session_stream(
                         trial,
                         session_count=plan.stop.session_count,
                         on_exhausted=plan.stop.on_exhausted,

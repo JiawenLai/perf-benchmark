@@ -79,6 +79,78 @@ async def test_prepared_corpus_replays_selected_sessions_and_owns_payloads() -> 
         corpus.payloads.view(first)
 
 
+async def test_graph_replay_preserves_source_and_remaps_every_dependency() -> None:
+    from dataclasses import asdict
+    from perf_benchmark.core.causal import CausalNode, Dependency, validate_graph
+
+    payloads = BlobStore()
+    ref = payloads.append(b"{}")
+    payloads.seal()
+    parent = CausalNode("source", "parent", "main", 0, 0)
+    child = CausalNode("source", "child", "child", 0, 1, (Dependency("parent", "started", 1),))
+    rows = []
+    for index, node in enumerate((parent, child)):
+        row = _row(node.branch_id, node.node_id, index, 0, ref,
+                   metadata={"correlation_id": node.branch_id, "parent_correlation_id": "main" if index else None})
+        row["causal"] = asdict(node)
+        rows.append(row)
+    batch = pa.RecordBatch.from_pylist(rows, schema=SELECTED_SCHEMA)
+    corpus = PreparedCorpus(payloads, _decode_session_plans((batch,)))
+    stream = corpus.graph_stream(Trial(id="trial"), seed=42)
+    try:
+        sessions = [await anext(stream) for _ in range(6)]
+        nodes = [session.turns[0].causal for session in sessions]
+        assert len({node.node_id for node in nodes}) == 6
+        assert len({node.graph_id for node in nodes}) == 3
+        assert validate_graph(nodes) == 2
+        for first, second in zip(sessions[::2], sessions[1::2]):
+            assert second.turns[0].causal.dependencies[0].node_id == first.turns[0].causal.node_id
+            assert first.metadata["replay_graph_id"] == second.metadata["replay_graph_id"]
+            assert second.turns[0].metadata["parent_correlation_id"] == first.turns[0].metadata["correlation_id"]
+        assert {session.turns[0].metadata["source_graph_id"] for session in sessions} == {"source"}
+        assert {session.turns[0].metadata["source_node_id"] for session in sessions} == {"parent", "child"}
+        assert all(session.turns[0].request_payload_ref == ref for session in sessions)
+        assert corpus.plans[0].turns[0].causal == parent
+    finally:
+        await stream.aclose()
+        await corpus.close()
+
+
+async def test_initial_graph_snapshot_omits_only_history_then_recycles_from_turn_zero():
+    from dataclasses import asdict
+    from perf_benchmark.core.causal import CausalNode, Dependency, validate_graph
+    from perf_benchmark.pipeline.contracts.scheduler import GraphReplayPlan
+
+    payloads = BlobStore()
+    ref = payloads.append(b"{}")
+    payloads.seal()
+    rows = []
+    for index in range(4):
+        node = CausalNode("source", str(index), "main", 0, index * 10_000_000_000,
+                          (Dependency(str(index - 1), "completed", 10_000_000_000),) if index else ())
+        row = _row("main", str(index), 0, index, ref)
+        row["causal"] = asdict(node)
+        rows.append(row)
+    selected = pa.RecordBatch.from_pylist(rows, schema=SELECTED_SCHEMA)
+    corpus = PreparedCorpus(payloads, _decode_session_plans((selected,)))
+    stream = corpus.graph_stream(Trial(id="trial"), seed=7, initial_graphs=1,
+                                 replay_plan=GraphReplayPlan(.5, .5))
+    try:
+        first, recycled = await anext(stream), await anext(stream)
+        assert [turn.metadata["source_node_id"] for turn in first.turns] == ["1", "2", "3"]
+        assert [turn.metadata["snapshot_primer"] for turn in first.turns] == [True, False, False]
+        assert first.metadata["snapshot_t_star_ns"] == 15_000_000_000
+        assert first.turns[1].metadata["snapshot_resume_offset_ns"] == 5_000_000_000
+        assert first.turns[0].causal.dependencies == ()
+        assert validate_graph(turn.causal for turn in first.turns) == 1
+        assert [turn.metadata["source_node_id"] for turn in recycled.turns] == ["0", "1", "2", "3"]
+        assert "snapshot_t_star_ns" not in recycled.metadata
+        assert len(corpus.plans[0].turns) == 4
+    finally:
+        await stream.aclose()
+        await corpus.close()
+
+
 async def test_session_stream_cycles_plans_without_copying_payloads_and_error_preflights() -> None:
     payloads = BlobStore()
     ref = payloads.append(b"payload")

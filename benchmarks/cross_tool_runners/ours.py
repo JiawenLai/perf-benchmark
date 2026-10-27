@@ -122,7 +122,7 @@ def prepare_ours(
                 "base_url": base_url.rstrip("/").removesuffix("/v1"),
                 "endpoint": "/v1/chat/completions", "model": model,
                 "stream": stream, "timeout_seconds": 300,
-                "connection_scope": "trial", "cache_salt_enabled": False,
+                "connection_scope": "trial", "cache_isolation": "none",
                 "max_tokens": completion_tokens,
                 "extra_body": {"temperature": 0},
             }},

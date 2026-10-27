@@ -145,8 +145,17 @@ def test_quality_samples_reject_unkeyed_body_and_duplicate_rows(tmp_path, line):
         quality(settings, config(), tmp_path)
 
 
+@pytest.mark.parametrize('cache_isolation', [None, 'none', True, 'salt_sent'])
+def test_service_preparation_requires_an_active_isolation_mode(cache_isolation):
+    executor = config()['pipeline']['executor']
+    executor['settings']['cache_isolation'] = cache_isolation
+    with pytest.raises(ValueError, match='cache_isolation'):
+        ServicePreparation({'adapter': 'vllm', 'exclusive': True}, executor)
+
+
 @pytest.mark.parametrize('adapter', ['vllm', 'sglang'])
-async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, monkeypatch):
+@pytest.mark.parametrize('cache_isolation', ['salt', 'first_turn_prefix'])
+async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, cache_isolation, monkeypatch):
     from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
 
     monkeypatch.setenv('PERF_TEST_PREPARATION_KEY', 'preparation-secret')
@@ -180,7 +189,7 @@ async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, 
     async with TestServer(app) as server:
         executor = config()['pipeline']['executor']
         executor['settings']['base_url'] = str(server.make_url('')).rstrip('/')
-        executor['settings']['cache_salt_enabled'] = True
+        executor['settings']['cache_isolation'] = cache_isolation
         executor['settings']['api_keys'] = [{'env': 'PERF_TEST_PREPARATION_KEY'}]
         prepare = ServicePreparation({'adapter': adapter, 'exclusive': True, 'warmup_requests': 2,
                                       }, executor)
@@ -188,13 +197,14 @@ async def test_service_prepare_order_cache_confirmation_and_repetition(adapter, 
                                 id='trial', executor_trial=lambda: ExecutorTrial('trial'))
         for _ in range(2):
             fact = await prepare.prepare(trial, CancellationToken(), Corpus(), Executor(validate(executor['settings'])))
-            assert fact.cache_state == 'salt_sent_backend_unverified' and fact.succeeded_requests == 2
+            assert fact.cache_state == f'{cache_isolation}_sent_backend_unverified' and fact.succeeded_requests == 2
         assert calls == ['models', 'prepare', 'turn-0', 'turn-1', 'close_session', 'close'] * 2
         assert authorization == ['Bearer preparation-secret'] * 2
         assert 'preparation-secret' not in repr(fact)
 
 
-async def test_service_prepare_cancellation_closes_runtime_and_session():
+@pytest.mark.parametrize('cache_isolation', ['salt', 'first_turn_prefix'])
+async def test_service_prepare_cancellation_closes_runtime_and_session(cache_isolation):
     started = asyncio.Event()
     closed = []
     class Corpus:
@@ -223,7 +233,7 @@ async def test_service_prepare_cancellation_closes_runtime_and_session():
     app.router.add_get('/v1/models', models)
     async with TestServer(app) as server:
         settings = {'plugin': 'openai-chat', 'settings': {'base_url': str(server.make_url('')).rstrip('/'),
-                    'model': 'model', 'cache_salt_enabled': True}}
+                    'model': 'model', 'cache_isolation': cache_isolation}}
         preparation = ServicePreparation({'adapter': 'vllm', 'exclusive': True, 'warmup_requests': 1}, settings)
         trial = SimpleNamespace(id='trial', executor_trial=lambda: ExecutorTrial('trial'))
         token = CancellationToken()
@@ -235,6 +245,7 @@ async def test_service_prepare_cancellation_closes_runtime_and_session():
     assert closed == ['release', 'session', 'runtime']
     assert stopped.value.fact.succeeded_requests == 0
     assert stopped.value.fact.failure_reason == 'user_cancelled'
+    assert stopped.value.fact.cache_state == f'{cache_isolation}_attempted_backend_unverified'
 
 
 async def test_experiment_failure_preserves_locations_and_rerun_is_new(tmp_path, monkeypatch):

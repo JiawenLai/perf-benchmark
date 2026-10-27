@@ -58,6 +58,7 @@ from .scheduler import (
     AttemptLease as AttemptLease,
     AttemptTicket as AttemptTicket,
     EffectiveTrial as EffectiveTrial,
+    GraphReplayPlan as GraphReplayPlan,
     NextTurn as NextTurn,
     SchedulerContext as SchedulerContext,
     SchedulerPlugin as SchedulerPlugin,
@@ -74,6 +75,7 @@ from .scheduler import (
     TurnStrategy as TurnStrategy,
 )
 from .facts import (
+    AgentXReplayFact as AgentXReplayFact,
     ComparisonPoint as ComparisonPoint,
     GraphCoverage as GraphCoverage,
     LoadProfile as LoadProfile,

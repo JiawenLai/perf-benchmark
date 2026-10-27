@@ -132,9 +132,9 @@ Run
 5. 正式 Trial 仍从选中数据集开头执行，不跳过已经预热的样本。
 6. 预热请求不写正式 Attempt/Turn 指标；会保存准备阶段的事实。
 
-启用条件是 `adapter: vllm|sglang`、`exclusive: true`，并要求 Executor 的 `cache_salt_enabled: true`。这里的 `exclusive` 是服务独占声明。
+启用条件是 `adapter: vllm|sglang`、`exclusive: true`，并要求 Executor 的 `cache_isolation: salt` 或 `first_turn_prefix`。这里的 `exclusive` 是服务独占声明。
 
-预热、正式首个 cycle、后续 cycle 使用不同盐。不主动清空服务缓存；已经发送盐不代表后端缓存隔离已经验证。因此，这种预热不能直接解释成“让正式请求命中同一批 prefix cache”，也不等同于每个 Trial 前重启模型或完全冷启动。
+服务准备、正式首个 cycle、后续 cycle 使用不同缓存作用域。`salt` 发送后端字段，`first_turn_prefix` 在完整请求的首条有效 user 内容或 completions prompt 前注入 marker；后者限 Chat、Responses 和 Completions。不主动清空服务缓存；客户端已发送机制不代表后端隔离已经验证。因此，这种服务准备不能直接解释成“让正式请求命中同一批 prefix cache”，也不等同于每个 Trial 前重启模型或完全冷启动。AgentX 同树 t* warmup→profiling 共享作用域，是独立的调度能力。
 
 ### 预热、load、prefetch 各自做什么
 
@@ -254,7 +254,7 @@ pipeline:
 
 ### E. 给上述组合叠加每 Trial 预热
 
-在现有 Executor settings 内增加 `cache_salt_enabled: true`，并在 Run 顶层增加：
+在现有 Executor settings 内增加 `cache_isolation: salt` 或受支持的 `cache_isolation: first_turn_prefix`，并在 Run 顶层增加：
 
 ```yaml
 application:

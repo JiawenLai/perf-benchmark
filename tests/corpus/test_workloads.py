@@ -766,7 +766,7 @@ def test_prefix_examples_use_the_sequential_plan():
     assert run["pipeline"]["scheduler"]["settings"]["stop"]["session_count"] == recipe["sessions"]
     assert run["pipeline"]["scheduler"]["settings"]["max_concurrency"] == 1
     assert run["pipeline"]["scheduler"]["settings"]["on_exhausted"] == "error"
-    assert run["pipeline"]["executor"]["settings"]["cache_salt_enabled"] is False
+    assert run["pipeline"]["executor"]["settings"]["cache_isolation"] == "none"
     validate(run["pipeline"]["scheduler"]["settings"])
 
 

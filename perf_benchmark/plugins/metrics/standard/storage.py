@@ -48,6 +48,7 @@ _TURN_COLUMNS = (
     "event_yield",
     "acceptance_proxy",
     "event_yield_reason",
+    "phase",
 )
 TURN_SCHEMA = pa.schema(
     [
@@ -56,7 +57,7 @@ TURN_SCHEMA = pa.schema(
             pa.string()
             if name
             in {"trial_id", "turn_id", "session_id", "status", "response_mode", "output_kind",
-                "ttft_reason", "tpot_reason", "e2e_reason", "event_yield_reason"}
+                "ttft_reason", "tpot_reason", "e2e_reason", "event_yield_reason", "phase"}
             else pa.float64()
             if name
             in {
@@ -131,6 +132,7 @@ def turn_row(fact, values, metrics):
         values["output_tokens_per_event_estimate"],
         values["speculative_acceptance_proxy"],
         metrics["output_tokens_per_event_estimate"].unavailable_reason,
+        fact.phase,
     )
 
 

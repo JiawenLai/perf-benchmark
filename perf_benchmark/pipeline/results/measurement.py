@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from typing import TypeAlias
 from perf_benchmark.core.observation import TraceContext
-from perf_benchmark.core.models import ResponseMode
+from perf_benchmark.core.models import MeasurementPhase, ResponseMode
 from perf_benchmark.core.validation import positive_int
 
 
@@ -62,6 +62,11 @@ class TurnFact:
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None
     profile: RequestProfile | None = None
+    phase: MeasurementPhase = "profiling"
+
+    def __post_init__(self) -> None:
+        if self.phase not in ("profiling", "warmup"):
+            raise ValueError("measurement phase must be profiling or warmup")
 
 
 

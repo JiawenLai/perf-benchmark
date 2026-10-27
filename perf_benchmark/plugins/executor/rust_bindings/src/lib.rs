@@ -2,6 +2,38 @@ use perf_rusthttp::binding::{Attempt, NativeTrial, OutputSamples, PreparedBody};
 use perf_trace_inflate::TraceHashInflator;
 use pyo3::prelude::*;
 #[pyfunction]
+#[pyo3(signature = (protocol, payload, *, message_only=false))]
+fn first_turn_prefix_offset(
+    py: Python<'_>,
+    protocol: &str,
+    payload: &Bound<'_, PyAny>,
+    message_only: bool,
+) -> PyResult<Option<usize>> {
+    use pyo3::exceptions::PyValueError;
+    if message_only && protocol != "openai-chat" {
+        return Err(PyValueError::new_err("message_only requires openai-chat"));
+    }
+    let locate = match protocol {
+        "openai-chat" => |data: &[u8], message_only| {
+            perf_openai_chat::first_turn_prefix_offset(data, message_only)
+        },
+        "openai-completions" => {
+            |data: &[u8], _| perf_openai_completions::first_turn_prefix_offset(data)
+        }
+        "openai-responses" => {
+            |data: &[u8], _| perf_openai_responses::first_turn_prefix_offset(data)
+        }
+        _ => {
+            return Err(PyValueError::new_err(
+                "protocol has no first-turn text prefix",
+            ))
+        }
+    };
+    perf_rusthttp::inspect_immutable_bytes(py, payload, |data| locate(data, message_only))?
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
 fn create_trial(protocol: &str) -> PyResult<NativeTrial> {
     let factory = match protocol {
         "openai-chat" => perf_openai_chat::create,
@@ -25,6 +57,7 @@ fn now() -> i64 {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(create_trial, m)?)?;
     m.add_function(wrap_pyfunction!(now, m)?)?;
+    m.add_function(wrap_pyfunction!(first_turn_prefix_offset, m)?)?;
     m.add_class::<NativeTrial>()?;
     m.add_class::<PreparedBody>()?;
     m.add_class::<Attempt>()?;
@@ -38,3 +71,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/prefix.rs"]
+mod prefix_tests;

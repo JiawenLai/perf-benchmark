@@ -8,17 +8,24 @@ from perf_benchmark.pipeline.contracts.normalization import FixedTokens, TurnDra
 
 
 def prepared_turn(record, source):
-    if record.get("trace_source") != source or record.get("artifact_version") != 1:
-        raise ValueError(f"{source} requires its version 1 prepared trace artifact")
+    if record.get("trace_source") != source or record.get("artifact_version") != 2:
+        raise ValueError(f"{source} requires its version 2 prepared trace artifact")
     if not isinstance(record.get("request_json"), str):
         raise ValueError("prepared request_json is missing")
     request = json.loads(record["request_json"])
     metadata = json.loads(record["metadata_json"])
     if not isinstance(request, dict) or not isinstance(metadata, dict):
         raise ValueError("prepared request and metadata must be objects")
-    input_tokens, output_tokens = record["input_tokens"], record["output_tokens"]
-    if type(input_tokens) is not int or input_tokens <= 0 or type(output_tokens) is not int or output_tokens <= 0:
-        raise ValueError("prepared token lengths must be positive integers")
+    input_tokens, source_output = record["input_tokens"], record["source_output_tokens"]
+    requested_output = record["requested_output_tokens"]
+    if (type(input_tokens) is not int or input_tokens <= 0
+            or type(source_output) is not int or source_output < 0
+            or type(requested_output) is not int or requested_output <= 0):
+        raise ValueError("prepared input/requested counts must be positive and source output nonnegative")
+    adjusted = source == "agentx" and source_output == 0
+    if (requested_output != (1 if adjusted else source_output)
+            or metadata.get("adjustment_reason") != ("agentx_min_output_tokens" if adjusted else None)):
+        raise ValueError("prepared output adjustment does not match the source replay policy")
     kind = record["input_kind"]
     if kind == "completion":
         if not isinstance(request.get("prompt"), str) or not request["prompt"]:
@@ -43,8 +50,8 @@ def prepared_turn(record, source):
                                   for edge in node["dependencies"]))
     return TurnDraft(
         record["session_id"], record["turn_id"], record["turn_order_key"], request,
-        FixedTokens(input_tokens), FixedTokens(output_tokens),
+        FixedTokens(input_tokens), FixedTokens(source_output),
         input_kind=kind, created_at=created, metadata=metadata,
-        requested_output_tokens=output_tokens,
+        requested_output_tokens=requested_output,
         source_session_id=record.get("source_session_id"), causal=causal,
     )

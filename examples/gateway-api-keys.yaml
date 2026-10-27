@@ -37,7 +37,7 @@ pipeline:
       api_key_sampling: weighted
       # 均匀采样：改为 uniform，并删除所有 weight 字段。
       # 每个实际 Attempt（含 retry）独立抽取；预热分布相同；3:1 是期望比例。
-      cache_salt_enabled: false
+      cache_isolation: none
       max_tokens: 64
   scheduler:
     plugin: turn-closed-loop

@@ -6,8 +6,9 @@ from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.corpus.trace_sources import source_requests
 from perf_benchmark.pipeline.contracts import LoadProfile, ResourceLimits, StopPlan, TrialPlan
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
-from perf_benchmark.plugins.scheduler.trace_causal import CausalStrategy, Graph, parse_settings
-from perf_benchmark.plugins.scheduler.trace_causal.sticky import StickyRouter, StickyTurn
+from perf_benchmark.pipeline.scheduling.causal import CausalStrategy, Graph
+from perf_benchmark.plugins.scheduler.trace_causal import parse_settings
+from perf_benchmark.pipeline.scheduling.sticky import StickyRouter, StickyTurn
 
 
 def turn(correlation, index, total, parent=None, mode=None, has_forks=False):
@@ -178,16 +179,17 @@ def test_agentx_spawn_metadata_names_parent_and_join(tmp_path):
         "block_size": 64,
         "hash_id_scope": "local",
         "requests": [
-            {"type": "n", "t": 0, "in": 1, "out": 1, "hash_ids": [1], "api_time": 0.1},
+            {"type": "n", "t": 0, "model": "m", "in": 1, "out": 1, "hash_ids": [1], "api_time": 0.1},
             {"type": "subagent", "t": 0.2, "agent_id": "async", "status": "async_launched", "requests": [
-                {"type": "n", "t": 0.3, "in": 1, "out": 1, "hash_ids": [2]},
+                {"type": "n", "t": 0.3, "model": "m", "in": 1, "out": 1, "hash_ids": [2], "api_time": 5},
             ]},
-            {"type": "subagent", "t": 0.4, "agent_id": "joined", "requests": [
-                {"type": "n", "t": 0.5, "in": 1, "out": 1, "hash_ids": [3]},
+            {"type": "subagent", "t": 0.4, "agent_id": "joined", "duration_ms": 400, "requests": [
+                {"type": "n", "t": 0.5, "model": "m", "in": 1, "out": 1, "hash_ids": [3], "api_time": 0.1},
                 {"type": "subagent", "t": 0.6, "agent_id": "nested", "status": "async_launched", "requests": [
-                    {"type": "s", "t": 0.7, "in": 1, "out": 1, "hash_ids": [4]},
+                    {"type": "s", "t": 0.7, "model": "m", "in": 1, "out": 1, "hash_ids": [4], "api_time": 2},
                 ]},
             ]},
+            {"type": "n", "t": 1, "model": "m", "in": 2, "out": 1, "hash_ids": [1, 5], "api_time": 0.1},
         ],
     }) + "\n")
     rows = list(source_requests("agentx", path, root_interval_s=1, mode="causal"))

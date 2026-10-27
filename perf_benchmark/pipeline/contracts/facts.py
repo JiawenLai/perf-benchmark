@@ -46,6 +46,7 @@ class LoadProfile:
     arrival_distribution: str = "constant"
     gamma_shape: float | None = None
     load: RampHoldPlan | None = None
+    max_active_graphs: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, str) or not self.mode:
@@ -55,6 +56,7 @@ class LoadProfile:
         positive_number(self.target_request_rate, "target_request_rate", optional=True)
         positive_int(self.max_active_sessions, "max_active_sessions", optional=True)
         positive_int(self.max_concurrency, "max_concurrency", optional=True)
+        positive_int(self.max_active_graphs, "max_active_graphs", optional=True)
         if self.arrival_distribution not in {"constant", "poisson", "gamma", "timeline"}:
             raise ValueError("unsupported arrival distribution")
         positive_number(self.gamma_shape, "gamma_shape", optional=self.arrival_distribution != "gamma")
@@ -135,6 +137,38 @@ class GraphCoverage:
     completed: int
     blocked: int
     reason: str | None = None
+    instances: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class AgentXReplayFact:
+    """Observed AgentX profiling bounds; these do not assert submission validity."""
+
+    profiling_started_ns: int
+    profiling_finished_ns: int
+    warmup_completed: bool
+    cache_isolation: str
+    profiling_duration_s: float
+    reference_version: str = "agentx-v1.0.7"
+    offered_graphs: int = 0
+    completed_graphs: int = 0
+
+    def __post_init__(self) -> None:
+        positive_int(self.profiling_started_ns, "profiling_started_ns", allow_zero=True)
+        positive_int(self.profiling_finished_ns, "profiling_finished_ns", allow_zero=True)
+        if self.profiling_finished_ns <= self.profiling_started_ns:
+            raise ValueError("AgentX profiling must finish after it starts")
+        if not isinstance(self.warmup_completed, bool):
+            raise TypeError("AgentX warmup_completed must be boolean")
+        if not isinstance(self.cache_isolation, str) or self.cache_isolation not in {"verified", "unverified"}:
+            raise ValueError("AgentX cache_isolation must be verified or unverified")
+        positive_number(self.profiling_duration_s, "AgentX profiling_duration_s")
+        if self.reference_version != "agentx-v1.0.7":
+            raise ValueError("unsupported AgentX reference version")
+        positive_int(self.offered_graphs, "offered_graphs", allow_zero=True)
+        positive_int(self.completed_graphs, "completed_graphs", allow_zero=True)
+        if self.completed_graphs > self.offered_graphs:
+            raise ValueError("completed_graphs must not exceed offered_graphs")
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +189,7 @@ class TrialSchedulingFact:
     graph_coverage: tuple[GraphCoverage, ...] = ()
     offering_stopped_ns: int | None = None
     load_completed: bool = False
+    agentx: AgentXReplayFact | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -169,6 +204,8 @@ class TrialSchedulingFact:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
         positive_number(self.drain_duration_ms, "drain_duration_ms", allow_zero=True)
+        if self.agentx is not None and not isinstance(self.agentx, AgentXReplayFact):
+            raise TypeError("agentx requires an AgentXReplayFact")
 
 
 @dataclass(frozen=True, slots=True)
