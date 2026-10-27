@@ -1,0 +1,171 @@
+{
+  "run_id": "run-golden",
+  "summary": {
+    "run_id": "run-golden",
+    "name": "golden-shareable",
+    "status": "succeeded",
+    "error": "PRIVATE_ERROR sk-should-not-leak-ABCDEFGH",
+    "trial_count": 1,
+    "session_count": 20,
+    "turn_count": 100,
+    "metric_count": 8
+  },
+  "evidence": {
+    "source_content": "PRIVATE_SOURCE_DUMP",
+    "conditions": {
+      "model": {
+        "value": "acme-model sk-testkey-ABCDEFGH12345678",
+        "status": "observed"
+      },
+      "protocol": {"value": "openai-chat", "status": "observed"},
+      "stream": {"value": true, "status": "observed"},
+      "tool_git_sha": {
+        "value": {
+          "short": "739119ea0000",
+          "long": "739119ea0000abcd739119ea0000abcd739119ea"
+        },
+        "status": "observed"
+      },
+      "tokenizer_fingerprint": {"value": "tok-fp-9f3a", "status": "observed"},
+      "loader.plugin": {"value": "hf-datasets", "status": "observed"},
+      "normalization.plugin": {"value": "sharegpt", "status": "observed"},
+      "selector.plugin": {"value": "all", "status": "observed"},
+      "scheduler.plugin": {"value": "turn-closed-loop", "status": "observed"},
+      "metrics.plugin": {"value": "standard", "status": "observed"},
+      "recipe": {
+        "value": "corpus-recipe-7 /home/alice/models/tokenizer C:\\Users\\alice\\warmup-secrets.txt",
+        "status": "observed"
+      },
+      "warmup_requests": {"value": 4, "status": "declared"}
+    }
+  },
+  "trials": [
+    {
+      "trial_id": "trial-1",
+      "name": "hold https://alice:s3cret@10.1.2.3/v1",
+      "ordinal": 0,
+      "status": "succeeded",
+      "error": "PRIVATE_TRIAL_ERROR",
+      "started_at": "2026-10-27T00:00:00Z",
+      "finished_at": "2026-10-27T00:02:00Z",
+      "parameters": {"api_key": "sk-param-SHOULDNOTAPPEAR1234"},
+      "metadata": {"debug_dump": "PRIVATE_METADATA", "recipe_id": "recipe-sharegpt-v1"},
+      "session_count": 20,
+      "turn_count": 100,
+      "load_profile": {
+        "mode": "closed-loop",
+        "target_concurrency": 8,
+        "arrival_distribution": "constant",
+        "load": {"ramp_up_s": 10, "hold_s": 110}
+      },
+      "resource_limits": {"max_concurrency": 99},
+      "comparison": {
+        "group_id": "hidden",
+        "axis_name": "batch_size",
+        "axis_value": "BATCH-AXIS-SECRET",
+        "axis_unit": "requests"
+      },
+      "scheduling": {"offered_attempts": 100, "graph_coverage": ["PRIVATE_GRAPH"]}
+    }
+  ],
+  "windows": {
+    "trial-1": [
+      {
+        "window": "last30s",
+        "start_ns": 0,
+        "end_ns": 1,
+        "duration_s": 30,
+        "availability": "unavailable",
+        "unavailable_reason": "target_not_reached"
+      },
+      {
+        "window": "overall",
+        "start_ns": 0,
+        "end_ns": 120500000000,
+        "duration_s": 120.5,
+        "availability": "available",
+        "unavailable_reason": null
+      }
+    ]
+  },
+  "metrics": {
+    "trial-1": {
+      "overall": {
+        "succeeded": {
+          "unit": "requests",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"value": 98},
+          "statistic_metadata": {}
+        },
+        "failed": {
+          "unit": "requests",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"value": 2},
+          "statistic_metadata": {}
+        },
+        "ttft": {
+          "unit": "s",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"p50": 0.12, "p90": 0.18, "p95": 0.21, "p99": 0.35},
+          "statistic_metadata": {}
+        },
+        "itl": {
+          "unit": "ms",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"p50": 8.5, "p90": 12, "p95": 15, "p99": 22},
+          "statistic_metadata": {}
+        },
+        "workload_rps": {
+          "unit": "req/s",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"value": 3.5},
+          "statistic_metadata": {}
+        },
+        "workload_completion": {
+          "unit": "tok/s",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"value": 40},
+          "statistic_metadata": {}
+        },
+        "goodput_rate": {
+          "unit": "req/s",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"value": 2.25},
+          "statistic_metadata": {}
+        }
+      },
+      "last30s": {
+        "ttft": {
+          "unit": "s",
+          "formula_version": "standard-window-v11",
+          "availability": "available",
+          "unavailable_reason": null,
+          "source": "measured",
+          "statistics": {"p50": 9.99},
+          "statistic_metadata": {}
+        }
+      }
+    }
+  }
+}

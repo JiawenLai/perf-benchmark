@@ -489,6 +489,18 @@ uv run perf-benchmark report /absolute/results/run-001.db \
 
 也可在 Run YAML 的 `pipeline.exporter.plugins` 中追加 `html`，让报告在 Run 收尾时自动生成。Console 始终先输出；HTML 与 telemetry 是附加 Exporter，不能替换 console，也不得再登记 console。
 
+对外分享用另一份骨架，不改上面的对内 HTML，也不替代 Observation。在 `pipeline.exporter.plugins` 中追加 `shareable` 后，Run 结束写出 Markdown 和 HTML。SLO 阈值单元格固定为 `PENDING`。章节、脱敏默认和示例见 [对外可分享结果报告](shareable-report.md)。
+
+```yaml
+exporter:
+  plugins:
+    - plugin: shareable
+      settings:
+        output: results/shareable-report
+```
+
+`output` 是目录，相对 Run YAML 所在目录。产物是该目录下的 `report.md` 与 `report.html`。`perf-benchmark report` 仍然只生成对内 HTML。
+
 ### 5.3 启动只读结果服务
 
 ```bash

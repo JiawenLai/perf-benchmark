@@ -313,6 +313,8 @@ HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`，�
 报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。
 
+对外可分享骨架是附加 Exporter `shareable`（Markdown + HTML）。它不替换对内 HTML / console，也不替代 Observation。SLO 单元格保持 `PENDING`。字段和脱敏默认见 [docs/shareable-report.md](docs/shareable-report.md)。
+
 生产 Trace 的离线文本准备与 timeline 回放见 [production-traces.md](docs/production-traces.md)，
 配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml) 与
 [trace-causal.yaml](examples/trace-causal.yaml)。AgentX 子代理是 SPAWN：sticky 登记在自己的

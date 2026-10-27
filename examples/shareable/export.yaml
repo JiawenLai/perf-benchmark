@@ -1,0 +1,55 @@
+# Write the external shareable report next to the required console report.
+# Sections, redaction, and the PENDING SLO cells: docs/shareable-report.md.
+# Start examples/scenarios/mock_server.py first. Use a fresh result path for each run.
+name: shareable-report
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/dataset-headers.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openai-messages
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      api_keys: []
+      extra_headers:
+        X-Test-Suite: shareable-report
+      max_tokens: 16
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 2
+      stop:
+        session_count: 2
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/shareable-report.sqlite
+  exporter:
+    plugins:
+      - plugin: shareable
+        settings:
+          output: results/shareable-report
+observation:
+  enabled: false
+  trace_mode: benchmark
