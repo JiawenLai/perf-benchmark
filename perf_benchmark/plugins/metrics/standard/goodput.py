@@ -1,19 +1,37 @@
-"""Request goodput aligned with SGLang ``benchmark/goodput.py``.
+"""Serving goodput for ``--goodput`` / ``goodput_slos``.
 
-Pinned to SGLang #43967 commit ``3671503e44`` (main only; not in
-``sglang==0.5.22``). A request is good only when it succeeded and every listed
-SLO holds. Failed requests are never good. ``sent`` keeps those failures.
+``serving-goodput-v2`` follows GuideLLM #1270 populations
+(https://github.com/vllm-project/guidellm/issues/1270) on tip
+``6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2``. It does not change the published
+TTFT, ITL, TPOT, or E2E equations (``standard-window-v13``).
 
-``output_len <= 1`` observes TPOT as 0. Otherwise TPOT is
-``(latency - ttft) / (output_len - 1)``. Milliseconds are ``ttft * 1000``,
-``tpot * 1000``, and ``e2el = latency * 1000``. ``latency`` is the recorded
-E2E. This module does not change the published TTFT, ITL, TPOT, or E2E
-equations. Published TPOT stays the text span; this SLO TPOT follows
-goodput.py and can include protocol completion.
+Per configured objective, the denominator is errored requests plus successful
+requests that have that objective's measurement. Cancelled requests are
+excluded. A success missing the measurement is excluded from that objective
+only. A measured success conforms when the observation is ``<=`` the SLO in
+milliseconds.
 
-SGLang #40881: a server abort recorded as success (including an abort inside
-HTTP 200) can still count as good when it meets the SLOs. This module does
-not reclassify recorded success.
+Combined attainment requires every configured objective. Errors are
+non-conforming. Cancelled requests, and successes missing any required
+measurement, are excluded from the combined denominator.
+
+``output_len <= 1`` observes TPOT as 0 for this check only. Otherwise TPOT is
+``(e2e_ms - ttft_ms) / (output_len - 1)``. Published TPOT stays the text span
+and stays unavailable for a single output token. This is the tip rule;
+GuideLLM leaves a single-token TPOT undetermined.
+
+``output_token_goodput`` sums server ``completion_tokens`` of successes that
+meet every configured objective, divided by the same window duration as
+``request_goodput``. The request-start cohort contributes each request's full
+token count, the same way ``workload_completion`` refuses to prorate or invent
+tokens. Streaming-chunk, iteration, and tokenizer counts are never substituted.
+A combined-conforming success with no usage makes the rate unavailable
+(``usage_not_reported``). An evaluable population whose conforming tokens sum
+to zero is ``0.0``. No objectives, no combined population, or a non-positive
+duration is unavailable rather than zero.
+
+SGLang #40881: a server abort recorded as success can still count as good when
+it meets the SLOs. This module does not reclassify recorded success.
 """
 
 from __future__ import annotations
@@ -25,26 +43,52 @@ from dataclasses import dataclass
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 
 GOODPUT_SLO_METRICS = ("ttft", "tpot", "e2el")
-FORMULA_VERSION = "serving-goodput-v1"
-SOURCE = "sglang_goodput"
+FORMULA_VERSION = "serving-goodput-v2"
+SOURCE = "guidellm_goodput"
+_NO_POPULATION = "no_determined_requests"
 
 
 @dataclass(frozen=True, slots=True)
 class RequestOutput:
-    """One recorded request. Times are seconds, as in SGLang ``RequestFuncOutput``."""
+    """One recorded request. Times are seconds. ``output_len`` is server completion tokens."""
 
     success: bool
-    ttft: float
-    latency: float
-    output_len: int
+    ttft: float | None
+    latency: float | None
+    output_len: int | None
+    cancelled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Population:
+    conforming: int
+    determined: int
+
+    @property
+    def attainment(self) -> float | None:
+        if self.determined == 0:
+            return None
+        return self.conforming / self.determined
+
+
+@dataclass(frozen=True, slots=True)
+class GoodputScore:
+    combined: Population
+    by_metric: dict[str, Population]
+    # None when any combined-conforming success did not report completion tokens.
+    # Zero when the evaluable population has no conforming tokens.
+    conforming_tokens: int | None
 
 
 @dataclass(frozen=True, slots=True)
 class GoodputMetrics:
     goodput_slos_ms: dict[str, float]
-    request_goodput: float
-    slo_attainment: float
-    slo_attainment_by_metric: dict[str, float]
+    request_goodput: float | None
+    slo_attainment: float | None
+    slo_attainment_by_metric: dict[str, float | None]
+    score: GoodputScore
+    output_token_goodput: float | None
+    output_token_unavailable_reason: str | None
 
 
 def parse_goodput_pair(pair: str) -> tuple[str, float]:
@@ -79,7 +123,10 @@ def parse_goodput_slos(value: object) -> dict[str, float]:
 
 
 def observed_ms(ttft_ms, e2e_ms, output_len) -> dict[str, float]:
-    """Millisecond observations. Internal samples are already milliseconds."""
+    """Millisecond observations. Internal samples are already milliseconds.
+
+    ``output_len <= 1`` sets TPOT to 0 for the SLO check only.
+    """
     observed: dict[str, float] = {}
     if ttft_ms is not None:
         observed["ttft"] = float(ttft_ms)
@@ -92,67 +139,146 @@ def observed_ms(ttft_ms, e2e_ms, output_len) -> dict[str, float]:
     return observed
 
 
+def _status(value: object) -> str:
+    if value is True or value == "succeeded":
+        return "succeeded"
+    if value == "cancelled":
+        return "cancelled"
+    return "failed"
+
+
 def score_recorded(
     rows: Sequence[tuple], goodput_slos: Mapping[str, float],
-) -> tuple[int, dict[str, int]]:
-    """Count good requests and per-SLO hits.
+) -> GoodputScore:
+    """Score one request-start cohort.
 
-    Each row is ``(success, ttft_ms, e2e_ms, output_len)``. A missing
-    observation does not meet the SLO that needs it. Failures increment neither
-    count. The caller keeps every row in ``sent``.
+    Each row is ``(status, ttft_ms, e2e_ms, completion_tokens)``. ``status``
+    may be ``succeeded``, ``failed``, or ``cancelled``. A boolean is accepted
+    for the older success flag: true is succeeded and false is failed.
     """
-    num_good = 0
-    num_met = {name: 0 for name in goodput_slos}
-    for success, ttft_ms, e2e_ms, output_len in rows:
-        if not success:
+    names = tuple(goodput_slos)
+    conforming = {name: 0 for name in names}
+    determined = {name: 0 for name in names}
+    combined_conforming = 0
+    combined_determined = 0
+    tokens = 0
+    tokens_missing = False
+    for status, ttft_ms, e2e_ms, output_len in rows:
+        kind = _status(status)
+        if kind == "cancelled":
+            continue
+        if kind != "succeeded":
+            for name in names:
+                determined[name] += 1
+            combined_determined += 1
             continue
         observed = observed_ms(ttft_ms, e2e_ms, output_len)
-        met = [
-            name for name, slo in goodput_slos.items()
-            if name in observed and observed[name] <= slo
-        ]
-        for name in met:
-            num_met[name] += 1
-        if len(met) == len(goodput_slos):
-            num_good += 1
-    return num_good, num_met
+        verdicts = {
+            name: None if name not in observed else observed[name] <= slo
+            for name, slo in goodput_slos.items()
+        }
+        for name, verdict in verdicts.items():
+            if verdict is None:
+                continue
+            determined[name] += 1
+            conforming[name] += int(verdict)
+        if any(verdict is None for verdict in verdicts.values()):
+            continue
+        combined_determined += 1
+        if all(verdicts.values()):
+            combined_conforming += 1
+            if output_len is None:
+                tokens_missing = True
+            else:
+                tokens += int(output_len)
+    return GoodputScore(
+        combined=Population(combined_conforming, combined_determined),
+        by_metric={
+            name: Population(conforming[name], determined[name]) for name in names
+        },
+        conforming_tokens=None if tokens_missing else tokens,
+    )
+
+
+def _duration_ok(duration_s) -> bool:
+    return duration_s is not None and math.isfinite(float(duration_s)) and float(duration_s) > 0
+
+
+def _token_goodput(score: GoodputScore, duration_s) -> tuple[float | None, str | None]:
+    if not _duration_ok(duration_s):
+        return None, "non_positive_duration"
+    if score.combined.determined == 0:
+        return None, _NO_POPULATION
+    if score.conforming_tokens is None:
+        return None, "usage_not_reported"
+    return score.conforming_tokens / float(duration_s), None
 
 
 def calculate_goodput(
     outputs: Sequence[RequestOutput], goodput_slos: Mapping[str, float], dur_s: float,
 ) -> GoodputMetrics:
-    """Same arithmetic as SGLang ``calculate_goodput``."""
+    """GuideLLM #1270 populations with the tip ``output_len <= 1`` TPOT rule."""
     rows = [
-        (output.success, output.ttft * 1000, output.latency * 1000, output.output_len)
+        (
+            "cancelled" if output.cancelled else "succeeded" if output.success else "failed",
+            None if output.ttft is None else output.ttft * 1000,
+            None if output.latency is None else output.latency * 1000,
+            output.output_len,
+        )
         for output in outputs
     ]
-    num_good, num_met = score_recorded(rows, goodput_slos)
-    sent = len(outputs)
+    score = score_recorded(rows, goodput_slos)
+    request_goodput = None
+    if _duration_ok(dur_s) and score.combined.determined:
+        request_goodput = score.combined.conforming / float(dur_s)
+    token_value, token_reason = _token_goodput(score, dur_s)
     return GoodputMetrics(
         goodput_slos_ms=dict(goodput_slos),
-        request_goodput=num_good / dur_s,
-        slo_attainment=num_good / sent,
-        slo_attainment_by_metric={name: count / sent for name, count in num_met.items()},
+        request_goodput=request_goodput,
+        slo_attainment=score.combined.attainment,
+        slo_attainment_by_metric={
+            name: population.attainment for name, population in score.by_metric.items()
+        },
+        score=score,
+        output_token_goodput=token_value,
+        output_token_unavailable_reason=token_reason,
     )
 
 
 def _unit(name: str) -> str:
     if name == "request_goodput":
         return "req/s"
+    if name == "output_token_goodput":
+        return "tok/s"
     if name.startswith("goodput_slo_"):
         return "ms"
+    if name.startswith("slo_conforming") or name.startswith("slo_determined"):
+        return "requests"
     return "ratio"
 
 
 def _metric_names(slos: Mapping[str, float]) -> tuple[str, ...]:
-    names = ["request_goodput", "slo_attainment"]
+    names = [
+        "request_goodput",
+        "output_token_goodput",
+        "slo_attainment",
+        "slo_conforming",
+        "slo_determined",
+    ]
     for name in slos:
         names.append(f"slo_attainment_{name}")
+        names.append(f"slo_conforming_{name}")
+        names.append(f"slo_determined_{name}")
         names.append(f"goodput_slo_{name}_ms")
     return tuple(names)
 
 
-def _point(scope_id, window, metric, value, availability, reason, sent) -> MetricPoint:
+def _point(
+    scope_id, window, metric, value, availability, reason, valid, expected,
+) -> MetricPoint:
+    missing = None
+    if valid is not None and expected is not None:
+        missing = max(0, int(expected) - int(valid))
     return MetricPoint(
         "trial",
         scope_id,
@@ -165,9 +291,24 @@ def _point(scope_id, window, metric, value, availability, reason, sent) -> Metri
         availability,
         reason,
         SOURCE if availability == "available" else None,
-        sent,
-        sent,
-        0 if sent is not None else None,
+        valid,
+        expected,
+        missing,
+    )
+
+
+def _count_point(scope_id, window, metric, count: int) -> MetricPoint:
+    return _point(scope_id, window, metric, float(count), "available", None, count, count)
+
+
+def _ratio_point(scope_id, window, metric, population: Population) -> MetricPoint:
+    if population.determined == 0:
+        return _point(
+            scope_id, window, metric, None, "unavailable", _NO_POPULATION, 0, 0,
+        )
+    return _point(
+        scope_id, window, metric, population.attainment, "available", None,
+        population.conforming, population.determined,
     )
 
 
@@ -180,35 +321,41 @@ def serving_goodput_points(
     if unavailable_reason is not None or rows is None:
         reason = unavailable_reason or "not_observed"
         return [
-            _point(scope_id, window, name, None, "unavailable", reason, None)
+            _point(scope_id, window, name, None, "unavailable", reason, None, None)
             for name in _metric_names(slos)
         ]
-    num_good, num_met = score_recorded(rows, slos)
-    sent = len(rows)
+    score = score_recorded(rows, slos)
     points = []
-    duration_ok = duration_s is not None and math.isfinite(float(duration_s)) and float(duration_s) > 0
-    if duration_ok:
+    if not _duration_ok(duration_s):
         points.append(_point(
-            scope_id, window, "request_goodput", num_good / float(duration_s), "available", None, sent,
+            scope_id, window, "request_goodput", None, "unavailable", "non_positive_duration",
+            score.combined.conforming, score.combined.determined,
+        ))
+    elif score.combined.determined == 0:
+        points.append(_point(
+            scope_id, window, "request_goodput", None, "unavailable", _NO_POPULATION, 0, 0,
         ))
     else:
         points.append(_point(
-            scope_id, window, "request_goodput", None, "unavailable", "non_positive_duration", sent,
+            scope_id, window, "request_goodput",
+            score.combined.conforming / float(duration_s), "available", None,
+            score.combined.conforming, score.combined.determined,
         ))
-    if sent == 0:
-        points.append(_point(scope_id, window, "slo_attainment", None, "unavailable", "no_requests_sent", 0))
-        for name in slos:
-            points.append(_point(
-                scope_id, window, f"slo_attainment_{name}", None, "unavailable", "no_requests_sent", 0,
-            ))
-    else:
-        points.append(_point(scope_id, window, "slo_attainment", num_good / sent, "available", None, sent))
-        for name, count in num_met.items():
-            points.append(_point(
-                scope_id, window, f"slo_attainment_{name}", count / sent, "available", None, sent,
-            ))
+    token_value, token_reason = _token_goodput(score, duration_s)
+    points.append(_point(
+        scope_id, window, "output_token_goodput", token_value,
+        "available" if token_reason is None else "unavailable", token_reason,
+        score.combined.conforming, score.combined.determined,
+    ))
+    points.append(_ratio_point(scope_id, window, "slo_attainment", score.combined))
+    points.append(_count_point(scope_id, window, "slo_conforming", score.combined.conforming))
+    points.append(_count_point(scope_id, window, "slo_determined", score.combined.determined))
+    for name, population in score.by_metric.items():
+        points.append(_ratio_point(scope_id, window, f"slo_attainment_{name}", population))
+        points.append(_count_point(scope_id, window, f"slo_conforming_{name}", population.conforming))
+        points.append(_count_point(scope_id, window, f"slo_determined_{name}", population.determined))
     for name, slo in slos.items():
         points.append(_point(
-            scope_id, window, f"goodput_slo_{name}_ms", float(slo), "available", None, None,
+            scope_id, window, f"goodput_slo_{name}_ms", float(slo), "available", None, None, None,
         ))
     return points

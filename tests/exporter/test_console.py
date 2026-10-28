@@ -217,8 +217,13 @@ async def test_console_prints_goodput_only_when_recorded(stage_context) -> None:
                 points = {
                     **points,
                     "request_goodput": _point("req/s", {"value": 0.25}),
+                    "output_token_goodput": _point("tok/s", {"value": 1.5}),
                     "slo_attainment": _point("ratio", {"value": 0.25}),
+                    "slo_conforming": _point("requests", {"value": 1}),
+                    "slo_determined": _point("requests", {"value": 4}),
                     "slo_attainment_ttft": _point("ratio", {"value": 0.5}),
+                    "slo_conforming_ttft": _point("requests", {"value": 2}),
+                    "slo_determined_ttft": _point("requests", {"value": 4}),
                     "slo_attainment_tpot": _point("ratio", {"value": 0.25}),
                     "slo_attainment_e2el": _point("ratio", {"value": 0.5}),
                     "goodput_slo_ttft_ms": _point("ms", {"value": 2000}),
@@ -239,6 +244,12 @@ async def test_console_prints_goodput_only_when_recorded(stage_context) -> None:
     assert "0.25" in text
     assert "25.00%" in text
     assert "50.00%" in text
+    goodput = text.split("Goodput", 1)[1].split("Load Overview", 1)[0]
+    assert "Output token goodput" in goodput
+    assert "1.50" in goodput
+    assert "Combined conforming" in goodput
+    assert "TTFT conforming" in goodput
+    assert "TTFT determined" in goodput
     assert "Request goodput" not in text.split("Load Overview", 1)[-1].split("Latency", 1)[0]
 
 

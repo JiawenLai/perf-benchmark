@@ -331,9 +331,11 @@ TTFT/TPOT/E2E 联合 AND 判定。`goodput_qualified` 为合格数，`goodput_ra
 goodput（达标请求数 / 压测时长）同形；百分比分母、单 token TPOT 和窗口边界仍不同，见
 [服务压测指标对照](serving-benchmark-metrics.md)。
 
-`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、
-`slo_attainment` 和 `slo_attainment_<key>`。成功且每个已列 SLO 都满足才计入分子；`sent` 保留失败和取消。
+`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `serving-goodput-v2`：
+`request_goodput`、`output_token_goodput`、联合 `slo_attainment`，以及各目标的达标比例和
+conforming / determined 计数。失败计入未达标；取消排除；成功请求缺少某项测量时只退出该项和联合分母。
 未传 flag 时这些指标不出现。它不改上面的 `goodput.rules`，也不改 TTFT / ITL / TPOT / E2E 公式。
+人口见 [serving-benchmark-metrics.md](serving-benchmark-metrics.md)。
 
 请求吞吐 `workload_rps` 与 token 吞吐使用成功且在窗口内完成的 Turn，分母是该测量窗口时长。
 vLLM / SGLang bench 的 request throughput 使用成功数除以整段 benchmark 墙钟，包含任务发放和

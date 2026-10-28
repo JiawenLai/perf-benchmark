@@ -61,6 +61,23 @@ const metrics: Record<string, string> = {
   goodput_rate: "符合性能要求的请求速率",
   goodput_percentage: "符合性能要求的请求比例",
   goodput_qualified: "有效吞吐校验状态",
+  request_goodput: "达标请求速率",
+  output_token_goodput: "达标输出 token 速率",
+  slo_attainment: "全部 SLO 达标比例",
+  slo_conforming: "全部 SLO 达标请求数",
+  slo_determined: "全部 SLO 可判定请求数",
+  slo_attainment_ttft: "TTFT SLO 达标比例",
+  slo_conforming_ttft: "TTFT SLO 达标请求数",
+  slo_determined_ttft: "TTFT SLO 可判定请求数",
+  slo_attainment_tpot: "TPOT SLO 达标比例",
+  slo_conforming_tpot: "TPOT SLO 达标请求数",
+  slo_determined_tpot: "TPOT SLO 可判定请求数",
+  slo_attainment_e2el: "E2EL SLO 达标比例",
+  slo_conforming_e2el: "E2EL SLO 达标请求数",
+  slo_determined_e2el: "E2EL SLO 可判定请求数",
+  goodput_slo_ttft_ms: "TTFT SLO 上限",
+  goodput_slo_tpot_ms: "TPOT SLO 上限",
+  goodput_slo_e2el_ms: "E2EL SLO 上限",
   sessions_completed: "已完成的会话数",
   sessions_failed: "失败的会话数",
   session_turns: "每个会话的请求数",
@@ -111,6 +128,18 @@ const help: Record<string, string> = {
     "正式测量窗口内 vLLM Prometheus prefix_cache_hits 的增量，不含 warmup。来源 vllm_prometheus，不是 usage 的 cached token。",
   prefix_cache_hit_rate:
     "测量窗口内命中 token / 查询 token。查询增量为 0 时不可用，不记成 0。与 token_cache_token_hit_rate 和 theoretical_prefix_hit_rate 不是同一个数。",
+  request_goodput:
+    "同时满足全部已配置 SLO 的请求数除以测量窗口时长。失败计入未达标，取消和不完整不进入分母。没有可判定请求或窗口时长不是正数时不可用，不记成 0。",
+  output_token_goodput:
+    "同时满足全部已配置 SLO 的成功请求的服务端 completion token 之和，除以与达标请求速率相同的窗口时长。可判定人口的达标 token 为 0 时记 0。没有可判定请求、窗口时长不是正数，或任一达标成功请求缺少 usage 时不可用，不用输出事件数或分词器计数代替。",
+  slo_attainment:
+    "全部已配置 SLO 的达标比例：达标请求数 / 可判定请求数。失败计入未达标。取消，以及成功但缺少任一已配置测量的请求，不进入分母。",
+  slo_attainment_ttft:
+    "TTFT 单独的达标比例。分母是失败请求加上有 TTFT 测量的成功请求。取消和缺少 TTFT 的成功请求不进入这个分母，但仍可进入其他目标的分母。",
+  slo_attainment_tpot:
+    "TPOT 单独的达标比例。这条检查在输出 token 不超过 1 时把 TPOT 当作 0；已发布的 TPOT 指标仍为不可用。",
+  slo_attainment_e2el:
+    "E2EL 单独的达标比例。缺少 TTFT 的成功请求只要有 E2E 测量，仍进入这个分母。",
 };
 
 const statistics: Record<string, string> = {
@@ -184,6 +213,8 @@ const reasons: Record<string, string> = {
   non_streaming_response: "非流式响应，无法计算逐输出指标",
   non_text_output: "响应不是文本，此指标不适用",
   usage_not_reported: "服务未返回 token 用量",
+  non_positive_duration: "测量窗口时长不是正数",
+  no_determined_requests: "没有可判定的请求",
   metric_unavailable: "所选范围没有此指标",
   detail_expired: "请求明细已超过七天保留期",
   validity_not_requested: "未启用负载有效性校验",

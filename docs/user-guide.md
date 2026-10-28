@@ -470,7 +470,7 @@ loader -> normalization -> selector -> executor
 
 Run 成功不等于所有 SLO 通过。使用 Sweep 时还要查看每条 SLO 证据和搜索终态。
 
-传入 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，console 的 overall 另打印 Goodput 块：`request_goodput`、`slo_attainment` 和已列出的 `slo_attainment_<key>`。成功且每个已列 SLO 都满足才是 good；失败和取消永不 good，但留在 `sent`。不传则没有这块，已有输出不变。它不改 TTFT / ITL / TPOT / E2E 公式。YAML `metrics.settings.goodput.rules` 仍是 `goodput_rate` / `goodput_percentage`。
+传入 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，console 的 overall 另打印 Goodput 块：`request_goodput`、`output_token_goodput`、联合 `slo_attainment`，以及已列出目标的达标比例和 conforming / determined 计数。失败计入未达标；取消排除；成功请求缺少某项测量时只退出该项和联合分母。达标输出 token 速率只累加同时满足全部已列 SLO 的成功请求的服务端 completion token。不传则没有这块，已有输出不变。它不改 TTFT / ITL / TPOT / E2E 公式。YAML `metrics.settings.goodput.rules` 仍是 `goodput_rate` / `goodput_percentage`。
 
 ### 5.2 离线 HTML
 
@@ -900,7 +900,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - Sweep 与 SLO：[sweep-slo.md](sweep-slo.md)
 - GuideLLM prefetch 与 sweep rampup（`a50aefb994` / `e608371f68`，不是 `guidellm==0.8.1`）：[guidellm-prefetch-rampup.md](guidellm-prefetch-rampup.md)
 - AIPerf raw payload 与 system prompt（[#1328](https://github.com/ai-dynamo/aiperf/pull/1328) / `3fc7d4c542`，不是 `aiperf==0.13.0`）：[aiperf-raw-payload-system-prompt.md](aiperf-raw-payload-system-prompt.md)
-- 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)。`run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 request goodput 与 per-SLO attainment（SGLang #43967）；不传则输出不变，也不改 TTFT / ITL / TPOT / E2E 公式。
+- 与 vLLM / SGLang 的延迟和 goodput 对照：[serving-benchmark-metrics.md](serving-benchmark-metrics.md)。`run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 request goodput、output-token goodput 与 per-SLO attainment（GuideLLM #1270，`serving-goodput-v2`）；不传则输出不变，也不改 TTFT / ITL / TPOT / E2E 公式。
 - 离线请求分析：[request-analysis.md](request-analysis.md)
 - 可选诊断：Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
 - Observation 内部边界：[observation.md](observation.md)

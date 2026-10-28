@@ -35,6 +35,39 @@ describe("prefix-cache observation reasons", () => {
     },
   );
 
+  it("labels serving-goodput metrics and population reasons", () => {
+    for (const key of [
+      "request_goodput",
+      "output_token_goodput",
+      "slo_attainment",
+      "slo_conforming",
+      "slo_determined",
+      "slo_attainment_ttft",
+      "slo_conforming_ttft",
+      "slo_determined_ttft",
+      "slo_attainment_tpot",
+      "slo_conforming_tpot",
+      "slo_determined_tpot",
+      "slo_attainment_e2el",
+      "slo_conforming_e2el",
+      "slo_determined_e2el",
+      "goodput_slo_ttft_ms",
+      "goodput_slo_tpot_ms",
+      "goodput_slo_e2el_ms",
+    ]) {
+      expect(metricLabel(key)).not.toBe(key);
+      expect(metricLabel(key)).toMatch(/[\u4e00-\u9fff]/);
+    }
+    expect(reasonLabel("non_positive_duration")).not.toBe(
+      "non_positive_duration",
+    );
+    expect(reasonLabel("no_determined_requests")).not.toBe(
+      "no_determined_requests",
+    );
+    expect(reasonLabel("usage_not_reported")).toBe("服务未返回 token 用量");
+    expect(metricHelp("output_token_goodput")).toContain("completion");
+  });
+
   it("keeps the three vLLM prefix-cache labels distinct from usage token cache", () => {
     expect(metricLabel("prefix_cache_query_tokens")).toBe(
       "vLLM 前缀缓存查询 token 数",

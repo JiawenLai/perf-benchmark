@@ -113,17 +113,35 @@ _OPERATIONAL_METRICS = (
 _OTHER_GROUPS = frozenset(_DISTRIBUTION_METRICS + _OPERATIONAL_METRICS)
 _SERVING_GOODPUT_ORDER = (
     "request_goodput",
+    "output_token_goodput",
     "slo_attainment",
+    "slo_conforming",
+    "slo_determined",
     "slo_attainment_ttft",
+    "slo_conforming_ttft",
+    "slo_determined_ttft",
     "slo_attainment_tpot",
+    "slo_conforming_tpot",
+    "slo_determined_tpot",
     "slo_attainment_e2el",
+    "slo_conforming_e2el",
+    "slo_determined_e2el",
 )
 _SERVING_GOODPUT_LABELS = {
     "request_goodput": "Request goodput (req/s)",
+    "output_token_goodput": "Output token goodput (tok/s)",
     "slo_attainment": "SLO attainment",
+    "slo_conforming": "Combined conforming",
+    "slo_determined": "Combined determined",
     "slo_attainment_ttft": "TTFT SLO attainment",
+    "slo_conforming_ttft": "TTFT conforming",
+    "slo_determined_ttft": "TTFT determined",
     "slo_attainment_tpot": "TPOT SLO attainment",
+    "slo_conforming_tpot": "TPOT conforming",
+    "slo_determined_tpot": "TPOT determined",
     "slo_attainment_e2el": "E2EL SLO attainment",
+    "slo_conforming_e2el": "E2EL conforming",
+    "slo_determined_e2el": "E2EL determined",
 }
 
 _LABEL_OVERRIDES = {
@@ -336,8 +354,10 @@ def _render_serving_goodput(console: Console, overall: Mapping[str, MetricRecord
         border_style="green",
         show_header=False,
         caption=(
-            "Overall window. Good means succeeded and every listed SLO. "
-            "sent includes failures. output_len <= 1 uses TPOT 0 for this check only."
+            "Overall window. Errors are non-conforming. Cancelled requests are excluded. "
+            "A success missing one measurement is out of that objective and out of the combined denominator. "
+            "output_len <= 1 uses TPOT 0 for this check only. "
+            "Output token goodput sums server completion tokens of requests that meet every SLO."
         ),
     )
     table.add_column("Field")
@@ -359,6 +379,8 @@ def _goodput_cell(point: MetricRecord) -> str:
         return "-"
     if point.get("unit") == "ratio":
         return f"{float(value) * 100:.2f}%"
+    if point.get("unit") == "requests" and float(value).is_integer():
+        return str(int(value))
     return f"{float(value):.2f}"
 
 

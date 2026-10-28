@@ -98,7 +98,7 @@ Goodput 按 request-start cohort 聚合，与延迟和成功率使用同一窗�
 SLO 名称 `e2el` 对应该处的 `e2e`，结束点仍是本项目的协议完成时钟。完整对照见
 [服务压测指标对照](serving-benchmark-metrics.md)。
 
-`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、`slo_attainment` 和按 SLO 的 attainment，语义对齐 SGLang `goodput.py`（#43967）。它不改这里的 `goodput_rate` / `goodput_percentage`，也不改 TTFT / ITL / TPOT / E2E 公式。未传 flag 时这些新指标不出现。
+`perf-benchmark run --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、`output_token_goodput`、联合 `slo_attainment`，以及每个已列目标的达标比例和 conforming / determined 计数（`serving-goodput-v2`，[GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`）。失败计入未达标；取消和不完整排除；成功请求缺少某个目标的测量时只退出该目标和联合分母，不记失败。`output_token_goodput` 只累加同时满足全部已列目标的成功请求的服务端 completion token，分母与 `request_goodput` 相同。可判定人口的达标 token 为 0 时记 `0.0`；没有可判定人口、窗口时长不是正数，或任一达标成功请求缺少 usage 时为 unavailable，不用事件数代替。`output_len <= 1` 只在这条 TPOT 检查里取 0。它不改这里的 `goodput_rate` / `goodput_percentage`，也不改 TTFT / ITL / TPOT / E2E 公式。未传 flag 时这些指标不出现。人口、零与不可用的差别见 [服务压测指标对照](serving-benchmark-metrics.md)。
 
 ## 窗口与判定
 

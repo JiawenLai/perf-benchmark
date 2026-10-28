@@ -426,8 +426,10 @@ class WindowCalculations:
         if not slos:
             return []
         assert self.db is not None
+        # Same request-start cohort as request_goodput. completion is server
+        # usage, not output-event or tokenizer counts.
         rows = self.db.execute(
-            "SELECT status = 'succeeded', ttft, e2e, completion "
+            "SELECT status, ttft, e2e, completion "
             f"FROM turns WHERE {started_where}",
             params,
         ).fetchall()

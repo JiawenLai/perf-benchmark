@@ -183,23 +183,36 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 - 必需指标不可观测则不合格。vLLM 对不超过一个输出 token 的成功请求使用 TPOT 0，从而可以通过 TPOT 上限。
 - 规则支持 `le` 与 `ge`。vLLM CLI 的三个 SLO 都是上限。
 
-## `--goodput`（SGLang #43967）
+## `--goodput`（GuideLLM #1270，`serving-goodput-v2`）
 
-`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 对齐 SGLang `python/sglang/benchmark/goodput.py`（commit `3671503e44`，只在 SGLang `main`，不在 `sglang==0.5.22`）。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag 时不写出下面的指标，已有输出不变。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 也不变。
+`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 写 serving goodput。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag、也未设置 `goodput_slos` 时，下面的指标不出现。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 不变。公式版本是 `serving-goodput-v2`，对照 [GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，实现基线是 tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`。它不改 `standard-window-v13` 的 TTFT、ITL、TPOT、E2E 公式、单位或分母。
 
-本 flag 不改 TTFT、ITL、TPOT、E2E 的公式、单位或分母。判定只读已经记录的请求：成功且每个已列 SLO 都满足才是 good；失败和取消永不 good。`output_len <= 1` 时，这条判定里的 TPOT 取 0。公开 TPOT 分布仍把该请求标为 unavailable，不写成 0。
+人口按 GuideLLM #1270，分母不再是包含取消的 `sent`：
 
-毫秒换算与 goodput.py 相同：`ttft * 1000`、`tpot * 1000`、`e2el = latency * 1000`。`latency` 是已记录的 E2E，`ttft` 是已记录的 TTFT。`output_len > 1` 时，goodput 的 TPOT 是 `(latency - ttft) / (output_len - 1)`，不是公开 TPOT 的文本跨度。`response_drain` 不为 0 时两者可以不同。
+| 范围 | 达标（conforming） | 可判定（determined） | 排除 |
+| --- | --- | --- | --- |
+| 单个目标 `ttft` / `tpot` / `e2el` | 成功且该目标的测量 `<=` SLO（毫秒） | 失败，加上有该目标测量的成功 | 取消；成功但缺少该目标测量 |
+| 联合 | 成功且每个已列目标都满足 | 失败，加上每个已列目标都有测量的成功 | 取消；成功但缺少任一已列目标的测量。缺少测量是排除，不是判失败 |
 
-| 指标 | 公式 |
-| --- | --- |
-| `request_goodput` | `num_good / window_duration_s`，单位 req/s |
-| `slo_attainment` | `num_good / sent` |
-| `slo_attainment_ttft` / `_tpot` / `_e2el` | 该 SLO 单独满足的请求数 / `sent`。只写出 flag 里列出的键 |
+各目标的分母互相独立。缺少 TTFT 的成功请求不进入 TTFT 分母，只要有 E2E 就仍进入 E2EL 分母。联合达标不是各目标比例的平均。失败进入每一个已列目标的分母，并且不达标。取消不进入任何分母。
 
-`sent` 是该测量窗口里已经发出的请求（request-start cohort），包含失败和取消。每个测量窗口各算一次。Console 的 Goodput 块打印 overall。阈值写在 `goodput_slo_<key>_ms`。
+`output_len <= 1` 时，这条判定里的 TPOT 取 0。公开 TPOT 分布仍把该请求标为 unavailable，不写成 0。这是 tip 上的检查规则；GuideLLM 对单 token 的 TPOT 记为不可判定，本项不跟那一条。`output_len > 1` 时，goodput 的 TPOT 是 `(e2e_ms - ttft_ms) / (output_len - 1)`，不是公开 TPOT 的文本跨度。`response_drain` 不为 0 时两者可以不同。内部样本已经是毫秒。
 
-服务端在 HTTP 200 内中止、但记录仍是成功时，只要满足已列 SLO，仍计入 good。这与 SGLang #40881 相同；本项不改成功判定。
+| 指标 | GuideLLM 对应 | 公式 |
+| --- | --- | --- |
+| `request_goodput` | request goodput | 联合达标数 / `window_duration_s`，单位 req/s |
+| `output_token_goodput` | `output_token_goodput` | 联合达标成功请求的服务端 `completion_tokens` 之和 / 同一窗口时长，单位 tok/s |
+| `slo_attainment` | `slo_attainment` | 联合达标数 / 联合可判定数 |
+| `slo_conforming` / `slo_determined` | 联合 conforming / determined 计数 | 请求数 |
+| `slo_attainment_<key>` | 该目标的 `attainment` | 该目标达标数 / 该目标可判定数。只写出 flag 里列出的键 |
+| `slo_conforming_<key>` / `slo_determined_<key>` | 该目标的 `conforming_requests` / `determined_requests` | 请求数 |
+| `goodput_slo_<key>_ms` | 目标上限 | 配置的毫秒阈值 |
+
+可判定数为 0 时，对应比例、`request_goodput` 和 `output_token_goodput` 为 unavailable，reason 是 `no_determined_requests`，不写成 0。计数仍写出 0。窗口时长不是有限正数时，两个速率为 unavailable，reason 是 `non_positive_duration`；比例不受时长影响。
+
+`output_token_goodput` 与 `request_goodput` 使用同一个 request-start cohort 和同一个窗口时长。token 是该请求记录的全部服务端 completion token，不按事件时间切分，也不把输出事件数、iteration 或 tokenizer 计数当成 token。这与 `workload_completion` 一样：要么计入服务端 usage 的完整计数，要么整项不可用。可判定人口里达标 token 之和为 0 时，值为 `0.0` 且 available。任一联合达标的成功请求缺少 `completion_tokens` 时，整项 unavailable，reason 是 `usage_not_reported`，不用其余请求的 token 凑一个数，也不记成 0。
+
+服务端在 HTTP 200 内中止、但记录仍是成功时，只要满足已列 SLO，仍计入 good。这与 SGLang #40881 相同；本项不改成功判定。Console 的 Goodput 块打印 overall。每个测量窗口各算一次。SQLite `metric_points` 与 `/api/runs/.../metrics` 读的是同一批点。
 
 `workload_rps` 与 token 吞吐使用窗口内完成且成功的 Turn，token 来自这些请求的服务端 usage，分母是窗口时长。vLLM / SGLang 的 request throughput 与 output token throughput 使用成功数或 token 总量除以 benchmark 墙钟。窗口不同，吞吐不必相等。
 
