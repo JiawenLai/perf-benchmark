@@ -11,6 +11,7 @@
 | OpenQA + Ollama | `openqa-ollama.yaml` | 包含当前开发机的数据/tokenizer 路径，复用前必须修改 |
 | GSM8K | `gsm8k-openai.yaml` | GSM8K normalization |
 | ShareGPT recorded 多轮 | `sharegpt-recorded-openai.yaml` | 用数据集助手答案续接历史 |
+| HF Mooncake 轨迹 | `mooncake-hf-trajectory.yaml` | 一条轨迹按 assistant 边界拆成 recorded chat 前缀；不是 FAST'25 hash-512 |
 | OpenAI messages/SWE 快照 | `swe-openai-messages.yaml` | 只回放消息快照，不执行 SWE 工具 |
 | 非流式与 Trial 参数覆盖 | `openqa-non-stream.yaml` | 演示 `trial.before_start` Hook |
 | 概率 retry/cancel | `openqa-probability.yaml` | 诊断或场景测试，非新手首跑 |

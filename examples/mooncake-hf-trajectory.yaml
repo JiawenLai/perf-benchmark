@@ -1,0 +1,58 @@
+# plugin id: mooncake_hf
+# AIPerf #1561 mooncake_hf / trajectory_to_mooncake
+# (merge 15585512a97840d8bb38966121aaa96326b48711).
+# Tip baseline 6e675c14246133fb991d823ec4795bf8dbc36c7f.
+# One JSONL row is one trajectory and one session. Assistant boundaries become
+# recorded chat prefixes. This is not FAST'25 normalization/mooncake hash-512,
+# and it does not use openai-completions or tokenize-prompt.
+# hf-datasets has no implicit split. A single local JSONL file is the json
+# builder's train split, so this fixture uses split: train. A Hub repo that
+# publishes a test split (AIPerf's mooncake_hf default) should set split: test,
+# for example dataset: trace-commons/agent-traces.
+# trace-timeline / fixed-schedule does not apply: these turns have no timestamps.
+# stop.session_count counts trajectories after filters, not assistant steps.
+name: mooncake-hf-trajectory
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/mooncake-hf-trajectory.jsonl
+      split: train
+      batch_rows: 8
+  normalization:
+    plugin: mooncake_hf
+    settings:
+      filters:
+        keep: "yes"
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 24
+  scheduler:
+    plugin: session-closed-loop
+    settings:
+      max_active_sessions: 2
+      max_concurrency: 2
+      stop:
+        session_count: 2
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/mooncake-hf-trajectory.db
+  exporter: {}

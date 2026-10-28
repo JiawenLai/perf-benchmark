@@ -250,6 +250,84 @@ Reason 使用 `category: reason`、`model: deepseek-r1`。Hashed conversations �
 服务端 usage 仍由实测记录，不能由二者替代。当前未提供准确 Qwen-VL 模型、processor 和真实服务，
 因此图片 token 展开、KV 命中和尾延迟尚未做 vLLM/SGLang 实测验收。MiniMax-H3 不在本轮范围。
 
+## HF Mooncake 轨迹
+
+上面的 FAST'25 Mooncake 是 `dataset prepare-trace` 的 `source: mooncake`：本地 JSONL
+`{timestamp,input_length,output_length,hash_ids}`，512-token hash 文本块，completion 快照，
+Normalization Plugin `mooncake`。本节是另一个产品，对应 AIPerf
+[#1561](https://github.com/ai-dynamo/aiperf/pull/1561) 的 `mooncake_hf` /
+`trajectory_to_mooncake`（merge `15585512a97840d8bb38966121aaa96326b48711`）。
+实现基线是 tip `6e675c14246133fb991d823ec4795bf8dbc36c7f`。不改 `standard-window-v13`，
+也不改 `serving-goodput-v2`。
+
+一条 HF 行（或本地 JSONL 行）是一条完整轨迹，也是一个 Session。Plugin `mooncake_hf`
+在每个 `role == assistant` 的消息前做一次 chat 请求，包括只有 `tool_calls`、没有文本的
+assistant。该步的 `messages` 是这个 assistant **严格之前** 的记录前缀。目标 assistant
+本身，以及最后一条 assistant 之后的 tool 结果，都不会再变成一条生成请求。前缀在准备阶段
+就写成 `context_mode: snapshot` 的完整 OpenAI `messages`，走 `openai-chat`，不走
+`openai-completions` / tokenize-prompt 的整数 prompt。后一步的前缀里保留记录中的
+assistant 和 tool 消息。实测回复只进入本次测量，不会写进后续前缀；工具不会被执行，
+记录里的 tool 消息按数据回放。
+
+`output_length` 是这一整条轨迹的一个正整数，每个 assistant 步都用同一个发送预算，
+不是每步记录下来的回答长度。它也可以来自 `extra.max_tokens` 或
+`extra.max_completion_tokens`（`output_length` 优先）。这三个字段都缺省时，发送预算
+用 Executor 的 `max_tokens`。`extra` 里的 `max_tokens`、`max_completion_tokens`、
+`stream`、`stream_options` 不会进请求体，因为 Executor 拥有 `model`、`max_tokens` 和
+`stream`。`extra` 若包含 `messages`、`input`、`model` 或 `tools`，准备直接失败。
+其余 `extra` 字段按原样附在每个快照上。本路径不提供逐请求时间戳，`trace-timeline`
+和 fixed-schedule 不适用：Selector 会因缺少 `created_at`，并且一条轨迹有多个 Turn，
+拒绝这条路径。`stop.session_count` 按轨迹（Session）计数，过滤之后的一行算一条。
+闭环调度没有单独的 request 条数停止键；`duration_s` 或取消可以在后续 step 发送前结束，
+未执行的 Turn 不会写成失败请求。`created-turns` 需要 `created_at`，本路径不提供。
+
+Loader 仍是 `hf-datasets`。仓库不给语料做硬编码注册；运行时填写 Hub 仓库或本地文件。
+`hf-datasets` 没有隐式 split，必须写明。AIPerf `mooncake_hf` 的默认 split 是 `test`。
+单个本地 JSON/JSONL 在 json builder 里只有 `train` split，所以
+[`examples/mooncake-hf-trajectory.yaml`](../examples/mooncake-hf-trajectory.yaml)
+使用 `split: train`。Hub 上带 test split 的仓库应写 `split: test`，例如
+[`trace-commons/agent-traces`](https://huggingface.co/datasets/trace-commons/agent-traces)
+（示例语料，不是固定 pin；一行需能映射成一条 `messages` 轨迹）。
+
+未映射的列使用规范名 `session_id`、`messages`、`tools`、`output_length`、`extra`。
+`field_mapping` 把这些目标指到点分源路径；`extra.<param>` 从另一条路径写入请求参数，
+`null` 不写入。`filters` 是 `{路径: 字符串}`，大小写敏感，在映射之前作用于原始行。
+比较使用 `str(value)`，或无空格的 compact JSON（`orjson`）。因此整数写成 `"1"`，
+布尔写成 `"True"`（`str(True)`）或 `"true"`（JSON），空值写成 `"None"` 或 `"null"`，
+列表和对象写成 compact JSON，例如 `"[1,2]"`、`"{\"b\":1}"`。YAML 里的过滤值必须是
+字符串，数字和布尔要加引号。路径不存在则失败。空 `messages`、没有 assistant、
+assistant 在下标 0、以及选中行之间重复的 `session_id` 都失败。缺省 `session_id`
+变成 `hf-row-{source_order}`；整数会转成十进制字符串。
+
+消息对象使用 OpenAI `role`。本插件不把 ShareGPT 的 `from` 翻译成 `role`。
+不设置 `mooncake_hf` 时，FAST'25 `prepare-trace` / `normalization/mooncake` 以及
+既有 agent 插件保持原样。准备缓存身份已经包含 normalization 插件名、settings 和实现
+摘要（`cache_key`，`FORMAT_VERSION` 仍为 1），所以 `mooncake_hf` 不会被当成 FAST'25
+hash 包或 tokenize-prompt 包。这条轨迹本身不测量、也不声称 KV 命中；`prefix_cache_*`、
+`token_cache_*` 与 `theoretical_prefix_hit_rate` 仍是三条独立来源。
+
+下面只说明 Hub 写法。`filters` 的值必须与该仓库单元格的大小写一致，这里不核对其枚举。
+
+```yaml
+loader:
+  plugin: hf-datasets
+  settings:
+    dataset: trace-commons/agent-traces
+    split: test
+normalization:
+  plugin: mooncake_hf
+  settings:
+    field_mapping:
+      extra.temperature: metadata.temperature
+executor:
+  plugin: openai-chat
+scheduler:
+  plugin: session-closed-loop
+```
+
+本地夹具与过滤示例见 `examples/mooncake-hf-trajectory.yaml`。同一 Session 的 Turn
+由现有执行引擎串行发送；`max_concurrency` 允许不同 Session 并发。
+
 ## 已知测量边界
 
 匿名 hash 与合成文本只能用于 serving 时序、长度和已知块复用测试。真实语义依赖的 speculative

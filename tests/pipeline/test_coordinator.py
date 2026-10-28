@@ -35,6 +35,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "mbpp",
             "mmlu_pro",
             "mooncake",
+            "mooncake_hf",
             "multihop_rag",
             "nemotron_agentic",
             "numinamath_cot",

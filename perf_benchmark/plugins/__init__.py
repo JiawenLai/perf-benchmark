@@ -16,6 +16,7 @@ def create_registry() -> StageRegistry:
     from .normalization import embedding, gsm8k, longalpaca, longbench_v1, openai_messages, tokenize_prompt  # noqa: F401
     from .normalization import openai_responses, openqa, rerank, sharegpt, agentx, azure_2024  # noqa: F401
     from .normalization import burstgpt, mooncake, qwen_bailian, servegen, bfcl, swebench_verified  # noqa: F401
+    from .normalization import mooncake_hf  # noqa: F401
     from .normalization import longbench_v2, livecodebench, instructcoder, ifeval, math_500  # noqa: F401
     from .normalization import mbpp, bigcodebench, hotpot_qa, arena_hard, wildbench, mmlu_pro  # noqa: F401
     from .normalization import multihop_rag, nemotron_agentic, terminalbench_traj, toucan, tracelab, ds1000, global_mmlu, toolace, belebele, hermes_fc, numinamath_cot, frames, longwriter, helpsteer3, cruxeval  # noqa: F401
