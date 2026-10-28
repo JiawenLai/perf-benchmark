@@ -1,0 +1,55 @@
+logging {
+  level  = "info"
+  format = "json"
+}
+
+// Keep the project's native per-observer discovery contracts and scrape jobs.
+discovery.file "benchmark" {
+  files            = ["/etc/alloy/targets/*.benchmark.json"]
+  refresh_interval = "1s"
+}
+
+prometheus.scrape "benchmark" {
+  targets         = discovery.file.benchmark.targets
+  job_name        = "perf-benchmark"
+  scrape_interval = "2s"
+  scrape_timeout  = "1s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+discovery.file "engines" {
+  files            = ["/etc/alloy/targets/*.engines.json"]
+  refresh_interval = "5s"
+}
+
+prometheus.scrape "engines" {
+  targets         = discovery.file.engines.targets
+  job_name        = "inference"
+  metric_name_validation_scheme = "utf8"
+  metric_name_escaping_scheme   = "allow-utf-8"
+  scrape_interval = "5s"
+  scrape_timeout  = "3s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+discovery.file "gpu" {
+  files            = ["/etc/alloy/targets/*.gpu.json"]
+  refresh_interval = "5s"
+}
+
+prometheus.scrape "gpu" {
+  targets         = discovery.file.gpu.targets
+  job_name        = "gpu"
+  scrape_interval = "5s"
+  scrape_timeout  = "3s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+    queue_config {
+      batch_send_deadline = "1s"
+    }
+  }
+}

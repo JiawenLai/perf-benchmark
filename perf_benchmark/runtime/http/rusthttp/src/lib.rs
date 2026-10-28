@@ -15,6 +15,9 @@ pub struct Content {
     pub chars: i64,
     pub usage: BTreeMap<String, i64>,
     pub finish: String,
+    pub incomplete_reason: Option<String>,
+    pub response_error: Option<bool>,
+    pub response_error_code: Option<String>,
     pub continuation: Option<serde_json::Value>,
     pub valid: bool,
 }
@@ -22,6 +25,8 @@ pub struct Content {
 pub enum DecodeError {
     Protocol,
     Incomplete,
+    ResponseIncomplete,
+    ResponseFailed,
 }
 impl From<serde_json::Error> for DecodeError {
     fn from(_: serde_json::Error) -> Self {

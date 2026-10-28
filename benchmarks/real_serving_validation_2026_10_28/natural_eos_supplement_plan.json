@@ -1,0 +1,153 @@
+{
+  "status": "authorized; frozen before supplemental inference",
+  "authorization": "Root explicitly authorized both-engine bounded AB/BA control after original frozen56case matrix",
+  "hypothesis": "The comparison adapter omitted GuideLLM native ignore_eos override, so dataset output_tokens_count128 forced output past natural EOS; correcting only ignore_eos false produces an equivalent EOS policy while preserving native timing/reporting.",
+  "original_records": "All original raw reports/report.json remain unchanged; comparability-audit.json separately marks original GuideLLM cases non_equivalent_output_policy.",
+  "evidence": {
+    "recorded": "Each original native GuideLLM request_args.body explicitly ignore_eos true",
+    "native_builder": ".scratch/real-serving-2026-10-28/guidellm-native-policy-builder.json",
+    "ais": ".scratch/real-serving-2026-10-28/ais-output-policy-audit/native-builder-proof.json",
+    "ais_scope": "15 existing configurations ×16 exact native method calls, 240 bodies, no forced EOS/min fields; no additional AIS runs"
+  },
+  "adapter_change": {
+    "file": "benchmarks/cross_tool_runners/guidellm_aiperf.py",
+    "function": "prepare_guidellm",
+    "change": "Add ignore_eos:false to existing native extras.body; no flag/configuration layer, no timing/parser/formula modification",
+    "timing": "Only after original matrix final_identity written",
+    "build_order": "Native formatter sets true from output_metrics before model_combine(extras) deep-overwrites false",
+    "offline_validation": "32 native formatter calls (random16/GSM16) passed; body differences only ignore_eos",
+    "runtime_validation": "Every completed corrected GuideLLM native request_args must contain ignore_eos false; absence/true is an audit failure"
+  },
+  "matrix": {
+    "engines": [
+      "sglang",
+      "vllm"
+    ],
+    "tools": [
+      "ours",
+      "guidellm"
+    ],
+    "workloads": [
+      "random",
+      "gsm8k"
+    ],
+    "concurrencies": [
+      1,
+      4
+    ],
+    "repetitions": 2,
+    "requests_per_case": 16,
+    "cases_per_engine": 16,
+    "planned_measured_requests_per_engine": 256,
+    "total_cases": 32,
+    "total_planned_measured_requests": 512,
+    "ordering": "Serial engines and cases. R1 ours then GuideLLM for each workload/concurrency; R2 GuideLLM then ours. No overlap.",
+    "additional_readiness": "GET health/models before matrix; no vLLM benchmark client in this supplement"
+  },
+  "conditions": {
+    "model": "Qwen3.5-4B",
+    "input_manifest": ".scratch/real-serving-2026-10-28/inputs-thinking-off/manifest.json",
+    "input_files": "Original random16 and GSM8K16 unchanged; verify hashes",
+    "temperature": 0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "max_output_tokens": 128,
+    "eos": "natural; GuideLLM explicitly ignore_eos false",
+    "cache": "OFF on each deployed engine; root validates effective flags/configuration",
+    "observation": "Disabled for formal comparison; DCGM state preserved; no other GPU load or heavy client tests",
+    "native_difference_retained": "GuideLLM continuous_usage_stats true and native metric windows retained; this EOS correction changes only ignore_eos",
+    "source": "Record per-case production/native source hashes and engine-specific deployment identity/source snapshot"
+  },
+  "execution": [
+    {
+      "engine": "sglang",
+      "precondition": "Root restores preserved SGLang image with --disable-radix-cache, validates readiness and grants exclusive inference slot",
+      "argv": [
+        ".venv/bin/python",
+        "benchmarks/real_serving_validation_2026_10_28/compare.py",
+        "run",
+        "--base-url",
+        "http://100.113.93.11:30000/v1",
+        "--model",
+        "Qwen3.5-4B",
+        "--tokenizer",
+        ".scratch/real-serving-2026-10-28/tokenizer",
+        "--inputs",
+        ".scratch/real-serving-2026-10-28/inputs-thinking-off",
+        "--tools",
+        "ours",
+        "guidellm",
+        "--requests",
+        "16",
+        "--output-tokens",
+        "128",
+        "--concurrencies",
+        "1",
+        "4",
+        "--repetitions",
+        "2",
+        "--workloads",
+        "random",
+        "gsm8k",
+        "--timeout",
+        "1800",
+        "--engine",
+        "sglang",
+        "--output",
+        "benchmarks/reports/real-serving-2026-10-28/sglang-natural-eos-control-v13",
+        "--cache-policy",
+        "SGLang --disable-radix-cache; corrected native GuideLLM ignore_eos=false; observation disabled; DCGM state preserved; root deployment identity recorded separately; exclusive bounded supplement"
+      ]
+    },
+    {
+      "engine": "vllm",
+      "precondition": "Root restores validated vLLM image with --no-enable-prefix-caching and VLLM_WSL2_ENABLE_PIN_MEMORY=1, validates readiness and grants exclusive inference slot",
+      "argv": [
+        ".venv/bin/python",
+        "benchmarks/real_serving_validation_2026_10_28/compare.py",
+        "run",
+        "--base-url",
+        "http://100.113.93.11:30000/v1",
+        "--model",
+        "Qwen3.5-4B",
+        "--tokenizer",
+        ".scratch/real-serving-2026-10-28/tokenizer",
+        "--inputs",
+        ".scratch/real-serving-2026-10-28/inputs-thinking-off",
+        "--tools",
+        "ours",
+        "guidellm",
+        "--requests",
+        "16",
+        "--output-tokens",
+        "128",
+        "--concurrencies",
+        "1",
+        "4",
+        "--repetitions",
+        "2",
+        "--workloads",
+        "random",
+        "gsm8k",
+        "--timeout",
+        "1800",
+        "--engine",
+        "vllm",
+        "--output",
+        "benchmarks/reports/real-serving-2026-10-28/vllm-natural-eos-control-v13",
+        "--cache-policy",
+        "vLLM --no-enable-prefix-caching; VLLM_WSL2_ENABLE_PIN_MEMORY=1; corrected native GuideLLM ignore_eos=false; observation disabled; DCGM state preserved; root deployment identity recorded separately; exclusive bounded supplement"
+      ]
+    }
+  ],
+  "acceptance": [
+    "Preserve every native result, count, failure/cancellation and error; no retry of failed/incomplete cases",
+    "Independently audit each ours original integer timing fact and native Trial metrics",
+    "Separate native process completion, request/metric integrity and EOS comparability",
+    "Retain natural output totals including early stop; never fill2048 from max128",
+    "Do not pool Trials or replace native windows/formulas; no absolute tool/engine performance ranking",
+    "Native GuideLLM final-update race candidate remains a separate incomplete-result risk; do not infer16 from serverheaders"
+  ],
+  "stopping": "Exactly one predetermined32case supplement across two engines; hardtimeout/error preserved; no rerun-until-pass."
+}

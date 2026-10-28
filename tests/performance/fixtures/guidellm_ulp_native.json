@@ -1,0 +1,908 @@
+{
+  "_source": {
+    "native_report": "benchmarks/reports/real-serving-2026-10-28/vllm-natural-eos-control-v13/r01-random-c1-guidellm/benchmarks.json",
+    "native_report_sha256": "42df27c1aa90847f002d2d0099fb5379c87a633af18b96ebf969fa9bc0febc84",
+    "extraction": "Unchanged relevant native metrics/scheduler fields and integer usage facts; prompt/response bodies and unrelated fields omitted"
+  },
+  "benchmarks": [
+    {
+      "metrics": {
+        "request_totals": {
+          "successful": 15,
+          "errored": 0,
+          "incomplete": 0,
+          "total": 15
+        },
+        "prompt_token_count": {
+          "successful": {
+            "mean": 532.9333333333333,
+            "median": 532.0,
+            "mode": 533.0,
+            "variance": 34.995555555555555,
+            "std_dev": 5.915704147061071,
+            "min": 523.0,
+            "max": 544.0,
+            "count": 15,
+            "total_sum": 7993.999999999999,
+            "percentiles": {
+              "p001": 523.0,
+              "p01": 523.0,
+              "p05": 523.0,
+              "p10": 526.0,
+              "p25": 529.0,
+              "p50": 532.0,
+              "p75": 539.0,
+              "p90": 543.0,
+              "p95": 544.0,
+              "p99": 544.0,
+              "p999": 544.0
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 532.9333333333333,
+            "median": 532.0,
+            "mode": 533.0,
+            "variance": 34.995555555555555,
+            "std_dev": 5.915704147061071,
+            "min": 523.0,
+            "max": 544.0,
+            "count": 15,
+            "total_sum": 7993.999999999999,
+            "percentiles": {
+              "p001": 523.0,
+              "p01": 523.0,
+              "p05": 523.0,
+              "p10": 526.0,
+              "p25": 529.0,
+              "p50": 532.0,
+              "p75": 539.0,
+              "p90": 543.0,
+              "p95": 544.0,
+              "p99": 544.0,
+              "p999": 544.0
+            },
+            "pdf": null
+          }
+        },
+        "output_token_count": {
+          "successful": {
+            "mean": 128.0,
+            "median": 128.0,
+            "mode": 128.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 128.0,
+            "max": 128.0,
+            "count": 15,
+            "total_sum": 1920.0,
+            "percentiles": {
+              "p001": 128.0,
+              "p01": 128.0,
+              "p05": 128.0,
+              "p10": 128.0,
+              "p25": 128.0,
+              "p50": 128.0,
+              "p75": 128.0,
+              "p90": 128.0,
+              "p95": 128.0,
+              "p99": 128.0,
+              "p999": 128.0
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 128.0,
+            "median": 128.0,
+            "mode": 128.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 128.0,
+            "max": 128.0,
+            "count": 15,
+            "total_sum": 1920.0,
+            "percentiles": {
+              "p001": 128.0,
+              "p01": 128.0,
+              "p05": 128.0,
+              "p10": 128.0,
+              "p25": 128.0,
+              "p50": 128.0,
+              "p75": 128.0,
+              "p90": 128.0,
+              "p95": 128.0,
+              "p99": 128.0,
+              "p999": 128.0
+            },
+            "pdf": null
+          }
+        },
+        "request_latency": {
+          "successful": {
+            "mean": 2.115760008494059,
+            "median": 2.097975969314575,
+            "mode": 2.0938780307769775,
+            "variance": 0.00474677816154983,
+            "std_dev": 0.06889686612284937,
+            "min": 2.0938780307769775,
+            "max": 2.3734588623046875,
+            "count": 15,
+            "total_sum": 31.736400127410885,
+            "percentiles": {
+              "p001": 2.0938780307769775,
+              "p01": 2.0938780307769775,
+              "p05": 2.0938780307769775,
+              "p10": 2.0949583053588867,
+              "p25": 2.0957071781158447,
+              "p50": 2.097975969314575,
+              "p75": 2.0991830825805664,
+              "p90": 2.100645065307617,
+              "p95": 2.3734588623046875,
+              "p99": 2.3734588623046875,
+              "p999": 2.3734588623046875
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 2.115760008494059,
+            "median": 2.097975969314575,
+            "mode": 2.0938780307769775,
+            "variance": 0.00474677816154983,
+            "std_dev": 0.06889686612284937,
+            "min": 2.0938780307769775,
+            "max": 2.3734588623046875,
+            "count": 15,
+            "total_sum": 31.736400127410885,
+            "percentiles": {
+              "p001": 2.0938780307769775,
+              "p01": 2.0938780307769775,
+              "p05": 2.0938780307769775,
+              "p10": 2.0949583053588867,
+              "p25": 2.0957071781158447,
+              "p50": 2.097975969314575,
+              "p75": 2.0991830825805664,
+              "p90": 2.100645065307617,
+              "p95": 2.3734588623046875,
+              "p99": 2.3734588623046875,
+              "p999": 2.3734588623046875
+            },
+            "pdf": null
+          }
+        },
+        "requests_per_second": {
+          "successful": {
+            "mean": 0.47225954031556977,
+            "median": 0.47640273626625007,
+            "mode": 0.44694367138360175,
+            "variance": 0.016010215140760512,
+            "std_dev": 0.12653147885313168,
+            "min": 0.0,
+            "max": 0.9522447759174454,
+            "count": 15,
+            "total_sum": 7.083893104733547,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.44694367138360175,
+              "p10": 0.44694367138360175,
+              "p25": 0.47619817491033045,
+              "p50": 0.47640273626625007,
+              "p75": 0.4764950140353624,
+              "p90": 0.4766401870603273,
+              "p95": 0.477133276166429,
+              "p99": 0.9522447759174454,
+              "p999": 0.9522447759174454
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 0.47225954031556977,
+            "median": 0.47640273626625007,
+            "mode": 0.44694367138360175,
+            "variance": 0.016010215140760512,
+            "std_dev": 0.12653147885313168,
+            "min": 0.0,
+            "max": 0.9522447759174454,
+            "count": 15,
+            "total_sum": 7.083893104733547,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.44694367138360175,
+              "p10": 0.44694367138360175,
+              "p25": 0.47619817491033045,
+              "p50": 0.47640273626625007,
+              "p75": 0.4764950140353624,
+              "p90": 0.4766401870603273,
+              "p95": 0.477133276166429,
+              "p99": 0.9522447759174454,
+              "p999": 0.9522447759174454
+            },
+            "pdf": null
+          }
+        },
+        "output_tokens_per_second": {
+          "successful": {
+            "mean": 61.309423725208774,
+            "median": 63.49234029669997,
+            "mode": 63.48080881462647,
+            "variance": 106.83639482585613,
+            "std_dev": 10.336169252960989,
+            "min": 16.906653337955387,
+            "max": 131.76789921774372,
+            "count": 1920,
+            "total_sum": 117714.09355240085,
+            "percentiles": {
+              "p001": 16.906653337955387,
+              "p01": 17.212626602537796,
+              "p05": 18.10277348571823,
+              "p10": 63.44336040900909,
+              "p25": 63.478887308169625,
+              "p50": 63.49234029669997,
+              "p75": 63.50676054205466,
+              "p90": 63.62332382743766,
+              "p95": 65.88291472283744,
+              "p99": 65.88394960887186,
+              "p999": 65.88394960887186
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 61.309423725208774,
+            "median": 63.49234029669997,
+            "mode": 63.48080881462647,
+            "variance": 106.83639482585613,
+            "std_dev": 10.336169252960989,
+            "min": 16.906653337955387,
+            "max": 131.76789921774372,
+            "count": 1920,
+            "total_sum": 117714.09355240085,
+            "percentiles": {
+              "p001": 16.906653337955387,
+              "p01": 17.212626602537796,
+              "p05": 18.10277348571823,
+              "p10": 63.44336040900909,
+              "p25": 63.478887308169625,
+              "p50": 63.49234029669997,
+              "p75": 63.50676054205466,
+              "p90": 63.62332382743766,
+              "p95": 65.88291472283744,
+              "p99": 65.88394960887186,
+              "p999": 65.88394960887186
+            },
+            "pdf": null
+          }
+        },
+        "time_to_first_token_ms": {
+          "successful": {
+            "mean": 120.00805536905925,
+            "median": 97.17702865600586,
+            "mode": 93.50109100341797,
+            "variance": 7559.3618956301925,
+            "std_dev": 86.9445909509625,
+            "min": 93.50109100341797,
+            "max": 445.267915725708,
+            "count": 15,
+            "total_sum": 1800.1208305358887,
+            "percentiles": {
+              "p001": 93.50109100341797,
+              "p01": 93.50109100341797,
+              "p05": 93.50109100341797,
+              "p10": 94.94566917419434,
+              "p25": 95.36099433898926,
+              "p50": 97.17702865600586,
+              "p75": 97.68199920654297,
+              "p90": 99.90191459655762,
+              "p95": 445.267915725708,
+              "p99": 445.267915725708,
+              "p999": 445.267915725708
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 120.00805536905925,
+            "median": 97.17702865600586,
+            "mode": 93.50109100341797,
+            "variance": 7559.3618956301925,
+            "std_dev": 86.9445909509625,
+            "min": 93.50109100341797,
+            "max": 445.267915725708,
+            "count": 15,
+            "total_sum": 1800.1208305358887,
+            "percentiles": {
+              "p001": 93.50109100341797,
+              "p01": 93.50109100341797,
+              "p05": 93.50109100341797,
+              "p10": 94.94566917419434,
+              "p25": 95.36099433898926,
+              "p50": 97.17702865600586,
+              "p75": 97.68199920654297,
+              "p90": 99.90191459655762,
+              "p95": 445.267915725708,
+              "p99": 445.267915725708,
+              "p999": 445.267915725708
+            },
+            "pdf": null
+          }
+        },
+        "inter_token_latency_ms": {
+          "successful": {
+            "mean": 15.710243215085328,
+            "median": 15.74968540762353,
+            "mode": 15.178338749202217,
+            "variance": 0.020311413002213185,
+            "std_dev": 0.14251811464586944,
+            "min": 15.178338749202217,
+            "max": 15.76225964103158,
+            "count": 1905,
+            "total_sum": 29928.01332473755,
+            "percentiles": {
+              "p001": 15.178338749202217,
+              "p01": 15.178338749202217,
+              "p05": 15.178338749202217,
+              "p10": 15.71744070278378,
+              "p25": 15.746238663440614,
+              "p50": 15.74968540762353,
+              "p75": 15.753197857714074,
+              "p90": 15.75526853246013,
+              "p95": 15.76225964103158,
+              "p99": 15.76225964103158,
+              "p999": 15.76225964103158
+            },
+            "pdf": null
+          },
+          "errored": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "incomplete": {
+            "mean": 0.0,
+            "median": 0.0,
+            "mode": 0.0,
+            "variance": 0.0,
+            "std_dev": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "count": 0,
+            "total_sum": 0.0,
+            "percentiles": {
+              "p001": 0.0,
+              "p01": 0.0,
+              "p05": 0.0,
+              "p10": 0.0,
+              "p25": 0.0,
+              "p50": 0.0,
+              "p75": 0.0,
+              "p90": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "p999": 0.0
+            },
+            "pdf": null
+          },
+          "total": {
+            "mean": 15.710243215085328,
+            "median": 15.74968540762353,
+            "mode": 15.178338749202217,
+            "variance": 0.020311413002213185,
+            "std_dev": 0.14251811464586944,
+            "min": 15.178338749202217,
+            "max": 15.76225964103158,
+            "count": 1905,
+            "total_sum": 29928.01332473755,
+            "percentiles": {
+              "p001": 15.178338749202217,
+              "p01": 15.178338749202217,
+              "p05": 15.178338749202217,
+              "p10": 15.71744070278378,
+              "p25": 15.746238663440614,
+              "p50": 15.74968540762353,
+              "p75": 15.753197857714074,
+              "p90": 15.75526853246013,
+              "p95": 15.76225964103158,
+              "p99": 15.76225964103158,
+              "p999": 15.76225964103158
+            },
+            "pdf": null
+          }
+        }
+      },
+      "scheduler_metrics": {
+        "start_time": 1793133501.06218,
+        "request_start_time": 1793133501.066986,
+        "measure_start_time": 1793133501.066986,
+        "measure_end_time": 1793133532.829182,
+        "request_end_time": 1793133532.829182,
+        "end_time": 1793133532.9259782,
+        "requests_made": {
+          "successful": 15,
+          "errored": 0,
+          "incomplete": 0,
+          "total": 15
+        },
+        "queued_time_avg": 3.9401909351348876,
+        "resolve_start_delay_avg": 7.235209147135416e-05,
+        "resolve_targeted_start_delay_avg": 0.0018549124399820963,
+        "request_start_delay_avg": 0.00018520355224609374,
+        "request_targeted_start_delay_avg": 0.00204011599222819,
+        "request_time_avg": 2.115760008494059,
+        "resolve_end_delay_avg": 0.00027468999226888023,
+        "resolve_time_avg": 2.116219902038574,
+        "finalized_delay_avg": 0.0009891827901204427,
+        "processed_delay_avg": 0.0007702032725016276
+      },
+      "scheduler_state": {
+        "node_id": 0,
+        "num_processes": 1,
+        "start_time": 1793133501.06218,
+        "end_time": 1793133532.9259782,
+        "start_requests_time": 1793133501.066986,
+        "end_requests_time": 1793133532.925987,
+        "end_queuing_time": 1793133528.633409,
+        "end_queuing_constraints": {
+          "max_requests": {
+            "request_queuing": "stop",
+            "request_processing": "continue",
+            "stopping_scope": "current",
+            "metadata": {
+              "max_requests": 16,
+              "create_exceeded": true,
+              "processed_exceeded": false,
+              "created_requests": 16,
+              "processed_requests": 13,
+              "remaining_requests": 3,
+              "stop_time": null
+            },
+            "progress": {
+              "remaining_requests": 3.0,
+              "total_requests": 16.0,
+              "remaining_duration": null,
+              "total_duration": null,
+              "stop_time": null
+            }
+          }
+        },
+        "end_processing_time": null,
+        "end_processing_constraints": {},
+        "scheduler_constraints": {
+          "max_requests": {
+            "request_queuing": "stop",
+            "request_processing": "continue",
+            "stopping_scope": "current",
+            "metadata": {
+              "max_requests": 16,
+              "create_exceeded": true,
+              "processed_exceeded": false,
+              "created_requests": 16,
+              "processed_requests": 15,
+              "remaining_requests": 1,
+              "stop_time": null
+            },
+            "progress": {
+              "remaining_requests": 1.0,
+              "total_requests": 16.0,
+              "remaining_duration": null,
+              "total_duration": null,
+              "stop_time": null
+            }
+          }
+        },
+        "progress": {
+          "remaining_requests": 0.0,
+          "total_requests": 16.0,
+          "remaining_duration": null,
+          "total_duration": null,
+          "stop_time": 1793133534.916699
+        },
+        "created_requests": 16,
+        "queued_requests": 0,
+        "pending_requests": 0,
+        "processing_requests": 1,
+        "processed_requests": 15,
+        "successful_requests": 15,
+        "errored_requests": 0,
+        "cancelled_requests": 0
+      },
+      "requests": {
+        "successful": [
+          {
+            "request_id": "e77d552e-1426-4686-a04f-f6d669fb76f5",
+            "prompt_tokens": 533,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "3118cf9b-2fdd-4b54-88fd-6b861b1a4af9",
+            "prompt_tokens": 531,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "79ae19d7-d147-4989-9583-d8b3b3a548ba",
+            "prompt_tokens": 532,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "23aae444-9e49-4f7c-a322-1f8235d0820f",
+            "prompt_tokens": 540,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "c8e3bae1-0499-4f7c-adaa-435bfb305bc9",
+            "prompt_tokens": 531,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "f1982088-2503-40e8-a6b5-f2423209b9ec",
+            "prompt_tokens": 533,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "deb7317b-87b9-4d38-9016-ca521593ab01",
+            "prompt_tokens": 543,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "276116ce-7024-41c9-907d-280fe860e98d",
+            "prompt_tokens": 529,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "6d23ef5b-b5dd-49ce-ae4e-e36c331278e7",
+            "prompt_tokens": 530,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "48571cdb-016a-4c05-b7f5-a5878ff5216a",
+            "prompt_tokens": 523,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "169362be-0cc8-4ac5-81da-e35c6efc34b6",
+            "prompt_tokens": 526,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "a62599a1-a80f-489a-9151-c5cd5fd61021",
+            "prompt_tokens": 533,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "7cff3d9c-38ec-4fd4-ab29-f9a265ce4d9e",
+            "prompt_tokens": 544,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "04415a4a-1623-4d8d-b3aa-09140d1c519e",
+            "prompt_tokens": 539,
+            "output_tokens": 128
+          },
+          {
+            "request_id": "46d75c3b-59ef-4f3e-86ee-29fa72b1a757",
+            "prompt_tokens": 527,
+            "output_tokens": 128
+          }
+        ]
+      }
+    }
+  ]
+}

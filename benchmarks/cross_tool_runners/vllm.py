@@ -144,6 +144,8 @@ async def run(args: argparse.Namespace) -> None:
     extra_body = {"max_tokens": args.completion_tokens, "temperature": 0}
     if args.reasoning_effort is not None:
         extra_body["reasoning_effort"] = args.reasoning_effort
+    if args.disable_thinking:
+        extra_body["chat_template_kwargs"] = {"enable_thinking": False}
     parameters = {
         "endpoint_type": "openai-chat", "api_url": base + "/v1/chat/completions",
         "base_url": base, "model_id": args.model, "model_name": args.model,
@@ -207,6 +209,7 @@ def main() -> None:
     parser.add_argument("--prompt", default="A " * 32)
     parser.add_argument("--prompts-file", type=Path, help="JSON list of exactly --requests prompts")
     parser.add_argument("--reasoning-effort")
+    parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--check-import", action="store_true")
     args = parser.parse_args()
     if args.requests < 1 or args.concurrency < 1 or args.completion_tokens < 1:

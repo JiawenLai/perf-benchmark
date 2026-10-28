@@ -8,6 +8,7 @@ Aligned with vLLM https://github.com/vllm-project/vllm/pull/59489.
 import json
 from pathlib import Path
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
@@ -121,3 +122,143 @@ async def test_succeeded_without_completed_is_incomplete(trial_context, stage_co
     assert result.error == "IncompleteResponse"
     assert result.error_origin == "protocol"
     assert _pairs(result) == [(REASONING, 3), (REASONING, 10), (CONTENT, 1), (CONTENT, 1)]
+
+
+def _terminal_events(status, *, reason=None, error_marker="null", code="server_error"):
+    response = {
+        "status": status,
+        "output": [{"type": "reasoning"}],
+        "usage": {"input_tokens": 75, "output_tokens": 30, "total_tokens": 105,
+                  "input_tokens_details": {"cached_tokens": 0}},
+    }
+    if reason is not None:
+        response["incomplete_details"] = {"reason": reason}
+    if error_marker == "null":
+        response["error"] = None
+    elif error_marker == "object":
+        response["error"] = {"code": code, "message": "private generated diagnostic"}
+    return [
+        {"type": "response.reasoning_text.delta", "delta": "reason"},
+        {"type": f"response.{status}", "response": response},
+    ]
+
+
+async def test_budget_incomplete_is_semantic_terminal_and_preserves_usage(trial_context, stage_context):
+    result = await _run(trial_context, stage_context, _terminal_events(
+        "incomplete", reason="max_output_tokens"))
+    assert result.status == "succeeded", result.error
+    assert result.error is None and result.error_origin is None
+    assert result.request.finish_reason == "incomplete"
+    assert result.request.incomplete_reason == "max_output_tokens"
+    assert result.request.response_error is False
+    assert result.request.response_error_code is None
+    assert result.request.output_kind == "non_text"
+    assert result.request.output_chars == 0
+    assert result.usage == {"prompt_tokens": 75, "completion_tokens": 30,
+                            "total_tokens": 105, "cached_tokens": 0}
+    assert [(bits, chars) for _at, chars, bits in result.trace.samples] == [(2, 6)]
+
+
+@pytest.mark.parametrize("usage,error_marker,expected_usage", [
+    ({"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+      "input_tokens_details": {"cached_tokens": 0}}, "missing",
+     {"prompt_tokens": 75, "completion_tokens": 32, "total_tokens": 107, "cached_tokens": 0}),
+    ({"output_tokens": 32}, "null", {"completion_tokens": 32}),
+    ({"output_tokens": 32}, "object", {"completion_tokens": 32}),
+    ({"input_tokens": 0, "output_tokens": 0}, "missing", {"prompt_tokens": 0, "completion_tokens": 0}),
+    ({}, "missing", {}),
+    (None, "missing", {}),
+    ({"input_tokens": -1}, "missing", {}),
+])
+async def test_contradictory_terminal_remains_protocol_error_with_observed_facts(
+    trial_context, stage_context, usage, error_marker, expected_usage,
+):
+    terminal = _terminal_events("incomplete", reason="max_output_tokens", error_marker=error_marker)[-1]
+    terminal["type"] = "response.completed"
+    terminal["response"]["usage"] = usage
+    terminal["response"]["output"] = [{
+        "type": "message", "content": [{"type": "output_text", "text": "terminal snapshot must not count"}],
+    }]
+    events = [{"type": "response.reasoning_text.delta", "delta": "r"} for _ in range(32)]
+    result = await _run(trial_context, stage_context, [*events, terminal])
+    assert result.status == "failed"
+    assert result.error == "ProtocolError" and result.error_origin == "protocol"
+    assert result.retryable is False
+    assert result.request.finish_reason == "incomplete"
+    assert result.request.incomplete_reason == "max_output_tokens"
+    assert result.request.response_error is {"missing": None, "null": False, "object": True}[error_marker]
+    assert result.request.response_error_code == ("server_error" if error_marker == "object" else None)
+    assert result.usage == expected_usage
+    assert result.request.output_kind == "non_text" and result.request.output_chars == 0
+    assert _pairs(result) == [(REASONING, 1)] * 32
+    times = [at for at, _chars, _bits in result.trace.samples]
+    assert result.request.started_ns <= times[0] <= times[-1] <= result.request.response_completed_ns
+    assert result.request.first_output_ns == times[0] and result.request.last_output_ns == times[-1]
+    assert "private generated diagnostic" not in str(result)
+
+
+@pytest.mark.parametrize("reason,error_marker", [
+    ("content_filter", "null"), ("unknown_reason", "null"), (None, "null"),
+    ("max_output_tokens", "missing"),
+])
+async def test_other_incomplete_states_remain_strict(
+    trial_context, stage_context, reason, error_marker,
+):
+    result = await _run(trial_context, stage_context, _terminal_events(
+        "incomplete", reason=reason, error_marker=error_marker))
+    assert result.status == "failed"
+    assert result.error == "ResponseIncomplete" and result.error_origin == "service"
+    assert result.retryable is False
+    assert result.request.finish_reason == "incomplete"
+    assert result.request.incomplete_reason == reason
+    assert result.request.response_error is (False if error_marker == "null" else None)
+    assert result.usage["completion_tokens"] == 30
+
+
+@pytest.mark.parametrize("status,reason", [
+    ("failed", None), ("incomplete", "max_output_tokens"), ("completed", None),
+])
+async def test_reported_response_error_is_not_budget_success(
+    trial_context, stage_context, status, reason,
+):
+    result = await _run(trial_context, stage_context, _terminal_events(
+        status, reason=reason, error_marker="object"))
+    assert result.status == "failed"
+    assert result.error == "ResponseFailed" and result.error_origin == "service"
+    assert result.retryable is False
+    assert result.request.finish_reason == status
+    assert result.request.response_error is True
+    assert result.request.response_error_code == "server_error"
+    assert result.usage["completion_tokens"] == 30
+    assert "private generated diagnostic" not in str(result)
+
+
+async def test_explicit_failed_with_null_error_remains_failed(trial_context, stage_context):
+    result = await _run(trial_context, stage_context, _terminal_events("failed"))
+    assert result.status == "failed"
+    assert result.error == "ResponseFailed" and result.error_origin == "service"
+    assert result.request.finish_reason == "failed"
+    assert result.request.response_error is False
+
+
+@pytest.mark.parametrize("error_marker,reported", [("null", False), ("missing", None)])
+async def test_completed_preserves_whether_error_was_reported(
+    trial_context, stage_context, error_marker, reported,
+):
+    result = await _run(trial_context, stage_context, _terminal_events(
+        "completed", error_marker=error_marker))
+    assert result.status == "succeeded"
+    assert result.request.finish_reason == "completed"
+    assert result.request.response_error is reported
+    assert result.request.incomplete_reason is None
+
+
+@pytest.mark.parametrize("code", ["unsafe code with spaces", "x" * 129])
+async def test_error_code_never_copies_free_form_diagnostic(
+    trial_context, stage_context, code,
+):
+    result = await _run(trial_context, stage_context, _terminal_events(
+        "failed", error_marker="object", code=code))
+    assert result.status == "failed"
+    assert result.request.response_error is True
+    assert result.request.response_error_code is None

@@ -44,6 +44,18 @@ class TerminalBenchTrajNormalization(RecordNormalizationPlugin):
         agent = required_text(record, "agent")
         model = required_text(record, "model")
         reward = _reward(record.get("reward"))
+        declared = _whole_number(record.get("input_tokens"), "input_tokens")
+        output_tokens = _whole_number(record.get("output_tokens"), "output_tokens")
+        if declared is not None and declared > self.settings["max_isl"]:
+            logger.warning(
+                "terminalbench_traj: skipped source_order=%s trial_id=%s reason=max_isl "
+                "isl=%s limit=%s source=input_tokens",
+                source_order,
+                identifier,
+                declared,
+                self.settings["max_isl"],
+            )
+            return
         steps = _steps(record.get("steps"))
         if steps is None:
             logger.info(
@@ -53,8 +65,6 @@ class TerminalBenchTrajNormalization(RecordNormalizationPlugin):
             )
             return
         messages = _messages(steps)
-        declared = _whole_number(record.get("input_tokens"), "input_tokens")
-        output_tokens = _whole_number(record.get("output_tokens"), "output_tokens")
         parts = [message["content"] for message in messages if message["content"]]
         if declared is None:
             estimate, source = _estimate(parts), "estimate"

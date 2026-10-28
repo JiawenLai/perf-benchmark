@@ -26,6 +26,8 @@ discovery.file "engines" {
 prometheus.scrape "engines" {
   targets         = discovery.file.engines.targets
   job_name        = "inference"
+  metric_name_validation_scheme = "utf8"
+  metric_name_escaping_scheme   = "allow-utf-8"
   scrape_interval = "5s"
   scrape_timeout  = "3s"
   forward_to      = [prometheus.remote_write.local.receiver]

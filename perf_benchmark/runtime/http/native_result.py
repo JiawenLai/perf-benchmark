@@ -15,6 +15,9 @@ class NativeResult(NamedTuple):
     usage: dict[str, int]
     output_chars: int
     finish_reason: str | None
+    incomplete_reason: str | None
+    response_error: bool | None
+    response_error_code: str | None
     continuation: bytes | None
     continuation_valid: bool
     output_kind: str

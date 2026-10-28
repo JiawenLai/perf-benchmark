@@ -48,9 +48,10 @@ async def test_business_protocol_full_pipeline(tmp_path, tokenizer_path, normali
     evidence = reader.measurements(run.id, scope='run', scope_id=run.id)['evidence']
     assert evidence['quality']['status'] == 'unverified'
     from perf_benchmark.core.tokenization import ModelTokenizer
+    from transformers import PreTrainedTokenizerFast
     fingerprint = evidence['conditions']['tokenizer_fingerprint']
     assert fingerprint == {'value': ModelTokenizer(tokenizer_path).fingerprint, 'status': 'observed'}
-    assert evidence['conditions']['tokenizer_version']['value'] == 'PreTrainedTokenizerFast'
+    assert evidence['conditions']['tokenizer_version']['value'] == PreTrainedTokenizerFast.__name__
     report = (tmp_path/'report.html').read_text()
     assert '原始数据内容一致性未验证' in report
     assert evidence['conditions']['tool_git_sha']['status'] == 'observed'

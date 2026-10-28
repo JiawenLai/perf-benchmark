@@ -78,8 +78,9 @@ class ModelTokenizer:
         template = self.template
         try:
             encoded = self._tokenizer.apply_chat_template(
-                conversations, chat_template=template, tokenize=True,
-                tokenizer_kwargs={"verbose": False}, **self.options,)
+                conversations, chat_template=template, tokenize=True, return_dict=False,
+                tokenizer_kwargs={"verbose": False}, **self.options,
+            )
         except Exception:
             raise ValueError("local chat template rejected the snapshot") from None
         return [len(ids) for ids in encoded]
@@ -94,8 +95,9 @@ class ModelTokenizer:
         template = self.template
         try:
             return self._tokenizer.apply_chat_template(
-                messages, tools=tools, chat_template=template, tokenize=True,
-                tokenizer_kwargs={"verbose": False}, **self.options,)
+                messages, tools=tools, chat_template=template, tokenize=True, return_dict=False,
+                tokenizer_kwargs={"verbose": False}, **self.options,
+            )
         except Exception:
             # Jinja raise_exception() may contain private message text.
             raise ValueError("local chat template rejected the snapshot") from None

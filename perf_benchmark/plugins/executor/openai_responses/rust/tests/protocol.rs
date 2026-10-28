@@ -340,6 +340,201 @@ fn responses_reasoning_stream_golden_smoke() {
                 true,
             )
             .unwrap_err(),
-        DecodeError::Incomplete
+        DecodeError::ResponseIncomplete
+    ));
+}
+
+#[test]
+fn budget_terminal_preserves_semantic_facts_in_stream_and_non_stream() {
+    for stream in [false, true] {
+        let response = serde_json::json!({
+            "status": "incomplete", "error": null,
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{"type": "reasoning"}],
+            "usage": {"input_tokens": 75, "output_tokens": 30, "total_tokens": 105,
+                      "input_tokens_details": {"cached_tokens": 0}},
+        });
+        let body = if stream {
+            serde_json::json!({"type": "response.incomplete", "response": response})
+        } else {
+            response
+        };
+        let mut decoder = decoder::create(&Command::default());
+        let frame = decoder
+            .feed(&serde_json::to_vec(&body).unwrap(), stream)
+            .unwrap();
+        assert!(frame.completed);
+        let (content, error) = decoder.finish("succeeded");
+        assert!(error.is_none());
+        assert_eq!(content.finish, "incomplete");
+        assert_eq!(
+            content.incomplete_reason.as_deref(),
+            Some("max_output_tokens")
+        );
+        assert_eq!(content.response_error, Some(false));
+        assert_eq!(content.response_error_code, None);
+        assert_eq!(content.usage.get("completion_tokens"), Some(&30));
+        assert_eq!(content.usage.get("cached_tokens"), Some(&0));
+        assert_eq!(content.kind, "non_text");
+        assert_eq!(content.chars, 0);
+    }
+}
+
+#[test]
+fn contradictory_terminal_keeps_observed_facts_without_becoming_success() {
+    let mut decoder = decoder::create(&Command::default());
+    for _ in 0..32 {
+        let frame = decoder
+            .feed(
+                br#"{"type":"response.reasoning_text.delta","delta":"r"}"#,
+                true,
+            )
+            .unwrap();
+        assert_eq!(frame, decoder::frame(OUTPUT_REASONING, 1, false));
+    }
+    // Observed vLLM shape: error is absent, rather than explicitly null.
+    let terminal = serde_json::json!({
+        "type": "response.completed",
+        "response": {
+            "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{"type": "reasoning"}],
+            "usage": {"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+                      "input_tokens_details": {"cached_tokens": 0}},
+        },
+    });
+    assert!(matches!(
+        decoder.feed(&serde_json::to_vec(&terminal).unwrap(), true),
+        Err(DecodeError::Protocol)
+    ));
+    let (content, error) = decoder.finish("failed");
+    assert!(error.is_none());
+    assert_eq!(content.finish, "incomplete");
+    assert_eq!(
+        content.incomplete_reason.as_deref(),
+        Some("max_output_tokens")
+    );
+    assert_eq!(content.response_error, None);
+    assert_eq!(content.response_error_code, None);
+    assert_eq!(content.usage.get("prompt_tokens"), Some(&75));
+    assert_eq!(content.usage.get("completion_tokens"), Some(&32));
+    assert_eq!(content.usage.get("total_tokens"), Some(&107));
+    assert_eq!(content.usage.get("cached_tokens"), Some(&0));
+    assert_eq!(content.kind, "non_text");
+    assert_eq!(content.chars, 0);
+}
+
+#[test]
+fn contradictory_terminal_does_not_invent_usage_or_sample_full_output() {
+    for (usage, observed_zero) in [
+        (serde_json::Value::Null, false),
+        (serde_json::json!({}), false),
+        (
+            serde_json::json!({"input_tokens": 0, "output_tokens": 0}),
+            true,
+        ),
+        (serde_json::json!({"input_tokens": -1}), false),
+    ] {
+        let mut decoder = decoder::create(&Command::default());
+        let response = serde_json::json!({
+            "type": "response.failed", "response": {
+                "status": "completed", "error": null, "usage": usage,
+                "output": [{"type": "message", "content": [
+                    {"type": "output_text", "text": "terminal snapshot must not become a sample"}
+                ]}],
+            }
+        });
+        assert!(matches!(
+            decoder.feed(&serde_json::to_vec(&response).unwrap(), true),
+            Err(DecodeError::Protocol)
+        ));
+        let (content, error) = decoder.finish("failed");
+        assert!(error.is_none());
+        assert_eq!(content.finish, "completed");
+        assert_eq!(content.response_error, Some(false));
+        assert_eq!(
+            content.usage.get("prompt_tokens"),
+            observed_zero.then_some(&0)
+        );
+        assert_eq!(
+            content.usage.get("completion_tokens"),
+            observed_zero.then_some(&0)
+        );
+        assert_eq!(content.usage.len(), if observed_zero { 2 } else { 0 });
+        assert_eq!(content.kind, "non_text");
+        assert_eq!(content.chars, 0);
+    }
+}
+
+#[test]
+fn other_incomplete_and_failed_are_distinct_from_truncated_transport() {
+    for (status, reason, error_present, error_nonnull, expected) in [
+        (
+            "incomplete",
+            Some("content_filter"),
+            true,
+            false,
+            "incomplete",
+        ),
+        ("incomplete", Some("unknown"), true, false, "incomplete"),
+        ("incomplete", None, true, false, "incomplete"),
+        (
+            "incomplete",
+            Some("max_output_tokens"),
+            false,
+            false,
+            "incomplete",
+        ),
+        (
+            "incomplete",
+            Some("max_output_tokens"),
+            true,
+            true,
+            "failed",
+        ),
+        ("failed", None, true, false, "failed"),
+        ("completed", None, true, true, "failed"),
+        ("unknown", None, true, false, "protocol"),
+    ] {
+        let mut response = serde_json::json!({"status": status, "usage": {"output_tokens": 30}});
+        if let Some(reason) = reason {
+            response["incomplete_details"] = serde_json::json!({"reason": reason});
+        }
+        if error_present {
+            response["error"] = if error_nonnull {
+                serde_json::json!({"code": "server_error", "message": "do not retain this"})
+            } else {
+                serde_json::Value::Null
+            };
+        }
+        let mut decoder = decoder::create(&Command::default());
+        let error = decoder
+            .feed(&serde_json::to_vec(&response).unwrap(), false)
+            .unwrap_err();
+        assert!(
+            match expected {
+                "incomplete" => matches!(error, DecodeError::ResponseIncomplete),
+                "failed" => matches!(error, DecodeError::ResponseFailed),
+                "protocol" => matches!(error, DecodeError::Protocol),
+                _ => false,
+            },
+            "wrong classification for {response}"
+        );
+        let (content, _) = decoder.finish("failed");
+        assert_eq!(content.finish, status);
+        assert_eq!(content.incomplete_reason.as_deref(), reason);
+        assert_eq!(
+            content.response_error,
+            error_present.then_some(error_nonnull)
+        );
+        assert_eq!(
+            content.response_error_code.as_deref(),
+            error_nonnull.then_some("server_error")
+        );
+        assert_eq!(content.usage.get("completion_tokens"), Some(&30));
+    }
+    let mut decoder = decoder::create(&Command::default());
+    assert!(matches!(
+        decoder.finish("succeeded").1,
+        Some(DecodeError::Incomplete)
     ));
 }

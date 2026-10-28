@@ -10,7 +10,7 @@ import yaml
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.context import LoaderContext, NormalizationContext
-from perf_benchmark.pipeline.contracts.normalization import TurnDraft
+from perf_benchmark.pipeline.contracts.normalization import RecordNormalizationError, TurnDraft
 from perf_benchmark.pipeline.preparation.datasets import SOURCE_ORDER_COLUMN, LoaderHost
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.preparation.streaming import NormalizationHost
@@ -278,6 +278,31 @@ def test_terminal_null_tokens_are_not_zero_and_list_commands_are_text() -> None:
         list(wide.normalize_record({**record, "steps": broken}, 0))
     with pytest.raises(ValueError, match="whole number"):
         list(wide.normalize_record({**record, "input_tokens": 1.5}, 0))
+
+
+def test_terminal_length_filter_precedes_excluded_step_parsing() -> None:
+    plugin = TerminalBenchTrajNormalization(parse_terminal_settings(_TERMINAL))
+    kept = dict(_rows("terminalbench-traj.jsonl")[0])
+    excluded = {
+        **kept,
+        "trial_id": "excluded-large-trajectory",
+        "input_tokens": 1_689_543,
+        "steps": json.dumps([
+            {"src": "user", "msg": "Run the task.", "tools": None, "obs": None},
+            {"src": "system", "msg": "", "tools": None, "obs": None},
+        ]),
+    }
+    batch = pa.RecordBatch.from_pylist([
+        {**kept, SOURCE_ORDER_COLUMN: 0},
+        {**excluded, SOURCE_ORDER_COLUMN: 1},
+    ])
+    (draft,) = plugin.normalize_batch(batch)
+    assert draft.session_id == kept["trial_id"]
+    included_bad = pa.RecordBatch.from_pylist([
+        {**excluded, "input_tokens": 100, SOURCE_ORDER_COLUMN: 0},
+    ])
+    with pytest.raises(RecordNormalizationError, match="step has no text"):
+        list(plugin.normalize_batch(included_bad))
 
 
 def test_multihop_evidence_truncation_keeps_answer_out_of_chat() -> None:

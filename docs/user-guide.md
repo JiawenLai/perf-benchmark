@@ -887,7 +887,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 schema 为 21，measurement contract 为 `standard-window-v12`。新增负载计划、可靠起点、精确 hold 与客户端流量/首输出边界占用；既有请求延迟公式不变。旧数据库直接拒绝，不提供 migration 或兼容读取。
+当前 schema 为 22，measurement contract 为 `standard-window-v13`。Responses 在明确 max_output_tokens 且 error:null 时作为预算耗尽成功，并保留原生状态、原因及错误报告标量；空成功人口的 token 均值为 unavailable/no_samples，失败 usage 保留。既有计时公式、负载计划、可靠起点、精确 hold 与客户端流量/首输出边界占用不变。旧数据库直接拒绝，不提供 migration 或兼容读取。
 
 ## 11. 进阶能力索引
 

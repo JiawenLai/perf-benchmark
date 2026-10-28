@@ -1,8 +1,8 @@
 # 服务压测指标对照
 
-本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v12` 新增精确 hold、负载起点与流量/输出边界占用；v11 的 Session 到达滞后资格保留，传输延迟公式不变。SQLite schema 为 21。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v13` 明确 Responses 预算终态的成功人口，并将空成功人口 token 均值记为 unavailable/no_samples；真实失败 usage 保留。v12 的精确 hold、负载起点与流量/输出边界占用、v11 的 Session 到达滞后资格及传输延迟公式保留。SQLite schema 为22。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
 
-<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 21; current contract is standard-window-v12. -->
+<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 22; current contract is standard-window-v13. -->
 
 上游阅读日期为 2026-10-18：
 

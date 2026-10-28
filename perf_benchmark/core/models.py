@@ -124,6 +124,9 @@ class RequestMeasurements:
     output_event_count: int = 0
     output_chars: int = 0
     finish_reason: str | None = None
+    incomplete_reason: str | None = None
+    response_error: bool | None = None
+    response_error_code: str | None = None
     output_kind: str = "text"
     result_ready_ns: int | None = None
     trace_context: TraceContext | None = None

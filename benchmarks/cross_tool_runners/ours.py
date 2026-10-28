@@ -75,6 +75,7 @@ def prepare_ours(
     prompt: str = DEFAULT_PROMPT,
     prompts: Sequence[str] | None = None,
     reasoning_effort: str | None = None,
+    disable_thinking: bool = False,
 ) -> list[str]:
     """Write a native Run YAML for the shared fixed request fixture."""
     if min(request_count, concurrency, completion_tokens) < 1:
@@ -138,6 +139,8 @@ def prepare_ours(
     }
     if reasoning_effort is not None:
         config["pipeline"]["executor"]["settings"]["extra_body"]["reasoning_effort"] = reasoning_effort
+    if disable_thinking:
+        config["pipeline"]["executor"]["settings"]["extra_body"]["chat_template_kwargs"] = {"enable_thinking": False}
     # JSON is a YAML subset supported by the production config loader. This
     # avoids introducing a second YAML library solely for the benchmark runner.
     config_path = output_dir / "Run.yaml"
@@ -305,6 +308,7 @@ def main() -> None:
     prompt_group.add_argument("--prompts-file", type=Path,
                               help="JSON array containing exactly requests prompt strings")
     parser.add_argument("--reasoning-effort", help="Explicit service reasoning effort")
+    parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--stream", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--timeout", type=float, default=240)
     parser.add_argument("--prepare-only", action="store_true")
@@ -321,7 +325,7 @@ def main() -> None:
                            concurrency=args.concurrency, stream=args.stream,
                            completion_tokens=args.completion_tokens, model=args.model,
                            prompt=args.prompt, prompts=prompts,
-                           reasoning_effort=args.reasoning_effort)
+                           reasoning_effort=args.reasoning_effort, disable_thinking=args.disable_thinking)
     if args.prepare_only:
         print(json.dumps(command))
         return

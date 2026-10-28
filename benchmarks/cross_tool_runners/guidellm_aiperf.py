@@ -52,6 +52,7 @@ def prepare_guidellm(
     prompts: list[str] | None = None,
     model: str = "mock-model",
     reasoning_effort: str | None = None,
+    disable_thinking: bool = False,
     use_legacy_max_tokens: bool = False,
     env_root: Path = ENV_ROOT,
 ) -> list[str]:
@@ -62,13 +63,17 @@ def prepare_guidellm(
         raise ValueError("concurrency and completion token limit must be positive")
     request_prompts = _request_prompts(prompt, request_count, prompts)
     loaded_tokenizer = AutoTokenizer.from_pretrained(str(tokenizer), local_files_only=True)
-    extra_body = {"temperature": 0}
+    # Dataset output_tokens_count makes GuideLLM force ignore_eos=True;
+    # the shared workload specifies a maximum and preserves natural EOS.
+    extra_body = {"temperature": 0, "ignore_eos": False}
     if use_legacy_max_tokens:
         # GuideLLM's native chat formatter emits max_completion_tokens. Its
         # supported extras merge supplies the legacy limit accepted by Ollama.
         extra_body["max_tokens"] = completion_tokens
     if reasoning_effort is not None:
         extra_body["reasoning_effort"] = reasoning_effort
+    if disable_thinking:
+        extra_body["chat_template_kwargs"] = {"enable_thinking": False}
     output_dir.mkdir(parents=True, exist_ok=True)
     fixture = output_dir / "fixture.jsonl"
     fixture.write_text(
@@ -137,6 +142,7 @@ def prepare_aiperf(
     prompts: list[str] | None = None,
     model: str = "mock-model",
     reasoning_effort: str | None = None,
+    disable_thinking: bool = False,
     use_legacy_max_tokens: bool = False,
     env_root: Path = ENV_ROOT,
 ) -> list[str]:
@@ -151,6 +157,8 @@ def prepare_aiperf(
         # CLIConfig extra_inputs' repeated coercion, it preserves "none" as a
         # string instead of converting it to JSON null.
         request_extra["reasoning_effort"] = reasoning_effort
+    if disable_thinking:
+        request_extra["chat_template_kwargs"] = {"enable_thinking": False}
     fixture = output_dir / "fixture.jsonl"
     fixture.write_text(
         "".join(json.dumps({"text": item, "output_length": completion_tokens, "extra": request_extra}) + "\n"
@@ -251,6 +259,7 @@ def main() -> None:
     parser.add_argument("--prompt", default="A " * 32)
     parser.add_argument("--prompts-file", type=Path, help="JSON list of exactly --requests prompts")
     parser.add_argument("--reasoning-effort")
+    parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--use-legacy-max-tokens", action="store_true")
     parser.add_argument("--stream", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--env-root", type=Path, default=ENV_ROOT)
@@ -263,6 +272,7 @@ def main() -> None:
         request_count=args.requests, concurrency=args.concurrency, stream=args.stream,
         completion_tokens=args.completion_tokens, model=args.model, env_root=args.env_root,
         reasoning_effort=args.reasoning_effort, use_legacy_max_tokens=args.use_legacy_max_tokens,
+        disable_thinking=args.disable_thinking,
         prompts=prompts,
     )
     raise SystemExit(run_cli(command, args.tool, args.output_dir.resolve(), args.timeout))

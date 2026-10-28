@@ -234,14 +234,22 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 
 ## 响应测量合同
 
-`RequestMeasurements.response_mode` 明确区分 `stream` 与 `non_stream`。流式响应必须收到完整的
-`data: [DONE]` SSE 事件，才能成功；在此之前 EOF，即使已有输出或 finish_reason，也判为失败并
-保留完整事件产生的部分 trace 和 usage。收到 DONE 即关闭响应，不等 HTTP EOF，也不处理后续数据；
-无有效输出仍判为失败。非流式继续以最后一个正文 raw chunk 作为完成时间。
+`RequestMeasurements.response_mode` 明确区分 `stream` 与 `non_stream`。Chat/Completions 流式响应必须收到完整的
+`data: [DONE]` SSE 事件；Responses 则使用与原生 status 一致的终态事件，不要求额外 DONE。
+在所属协议终态之前 EOF，即使已有输出或 finish_reason，也判为失败并保留完整事件产生的部分 trace 和 usage。
+收到协议终态即关闭响应，不等 HTTP EOF，也不处理后续数据。非流式继续以最后一个正文 raw chunk 作为完成时间。
+
+Responses 的 `completed` 是成功；`incomplete` 仅在原因明确为 `max_output_tokens` 且 `error` 明确为 null 时作为预算耗尽成功，
+与 Chat 的 `finish_reason=length` 同口径。其余 incomplete 为服务失败 `ResponseIncomplete`，`failed` 或非 null error 为
+`ResponseFailed`；两者不可重试。缺少终态是可重试的协议错误 `IncompleteResponse`，事件/status 矛盾是 `ProtocolError`。
+矛盾事件仍保留已通过类型校验的非负 usage 和既有结构化终态字段；不生成新的输出事件，也不进入成功人口。
+`finish_reason` 保留原生 status；`incomplete_reason`、`response_error` 和 `response_error_code` 保留原因、错误是否报告及安全结构化 code，
+不保存错误 message。缺失 error 与明确 null 分别为 None 与 False，非 null 为 True。预算终态进入成功人口，
+包括成功率、成功 cohort 的均值与吞吐；已观察 reasoning usage 保留，但非文本 TPOT/prefill/decode 仍不可用。
 
 事件时间取最早足以确定终止空行的 `ReceivedChunk.received_ns`：跨块事件使用完成块时间，
 同块完成的多个事件共享时间，CR 到达即构成合法行结束，随后 LF 不重复结束。解析线程不得
-重新打点。成功的流式 `response_completed_ns` 使用完整 DONE 事件时间，而不是 EOF 或解析完成时钟。
+重新打点。成功的流式 `response_completed_ns` 使用完整协议终态事件时间，而不是 EOF 或解析完成时钟。
 异常／取消保留既有的请求终止打点，结合失败／取消终态使用，不表示协议成功完成；失败请求仍使用真实终态参与统计。
 这修正了旧实现按 data 单行提前发布及接受不完整尾部的行为，保留原有延迟公式与单位。
 
@@ -286,10 +294,12 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 #62341 排除 content-free 帧；PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench` 仍计入。这些帧没有
 单独时间戳，不在本契约里用 E2E 代替 vLLM E2EL。
 
-测量契约为 `standard-window-v12`，增加 load 计划、可靠起点、精确 hold 与流量/首输出边界占用；传输延迟公式不变。v11 的 Session 到达滞后资格继续保留；见 [SLO 负载资格](sweep-slo.md)。v9 增加 Effective/Active 时间加权吞吐和
+测量契约为 `standard-window-v13`：明确 Responses 预算终态的成功人口，并将空成功 request-start cohort 的 token 均值记为 unavailable/no_samples，
+保留失败 usage 与空成功 completion cohort 的 token 总和零。v12 的 load 计划、可靠起点、精确 hold 与流量/首输出边界占用及传输延迟公式不变。
+v11 的 Session 到达滞后资格继续保留；见 [SLO 负载资格](sweep-slo.md)。v9 增加 Effective/Active 时间加权吞吐和
 `effective_latency`。v10 把输出事件收成 Chat 与 Responses 共用的组件掩码，
 TTFT / ITL 的成员因此包含 reasoning 与工具参数增量。TTFT、ITL、TPOT、E2E 的单位与分母仍与 v8 相同，
-SQLite schema 仍是 20。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT 和 effective_latency）使用 s；
+SQLite schema 是 22，三个终态标量通过既有 request extension 保存，不增加物理列。公开 TTFT/E2E（含 Session 首轮/后续轮 TTFT 和 effective_latency）使用 s；
 TPOT/ITL 及其他延迟使用 ms，token 吞吐使用 tok/s。原始时间戳仍为 ns。
 SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 
@@ -299,6 +309,7 @@ SLO 阈值支持带单位值，见 [sweep-slo.md](sweep-slo.md)。
 
 - offered 按 `offered_ns`；
 - admitted、成功率、延迟和每请求分布按 request-start cohort，允许在窗口外完成；
+- mean_input_tokens/mean_output_tokens 按成功 request-start cohort 计算，要求该 cohort 的 usage 全部报告；空成功 cohort 不定义均值，非空缺 usage 为 usage_not_reported；
 - workload RPS、token totals 与 token throughput 按成功 response-completion cohort；
 - Session duration/成功率按 session-start cohort，sessions completed/failed 按 completion cohort；
 - concurrency 与 active sessions 继续按窗口积分。
@@ -335,7 +346,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 运行期由 SQLite 可靠提交正式事实；全部收尾与 writer 关闭后，由同源 Parquet 保存永久汇总和七天明细。SQLite 继续承担七天请求下钻，版本与明细期限固定，不双写测量热路径；`artifact_meta` 同时保存
-artifact schema version 21 与 `standard-window-v12` measurement contract。schema 21 独立保存 typed
+artifact schema version 22 与 `standard-window-v13` measurement contract。schema 22 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact），并增加
 `quality_samples`，按 `request_id` 连接导入的样本分数与 perf Turn。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
@@ -410,7 +421,7 @@ worker、retry 和 next-turn 机制。`trace-timeline` 复用同一 `SchedulerBa
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/概要时间随 Metrics →
 Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，不进入 SQLite；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 21 / observation-v2 与 standard-window-v12 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 22 / observation-v2 与 standard-window-v13 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 Executor 使用 `executor.settings.cache_isolation: none | salt | first_turn_prefix`，默认 `none`。

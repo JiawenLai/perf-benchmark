@@ -13,7 +13,7 @@
 - 相同真实样本：原 256k 数据中的两个完整根，150 请求，SHA-256 `9082e3cbf01ddcbbcf80dc69b07dd199e294aa0b940af82cd291fd7e6012292d`；同一 `repository/tokenizer/qwen3-5` 资产、seed=42。
 - 两边 tokenizer 相关依赖相同：Transformers 4.57.6、tokenizers 0.22.2、huggingface-hub 0.36.2。官方安装在仓库外的独立 Python 3.12.9 环境，不改变项目依赖。
 - 实际执行原官方 `PromptGenerator`、`WekaTraceLoader.convert_to_conversations()`、`UserSession.advance_turn()`、`ChatEndpoint.format_payload()`，没有重新实现这些算法。官方 8 个相关源码文件与固定 Git 提交逐字节相同，官方 checkout 无 tracked modifications。
-- 官方采用默认 Shakespeare 语料，SHA-256 `e0e13a826912a4a81bb3a582aa73c4af0675bdeee6ddf6d505efb63d562d496f`，经目标 tokenizer 处理后为 1,145,869 个 token IDs。cache-bust 显式关闭，未拼接 live response。
+- 本次原官方参照显式构造 `PromptGenerator`，采用其 Shakespeare/sonnet 语料，SHA-256 `e0e13a826912a4a81bb3a582aa73c4af0675bdeee6ddf6d505efb63d562d496f`，经目标 tokenizer 处理后为 1,145,869 个 token IDs。cache-bust 显式关闭，未拼接 live response。官方 CLI Weka loader 未指定 `datasets[].prompts.corpus` 时由 resolver 默认选择 `coding`；本次离线参照不是该 CLI 默认正文，本工具当前固定 Shakespeare 语料也未证明与 coding 等价。
 - 唯一本地加载适配：官方 Hub resolver 在离线模式下不接受本地绝对 tokenizer 路径，改用其原 `_build_with_kwargs()` 包装相同本地 `AutoTokenizer`。随机流、重建和 encode/decode 方法未修改。此适配及实际入口都记录在官方参照 manifest 中。
 
 没有启动模型服务或运行官方正式性能场景；这是一致性核验。

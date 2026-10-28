@@ -404,6 +404,9 @@ impl Http {
         };
         out.continuation = content.continuation;
         out.continuation_valid = content.valid;
+        out.incomplete_reason = content.incomplete_reason;
+        out.response_error = content.response_error;
+        out.response_error_code = content.response_error_code;
         out.finish_reason = if content.finish.is_empty() {
             None
         } else {
@@ -411,17 +414,13 @@ impl Http {
         };
         if out.error_origin != Some("transport") && out.status != "cancelled" {
             if let Some(error) = decode_error.or(finish_error) {
-                let incomplete = matches!(error, DecodeError::Incomplete);
-                fail(
-                    &mut out,
-                    "protocol",
-                    if incomplete {
-                        "IncompleteResponse"
-                    } else {
-                        "ProtocolError"
-                    },
-                    incomplete,
-                );
+                let (origin, code, retryable) = match error {
+                    DecodeError::Incomplete => ("protocol", "IncompleteResponse", true),
+                    DecodeError::Protocol => ("protocol", "ProtocolError", false),
+                    DecodeError::ResponseIncomplete => ("service", "ResponseIncomplete", false),
+                    DecodeError::ResponseFailed => ("service", "ResponseFailed", false),
+                };
+                fail(&mut out, origin, code, retryable);
             }
         }
         // Facts are frozen before bounded reuse cleanup or connection task shutdown.

@@ -267,6 +267,11 @@ Nsight Compute 报告不在该导入契约内。
 
 当前本地只有 Ollama。vLLM/SGLang 预留 `http://<ip>:<port>/metrics`，默认 targets/engines.json 为 []。
 Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。
+引擎 scrape 显式采用 `metric_name_validation_scheme = "utf8"` 和
+`metric_name_escaping_scheme = "allow-utf-8"`，使名称协商保留服务原生的 `sglang:`、`vllm:`
+前缀；查询直接使用原名，不增加改名或兼容查询。真实 SGLang 0.5.20 对照中，默认协商得到
+`sglang_` 名称，显式配置后原生冒号指标在 Prometheus 中可读。接口返回 200 或 scrape 的
+`up=1` 只能证明采集成功，仍需逐项核实目标指标名称、来源时间与可用性。
 SGLang 需按版本启用 --enable-metrics；具体配置见[平台说明](../examples/observation/README.md)。
 客户端已有 Trace Context 传播契约保留，服务端 Span 接入与 detailed tracing 验证留到后续。
 

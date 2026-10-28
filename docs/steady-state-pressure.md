@@ -1,6 +1,6 @@
 # 爬坡持续施压与统计窗口
 
-更新：2026-10-22。measurement contract：`standard-window-v12`；SQLite schema：21。TTFT、TPOT、ITL、E2E 的传输计时公式与单位不变。
+更新：2026-10-28。measurement contract：`standard-window-v13`；SQLite schema：22。TTFT、TPOT、ITL、E2E 的传输计时公式与单位不变。Responses 明确预算终态的成功人口，空成功人口 token 均值保留不可用。
 
 ## 单次爬坡与保持
 

@@ -102,6 +102,9 @@ class RustHttpExecutorRuntime(RequestRuntime):
             request.started_ns, request.response_completed_ns = value.started_ns, value.completed_ns
             request.http_status, request.output_chars = value.http_status, value.output_chars
             request.finish_reason = value.finish_reason
+            request.incomplete_reason = value.incomplete_reason
+            request.response_error = value.response_error
+            request.response_error_code = value.response_error_code
             request.output_kind = value.output_kind
             if result.trace.samples:
                 request.first_output_ns, request.last_output_ns = result.trace.samples[0][0], result.trace.samples[-1][0]

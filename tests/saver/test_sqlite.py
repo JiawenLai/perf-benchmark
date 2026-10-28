@@ -395,7 +395,7 @@ def test_sqlite_reader_rejects_old_schema_without_migration(tmp_path, version) -
         SQLiteResultReader(database)
 
 
-@pytest.mark.parametrize("contract", ["standard-window-v9", "standard-window-v10"])
+@pytest.mark.parametrize("contract", ["standard-window-v12"])
 def test_sqlite_reader_rejects_previous_measurement_contract_without_migration(tmp_path, contract) -> None:
     database = tmp_path / "previous.db"
     ResultDatabase(database)

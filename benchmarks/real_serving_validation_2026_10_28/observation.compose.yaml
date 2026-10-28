@@ -1,0 +1,34 @@
+name: perf-real-validation-20261028
+services:
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: perf-real-validation-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-remote-write-receiver
+    ports:
+      - 127.0.0.1:19090:9090
+    volumes:
+      - ./observation.prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+  alloy:
+    image: grafana/alloy:v1.19.0
+    container_name: perf-real-validation-alloy
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports:
+      - 127.0.0.1:12346:12345
+    extra_hosts:
+      - host.lima.internal:192.168.5.2
+    volumes:
+      - ./observation.alloy:/etc/alloy/config.alloy:ro
+      - ${REAL_OBSERVATION_DISCOVERY_DIR:?set absolute validation discovery path}:/etc/alloy/targets:ro
+      - alloy:/var/lib/alloy/data
+volumes:
+  prometheus: {}
+  alloy: {}

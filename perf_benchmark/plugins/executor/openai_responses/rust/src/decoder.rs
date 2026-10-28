@@ -21,6 +21,9 @@ struct Responses {
     tools: bool,
     chars: i64,
     finish: String,
+    incomplete_reason: Option<String>,
+    response_error: Option<bool>,
+    response_error_code: Option<String>,
     usage: BTreeMap<String, i64>,
 }
 #[derive(Default, Deserialize)]
@@ -58,6 +61,34 @@ struct Usage {
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
+struct IncompleteDetails {
+    reason: Option<String>,
+}
+#[derive(Default)]
+struct ErrorReport {
+    reported: Option<bool>,
+    code: Option<String>,
+}
+fn error_report<'de, D: serde::Deserializer<'de>>(value: D) -> Result<ErrorReport, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    let code = value
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .filter(|code| {
+            !code.is_empty()
+                && code.len() <= 128
+                && code.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':')
+                })
+        })
+        .map(str::to_owned);
+    Ok(ErrorReport {
+        reported: Some(!value.is_null()),
+        code,
+    })
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Response {
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
     status: String,
@@ -65,6 +96,10 @@ struct Response {
     output: Vec<Item>,
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
     usage: Usage,
+    #[serde(deserialize_with = "perf_rusthttp::null_default")]
+    incomplete_details: IncompleteDetails,
+    #[serde(deserialize_with = "error_report")]
+    error: ErrorReport,
 }
 #[derive(Deserialize)]
 struct Event {
@@ -77,8 +112,12 @@ struct Event {
     response: Response,
 }
 impl Responses {
-    fn response(&mut self, v: Response, stream: bool) -> Result<(), DecodeError> {
-        self.finish = v.status;
+    fn absorb_response_facts(&mut self, v: &Response) -> Result<(), DecodeError> {
+        self.finish.clone_from(&v.status);
+        self.incomplete_reason
+            .clone_from(&v.incomplete_details.reason);
+        self.response_error = v.error.reported;
+        self.response_error_code.clone_from(&v.error.code);
         for (key, value) in [
             ("prompt_tokens", v.usage.input_tokens),
             ("completion_tokens", v.usage.output_tokens),
@@ -92,6 +131,10 @@ impl Responses {
                 self.usage.insert(key.into(), n);
             }
         }
+        Ok(())
+    }
+    fn response(&mut self, v: Response, stream: bool) -> Result<(), DecodeError> {
+        self.absorb_response_facts(&v)?;
         for item in v.output {
             match item.kind.as_str() {
                 "message" => {
@@ -114,10 +157,21 @@ impl Responses {
             }
         }
         self.done = true;
-        if self.finish != "completed" {
-            return Err(DecodeError::Incomplete);
+        if self.response_error == Some(true) {
+            return Err(DecodeError::ResponseFailed);
         }
-        Ok(())
+        match self.finish.as_str() {
+            "completed" => Ok(()),
+            "incomplete"
+                if self.incomplete_reason.as_deref() == Some("max_output_tokens")
+                    && self.response_error == Some(false) =>
+            {
+                Ok(())
+            }
+            "incomplete" => Err(DecodeError::ResponseIncomplete),
+            "failed" => Err(DecodeError::ResponseFailed),
+            _ => Err(DecodeError::Protocol),
+        }
     }
 }
 impl Decoder for Responses {
@@ -154,6 +208,7 @@ impl Decoder for Responses {
             }
             "response.completed" | "response.failed" | "response.incomplete" => {
                 if v.kind != format!("response.{}", v.response.status) {
+                    self.absorb_response_facts(&v.response)?;
                     return Err(DecodeError::Protocol);
                 }
                 // The completed payload repeats the full text. Do not sample it.
@@ -191,6 +246,9 @@ impl Decoder for Responses {
                 chars: self.chars,
                 usage: std::mem::take(&mut self.usage),
                 finish: self.finish.clone(),
+                incomplete_reason: self.incomplete_reason.clone(),
+                response_error: self.response_error,
+                response_error_code: self.response_error_code.clone(),
                 valid: true,
                 ..Default::default()
             },

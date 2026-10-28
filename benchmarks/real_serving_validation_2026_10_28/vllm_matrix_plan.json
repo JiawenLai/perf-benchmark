@@ -1,0 +1,57 @@
+{
+  "engine": "vllm",
+  "authorization": "Root exclusive GO; normalization43 complete; no other HTTP traffic/heavy tests",
+  "argv": [
+    ".venv/bin/python",
+    "benchmarks/real_serving_validation_2026_10_28/compare.py",
+    "run",
+    "--engine",
+    "vllm",
+    "--base-url",
+    "http://100.113.93.11:30000/v1",
+    "--model",
+    "Qwen3.5-4B",
+    "--tokenizer",
+    ".scratch/real-serving-2026-10-28/tokenizer",
+    "--inputs",
+    ".scratch/real-serving-2026-10-28/inputs-thinking-off",
+    "--output",
+    "benchmarks/reports/real-serving-2026-10-28/vllm-seven-tools-v13",
+    "--tools",
+    "ours",
+    "guidellm",
+    "aisbench",
+    "evalscope",
+    "vllm",
+    "aiperf",
+    "sglang",
+    "--cache-policy",
+    "vLLM --no-enable-prefix-caching; VLLM_WSL2_ENABLE_PIN_MEMORY=1; container 1ee21e7fa6b3; prior normalization/probes complete; DCGM running; no concurrent benchmark traffic; order fixed before first case"
+  ],
+  "requests_per_case": 16,
+  "planned_cases": 56,
+  "planned_measured_requests": 896,
+  "concurrencies": [
+    1,
+    4
+  ],
+  "repetitions": 2,
+  "workloads": [
+    "random",
+    "gsm8k"
+  ],
+  "ordering": "serial; reverse tools on repetition2",
+  "thinking": false,
+  "readiness_artifact": ".scratch/real-serving-2026-10-28/vllm-matrix-preflight-v13/preflight.json",
+  "ais_operational_cancel_policy": {
+    "native_budget_seconds": 1800,
+    "criteria_all_required": [
+      "At least one native detail exists",
+      "Native detail count and POST/RECV progress unchanged for at least90seconds",
+      "Observed vllm:num_requests_running and vllm:num_requests_waiting both0; missing series is unknown, never0",
+      "Collect native logs, process stack and connections, confirm no active server work before cancelling only current isolated case process group"
+    ],
+    "normal_requests_with_server_activity": "Never cancel under this policy",
+    "retry": "No retry; original incomplete evidence retained; operational intervention separate from official timing"
+  }
+}

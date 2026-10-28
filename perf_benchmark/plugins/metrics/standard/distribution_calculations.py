@@ -9,7 +9,7 @@ import math
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG, public_value
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 
-FORMULA_VERSION = "standard-window-v12"
+FORMULA_VERSION = "standard-window-v13"
 _DISTRIBUTION_SOURCES = {
     "input_tokens": "server_usage",
     "output_tokens": "server_usage",
@@ -242,8 +242,6 @@ class DistributionCalculations:
                 if started_succeeded
                 and started_prompt_n == started_succeeded
                 and started_prompt_total is not None
-                else 0.0
-                if not started_succeeded
                 else None
             ),
             "mean_output_tokens": (
@@ -251,8 +249,6 @@ class DistributionCalculations:
                 if started_succeeded
                 and started_completion_n == started_succeeded
                 and started_completion_total is not None
-                else 0.0
-                if not started_succeeded
                 else None
             ),
             "workload_prompt": (
@@ -276,6 +272,11 @@ class DistributionCalculations:
         }
         for name, value in values.items():
             available = value is not None
+            reason = (
+                "no_samples"
+                if name in {"mean_input_tokens", "mean_output_tokens"} and not started_succeeded
+                else "usage_not_reported"
+            )
             points.append(
                 self._point(
                     trial_id,
@@ -284,7 +285,7 @@ class DistributionCalculations:
                     "value",
                     value,
                     "available" if available else "unavailable",
-                    None if available else "usage_not_reported",
+                    None if available else reason,
                     "server_usage" if available else None,
                 )
             )

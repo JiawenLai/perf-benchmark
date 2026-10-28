@@ -167,6 +167,16 @@ Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #623
 `perf_benchmark._native` 扩展。公共 `runtime/http/rusthttp` 拥有 PyO3 桥接、连接、计时和任务生命周期，全部计入核心。
 Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
+Responses 终态由 Executor 判断：`completed` 成功；`incomplete` 只有在 `incomplete_details.reason=max_output_tokens`
+且 `error` 字段明确为 null 时作为预算终态成功，与 Chat 的 length 终态一致。其余 incomplete 记录
+`ResponseIncomplete`/service；`failed` 或非 null error 记录 `ResponseFailed`/service，均不可重试。
+没有终态的 EOF 仍是 `IncompleteResponse`/protocol，事件与 status 矛盾仍是 `ProtocolError`。
+矛盾事件只补齐已通过类型校验的非负 usage 和既有终态标量，不吸收完整输出快照、不产生输出事件或放宽成功条件。
+`finish_reason` 仅保存原生 status；三个 request 标量 `incomplete_reason`、`response_error`、`response_error_code`
+经过 NativeResult、冻结 Attempt/Turn facts 和既有 request extension 保存。response_error 的 None/False/True 分别表示未报告、明确 null、非 null。
+错误仅保留不超过128字节、由 ASCII 字母数字、下划线、连字符、点或冒号组成的结构化 code，不保留 message 或正文。
+预算终态保留 raw clocks 和 reasoning usage 并进入成功统计人口；非文本的 TPOT/prefill/decode 仍遵守 non_text_output。
+
 `HttpRequestSpec.build_body` 是异步 callable，由协议实现选择准备方式。已验证的 snapshot
 正文通过只读 mmap 分段拼接，且没有 extra body 合并时，直接完成有界参数编码与视图构造；
 需要解析原正文、合并动态字段或处理 live/recorded 上下文时，在 worker thread 执行。
@@ -431,7 +441,7 @@ SQLite 仅在落库边界对嵌套字段编码 JSON；动态字段校验原值�
 不预先复制整棵 dict/list 树。保留字符串长度、有限数值、字段/凭据限制和 JSON key 排序；
 排序保证重复终态记录的字节级冲突检查稳定。
 
-schema 20 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表，并增加 `quality_samples` 按 `request_id` 保存导入的样本分数。
+schema 22 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表，`quality_samples` 按 `request_id` 保存导入的样本分数。
 字典哈希仅定位候选，完整规范内容比较才建立共享；缓存同时限制条目数和字节数。
 Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/修改/缺失项。
 共享的指标集合定义包含每个指标的名称、单位、来源、公式版本、统计字段结构和可用性/原因；数值不重算。
@@ -445,8 +455,9 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 21，measurement contract 是
-`standard-window-v12`；旧 schema/contract 立即拒绝，不执行 migration。v12 增加冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用；既有传输延迟公式不变。窗口和不可用语义见
+Turn，也不重新实现后台队列。当前 artifact 是 schema 22，measurement contract 是
+`standard-window-v13`；旧 schema/contract 立即拒绝，不执行 migration。v13 明确预算终态的成功人口和空成功人口 token 均值的 unavailable/no_samples，
+三个终态标量复用既有 extension_json，不增加物理列。v12 的冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用及既有传输延迟公式不变。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改
 v8 的 TTFT、ITL、TPOT、E2E 单位和分母；它把输出事件收成共用组件掩码。
@@ -562,7 +573,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 20 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 22 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_updates()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。

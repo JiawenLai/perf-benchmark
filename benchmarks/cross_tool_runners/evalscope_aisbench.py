@@ -89,6 +89,8 @@ def run_evalscope(args: argparse.Namespace) -> dict[str, Any]:
         request["stream_options"] = {"include_usage": True}
     if args.reasoning_effort is not None:
         request["reasoning_effort"] = args.reasoning_effort
+    if args.disable_thinking:
+        request["chat_template_kwargs"] = {"enable_thinking": False}
     fixture.write_text(
         "".join(
             json.dumps(request | {"messages": [{"role": "user", "content": prompt}]}) + "\n"
@@ -139,6 +141,8 @@ def _aisbench_config(args: argparse.Namespace, fixture: Path) -> str:
     generation_parameters: dict[str, Any] = {"temperature": 0}
     if args.reasoning_effort is not None:
         generation_parameters["reasoning_effort"] = args.reasoning_effort
+    if args.disable_thinking:
+        generation_parameters["chat_template_kwargs"] = {"enable_thinking": False}
     return f'''from ais_bench.benchmark.models.api_models.vllm_custom_api_chat import VLLMCustomAPIChat
 from ais_bench.benchmark.datasets.custom import CustomDataset
 from ais_bench.benchmark.openicl.icl_prompt_template import PromptTemplate
@@ -441,6 +445,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "prompt_tokens_local_total": sum(prompt_tokens),
         "completion_tokens_limit": args.completion_tokens,
         "reasoning_effort": args.reasoning_effort,
+        "disable_thinking": args.disable_thinking,
         "native_process_timeout_s": args.timeout if args.tool == "aisbench" else None,
         "artifacts": [str(p) for p in sorted(args.output.rglob("*")) if p.is_file()],
     })
@@ -461,6 +466,7 @@ def main() -> None:
     prompt_group.add_argument("--prompts-file", type=Path)
     parser.add_argument("--completion-tokens", type=int, default=8)
     parser.add_argument("--reasoning-effort")
+    parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--timeout", type=float, default=240,
                         help="Timeout in seconds for the AISBench native subprocess")
     parser.add_argument("--output", type=Path, required=True)

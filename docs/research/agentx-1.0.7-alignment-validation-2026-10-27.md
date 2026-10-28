@@ -30,11 +30,16 @@ AgentX prepared 版本为 **v3**，旧 v2 直接拒绝并重新准备；其他�
 - 256k 数据 revision：`8fecd2fc56694469f758f0afbbb6335ad3043740`。
 - 代表性输入为两个完整根、150 请求，SHA-256：
   `9082e3cbf01ddcbbcf80dc69b07dd199e294aa0b940af82cd291fd7e6012292d`。
-- 相同 `repository/tokenizer/qwen3-5` 资产、seed=42；官方默认 Shakespeare SHA-256：
+- 相同 `repository/tokenizer/qwen3-5` 资产、seed=42；原官方 `PromptGenerator` 的 Shakespeare/sonnet 参照 SHA-256：
   `e0e13a826912a4a81bb3a582aa73c4af0675bdeee6ddf6d505efb63d562d496f`。
 - 参照来自固定版本的原 `PromptGenerator / WekaTraceLoader / UserSession / ChatEndpoint`，独立环境与
   本项目使用相同 tokenizer 依赖。为隔离本轮比较，cache-bust 关闭、未拼接 live response。
   唯一本地加载适配及源码指纹见[修复前官方核验](agentx-official-reconstruction-parity-2026-10-27.md)。
+
+正文一致性及 150/150 结果只证明上述显式 sonnet/`PromptGenerator` 参照范围。固定版本的官方 CLI
+Weka loader 在未指定 `datasets[].prompts.corpus` 时由 resolver 默认选择 `coding`；该默认正文与本工具
+当前固定 Shakespeare 语料不同。本报告没有证明官方 CLI 默认 coding 正文等价。2026-10-28 的真实服务
+对照另将官方 `prompts.corpus` 显式设为 `sonnet`，并逐条核验实际发送正文。
 
 ## 一致性结果
 

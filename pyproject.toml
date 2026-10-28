@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.14.1",
-    "datasets>=4.0",
+    "datasets @ git+https://github.com/huggingface/datasets.git@684c57edeea9d2f5ecbebfbbe92455f38c94e656",
     "duckdb>=1.1",
     "filelock>=3.18",
     "multiprocess>=0.70.16",
@@ -22,8 +22,8 @@ dependencies = [
     "pyrefly>=0.60.0",
     "PyYAML>=6",
     "rich>=13.9",
-    "transformers>=4.57,<5",
-    "tokenizers==0.22.2",
+    "transformers>=5.21,<6",
+    "tokenizers==0.23.3",
     "jinja2>=3.1.6",
     "uvloop>=0.21; sys_platform != 'win32'",
 ]

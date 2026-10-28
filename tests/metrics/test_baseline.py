@@ -136,6 +136,16 @@ def test_standard_matches_pre_refactor_scalar_and_window_results():
                 row[5] = float(row[5]) / 1000 if row[5] is not None else None
             if row[3] == "target_active_sessions":
                 row[9] = "unbounded_by_scheduler"
+            if row[3] in {"mean_input_tokens", "mean_output_tokens"}:
+                # v13 corrects only empty means; the independent v3 fixture stays frozen.
+                window = next(w for w in fixture["windows"] if w["window"] == row[2])
+                if window["availability"] == "available" and not any(
+                    fact.status == "succeeded" and fact.request_ns is not None
+                    and window["start_ns"] <= fact.request_ns < window["end_ns"]
+                    for fact in facts
+                ):
+                    row[5] = None
+                    row[8:11] = ["unavailable", "no_samples", None]
         # v8 adds explicit scalar sample eligibility; values/units remain the frozen baseline.
         for row in expected:
             window = next(w for w in report.windows if w.window == row[2])

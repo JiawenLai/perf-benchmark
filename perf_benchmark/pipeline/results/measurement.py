@@ -52,6 +52,9 @@ class TurnFact:
     output_event_count: int
     output_chars: int
     finish_reason: str | None
+    incomplete_reason: str | None = None
+    response_error: bool | None = None
+    response_error_code: str | None = None
     scenario_passed: bool | None = None
     total_started_ns: int | None = None
     eligibility_started_ns: int | None = None

@@ -21,12 +21,21 @@ def _number(value: object) -> float | None:
 
 
 def _count(value: object) -> int | None:
-    number = _number(value)
+    number = value if isinstance(value, int) and not isinstance(value, bool) else _number(value)
     if number is None:
         return None
-    if number < 0 or not number.is_integer():
+    if number < 0:
         raise ValueError(f"Invalid native count: {value!r}")
-    return int(number)
+    if isinstance(number, int):
+        return number
+    integer = round(number)
+    if number != integer:
+        # Native mean*count summaries can finish one floating ULP from an integer.
+        # Never invent a zero or accept fractional counts at coarse precision.
+        ulp = math.ulp(number)
+        if integer == 0 or ulp >= 0.5 or abs(number - integer) > ulp:
+            raise ValueError(f"Invalid native count: {value!r}")
+    return integer
 
 
 def _read(path: Path) -> Any:

@@ -436,9 +436,9 @@ fn usage_chunk_without_server_metrics_stays_succeeded_and_omits_both() {
     ]);
     assert_eq!(content.usage["prompt_tokens"], 7);
     assert_eq!(content.usage["completion_tokens"], 2);
-    assert!(content.usage.get("server_timing_seen").is_none());
-    assert!(content.usage.get("server_queue_time_ms_bits").is_none());
-    assert!(content.usage.get("server_ttft_ms_bits").is_none());
+    assert!(!content.usage.contains_key("server_timing_seen"));
+    assert!(!content.usage.contains_key("server_queue_time_ms_bits"));
+    assert!(!content.usage.contains_key("server_ttft_ms_bits"));
 }
 
 #[test]
@@ -447,12 +447,12 @@ fn unavailable_server_metrics_are_omitted_and_one_sided_values_stay_null() {
         br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":null,"time_to_first_token_ms":true,"speculative_decoding":{"n":1}}}"#,
     ]);
-    assert!(omitted.usage.get("server_timing_seen").is_none());
+    assert!(!omitted.usage.contains_key("server_timing_seen"));
     let strings = finish_chat(&[
         br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":"12.5","time_to_first_token_ms":false}}"#,
     ]);
-    assert!(strings.usage.get("server_timing_seen").is_none());
+    assert!(!strings.usage.contains_key("server_timing_seen"));
     let one = finish_chat(&[
         br#"{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"queue_time_ms":85.2,"time_to_first_token_ms":null}}"#,
@@ -462,7 +462,7 @@ fn unavailable_server_metrics_are_omitted_and_one_sided_values_stay_null() {
         one.usage["server_queue_time_ms_bits"],
         85.2f64.to_bits() as i64
     );
-    assert!(one.usage.get("server_ttft_ms_bits").is_none());
+    assert!(!one.usage.contains_key("server_ttft_ms_bits"));
 }
 
 #[test]
@@ -494,7 +494,7 @@ fn later_metrics_object_replaces_server_timing_and_null_does_not() {
         br#"{"choices":[],"metrics":{"queue_time_ms":12.5,"time_to_first_token_ms":8}}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{}}"#,
     ]);
-    assert!(cleared.usage.get("server_timing_seen").is_none());
+    assert!(!cleared.usage.contains_key("server_timing_seen"));
     assert_eq!(cleared.usage["completion_tokens"], 1);
 }
 

@@ -1,0 +1,43 @@
+{
+  "verified_at": "2026-10-28 Asia/Shanghai",
+  "purpose": "Evidence for the four new local archives absent from the older 39-plugin backfill manifest. Sources were compared without executing dataset code.",
+  "rows": {
+    "frames": {
+      "hub": "google/frames-benchmark",
+      "revision": "58d9fb6330f3ab1316d1eca12e5e8ef23dcc22ef",
+      "filename": "test.tsv",
+      "source_sha256": "4255093c93b595b5b04c7c8dde290b48ec87d72ca0fb0b760d9dd02740d669ff",
+      "archive_sha256": "d0370fa759331de5bf7203f45d2525abde3930da3307245c57b044bceb2886c4",
+      "verified_rows": 8,
+      "verification": "All archived Prompt and Answer fields equal the first 8 official cached TSV rows. Sparse metadata may be normalized."
+    },
+    "cruxeval": {
+      "hub": "cruxeval-org/cruxeval",
+      "revision": "b96af0450242eb4da433032b90998f25588a5d0f",
+      "filename": "test.jsonl",
+      "source_sha256": "8368b81047dc5014e4caf5a2f97604eff7644e0ecd7415e3ceeb184bbc2e0c96",
+      "archive_sha256": "1921651f63410c613ed875ae7b4e979d4613622a8d5da5d4dfb965869058564c",
+      "verified_rows": 8,
+      "verification": "All archived row objects equal the first 8 official cached JSONL rows."
+    },
+    "helpsteer3": {
+      "hub": "nvidia/HelpSteer3",
+      "revision": "f6d145777bcbde96137596340fab89793acd1031",
+      "filename": "preference/validation.jsonl.gz",
+      "source_sha256": "cd0d8b6efd7869a44c1b5ff91701232062555829b3c838abfd770d7dab6c7861",
+      "archive_sha256": "1327e2a34c995affbd0f4615cde1513e27a1b44e572d5ce672afb39db5e0cc6c",
+      "verified_rows": 8,
+      "verification": "All archived row objects equal the first 8 official cached validation rows."
+    },
+    "longwriter": {
+      "hub": "zai-org/LongWriter-6k",
+      "revision": "0db15c0624f19d63e2efe1021595af933cc5b6cc",
+      "filename": "long.jsonl",
+      "url": "https://huggingface.co/datasets/zai-org/LongWriter-6k/resolve/0db15c0624f19d63e2efe1021595af933cc5b6cc/long.jsonl",
+      "downloaded_prefix_sha256": "f0b7b036d60a4da68c0f2a2f29bd3e16ab98551b50ca11ee8995ff5c673a4d18",
+      "archive_sha256": "f0b7b036d60a4da68c0f2a2f29bd3e16ab98551b50ca11ee8995ff5c673a4d18",
+      "verified_rows": 8,
+      "verification": "Fresh range GET against the pinned official revision: first 8 lines are byte-identical to the local archive. Full dataset was not downloaded or hashed."
+    }
+  }
+}

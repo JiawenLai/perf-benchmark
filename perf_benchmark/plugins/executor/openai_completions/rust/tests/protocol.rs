@@ -99,19 +99,19 @@ fn final_usage_chunk_extracts_server_metrics_and_omits_them_when_absent() {
         br#"{"choices":[{"index":0,"text":"a","finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":1}}"#,
     ]);
-    assert!(absent.usage.get("server_timing_seen").is_none());
+    assert!(!absent.usage.contains_key("server_timing_seen"));
     assert_eq!(absent.usage["completion_tokens"], 1);
     let omitted = finish_completion(&[
         br#"{"choices":[{"index":0,"text":"a","finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"speculative_decoding":{"n":1},"queue_time_ms":null,"time_to_first_token_ms":false}}"#,
     ]);
-    assert!(omitted.usage.get("server_timing_seen").is_none());
+    assert!(!omitted.usage.contains_key("server_timing_seen"));
     let one = finish_completion(&[
         br#"{"choices":[{"index":0,"text":"a","finish_reason":"stop"}]}"#,
         br#"{"choices":[],"usage":{"completion_tokens":1},"metrics":{"time_to_first_token_ms":85.2}}"#,
     ]);
     assert_eq!(one.usage["server_timing_seen"], 1);
-    assert!(one.usage.get("server_queue_time_ms_bits").is_none());
+    assert!(!one.usage.contains_key("server_queue_time_ms_bits"));
     assert_eq!(one.usage["server_ttft_ms_bits"], 85.2f64.to_bits() as i64);
 }
 
@@ -126,6 +126,6 @@ fn bad_metrics_shape_does_not_fail_a_completed_completion() {
         .unwrap();
     let (content, error) = decoder.finish("succeeded");
     assert!(error.is_none());
-    assert!(content.usage.get("server_timing_seen").is_none());
+    assert!(!content.usage.contains_key("server_timing_seen"));
     assert_eq!(content.usage["completion_tokens"], 1);
 }
