@@ -193,12 +193,14 @@ def run_cli(command: list[str], tool: str, output_dir: Path, timeout: float = 24
         "TOKENIZERS_PARALLELISM": "false", "NO_COLOR": "1",
     }
     if tool == "guidellm":
-        # Official process settings: keep concurrent async HTTP requests in one
-        # worker and allow queued terminal results time to reach the reader.
+        # Historical recipe keeps one worker and a 1s poll. The poll interval is
+        # not a drain. Completion coordination patches request_updates so a
+        # shutdown observed on timeout cannot drop the final queued update.
         environment |= {
             "GUIDELLM__MAX_WORKER_PROCESSES": "1",
             "GUIDELLM__MP_POLL_INTERVAL": "1",
         }
+        environment = _completion().completion_subprocess_env(environment, output_dir)
     if tool == "aiperf":
         # AIPerf's offline loader sends every tokenizer name to HF
         # snapshot_download, including existing filesystem directories. Use
@@ -231,6 +233,7 @@ def run_cli(command: list[str], tool: str, output_dir: Path, timeout: float = 24
         "environment": {key: environment.get(key) for key in (
             "HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE", "TOKENIZERS_PARALLELISM", "NO_COLOR",
             "GUIDELLM__MAX_WORKER_PROCESSES", "GUIDELLM__MP_POLL_INTERVAL",
+            "PERF_BENCHMARK_GUIDELLM_COMPLETION", "PERF_BENCHMARK_GUIDELLM_COMPLETION_TRACE",
         )}, "dependencies": json.loads(versions),
         "warmup_requests": 0, "backend_validation": False if tool == "guidellm" else "tool default",
     })
@@ -243,7 +246,18 @@ def run_cli(command: list[str], tool: str, output_dir: Path, timeout: float = 24
     _write_json(output_dir / "launch-result.json", {
         "exit_code": completed.returncode, "wall_seconds": time.monotonic() - started,
     })
+    if tool == "guidellm":
+        # Sibling verdict only. benchmarks.json stays the native report.
+        _completion().write_launch_verdict(output_dir)
     return completed.returncode
+
+
+def _completion():
+    try:
+        from benchmarks.cross_tool_runners import guidellm_completion as module
+    except ImportError:
+        import guidellm_completion as module
+    return module
 
 
 def main() -> None:

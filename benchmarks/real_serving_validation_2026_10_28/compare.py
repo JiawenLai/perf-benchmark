@@ -48,7 +48,8 @@ def identity() -> dict:
         "uv_lock_sha256": digest(REPO / "uv.lock"),
         "client_adapters_sha256": {
             name: digest(REPO / "benchmarks/cross_tool_runners" / name)
-            for name in ("ours.py", "vllm.py", "guidellm_aiperf.py", "evalscope_aisbench.py", "normalize_clients.py")
+            for name in ("ours.py", "vllm.py", "guidellm_aiperf.py", "guidellm_completion.py",
+                         "evalscope_aisbench.py", "normalize_clients.py")
         },
         "sglang_adapter_sha256": digest(Path(__file__).with_name("sglang_native.py")),
         "python": sys.version,
@@ -223,6 +224,12 @@ def assess_measurement(tool: str, directory: Path, view: dict, expected: int) ->
                for path in paths if path.is_file()]
     if not sources:
         missing.append("native formal result source unavailable")
+    if tool == "guidellm":
+        # Exit 0, HTTP 200 stream starts, and a short native export are separate facts.
+        from cross_tool_runners.guidellm_completion import measurement_gaps
+        gap_failures, gap_missing = measurement_gaps(view, directory, expected)
+        failures.extend(gap_failures)
+        missing.extend(gap_missing)
     return {"measurement_status": "failed" if failures else "indeterminate" if missing else "passed",
             "measurement_reasons": failures + missing, "native_result_sources": sources,
             "count_coverage": {"required": ["submitted", "succeeded", "failed", "input_tokens", "output_tokens"],
