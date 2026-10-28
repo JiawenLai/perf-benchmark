@@ -184,6 +184,8 @@ Responses 终态由 Executor 判断：`completed` 成功；`incomplete` 只有�
 
 `openai-chat` 的 `system_prompt` / `system_prompt_file` 在结构化 `recorded` / `live` 正文里合并为一条 system message，并出现在实际请求体中。任意 `context_mode=snapshot` 的原样正文在 load 阶段（`run.start` 之前）拒绝该配置，避免静默丢弃后仍把 prefix-cache / TTFT 记到服务端没看到的 prompt 上。对齐 AIPerf [#1328](https://github.com/ai-dynamo/aiperf/pull/1328) `3fc7d4c542`，该行为不在 PyPI `aiperf==0.13.0`。`openai-responses` 没有结构化合并，标为 N/A。详见 [raw payload 与 system prompt](aiperf-raw-payload-system-prompt.md)。不改 Observation，也不改 TTFT / ITL / TPOT / E2E 公式。
 
+`openai-chat` 的 `qwen_mid_system` 默认 `off`。设为 `render_in_place` 时，仅对含非首条 `system` 的请求附上 Qwen3.5-4B 模板的原地渲染版本，不改写 message、tool 或 tool result。详见 [Qwen 中途 system](qwen-mid-system.md)。
+
 输出 samples 由原生 `OutputSamples` 持有连续存储，以只读序列交给 Metrics；索引/切片按需构造
 Python tuple，不先为整个响应构造嵌套 Python list。最后一个持有者释放时回收原生存储。
 同时导出只读连续 byte buffer，每行是本机字节序的三个 i64（24 bytes）：

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import parse_mode
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
     parse_system_prompt_settings,
@@ -36,6 +37,7 @@ _SETTING_KEYS = {
     "verify_ssl",
     "system_prompt",
     "system_prompt_file",
+    "qwen_mid_system",
 }
 
 
@@ -77,6 +79,7 @@ def validate(settings):
     })
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     parse_system_prompt_settings(parsed)
+    parse_mode(parsed)
     return parsed
 
 

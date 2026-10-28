@@ -13,6 +13,9 @@ from perf_benchmark.pipeline.preparation.payloads import BlobStore, PayloadRef
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.plugins.executor.openai_chat.content import attempt_message_segments
 from perf_benchmark.plugins.executor.openai_chat.profiles import request_profile
+from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import (
+    MODE_RENDER, apply_to_parameters,
+)
 from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
     VERBATIM_SYSTEM_PROMPT_ERROR,
     apply_system_profile,
@@ -88,12 +91,30 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
             metadata["cache_cycle"] = value.session.metadata.get("cycle", 0)
         if marker:
             metadata["cache_marker_applied"] = True
-        record, fingerprint = _trial_fingerprint(settings, value.session.metadata, spec.url, parameters)
+        merge_out = []
+        audit_out = []
+        # Mid-system injection varies per request, so its fingerprint is not cached.
+        render_mid_system = settings.get("qwen_mid_system") == MODE_RENDER
+        if not render_mid_system:
+            record, fingerprint = _trial_fingerprint(
+                settings, value.session.metadata, spec.url, parameters,
+            )
+        body = _build_body(
+            parameters, value, bool(extra), system_prompt, merge_out, marker,
+            render_mid_system, audit_out,
+        )
+        if render_mid_system:
+            record = tool_content_record(value.session.metadata)
+            fingerprint = execution_fingerprint(
+                spec.url, parameters,
+                cache_isolation=settings.get("cache_isolation", "none"),
+                tool_content=record,
+            )
         if record is not None:
             metadata.update(record)
         metadata["execution_fingerprint"] = fingerprint
-        merge_out = []
-        body = _build_body(parameters, value, bool(extra), system_prompt, merge_out, marker)
+        if audit_out:
+            metadata["qwen_mid_system"] = audit_out[0]
         try:
             profile = apply_system_profile(request_profile(
                 value, parameters, body.content_length,
@@ -110,7 +131,11 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
     async def prepare_body(spec):
         # Snapshot splicing does not parse, copy or scan the body. Only bounded
         # request parameters and already prepared profiles are processed here.
-        if turn.context_mode == "snapshot" and not extra and not marker:
+        # render_in_place reads roles on a worker thread and does not rewrite them.
+        if (
+            turn.context_mode == "snapshot" and not extra and not marker
+            and settings.get("qwen_mid_system") != MODE_RENDER
+        ):
             return body(spec)
         return await asyncio.to_thread(body, spec)
 
@@ -144,6 +169,7 @@ def _snapshot_body(
     payloads: BlobStore,
     check_collision: bool = False,
     marker: str | None = None,
+    encoded_snapshot: bytes | None = None,
 ) -> PreparedBody:
     encoded = json.dumps(dict(parameters), ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
@@ -151,7 +177,8 @@ def _snapshot_body(
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
-    value = payloads.view(snapshot)
+    release_view = encoded_snapshot is None
+    value = payloads.view(snapshot) if release_view else memoryview(encoded_snapshot)
     try:
         if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
             raise ValueError("snapshot payload must be a JSON object")
@@ -166,7 +193,43 @@ def _snapshot_body(
         segments = (prefix, *pieces, b"}")
         return PreparedBody(segments, sum(map(len, segments)))
     finally:
-        value.release()
+        if release_view:
+            value.release()
+
+
+def _adapt_snapshot(parameters, value, audit_out):
+    view = value.payloads.view(value.turn.request_payload_ref)
+    try:
+        raw = bytes(view)
+    finally:
+        view.release()
+    request = orjson.loads(raw)
+    if not isinstance(request, dict):
+        raise ValueError("qwen_mid_system requires a JSON object snapshot")
+    audit = apply_to_parameters(parameters, request)
+    if audit is None:
+        return None
+    if audit_out is not None:
+        audit_out.append(audit)
+    if audit["body_rewrite"] == "none":
+        return None
+    return orjson.dumps(request)
+
+
+def _adapt_segments(parameters, messages, audit_out):
+    parsed = []
+    for segment in messages:
+        message = orjson.loads(bytes(segment))
+        if not isinstance(message, dict):
+            raise ValueError("qwen_mid_system requires object messages")
+        parsed.append(message)
+    audit = apply_to_parameters(parameters, {"messages": parsed})
+    if audit is None:
+        return
+    if audit["body_rewrite"] != "none":
+        raise RuntimeError("structured messages have no chat_template envelope")
+    if audit_out is not None:
+        audit_out.append(audit)
 
 
 def _release_views(segments) -> None:
@@ -175,12 +238,19 @@ def _release_views(segments) -> None:
             segment.release()
 
 
-def _build_body(parameters, value, check_collision=False, system_prompt=None, merge_out=None, marker=None):
+def _build_body(
+    parameters, value, check_collision=False, system_prompt=None, merge_out=None, marker=None,
+    render_mid_system=False, audit_out=None,
+):
     turn = value.turn
     if turn.context_mode == "snapshot":
         if system_prompt:
             raise ValueError(VERBATIM_SYSTEM_PROMPT_ERROR)
-        return _snapshot_body(parameters, turn.request_payload_ref, value.payloads, check_collision, marker)
+        encoded_snapshot = _adapt_snapshot(parameters, value, audit_out) if render_mid_system else None
+        return _snapshot_body(
+            parameters, turn.request_payload_ref, value.payloads, check_collision, marker,
+            encoded_snapshot,
+        )
     messages = attempt_message_segments(value)
     dropped = ()
     try:
@@ -190,6 +260,8 @@ def _build_body(parameters, value, check_collision=False, system_prompt=None, me
             messages = merge.messages
             if merge_out is not None:
                 merge_out.append(merge)
+        if render_mid_system:
+            _adapt_segments(parameters, messages, audit_out)
         return _request_body(parameters, messages, marker)
     except BaseException:
         _release_views(messages)
