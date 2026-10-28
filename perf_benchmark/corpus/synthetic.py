@@ -5,11 +5,20 @@ import math
 import random
 
 import numpy as np
+import pyarrow as pa
 
 from perf_benchmark.core.validation import random_seed
 
 from .common import RowsWriter, fingerprint, positive, write_yaml
 from .generation import DATASET_SCHEMA, dataset_row
+
+# Completions snapshot: raw token ids, not chat text. Old text packages keep DATASET_SCHEMA.
+_TOKENIZE_PROMPT_SCHEMA = pa.schema([
+    ("id", pa.string()),
+    ("prompt", pa.list_(pa.int64())),
+    ("input_tokens", pa.int64()),
+    ("requested_output_tokens", pa.int64()),
+])
 
 # Bound batch work by rows and sampled tokens (the final row may exceed the token budget).
 _BATCH_ROWS = 128
@@ -187,10 +196,20 @@ def sequential_prefix_plan(sessions, size, groups, *, shared_prefix_tokens=None,
 
 def generate_synthetic(recipe, tokenizer, directory):
     mode = recipe["mode"]
+    tokenize_prompt = recipe.get("tokenize_prompt", False)
+    if "tokenize_prompt" in recipe and type(tokenize_prompt) is not bool:
+        raise ValueError("tokenize_prompt must be a boolean")
+    if tokenize_prompt:
+        if mode != "tokenid":
+            raise ValueError("tokenize_prompt applies only to mode tokenid")
+        # SGLang #40900 token-id generated-shared-prefix is single-turn.
+        if recipe.get("multi_turn") is True or "turns" in recipe:
+            raise ValueError("tokenize-prompt shared-prefix is single-turn only")
     allowed = {"model", "mode", "sessions", "seed", "output_policy", "input", "output_tokens"}
     if mode == "tokenid":
         allowed.update({
             "shared_prefix_tokens", "prefix_groups", "target_prefix_hit_rate", "block_size", "dp_size",
+            "tokenize_prompt",
         })
     if set(recipe) - allowed:
         raise ValueError("unknown or conflicting synthetic recipe fields")
@@ -204,7 +223,7 @@ def generate_synthetic(recipe, tokenizer, directory):
     lengths_rng = np.random.default_rng(int(fingerprint([seed, "lengths"]), 16))
     output_length = length_sampler(recipe.get("output_tokens"), lengths_rng)
     rng = random.Random(seed)
-    prefix_tokens, prefixes, prefix_plan = 0, [""], None
+    prefix_tokens, prefixes, prefix_ids, prefix_plan = 0, [""], None, None
     if mode == "tokenid":
         size = _length(recipe.get("input"), "input")
         prefix_plan = sequential_prefix_plan(
@@ -216,22 +235,28 @@ def generate_synthetic(recipe, tokenizer, directory):
         )
         prefix_tokens = prefix_plan["shared_prefix_tokens"]
         # Group 0 stays on the request RNG so a single group matches the historical stream.
-        prefixes = [tokenizer.decode(rng.choices(tokenizer.ordinary, k=prefix_tokens))]
+        sampled = [rng.choices(tokenizer.ordinary, k=prefix_tokens)]
         for group in range(1, prefix_plan["prefix_groups"]):
             group_rng = random.Random(fingerprint([seed, "prefix-group", group]))
-            prefixes.append(tokenizer.decode(group_rng.choices(tokenizer.ordinary, k=prefix_tokens)))
+            sampled.append(group_rng.choices(tokenizer.ordinary, k=prefix_tokens))
+        if tokenize_prompt:
+            # Keep the sampled ids. Do not decode, apply a chat template, or re-encode.
+            prefix_ids = sampled
+        else:
+            prefixes = [tokenizer.decode(ids) for ids in sampled]
         input_length = length_sampler(size, lengths_rng)
     else:
         input_length = length_sampler(recipe.get("input"), lengths_rng)
     prefix_counts = None
-    if mode == "tokenid" and size == prefix_tokens:
+    if mode == "tokenid" and not tokenize_prompt and size == prefix_tokens:
         prefix_counts = tokenizer.count_chat_batch([[{"role": "user", "content": text}] for text in prefixes])
     @lru_cache(maxsize=128)
     def string_count(size):
         # Retain only integer lengths/counts, never the generated request bodies.
         return tokenizer.count_chat_batch([[{"role": "user", "content": "A " * (size - 1) + "A"}]])[0]
 
-    with RowsWriter(directory / "data.parquet", DATASET_SCHEMA) as writer:
+    schema = _TOKENIZE_PROMPT_SCHEMA if tokenize_prompt else DATASET_SCHEMA
+    with RowsWriter(directory / "data.parquet", schema) as writer:
         index = 0
         while index < count:
             lengths, outputs, sequences, groups = [], [], [], []
@@ -245,6 +270,22 @@ def generate_synthetic(recipe, tokenizer, directory):
                 if mode == "tokenid":
                     groups.append(row % prefix_plan["prefix_groups"])
                     sequences.append(rng.choices(tokenizer.ordinary, k=size - prefix_tokens))
+            if tokenize_prompt:
+                exact_prefixes = prefix_ids
+                if exact_prefixes is None:
+                    raise ValueError("tokenize-prompt prefixes were not sampled")
+                for group, suffix, output, length in zip(groups, sequences, outputs, lengths, strict=True):
+                    prompt = exact_prefixes[group] + suffix
+                    if len(prompt) != length:
+                        raise ValueError("tokenize-prompt id length must equal input")
+                    if len(prompt) + output > context:
+                        raise ValueError("actual input plus output exceeds model context_tokens")
+                    writer.append({
+                        "id": f"session-{index:08d}", "prompt": prompt,
+                        "input_tokens": len(prompt), "requested_output_tokens": output,
+                    })
+                    index += 1
+                continue
             if mode == "string":
                 texts = ["A " * (size - 1) + "A" for size in lengths]
                 actuals = [string_count(size) for size in lengths]
@@ -267,8 +308,10 @@ def generate_synthetic(recipe, tokenizer, directory):
         "input_length_unit": "sampled_token_ids" if mode == "tokenid" else "A_repetitions",
         "shared_prefix_tokens": prefix_tokens,
         **({} if prefix_plan is None else prefix_plan),
-        "validation": {"exact_input_lengths": False, "actual_input_lengths_verified": True,
+        "validation": {"exact_input_lengths": bool(tokenize_prompt), "actual_input_lengths_verified": True,
                        "context_limits": True, "tool_history": True, "service_output_lengths": "not_run"},
     }
+    if tokenize_prompt:
+        result["delivery"] = "tokenize-prompt"
     write_yaml(directory / "manifest.yaml", result)
     return result

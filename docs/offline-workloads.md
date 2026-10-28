@@ -23,7 +23,9 @@ tokenizer 并校验文件，因此不会完全消除准备耗时。请不要修�
 会从缓存恢复。
 CLI 返回值中的 `cache_hit` 表示本次是否跳过了生成和画像分析；它不写入生成包 manifest。
 tokenid manifest 增加顺序采样命中比例后，生成缓存版本已更新。下次用相同配置生成时会重新计算，
-不会把缺少这些字段的旧缓存当成当前结果。
+不会把缺少这些字段的旧缓存当成当前结果。生成缓存版本仍是 4。`tokenize_prompt` 属于配方，
+会进入缓存键；未设置该字段的文本 tokenid 配方键不变。带 `tokenize_prompt: true` 的包是
+completions 整数 prompt，不能把旧的文本包当成 exactness 包，也不能反过来读。
 
 Chat 生成配置可以带 `dataset.tool_content: send | text`，默认 `send`。`send` 不改变请求、
 `input_tokens` 或 manifest。`text` 在精确长度拟合之后把工具调用改写成普通文本再写入
@@ -68,7 +70,7 @@ Rerank 后端对每个 query/document 对的实际工作量。上下文检查分
 | RequestCount | sessions | 单轮请求数量 |
 | TokenIdConfig.RequestSize | input（整数） | 解码前采样 ID 总数 |
 | TokenIdConfig.PrefixLen | shared_prefix_tokens | 每个前缀组共用的采样 ID 数量，默认 0 |
-| — | prefix_groups | 不同公共前缀的个数，默认 1；按 `session_index % prefix_groups` 分配 |
+| — | prefix_groups | 不同公共前缀的个数，默认 1；按 `session_index % prefix_groups` 分配。等同 EvalScope `--prefix-count`，不是实测命中率 1/N |
 | target hit rate | target_prefix_hit_rate | 按顺序采样命中比例反推最近的整数 PrefixLen；与 `shared_prefix_tokens` 互斥 |
 | — | block_size | 服务 prefix cache 的 block 大小（token）。设置后 PrefixLen 只取它的整数倍 |
 | — | dp_size | 单入口内独立缓存的 DP rank 数。每个前缀组在每个 rank 上的第一条请求按冷请求计；省略时为 1 |
@@ -86,6 +88,35 @@ gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取
 组 0 仍使用请求随机流，因此 `prefix_groups: 1` 与省略该字段的采样顺序相同；其余组使用
 独立种子，不改变请求尾部的随机流。`shared_prefix_tokens` 可从 0 到 input。
 `string` 生成重复的 A 文本，不接受前缀字段。
+
+`prefix_groups`（EvalScope `--prefix-count`）只决定池子里有几段公共前缀。N 必须是 1 到
+sessions 的整数；每段长度是 `shared_prefix_tokens`，第 i 条 session 用第 `i % N` 段。
+任意一段连续构造、长度不少于 N 的区间里，各前缀出现次数相差不超过 1。改 N 不改变每条请求的
+input 长度上界。N 个前缀不是实测缓存命中率 1/N：容量、驱逐和调度都会改变命中。这和
+EvalScope 的池子平衡，以及下文理论比例与实测的分开，是同一条诚实边界。
+
+`tokenize_prompt: true` 是 opt-in，对应 SGLang
+[#40900](https://github.com/sgl-project/sglang/pull/40900) 的 `--tokenize-prompt` 和
+EvalScope stress-test 的 `--tokenize-prompt`
+（[示例](https://evalscope.readthedocs.io/en/latest/user_guides/stress_test/examples.html)）。
+基准是 tip `d74069e588ed51634e4a2c0d78f32702b2eeb4ef`。它只加在 `mode: tokenid` 上，并且只生成单轮。
+`multi_turn: true` 或配方里的 `turns` 会直接失败。未设置或 `false` 时仍走下面的文本 tokenid，
+不改变 `examples/corpus/tokenid.yaml`。
+
+这条路径把每条请求写成原始 token ID：公共前缀 ID（长度 `shared_prefix_tokens`）后面接该请求自己的
+后缀 ID，总长度等于整数 `input`。它不解码、不套 chat template、也不重新 encode。
+Parquet 的 `prompt` 是整数数组。manifest 写 `delivery: tokenize-prompt`、
+`validation.exact_input_lengths: true`，并保留 tokenizer / recipe 指纹、`shared_prefix_tokens`
+和 `prefix_groups`。它不写 chat unigram/bigram 画像，避免把这些 ID 再编成文本。
+`input.yaml` 绑定 Normalization `tokenize-prompt`。
+Run 必须用 `openai-completions` 把 `prompt: [<int>, …]` 发到 `/v1/completions`，让服务端跳过文本再分词。
+`openai-chat` 会套模板，不能当作这条 exactness 路径。
+`cache_isolation: none` 仍用于共享前缀预热；`first_turn_prefix` 遇到整数数组 prompt 会失败，
+不会把 ID 改写成字符串。`cache_isolation: salt` 仍可给非 exactness 路径用。
+示例是 [tokenid-tokenize-prompt.yaml](../examples/corpus/tokenid-tokenize-prompt.yaml) 和
+[run-tokenize-prompt.yaml](../examples/corpus/run-tokenize-prompt.yaml)。
+
+tokenize-prompt 不新增实测命中率，也不把 `theoretical_prefix_hit_rate` 改成服务 KV 命中。
 
 `target_prefix_hit_rate` 取 0 到 1 的有限数，用来选择整数 PrefixLen，不能和
 `shared_prefix_tokens` 同时设置。顺序发送、每组第一条为冷请求、其后请求复用该组全部
@@ -170,26 +201,32 @@ warmup 留在基线里，差分只覆盖正式测量窗口，对齐
 `token_cache_*` 与 `total_cached_tokens` 是另一组用量。manifest 的 `theoretical_prefix_hit_rate`
 是生成时由整数 PrefixLen 重算的采样比例。三者分母和采样边界不同，只并列查看。
 
-两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，不把原始采样长度
-当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
-记录 input_length_unit，exact_input_lengths=false。原有 random 模式继续按完整模板
+未设置 `tokenize_prompt` 时，两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，
+不把原始采样长度当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确
+记录 input_length_unit，exact_input_lengths=false。`tokenize_prompt: true` 的包不经过这步重算，
+wire prompt 的 ID 个数就是 input，exact_input_lengths=true。原有 random 模式继续按完整模板
 精确定长，并仍用 scenario 的 `shared_prefix_tokens` 与 `prefix_groups` 做精确长度前缀；
 那条路径不读取 `target_prefix_hit_rate`。实际服务端输出长度和前缀缓存命中仍需服务端事实验证。
 
 可执行示例为 [string.yaml](../examples/corpus/string.yaml)、
 [tokenid.yaml](../examples/corpus/tokenid.yaml)、
 [prefix-hit-rate.yaml](../examples/corpus/prefix-hit-rate.yaml) 和带 `block_size` 的
-[prefix-hit-rate-blocks.yaml](../examples/corpus/prefix-hit-rate-blocks.yaml)。生成后用
-[run-prefix.yaml](../examples/corpus/run-prefix.yaml) 发压；`stop.session_count` 要等于
-生成的 `sessions`，`cache_isolation` 保持 `none`，`max_concurrency: 1` 才符合上面的顺序假设：
+[prefix-hit-rate-blocks.yaml](../examples/corpus/prefix-hit-rate-blocks.yaml)。
+精确 token ID 前缀另见 [tokenid-tokenize-prompt.yaml](../examples/corpus/tokenid-tokenize-prompt.yaml)。
+生成后，文本包用 [run-prefix.yaml](../examples/corpus/run-prefix.yaml) 走 `openai-chat`；
+tokenize-prompt 包用 [run-tokenize-prompt.yaml](../examples/corpus/run-tokenize-prompt.yaml)
+走 `openai-completions`。`stop.session_count` 要等于生成的 `sessions`，`cache_isolation` 保持
+`none`，`max_concurrency: 1` 才符合上面的顺序假设：
 
 ```bash
 uv run perf-benchmark dataset generate examples/corpus/tokenid.yaml --output /tmp/tokenid-corpus
 uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate.yaml --output /tmp/prefix-corpus
 uv run perf-benchmark dataset generate examples/corpus/prefix-hit-rate-blocks.yaml --output /tmp/prefix-blocks-corpus
 uv run perf-benchmark dataset generate examples/corpus/string.yaml --output /tmp/string-corpus
-# 将 run-prefix.yaml 的 data_files 改为上面的 data.parquet，并改好服务地址与模型名后：
+uv run perf-benchmark dataset generate examples/corpus/tokenid-tokenize-prompt.yaml --output /tmp/tokenid-exact
+# 文本包改 run-prefix.yaml；整数 prompt 包改 run-tokenize-prompt.yaml 的 data_files、服务地址与模型名后：
 uv run perf-benchmark run examples/corpus/run-prefix.yaml
+uv run perf-benchmark run examples/corpus/run-tokenize-prompt.yaml
 ```
 
 `dataset prepare-trace` 负责六个生产 Trace 的本地来源读取、来源专属请求正文合成、验证与原子

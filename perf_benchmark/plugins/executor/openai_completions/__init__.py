@@ -105,6 +105,19 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
                     raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(conflict))}")
                 prefix = encoded[:-1] + b","
                 if marker:
+                    # Integer-array prompts are tokenize-prompt ids. Never splice a text marker into them.
+                    document = None
+                    try:
+                        document = orjson.loads(payload)
+                    except orjson.JSONDecodeError:
+                        document = None
+                    prompt = document.get("prompt") if isinstance(document, dict) else None
+                    if isinstance(prompt, list):
+                        raise ValueError(
+                            "first_turn_prefix requires a string prompt; "
+                            "integer-array tokenize-prompt payloads are not stringified. "
+                            "Use cache_isolation none for exact shared token IDs"
+                        )
                     offset = _native.first_turn_prefix_offset("openai-completions", payload)
                     with payload[1:-1] as inner:
                         pieces = json_prefix_segments(inner, None if offset is None else offset - 1, marker)

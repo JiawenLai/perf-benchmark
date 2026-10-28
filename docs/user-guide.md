@@ -908,7 +908,8 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - GPU/DCGM/Nsight：[deploy/gpu/README.md](../deploy/gpu/README.md)
 - 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)；string/tokenid、PrefixLen、
   顺序采样命中率与 `block_size` / `dp_size` 见 [离线负载](offline-workloads.md) 的 `tokenid.yaml`、
-  `prefix-hit-rate.yaml`、`prefix-hit-rate-blocks.yaml` 与 `run-prefix.yaml`
+  `prefix-hit-rate.yaml`、`prefix-hit-rate-blocks.yaml` 与 `run-prefix.yaml`。opt-in 的
+  tokenize-prompt 整数 ID 见同文的 `tokenid-tokenize-prompt.yaml` 与 `run-tokenize-prompt.yaml`
 - Plugin 开发与执行契约：[plugin-runtime.md](plugin-runtime.md)
 - 系统架构：[architecture.md](architecture.md)
 
@@ -919,7 +920,8 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
   `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。AgentX 子代理是 SPAWN：
   `parent_correlation_id` 标明直接父分支，sticky 登记在子会话自己的 `correlation_id`。FORK 共享父
   entry；JOIN 只表示父是否等待，不共享 sticky。
-- `openai-completions` 使用文本 snapshot 并检查固定输出长度；`openai-responses` 使用同名
+- `openai-completions` 使用文本 snapshot，也接受 tokenize-prompt 的整数 `prompt` 数组
+  （`first_turn_prefix` 对整数数组直接拒绝，不改写成字符串），并检查固定输出长度；`openai-responses` 使用同名
   Normalization 的原生 input/tools 快照，支持文本和函数事件，但不执行工具或维护服务端会话。
 - `openai-embeddings` 配对 embedding Normalization，固定 float 向量；rerank 配对同名 Normalization，
   固定 `/v1/rerank`。只有请求延迟、输入计数和成功率适用；生成时间指标保留 unavailable。

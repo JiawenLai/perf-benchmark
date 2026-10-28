@@ -1,0 +1,41 @@
+# Run a tokenize-prompt tokenid corpus. From the repository root:
+#   uv run perf-benchmark dataset generate examples/corpus/tokenid-tokenize-prompt.yaml \
+#     --output examples/corpus/generated-tokenid-exact
+#   uv run perf-benchmark run examples/corpus/run-tokenize-prompt.yaml
+# Point base_url, model, and data_files at that package's data.parquet.
+# The wire body is POST /v1/completions with prompt: [<int>, ...].
+# openai-chat is not this path: a chat template would change the token ids.
+# cache_isolation stays none so the shared prefix can stay warm.
+# first_turn_prefix is rejected for integer-array prompts and is not rewritten as text.
+# stop.session_count must equal sessions. max_concurrency 1 matches the sequential
+# hit-rate assumption in the manifest. That rate is still a generation control,
+# not a measured prefix-cache hit rate. N prefixes are not a hit rate of 1/N.
+name: tokenid-tokenize-prompt
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: parquet
+      split: train
+      data_files: generated-tokenid-exact/data.parquet
+  normalization:
+    plugin: tokenize-prompt
+    settings: {}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: none
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop: {session_count: 100}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/tokenid-tokenize-prompt.db}}
+  exporter: {}

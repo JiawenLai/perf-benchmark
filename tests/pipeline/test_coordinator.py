@@ -47,6 +47,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "sharegpt",
             "swebench_verified",
             "terminalbench_traj",
+            "tokenize-prompt",
             "toolace",
             "toucan",
             "tracelab",

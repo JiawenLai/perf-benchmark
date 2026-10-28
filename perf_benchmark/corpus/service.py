@@ -105,10 +105,13 @@ async def execute(command, config_path, output=None):
                             profile = local_path(base, config["profile"])
                         await threaded(generate, config, tokenizer, destination, profile)
                         normalization = config["mode"] if config["mode"] in {"embedding", "rerank"} else "openai-messages"
+                        if config.get("mode") == "tokenid" and config.get("tokenize_prompt") is True:
+                            normalization = "tokenize-prompt"
                         if normalization == "openai-messages":
                             await analyze_source(prepared_source(destination), base, lambda sessions: analyze(sessions, tokenizer, destination / "profile"))
                         binding = prepared_source(Path("."), normalization=normalization)
-                        if normalization != "openai-messages":
+                        # Exact token ids do not need a chat tokenizer at run time.
+                        if normalization not in {"openai-messages", "tokenize-prompt"}:
                             binding["normalization"]["settings"]["tokenizer_path"] = str(tokenizer.path)
                         binding["selector"] = {"plugin": "all", "settings": {}}
                         write_yaml(destination / "input.yaml", binding)

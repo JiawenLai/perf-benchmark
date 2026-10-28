@@ -1,0 +1,17 @@
+# Opt-in exact token-ID shared prefix (SGLang #40900 --tokenize-prompt).
+# prefix_groups is EvalScope --prefix-count: pool size, not a measured hit rate of 1/N.
+# Unset tokenize_prompt keeps examples/corpus/tokenid.yaml on the text/chat path.
+# Single-turn only. Generate, then run examples/corpus/run-tokenize-prompt.yaml.
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+  template_options: {enable_thinking: false}
+mode: tokenid
+tokenize_prompt: true
+sessions: 100
+seed: 42
+output_policy: fixed
+input: 2048
+output_tokens: 256
+shared_prefix_tokens: 1024
+prefix_groups: 4

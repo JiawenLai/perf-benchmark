@@ -65,3 +65,62 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
 def test_completions_rejects_conflicting_output_contract(defaults):
     with pytest.raises(ValueError):
         validate({'base_url': 'http://localhost:8000', 'model': 'target', 'extra_body': defaults})
+
+
+async def test_completions_sends_integer_prompt_array(trial_context, stage_context):
+    received = []
+    async def complete(request):
+        received.append(await request.json())
+        return web.json_response({'choices': [{'index': 0, 'text': 'ok', 'finish_reason': 'length'}],
+                                  'usage': {'prompt_tokens': 3, 'completion_tokens': 2}})
+    app = web.Application()
+    app.router.add_post('/v1/completions', complete)
+    prompt = [11, 22, 33]
+    async with TestServer(app) as server:
+        plugin = OpenAICompletionsExecutor(validate({
+            'base_url': str(server.make_url('')).rstrip('/'), 'model': 'target', 'stream': False,
+            'cache_isolation': 'none', 'extra_body': {'temperature': 0},
+        }))
+        ctx = trial_context('executor')
+        turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":[11,22,33]}'),
+                    input_kind='completion', requested_output_tokens=2)
+        session = Session(turns=[turn], id='session-token-ids')
+        session.link()
+        ctx.payloads.seal()
+        runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))
+        try:
+            await runtime.prepare()
+            prepared = await runtime.prepare_attempt(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads))
+            result = await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
+            assert result.status == 'succeeded'
+            await runtime.release(prepared)
+        finally:
+            await runtime.close()
+            ctx.payloads.close()
+    assert received[0]['prompt'] == prompt
+    assert all(type(item) is int for item in received[0]['prompt'])
+    assert received[0]['temperature'] == 0
+    assert 'messages' not in received[0]
+
+
+async def test_first_turn_prefix_rejects_integer_prompt_without_stringifying(trial_context):
+    sentinel = 424242424
+    plugin = OpenAICompletionsExecutor(validate({
+        'base_url': 'http://127.0.0.1:9', 'model': 'target', 'cache_isolation': 'first_turn_prefix',
+    }))
+    ctx = trial_context('executor')
+    payload = json.dumps({'prompt': [sentinel, 7]}, separators=(',', ':')).encode()
+    turn = Turn(id='t', request_payload_ref=ctx.payloads.append(payload),
+                input_kind='completion', requested_output_tokens=2)
+    session = Session(turns=[turn], id='session-token-ids')
+    session.link()
+    ctx.payloads.seal()
+    try:
+        settings = plugin.settings_for_trial(ExecutorTrial('trial'))
+        spec = plugin.build_request(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads), settings)
+        with pytest.raises(ValueError, match='integer-array') as failure:
+            await spec.build_body(spec)
+        assert str(sentinel) not in str(failure.value)
+        assert str(sentinel) not in repr(failure.value)
+    finally:
+        ctx.payloads.close()

@@ -13,7 +13,7 @@ def create_registry() -> StageRegistry:
     from .exporter import console, html, shareable, telemetry  # noqa: F401
     from .loader import hf_datasets  # noqa: F401
     from .metrics import standard  # noqa: F401
-    from .normalization import embedding, gsm8k, longalpaca, longbench_v1, openai_messages  # noqa: F401
+    from .normalization import embedding, gsm8k, longalpaca, longbench_v1, openai_messages, tokenize_prompt  # noqa: F401
     from .normalization import openai_responses, openqa, rerank, sharegpt, agentx, azure_2024  # noqa: F401
     from .normalization import burstgpt, mooncake, qwen_bailian, servegen, bfcl, swebench_verified  # noqa: F401
     from .normalization import longbench_v2, livecodebench, instructcoder, ifeval, math_500  # noqa: F401
