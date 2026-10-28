@@ -11,4 +11,4 @@
 
 加载和离线生成按当前 [离线负载文档](../../docs/offline-workloads.md)配置实际数据路径与支持的格式。文件管理边界见 [本地资源说明](../README.md)和 [Git 文件边界](../../docs/git-tracking.md)。
 
-Normalization CLEAR 语料也放在此目录。Mac 上的归档 SoT 是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。其它环境使用仓库内相对路径 `repository/datasets/`，或部署时配置的等价目录。正文不纳入 Git。2026-10-27 的 `frames`、`longwriter`、`helpsteer3`、`cruxeval` 见 [数据集 Normalization 目录](../../docs/dataset-plugins.md)。真实下载在 Mac 上执行，并用各插件的 split、`max_rows` 或 `max_osl` 取子集。`examples/data/` 里的 JSONL fixture 只覆盖字段映射，不是 CLEAR 的唯一语料。
+Normalization CLEAR 语料也放在此目录。Mac 上的归档 SoT 是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。其它环境使用仓库内相对路径 `repository/datasets/`，或部署时配置的等价目录。正文不纳入 Git。2026-10-27 的 `frames`、`longwriter`、`helpsteer3`、`cruxeval`，以及 2026-10-28 的 `aimo_validation_aime`、`codeforces`、`aya`，见 [数据集 Normalization 目录](../../docs/dataset-plugins.md)。真实下载在 Mac 上执行，并用各插件的 split、`max_rows`、`max_description_chars` 或 `max_osl` 取子集。`examples/data/` 里的 JSONL fixture 只覆盖字段映射，不是 CLEAR 的唯一语料。

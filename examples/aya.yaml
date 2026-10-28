@@ -1,0 +1,59 @@
+# plugin id: aya
+# scenario: multilingual open instruct
+# source: https://huggingface.co/datasets/CohereForAI/aya_dataset
+# license: Apache-2.0
+# Default config default, split test, language_code zho. train requires max_rows.
+# demographics config is out of scope and refused. This is not an MCQ plugin.
+# inputs is the user message. targets is recorded only. No tools.
+# Identity: aya/test/{language_code}/{source_order}.
+# Real load: dataset CohereForAI/aya_dataset, config default, split test.
+# Loader plugin hf-datasets. Do not pass load_kwargs.name demographics.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/aya.jsonl is a fixture, not the sole CLEAR corpus.
+# Live Hub CLEAR is still required on Mac. See docs/dataset-plugins.md.
+name: aya
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/aya.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: aya
+    settings:
+      config: default
+      split: test
+      language_code: zho
+      max_rows: 64
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/aya.db
+  exporter: {}

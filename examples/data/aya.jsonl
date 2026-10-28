@@ -1,0 +1,3 @@
+{"inputs": "用一句话介绍哨兵城市。", "targets": "TARGET_SENTINEL_DO_NOT_SEND", "language": "Simplified Chinese", "language_code": "zho", "annotation_type": "original-annotations", "user_id": "USER_SENTINEL_DO_NOT_KEEP"}
+{"inputs": "解释什么是质数。", "targets": "只能被 1 和自身整除的自然数。", "language": "Simplified Chinese", "language_code": "zho", "annotation_type": "re-annotations", "user_id": "annotator-2"}
+{"inputs": "把这句话翻成中文：hello sentinel.", "targets": "你好，哨兵。", "language": "Chinese", "language_code": "zho", "annotation_type": "original-annotations", "user_id": "annotator-3"}

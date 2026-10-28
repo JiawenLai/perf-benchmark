@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。2026-10-28 再增加三个：`aimo_validation_aime`、`codeforces`、`aya`。这三个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -62,6 +62,16 @@
 | `cruxeval` | code reasoning | [cruxeval-org/cruxeval](https://huggingface.co/datasets/cruxeval-org/cruxeval) | MIT |
 
 本批 Hub 正文不进 Git。Mac 上的归档 SoT 是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。仓库内相对路径是 `repository/datasets/`；其它环境使用同一相对路径，或部署时配置的等价目录。语料正文不进 Git，说明见 [本地语料资源](../repository/datasets/README.md) 和 [Git 文件边界](git-tracking.md)。CI 的 `examples/data/` JSONL 只覆盖字段映射。这些 fixture 不是后续 CLEAR 的唯一语料。CLEAR 真实下载在 Mac 上执行，并用各插件的 split、`max_rows` 或 `max_osl` 取子集；本仓库测试不访问 Hub。
+
+## day-7
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `aimo_validation_aime` | contest AIME | [AI-MO/aimo-validation-aime](https://huggingface.co/datasets/AI-MO/aimo-validation-aime) | Apache-2.0 |
+| `codeforces` | contest statements | [open-r1/codeforces](https://huggingface.co/datasets/open-r1/codeforces) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT |
+| `aya` | multilingual open instruct | [CohereForAI/aya_dataset](https://huggingface.co/datasets/CohereForAI/aya_dataset) | Apache-2.0 |
+
+2026-10-28 这三个插件同样复用 Loader `hf-datasets`，不新开 loader 家族。归档 SoT 仍是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。`examples/data/` 里的 JSONL 不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行。
 
 ## TraceLab
 
@@ -385,4 +395,38 @@ load_kwargs:
 空 `code`、空 `input`、空 `output`、缺 `id`，都抛 `ValueError`。
 
 正式加载 `dataset: cruxeval-org/cruxeval`、`split: test`。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/cruxeval.yaml](../examples/cruxeval.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/cruxeval.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。
+
+## `aimo_validation_aime`
+
+来源是 [AI-MO/aimo-validation-aime](https://huggingface.co/datasets/AI-MO/aimo-validation-aime)，许可 **Apache-2.0**，ungated。场景是 AIME 2022–2024 竞赛题验证集（90 行）。不并入 `math_500` 或 `numinamath_cot`。`math_500` 是 MATH 子集，`numinamath_cot` 是 CoT 题解语料；本插件是带竞赛日期的 AIME 题面。Hub 只有 config `default`、split `train`，90 行。全量 90 行可以进 CI，不要求 streaming。
+
+默认 `split: train`。省略时也是 `train`。`split` 只能是 `train`。可选正整数 `max_rows` 按 `source_order` 截断。
+
+`problem` 原样成为单轮 user。`answer` 和 `solution` 拼进 `recorded_response`，不进入请求，也不写成 outbound assistant。没有 `tools`。normalize 不求解、不执行代码。样本 id 是 `aimo_validation_aime/train/{id}`。`id` 接受非负整数或数字字符串。这一列缺失时，id 改为 `aimo_validation_aime/train/{sha256(problem)}`。`url` 只进 metadata。
+
+空 `problem`、空 `answer`、空 `solution`、非字符串的 `answer`，都抛 `ValueError`。非法 `id` 抛 `TypeError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: AI-MO/aimo-validation-aime`、`split: train`。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/aimo_validation_aime.yaml](../examples/aimo_validation_aime.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/aimo_validation_aime.jsonl` 至少三行 `problem` + `answer` + `solution`，只说明字段形状，不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行；本仓库测试不访问 Hub。
+
+## `codeforces`
+
+来源是 [open-r1/codeforces](https://huggingface.co/datasets/open-r1/codeforces)，许可 **CC-BY-4.0**（[署名许可](https://creativecommons.org/licenses/by/4.0/)，不是 Apache，也不是 MIT）。使用和再分发须保留对 open-r1/codeforces 与 CC BY 4.0 的署名。场景是竞赛题面（title、description、可选的输入输出格式和样例），不是完整题解生成。不并入 `livecodebench`、`mbpp`、`bigcodebench`、`ds1000` 或 `cruxeval`。那些插件要的是写出程序、库调用或输入输出预测；本插件只加载题面。
+
+默认 config `default`、split `test`（约 468 行）。`train`（约 9556 行）允许，但必须带正整数 `max_rows`。`verifiable` 和 `verifiable-prompts` 不在首刀范围。`max_description_chars` 必填，按字符截断过长的 `description`（超长行跳过，不报错）。可选 `include_io`（默认 true）把截断后的 `input_format`、`output_format` 和最多两条 `examples` 放进同一条 user 消息；`max_io_chars` 默认 2000。
+
+**不跑 official_tests。** `official_tests`、`generated_tests`、`generated_checker` 和 `executable` 只在 load/normalize 路径上出现：列表只记条数，`generated_tests` 只保留 Hub 上的非负整数计数，checker 只记是否存在。这些列的正文不进入请求，不进入 metadata，也不执行。`editorial` 只作为 `recorded_response`。`note` 和 `interaction_format` 不进入请求。没有 `tools`。
+
+样本 id 是 `codeforces/{split}/{id}`。`id` 必须是非空字符串。缺失时改为 `sha256(title + description)`。空 `title` 或空 `description` 抛 `ValueError`。测试列类型不对抛 `TypeError`，仍然不执行。
+
+正式加载复用 Loader `hf-datasets`：`dataset: open-r1/codeforces`、config `default`、`split: test`，并带上 `max_description_chars`。不要默认拉全量 train。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/codeforces.yaml](../examples/codeforces.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/codeforces.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行；本仓库测试不访问 Hub。
+
+## `aya`
+
+来源是 [CohereForAI/aya_dataset](https://huggingface.co/datasets/CohereForAI/aya_dataset)，许可 **Apache-2.0**，ungated。镜像 `CohereLabs/aya_dataset` 内容相同。场景是人工标注的多语开放指令（约 65 种语言，含中文），用来补 Global-MMLU / Belebele 之外的开放生成。不并入 `global_mmlu` 或 `belebele`。那两个是多语选择题；本插件不是 MCQ。
+
+默认 config `default`、split `test`、`language_code: zho`。`eng` 以及数据集卡里的其它 ISO code 可以显式选择。`language` 是可选的语言名称精确过滤，默认不设。两个条件都设置时必须同时命中。`train` 约 20 万行，必须带 `max_rows`。`test` 约 1750 行，建议再加 `max_rows` 或语言过滤。Hub 另有 config `demographics`（标注者年龄、性别、国家、语言）。**demographics 不加载。** `config: demographics` 在 settings 解析时直接报错。Loader 不要传 `load_kwargs.name: demographics`。
+
+`inputs` 原样成为单轮 user。`targets` 只作为 `recorded_response`，不进入请求。`language` 和 `language_code` 进 metadata。`user_id` 不进入请求，也不进入 metadata。没有 `tools`。样本 id 是 `aya/{split}/{language_code}/{source_order}`。语言不匹配的行跳过；缺 `inputs`、`targets` 非字符串、空 `language_code`，都抛 `ValueError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: CohereForAI/aya_dataset`、config `default`、`split: test`。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/aya.yaml](../examples/aya.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/aya.jsonl` 至少三行，且含非英语行，只说明字段形状，不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行；本仓库测试不访问 Hub。
 

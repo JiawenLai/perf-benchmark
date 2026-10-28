@@ -1,0 +1,60 @@
+# plugin id: codeforces
+# scenario: contest problem statements
+# source: https://huggingface.co/datasets/open-r1/codeforces
+# license: CC-BY-4.0 (attribution required; not Apache-2.0 and not MIT)
+# Default config default, split test (468 rows). train is allowed and requires max_rows.
+# title + description become one user message. input_format, output_format, and
+# examples are optional and truncated. editorial is recorded only.
+# 不跑 official_tests. Do not execute generated_tests, generated_checker, or executable.
+# max_description_chars is required. Identity: codeforces/test/{id}.
+# Real load: dataset open-r1/codeforces, config default, split test. Loader plugin hf-datasets.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/codeforces.jsonl is a fixture, not the sole CLEAR corpus.
+# Live Hub CLEAR is still required on Mac. See docs/dataset-plugins.md.
+name: codeforces
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/codeforces.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: codeforces
+    settings:
+      config: default
+      split: test
+      max_description_chars: 8000
+      include_io: true
+      max_io_chars: 2000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/codeforces.db
+  exporter: {}

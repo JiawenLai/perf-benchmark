@@ -316,6 +316,9 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | LongWriter-6k | `longwriter` | `messages` | 超长输出 OSL，默认 train；必须设 `max_rows` 或 `max_osl` |
 | HelpSteer3 preference | `helpsteer3` | `context`, `response1`, `response2`, `overall_preference` | 偏好对，默认 validation / preference，CC-BY-4.0；负分记 response1，零分默认跳过 |
 | CRUXEval | `cruxeval` | `code`, `input`, `output`, `id` | I/O 预测，默认 test / `predict_output`；字面量原样嵌入，不执行代码 |
+| AIMO validation AIME | `aimo_validation_aime` | `problem`, `answer`, `solution` | AIME 竞赛题，默认 train；answer 与 solution 只作 recorded |
+| Codeforces | `codeforces` | `title`, `description` | 竞赛题面，默认 test；必须设 `max_description_chars`；不跑 official_tests |
+| Aya Dataset | `aya` | `inputs`, `targets`, `language_code` | 多语开放指令，默认 test / `zho`；demographics 配置拒绝加载 |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 

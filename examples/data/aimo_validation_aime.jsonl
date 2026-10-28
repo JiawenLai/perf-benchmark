@@ -1,0 +1,3 @@
+{"id": 0, "problem": "How many integers n satisfy the sentinel equation?", "solution": "SOLUTION_SENTINEL_DO_NOT_SEND", "answer": "42", "url": "https://artofproblemsolving.com/wiki/index.php/AIME_Problems_and_Solutions"}
+{"id": 1, "problem": "Find the remainder when the sentinel integer is divided by 1000.", "solution": "The remainder is boxed.", "answer": "ANSWER_SENTINEL_DO_NOT_SEND", "url": "https://example.invalid/aime/1"}
+{"id": 2, "problem": "Compute the sentinel sum of the series.", "solution": "Sum the series.", "answer": "7", "url": ""}

@@ -14,7 +14,9 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     expected = {
         "loader": ("hf-datasets",),
         "normalization": (
-            "agentx", "arena_hard", "azure-2024", "belebele", "bfcl", "bigcodebench", "burstgpt",
+            "agentx", "aimo_validation_aime", "arena_hard", "aya", "azure-2024", "belebele", "bfcl",
+            "bigcodebench", "burstgpt",
+            "codeforces",
             "cruxeval",
             "ds1000",
             "embedding",
