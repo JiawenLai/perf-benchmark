@@ -223,6 +223,10 @@ Run 列表及总览、请求、客户端、服务与 GPU、诊断页面见 [Run 
 Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在同一主机仍需评估 CPU、内存与 I/O 竞争。
 服务端父子 Span 和请求到 kernel 的精确关联需要推理引擎真实埋点，不能用诊断摘要虚构链路。
 
+## 推理服务的 Qwen3.5 tokenizer
+
+历史 SGLang 0.5.20（Transformers 5.12.1）和 vLLM 0.29.0（Transformers 5.16.1）重建 `Qwen2Tokenizer` 时丢掉 `\p{M}`。新的服务进程在启动前安装 [qwen35-tokenizer.requirements.txt](serving/qwen35-tokenizer.requirements.txt)，精确版本是 Transformers 5.19.0。说明、三个历史计数来源和撤回方式见 [服务 tokenizer 正则](../docs/serving-tokenizer-regex.md)。已有 Run 里的服务 usage 不回写。
+
 ## 验证
 
 ```bash

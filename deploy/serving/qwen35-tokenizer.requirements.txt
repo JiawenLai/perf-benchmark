@@ -1,0 +1,6 @@
+# Reversible pin for new Qwen3.5 serving processes.
+# Historical images stay on their original digests. Do not backfill usage.
+# Upstream window that keeps transformers#49116: >=5.18,<5.20
+# Exact pin matches SGLang 0.5.22 and is inside vLLM 0.32 (`>=5.16.1,<5.20`).
+# This repo's client lock stays transformers==5.21.0 / tokenizers==0.23.3.
+transformers==5.19.0
