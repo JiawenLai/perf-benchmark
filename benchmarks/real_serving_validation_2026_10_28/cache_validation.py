@@ -3,6 +3,8 @@
 Preparation never sends HTTP. Each measured case is one Run with two Trials of
 four requests. Server counters are diagnostic evidence; ResultReader usage and
 formal token_cache metrics remain the source for cache-effect interpretation.
+Missing cached_tokens stay unobserved. reverify_cache_effect assesses isolation
+only when transport already passed and every cached token is an observed integer.
 """
 
 from __future__ import annotations
@@ -277,19 +279,38 @@ def read_facts(database, run_id):
             "storage": reader.location}
 
 
+def observed_cached_token(value):
+    """Keep an explicit non-negative int. Missing and non-integers stay unobserved."""
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
 def cache_values(facts):
     trials = facts["trials"]
     output = []
     for trial in trials:
         turns = sorted((turn for turn in facts["turns"] if turn["trial_id"] == trial["trial_id"]), key=lambda turn: turn["ordinal"])
         attempts = [[row for row in facts["attempts"] if row["turn_id"] == turn["turn_id"]] for turn in turns]
-        values = [rows[0]["usage"].get("cached_tokens") if len(rows) == 1 else None for rows in attempts]
-        turn_values = [turn["usage"].get("cached_tokens") for turn in turns]
+        values = [observed_cached_token(rows[0]["usage"].get("cached_tokens")) if len(rows) == 1 else None for rows in attempts]
+        turn_values = [observed_cached_token(turn["usage"].get("cached_tokens")) for turn in turns]
         valid = (len(values) == 4 and values == turn_values and
                  all(type(value) is int and value >= 0 for value in values))
         output.append({"trial_id": trial["trial_id"], "cached_tokens": values,
                        "turn_cached_tokens": turn_values, "fully_observed": valid})
     return output
+
+
+def _usage_complete(rows):
+    if len(rows) != 2:
+        return False
+    for row in rows:
+        values = row.get("cached_tokens")
+        if not row.get("fully_observed") or not isinstance(values, list) or len(values) != 4:
+            return False
+        if any(type(value) is not int or value < 0 for value in values):
+            return False
+    return True
 
 
 def interpret(cases):
@@ -302,7 +323,7 @@ def interpret(cases):
         control = baseline.get("cache_usage", [])
         if case.get("transport_status") != "passed" or baseline.get("transport_status") != "passed":
             result["reason"] = "actual or none baseline transport failed"
-        elif len(actual) != 2 or len(control) != 2 or not all(row["fully_observed"] for row in [*actual, *control]):
+        elif not _usage_complete(actual) or not _usage_complete(control):
             result["reason"] = "cached_tokens usage unavailable or incomplete; service counters cannot substitute"
         elif not any(value > 0 for row in control for value in row["cached_tokens"]):
             result["reason"] = "none baseline has no observed positive cache hit"
@@ -325,6 +346,32 @@ def interpret(cases):
                           reason="same-cycle later requests must exceed their first request's cached tokens; second Trial receives a new identity",
                           cross_trial_first_request_reduced=boundary)
         assessments.append(result)
+    return assessments
+
+
+def reverify_cache_effect(cases):
+    """Soft-OK re-check after transport can succeed.
+
+    Missing cached tokens stay None. Isolation is assessed only when that case
+    and its none baseline already passed transport and every cached token is an
+    observed integer. A historical transport failure stays indeterminate.
+    """
+    prepared = []
+    for case in cases:
+        usage = []
+        for row in case.get("cache_usage") or []:
+            tokens = [observed_cached_token(value) for value in row.get("cached_tokens") or ()]
+            usage.append({
+                "trial_id": row.get("trial_id"),
+                "cached_tokens": tokens,
+                "turn_cached_tokens": row.get("turn_cached_tokens"),
+                "fully_observed": len(tokens) == 4 and all(type(value) is int for value in tokens),
+            })
+        prepared.append({**case, "cache_usage": usage})
+    assessments = interpret(prepared)
+    for item, case in zip(assessments, prepared, strict=True):
+        item["reverify"] = "soft_ok" if item["cache_effect_status"] != "indeterminate" else "indeterminate"
+        item["cached_tokens"] = [list(row["cached_tokens"]) for row in case["cache_usage"]]
     return assessments
 
 
@@ -405,14 +452,18 @@ async def run(args):
             except Exception as exc:
                 result.update(counter_observation_status="unavailable", counter_error_type=type(exc).__name__,
                               counter_error=str(exc))
-            report["cache_assessments"] = interpret(report["cases"])
+            report["cache_assessments"] = reverify_cache_effect(report["cases"])
             save(destination, report)
             print(case["scope"], case["mode"], result["transport_status"], flush=True)
     report["final_identity"] = source_identity(manifest["protocol"])
     report["status"] = "completed" if all(case["transport_status"] == "passed" for case in report["cases"]) else "completed_with_failures"
     if report["identity"] != report["final_identity"]:
         report["status"] = "indeterminate_source_changed"
-    report["note"] = "Process completion is separate from cache_effect_status; no TTFT-based cache inference or missing-value substitution."
+    report["note"] = (
+        "Process completion is separate from cache_effect_status; no TTFT-based cache inference "
+        "or missing-value substitution. Soft-OK re-verify assesses isolation only when transport "
+        "already passed and every cached token is an observed integer."
+    )
     report["cache_assessment_status"] = "indeterminate" if any(
         item["cache_effect_status"] == "indeterminate" for item in report["cache_assessments"]
     ) else "observed"

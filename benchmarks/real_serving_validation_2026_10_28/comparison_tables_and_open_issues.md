@@ -224,6 +224,7 @@ SGLang bench 的 loader 使用默认模板估算，实际请求关闭 thinking�
 | 对照适配器 | GuideLLM 隐式 ignore_eos=true 与计划不等价 | 原生 extras 明确 false；两引擎固定 AB/BA 补充完成 |
 | 对照适配器 | 原生整数计数字段的 1 ULP 浮点尾差被拒绝 | 仅校正严格整数尾差；原始文件和失败保留，不填缺失请求 |
 | 对照适配器 | SGLang bench 官方输入字段与逐请求 usage 被要求相等，每引擎 8 组因此标成输入计数未定 | 已知 thinking-on 估算与 thinking-off usage 分列保留，整组不再标成输入计数未定。历史 8160/1180、8529/1212 与本地 8192 不互相改写。由双源完整性单测验证，不改写当时记录的 2986 全套计数 |
+| 对照适配器 | 缓存证据缺口：未上报的 cached_tokens 与已报告的 0 不能混用；协议失败时即使 usage 完整也不能升格为隔离通过 | 缺失或不完整 cached_tokens 保持 indeterminate / unavailable，不用 0 填充。transport 已经成功且两 Trial 逐请求 usage 完整时，Soft-OK 复验正对照与隔离；显式 0 仍是已观测未命中。历史 SGLang Chat 问号表和 vLLM Responses 协议失败结论不改写。vLLM Chat 部署绑定的事后证明限制仍以缓存报告为准 |
 | 上游依赖 | HF CSV 资源句柄告警 | 锁定官方修复 commit，适配维护中的依赖/API；最终测试零警告 |
 
 最终普通全套 2986 passed、50 skipped、2 deselected、0 warning；执行链覆盖率 95.42%。这组软件测试不能替代下面尚未完成的真实环境验收。
@@ -238,7 +239,6 @@ SGLang bench 的 loader 使用默认模板估算，实际请求关闭 thinking�
 | 服务 tokenizer 与本地文件规则不同 | 实测输入 8529、本地目标 8192；SGLang bench 又报 8160 | 服务依赖修复后的同条件确认；原始实测不回写 |
 | Normalization 服务能力/模板限制 | SGLang 最新逐项证据 39 成功、3 服务/模板限制、1 完整图超上下文；vLLM 原单轮 38 成功、4 失败、1 超上下文 | embedding/rerank 对应任务部署、原始消息模板适配、能承载原图的模型上下文；不能说 43/43 全通过 |
 | vLLM Responses 协议矛盾 | HTTP 200 但终止事件与状态不一致，仍严格 ProtocolError；有效 usage 已保留 | 上游协议一致性修复及真实复验，不能靠放宽校验改成成功 |
-| 缓存证据缺口 | SGLang Responses、vLLM Chat 有正对照和隔离观测；SGLang Chat 部分 cached_tokens 缺失，vLLM Responses 协议失败 | 前者完整 usage；后者先解决协议。相应 case 仍 indeterminate，不用缺失充零。vLLM Chat 部署绑定另有事后证明限制，见缓存报告 |
 | Observation 深度与开销 | 两引擎各 45 秒真实监控可用；WSL DCGM 基础 GPU 三字段通过，DCP profiling 不支持 | 需要支持 profiling 的环境；监控开/关同条件性能对照尚未验收 |
 | AgentX 完整图与持续 replay | 安全有限链通过；完整图峰值 149837/252709 超过 32768；持续 replay 双方采样/截止取消与 drain 不同 | 更大上下文与一致 replay 政策后才能比较持续吞吐；短链成功不代表完整图通过 |
 | 高并发、长稳态、尾延迟 | 本次仅 C1/C4、16 请求、两重复 | 固定空闲压测机上的预定同条件验收；不把这批小样本当作 C1000、GPU 饱和或稳定 p99 结论 |
