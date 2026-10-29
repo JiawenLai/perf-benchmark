@@ -179,6 +179,22 @@ def preflight(args) -> dict:
             "workload_manifest_sha256": digest(args.inputs / "manifest.json")}
 
 
+def _integrity_gap(name: str, integrity: object, counts: dict) -> str | None:
+    status = integrity.get("status") if isinstance(integrity, dict) else None
+    if name == "input_tokens" and status == "dual_sourced" and isinstance(integrity, dict):
+        official = integrity.get("native_formal_total")
+        usage = integrity.get("native_request_server_usage_total")
+        template = integrity.get("exact_closed_thinking_template_total")
+        distinct = type(official) is int and type(usage) is int and official != usage
+        template_kept = type(template) is int
+        if distinct and template_kept and counts.get("input_tokens") == official:
+            return None
+        return f"native metric integrity {name}: dual_sourced must keep the official field, server usage, and closed-thinking template as separate totals"
+    if status != "matched":
+        return f"native metric integrity {name}: {status}; formal values retained"
+    return None
+
+
 def assess_measurement(tool: str, directory: Path, view: dict, expected: int) -> dict:
     data = canonical(view)
     counts = data["counts"]
@@ -210,8 +226,9 @@ def assess_measurement(tool: str, directory: Path, view: dict, expected: int) ->
         if metric.get("availability") == "unavailable" or not isinstance(value, (int, float)) or not math.isfinite(value):
             missing.append(f"native metric {name} unavailable")
     for name, integrity in view.get("metric_integrity", {}).items():
-        if integrity["status"] != "matched":
-            missing.append(f"native metric integrity {name}: {integrity['status']}; formal values retained")
+        gap = _integrity_gap(name, integrity, counts)
+        if gap:
+            missing.append(gap)
     paths = []
     if tool == "ours":
         paths.append(directory / "results.sqlite")

@@ -85,6 +85,50 @@ def prepare(args) -> tuple[list[str], list[str]]:
     return native_argv, prompts
 
 
+def input_token_integrity(native_total: int, records: list[dict]) -> dict:
+    """Keep the official native input field beside server usage and the local template.
+
+    SGLang's OpenAI loader estimates ``prompt_len`` with the default thinking-on
+    template. Requests in this matrix disable thinking, and ``output.prompt_len``
+    is then the service usage. Those are two reported totals. The closed-thinking
+    template total is a third source. None of them replaces another.
+    """
+    successful = [record for record in records if record["output"]["success"]]
+    observed = sum(record["output"]["prompt_len"] for record in successful) if successful else None
+    expected = sum(record["expected_prompt_tokens"] for record in successful) if successful else None
+    loader = sum(record["native_initial_prompt_tokens"] for record in successful) if successful else None
+    overwritten = bool(successful) and all(
+        record["output"]["prompt_len"] != record["native_initial_prompt_tokens"] for record in successful)
+    if observed is None:
+        status = "unavailable"
+        reason = "No successful request retained a prompt length. The official aggregate is unchanged and usage is not invented."
+    elif native_total == observed == expected:
+        status = "matched"
+        reason = "Official aggregate, per-request server usage, and the closed-thinking template total are the same number."
+    elif loader is not None and native_total == loader and observed != native_total and overwritten:
+        status = "dual_sourced"
+        reason = (
+            "Official OpenAI dataset loader estimates prompt_len with the default thinking-on template; "
+            "requests disable thinking and per-request output.prompt_len is server usage. "
+            "The official aggregate stays the native field. Usage and the closed-thinking template stay separate. "
+            "This known split does not make the input count indeterminate."
+        )
+    else:
+        status = "mismatch"
+        reason = (
+            "Input totals disagree outside the known loader-estimate versus server-usage split. "
+            "The official aggregate is preserved unchanged."
+        )
+    return {
+        "status": status,
+        "native_formal_total": native_total,
+        "loader_estimate_total": loader,
+        "native_request_server_usage_total": observed,
+        "exact_closed_thinking_template_total": expected,
+        "reason": reason,
+    }
+
+
 def normalize(directory: Path, records: list[dict]) -> dict:
     path = directory / "native-result.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
@@ -115,18 +159,18 @@ def normalize(directory: Path, records: list[dict]) -> dict:
                               "native_statistics": statistics, "definition": definition,
                               "window": {"kind": "native_benchmark_duration", "duration_seconds": native["duration"]}}
     successful_records = [record for record in records if record["output"]["success"]]
-    observed_input = sum(record["output"]["prompt_len"] for record in successful_records) if successful_records else None
-    expected_input = sum(record["expected_prompt_tokens"] for record in successful_records) if successful_records else None
+    integrity = input_token_integrity(native["total_input_tokens"], records)
     return {"tool": "sglang", "counts": {
         "submitted": len(records), "succeeded": succeeded, "failed": len(records) - succeeded,
         "input_tokens": native["total_input_tokens"], "output_tokens": native["total_output_tokens"]},
+        "input_token_sources": {
+            "official_native_field": integrity["native_formal_total"],
+            "server_usage": integrity["native_request_server_usage_total"],
+            "closed_thinking_template": integrity["exact_closed_thinking_template_total"],
+        },
         "metrics": metrics, "unavailable": unavailable,
         "raw": {"native_report": str(path), "request_records": str(directory / "request_outputs.json")},
-        "metric_integrity": {"input_tokens": {
-            "status": "unavailable" if observed_input is None else "matched" if native["total_input_tokens"] == observed_input == expected_input else "mismatch",
-            "native_formal_total": native["total_input_tokens"],
-            "native_request_server_usage_total": observed_input, "exact_closed_thinking_template_total": expected_input,
-            "reason": "Official OpenAI dataset loader estimates prompt_len with default thinking template, while requests explicitly disable thinking; official aggregate uses dataset estimates, per-request output.prompt_len uses server usage. Formal aggregate is preserved unchanged."}},
+        "metric_integrity": {"input_tokens": integrity},
         "usage_validation": {
             "prompt_counts_match_exact_template": all(record["output"]["prompt_len"] == record["expected_prompt_tokens"]
                                                        for record in successful_records) if successful_records else None,

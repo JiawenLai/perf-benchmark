@@ -55,7 +55,7 @@
 
 离线 `finalize.py` 后审必须显式提供 `--source-patch` 指向本轮实际测试过的源码快照，不从引擎名猜测。原七工具与修正后的双工具补充使用不同快照，不能把旧 SGLang/vLLM 开跑文件借用为新补充来源。
 
-`report.json` 保留每个 case 独立条目，不合并重复 Trial。`process_status` 记录退出结果；`measurement_status` 独立检查原生提交/成功/失败数、额外 incomplete/cancelled、必需指标和原生结果文件。缺失计数或指标为 indeterminate，失败或请求不足不能标为 passed。`normalized_view` 是派生视图；`native_result_sources` 单独保存原生文件路径、大小和 SHA256。未导出的 incomplete/cancelled 不补零；完整成功必须由原生 submitted=succeeded=16、failed=0 建立，原生额外终态计数若导出则还需为零。
+`report.json` 保留每个 case 独立条目，不合并重复 Trial。`process_status` 记录退出结果；`measurement_status` 独立检查原生提交/成功/失败数、额外 incomplete/cancelled、必需指标和原生结果文件。缺失计数或指标为 indeterminate，失败或请求不足不能标为 passed。SGLang bench 的 `metric_integrity.input_tokens.status` 为 `dual_sourced` 时，官方 `total_input_tokens`、逐请求 usage 和关闭 thinking 的模板合计同时保留；这个已知分叉本身不把 case 标成 indeterminate，也不把三个数写成同一个。`normalized_view` 是派生视图；`native_result_sources` 单独保存原生文件路径、大小和 SHA256。未导出的 incomplete/cancelled 不补零；完整成功必须由原生 submitted=succeeded=16、failed=0 建立，原生额外终态计数若导出则还需为零。
 
 每个 case 保存 stdout、stderr、工具自己的命令与原生结果；perf-benchmark 使用 SQLiteResultReader 的 `overall` Trial 正式指标，保留 SQLite/Parquet。SGLang 原始 JSONL 与原始 RequestFuncOutput 对象均保留；每请求对象只在原生请求结束后追加引用，模板计数、hash、序列化均在正式 benchmark 计时外进行。
 
