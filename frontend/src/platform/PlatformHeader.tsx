@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import DemoStatus, { isDemo } from "./DemoStatus";
+import brandMark from "./brand-mark.svg";
 import {
   ArrowUpRightIcon,
   ListIcon,
@@ -63,7 +64,13 @@ export default function PlatformHeader() {
             aria-label="perf-benchmark 平台概览"
             className="platform-brand lp:flex lp:items-center lp:gap-3"
           >
-            <span className="platform-mark">p/</span>
+            <img
+              className="platform-mark"
+              src={brandMark}
+              alt=""
+              width={32}
+              height={32}
+            />
             <span className="lp:text-base lp:font-semibold lp:tracking-tight">
               perf-benchmark
               {isDemo() && <span className="platform-demo-badge">模拟</span>}
@@ -115,9 +122,13 @@ export default function PlatformHeader() {
             to="/dashboard"
             onClick={() => menu.current?.close()}
           >
-            <span className="platform-mark" aria-hidden="true">
-              p/
-            </span>
+            <img
+              className="platform-mark"
+              src={brandMark}
+              alt=""
+              width={32}
+              height={32}
+            />
             <span>perf-benchmark</span>
           </Link>
           <button

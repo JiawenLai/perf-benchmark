@@ -185,10 +185,6 @@ html:has(.cobalt-platform) {
 .cobalt-platform .platform-header {
   background: var(--wb-bg);
 }
-.cobalt-platform .platform-mark {
-  border-radius: 4px;
-  color: #fff;
-}
 .cobalt-platform .platform-cta {
   min-height: 48px;
   border: 1px solid var(--wb-accent-hover);

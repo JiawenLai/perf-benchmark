@@ -124,14 +124,8 @@ html:has(.platform-page, .workbench-page) {
 .platform-mark {
   width: 32px;
   height: 32px;
-  display: grid;
-  place-items: center;
-  background: var(--wb-accent);
-  color: var(--wb-bg);
-  font-weight: 700;
-  font-size: 20px;
-  border-radius: 8px;
-  letter-spacing: -2px;
+  display: block;
+  flex-shrink: 0;
 }
 .platform-eyebrow {
   margin: 0 0 24px;
