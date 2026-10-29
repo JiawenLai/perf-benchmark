@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1 and RS-3
+# Real-serving open-issues map — RS-1, RS-3, and RS-9
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. Sibling rows are not copied and are not work on either card.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. Sibling rows are not copied and are not work on these cards.
 
 ## RS-1 — cross-tool TTFT
 
@@ -29,4 +29,19 @@ One SGLang random C1 R1 AISBench run stopped without a final report. The publish
 
 CLEAR for this row is a single-case wait-point label, or an honest not-reproduced / offline Soft-OK. It is not a fleet ranking. RS-1 being done does not close RS-3. RS-2 and #97 are not this stall.
 
-Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-9, RS-10, RS-11, RS-12, embedding/rerank.
+## RS-9 — Observation depth / DCP profiling / overhead contrast
+
+Both engines had a real monitoring link for about 45 seconds on one Windows WDDM/WSL2 host. WSL DCGM basic GPU three fields passed. DCP profiling is unsupported on that environment. Observation on/off same-condition performance contrast is not accepted. Link-up is not DCP support and is not zero overhead. One environment is not a fleet. The kept published summary is: WSL DCGM 三字段 OK；DCP profiling 不支持；监控开/关同条件未验收.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (section “仍未解决或尚未验收”, row “Observation 深度与开销”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `sglang_observation_cache_findings.md`, `observation.md` |
+| Lock | `researchy/ac-lock-2026-10-29-rs9-observation-dcp-overhead.md` |
+| Notion | https://app.notion.com/p/40891aaf20ca81209a0ac75fed8d4550 |
+| Epic | https://app.notion.com/p/40891aaf20ca819a9cbff4c1afdb0550 |
+| Wave-2 | Eng order 3rd, after #104 RS-1 and #105 RS-3 |
+
+CLEAR for this row is DCP capability honesty plus Observation on/off overhead honesty. The documented WSL host is Soft-OK as `unsupported on WSL`, with a pointer at a required profiling-capable host and no DCP samples or durations. RS-1 and RS-3 being done does not close RS-9. Alloy metric rename stays out.
+
+Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-10, RS-11, RS-12, embedding/rerank.
