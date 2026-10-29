@@ -4,7 +4,14 @@
 
 矩阵和结果图上的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板里由 Prometheus `histogram_quantile` 得到的分位数是估算，可以和 SQLite 不一致。禁止把面板分位数当作验收或门禁。
 
-标准 Docker 部署统一使用 `http://127.0.0.1:8088/#/runs`。工作台采用黑色终端风格的 Desk 布局：中央切换测试过程多指标监控与结果主图，下方为更多过程指标、请求 Top 5 和资源监控摘要。运行中默认现场，已完成、失败或取消默认结果；完整结果、请求与 Trace、监控诊断各有独立页面。Grafana 仅在完整诊断页内嵌。
+标准 Docker 部署使用 `http://127.0.0.1:8088/`，默认进入 `#/dashboard` 平台概览；首页提供清楚标注的合成图表演示，以及启动测试、测试中心和结果对比入口，详见[平台首页](platform-dashboard.md)。测试中心仍可直接访问 `http://127.0.0.1:8088/#/runs`。工作台采用深色 Desk 布局：结果页先展示统计范围、完整性与关键结果，再下钻到阶段、趋势和请求明细。运行中默认现场，已完成、失败或取消默认结果；完整结果、请求与 Trace、监控诊断各有独立页面。Grafana 仅在完整诊断页内嵌。
+
+平台默认进入 Cobalt 概览首页，使用浅色背景、钴蓝强调色和流动名词；首页内容统一由 `frontend/src/platform/homepage.config.json` 配置，详见[首页内容配置](homepage-content.md)。测试中心、启动、对比与详情保留深色工作台，共享顶部导航、移动菜单及面板、表格和控件规范。正式结果始终由 ResultReader 提供，首页图表明确标记为合成演示。
+
+关键结果直接读取所选 Run 或 Trial、所选统计窗口中的 `workload_rps.value` 与
+`e2e/ttft/tpot.p99`。不合并 Trial，也不从其他范围借数；未记录和不可用原因保持可见，零值正常显示。
+失败使用错误提示，取消使用警示提示，运行中结果标为未最终确定。结果视图的阶段默认收紧，
+故障状态仍醒目；键盘或点击可展开原始阶段事实。正文采用中文无衬线字形，数字与标识保留等宽显示。
 
 ## 本地启动
 
@@ -32,6 +39,13 @@ uv run perf-benchmark results serve --root /absolute/results \
 ```
 
 此时 `GET /api/workbench` 的 `control_enabled` 为 true。`#/control` 列出 config-root 下已有的 `.yaml` / `.yml`（含子目录）。选择一项后，「启动测试」发送同源 `POST /api/control/start`，正文只有 `{"config":"<相对路径>"}`。服务用当前解释器执行 `python -m perf_benchmark run <该文件> --output-database <结果根>/<进程句柄>.sqlite`，每次写入独立 SQLite，不沿用 YAML 里原来的 saver 路径。
+
+选择配置后先通过 `GET /api/control/config?name=<相对路径>` 读取只读摘要，显示所选 YAML
+显式声明的模型、协议、数据集与负载设置。摘要通过固定字段白名单投影，不返回原始 YAML、
+端点、headers、API key、请求正文或 tokenizer 路径；凭据形态的展示字段不输出。
+路径必须是 config-root 内已有的 YAML，拒绝越界与指向外部的符号链接。摘要在线程中读取，
+解析失败只返回固定原因，不回显源文件内容。读取失败或未读完时网页不能启动该配置。
+页面主流程显示等待结果及结果入口，进程编号和退出码收在启动详情里，进程退出不等于测试成功。
 
 未提供 `--config-root` 时不注册 `/api/control/*`，`control_enabled` 为 false。`#/control` 标题为「当前为只读查看」，不渲染启动或取消，也不把只读服务说成可以开跑。
 
@@ -138,6 +152,13 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 Grafana 设置 `root_url=<公开 origin>/grafana/`、`serve_from_sub_path=true`、`allow_embedding=true`，保留原账号登录，不启用 anonymous 或放宽 Cookie SameSite。网关返回 `X-Frame-Options: SAMEORIGIN` 与 `frame-ancestors 'self'`，只允许同源工作台内嵌。固定看板的顶层静态导航使用 `/grafana` 前缀，表格与字段数据链接保留原始表达式，由 Grafana 原生处理子路径；所有固定导航保持在 iframe 内。查询和测量设置不变，不增加工作台回链或新标签页。Grafana 3000 只对 Docker 网络开放，管理员也从统一 `/grafana/` 入口登录。
 
 ## 构建、分发和验证
+
+正式比较在至少选择两个测试后显示设置。指标、统计项和窗口从
+`GET /api/runs/{id}/comparison-options?window=overall&trial=<可选 Trial ID>` 取得，
+可选条件复用 Standard Metrics 正式比较的条件目录。接口仅投影持久化指标的名称、单位、可用性与原因，
+不重算指标，也不返回条件值。页面以选择器和条件复选框写入原有 URL 标识；每个比较窗口按所选身份读取。
+未记录的 URL 选择明确标记，不静默换成其他指标。正式判定仍由 `POST /api/compare` 执行，
+勾选允许变化不会消除条件未知、数据不可用或负载资格不足。
 
 ```bash
 sh scripts/build-release.sh --out-dir dist

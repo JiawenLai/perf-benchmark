@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -230,7 +231,9 @@ function setup(url: string, rejectRun = "") {
           { status: 200 },
         );
       }
-      const match = url.pathname.match(/\/runs\/(\w+)\/(trials|metrics)/);
+      const match = url.pathname.match(
+        /\/runs\/(\w+)\/(trials|metrics|comparison-options)/,
+      );
       if (!match) throw new Error("unexpected URL " + url);
       if (match[1] === rejectRun)
         return new Response(JSON.stringify({ reason: "missing" }), {
@@ -240,6 +243,14 @@ function setup(url: string, rejectRun = "") {
         ...runs[0],
         id: "c",
       };
+      if (match[2] === "comparison-options")
+        return new Response(
+          JSON.stringify({
+            items: run.metrics,
+            windows: [{ window: "overall" }, { window: "hold" }],
+            conditions: [{ name: "model", status: "observed" }],
+          }),
+        );
       return new Response(
         JSON.stringify({
           items: match[2] === "trials" ? run.trials : run.metrics,
@@ -266,6 +277,23 @@ function setup(url: string, rejectRun = "") {
 }
 
 describe("comparison workspace", () => {
+  it("rejects a malformed URL threshold instead of submitting it as an unset limit", async () => {
+    const rules = encodeURIComponent(
+      JSON.stringify([
+        {
+          metric: "e2e",
+          statistic: "p99",
+          window: "overall",
+          direction: "lower",
+          threshold: "not-a-number",
+        },
+      ]),
+    );
+    const { posts } = setup("/compare?runs=a,b&rules=" + rules);
+    await screen.findByText(/比较设置无法读取/);
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    expect(posts).toHaveLength(0);
+  });
   it.each([
     [
       "基准结果测试任务",
@@ -304,6 +332,15 @@ describe("comparison workspace", () => {
       expect(
         (screen.getByLabelText(retainedLabel) as HTMLSelectElement).value,
       ).toBe(retainedId);
+      await waitFor(() =>
+        expect(
+          (
+            screen.getByRole("button", {
+              name: "比较结果",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false),
+      );
       fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]).toMatchObject({
@@ -318,17 +355,25 @@ describe("comparison workspace", () => {
       expect(Object.values(specification)).not.toContain(oldTrial);
     },
   );
-  it("loads exactly two final-result resources per selected Run and submits one explicit pair", async () => {
+  it("loads final results and bounded option catalogs without time series and submits one explicit pair", async () => {
     const { calls, posts } = setup(
       "/compare?runs=a,b&baseline_trial=a1&candidate_trial=b1",
     );
     await screen.findByTestId("multi-chart");
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     expect(calls.sort()).toEqual(
       [
         "/api/runs/a/metrics?window=overall",
         "/api/runs/a/trials",
         "/api/runs/b/metrics?window=overall",
         "/api/runs/b/trials",
+        "/api/runs/a/comparison-options?window=overall&trial=a1",
+        "/api/runs/b/comparison-options?window=overall&trial=b1",
       ].sort(),
     );
     fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
@@ -364,7 +409,7 @@ describe("comparison workspace", () => {
       (screen.getByLabelText("待比较结果测试任务") as HTMLSelectElement).value,
     ).toBe("c");
     await waitFor(() =>
-      expect(calls.filter((url) => url.includes("/c/"))).toHaveLength(2),
+      expect(calls.filter((url) => url.includes("/c/"))).toHaveLength(3),
     );
     expect(calls.some((url) => url.includes("series"))).toBe(false);
   });
@@ -376,5 +421,57 @@ describe("comparison workspace", () => {
       (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+  it("selects recorded metric, statistic and window identifiers and keeps explicit allowed changes", async () => {
+    const { calls, posts } = setup(
+      "/compare?runs=a,b&baseline_trial=a1&candidate_trial=b1",
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    const rule = screen.getByRole("group", { name: "比较指标 1" });
+    fireEvent.change(within(rule).getByRole("combobox", { name: "指标" }), {
+      target: { value: "ttft" },
+    });
+    expect(
+      (
+        within(rule).getByRole("combobox", {
+          name: "统计值",
+        }) as HTMLSelectElement
+      ).value,
+    ).toBe("p90");
+    fireEvent.change(within(rule).getByRole("combobox", { name: "统计时段" }), {
+      target: { value: "hold" },
+    });
+    fireEvent.click(screen.getByText(/允许变化的测试条件/));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "模型" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      specification: {
+        allowed_changes: ["model"],
+        metrics: [{ metric: "ttft", statistic: "p90", window: "hold" }],
+      },
+    });
+    expect(
+      calls.filter((url) => url.includes("comparison-options?window=hold")),
+    ).toHaveLength(2);
+    expect(
+      await screen.findByText(/测试条件尚未满足直接比较要求/),
+    ).toBeTruthy();
+  });
+  it("asks for selection before presenting comparison configuration", () => {
+    setup("/compare");
+    expect(screen.queryByRole("group", { name: "比较指标 1" })).toBeNull();
+    expect(screen.getByText(/先选择至少两个测试/)).toBeTruthy();
   });
 });

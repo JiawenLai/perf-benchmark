@@ -30,6 +30,12 @@ function renderControl(settings?: Settings) {
     if (String(url).endsWith("/api/control/configs")) {
       return json({ configs: ["nested/run.yaml"] });
     }
+    if (url.pathname === "/api/control/config") {
+      return json({
+        config: url.searchParams.get("name"),
+        items: [{ field: "model", value: "preview-model" }],
+      });
+    }
     if (String(url).endsWith("/api/control/start")) {
       return json({ id: "handle-new" });
     }
@@ -77,8 +83,10 @@ it("shows read-only copy and does not call the control API without config-root",
   expect(
     screen.getByRole("heading", { name: "当前为只读查看" }),
   ).toBeInTheDocument();
-  expect(screen.getByText(/不能从这里开跑/)).toBeInTheDocument();
-  expect(screen.getByText(/即使可写也不会启动测试/)).toBeInTheDocument();
+  expect(screen.getByText(/无法在此启动或取消测试/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/联系管理员添加测试配置并开放启动功能/),
+  ).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "启动测试" }),
   ).not.toBeInTheDocument();
@@ -107,7 +115,7 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   });
   expect(screen.getByText(/关闭网页仍会继续运行/)).toBeInTheDocument();
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  expect(screen.getByText(/id 是进程句柄/)).toBeInTheDocument();
+  expect(screen.getByText(/id 是进程句柄/)).not.toBeVisible();
   const result = screen.getByRole("link", { name: "查看测试结果" });
   expect(result).toHaveAttribute("href", "#/runs/run-2");
   expect(screen.getAllByRole("link", { name: "查看测试结果" })).toHaveLength(1);
@@ -118,8 +126,12 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
   });
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
-  await screen.findByText(/返回的 id 是进程句柄/);
+  await screen.findByText(/启动请求已受理/);
   expect(posted(fetch, "/api/control/start")).toEqual({
     config: "nested/run.yaml",
   });
@@ -135,6 +147,11 @@ it("shows the server reason and does not claim success when start is refused", a
       });
     if (path.endsWith("/api/control/configs"))
       return json({ configs: ["run.yaml"] });
+    if (url.pathname === "/api/control/config")
+      return json({
+        config: "run.yaml",
+        items: [{ field: "model", value: "preview-model" }],
+      });
     if (path.endsWith("/api/control/jobs")) return json({ jobs: [] });
     if (path.endsWith("/api/control/start")) {
       return new Response("result root is not writable", { status: 400 });
@@ -157,12 +174,16 @@ it("shows the server reason and does not claim success when start is refused", a
   fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "run.yaml" },
   });
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "结果目录不可写，测试没有启动。",
   );
   expect(screen.getByText("result root is not writable")).toBeInTheDocument();
-  expect(screen.queryByText(/启动请求已处理/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/启动请求已受理/)).not.toBeInTheDocument();
 });
 
 function posted(fetch: ReturnType<typeof vi.fn>, path: string) {

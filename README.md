@@ -14,6 +14,8 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 [React + Plotly 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
 
+默认首页为 `http://127.0.0.1:8088/#/dashboard`，提供测试入口、Stage 职责流水线与明确标注的图表示例。[首页文案与流动名词](docs/homepage-content.md)统一由 `frontend/src/platform/homepage.config.json` 配置。
+
 [同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 2026-10-13 的页面启动、刷新、比较、取消与客户端 Trace。当前从零路径以本节和用户手册为准。
 
 **Path A** 的最短本机自检：

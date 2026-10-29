@@ -55,7 +55,7 @@ class RunControl:
             raise ValueError("config root is not readable") from None
         return sorted(str(path.relative_to(self.config_root)) for path in paths)
 
-    async def start(self, name):
+    def config_path(self, name):
         try:
             path = (self.config_root / name).resolve(strict=True)
         except FileNotFoundError:
@@ -63,6 +63,10 @@ class RunControl:
         if (not path.is_file() or not path.is_relative_to(self.config_root)
                 or path.suffix not in {".yaml", ".yml"}):
             raise ValueError("select an existing YAML inside config root")
+        return path
+
+    async def start(self, name):
+        path = self.config_path(name)
         require_writable(self.result_root)
         async with self.lock:
             while len(self.jobs) >= self.limit:
@@ -118,7 +122,16 @@ async def endpoint(request):
     control = request.app[CONTROL]
     action = request.match_info["action"]
     if request.method == "GET":
-        value = {"configs": await asyncio.to_thread(control.configs)} if action == "configs" else {"jobs": control.status()}
+        if action == "config":
+            from .control_config import config_summary
+
+            if set(request.query) != {"name"} or not request.query["name"]:
+                raise ValueError("config summary requires config filename")
+            def preview():
+                return {"config": request.query["name"], **config_summary(control.config_path(request.query["name"]))}
+            value = await asyncio.to_thread(preview)
+        else:
+            value = {"configs": await asyncio.to_thread(control.configs)} if action == "configs" else {"jobs": control.status()}
         if action == "jobs":
             from .results.service import SERVICE
             service = request.app[SERVICE]
@@ -127,6 +140,12 @@ async def endpoint(request):
                     try:
                         reader = service.catalog.plugin.open_reader(path)
                         ids = reader.run_ids()
+                        # Publish a link only after its identity is discoverable
+                        # by the results API, including within the catalog TTL.
+                        if len(ids) == 1 and ids[0] not in service.catalog.locations:
+                            service.catalog.refresh(force=True)
+                        if len(ids) == 1 and ids[0] not in service.catalog.locations:
+                            return None
                         return ids[0] if len(ids) == 1 else None
                     except (OSError, ValueError, RuntimeError, sqlite3.Error):
                         return None  # Saver has not published a readable identity yet.
@@ -148,7 +167,7 @@ async def endpoint(request):
 
 def add_routes(app, config_root, result_root):
     app[CONTROL] = RunControl(config_root, result_root)
-    app.router.add_get("/api/control/{action:configs|jobs}", endpoint)
+    app.router.add_get("/api/control/{action:configs|config|jobs}", endpoint)
     app.router.add_post("/api/control/{action:start|cancel}", endpoint)
     async def cleanup(app):
         await app[CONTROL].close()

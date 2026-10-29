@@ -9,7 +9,8 @@ import yaml
 from perf_benchmark.app.results import create_app
 
 
-async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_path, tokenizer_path):
+async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_path, tokenizer_path, monkeypatch):
+    monkeypatch.setattr('perf_benchmark.app.results.service.monotonic', lambda: 100.0)
     received, release = asyncio.Event(), asyncio.Event()
     async def completion(request):
         received.set()
@@ -37,6 +38,8 @@ async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_p
             'exporter': {}}}
         (config_root / 'run.yaml').write_text(yaml.safe_dump(config))
         async with TestClient(TestServer(create_app(result_root, config_root=config_root))) as client:
+            # A cached empty catalog must not make the newly published link 404.
+            assert (await (await client.get('/api/runs')).json())['total'] == 0
             started = await client.post('/api/control/start', json={'config': 'run.yaml'})
             assert started.status == 200
             handle = (await started.json())['id']

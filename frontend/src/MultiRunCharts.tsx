@@ -12,6 +12,7 @@ import {
 } from "./result-dashboard-model";
 import { multiRunChart, type ComparedRun } from "./multi-run-model";
 import "./multi-run.css";
+import MetricPicker from "./MetricPicker";
 
 const AXES: Exclude<LoadAxis, "trial">[] = [
   "concurrency",
@@ -117,21 +118,12 @@ export default function MultiRunCharts({ runs }: { runs: ComparedRun[] }) {
             ))}
           </select>
         </label>
-        <label>
-          指标
-          <select
-            aria-label="对照图指标"
-            value={metric}
-            disabled={!metrics.length}
-            onChange={(e) => setMetric(e.target.value)}
-          >
-            {metrics.map((key) => (
-              <option key={key} value={key}>
-                {metricLabel(key)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <MetricPicker
+          ariaLabel="对照图指标"
+          value={metric}
+          options={metrics}
+          onChange={setMetric}
+        />
         <label>
           统计值
           <select

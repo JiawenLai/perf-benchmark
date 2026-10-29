@@ -367,7 +367,9 @@ describe("truthful empty chart presentation", () => {
 
     view.rerender(scene([{ ...trials[0], name: "更新轮次" }], 3));
     expect(graphRenders.length).toBeGreaterThan(count);
-    for (const graph of view.container.querySelectorAll('.scene-monitor-card [data-testid="plotly-graph"]')) {
+    for (const graph of view.container.querySelectorAll(
+      '.scene-monitor-card [data-testid="plotly-graph"]',
+    )) {
       expect(JSON.parse(graph.textContent!)[0].name).toContain("更新轮次");
     }
     view.unmount();

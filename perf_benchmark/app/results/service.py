@@ -28,9 +28,9 @@ class Catalog:
         self.rows = ()
         self.errors = ()
 
-    def refresh(self):
+    def refresh(self, *, force=False):
         with self.lock:
-            if monotonic() - self.refreshed < 5:
+            if not force and monotonic() - self.refreshed < 5:
                 return
             locations, rows, errors = {}, [], []
             seen = set()

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import CopyButton from "../CopyButton";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   grafanaLink,
@@ -229,11 +230,7 @@ function Detail({
                   数据来源记录：
                   {text(row.source_record)}。
                 </p>
-                <button
-                  onClick={() => void navigator.clipboard.writeText(turn)}
-                >
-                  复制请求 ID
-                </button>
+                <CopyButton key={turn} value={turn} label="复制请求 ID" />
                 <Json value={{ request: row, metrics: detail.data?.metrics }} />
               </details>
             </>
@@ -485,7 +482,7 @@ export default function Requests({ settings }: { settings?: Settings }) {
             value={size}
             onChange={(e) => change("page_size", e.target.value)}
           >
-            {[50, 100, 250, 1000].map((n) => (
+            {[10, 25, 50, 100, 250, 1000].map((n) => (
               <option key={n}>{n}</option>
             ))}
           </select>

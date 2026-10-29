@@ -10,7 +10,7 @@
   gap: 24px;
   border: 1px solid var(--wb-line);
   background: var(--wb-surface);
-  padding: 9px 14px;
+  padding: 8px 16px;
   min-height: 68px;
 }
 .desk-identity {
@@ -19,13 +19,13 @@
 .desk-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-top: 4px;
   min-width: 0;
 }
 .desk-title h1 {
-  font-size: clamp(14px, 1.45vw, 21px);
-  line-height: 1.2;
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 700;
   letter-spacing: -0.7px;
   margin: 0;
@@ -34,13 +34,15 @@
   white-space: nowrap;
 }
 .desk-title .state {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   white-space: nowrap;
 }
 .desk-run-totals {
   display: flex;
-  gap: 28px;
-  font-size: 11px;
+  gap: 32px;
+  font-size: 12px;
+  line-height: 16px;
   letter-spacing: 0;
   color: var(--wb-muted);
 }
@@ -52,9 +54,9 @@
 }
 .desk-run-totals strong {
   color: var(--wb-ink);
-  font-size: 25px;
+  font-size: 24px;
   line-height: 1;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -1px;
 }
 .desk-total-success strong {
@@ -70,41 +72,50 @@
   flex-shrink: 0;
 }
 .desk-header-actions button {
-  min-height: 34px;
-  padding: 6px 10px;
+  min-height: 40px;
+  padding: 8px 12px;
   font-size: 12px;
+  line-height: 16px;
 }
 .desk-header-actions .run-task-actions > summary {
-  min-height: 34px;
-  padding-block: 7px;
+  min-height: 40px;
+  padding-block: 8px;
   font-size: 12px;
+  line-height: 16px;
 }
 .desk-header .run-breadcrumb {
   font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
-  gap: 9px;
+  gap: 8px;
 }
 .desk-header .run-breadcrumb > span:last-of-type {
   color: var(--wb-danger);
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: 1px;
 }
 .desk-header .run-switcher-trigger {
-  min-height: 34px;
+  min-height: 40px;
   max-width: 280px;
-  padding: 6px 9px;
+  padding: 8px 8px;
   font-size: 12px;
+  line-height: 16px;
 }
 .desk-main {
   min-width: 0;
   border: 1px solid var(--wb-line);
   background: var(--wb-surface);
 }
+#run-stage-panel > .result-summary {
+  border: 0;
+  border-bottom: 1px solid var(--wb-line);
+  border-radius: 0;
+}
 .desk-section-head {
   display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 5px 12px;
+  gap: 24px;
+  padding: 4px 12px;
   min-height: 38px;
   border-bottom: 1px solid var(--wb-line);
 }
@@ -114,12 +125,14 @@
   gap: 8px;
 }
 .desk-section-head h2 {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   letter-spacing: 1.2px;
   margin: 0;
 }
 .desk-section-index {
-  font-size: 9px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 .desk-stage-tabs {
@@ -129,9 +142,10 @@
 .desk-stage-tabs button {
   border: 0;
   color: var(--wb-muted);
-  padding: 6px 12px;
-  font-size: 13px;
-  min-height: 34px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  min-height: 40px;
 }
 .desk-stage-tabs button[aria-selected="true"] {
   color: var(--wb-accent);
@@ -142,6 +156,7 @@
   margin-left: auto;
   white-space: nowrap;
   font-size: 12px;
+  line-height: 16px;
 }
 .desk-head-scope {
   display: flex;
@@ -156,20 +171,23 @@
   gap: 8px;
   color: var(--wb-muted);
   font-size: 12px;
+  line-height: 16px;
   white-space: nowrap;
 }
 .desk-head-scope select {
-  min-height: 34px;
+  min-height: 40px;
   margin-top: 0;
-  padding: 6px 8px;
+  padding: 8px 8px;
   font-size: 12px;
+  line-height: 16px;
 }
 .desk-head-scope .run-metric-controls > .state {
   margin-bottom: 0;
 }
 .desk-head-scope .updated {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .desk-activity {
   height: 230px;
@@ -180,14 +198,16 @@
 }
 .desk-activity > .desk-panel-heading {
   min-height: 29px;
-  padding: 5px 10px;
+  padding: 4px 12px;
 }
 .desk-activity > .desk-panel-heading h2 {
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
   letter-spacing: 1px;
 }
 .desk-activity > .desk-panel-heading span {
-  font-size: 9px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 .desk-activity .plot {
@@ -195,7 +215,8 @@
   padding: 0;
 }
 .desk-back {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .desk-detail-filter {
   border: 1px solid var(--wb-line);
@@ -203,7 +224,7 @@
   background: var(--wb-surface);
 }
 .desk-detail-filter .toolbar {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .desk-full-diagnostics {
   min-width: 0;
@@ -233,40 +254,32 @@
 @media (max-width: 900px) {
   .desk-header {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 14px;
+    gap: 8px 16px;
   }
   .desk-header-actions {
     grid-column: 1 / -1;
     justify-content: flex-end;
   }
   .desk-run-totals {
-    gap: 14px;
+    gap: 16px;
   }
   .desk-run-totals strong {
-    font-size: 21px;
+    font-size: 20px;
+    line-height: 28px;
   }
 }
 @media (max-width: 600px) {
-  .shell-run .sidebar {
-    padding: 0 10px;
-    height: 44px;
-  }
-  .shell-run .brand > span:last-child {
-    display: none;
-  }
-  .shell-run main {
-    padding: 8px 9px 20px;
-  }
   .desk-header {
-    padding: 9px;
+    padding: 8px;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 8px;
+    gap: 8px 8px;
   }
   .desk-identity {
     grid-column: 1 / -1;
   }
   .desk-title h1 {
-    font-size: 15px;
+    font-size: 14px;
+    line-height: 20px;
   }
   .desk-header .run-breadcrumb:has(.run-switcher) {
     flex-direction: row;
@@ -282,7 +295,7 @@
     max-width: 100%;
   }
   .desk-run-totals {
-    gap: 10px;
+    gap: 12px;
     grid-row: 2;
   }
   .desk-header-actions {
@@ -299,7 +312,7 @@
   }
   .desk-header-actions .run-task-actions > summary {
     min-height: 40px;
-    padding-block: 10px;
+    padding-block: 12px;
   }
   .desk-section-head {
     display: grid;
@@ -312,7 +325,7 @@
   }
   .desk-stage-tabs button {
     min-height: 40px;
-    padding: 8px 6px;
+    padding: 8px 8px;
   }
   .desk-more {
     display: flex;
@@ -327,7 +340,7 @@
     grid-column: 1 / -1;
     margin-left: 0;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 4px 12px;
   }
   .desk-head-scope .run-metric-controls {
     flex: 1;

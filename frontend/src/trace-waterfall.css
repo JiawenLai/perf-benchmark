@@ -1,9 +1,9 @@
 .trace-waterfall {
   --trace-name-width: 176px;
-  --trace-wait: #a2b1ff;
-  --trace-output: #58c6ba;
-  --trace-diagnostic: #7eacd9;
-  --trace-finish: #c0a3df;
+  --trace-wait: var(--wb-chart-violet);
+  --trace-output: var(--wb-chart-teal);
+  --trace-diagnostic: var(--wb-chart-blue);
+  --trace-finish: var(--wb-chart-lilac);
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-control-radius);
   overflow: hidden;
@@ -15,11 +15,11 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 8px 16px;
   padding: 12px;
   color: var(--wb-muted);
   font:
-    11px ui-monospace,
+    12px ui-monospace,
     monospace;
   border-bottom: 1px solid var(--wb-line);
 }
@@ -36,13 +36,13 @@
 .trace-waterfall-axis {
   display: grid;
   grid-template-columns: var(--trace-name-width) minmax(0, 1fr);
-  min-height: 34px;
+  min-height: 40px;
   align-items: center;
   border-bottom: 1px solid var(--wb-line);
   background: var(--wb-surface-muted);
   color: var(--wb-muted);
   font:
-    10px ui-monospace,
+    12px ui-monospace,
     monospace;
 }
 
@@ -66,7 +66,7 @@
 
 .trace-waterfall-ticks > span:first-child {
   transform: none;
-  padding-left: 5px;
+  padding-left: 4px;
 }
 
 .trace-waterfall-ticks > span:last-child {
@@ -105,7 +105,8 @@
   background: transparent;
   text-align: left;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-ink);
   cursor: pointer;
 }
@@ -118,9 +119,9 @@
 .trace-waterfall-name {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border-right: 1px solid var(--wb-line);
 }
 
@@ -132,9 +133,8 @@
 
 .trace-waterfall-name small {
   color: var(--wb-muted);
-  font:
-    10px ui-monospace,
-    monospace;
+  font-family: var(--wb-font-body);
+  font-size: 12px;
 }
 
 .trace-waterfall-status {
@@ -147,7 +147,7 @@
   color: var(--wb-danger);
   background: var(--wb-danger-soft);
   font:
-    600 10px ui-monospace,
+    600 12px ui-monospace,
     monospace;
 }
 
@@ -237,7 +237,7 @@
   background: var(--wb-surface);
   color: var(--wb-muted);
   font:
-    10px ui-monospace,
+    12px ui-monospace,
     monospace;
 }
 
@@ -263,16 +263,17 @@
 .trace-waterfall-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px 13px;
+  gap: 8px 12px;
   padding: 12px 12px 0;
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-waterfall-legend > span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .trace-waterfall-legend i {
@@ -283,9 +284,9 @@
 
 .trace-waterfall-help,
 .trace-waterfall-selection {
-  margin: 10px 12px;
+  margin: 12px 12px;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.7;
 }
 
@@ -298,13 +299,15 @@
 .trace-waterfall-detail header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-waterfall-detail header > span {
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-waterfall-detail header button {
@@ -319,27 +322,28 @@
 .trace-waterfall-detail p {
   overflow-wrap: anywhere;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.7;
-  margin: 7px 0 0;
+  margin: 8px 0 0;
 }
 
 .trace-waterfall-detail dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin: 14px 0;
-  font-size: 11px;
+  margin: 16px 0;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-waterfall-detail dt {
   color: var(--wb-muted);
 }
 .trace-waterfall-detail dd {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
   color: var(--wb-ink);
   font:
-    11px ui-monospace,
+    12px ui-monospace,
     monospace;
 }
 

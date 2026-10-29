@@ -18,6 +18,7 @@ import { ErrorMessage, State } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import RunSwitcher from "../RunSwitcher";
 import TimeRangeForm from "../TimeRangeForm";
+import { trialLabel } from "../labels";
 import TracePane from "../TracePane";
 import "../run-desk.css";
 
@@ -139,7 +140,7 @@ export default function RunDetail({
               <option value="">全部测试轮次</option>
               {trials.data?.items?.map((trial) => (
                 <option key={text(trial.trial_id)} value={text(trial.trial_id)}>
-                  {text(trial.name)}
+                  {trialLabel(trial)}
                 </option>
               ))}
             </select>

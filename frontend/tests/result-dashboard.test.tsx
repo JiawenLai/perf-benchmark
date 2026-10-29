@@ -124,7 +124,7 @@ describe("final result load and metric semantics", () => {
       x: [12],
       y: [600],
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "高亮轮次" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "当前轮次" }), {
       target: { value: "a" },
     });
     expect(onTrial).toHaveBeenCalledWith("a");

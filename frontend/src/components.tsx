@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { Component } from "react";
+import CopyButton from "./CopyButton";
 import { ApiError, numeric, text, type Row } from "./api";
 import {
   conditionLabel,
@@ -225,7 +226,9 @@ export function Json({ value }: { value: unknown }) {
 export function Updated({ time, stale }: { time: number; stale?: boolean }) {
   return (
     <span className="muted">
-      {time ? `更新于 ${new Date(time).toLocaleTimeString()}` : "正在加载数据"}
+      {time
+        ? `更新于 ${new Date(time).toLocaleTimeString("zh-CN", { hour12: false })}`
+        : "正在加载数据"}
       {stale ? " · 更新失败，当前显示上次数据" : ""}
     </span>
   );
@@ -239,9 +242,7 @@ export function RunTitle({ id, title }: { id: string; title: string }) {
         </Link>
         <h1>{title}</h1>
         <div className="identity">测试任务编号：{id}</div>
-        <button onClick={() => void navigator.clipboard.writeText(id)}>
-          复制任务编号
-        </button>
+        <CopyButton key={id} value={id} label="复制任务编号" />
       </div>
       <Link className="button" to={`/runs/${encodeURIComponent(id)}/requests`}>
         查看请求明细 ↗

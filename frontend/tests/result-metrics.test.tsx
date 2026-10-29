@@ -96,7 +96,7 @@ describe("result metric matrices", () => {
       }),
       metric("tpot", "am", 4),
     ]);
-    expect(screen.getByLabelText("未记录").textContent).toBe("—");
+    expect(screen.getByLabelText("未记录").textContent).toBe("未记录");
     const unavailable = screen.getByRole("button", {
       name: /TTFT · P90：不可用/,
     });

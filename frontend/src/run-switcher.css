@@ -14,9 +14,10 @@
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  padding: 4px 9px;
+  padding: 4px 8px;
   min-height: 30px;
   font-size: 12px;
+  line-height: 16px;
 }
 .run-switcher-trigger > span:first-child {
   color: var(--wb-muted);
@@ -36,12 +37,13 @@
   z-index: 30;
   top: calc(100% + 8px);
   left: 0;
-  width: min(420px, calc(100vw - 64px));
+  width: 420px;
+  max-width: calc(100vi - 64px);
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-radius);
   background: var(--wb-surface);
   padding: 12px;
-  box-shadow: 0 12px 32px #34302a1a;
+  box-shadow: 0 12px 32px var(--wb-shadow);
 }
 .run-switcher-heading {
   display: flex;
@@ -50,12 +52,14 @@
   gap: 8px;
   margin-bottom: 8px;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .run-switcher-heading button {
   min-height: 28px;
   padding: 2px 8px;
   font-size: 18px;
+  line-height: 28px;
 }
 @media (max-width: 600px) {
   .run-breadcrumb:has(.run-switcher) {
@@ -64,6 +68,8 @@
     gap: 8px;
   }
   .run-switcher-popover {
-    width: min(420px, calc(100vw - 36px));
+    width: 100%;
+    min-width: 240px;
+    max-width: calc(100vi - 48px);
   }
 }

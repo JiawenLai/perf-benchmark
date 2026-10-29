@@ -55,6 +55,20 @@ def query_run(reader, run_id, operation, query):
     trial = choice(query, "trial")
     if trial and trial not in {row["trial_id"] for row in reader.trials(run_id)}:
         raise web.HTTPNotFound(text="Trial not found in Run")
+    if operation == "comparison-options":
+        from perf_benchmark.plugins.metrics.standard.comparison import comparison_conditions
+
+        if set(query) - {"trial", "window"}:
+            raise ValueError("comparison-options accepts only trial/window")
+        scope, identity = ("trial", trial) if trial else ("run", run_id)
+        windows = reader.metric_windows(run_id, scope=scope, scope_id=identity)
+        conditions = comparison_conditions(measurements.get("evidence", {}), reader.trials(run_id), trial)
+        return {"items": [{key: row[key] for key in ("metric", "statistic", "unit", "availability", "reason")}
+                          for row in metric_rows(reader.metric_points(
+                              run_id, scope=scope, scope_id=identity, window=query.get("window", "overall")))],
+                "windows": [{key: row[key] for key in ("window", "availability", "unavailable_reason")}
+                            for row in windows if not row["window"].startswith("timeline:")],
+                "conditions": [{"name": name, "status": entry["status"]} for name, entry in sorted(conditions.items())]}
     if operation in {"statistics", "windows", "evidence"}:
         trials = [row for row in reader.trials(run_id) if trial is None or row["trial_id"] == trial]
         if operation == "windows":

@@ -10,6 +10,11 @@ type Timeline = { items: Row[]; summary?: Row[]; coverage?: Row[] };
 const runPath = "/api/runs/edges-64";
 const scope = { trial: "edges-64:trial", from: "0", to: "now" };
 
+test.afterEach(async ({ page }) => {
+  // Finish intercepted refreshes before Playwright disposes their response bodies.
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function fixtureRequest(request: APIRequestContext, status?: string) {
   const query = new URLSearchParams({ ...scope, page_size: "6" });
   if (status) query.set("status", status);
@@ -78,6 +83,10 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   await expect(preparationDetails).toBeVisible();
   await expect(preparationDetails).toContainText("加载数据");
   await expect(preparationDetails).toContainText("已完成");
+  await expect(
+    stages.getByRole("button", { name: "执行测试", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await stages.getByRole("button", { name: "执行测试", exact: true }).click();
   await expect(
     stages.getByRole("region", { name: "执行测试阶段详情" }),
   ).toContainText("失败");
@@ -201,11 +210,11 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
       .evaluate(
         (element) => getComputedStyle(element, "::after").animationName,
       );
-  expect(await animationName()).toBe("run-stage-shimmer");
+  expect(await animationName()).toBe("run-stage-pulse");
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await animationName()).toBe("none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await animationName()).toBe("run-stage-shimmer");
+  expect(await animationName()).toBe("run-stage-pulse");
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
     "live",

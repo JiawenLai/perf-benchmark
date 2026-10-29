@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, text, useRefresh, type Row, type Settings } from "../api";
-import { Json, Panel, Table } from "../components";
+import { Json, Panel } from "../components";
+import ControlPreview, { type ConfigSummary } from "../ControlPreview";
+import "../control.css";
 
 const CONTROL_REASONS: Record<string, string> = {
   "result root is not writable": "结果目录不可写，测试没有启动。",
@@ -16,6 +18,8 @@ const CONTROL_REASONS: Record<string, string> = {
     "同时运行的测试已达上限，没有启动新的测试。",
   "select an existing YAML inside config root": "请选择配置目录中已有的 YAML。",
   "start requires config filename": "请选择一个测试配置后再启动。",
+  "cannot read config summary":
+    "配置摘要无法读取，请检查所选 YAML 的格式和访问权限。",
 };
 
 function ControlError({ error }: { error: Error | null }) {
@@ -50,6 +54,13 @@ export default function Control({ settings }: { settings?: Settings }) {
     queryFn: ({ signal }) => api<{ jobs: Row[] }>("/api/control/jobs", signal),
     enabled,
   });
+  const previewPath =
+    "/api/control/config?" + new URLSearchParams({ name: config });
+  const preview = useQuery({
+    queryKey: ["api", previewPath],
+    queryFn: ({ signal }) => api<ConfigSummary>(previewPath, signal),
+    enabled: enabled && !!config,
+  });
   const action = useMutation({
     mutationFn: ({ endpoint, body }: { endpoint: string; body: unknown }) =>
       api<Record<string, unknown>>("/api/control/" + endpoint, undefined, body),
@@ -58,23 +69,33 @@ export default function Control({ settings }: { settings?: Settings }) {
   });
   useRefresh(enabled, "control");
   return (
-    <>
+    <div className="control-workspace">
       <header className="page-head">
         <div>
-          <div className="eyebrow">开始一次性能测试</div>
           <h1>启动测试</h1>
+          <p className="muted">
+            选择测试配置，核对模型、协议和负载参数，然后启动压测。
+          </p>
         </div>
       </header>
+      <ol className="control-steps" aria-label="启动步骤">
+        <li>
+          <span>01</span>选择配置
+        </li>
+        <li>
+          <span>02</span>核对参数
+        </li>
+        <li>
+          <span>03</span>启动并查看结果
+        </li>
+      </ol>
       {!enabled ? (
         <Panel title="当前为只读查看">
           <p>
-            当前部署没有开放网页启动或取消测试，不能从这里开跑。未设置
-            config-root
-            时，结果目录即使可写也不会启动测试。仍可查看测试结果、请求明细和结果比较。
+            当前服务仅开放结果查看，无法在此启动或取消测试。你可以查看测试结果、请求明细和结果对比。
           </p>
           <p className="muted">
-            如需从网页启动测试，请联系管理员准备测试配置并开启网页启动功能。标准
-            Docker 默认保持只读；网页起 Run 须显式使用文档中的 web-start 路径。
+            如需从网页启动测试，请联系管理员添加测试配置并开放启动功能。
           </p>
           <Link to="/runs">浏览测试结果</Link>
         </Panel>
@@ -87,98 +108,137 @@ export default function Control({ settings }: { settings?: Settings }) {
           <ControlError error={jobs.error ?? null} />
           <ControlError error={action.error ?? null} />
           {action.isSuccess && action.data && (
-            <div role="status" className="notice">
+            <div role="status" className="notice success">
               {action.variables?.endpoint === "cancel"
                 ? "取消请求已处理，请查看下方测试状态。"
-                : "启动请求已处理。返回的 id 是进程句柄，不是测试任务编号。请查看下方测试列表。"}
+                : "启动请求已受理，正在等待结果。请查看下方测试状态。"}
               <details>
                 <summary>查看操作详情</summary>
                 <Json value={action.data} />
               </details>
             </div>
           )}
-          <Panel title="选择测试配置">
-            <p className="muted">
-              配置由管理员提前准备，例如模型地址、请求数量和并发设置。
-            </p>
-            {configs.data?.configs.length === 0 && (
-              <p className="notice">暂无可用配置，请联系管理员添加测试配置。</p>
-            )}
-            <form
-              className="toolbar"
-              onSubmit={(e) => {
-                e.preventDefault();
-                action.mutate({ endpoint: "start", body: { config } });
-              }}
-            >
-              <label>
-                测试配置
-                <select
-                  required
-                  value={config}
-                  onChange={(e) => setConfig(e.target.value)}
-                >
-                  <option value="">请选择测试配置</option>
-                  {configs.data?.configs.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <button className="primary" disabled={action.isPending}>
-                启动测试
-              </button>
-            </form>
-          </Panel>
-          <Panel title="已启动的测试">
-            <p className="muted">
-              这里显示当前工作台启动的测试。启动返回的 id
-              是进程句柄，不是测试任务编号。结果开始保存后才会出现
-              run_id，并可点「查看测试结果」进入
-              #/runs/该编号。测试是否成功、是否已取消，请以结果页为准。
-            </p>
-            {jobs.data &&
-              (jobs.data.jobs.length === 0 ? (
-                <div className="empty">还没有从当前页面启动的测试。</div>
-              ) : (
-                <Table
-                  rows={jobs.data.jobs}
-                  columns={["config", "process_state"]}
-                  action={(r) => (
-                    <div className="toolbar">
-                      {typeof r.run_id === "string" && (
-                        <Link
-                          to={`/runs/${encodeURIComponent(text(r.run_id))}`}
-                        >
-                          查看测试结果
-                        </Link>
-                      )}
-                      {r.process_state === "running" && (
-                        <button
-                          disabled={action.isPending}
-                          onClick={() => {
-                            action.mutate({
-                              endpoint: "cancel",
-                              body: { id: r.id },
-                            });
-                          }}
-                        >
-                          取消测试
-                        </button>
-                      )}
-                    </div>
-                  )}
-                />
-              ))}
-            <details>
-              <summary>查看启动记录与运行详情</summary>
+          <div className="control-layout">
+            <Panel title="选择测试配置">
               <p className="muted">
-                退出码用于排查启动程序，不能代替正式测试结果。关闭控制服务会取消它启动的测试并等待结果保存；服务重启后不会重新接管之前的进程。
+                配置由管理员提前准备，例如模型地址、请求数量和并发设置。
               </p>
-              <Json value={jobs.data?.jobs ?? []} />
-            </details>
-          </Panel>
+              {configs.data?.configs.length === 0 && (
+                <p className="notice">
+                  暂无可用配置，请联系管理员添加测试配置。
+                </p>
+              )}
+              <form
+                className="toolbar"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    !config ||
+                    !preview.data ||
+                    preview.error ||
+                    preview.isFetching
+                  )
+                    return;
+                  action.mutate({ endpoint: "start", body: { config } });
+                }}
+              >
+                <label>
+                  测试配置
+                  <select
+                    required
+                    value={config}
+                    onChange={(e) => setConfig(e.target.value)}
+                  >
+                    <option value="">请选择测试配置</option>
+                    {configs.data?.configs.map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="primary"
+                  disabled={
+                    action.isPending ||
+                    !config ||
+                    !preview.data ||
+                    !!preview.error ||
+                    preview.isFetching
+                  }
+                >
+                  {action.isPending && action.variables?.endpoint === "start"
+                    ? "正在启动…"
+                    : "启动测试"}
+                </button>
+              </form>
+              {config && <ControlError error={preview.error} />}
+              {config && preview.isPending && (
+                <p role="status" className="muted">
+                  正在读取配置摘要…
+                </p>
+              )}
+              {config && preview.data && !preview.error && (
+                <ControlPreview summary={preview.data} />
+              )}
+            </Panel>
+            <Panel title="已启动的测试">
+              <p className="muted">
+                结果开始保存后，可进入结果页查看测试进度与结论。
+              </p>
+              {jobs.data &&
+                (jobs.data.jobs.length === 0 ? (
+                  <div className="empty">还没有从当前页面启动的测试。</div>
+                ) : (
+                  <ul className="control-jobs">
+                    {jobs.data.jobs.map((r) => (
+                      <li key={text(r.id)}>
+                        <div>
+                          <strong>{text(r.config)}</strong>
+                          <p className="muted">
+                            {typeof r.run_id === "string"
+                              ? "结果已开始保存，请到结果页查看测试状态。"
+                              : r.process_state === "running"
+                                ? "正在等待结果…"
+                                : "启动进程已停止，尚无可读取的结果。"}
+                          </p>
+                        </div>
+                        <div className="toolbar">
+                          {typeof r.run_id === "string" && (
+                            <Link
+                              to={`/runs/${encodeURIComponent(text(r.run_id))}`}
+                            >
+                              查看测试结果
+                            </Link>
+                          )}
+                          {r.process_state === "running" && (
+                            <button
+                              disabled={action.isPending}
+                              onClick={() => {
+                                action.mutate({
+                                  endpoint: "cancel",
+                                  body: { id: r.id },
+                                });
+                              }}
+                            >
+                              取消测试
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ))}
+              <details>
+                <summary>查看启动记录与运行详情</summary>
+                <p className="muted">
+                  启动返回的 id 是进程句柄，正式结果的 run_id 是测试任务编号。
+                  退出码用于排查启动程序，不能代替正式测试结果。关闭控制服务会取消它启动的测试并等待结果保存；服务重启后不会重新接管之前的进程。
+                </p>
+                <Json value={jobs.data?.jobs ?? []} />
+              </details>
+            </Panel>
+          </div>
         </>
       )}
-    </>
+    </div>
   );
 }

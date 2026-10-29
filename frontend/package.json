@@ -10,13 +10,19 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:ui": "npm run build && playwright test --config playwright.ui.config.ts",
+    "test:e2e:demo": "npm run build && playwright test --config playwright.demo.config.ts",
     "format": "prettier --write src tests *.ts",
     "format:check": "prettier --check src tests *.ts"
   },
   "dependencies": {
+    "@fontsource-variable/familjen-grotesk": "5.3.0",
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/ibm-plex-sans": "5.3.0",
+    "@phosphor-icons/react": "2.1.10",
     "@radix-ui/react-collapsible": "1.2.1",
     "@tanstack/react-query": "5.104.2",
     "@tanstack/react-virtual": "3.14.22",
+    "framer-motion": "14.7.1",
     "plotly.js-basic-dist-min": "4.1.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -25,6 +31,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",
+    "@tailwindcss/vite": "4.3.3",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
@@ -36,6 +43,7 @@
     "@vitejs/plugin-react": "6.1.2",
     "jsdom": "30.1.2",
     "prettier": "3.9.10",
+    "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vite": "8.3.4",
     "vitest": "5.0.4"

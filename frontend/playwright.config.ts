@@ -3,6 +3,7 @@ delete process.env.NO_COLOR;
 const externalWorkbench = process.env.WORKBENCH_TEST_URL;
 export default defineConfig({
   testDir: "./tests/browser",
+  testIgnore: "**/mock-demo.spec.ts",
   workers: 1,
   timeout: 60_000,
   use: {

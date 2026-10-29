@@ -217,7 +217,7 @@ export default function Plot({
         text: region.label,
         showarrow: false,
         yanchor: "bottom",
-        font: { size: 11 },
+        font: { size: 12 },
       })),
     };
     return { traces, layout, singleTime };

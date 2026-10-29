@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo } from "react";
-import { text, numeric, type Row } from "./api";
+import { text, type Row } from "./api";
 import { Value } from "./components";
-import { metricHelp, windowLabel } from "./labels";
+import { metricHelp, windowLabel, trialLabel } from "./labels";
 import { SceneMonitoring } from "./SceneCharts";
 import "./run-scene.css";
 
@@ -19,11 +19,6 @@ interface RunSceneProps {
   metricControls: ReactNode;
   timeControls: ReactNode;
   paused?: boolean;
-}
-
-function trialLabel(row: Row) {
-  const ordinal = numeric(row.ordinal);
-  return ordinal === null ? text(row.name) : "轮次 " + (ordinal + 1);
 }
 
 export default function RunScene({
@@ -48,7 +43,7 @@ export default function RunScene({
     ? selectedTrial
       ? trialLabel(selectedTrial)
       : selected
-    : "任务汇总";
+    : "全部轮次";
   const scopedMetrics = metrics.filter(
     (row) =>
       row.scope === (selected ? "trial" : "run") &&

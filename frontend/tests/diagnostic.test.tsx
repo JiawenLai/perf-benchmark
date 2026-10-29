@@ -28,7 +28,11 @@ const originalScrollIntoView = Object.getOwnPropertyDescriptor(
   "scrollIntoView",
 );
 
-vi.mock("../src/Plot", () => ({ default: ({ title }: { title: string }) => <div data-testid={title === "目标与实际负载" ? "load-trend" : "plot"} /> }));
+vi.mock("../src/Plot", () => ({
+  default: ({ title }: { title: string }) => (
+    <div data-testid={title === "目标与实际负载" ? "load-trend" : "plot"} />
+  ),
+}));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({
     presentation,

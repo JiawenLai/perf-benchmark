@@ -85,6 +85,7 @@ async def test_unreadable_job_identity_preserves_handles_and_cancellation(tmp_pa
             raise sqlite3.DatabaseError('not a database')
         return SimpleNamespace(run_ids=lambda: ['formal-run-id'])
     monkeypatch.setattr(app[SERVICE].catalog.plugin, 'open_reader', reader)
+    app[SERVICE].catalog.locations = {'formal-run-id': ['valid']}
     async with TestClient(TestServer(app)) as client:
         response = await client.get('/api/control/jobs')
         assert response.status == 200

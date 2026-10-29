@@ -8,21 +8,12 @@ import MultiRunCharts from "../MultiRunCharts";
 import { comparisonPair, replaceRuns, selectedRuns } from "../multi-run-model";
 import { RESULT_COLORS } from "../result-dashboard-model";
 import "../multi-run.css";
-import {
-  fieldLabel,
-  metricHelp,
-  metricLabel,
-  statisticLabel,
-  windowLabel,
-} from "../labels";
+import { ChartBarIcon } from "@phosphor-icons/react";
+import ComparisonRules, {
+  type Rule,
+  type ComparisonOptions,
+} from "../ComparisonRules";
 const Plot = lazy(() => import("../Plot"));
-interface Rule {
-  metric: string;
-  statistic: string;
-  window: string;
-  direction: string;
-  threshold: string;
-}
 interface Comparison {
   conditions: Row[];
   metrics: Row[];
@@ -92,6 +83,11 @@ export default function Compare() {
             ["metric", "statistic", "window", "direction", "threshold"].some(
               (k) => typeof r[k] !== "string",
             ) ||
+            !["lower", "higher"].includes(r.direction) ||
+            (r.threshold !== "" &&
+              (!r.threshold.trim() ||
+                !Number.isFinite(Number(r.threshold)) ||
+                Number(r.threshold) < 0)) ||
             Object.keys(r).some(
               (k) =>
                 ![
@@ -136,6 +132,46 @@ export default function Compare() {
     trials: sources[index * 2]?.data?.items || [],
     metrics: sources[index * 2 + 1]?.data?.items || [],
   }));
+  const optionRequests =
+    baseline && candidate && baseline !== candidate
+      ? [baseline, candidate].flatMap((id, side) =>
+          [
+            ...new Set(
+              rules.length ? rules.map((rule) => rule.window) : ["overall"],
+            ),
+          ].map((window) => ({
+            side,
+            window,
+            url: path(id, "comparison-options", {
+              window,
+              trial:
+                params.get(side === 0 ? "baseline_trial" : "candidate_trial") ||
+                undefined,
+            }),
+          })),
+        )
+      : [];
+  const optionQueries = useQueries({
+    queries: optionRequests.map(({ url }) => ({
+      queryKey: ["api", url],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api<ComparisonOptions>(url, signal),
+    })),
+  });
+  const catalogs = (window: string) =>
+    [0, 1].map(
+      (side) =>
+        optionQueries[
+          optionRequests.findIndex(
+            (request) => request.side === side && request.window === window,
+          )
+        ]?.data,
+    );
+  const optionsError =
+    optionQueries.find((query) => query.error)?.error || null;
+  const optionsPending = optionQueries.some(
+    (query) => query.isPending || query.isFetching,
+  );
   const comparison = useMutation({
     mutationFn: async ({
       identity,
@@ -161,9 +197,9 @@ export default function Compare() {
     else next.delete(key);
     setParams(next);
   };
-  const edit = (i: number, key: keyof Rule, value: string) => {
+  const edit = (i: number, changes: Partial<Rule>) => {
     comparison.reset();
-    const next = rules.map((r, n) => (n === i ? { ...r, [key]: value } : r));
+    const next = rules.map((r, n) => (n === i ? { ...r, ...changes } : r));
 
     const q = new URLSearchParams(params);
     q.set("rules", JSON.stringify(next));
@@ -178,8 +214,7 @@ export default function Compare() {
           </Link>
           <h1>结果对比</h1>
           <p className="muted">
-            最多选择 4
-            次测试，对照不同负载下的最终统计；选择基准与候选，进一步检查条件和性能变化。
+            选择 2 至 4 次测试，对比吞吐量、延迟和测试条件。
           </p>
         </div>
       </header>
@@ -235,7 +270,15 @@ export default function Compare() {
         </div>
         {!ids.length && (
           <div className="compare-roster-empty">
-            从测试中心勾选记录，或在这里添加测试。
+            <ChartBarIcon size={40} aria-hidden="true" />
+            <strong>选择要对比的测试</strong>
+            <p>
+              从测试中心勾选记录，或在这里添加测试。选择 2 至 4
+              次测试后，可查看指标差异和比较条件。
+            </p>
+            <button className="primary" onClick={() => setPickerOpen(true)}>
+              选择测试
+            </button>
           </div>
         )}
         {pickerOpen && (
@@ -278,241 +321,215 @@ export default function Compare() {
         ) : (
           <MultiRunCharts runs={chartRuns} />
         ))}
-      <details className="compare-form-section" open>
-        <summary>基准与候选 · 正式比较</summary>
-        <ErrorMessage error={rulesError} />
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (rulesError || !baseline || !candidate || baseline === candidate)
-              return;
-            comparison.mutate({
-              identity,
-              payload: {
-                baseline,
-                candidate,
-                specification: {
-                  allowed_changes: (params.get("allowed_changes") || "")
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                  ...(params.get("baseline_trial")
-                    ? { baseline_trial: params.get("baseline_trial") }
-                    : {}),
-                  ...(params.get("candidate_trial")
-                    ? { candidate_trial: params.get("candidate_trial") }
-                    : {}),
-                  metrics: rules.map(({ threshold, ...r }) => ({
-                    ...r,
-                    ...(threshold === ""
-                      ? {}
-                      : { max_regression_ratio: Number(threshold) }),
-                  })),
+      {ids.length < 2 && (
+        <p className="notice">
+          {ids.length === 0
+            ? "先选择至少两个测试，再设置基准、候选和比较指标。"
+            : "再添加一个测试，即可设置正式比较。"}
+        </p>
+      )}
+      {ids.length >= 2 && (
+        <details className="compare-form-section" open>
+          <summary>基准与候选 · 正式比较</summary>
+          <ErrorMessage error={rulesError} />
+          <ErrorMessage error={optionsError} />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (
+                rulesError ||
+                optionsError ||
+                optionsPending ||
+                !baseline ||
+                !candidate ||
+                baseline === candidate
+              )
+                return;
+              comparison.mutate({
+                identity,
+                payload: {
+                  baseline,
+                  candidate,
+                  specification: {
+                    allowed_changes: (params.get("allowed_changes") || "")
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                    ...(params.get("baseline_trial")
+                      ? { baseline_trial: params.get("baseline_trial") }
+                      : {}),
+                    ...(params.get("candidate_trial")
+                      ? { candidate_trial: params.get("candidate_trial") }
+                      : {}),
+                    metrics: rules.map(({ threshold, ...r }) => ({
+                      ...r,
+                      ...(threshold === ""
+                        ? {}
+                        : { max_regression_ratio: Number(threshold) }),
+                    })),
+                  },
                 },
-              },
-            });
-          }}
-        >
-          <div className="toolbar">
-            <button
-              type="button"
-              disabled={!baseline || !candidate}
-              onClick={() => {
-                comparison.reset();
-                const next = new URLSearchParams(params);
-                next.set("baseline", candidate);
-                next.set("candidate", baseline);
-                for (const [key, value] of [
-                  ["baseline_trial", params.get("candidate_trial")],
-                  ["candidate_trial", params.get("baseline_trial")],
-                ] as const) {
-                  if (value) next.set(key, value);
-                  else next.delete(key);
-                }
-                setParams(next);
-              }}
-            >
-              交换基准与候选
-            </button>
-          </div>
-          <div className="compare-sides">
-            {[
-              ["baseline", "基准结果", a],
-              ["candidate", "待比较结果", b],
-            ].map(([key, label, result]) => {
-              const k = key as string,
-                data = (result as typeof a)?.data;
-              return (
-                <Panel key={k} title={label as string}>
-                  <label>
-                    测试任务
-                    <select
-                      required
-                      aria-label={`${label as string}测试任务`}
-                      value={k === "baseline" ? baseline : candidate}
-                      onChange={(e) => {
-                        comparison.reset();
-                        const next = new URLSearchParams(params);
-                        next.set("baseline", baseline);
-                        next.set("candidate", candidate);
-                        next.set(k, e.target.value);
-                        next.delete(k + "_trial");
-                        setParams(next);
-                      }}
-                    >
-                      <option value="">先添加测试</option>
-                      {ids.map((id) => (
-                        <option
-                          key={id}
-                          value={id}
-                          disabled={
-                            id === (k === "baseline" ? candidate : baseline)
-                          }
-                        >
-                          {runLabel(id)} · {id.slice(-8)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    测试轮次
-                    <select
-                      value={params.get(k + "_trial") || ""}
-                      onChange={(e) => change(k + "_trial", e.target.value)}
-                    >
-                      <option value="">整个测试任务的汇总</option>
-                      {data?.items?.map((r) => (
-                        <option key={text(r.trial_id)} value={text(r.trial_id)}>
-                          {text(r.name)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <ErrorMessage error={(result as typeof a)?.error || null} />
-                </Panel>
-              );
-            })}
-          </div>
-          <Panel title="设置比较方式">
-            <label>
-              允许发生变化的测试条件
-              <input
-                value={params.get("allowed_changes") || ""}
-                onChange={(e) => change("allowed_changes", e.target.value)}
-                placeholder="条件标识，如 model；多个用逗号分隔"
-              />
-            </label>
-            <p className="muted">
-              留空时要求两组测试条件保持一致。只允许本次要验证的条件变化；条件标识可在“查看比较依据与原始判定”中查看。
-            </p>
-            {rules.map((r, i) => (
-              <div className="toolbar rule" key={i}>
-                {(["metric", "statistic", "window"] as const).map((k) => (
-                  <label key={k}>
-                    {fieldLabel(k)}
-                    <input
-                      required
-                      value={r[k]}
-                      onChange={(e) => edit(i, k, e.target.value)}
-                      title={k === "metric" ? metricHelp(r.metric) : undefined}
-                    />
-                    <span className="muted">
-                      {k === "metric"
-                        ? metricLabel(r.metric)
-                        : k === "statistic"
-                          ? statisticLabel(r.statistic)
-                          : windowLabel(r.window)}
-                    </span>
-                  </label>
-                ))}
-                <label>
-                  哪种变化更好
-                  <select
-                    value={r.direction}
-                    onChange={(e) => edit(i, "direction", e.target.value)}
-                  >
-                    <option value="lower">越低越好</option>
-                    <option value="higher">越高越好</option>
-                  </select>
-                </label>
-                <label>
-                  可接受的退化上限（选填）
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={r.threshold}
-                    onChange={(e) => edit(i, "threshold", e.target.value)}
-                    placeholder="例如 0.05 表示 5%；留空只看差异"
-                  />
-                </label>
-                {rules.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = rules.filter((_, n) => n !== i);
-
-                      comparison.reset();
-                      const q = new URLSearchParams(params);
-                      q.set("rules", JSON.stringify(next));
-                      setParams(q);
-                    }}
-                  >
-                    移除此指标
-                  </button>
-                )}
-              </div>
-            ))}
-            <p className="muted">
-              P99 表示 99%
-              的请求不超过该值，适合查看慢请求。退化上限填写比例，例如 0.05 表示
-              5%；留空只展示差异。
-            </p>
+              });
+            }}
+          >
             <div className="toolbar">
               <button
                 type="button"
-                disabled={rules.length >= 4}
+                disabled={!baseline || !candidate}
                 onClick={() => {
-                  const next = [
-                    ...rules,
-                    {
-                      metric: "ttft",
-                      statistic: "p99",
-                      window: "overall",
-                      direction: "lower",
-                      threshold: "",
-                    },
-                  ];
-
-                  const q = new URLSearchParams(params);
-                  q.set("rules", JSON.stringify(next));
-                  setParams(q);
                   comparison.reset();
+                  const next = new URLSearchParams(params);
+                  next.set("baseline", candidate);
+                  next.set("candidate", baseline);
+                  for (const [key, value] of [
+                    ["baseline_trial", params.get("candidate_trial")],
+                    ["candidate_trial", params.get("baseline_trial")],
+                  ] as const) {
+                    if (value) next.set(key, value);
+                    else next.delete(key);
+                  }
+                  setParams(next);
                 }}
               >
-                添加比较指标
-              </button>
-              <button
-                className="primary"
-                disabled={
-                  pending ||
-                  !baseline ||
-                  !candidate ||
-                  baseline === candidate ||
-                  !!sourceError ||
-                  sourcesPending
-                }
-              >
-                比较结果
+                交换基准与候选
               </button>
             </div>
-          </Panel>
-        </form>
-      </details>
+            <div className="compare-sides">
+              {[
+                ["baseline", "基准结果", a],
+                ["candidate", "待比较结果", b],
+              ].map(([key, label, result]) => {
+                const k = key as string,
+                  data = (result as typeof a)?.data;
+                return (
+                  <Panel key={k} title={label as string}>
+                    <label>
+                      测试任务
+                      <select
+                        required
+                        aria-label={`${label as string}测试任务`}
+                        value={k === "baseline" ? baseline : candidate}
+                        onChange={(e) => {
+                          comparison.reset();
+                          const next = new URLSearchParams(params);
+                          next.set("baseline", baseline);
+                          next.set("candidate", candidate);
+                          next.set(k, e.target.value);
+                          next.delete(k + "_trial");
+                          setParams(next);
+                        }}
+                      >
+                        <option value="">先添加测试</option>
+                        {ids.map((id) => (
+                          <option
+                            key={id}
+                            value={id}
+                            disabled={
+                              id === (k === "baseline" ? candidate : baseline)
+                            }
+                          >
+                            {runLabel(id)} · {id.slice(-8)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      测试轮次
+                      <select
+                        value={params.get(k + "_trial") || ""}
+                        onChange={(e) => change(k + "_trial", e.target.value)}
+                      >
+                        <option value="">整个测试任务的汇总</option>
+                        {data?.items?.map((r) => (
+                          <option
+                            key={text(r.trial_id)}
+                            value={text(r.trial_id)}
+                          >
+                            {text(r.name)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <ErrorMessage error={(result as typeof a)?.error || null} />
+                  </Panel>
+                );
+              })}
+            </div>
+            <ComparisonRules
+              rules={rules}
+              catalogs={catalogs}
+              allowed={(params.get("allowed_changes") || "")
+                .split(",")
+                .map((name) => name.trim())
+                .filter(Boolean)}
+              onAllowed={(names) => change("allowed_changes", names.join(","))}
+              onEdit={edit}
+              onRemove={(i) => {
+                comparison.reset();
+                const next = new URLSearchParams(params);
+                next.set(
+                  "rules",
+                  JSON.stringify(rules.filter((_, index) => index !== i)),
+                );
+                setParams(next);
+              }}
+            >
+              <p className="muted">
+                P99 表示 99%
+                的请求不超过该值，适合查看慢请求。退化上限填写比例，例如 0.05
+                表示 5%；留空只展示差异。
+              </p>
+              <div className="toolbar">
+                <button
+                  type="button"
+                  disabled={rules.length >= 4}
+                  onClick={() => {
+                    const next = [
+                      ...rules,
+                      {
+                        metric: "ttft",
+                        statistic: "p99",
+                        window: "overall",
+                        direction: "lower",
+                        threshold: "",
+                      },
+                    ];
+
+                    const q = new URLSearchParams(params);
+                    q.set("rules", JSON.stringify(next));
+                    setParams(q);
+                    comparison.reset();
+                  }}
+                >
+                  添加比较指标
+                </button>
+                <button
+                  className="primary"
+                  disabled={
+                    pending ||
+                    !!rulesError ||
+                    !baseline ||
+                    !candidate ||
+                    baseline === candidate ||
+                    !!sourceError ||
+                    sourcesPending ||
+                    !!optionsError ||
+                    optionsPending
+                  }
+                >
+                  比较结果
+                </button>
+              </div>
+            </ComparisonRules>
+          </form>
+        </details>
+      )}
       <ErrorMessage error={error} />
       {data && (
         <>
-          <div className="notice">
+          <div
+            className={`notice ${data.directly_comparable ? "success" : "warning"}`}
+          >
             {data.directly_comparable
               ? "测试条件满足比较要求，可以直接比较。"
               : "测试条件尚未满足直接比较要求，请先查看下方的条件差异。"}{" "}

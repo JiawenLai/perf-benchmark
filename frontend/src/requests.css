@@ -20,7 +20,7 @@
 
 .request-list .request-summary-row > td {
   vertical-align: top;
-  padding: 14px 10px;
+  padding: 16px 12px;
 }
 
 .request-identity-cell > strong,
@@ -31,13 +31,15 @@
 
 .request-identity-cell > strong {
   font-size: 12px;
-  font-weight: 550;
+  line-height: 16px;
+  font-weight: 500;
 }
 
 .request-trial {
   margin: 4px 0;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .request-list .request-summary-row[data-selected="true"] > td {
@@ -53,13 +55,14 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
 }
 
 .request-metric strong {
   font-size: 12px;
-  font-weight: 550;
+  line-height: 16px;
+  font-weight: 500;
 }
 
 .request-mobile-label {
@@ -74,13 +77,13 @@
 }
 
 .request-unavailable small {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
 .request-action-cell > button {
   white-space: nowrap;
-  padding: 6px 8px;
+  padding: 8px 8px;
 }
 
 .request-list .request-detail-row > td {
@@ -102,7 +105,7 @@
 }
 
 .request-detail .panel-head > h2 {
-  scroll-margin-block: calc(36px + var(--wb-space)) var(--wb-space);
+  scroll-margin-block: calc(40px + var(--wb-space)) var(--wb-space);
 }
 
 .request-detail table[aria-label="请求指标"] {
@@ -124,26 +127,28 @@
 
 .request-detail-identity > .identity {
   display: block;
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .request-detail-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  margin: 14px 0 8px;
+  margin: 16px 0 8px;
   padding: 12px 0;
   border-block: 1px solid var(--wb-line-soft);
 }
 
 .request-detail-facts dt {
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .request-detail-facts dd {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
 
@@ -219,11 +224,13 @@
   .request-mobile-label {
     display: block;
     color: var(--wb-muted);
-    font-size: 10px;
+    font-size: 12px;
+    line-height: 16px;
   }
 
   .request-metric strong {
-    font-size: 11px;
+    font-size: 12px;
+    line-height: 16px;
   }
 
   .request-action-cell {
@@ -249,7 +256,8 @@
   }
 
   .request-detail .panel-head > h2 {
-    font-size: 15px;
+    font-size: 14px;
+    line-height: 20px;
   }
 
   .request-detail .panel-head > button {

@@ -124,11 +124,13 @@ def _assert_failed_in_band(value):
     assert (succeed, ttft, tokens) == (0, 0, 0)
     ttft_ms, e2e_ms = _clocks(value)
     # A wrongly recorded success with these clocks would meet the SLO and count as good.
-    good, _met = score_recorded(
-        [(value.status == "succeeded", ttft_ms, e2e_ms, value.usage.get("completion_tokens"))],
+    score = score_recorded(
+        [(value.status, ttft_ms, e2e_ms, value.usage.get("completion_tokens"))],
         _SLO,
     )
-    assert good == 0
+    assert score.combined.conforming == 0
+    assert score.combined.determined == 1
+    assert score.conforming_tokens == 0
 
 
 async def test_error_first_is_failed():
@@ -171,8 +173,10 @@ async def test_completed_stream_stays_succeeded():
     assert ttft >= 0
     assert tokens == 2
     ttft_ms, e2e_ms = _clocks(value)
-    good, _met = score_recorded([(True, ttft_ms, e2e_ms, tokens)], _SLO)
-    assert good == 1
+    score = score_recorded([(value.status, ttft_ms, e2e_ms, tokens)], _SLO)
+    assert score.combined.conforming == 1
+    assert score.combined.determined == 1
+    assert score.conforming_tokens == 2
 
 
 async def test_http_error_status_stays_service_failure():
@@ -185,8 +189,10 @@ async def test_http_error_status_stays_service_failure():
         assert len(value.samples) == 0
         succeed, ttft, tokens = _success_contribution(value)
         assert (succeed, ttft, tokens) == (0, 0, 0)
-        good, _met = score_recorded(
-            [(value.status == "succeeded", None, None, value.usage.get("completion_tokens"))],
+        score = score_recorded(
+            [(value.status, None, None, value.usage.get("completion_tokens"))],
             _SLO,
         )
-        assert good == 0
+        assert score.combined.conforming == 0
+        assert score.combined.determined == 1
+        assert score.conforming_tokens == 0

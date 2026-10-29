@@ -1,4 +1,12 @@
-import { lazy, Suspense, useMemo, useState, type KeyboardEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import CopyButton from "../CopyButton";
 import {
   Link,
   useNavigate,
@@ -30,9 +38,10 @@ import RunScene from "../RunScene";
 import { RunLoadView, SceneMetricPreview } from "../SceneCharts";
 import RunSwitcher from "../RunSwitcher";
 import RunStages from "../RunStages";
+import ResultSummary from "../ResultSummary";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
-import { windowLabel } from "../labels";
+import { windowLabel, trialLabel } from "../labels";
 const ResultDashboard = lazy(() => import("../ResultDashboard"));
 
 function timeBound(value: string | undefined, empty: string) {
@@ -121,6 +130,7 @@ export default function Run({
   const navigate = useNavigate();
   const id = useParams().runId!;
   const [params, setParams] = useSearchParams();
+  const summaryScope = useRef<HTMLSelectElement>(null);
   const panel = params.get("panel");
 
   const setView = (nextView: "scene" | "results") => {
@@ -144,13 +154,10 @@ export default function Run({
     () =>
       Object.fromEntries([
         [id, "任务汇总"],
-        ...(trials.data?.items ?? []).map((trial) => {
-          const ordinal = numeric(trial.ordinal);
-          return [
-            text(trial.trial_id),
-            ordinal === null ? text(trial.name) : `轮次 ${ordinal + 1}`,
-          ];
-        }),
+        ...(trials.data?.items ?? []).map((trial) => [
+          text(trial.trial_id),
+          trialLabel(trial),
+        ]),
       ]),
     [id, trials.data?.items],
   );
@@ -164,7 +171,7 @@ export default function Run({
     view === "results" && (!fullResults || resultSection === "charts");
   const values = useRead(
     path(id, "metrics", {
-      trial: chartOverview ? undefined : query.trial,
+      trial: !fullResults || chartOverview ? undefined : query.trial,
       window: query.window || "overall",
     }),
     !!row,
@@ -246,12 +253,13 @@ export default function Run({
   );
   const trialControl = (
     <label>
-      {chartOverview ? "高亮轮次" : "测试轮次"}
+      测试轮次
       <select
+        ref={summaryScope}
         value={query.trial || ""}
         onChange={(e) => change("trial", e.target.value)}
       >
-        <option value="">全部测试轮次</option>
+        <option value="">全部轮次</option>
         {trials.data?.items?.map((trial) => (
           <option
             value={text(trial.trial_id)}
@@ -301,6 +309,36 @@ export default function Run({
       )}
     </div>
   );
+  const resultSummary = row && resultsReady && (
+    <ResultSummary
+      rows={values.data?.items ?? []}
+      scope={query.trial ? "trial" : "run"}
+      scopeId={query.trial || id}
+      onTrial={(trial) => {
+        change("trial", trial);
+        summaryScope.current?.focus({ preventScroll: true });
+      }}
+      controls={
+        <>
+          {trialControl}
+          {metricControl}
+          <Link
+            className="result-summary-requests"
+            to={{
+              pathname: `/runs/${encodeURIComponent(id)}/requests`,
+              search: new URLSearchParams(
+                query.trial ? { trial: query.trial } : {},
+              ).toString(),
+            }}
+            title="查看所选轮次整个测试过程的请求"
+          >
+            {query.trial ? "查看本轮全部请求" : "查看全部请求"} ↗
+          </Link>
+          <Updated time={values.dataUpdatedAt} stale={!!values.error} />
+        </>
+      }
+    />
+  );
   const resultWorkspace = (
     <section className="results-workspace" aria-label="测试结果工作区">
       <div className="results-toolbar" aria-label="结果导航">
@@ -347,10 +385,6 @@ export default function Run({
             ))}
           </div>
         )}
-        <div className="results-scope-controls">
-          {trialControl}
-          {metricControl}
-        </div>
       </div>
       <div
         className="results-content"
@@ -529,9 +563,7 @@ export default function Run({
             <summary>任务信息</summary>
             <div className="run-task-menu">
               <span className="identity">{id}</span>
-              <button onClick={() => void navigator.clipboard.writeText(id)}>
-                复制任务编号
-              </button>
+              <CopyButton key={id} value={id} label="复制任务编号" />
               <Link
                 to={`/compare?${new URLSearchParams({ baseline: id, ...(query.trial ? { baseline_trial: query.trial } : {}), ...(query.from ? { from: query.from } : {}), ...(query.to ? { to: query.to } : {}) })}`}
               >
@@ -553,8 +585,12 @@ export default function Run({
         </div>
       )}
       {(row?.status === "cancelled" || row?.status === "failed") && (
-        <div className="notice">
-          测试已取消或失败，仅保留已保存的结果，不能作为完整测试结论。
+        <div
+          className={`notice ${row.status === "failed" ? "error" : "warning"}`}
+          role="status"
+        >
+          {row.status === "failed" ? "测试失败" : "测试已取消"}
+          ，仅保留已保存的结果，不能作为完整测试结论。
         </div>
       )}
       {!fullResults && row && (
@@ -564,6 +600,7 @@ export default function Run({
           trials={trials.data?.items ?? []}
           stale={!!run.error || !!trials.error}
           paused={paused}
+          compact
         />
       )}
       {fullResults ? (
@@ -574,6 +611,7 @@ export default function Run({
           >
             ← 返回工作台
           </Link>
+          {resultSummary}
           {resultSection === "charts" && (
             <RunLoadView
               id={id}
@@ -591,8 +629,7 @@ export default function Run({
           <section className="desk-main" aria-label="压测主舞台">
             <header className="desk-section-head">
               <div>
-                <span className="desk-section-index">01</span>
-                <h2>PERFORMANCE</h2>
+                <h2>测试视图</h2>
               </div>
               <div
                 className="desk-stage-tabs"
@@ -621,12 +658,6 @@ export default function Run({
                   测试结果
                 </button>
               </div>
-              {row && view === "results" && (
-                <div className="desk-head-scope">
-                  {metricControl}
-                  <Updated time={values.dataUpdatedAt} stale={!!values.error} />
-                </div>
-              )}
               <Link
                 className="desk-more"
                 to={`/runs/${encodeURIComponent(id)}/results?${params}`}
@@ -634,16 +665,6 @@ export default function Run({
                 全部图表与统计 ↗
               </Link>
             </header>
-            {view === "results" && (
-              <RunLoadView
-                id={id}
-                trials={trials.data?.items ?? []}
-                params={params}
-                scopeLabels={scopeLabels}
-                active={!!row && !terminal(row.status)}
-                paused={paused}
-              />
-            )}
             <div
               id="run-stage-panel"
               role="tabpanel"
@@ -697,6 +718,7 @@ export default function Run({
                 </>
               ) : (
                 <>
+                  {resultSummary}
                   <ChartBoundary>
                     <Suspense
                       fallback={<div className="empty">加载结果图表…</div>}
@@ -714,6 +736,14 @@ export default function Run({
                       />
                     </Suspense>
                   </ChartBoundary>
+                  <RunLoadView
+                    id={id}
+                    trials={trials.data?.items ?? []}
+                    params={params}
+                    scopeLabels={scopeLabels}
+                    active={!terminal(row.status)}
+                    paused={paused}
+                  />
                 </>
               )}
             </div>
@@ -746,9 +776,7 @@ export default function Run({
                         scopeLabels={scopeLabels}
                         onRange={range}
                       />
-                    ) : !resultsReady ? (
-                      resultLoading
-                    ) : (
+                    ) : !resultsReady ? null : (
                       <Suspense
                         fallback={<div className="empty">加载吞吐图…</div>}
                       >

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isDemo } from "./platform/DemoStatus";
 
 function Frame({ url, title }: { url: string; title: string }) {
   const [state, setState] = useState<"loading" | "slow" | "loaded">("loading");
@@ -68,7 +69,9 @@ export default function DiagnosticFrame({
     <div className="diagnostic-view">
       <div className="diagnostic-toolbar toolbar">
         <span className="diagnostic-login-note muted">
-          首次打开请使用管理员提供的 Grafana 账号在下方登录。
+          {isDemo()
+            ? "当前为模拟监控，无需登录；未连接真实监控服务。"
+            : "首次打开请使用管理员提供的 Grafana 账号在下方登录。"}
         </span>
         <button onClick={() => setRevision((value) => value + 1)}>
           重新加载监控页面

@@ -1,0 +1,23 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "polish",
+  "scope": "app",
+  "genre": "modern-minimal",
+  "theme": "existing dark mint",
+  "entry": "frontend/src/main.tsx",
+  "prompt": "Verify bugs and optimize the platform with Hallmark",
+  "signature": "Formal results and request evidence",
+  "waived": [],
+  "review": "ship",
+  "verification": {
+   "unit_tests": 306,
+   "browser_tests": 36,
+   "before_fail": 153,
+   "after_fail": 2,
+   "after_reflex": 1,
+   "automated_all_clear": false
+  },
+  "date": "2026-10-28"
+ }
+]

@@ -1,5 +1,5 @@
 .trace-pane {
-  --trace-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --trace-ease: cubic-bezier(0.22, 1, 0.36, 1);
   container: request-evidence / inline-size;
   color: var(--wb-ink);
   padding: var(--wb-space);
@@ -27,37 +27,40 @@
 
 .trace-pane-header {
   align-items: flex-start;
-  padding-bottom: 18px;
-  margin-bottom: 18px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
   border-bottom: 1px solid var(--wb-line);
   flex-wrap: wrap;
 }
 
 .trace-eyebrow {
   color: var(--wb-muted);
-  font-size: 11px;
-  letter-spacing: 0.13em;
-  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: normal;
+  font-family: var(--wb-font-body);
 }
 
 .trace-pane h2 {
   color: var(--wb-ink);
-  font-size: 19px;
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 600;
   line-height: 1.5;
   margin: 8px 0;
   letter-spacing: -0.025em;
 }
 
 .trace-pane h3 {
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--wb-ink);
   margin: 0;
 }
 
 .trace-pane-header p {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 
@@ -73,10 +76,11 @@
 .trace-overflow button {
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-control-radius);
-  padding: 7px 10px;
+  padding: 8px 12px;
   background: var(--wb-surface);
   min-height: 36px;
   font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-pane-layout {
@@ -98,11 +102,12 @@
 
 .trace-column-heading {
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .trace-column-heading > span {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 
@@ -123,44 +128,47 @@
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
 .trace-request-tools label {
   display: grid;
-  gap: 5px;
-  font-size: 11px;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 
 .trace-request-tools select {
-  min-height: 34px;
-  padding: 5px 26px 5px 8px;
+  min-height: 40px;
+  padding: 4px 24px 4px 8px;
   border-color: var(--wb-line);
   border-radius: var(--wb-control-radius);
   background-color: var(--wb-surface);
   color: var(--wb-ink);
   font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-request-tools a {
   padding-block: 8px;
   color: var(--wb-accent);
   font-size: 12px;
+  line-height: 16px;
   text-underline-offset: 3px;
 }
 
 .trace-request-card {
   width: 100%;
   display: block;
-  padding: 11px 12px;
+  padding: 12px 12px;
   text-align: left;
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--wb-line);
   border-radius: 0;
-  transition: background-color 160ms var(--trace-ease);
+  transition: background-color 300ms var(--trace-ease);
 }
 
 .trace-request-list li:last-child .trace-request-card {
@@ -183,13 +191,17 @@
 }
 
 .trace-request-card:disabled {
-  cursor: default;
-  opacity: 0.7;
+  cursor: not-allowed;
+  opacity: 1;
+  color: var(--wb-disabled-ink);
+  background: var(--wb-disabled-bg);
+  border-color: var(--wb-line);
 }
 
 .trace-request-title {
   align-items: flex-start;
   font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-request-title strong {
@@ -201,9 +213,10 @@
   border: 1px solid var(--wb-line);
   background: var(--wb-surface-muted);
   border-radius: var(--wb-control-radius);
-  padding: 2px 5px;
+  padding: 2px 4px;
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-status-succeeded {
@@ -226,7 +239,8 @@
 
 .trace-source {
   display: block;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 
@@ -235,12 +249,12 @@
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .trace-request-measurements {
   display: block;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .trace-request-metrics {
@@ -251,16 +265,17 @@
 
 .trace-request-tokens {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 10px;
-  padding-top: 9px;
+  margin-top: 12px;
+  padding-top: 8px;
   border-top: 1px dashed var(--wb-line);
 }
 
 .trace-request-metric {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 10px;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--wb-muted);
@@ -268,13 +283,13 @@
 
 .trace-request-metric strong {
   font:
-    600 13px ui-monospace,
+    600 12px ui-monospace,
     monospace;
   color: var(--wb-ink);
 }
 
 .trace-request-metric small {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -285,47 +300,51 @@
 }
 
 .trace-request-pagination .pager {
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
   padding: 12px 0 0;
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-request-pagination .pager > div {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .trace-request-pagination button {
   min-height: 32px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-color: var(--wb-line);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-selected-request {
   display: grid;
-  gap: 5px;
-  padding: 0 0 13px;
-  margin-bottom: 13px;
+  gap: 4px;
+  padding: 0 0 12px;
+  margin-bottom: 12px;
   border-bottom: 1px dashed var(--wb-line);
   overflow-wrap: anywhere;
 }
 
 .trace-selected-request > span,
 .trace-selected-request small {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 
 .trace-selected-request strong {
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
 }
 
 .trace-selected-metrics {
-  padding: 14px;
+  padding: 16px;
   margin-bottom: 16px;
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-control-radius);
@@ -338,15 +357,16 @@
 
 .trace-selected-metrics a {
   display: inline-block;
-  margin-top: 14px;
+  margin-top: 16px;
   font-size: 12px;
+  line-height: 16px;
   color: var(--wb-accent);
   text-underline-offset: 3px;
 }
 
 .trace-empty {
   color: var(--wb-muted);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.8;
 }
 
@@ -361,7 +381,7 @@
 }
 
 .trace-selection-empty p {
-  margin: 12px 0 5px;
+  margin: 12px 0 4px;
 }
 
 .trace-paper-icon {
@@ -372,30 +392,32 @@
   background: var(--wb-accent-soft);
   border: 1px solid var(--wb-accent);
   border-radius: var(--wb-radius);
-  font-size: 28px;
+  font-size: 24px;
+  line-height: 32px;
   color: var(--wb-accent);
 }
 
 .trace-sampling-note {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 8px 16px;
   color: var(--wb-muted);
   font:
-    11px ui-monospace,
+    12px ui-monospace,
     monospace;
-  margin: 8px 0 20px;
+  margin: 8px 0 24px;
 }
 
 .trace-coverage {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 
 .trace-coverage article {
-  padding-block: 10px;
+  padding-block: 12px;
   border-bottom: 1px solid var(--wb-line);
   font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-coverage-heading span {
@@ -405,17 +427,18 @@
 .trace-coverage dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
   margin: 12px 0;
 }
 
 .trace-coverage dt {
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .trace-coverage dd {
-  margin: 5px 0 0;
+  margin: 4px 0 0;
   font:
     12px ui-monospace,
     monospace;
@@ -432,13 +455,13 @@
   color: var(--wb-warning);
   background: var(--wb-warning-soft);
   border-left: 2px solid var(--wb-warning-line);
-  padding: 8px 10px;
+  padding: 8px 12px;
   font-size: 12px;
   line-height: 1.6;
 }
 
 .trace-overflow {
-  margin-block: 15px;
+  margin-block: 16px;
 }
 
 .trace-overflow p {
@@ -452,7 +475,7 @@
 
 .trace-footnote {
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.7;
   margin: 12px 0 0;
 }
@@ -473,7 +496,7 @@
 
   .trace-evidence-column {
     padding-left: 0;
-    padding-top: 20px;
+    padding-top: 24px;
     border-left: 0;
     border-top: 1px solid var(--wb-line);
   }
@@ -481,7 +504,7 @@
 
 @media (max-width: 480px) {
   .trace-pane {
-    padding: 13px;
+    padding: 12px;
     border-radius: var(--wb-radius);
   }
 

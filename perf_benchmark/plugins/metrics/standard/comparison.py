@@ -25,6 +25,29 @@ def _send_if_unset(entry):
     return entry
 
 
+def comparison_conditions(evidence, trials, trial_id=None):
+    """The condition catalog and values used by formal comparison."""
+    side = dict(evidence.get("conditions", {}))
+    if not side:
+        side["run_conditions"] = {"status": "unknown", "value": None}
+    side.setdefault("source_identity", {"status": "unknown", "value": None})
+    selected_group = [t for t in trials if t["trial_id"] == trial_id] if trial_id else trials
+    preparations = [t.get("metadata", {}).get("preparation", {}) for t in selected_group]
+    cache_states = [preparation.get("cache_state") for preparation in preparations]
+    if any(state in _ATTEMPTED_ISOLATION for state in cache_states):
+        side["cache_isolation"] = {
+            "status": "observed" if all(state in _SENT_ISOLATION for state in cache_states) else "unknown",
+            "value": sorted({_ATTEMPTED_ISOLATION[state] for state in cache_states if state in _ATTEMPTED_ISOLATION}),
+        }
+        side["backend_cache_isolation"] = {"status": "unknown", "value": None}
+    overrides = [t["parameters"].get("request_parameters", {}) for t in selected_group]
+    side["effective_generation"] = {"status": "observed" if all(not set(row)-GENERATION_KEYS for row in overrides) else "unknown",
+        "value": [{k: v for k, v in row.items() if k in GENERATION_KEYS} for row in overrides]}
+    side["effective_load"] = {"status": "observed", "value": [
+        t.get("load_profile") for t in selected_group]}
+    return side
+
+
 def compare(baseline, candidate, specification):
     if set(specification) - {"allowed_changes", "metrics", "baseline_trial", "candidate_trial"}:
         raise ValueError("unknown comparison setting")
@@ -37,28 +60,10 @@ def compare(baseline, candidate, specification):
     run_ids = [items[0] for items in ids]
     evidence = [reader.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
                 for reader, run_id in zip((baseline, candidate), run_ids)]
-    conditions = [dict(value.get("conditions", {})) for value in evidence]
-    for side in conditions:
-        if not side:
-            side["run_conditions"] = {"status": "unknown", "value": None}
-        side.setdefault("source_identity", {"status": "unknown", "value": None})
     trials = [reader.trials(run_id) for reader, run_id in zip((baseline, candidate), run_ids)]
     selected = [specification.get(name) for name in ("baseline_trial", "candidate_trial")]
-    for side, group, trial_id in zip(conditions, trials, selected):
-        selected_group = [t for t in group if t["trial_id"] == trial_id] if trial_id else group
-        preparations = [t.get("metadata", {}).get("preparation", {}) for t in selected_group]
-        cache_states = [preparation.get("cache_state") for preparation in preparations]
-        if any(state in _ATTEMPTED_ISOLATION for state in cache_states):
-            side["cache_isolation"] = {
-                "status": "observed" if all(state in _SENT_ISOLATION for state in cache_states) else "unknown",
-                "value": sorted({_ATTEMPTED_ISOLATION[state] for state in cache_states if state in _ATTEMPTED_ISOLATION}),
-            }
-            side["backend_cache_isolation"] = {"status": "unknown", "value": None}
-        overrides = [t["parameters"].get("request_parameters", {}) for t in selected_group]
-        side["effective_generation"] = {"status": "observed" if all(not set(row)-GENERATION_KEYS for row in overrides) else "unknown",
-            "value": [{k: v for k, v in row.items() if k in GENERATION_KEYS} for row in overrides]}
-        side["effective_load"] = {"status": "observed", "value": [
-            t.get("load_profile") for t in selected_group]}
+    conditions = [comparison_conditions(value, group, trial_id)
+                  for value, group, trial_id in zip(evidence, trials, selected)]
     keys = sorted(set(conditions[0]) | set(conditions[1]))
     if set(allowed) - set(keys):
         raise ValueError("allowed_changes contains an unknown condition")

@@ -1,0 +1,13 @@
+{
+  "scanned": "2026-10-29",
+  "scope": "platform homepage",
+  "theme": "Cobalt, explicitly chosen by user",
+  "findings": {
+    "framework": "Existing React 19, Tailwind CSS 4, Framer Motion and Plotly",
+    "palette": "Local light paper and cobalt; graphite preview; existing dark workbench",
+    "content": "Functional Chinese copy with primary-source LLM inference examples",
+    "fonts": "Self-hosted Familjen Grotesk and IBM Plex Sans"
+  },
+  "preserve": ["Existing routes and handlers", "Formal result semantics", "Synthetic preview labeling", "Existing uncommitted work"],
+  "introduce": ["Cobalt homepage", "Pausable ASCII field", "Models, hardware, engines and datasets with official links", "Container-driven preview resizing"]
+}

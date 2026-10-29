@@ -4,6 +4,7 @@ import { numeric, text, useRead, useRefresh, type Row } from "../api";
 import { ErrorMessage, Pager, Panel, State, Updated } from "../components";
 import { stateLabel } from "../labels";
 import "../runs.css";
+import { ClockIcon, TrayIcon } from "@phosphor-icons/react";
 
 const ACTIVE_SIZE = 6;
 const HISTORY_SIZE = 50;
@@ -109,7 +110,6 @@ export default function Runs() {
     <div className="run-center">
       <header className="page-head">
         <div>
-          <div className="eyebrow">WORKBENCH / RUNS</div>
           <h1>测试中心</h1>
           <p className="muted">
             跟踪运行中的测试，整理历史结果，选择测试进行对比。
@@ -201,7 +201,7 @@ export default function Runs() {
                     className="button"
                     to={`/runs/${encodeURIComponent(id)}`}
                   >
-                    进入压测现场 →
+                    进入压测现场
                   </Link>
                 )}
               </article>
@@ -210,6 +210,7 @@ export default function Runs() {
         </div>
         {!active.data?.items?.length && !active.error && (
           <div className="run-center-empty">
+            <ClockIcon size={24} aria-hidden="true" />
             {active.isFetching
               ? "正在读取运行状态…"
               : activePage > 1
@@ -255,7 +256,20 @@ export default function Runs() {
               ))}
             </select>
           </label>
-          <span className="muted">勾选 2–4 个测试进行对比</span>
+          {(params.get("search") || params.get("status")) && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                for (const key of ["search", "status", "page"])
+                  next.delete(key);
+                setParams(next);
+              }}
+            >
+              清除筛选
+            </button>
+          )}
+          <span className="muted">勾选 2 至 4 个测试进行对比</span>
         </div>
         <ErrorMessage error={history.error} />
         <div className="table-scroll">
@@ -320,7 +334,7 @@ export default function Runs() {
                         <Link
                           to={`/runs/${encodeURIComponent(id)}?panel=results`}
                         >
-                          查看结果 →
+                          查看结果
                         </Link>
                       )}
                     </td>
@@ -332,6 +346,7 @@ export default function Runs() {
         </div>
         {!history.data?.items?.length && !history.error && (
           <div className="run-center-empty">
+            <TrayIcon size={24} aria-hidden="true" />
             {history.isFetching
               ? "正在加载历史结果…"
               : "暂无符合条件的历史结果。可调整筛选条件或等待测试结束。"}
@@ -379,7 +394,7 @@ export default function Runs() {
             <button onClick={() => writeSelection([])}>清空</button>
             {canCompare ? (
               <Link className="button primary" to={`/compare?${compare}`}>
-                对比 {selection.length} 个测试 →
+                对比 {selection.length} 个测试
               </Link>
             ) : (
               <button className="primary" disabled>

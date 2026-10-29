@@ -284,7 +284,8 @@ def test_default_registry_replacement_does_not_change_other_or_future_copies():
     assert first.resolve("executor", "openai-chat").factory is _empty_plugin
     assert second.resolve("executor", "openai-chat") is original
     assert third.resolve("executor", "openai-chat") is original
-    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 69
+    assert {"aimo_validation_aime", "codeforces", "aya"} <= set(third.names("normalization"))
+    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 72
 
 
 @pytest.mark.parametrize("first_import", [
@@ -302,7 +303,7 @@ def test_import_order_and_repeated_catalog_loading_in_fresh_process(first_import
         first = create_registry()
         specs = [first.resolve(stage, name)
                  for stage in first.STAGES for name in first.names(stage)]
-        assert len(specs) == 69
+        assert len(specs) == 72
         assert first.resolve("executor", "openai-chat").factory is OpenAIChatExecutor
         with ExitStack() as stack:
             for spec in specs:

@@ -12,7 +12,9 @@ import type { Row } from "../src/api";
 
 vi.mock("../src/Plot", () => ({
   default: ({ title, rows }: { title: string; rows: Row[] }) => (
-    <div data-testid="load-plot" data-rows={JSON.stringify(rows)}>{title}</div>
+    <div data-testid="load-plot" data-rows={JSON.stringify(rows)}>
+      {title}
+    </div>
   ),
 }));
 const START = 1_792_166_366_876;
@@ -147,8 +149,17 @@ function mount(trials: Row[], selected = "", active = false) {
 it("renders the shared actual and target trend without a ramp or hold plan", async () => {
   const view = mount([trial("fixed")]);
   await screen.findByText("目标与实际负载");
-  const rows = JSON.parse(screen.getByTestId("load-plot").getAttribute("data-rows")!) as Row[];
-  expect(rows.filter(row => row.series_kind === "planned").map(row => [row.time, row.value])).toEqual([[START, 4], [START + 10000, 4]]);
+  const rows = JSON.parse(
+    screen.getByTestId("load-plot").getAttribute("data-rows")!,
+  ) as Row[];
+  expect(
+    rows
+      .filter((row) => row.series_kind === "planned")
+      .map((row) => [row.time, row.value]),
+  ).toEqual([
+    [START, 4],
+    [START + 10000, 4],
+  ]);
   expect(screen.getByRole("heading", { name: "负载与响应" })).toBeTruthy();
   expect(screen.getByText("数值为最近采样 · 非全程汇总")).toBeTruthy();
   expect(screen.getByText("请求进入")).toBeTruthy();
@@ -168,7 +179,9 @@ it("shows a selected finished Trial as a complete curve while the enclosing Run 
   expect(screen.getByText("完整曲线")).toBeTruthy();
   expect(screen.queryByRole("combobox", { name: "回放速度" })).toBeNull();
   expect(screen.queryByRole("slider")).toBeNull();
-  expect(screen.queryByRole("button", { name: /播放|回放|跟随|完整曲线/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /播放|回放|跟随|完整曲线/ }),
+  ).toBeNull();
   expect(screen.queryByText("实时 · 1×")).toBeNull();
   expect(
     view.reads.every((url) => url.searchParams.get("trial") === "finished"),
@@ -185,7 +198,9 @@ it("loads the detailed plan charts and hold metrics only after expanding their s
     view.reads.some((url) => url.searchParams.get("metric") === "admitted_rps"),
   ).toBe(false);
   expect(screen.getAllByTestId("load-plot")).toHaveLength(1);
-  expect(screen.getByText("负载曲线与保持统计").closest("details")?.open).toBe(false);
+  expect(screen.getByText("负载曲线与保持统计").closest("details")?.open).toBe(
+    false,
+  );
   fireEvent.click(screen.getByText("负载曲线与保持统计"));
   await screen.findByText("0.02 s");
   expect(screen.getByText("0.1 s")).toBeTruthy();

@@ -19,7 +19,8 @@ import type { SceneObservation } from "../src/Plot";
 const plot = vi.hoisted(() => vi.fn());
 const sampling = vi.hoisted(() => ({
   initial: undefined as SceneObservation | undefined,
-  update: undefined as ((value: SceneObservation | undefined) => void) | undefined,
+  update: undefined as
+    ((value: SceneObservation | undefined) => void) | undefined,
 }));
 vi.mock("../src/SceneLoadView", () => ({
   useSceneLoadView: () => {
@@ -282,7 +283,7 @@ describe("测试过程多指标监控", () => {
     const select = screen.getByRole("combobox", { name: "现场轮次" });
     expect(
       within(select)
-        .getByRole("option", { name: "轮次 1" })
+        .getByRole("option", { name: "轮次 1 · 基准" })
         .getAttribute("value"),
     ).toBe("first");
     fireEvent.change(select, { target: { value: "active" } });

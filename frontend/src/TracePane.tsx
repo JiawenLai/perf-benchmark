@@ -191,7 +191,6 @@ export default function TracePane({
     <section className="trace-pane" aria-labelledby="trace-pane-heading">
       <header className="trace-pane-header">
         <div>
-          <span className="trace-eyebrow">REQUEST EVIDENCE / 请求证据</span>
           <h2 id="trace-pane-heading">请求与执行证据</h2>
           <p>已提交的终态记录 · 客户端区间与 Trace 采集覆盖</p>
         </div>

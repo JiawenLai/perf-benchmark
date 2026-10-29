@@ -82,5 +82,7 @@ it("distinguishes planned load from measured load and marks ramp and hold on the
     { text: "保持" },
   ]);
   expect(layout.legend).toMatchObject({ y: 1.16 });
-  expect(document.querySelector<HTMLElement>(".plot-time-cursor")?.style.transform).toBe("translateX(25%)");
+  expect(
+    document.querySelector<HTMLElement>(".plot-time-cursor")?.style.transform,
+  ).toBe("translateX(25%)");
 });

@@ -107,18 +107,21 @@ function StageGroup({
   current,
   ended,
   trial,
+  compact,
 }: {
   group: Group;
   stages: Map<string, Row>;
   current: boolean;
   ended: boolean;
   trial: Row | undefined;
+  compact: boolean;
 }) {
   const status = groupStatus(group, stages, ended);
   const active = current && !STAGE_TERMINAL.has(status);
   const [manualOpen, setManualOpen] = useState<boolean>();
   const open =
-    manualOpen ?? (active || status === "failed" || status === "cancelled");
+    manualOpen ??
+    (active || (!compact && (status === "failed" || status === "cancelled")));
   const moment =
     group.id === "execute" && trial ? loadMoment(trial) : undefined;
   const ordinal = numeric(trial?.ordinal);
@@ -194,12 +197,14 @@ export default function RunStages({
   trials = [],
   stale = false,
   paused = false,
+  compact = false,
 }: {
   id: string;
   run: Row;
   trials?: Row[];
   stale?: boolean;
   paused?: boolean;
+  compact?: boolean;
 }) {
   const result = useRead(path(id, "stages"));
   const stages = new Map(
@@ -218,6 +223,7 @@ export default function RunStages({
       data-stale={outdated}
       data-paused={paused}
       data-terminal={ended}
+      data-compact={compact}
     >
       <header className="run-stages-heading">
         <h2>运行阶段</h2>
@@ -260,6 +266,7 @@ export default function RunStages({
             current={current === group.id}
             ended={ended}
             trial={trial}
+            compact={compact}
           />
         ))}
       </ol>

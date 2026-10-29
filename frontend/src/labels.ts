@@ -1,4 +1,14 @@
-import { text } from "./api";
+import { numeric, text, type Row } from "./api";
+
+export function trialLabel(row: Row): string {
+  const ordinal = numeric(row.ordinal);
+  const number = ordinal === null ? "" : `轮次 ${ordinal + 1}`;
+  const name = String(row.name ?? "").trim();
+  return (
+    [number, name !== number ? name : ""].filter(Boolean).join(" · ") ||
+    text(row.trial_id)
+  );
+}
 
 const metrics: Record<string, string> = {
   ttft: "首个输出耗时（TTFT）",
@@ -314,6 +324,16 @@ const conditions: Record<string, string> = {
   effective_generation: "实际使用的生成参数",
   load: "负载设置",
   effective_load: "实际使用的负载设置",
+  cache_isolation: "客户端缓存隔离",
+  backend_cache_isolation: "服务端缓存隔离证据",
+  run_conditions: "测试条件记录",
+  server_version: "服务版本",
+  launch_args: "服务启动参数",
+  gpu_count: "GPU 数量",
+  tokenizer_version: "分词器版本",
+  tool_git_sha: "工具版本",
+  hostname: "压测机器",
+  tool_content: "工具定义发送方式",
   sweep: "负载比较范围",
   "loader.plugin": "数据加载方式",
   "loader.settings": "数据加载设置",

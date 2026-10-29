@@ -56,7 +56,8 @@ function setup({
   rows = activeRecords(),
   status = "running",
   trials = [],
-}: { rows?: Row[]; status?: string; trials?: Row[] } = {}) {
+  compact = false,
+}: { rows?: Row[]; status?: string; trials?: Row[]; compact?: boolean } = {}) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
@@ -69,6 +70,7 @@ function setup({
     trials,
     stale: false,
     paused: false,
+    compact,
   };
   client.setQueryData(["api", path(props.id, "stages")], { items: rows });
   const content = () => (
@@ -103,6 +105,17 @@ const trigger = (title: string) => screen.getByRole("button", { name: title });
 const group = (title: string) => trigger(title).closest("li")!;
 
 describe("run stage narrative", () => {
+  it("keeps failed facts visible in compact results and lets the user open their details", () => {
+    const rows = activeRecords();
+    rows[3].status = "failed";
+    setup({ status: "failed", rows, compact: true });
+    expect(group("执行测试")).toHaveAttribute("data-status", "failed");
+    expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger("执行测试"));
+    expect(
+      screen.getByRole("region", { name: "执行测试阶段详情" }),
+    ).toHaveTextContent("失败");
+  });
   it("keeps Metrics/Saver lifetimes visible without starting finalization early", () => {
     setup();
     expect(group("准备数据")).toHaveAttribute("data-status", "completed");

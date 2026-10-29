@@ -80,7 +80,11 @@ it("shows the Session rate axis and retains a bucket overlapping the scheduling 
       );
     const rows = JSON.parse(plot?.getAttribute("data-rows") ?? "[]") as Row[];
     expect(
-      rows.find((item) => item.metric === "actual_session_rate" && item.series_kind !== "planned"),
+      rows.find(
+        (item) =>
+          item.metric === "actual_session_rate" &&
+          item.series_kind !== "planned",
+      ),
     ).toMatchObject({ time: 1000000, value: 4, unit: "sessions/s" });
     expect(
       rows.some(
@@ -225,9 +229,10 @@ it("shares the live observation and omits the duplicate plan summary when embedd
     expect(screen.getAllByTestId("load-plot")).toHaveLength(2),
   );
   for (const plot of screen.getAllByTestId("load-plot"))
-    expect(JSON.parse(plot.getAttribute("data-observation")!)).toEqual(
-      { ...observation, to: 1360000 },
-    );
+    expect(JSON.parse(plot.getAttribute("data-observation")!)).toEqual({
+      ...observation,
+      to: 1360000,
+    });
   expect(screen.queryByLabelText("当前负载进度")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByRole("heading", { name: "爬坡与保持负载" })).toBeNull();

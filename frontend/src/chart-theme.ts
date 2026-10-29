@@ -1,12 +1,12 @@
 import type { Layout } from "plotly.js";
 
 const font = {
-  family: '"SFMono-Regular", Consolas, "PingFang SC", monospace',
-  size: 10,
+  family: '"Geist", "PingFang SC", system-ui, sans-serif',
+  size: 12,
   color: "#909099",
 };
 const axis = {
-  gridcolor: "#1b1b21",
+  gridcolor: "#313131",
   linecolor: "#53535b",
   tickfont: font,
   zeroline: false,
@@ -19,7 +19,7 @@ export const CHART_THEME: Partial<Layout> = {
   xaxis: axis,
   yaxis: axis,
   hoverlabel: {
-    bgcolor: "#0d0d11",
+    bgcolor: "#1f1f1f",
     bordercolor: "#53535b",
     font: { ...font, color: "#ededf0" },
   },

@@ -25,7 +25,9 @@ NON_CORE = {
          "app/sweep_capacity.py",
          # Read-only Pareto projection for the HTML report. No formula or Run lifecycle.
          "app/pareto.py",
-         "app/control.py", "app/tui.py", "app/live_tui.py", "app/experiments.py"),
+         "app/control.py", "app/control_config.py",  # Read-only allowlisted YAML launch preview; no execution lifecycle.
+         "app/redaction.py",  # Credential detection for application previews/evidence; no measurement facts.
+         "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (
         "Prometheus/OTLP conversion, standalone observation consumer and offline Nsight import",

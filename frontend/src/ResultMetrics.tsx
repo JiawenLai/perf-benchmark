@@ -409,7 +409,7 @@ function MatrixTable({ rows, metrics, statistics, label }: MatrixProps) {
                           className="result-cell-missing"
                           aria-label="未记录"
                         >
-                          —
+                          未记录
                         </span>
                       )}
                     </td>
@@ -696,7 +696,7 @@ export default function ResultMetrics({
         );
       })}
       <p className="result-matrix-legend">
-        N/A 表示已有不可用记录；— 表示未记录该统计值。点击数值或 N/A
+        N/A 表示已有不可用记录；未记录表示没有该统计值。点击数值或 N/A
         查看数据说明。
       </p>
     </div>

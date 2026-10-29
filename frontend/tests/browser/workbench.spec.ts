@@ -462,15 +462,17 @@ test("mobile scene and selected request stay within the page width", async ({
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/tools/#/runs/edges-64?panel=scene&from=0&to=now");
+  await page.getByRole("button", { name: "打开导航" }).click();
   const navigation = page.getByRole("navigation", {
-    name: "主导航",
+    name: "移动端平台导航",
     exact: true,
   });
-  for (const label of ["测试中心", "结果对比", "启动测试"]) {
+  for (const label of ["测试中心", "结果对比", "开始性能测试"]) {
     await expect(
       navigation.getByRole("link", { name: label, exact: true }),
     ).toBeVisible();
   }
+  await page.keyboard.press("Escape");
   const scene = page.locator(".run-scene");
   const cards = page.locator(".trace-request-card");
   await expect(scene).toBeVisible();
@@ -524,6 +526,15 @@ test("mobile scene and selected request stay within the page width", async ({
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
   await expect.poll(overflow).toBeLessThanOrEqual(1);
+  const meanHeader = page
+    .getByRole("table", { name: "请求延迟 · 分布", exact: true })
+    .first()
+    .getByRole("rowheader", { name: "Mean", exact: true });
+  await meanHeader.scrollIntoViewIfNeeded();
+  await meanHeader.evaluate((element) => {
+    const scroll = element.closest(".table-scroll");
+    if (scroll) scroll.scrollLeft = scroll.scrollWidth;
+  });
   await expect(
     page
       .getByRole("table", { name: "请求延迟 · 分布", exact: true })
@@ -900,7 +911,9 @@ test("results workspace compares typed load points with only shared load samplin
     expect(["request_rate", "session_rate", "trial"]).toContain(selectedAxis);
   }
   await expect(
-    page.getByRole("combobox", { name: "高亮轮次", exact: true }),
+    page
+      .getByRole("region", { name: "关键结果", exact: true })
+      .getByRole("combobox", { name: "测试轮次", exact: true }),
   ).toHaveValue("edges-64:trial");
   await page
     .getByRole("combobox", { name: "统计范围", exact: true })
@@ -1290,7 +1303,10 @@ test("expiration and late responses do not display cached details or overwrite a
   await expect(
     page.getByRole("table", { name: "请求", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /^展开请求详情 / }).first().click();
+  await page
+    .getByRole("button", { name: /^展开请求详情 / })
+    .first()
+    .click();
   await expect(
     page.getByRole("table", { name: "执行记录", exact: true }),
   ).toBeVisible();
@@ -1577,7 +1593,10 @@ test("real committed Trace opens its actual Attempt and output spans in the same
   await expect(
     page.getByRole("table", { name: "请求", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /^展开请求详情 / }).first().click();
+  await page
+    .getByRole("button", { name: /^展开请求详情 / })
+    .first()
+    .click();
   const original = page.url();
   const tabs = page.context().pages().length;
   expect(tabs).toBe(1);

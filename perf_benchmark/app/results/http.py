@@ -29,7 +29,7 @@ async def endpoint(request):
         data = await service.read(lambda: service.catalog.runs(query))
     else:
         operation = request.match_info.get("operation", "run")
-        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence"}:
+        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence", "comparison-options"}:
             raise web.HTTPNotFound()
         data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
         if operation == 'timeline':

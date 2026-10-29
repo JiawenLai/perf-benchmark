@@ -1,0 +1,105 @@
+{
+  "pageTitle": "perf-benchmark · LLM 推理性能测试",
+  "hero": {
+    "titleLines": ["LLM inference", "性能测试"],
+    "description": "选择模型服务和测试负载，记录吞吐、延迟、失败与重试，查看请求执行细节。",
+    "primaryAction": {
+      "label": "开始性能测试",
+      "to": "/control"
+    },
+    "secondaryAction": {
+      "label": "查看测试中心",
+      "to": "/runs"
+    }
+  },
+  "terms": [
+    "Qwen3-8B",
+    "vLLM",
+    "H100",
+    "prefill",
+    "LongBench",
+    "KV cache",
+    "DeepSeek-R1",
+    "SGLang",
+    "H200",
+    "decode",
+    "UltraChat",
+    "TTFT",
+    "Llama 3.3",
+    "TensorRT-LLM",
+    "B200",
+    "BFCL",
+    "TPOT",
+    "ITL",
+    "E2E",
+    "streaming",
+    "continuous batching"
+  ],
+  "workflow": {
+    "title": "测试流水线",
+    "description": "八个 Stage 插件分别负责负载准备、测试执行、指标计算与结果输出。",
+    "caption": "图示为插件职责顺序；实际执行由 Scheduler 驱动 Executor，指标与结果增量处理。",
+    "stages": [
+      {
+        "id": "loader",
+        "label": "加载数据",
+        "description": "读取原始数据"
+      },
+      {
+        "id": "normalization",
+        "label": "规范化",
+        "description": "映射会话与请求"
+      },
+      {
+        "id": "selector",
+        "label": "选择负载",
+        "description": "排序、筛选与限量"
+      },
+      {
+        "id": "executor",
+        "label": "协议执行",
+        "description": "构造请求、解析响应"
+      },
+      {
+        "id": "scheduler",
+        "label": "调度测试",
+        "description": "控制并发、速率与重试"
+      },
+      {
+        "id": "metrics",
+        "label": "计算指标",
+        "description": "计算测量与聚合统计"
+      },
+      {
+        "id": "saver",
+        "label": "保存结果",
+        "description": "持久化请求事实与指标"
+      },
+      {
+        "id": "exporter",
+        "label": "导出报告",
+        "description": "读取正式结果并输出报告"
+      }
+    ]
+  },
+  "footer": {
+    "label": "perf-benchmark · LLM inference benchmarking",
+    "links": [
+      {
+        "label": "测试中心",
+        "to": "/runs"
+      },
+      {
+        "label": "结果对比",
+        "to": "/compare"
+      }
+    ]
+  },
+  "preview": {
+    "note": "合成示例用于展示交互，不发送压测请求，也不代表实际服务的性能。"
+  },
+  "documentation": {
+    "label": "使用文档",
+    "url": "https://perf-benchmark-docs.peachyslug2.chatgpt.site"
+  }
+}

@@ -4,20 +4,22 @@
 .run-compare-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .run-center-summary {
   flex-wrap: wrap;
-  gap: 18px 30px;
+  gap: 16px 32px;
   border-block: 1px solid var(--wb-line);
   padding: 12px 0;
   color: var(--wb-muted);
   font-size: 12px;
+  line-height: 16px;
 }
 .run-center-summary strong {
   color: var(--wb-ink);
   font-size: 20px;
-  margin-right: 5px;
+  line-height: 28px;
+  margin-right: 4px;
 }
 .run-center-summary > .muted {
   margin-left: auto;
@@ -43,14 +45,15 @@
 }
 .active-run-heading {
   justify-content: space-between;
-  margin-bottom: 15px;
+  margin-bottom: 16px;
 }
 .active-run-heading label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .run-center input[type="checkbox"] {
   width: 16px;
@@ -68,13 +71,15 @@
   display: block;
   font-weight: 600;
   font-size: 16px;
+  line-height: 24px;
   overflow-wrap: anywhere;
 }
 .active-run-start {
   display: grid;
-  gap: 3px;
-  margin-top: 18px;
+  gap: 4px;
+  margin-top: 16px;
   font-size: 12px;
+  line-height: 16px;
 }
 .active-run-start > span {
   color: var(--wb-muted);
@@ -85,13 +90,24 @@
 .active-run > .button {
   width: 100%;
   text-align: center;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .run-center-empty {
-  padding: 14px 12px;
+  padding: 16px 12px;
   text-align: center;
   color: var(--wb-muted);
   font-size: 12px;
+  line-height: 16px;
+}
+.run-center .panel:has(.active-runs:empty) {
+  padding: 12px 16px;
+}
+.run-center .panel:has(.active-runs:empty) .panel-head {
+  margin-bottom: 0;
+}
+.run-center .panel:has(.active-runs:empty) .run-center-empty {
+  padding: 8px 0 0;
+  text-align: left;
 }
 .run-history-filters {
   display: flex;
@@ -102,9 +118,10 @@
 }
 .run-history-filters label {
   display: grid;
-  gap: 5px;
+  gap: 4px;
   color: var(--wb-muted);
   font-size: 12px;
+  line-height: 16px;
 }
 .run-history-filters label:first-child {
   flex: 1;
@@ -142,6 +159,7 @@
 }
 .run-history-table .run-start-time {
   font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
   white-space: nowrap;
 }
@@ -167,18 +185,18 @@
   background: var(--wb-surface);
   border: 1px solid var(--wb-accent-line);
   border-radius: var(--wb-radius);
-  padding: 14px 16px;
-  box-shadow: 0 4px 18px #34302a12;
+  padding: 16px 16px;
+  box-shadow: 0 4px 18px var(--wb-shadow);
 }
 .run-compare-title {
   display: grid;
-  gap: 3px;
+  gap: 4px;
 }
 .run-compare-chips {
   display: flex;
   flex-wrap: wrap;
   flex: 1;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .run-compare-chips button {
@@ -187,9 +205,10 @@
   gap: 12px;
   max-width: 220px;
   min-width: 0;
-  padding: 6px 9px;
+  padding: 8px 8px;
   background: var(--wb-surface-muted);
   font-size: 12px;
+  line-height: 16px;
 }
 .run-compare-chips button > span:first-child {
   min-width: 0;
@@ -200,7 +219,8 @@
 .run-compare-chips small {
   display: block;
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .run-compare-chips b {
   color: var(--wb-accent);
@@ -229,7 +249,7 @@
   }
   .run-center .panel-head {
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px;
   }
   .run-history-filters > .muted {
     margin-left: 0;
@@ -240,7 +260,7 @@
     max-width: none;
   }
   .run-compare-tray {
-    gap: 10px;
+    gap: 12px;
     bottom: 8px;
     padding: 12px;
   }

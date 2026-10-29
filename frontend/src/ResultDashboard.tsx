@@ -537,8 +537,8 @@ export default function ResultDashboard({
               </select>
             </label>
           )}
-          <label>
-            高亮轮次
+          <label title="联动关键结果与负载过程，图中保留全部轮次">
+            当前轮次
             <select
               value={selectedTrial || ""}
               onChange={(event) => onTrial?.(event.target.value)}

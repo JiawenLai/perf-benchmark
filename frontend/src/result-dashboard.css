@@ -12,16 +12,17 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   min-height: 42px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--wb-line);
 }
 .result-focus-controls label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   color: var(--wb-muted);
   font-size: 12px;
+  line-height: 16px;
   white-space: nowrap;
 }
 .result-focus-controls select {
@@ -32,7 +33,7 @@
 .result-focus-state {
   margin-left: auto;
   color: var(--wb-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .result-dashboard-focus > .result-chart-card {
@@ -43,11 +44,12 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 12px;
-  padding: 11px 12px 0;
+  padding: 12px 12px 0;
 }
 .result-dashboard-focus .result-chart-card h3 {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .result-dashboard-focus .result-chart-card header p {
   min-height: 0;
@@ -57,62 +59,64 @@
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 9px 12px 0;
+  gap: 4px 12px;
+  padding: 8px 12px 0;
 }
 .result-dashboard-support .result-chart-card h3 {
   margin: 0;
 }
 .result-dashboard-support .result-chart-values summary {
-  padding: 5px 12px;
+  padding: 4px 12px;
 }
 .result-dashboard-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 9px;
-  padding: 10px 12px;
+  margin: 0 0 8px;
+  padding: 12px 12px;
   border: 1px solid var(--wb-line);
   background: var(--wb-surface);
 }
 .result-dashboard-controls > div {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 .result-dashboard-controls strong {
   color: var(--wb-ink);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.5;
   letter-spacing: -0.025em;
 }
 .result-dashboard-controls span,
 .result-dashboard-controls label {
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 .result-dashboard-controls label {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   white-space: nowrap;
 }
 .result-dashboard select {
-  min-height: 34px;
+  min-height: 40px;
   margin-top: 0;
-  padding: 4px 22px 4px 8px;
+  padding: 4px 24px 4px 8px;
   font-size: 12px;
+  line-height: 16px;
   color: var(--wb-ink);
-  background: var(--wb-bg, #0c1117);
+  background: var(--wb-bg);
   border: 1px solid var(--wb-line);
   border-radius: 3px;
 }
 .result-load-points {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   overflow-x: auto;
   padding: 0 0 8px;
   scrollbar-width: thin;
@@ -122,11 +126,12 @@
   align-items: center;
   flex: 0 0 auto;
   gap: 8px;
-  padding: 7px 9px;
+  padding: 8px 8px;
   border: 1px solid var(--wb-line);
   border-radius: 3px;
   background: var(--wb-surface);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
   text-align: left;
   color: var(--wb-muted);
 }
@@ -137,7 +142,8 @@
 }
 .result-load-points button strong {
   color: var(--wb-ink);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .result-load-points i {
   width: 7px;
@@ -149,23 +155,25 @@
   display: flex;
   gap: 16px;
   align-items: baseline;
-  margin: 14px 0 8px;
+  margin: 16px 0 8px;
 }
 .result-dashboard-section h2 {
   margin: 0;
   color: var(--wb-ink);
   font-size: 12px;
-  font-weight: 650;
+  line-height: 16px;
+  font-weight: 600;
 }
 .result-dashboard-section p {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
 }
 .result-chart-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 .result-chart-span-3 {
   grid-column: span 3;
@@ -184,18 +192,19 @@
   overflow: hidden;
 }
 .result-chart-card > header {
-  padding: 11px 12px 3px;
+  padding: 12px 12px 4px;
 }
 .result-chart-card h3 {
-  margin: 0 0 5px;
+  margin: 0 0 4px;
   color: var(--wb-ink);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
 }
 .result-chart-card header p {
   margin: 0;
   min-height: 16px;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--wb-muted);
 }
@@ -208,32 +217,34 @@
   display: grid;
   place-items: center;
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .result-chart-empty {
   min-height: 224px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   padding: 24px;
   color: var(--wb-muted);
   text-align: center;
 }
 .result-chart-empty strong {
   font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
 }
 .result-chart-empty span {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 .result-chart-note {
-  padding: 0 15px;
-  margin: 0 0 10px;
-  font-size: 10px;
+  padding: 0 16px;
+  margin: 0 0 12px;
+  font-size: 12px;
   line-height: 1.6;
-  color: var(--wb-warning, #e6b66b);
+  color: var(--wb-warning);
 }
 .result-chart-values {
   border-top: 1px solid var(--wb-line);
@@ -241,8 +252,9 @@
   margin: 0;
 }
 .result-chart-values summary {
-  padding: 7px 12px;
-  font-size: 9px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--wb-muted);
   cursor: pointer;
 }
@@ -253,7 +265,8 @@
 .result-chart-table table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .result-chart-table th,
 .result-chart-table td {
@@ -271,9 +284,10 @@
 }
 .result-chart-table small {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--wb-muted);
-  font-size: 9px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 400;
 }
 .result-chart-table small.inline {
@@ -294,25 +308,27 @@
   top: 10px;
   right: 12px;
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
   z-index: 1;
   color: var(--wb-muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .result-chart-tradeoff select {
   min-height: 25px;
-  font-size: 10px;
-  padding: 3px 18px 3px 5px;
+  font-size: 12px;
+  line-height: 16px;
+  padding: 4px 16px 4px 4px;
 }
 .result-chart-tradeoff header {
-  padding-right: 130px;
+  padding-right: 96px;
 }
 .result-chart-tradeoff header p {
   overflow-wrap: anywhere;
 }
 .result-dashboard-empty {
-  padding: 44px;
+  padding: 48px;
   text-align: center;
   color: var(--wb-muted);
 }
@@ -327,9 +343,9 @@
   .result-load-points button {
     flex-direction: column;
     align-items: flex-start;
-    gap: 3px;
+    gap: 4px;
     position: relative;
-    padding-left: 23px;
+    padding-left: 24px;
   }
   .result-load-points i {
     position: absolute;
@@ -341,13 +357,13 @@
   .result-focus-controls {
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
-    gap: 6px 8px;
-    padding: 6px 8px;
+    gap: 8px 8px;
+    padding: 8px 8px;
   }
   .result-focus-controls label {
     flex-direction: column;
     align-items: stretch;
-    gap: 3px;
+    gap: 4px;
   }
   .result-focus-controls select {
     width: 100%;
@@ -363,20 +379,22 @@
     gap: 8px;
   }
   .result-dashboard-controls > div {
-    gap: 5px;
+    gap: 4px;
     flex-direction: column;
   }
   .result-dashboard-controls label {
     display: block;
-    font-size: 10px;
+    font-size: 12px;
+    line-height: 16px;
     width: 56%;
   }
   .result-dashboard-controls label select {
     width: 100%;
-    margin-top: 3px;
+    margin-top: 4px;
   }
   .result-dashboard-controls strong {
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 16px;
   }
   .result-dashboard-controls > div > span {
     display: none;

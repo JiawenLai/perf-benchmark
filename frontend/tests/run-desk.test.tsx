@@ -15,7 +15,11 @@ import Run from "../src/pages/Run";
 import RunDetail from "../src/pages/RunDetail";
 
 vi.mock("../src/Plot", () => ({
-  default: ({ title }: { title: string }) => <div data-testid={title === "目标与实际负载" ? "load-trend" : "time-plot"} />,
+  default: ({ title }: { title: string }) => (
+    <div
+      data-testid={title === "目标与实际负载" ? "load-trend" : "time-plot"}
+    />
+  ),
 }));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({
@@ -487,6 +491,7 @@ describe("single-page benchmark desk", () => {
       route: "/runs/run?trial=trial-2&from=100&to=200",
     });
     await screen.findByTestId("result-overview");
+    await waitFor(() => expect(view.client.isFetching()).toBe(0));
     const before = view.fetch.mock.calls.length;
     fireEvent.click(
       within(screen.getByRole("region", { name: "推理服务监控" })).getByRole(

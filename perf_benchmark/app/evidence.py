@@ -14,16 +14,9 @@ import yaml
 from perf_benchmark.core.profiles import GENERATION_KEYS
 from perf_benchmark.core.validation import positive_int
 from perf_benchmark.pipeline.preparation.tool_content import dataset_mode
+from perf_benchmark.app.redaction import contains_secret
 
 _DECLARED = ("deployment", "cache", "quantization", "template", "server_version", "launch_args")
-_LEAK = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@"
-    r"|\bbearer\s+\S+"
-    r"|\bauthorization\b"
-    r"|\bsk-[A-Za-z0-9_-]{8,}\b",
-    re.IGNORECASE,
-)
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
@@ -35,17 +28,6 @@ def fingerprint_condition(fingerprints) -> dict:
     if len(unique) > 1:
         return {"value": None, "status": "unknown", "reason": "conflicting_tokenizer_fingerprints"}
     return {"value": None, "status": "unknown", "reason": "tokenizer_fingerprint_not_observed"}
-
-
-def _leaks(value) -> bool:
-    if isinstance(value, str):
-        text = value
-    else:
-        try:
-            text = json.dumps(value, ensure_ascii=False)
-        except TypeError:
-            return False
-    return _LEAK.search(text) is not None
 
 
 def _tool_root() -> Path:
@@ -102,7 +84,7 @@ def _tokenizer_version(config, base_dir: Path | None) -> dict:
     except (OSError, ValueError, json.JSONDecodeError, TypeError):
         return unknown
     name = payload.get("tokenizer_class") if isinstance(payload, dict) else None
-    if not isinstance(name, str) or not name or len(name) > 200 or _leaks(name):
+    if not isinstance(name, str) or not name or len(name) > 200 or contains_secret(name):
         return unknown
     return {"value": name, "status": "observed"}
 
@@ -191,7 +173,7 @@ def conditions(config, declarations, base_dir: Path | None = None):
         source = source_identity(pipeline["loader"].get("settings", {}), base_dir)
     rows["source_identity"] = source
     for key, row in list(rows.items()):
-        if isinstance(row, dict) and _leaks(row.get("value")):
+        if isinstance(row, dict) and contains_secret(row.get("value")):
             rows[key] = {"value": None, "status": "unknown", "reason": "secret_redacted"}
     return {"conditions": rows, "source_content":
             "已核实固定来源身份" if source["status"] == "observed" else "原始数据内容一致性未验证"}

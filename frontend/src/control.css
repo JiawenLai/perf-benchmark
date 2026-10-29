@@ -1,0 +1,55 @@
+.control-preview {
+  margin-top: 24px;
+  padding: 16px;
+  background: var(--wb-surface-muted);
+}
+.control-preview header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.control-preview h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+.control-preview dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0 0;
+}
+.control-preview dl > div {
+  min-width: 0;
+}
+.control-preview dt {
+  color: var(--wb-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.control-preview dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.control-jobs {
+  padding: 0;
+  list-style: none;
+}
+.control-jobs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--wb-line-soft);
+}
+.control-jobs p {
+  margin: 4px 0 0;
+}
+@media (max-width: 700px) {
+  .control-preview dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

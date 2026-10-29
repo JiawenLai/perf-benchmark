@@ -99,7 +99,7 @@ it("keeps active tests above history with bounded reads and no fabricated progre
   expect(
     screen.getByText("最终请求计数将在测试收尾后汇总。"),
   ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "进入压测现场 →" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "进入压测现场" })).toHaveAttribute(
     "href",
     "/runs/run-active",
   );
@@ -128,7 +128,7 @@ it("retains selected runs across pages and filtering, without querying each Run"
   fireEvent.click(
     await screen.findByRole("checkbox", { name: "选择 第二页测试 (run-51)" }),
   );
-  const link = screen.getByRole("link", { name: "对比 2 个测试 →" });
+  const link = screen.getByRole("link", { name: "对比 2 个测试" });
   const target = new URL(link.getAttribute("href")!, "http://localhost");
   expect(target.searchParams.get("runs")).toBe("run-1,run-51");
   expect(target.searchParams.get("baseline")).toBe("run-1");
@@ -140,7 +140,7 @@ it("retains selected runs across pages and filtering, without querying each Run"
     "暂无符合条件的历史结果。可调整筛选条件或等待测试结束。",
   );
   expect(
-    screen.getByRole("link", { name: "对比 2 个测试 →" }),
+    screen.getByRole("link", { name: "对比 2 个测试" }),
   ).toBeInTheDocument();
   const params = new URLSearchParams(
     screen.getByTestId("location").textContent!,
@@ -167,7 +167,7 @@ it("limits selection to four, distinguishes same-name Runs, and restores URL sel
     screen.getByRole("checkbox", { name: "选择 同名测试 (run-5)" }),
   ).toBeDisabled();
   const target = new URL(
-    screen.getByRole("link", { name: "对比 4 个测试 →" }).getAttribute("href")!,
+    screen.getByRole("link", { name: "对比 4 个测试" }).getAttribute("href")!,
     "http://localhost",
   );
   expect(target.searchParams.get("runs")).toBe("run-1,run-2,run-3,run-4");

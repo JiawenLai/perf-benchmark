@@ -1,0 +1,17 @@
+{
+  "scanned": "2026-10-28",
+  "findings": {
+    "fonts": "Self-hosted Geist Variable; functional monospace for identifiers and measurements",
+    "palette": "Dark surfaces and mint accent from frontend/src/styles.css:1",
+    "motion": "framer-motion 14.7.1 from frontend/package.json",
+    "spacing": "Tailwind 4 and existing 4/8 based spacing",
+    "framework": "React 19 / Vite 8",
+    "material": "Existing application and real result reader; preview explicitly synthetic"
+  },
+  "preserve": ["Routes and handlers", "Formal measurement semantics", "Dark mint visual identity", "Current layout", "Existing uncommitted work"],
+  "introduce": ["Hallmark polish checks", "Service recovery", "Input contrast", "Shared color and font tokens"],
+  "mode": "redesign",
+  "depth": "polish",
+  "scope": "app",
+  "genre": "modern-minimal"
+}

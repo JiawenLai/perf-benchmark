@@ -1,13 +1,12 @@
 .scene-traffic {
   container-type: inline-size;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-  --traffic-cyan: #73d7ef;
-  --traffic-green: #8dddac;
-  --traffic-amber: #e8bb72;
+  font-family: var(--wb-font-body);
+  --traffic-cyan: var(--wb-chart-cyan);
+  --traffic-green: var(--wb-accent);
+  --traffic-amber: var(--wb-warning);
   padding: 24px;
-  background: var(--wb-surface, #121417);
-  color: var(--wb-ink, #f0f2f4);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
 }
 .traffic-heading,
 .traffic-frame-heading,
@@ -18,25 +17,28 @@
   gap: 16px;
 }
 .traffic-heading {
-  margin-bottom: 26px;
+  margin-bottom: 24px;
   align-items: flex-start;
 }
 .traffic-heading h2 {
   margin: 0;
-  font-size: 26px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 600;
   letter-spacing: -0.035em;
 }
 .traffic-heading p {
   margin: 8px 0 0;
   font-size: 14px;
-  color: var(--wb-muted, #afb6bd);
+  line-height: 20px;
+  color: var(--wb-muted);
 }
 .traffic-mode {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   text-align: right;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .traffic-mode strong,
 .traffic-stage {
@@ -45,14 +47,15 @@
 }
 .traffic-mode span,
 .traffic-stage[data-phase="unknown"] {
-  color: var(--wb-muted, #afb6bd);
+  color: var(--wb-muted);
 }
 .traffic-frame + .traffic-frame {
-  margin-top: 28px;
+  margin-top: 32px;
 }
 .traffic-frame-heading {
-  margin-bottom: 20px;
+  margin-bottom: 24px;
   font-size: 14px;
+  line-height: 20px;
 }
 .traffic-measured {
   display: grid;
@@ -61,23 +64,24 @@
 }
 .traffic-stat {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 .traffic-stat > span {
   font-size: 14px;
-  color: var(--wb-muted, #afb6bd);
+  line-height: 20px;
+  color: var(--wb-muted);
 }
 .traffic-stat strong {
-  font-size: 44px;
+  font-size: 36px;
   font-weight: 600;
   letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
 .traffic-stat small {
-  font-size: 13px;
-  color: var(--wb-muted, #afb6bd);
+  font-size: 12px;
+  color: var(--wb-muted);
   line-height: 1.5;
 }
 .traffic-value {
@@ -104,8 +108,9 @@
 }
 .traffic-evidence {
   margin: 4px 0 8px;
-  font-size: 13px;
-  color: var(--wb-muted, #afb6bd);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--wb-muted);
   flex-wrap: wrap;
 }
 .scene-traffic details {
@@ -113,8 +118,9 @@
   padding: 0;
 }
 .traffic-phase-details {
-  color: var(--wb-muted, #afb6bd);
-  font-size: 13px;
+  color: var(--wb-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 .traffic-phase-details summary {
   cursor: pointer;
@@ -135,21 +141,24 @@
 }
 .traffic-phase-values dd {
   margin: 0;
-  color: var(--wb-ink, #f0f2f4);
-  font-size: 22px;
+  color: var(--wb-ink);
+  font-size: 20px;
+  line-height: 28px;
 }
 .traffic-phase-values small {
   display: block;
-  margin-top: 5px;
-  color: var(--wb-muted, #afb6bd);
-  font-size: 13px;
+  margin-top: 4px;
+  color: var(--wb-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 .traffic-phase-details p {
   line-height: 1.6;
 }
 .traffic-stale {
   color: var(--traffic-amber);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .traffic-empty {
   min-height: 160px;
@@ -161,20 +170,23 @@
   gap: 8px;
 }
 .traffic-empty strong {
-  font-size: 21px;
+  font-size: 20px;
+  line-height: 28px;
 }
 .traffic-empty p {
   margin: 0;
 }
 .traffic-empty span {
-  color: var(--wb-muted, #afb6bd);
-  font-size: 13px;
+  color: var(--wb-muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 .scene-load-details {
   margin-top: 8px;
-  background: var(--wb-surface, #121417);
+  background: var(--wb-surface);
   padding: 12px 24px;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .scene-load-details > summary {
   cursor: pointer;
@@ -203,7 +215,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .traffic-phase-details summary:hover {
-    color: #f0f2f4;
+    color: var(--wb-ink);
   }
 }
 @container (max-width: 640px) {
@@ -213,51 +225,56 @@
 }
 @media (max-width: 768px) {
   .scene-traffic {
-    padding: 20px;
+    padding: 24px;
   }
 }
 @media (max-width: 500px) {
   .scene-traffic {
-    padding: 18px 14px;
+    padding: 16px 16px;
   }
   .traffic-heading {
     gap: 12px;
     flex-direction: column;
-    margin-bottom: 22px;
+    margin-bottom: 24px;
   }
   .traffic-heading h2 {
     font-size: 24px;
+    line-height: 32px;
   }
   .traffic-heading p {
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 16px;
   }
   .traffic-mode {
     display: flex;
     flex-wrap: wrap;
     text-align: left;
     gap: 12px;
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 16px;
   }
   .traffic-frame-heading {
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 16px;
   }
   .traffic-measured {
-    gap: 14px;
+    gap: 16px;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .traffic-stat strong {
-    font-size: 34px;
+    font-size: 30px;
+    line-height: 36px;
   }
   .traffic-value {
     flex-wrap: wrap;
     gap: 4px;
   }
   .traffic-trend {
-    margin-left: -14px;
-    margin-right: -14px;
+    margin-left: -16px;
+    margin-right: -16px;
   }
   .scene-load-details {
-    padding: 14px;
+    padding: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
