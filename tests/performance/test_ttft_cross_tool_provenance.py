@@ -171,6 +171,22 @@ def test_absent_end_clock_does_not_invent_a_span():
     assert "send_to_first_output_ns" not in span
 
 
+@pytest.mark.parametrize("bad,reason", [(5, "reversed_timing"), (50, "reversed_timing"),
+                                       (1.5, "clock_not_integer_ns"), (True, "clock_not_integer_ns")])
+@pytest.mark.parametrize("missing", ["middle", "first_output"])
+def test_missing_clock_does_not_hide_invalid_observed_clock(bad, reason, missing):
+    stamps = {"send": 10, "bad": bad, "middle": 30, "first_output": 40}
+    stamps[missing] = None
+    result = classify_same_request({
+        "request_id": "invalid-clock", "clock": "shared_monotonic",
+        "first_output": "same_predicate", "stamps": stamps,
+        "order": ("send", "bad", "middle", "first_output"),
+    })
+    assert result["verdict"] == "rejected"
+    assert result["reason"] == reason
+    assert result["our_trial_ttft_ms"] is None
+
+
 def test_reversed_or_non_integer_clocks_are_rejected():
     assert segment_send_to_first_output({"send": 20, "first_output": 10})["reason"] == "reversed_timing"
     assert segment_send_to_first_output({"send": 1.5, "first_output": 2})["reason"] == "clock_not_integer_ns"

@@ -354,18 +354,21 @@ def reverify_cache_effect(cases):
 
     Missing cached tokens stay None. Isolation is assessed only when that case
     and its none baseline already passed transport and every cached token is an
-    observed integer. A historical transport failure stays indeterminate.
+    observed integer matching Turn usage, with the original completeness check
+    satisfied. A historical transport failure stays indeterminate.
     """
     prepared = []
     for case in cases:
         usage = []
         for row in case.get("cache_usage") or []:
             tokens = [observed_cached_token(value) for value in row.get("cached_tokens") or ()]
+            turn_tokens = [observed_cached_token(value) for value in row.get("turn_cached_tokens") or ()]
             usage.append({
                 "trial_id": row.get("trial_id"),
                 "cached_tokens": tokens,
-                "turn_cached_tokens": row.get("turn_cached_tokens"),
-                "fully_observed": len(tokens) == 4 and all(type(value) is int for value in tokens),
+                "turn_cached_tokens": turn_tokens,
+                "fully_observed": (row.get("fully_observed") is True and len(tokens) == 4
+                                   and tokens == turn_tokens and all(type(value) is int for value in tokens)),
             })
         prepared.append({**case, "cache_usage": usage})
     assessments = interpret(prepared)

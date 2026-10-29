@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from benchmarks.real_serving_validation_2026_10_28.cache_validation import (
     cache_values,
     interpret,
@@ -54,7 +56,8 @@ def _cases(matrix, transport="passed"):
         "mode": mode,
         "transport_status": transport,
         "cache_usage": [
-            {"cached_tokens": list(trial), "fully_observed": all(type(value) is int for value in trial)}
+            {"cached_tokens": list(trial), "turn_cached_tokens": list(trial),
+             "fully_observed": all(type(value) is int for value in trial)}
             for trial in trials
         ],
     } for (scope, mode), trials in matrix.items()]
@@ -126,6 +129,31 @@ def test_complete_usage_soft_ok_reverify_matches_published_controls():
         assert {item["reverify"] for item in assessed.values()} == {"soft_ok"}
         for key, trials in matrix.items():
             assert assessed[key]["cached_tokens"] == [list(trial) for trial in trials]
+
+
+@pytest.mark.parametrize("mode", ["none", "salt"])
+@pytest.mark.parametrize("defect", ["missing", "mismatch", "non_integer", "invalid_flag"])
+def test_reverify_preserves_incomplete_case_and_baseline_evidence(mode, defect):
+    cases = _cases(VLLM_CHAT)
+    case = next(case for case in cases if (case["scope"], case["mode"]) == ("cross_cycle", mode))
+    row = case["cache_usage"][0]
+    if defect == "missing":
+        del row["turn_cached_tokens"]
+    elif defect == "mismatch":
+        row["turn_cached_tokens"][0] += 100
+    elif defect == "non_integer":
+        row["turn_cached_tokens"][0] = float(row["cached_tokens"][0])
+    else:
+        row["fully_observed"] = False
+
+    assessed = _by_key(reverify_cache_effect(cases))
+    assert assessed["cross_cycle", "salt"]["cache_effect_status"] == "indeterminate"
+    assert assessed["cross_cycle", "salt"]["reverify"] == "indeterminate"
+    if mode == "none":
+        assert assessed["cross_cycle", "none"]["cache_effect_status"] == "indeterminate"
+    else:
+        assert assessed["cross_cycle", "none"]["cache_effect_status"] == "baseline_positive"
+    assert assessed["same_cycle", "salt"]["reverify"] == "soft_ok"
 
 
 def test_historical_transport_failure_is_not_upgraded_and_blank_usage_stays_missing():

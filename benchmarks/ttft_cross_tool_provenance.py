@@ -258,30 +258,26 @@ def segment_send_to_first_output(stamps: Mapping[str, Any] | None,
         return {"status": "rejected", "reason": "order_must_start_at_send_and_end_at_first_output"}
     if not stamps:
         return {"status": "unobserved", "reason": "no_stamps", "decomposition": "unobserved"}
-    send, first = _integer_ns(stamps.get("send")), _integer_ns(stamps.get("first_output"))
-    if "send" in stamps and stamps.get("send") is not None and send is None:
-        return {"status": "rejected", "reason": "clock_not_integer_ns"}
-    if "first_output" in stamps and stamps.get("first_output") is not None and first is None:
-        return {"status": "rejected", "reason": "clock_not_integer_ns"}
-    if send is None or first is None:
-        missing = [name for name, value in (("send", send), ("first_output", first)) if value is None]
-        return {"status": "unobserved", "reason": "missing_" + "_".join(missing),
-                "missing": missing, "decomposition": "unobserved"}
-    if first < send:
-        return {"status": "rejected", "reason": "reversed_timing"}
-    missing = [name for name in order if stamps.get(name) is None]
-    span = first - send
-    if missing:
-        return {"status": "observed", "send_to_first_output_ns": span,
-                "decomposition": "unobserved", "missing": missing, "parts": None}
     values = []
     for name in order:
-        value = _integer_ns(stamps.get(name))
+        if stamps.get(name) is None:
+            continue
+        value = _integer_ns(stamps[name])
         if value is None:
             return {"status": "rejected", "reason": "clock_not_integer_ns"}
         values.append(value)
     if any(right < left for left, right in zip(values, values[1:])):
         return {"status": "rejected", "reason": "reversed_timing"}
+    send, first = stamps.get("send"), stamps.get("first_output")
+    if send is None or first is None:
+        missing = [name for name, value in (("send", send), ("first_output", first)) if value is None]
+        return {"status": "unobserved", "reason": "missing_" + "_".join(missing),
+                "missing": missing, "decomposition": "unobserved"}
+    missing = [name for name in order if stamps.get(name) is None]
+    span = first - send
+    if missing:
+        return {"status": "observed", "send_to_first_output_ns": span,
+                "decomposition": "unobserved", "missing": missing, "parts": None}
     parts = [{"from": left, "to": right, "ns": right_ns - left_ns}
              for left, right, left_ns, right_ns in zip(order, order[1:], values, values[1:])]
     if sum(part["ns"] for part in parts) != span:

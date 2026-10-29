@@ -39,7 +39,7 @@ uv run python benchmarks/real_serving_validation_2026_10_28/cache_validation.py 
 - 两 Trial 各四个成功 Turn 和 Attempt 才为 transport passed。
 - 缺 `cached_tokens`、Attempt 与 Turn usage 不一致、或 `none` 无真实正命中，cache effect 一律 `indeterminate`。
 - 未上报的 `cached_tokens` 保持未观测。`observed_cached_token` 只保留显式非负整数；缺失、`?`、空值和非整数不会变成 0。显式 0 仍是已报告未命中。
-- `reverify_cache_effect` 是 RS-7 之后的 Soft-OK 复验：仅当该 case 与 `none` 基线的 transport 都已成功，且两 Trial 的逐请求 cached tokens 都是已观测整数时，才沿用正对照和隔离判定。transport 仍失败，或任一 cached token 缺失，复验保持 `indeterminate`，不把历史协议失败矩阵升格为通过。
+- `reverify_cache_effect` 是 RS-7 之后的 Soft-OK 复验：仅当该 case 与 `none` 基线的 transport 都已成功，两 Trial 的原始 `fully_observed` 均为 true，且逐请求 Attempt/Turn cached tokens 都是已观测整数并相互一致时，才沿用正对照和隔离判定。transport 仍失败、原完整性检查未通过、任一 cached token 缺失或两组不一致，复验保持 `indeterminate`，不把历史协议失败矩阵升格为通过。
 - `cross_cycle/salt` 检查新作用域的请求是否仍复用 token；`first_turn_prefix` 只报告相对 `none` 的减少，不要求固定 system/template 公共前缀也归零。
 - `same_cycle` 要求每个 Trial 的后续请求 cached tokens 超过其首请求，避免把未变 system/template 的固定命中误判为用户正文复用；另检查第二 Trial 首请求相对已经暖好的 `none` 减少。仅“请求发送了 salt/marker”不是缓存效果证据。
 - 不使用 TTFT、E2E 或吞吐推断 cache hit。原生缓存 counter、正式 token_cache 指标与 usage 都保留各自口径，不混合成另一套正式公式。
