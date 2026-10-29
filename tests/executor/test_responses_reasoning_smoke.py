@@ -159,15 +159,43 @@ async def test_budget_incomplete_is_semantic_terminal_and_preserves_usage(trial_
     assert [(bits, chars) for _at, chars, bits in result.trace.samples] == [(2, 6)]
 
 
-@pytest.mark.parametrize("usage,error_marker,expected_usage", [
+@pytest.mark.parametrize("usage,error_marker,expected_usage,reported", [
     ({"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
       "input_tokens_details": {"cached_tokens": 0}}, "missing",
-     {"prompt_tokens": 75, "completion_tokens": 32, "total_tokens": 107, "cached_tokens": 0}),
-    ({"output_tokens": 32}, "null", {"completion_tokens": 32}),
+     {"prompt_tokens": 75, "completion_tokens": 32, "total_tokens": 107, "cached_tokens": 0}, None),
+    ({"output_tokens": 32}, "null", {"completion_tokens": 32}, False),
+    ({"input_tokens": 0, "output_tokens": 0}, "missing",
+     {"prompt_tokens": 0, "completion_tokens": 0}, None),
+    ({}, "missing", {}, None),
+    (None, "missing", {}, None),
+])
+async def test_vllm_completed_budget_terminal_succeeds_with_observed_usage(
+    trial_context, stage_context, usage, error_marker, expected_usage, reported,
+):
+    terminal = _terminal_events("incomplete", reason="max_output_tokens", error_marker=error_marker)[-1]
+    terminal["type"] = "response.completed"
+    terminal["response"]["usage"] = usage
+    events = [{"type": "response.reasoning_text.delta", "delta": "r"} for _ in range(32)]
+    result = await _run(trial_context, stage_context, [*events, terminal])
+    assert result.status == "succeeded", result.error
+    assert result.error is None and result.error_origin is None
+    assert result.request.finish_reason == "incomplete"
+    assert result.request.incomplete_reason == "max_output_tokens"
+    assert result.request.response_error is reported
+    assert result.request.response_error_code is None
+    assert result.usage == expected_usage
+    assert result.request.output_kind == "non_text" and result.request.output_chars == 0
+    assert _pairs(result) == [(REASONING, 1)] * 32
+    times = [at for at, _chars, _bits in result.trace.samples]
+    assert result.request.started_ns <= times[0] <= times[-1] <= result.request.response_completed_ns
+    assert result.request.first_output_ns == times[0] and result.request.last_output_ns == times[-1]
+
+
+@pytest.mark.parametrize("usage,error_marker,expected_usage", [
     ({"output_tokens": 32}, "object", {"completion_tokens": 32}),
-    ({"input_tokens": 0, "output_tokens": 0}, "missing", {"prompt_tokens": 0, "completion_tokens": 0}),
-    ({}, "missing", {}),
-    (None, "missing", {}),
+    ({"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+      "input_tokens_details": {"cached_tokens": 0}}, "object",
+     {"prompt_tokens": 75, "completion_tokens": 32, "total_tokens": 107, "cached_tokens": 0}),
     ({"input_tokens": -1}, "missing", {}),
 ])
 async def test_contradictory_terminal_remains_protocol_error_with_observed_facts(
@@ -195,6 +223,38 @@ async def test_contradictory_terminal_remains_protocol_error_with_observed_facts
     assert result.request.started_ns <= times[0] <= times[-1] <= result.request.response_completed_ns
     assert result.request.first_output_ns == times[0] and result.request.last_output_ns == times[-1]
     assert "private generated diagnostic" not in str(result)
+
+
+@pytest.mark.parametrize("status,reason,event_type", [
+    ("incomplete", "content_filter", "response.completed"),
+    ("incomplete", "unknown_reason", "response.completed"),
+    ("incomplete", None, "response.completed"),
+    ("failed", None, "response.completed"),
+    ("completed", None, "response.incomplete"),
+    ("incomplete", "max_output_tokens", "response.failed"),
+])
+async def test_true_terminal_contradictions_remain_protocol_error(
+    trial_context, stage_context, status, reason, event_type,
+):
+    terminal = _terminal_events(status, reason=reason, error_marker="null")[-1]
+    terminal["type"] = event_type
+    terminal["response"]["output"] = [{
+        "type": "message", "content": [{"type": "output_text", "text": "terminal snapshot must not count"}],
+    }]
+    result = await _run(trial_context, stage_context, [
+        {"type": "response.reasoning_text.delta", "delta": "r"}, terminal,
+    ])
+    assert result.status == "failed"
+    assert result.error == "ProtocolError" and result.error_origin == "protocol"
+    assert result.retryable is False
+    assert result.request.finish_reason == status
+    assert result.request.incomplete_reason == reason
+    assert result.request.response_error is False
+    assert result.usage == {
+        "prompt_tokens": 75, "completion_tokens": 30, "total_tokens": 105, "cached_tokens": 0,
+    }
+    assert result.request.output_kind == "non_text" and result.request.output_chars == 0
+    assert _pairs(result) == [(REASONING, 1)]
 
 
 @pytest.mark.parametrize("reason,error_marker", [

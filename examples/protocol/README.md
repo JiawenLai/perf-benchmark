@@ -59,6 +59,8 @@ Embedding 小样与 Chat / LongBench / Rerank 三套入口的路径见 [M2 场�
 
 对齐 [vLLM #59489](https://github.com/vllm-project/vllm/pull/59489)（2026-10-20 合入）：`response.reasoning_text.delta` 产生 reasoning 样本，空串也算且 `delta_chars` 为 0；`response.output_text.delta` 产生 content 样本；`response.completed` 映射 `prompt_tokens` / `completion_tokens` / `total_tokens`，有 `cached_tokens` 时一并写入。`*.done` 与结构事件不另计样本或字符。流在 `finish("succeeded")` 时如果没有 `response.completed`，也没有 `response.incomplete` 终态，请求失败（decoder `Incomplete`，执行结果 `IncompleteResponse`）。
 
+vLLM 的输出预算终态会发出 `response.completed`，嵌套 `status=incomplete`、`incomplete_details.reason=max_output_tokens`，并且不带 `error` 字段。该包装与 `response.incomplete` 加显式 `error: null` 的预算成功同口径；缺席仍记为未报告，显式 null 仍记为 False。未知 incomplete 原因、缺失终态，以及其它事件/status 矛盾仍失败。终态全文不另计输出样本。
+
 ```bash
 cd perf_benchmark && cargo test -p perf-openai-responses --test protocol --locked responses_reasoning_stream_golden_smoke
 uv run pytest tests/executor/test_responses_reasoning_smoke.py -q

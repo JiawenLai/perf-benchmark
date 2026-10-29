@@ -240,8 +240,11 @@ OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决�
 收到协议终态即关闭响应，不等 HTTP EOF，也不处理后续数据。非流式继续以最后一个正文 raw chunk 作为完成时间。
 
 Responses 的 `completed` 是成功；`incomplete` 仅在原因明确为 `max_output_tokens` 且 `error` 明确为 null 时作为预算耗尽成功，
-与 Chat 的 `finish_reason=length` 同口径。其余 incomplete 为服务失败 `ResponseIncomplete`，`failed` 或非 null error 为
-`ResponseFailed`；两者不可重试。缺少终态是可重试的协议错误 `IncompleteResponse`，事件/status 矛盾是 `ProtocolError`。
+与 Chat 的 `finish_reason=length` 同口径。vLLM 记录过的同一预算终态用 `response.completed` 包装嵌套 `status=incomplete`、
+`reason=max_output_tokens`，并且 `error` 字段缺席。解码器只把这一包装认作上述预算成功：`finish_reason` 仍是原生 `incomplete`，
+缺席 `error` 保持 `response_error=None`，显式 null 仍是 False，两者不写成同一个值。对齐的 `response.incomplete` 若缺席 `error`，
+即使原因是 `max_output_tokens`，仍是 `ResponseIncomplete`。其余 incomplete 为服务失败 `ResponseIncomplete`，`failed` 或非 null error 为
+`ResponseFailed`；两者不可重试。缺少终态是可重试的协议错误 `IncompleteResponse`，其余事件/status 矛盾是 `ProtocolError`。
 矛盾事件仍保留已通过类型校验的非负 usage 和既有结构化终态字段；不生成新的输出事件，也不进入成功人口。
 `finish_reason` 保留原生 status；`incomplete_reason`、`response_error` 和 `response_error_code` 保留原因、错误是否报告及安全结构化 code，
 不保存错误 message。缺失 error 与明确 null 分别为 None 与 False，非 null 为 True。预算终态进入成功人口，

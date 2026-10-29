@@ -381,46 +381,253 @@ fn budget_terminal_preserves_semantic_facts_in_stream_and_non_stream() {
 }
 
 #[test]
-fn contradictory_terminal_keeps_observed_facts_without_becoming_success() {
-    let mut decoder = decoder::create(&Command::default());
-    for _ in 0..32 {
-        let frame = decoder
-            .feed(
-                br#"{"type":"response.reasoning_text.delta","delta":"r"}"#,
-                true,
-            )
-            .unwrap();
-        assert_eq!(frame, decoder::frame(OUTPUT_REASONING, 1, false));
-    }
-    // Observed vLLM shape: error is absent, rather than explicitly null.
-    let terminal = serde_json::json!({
-        "type": "response.completed",
-        "response": {
-            "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+fn vllm_completed_budget_terminal_succeeds_without_equating_missing_error() {
+    // Documented vLLM shape: response.completed wraps status=incomplete,
+    // reason=max_output_tokens, and error is absent (not explicit null).
+    // Explicit null on that same wrapper is also the budget terminal, but the
+    // stored response_error stays distinct. Missing usage is not filled in.
+    for (error, reported, usage, expected) in [
+        (
+            None,
+            None,
+            serde_json::json!({"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+                "input_tokens_details": {"cached_tokens": 0}}),
+            vec![
+                ("prompt_tokens", 75),
+                ("completion_tokens", 32),
+                ("total_tokens", 107),
+                ("cached_tokens", 0),
+            ],
+        ),
+        (
+            Some(serde_json::Value::Null),
+            Some(false),
+            serde_json::json!({"output_tokens": 32}),
+            vec![("completion_tokens", 32)],
+        ),
+        (
+            None,
+            None,
+            serde_json::json!({"input_tokens": 0, "output_tokens": 0}),
+            vec![("prompt_tokens", 0), ("completion_tokens", 0)],
+        ),
+        (None, None, serde_json::json!({}), vec![]),
+        (None, None, serde_json::Value::Null, vec![]),
+    ] {
+        let mut response = serde_json::json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
             "output": [{"type": "reasoning"}],
+            "usage": usage,
+        });
+        if let Some(error) = error {
+            response["error"] = error;
+        }
+        let mut decoder = decoder::create(&Command::default());
+        for _ in 0..32 {
+            let frame = decoder
+                .feed(
+                    br#"{"type":"response.reasoning_text.delta","delta":"r"}"#,
+                    true,
+                )
+                .unwrap();
+            assert_eq!(frame, decoder::frame(OUTPUT_REASONING, 1, false));
+        }
+        let terminal = serde_json::json!({"type": "response.completed", "response": response});
+        let frame = decoder
+            .feed(&serde_json::to_vec(&terminal).unwrap(), true)
+            .unwrap();
+        assert_eq!(frame, decoder::frame(0, 0, true));
+        let (content, finish_error) = decoder.finish("succeeded");
+        assert!(finish_error.is_none());
+        assert_eq!(content.finish, "incomplete");
+        assert_eq!(
+            content.incomplete_reason.as_deref(),
+            Some("max_output_tokens")
+        );
+        assert_eq!(content.response_error, reported);
+        assert_eq!(content.response_error_code, None);
+        assert_eq!(content.usage.len(), expected.len());
+        for (key, value) in expected {
+            assert_eq!(content.usage.get(key).copied(), Some(value));
+        }
+        assert_eq!(content.kind, "non_text");
+        assert_eq!(content.chars, 0);
+    }
+    // The aligned incomplete event still requires explicit null. Omitting error
+    // is not rewritten into a budget success.
+    let mut aligned = decoder::create(&Command::default());
+    let terminal = serde_json::json!({
+        "type": "response.incomplete",
+        "response": {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
             "usage": {"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
                       "input_tokens_details": {"cached_tokens": 0}},
         },
     });
     assert!(matches!(
-        decoder.feed(&serde_json::to_vec(&terminal).unwrap(), true),
-        Err(DecodeError::Protocol)
+        aligned.feed(&serde_json::to_vec(&terminal).unwrap(), true),
+        Err(DecodeError::ResponseIncomplete)
     ));
-    let (content, error) = decoder.finish("failed");
-    assert!(error.is_none());
-    assert_eq!(content.finish, "incomplete");
-    assert_eq!(
-        content.incomplete_reason.as_deref(),
-        Some("max_output_tokens")
-    );
+    let (content, _) = aligned.finish("failed");
     assert_eq!(content.response_error, None);
-    assert_eq!(content.response_error_code, None);
     assert_eq!(content.usage.get("prompt_tokens"), Some(&75));
     assert_eq!(content.usage.get("completion_tokens"), Some(&32));
-    assert_eq!(content.usage.get("total_tokens"), Some(&107));
     assert_eq!(content.usage.get("cached_tokens"), Some(&0));
-    assert_eq!(content.kind, "non_text");
-    assert_eq!(content.chars, 0);
+}
+
+#[test]
+fn true_event_status_contradictions_remain_protocol_errors() {
+    let snapshot = serde_json::json!([{
+        "type": "message",
+        "content": [{"type": "output_text", "text": "terminal snapshot must not become a sample"}],
+    }]);
+    for (terminal, reported, code, prompt, completion) in [
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "incomplete", "error": null,
+                    "incomplete_details": {"reason": "content_filter"},
+                    "usage": {"output_tokens": 30}, "output": snapshot.clone(),
+                },
+            }),
+            Some(false),
+            None,
+            None,
+            Some(30),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "incomplete", "error": null,
+                    "incomplete_details": {"reason": "other"},
+                    "usage": {"output_tokens": 30},
+                },
+            }),
+            Some(false),
+            None,
+            None,
+            Some(30),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {"status": "incomplete", "error": null, "usage": {"output_tokens": 30}},
+            }),
+            Some(false),
+            None,
+            None,
+            Some(30),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {"status": "failed", "error": null, "usage": {"output_tokens": 30}},
+            }),
+            Some(false),
+            None,
+            None,
+            Some(30),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.incomplete",
+                "response": {"status": "completed", "error": null, "usage": {"output_tokens": 30}},
+            }),
+            Some(false),
+            None,
+            None,
+            Some(30),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.failed",
+                "response": {
+                    "status": "incomplete", "error": null,
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "usage": {"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+                              "input_tokens_details": {"cached_tokens": 0}},
+                },
+            }),
+            Some(false),
+            None,
+            Some(75),
+            Some(32),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "error": {"code": "server_error", "message": "do not retain this"},
+                    "usage": {"input_tokens": 75, "output_tokens": 32, "total_tokens": 107,
+                              "input_tokens_details": {"cached_tokens": 0}},
+                    "output": snapshot.clone(),
+                },
+            }),
+            Some(true),
+            Some("server_error"),
+            Some(75),
+            Some(32),
+        ),
+        (
+            serde_json::json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "usage": {"input_tokens": -1},
+                    "output": snapshot,
+                },
+            }),
+            None,
+            None,
+            None,
+            None,
+        ),
+    ] {
+        let mut decoder = decoder::create(&Command::default());
+        assert!(matches!(
+            decoder.feed(&serde_json::to_vec(&terminal).unwrap(), true),
+            Err(DecodeError::Protocol)
+        ));
+        let (content, error) = decoder.finish("failed");
+        assert!(error.is_none(), "{terminal}");
+        assert_eq!(content.response_error, reported, "{terminal}");
+        assert_eq!(content.response_error_code.as_deref(), code, "{terminal}");
+        assert_eq!(
+            content.usage.get("prompt_tokens").copied(),
+            prompt,
+            "{terminal}"
+        );
+        assert_eq!(
+            content.usage.get("completion_tokens").copied(),
+            completion,
+            "{terminal}"
+        );
+        assert_eq!(content.kind, "non_text", "{terminal}");
+        assert_eq!(content.chars, 0, "{terminal}");
+        assert_ne!(
+            content.response_error_code.as_deref(),
+            Some("do not retain this")
+        );
+        if prompt == Some(75) {
+            assert_eq!(
+                content.usage.get("total_tokens").copied(),
+                Some(107),
+                "{terminal}"
+            );
+            assert_eq!(
+                content.usage.get("cached_tokens").copied(),
+                Some(0),
+                "{terminal}"
+            );
+        }
+    }
 }
 
 #[test]

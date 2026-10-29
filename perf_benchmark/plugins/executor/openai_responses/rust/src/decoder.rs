@@ -133,7 +133,12 @@ impl Responses {
         }
         Ok(())
     }
-    fn response(&mut self, v: Response, stream: bool) -> Result<(), DecodeError> {
+    fn response(
+        &mut self,
+        v: Response,
+        stream: bool,
+        omitted_error_budget: bool,
+    ) -> Result<(), DecodeError> {
         self.absorb_response_facts(&v)?;
         for item in v.output {
             match item.kind.as_str() {
@@ -164,7 +169,8 @@ impl Responses {
             "completed" => Ok(()),
             "incomplete"
                 if self.incomplete_reason.as_deref() == Some("max_output_tokens")
-                    && self.response_error == Some(false) =>
+                    && (self.response_error == Some(false)
+                        || (omitted_error_budget && self.response_error.is_none())) =>
             {
                 Ok(())
             }
@@ -178,7 +184,7 @@ impl Decoder for Responses {
     fn feed(&mut self, data: &[u8], stream: bool) -> Result<DecodedFrame, DecodeError> {
         if !stream {
             let v = serde_json::from_slice(data)?;
-            self.response(v, false)?;
+            self.response(v, false, false)?;
             return Ok(frame(0, 0, true));
         }
         let v: Event = serde_json::from_slice(data)?;
@@ -207,12 +213,20 @@ impl Decoder for Responses {
                 Ok(frame(OUTPUT_REFUSAL, chars, false))
             }
             "response.completed" | "response.failed" | "response.incomplete" => {
-                if v.kind != format!("response.{}", v.response.status) {
+                // vLLM emits response.completed around a max_output_tokens budget
+                // object and omits error. That one wrapper is the existing budget
+                // success. Missing error stays None; explicit null stays false.
+                // Aligned response.incomplete still requires explicit null.
+                let vllm_budget = v.kind == "response.completed"
+                    && v.response.status == "incomplete"
+                    && v.response.incomplete_details.reason.as_deref() == Some("max_output_tokens")
+                    && v.response.error.reported != Some(true);
+                if v.kind != format!("response.{}", v.response.status) && !vllm_budget {
                     self.absorb_response_facts(&v.response)?;
                     return Err(DecodeError::Protocol);
                 }
-                // The completed payload repeats the full text. Do not sample it.
-                self.response(v.response, true)?;
+                // The terminal payload repeats the full text. Do not sample it.
+                self.response(v.response, true, vllm_budget)?;
                 Ok(frame(0, 0, true))
             }
             "response.created"

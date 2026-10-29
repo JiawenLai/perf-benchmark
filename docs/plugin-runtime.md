@@ -168,9 +168,11 @@ Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #623
 Python 不提供 HTTP/SSE 执行后端，也不启动 Executor 子进程。
 
 Responses 终态由 Executor 判断：`completed` 成功；`incomplete` 只有在 `incomplete_details.reason=max_output_tokens`
-且 `error` 字段明确为 null 时作为预算终态成功，与 Chat 的 length 终态一致。其余 incomplete 记录
-`ResponseIncomplete`/service；`failed` 或非 null error 记录 `ResponseFailed`/service，均不可重试。
-没有终态的 EOF 仍是 `IncompleteResponse`/protocol，事件与 status 矛盾仍是 `ProtocolError`。
+且 `error` 字段明确为 null 时作为预算终态成功，与 Chat 的 length 终态一致。vLLM 会把同一预算对象包在
+`response.completed` 里，嵌套 `status=incomplete`、`reason=max_output_tokens`，并缺席 `error`。只有这一包装按预算终态成功；
+缺席 `error` 仍记为未报告，显式 null 仍记为 False。对齐的 `response.incomplete` 缺席 `error` 时仍是 `ResponseIncomplete`。
+其余 incomplete 记录 `ResponseIncomplete`/service；`failed` 或非 null error 记录 `ResponseFailed`/service，均不可重试。
+没有终态的 EOF 仍是 `IncompleteResponse`/protocol，其余事件与 status 矛盾仍是 `ProtocolError`。
 矛盾事件只补齐已通过类型校验的非负 usage 和既有终态标量，不吸收完整输出快照、不产生输出事件或放宽成功条件。
 `finish_reason` 仅保存原生 status；三个 request 标量 `incomplete_reason`、`response_error`、`response_error_code`
 经过 NativeResult、冻结 Attempt/Turn facts 和既有 request extension 保存。response_error 的 None/False/True 分别表示未报告、明确 null、非 null。
