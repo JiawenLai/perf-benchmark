@@ -62,3 +62,13 @@ AISBench 使用原生 CLI 和原生配置类型，关闭 warmup，使用 `--debu
 - `normalized.json` 仅映射原生报告字段和换算显示单位；原生非有限统计值转换为 `null` 并标注 `unavailable_native_values`，保留原始文件中的数值。EvalScope `native_request_facts.json` 从原生 SQLite 摘出请求时间与 token 字段。需要单独提取时使用 `--tool evalscope|aisbench --output OUTPUT --extract-only`，不访问服务或重跑负载。
 
 必须对照服务端记录核验实际出站请求数、stream 标志、提示正文、usage、发送时间及测量窗口。原生报告的相同字段名不构成相同定义；尤其非流式 TTFT、TPOT、ITL 和 stream 尾部 control/usage 延迟须按各工具源码解释。
+
+## RS-3：一次停滞的等待点
+
+2026-10-29。这节只给等待点贴标签，不改 `--timeout` 的默认值，也不重跑 2026-10-28 的矩阵。
+
+`run_aisbench` 把原生进程包在 `subprocess.run(..., timeout=args.timeout)` 里，默认 240 秒。七工具矩阵把 `compare.py` 的 `--timeout`（默认 1800 秒）传进来，外层再用 `process.wait(timeout=args.timeout + 60)` 等待独立进程组。这些是 harness 的等待上限。
+
+已发表的 SGLang 随机 C1 R1 不是这颗默认计时器的记录：11 条原生成功、POST 12、RECV 11、659.75 秒后按授权取消进程组、没有最终报告。659.75 小于默认的 1860 秒等待，也不是 240 秒。请求级 timeout 在当时的计划里没有出现。`--debug` 下 monitor 退出是预期行为，不是这次停滞的原因。客户端在服务 decode 之后仍等待 TCP 是已记录的现象；本仓库没有线程或套接字现场，所以等待点保持未定位。
+
+标签入口是 `benchmarks/aisbench_stall_wait_point.py`。它不发请求。服务不在 `:30000` 时记离线 Soft-OK。新的 run id 若正常写出最终报告，记 not-reproduced，卡片不因此失败。后续完成的组只作对照。一次案例不能写成 AISBench 与 SGLang 普遍不兼容。缺终报时不把 11 条补成 16，不补失败数，不补延迟。
