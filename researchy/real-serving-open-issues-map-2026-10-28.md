@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1, RS-3, and RS-9
+# Real-serving open-issues map — RS-1, RS-3, RS-9, and RS-10
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. Sibling rows are not copied and are not work on these cards.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. Sibling rows are not copied and are not work on these cards.
 
 ## RS-1 — cross-tool TTFT
 
@@ -44,4 +44,18 @@ Both engines had a real monitoring link for about 45 seconds on one Windows WDDM
 
 CLEAR for this row is DCP capability honesty plus Observation on/off overhead honesty. The documented WSL host is Soft-OK as `unsupported on WSL`, with a pointer at a required profiling-capable host and no DCP samples or durations. RS-1 and RS-3 being done does not close RS-9. Alloy metric rename stays out.
 
-Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-10, RS-11, RS-12, embedding/rerank.
+## RS-10 — AgentX full graph and continuous replay
+
+The safe limited chain passed on one 32,768-context service. Archived full-graph peaks are 149837 and 252709, both above 32768, so the full graph is `unsupported_context`. That is not a pass. Continuous replay sampling, cutoff-cancel, and drain differ between the official harness and this tool, so the published tok/s populations are not ranked. A short-chain success is limited-chain only. Normalization 43/43 is out. The kept published summary is: 安全有限链通过；完整图峰值 149837/252709 超过 32768；持续 replay 双方采样/截止取消与 drain 不同.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (section “仍未解决或尚未验收”, row “AgentX 完整图与持续 replay”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `agentx_findings.md`, `agentx_vllm_findings.md`, `normalization_results.md` |
+| Lock | `researchy/ac-lock-2026-10-29-rs10-agentx-fullgraph-replay.md` |
+| Notion | https://app.notion.com/p/40891aaf20ca81d29017fc378fae1688 |
+| Wave-2 | Eng order 4th, after RS-1, RS-3, and RS-9 |
+
+CLEAR for this row is full-graph honesty plus continuous replay policy honesty (`full_graph_and_replay`). The published peaks are Soft-OK as `unsupported_context`, with a pointer at a larger context and no invented full-graph pass. Continuous replay is Soft-OK as `policy_mismatch` / `not_yet_accepted` until a same-policy run exists. Mismatched-policy tok/s are not ranked. RS-1, RS-3, and RS-9 being done does not close RS-10. Normalization 43/43 stays out.
+
+Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-11, RS-12, embedding/rerank.
