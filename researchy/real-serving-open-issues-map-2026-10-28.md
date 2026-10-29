@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1, RS-3, RS-9, and RS-10
+# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, and RS-11
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. Sibling rows are not copied and are not work on these cards.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. Sibling rows are not copied and are not work on these cards.
 
 ## RS-1 — cross-tool TTFT
 
@@ -58,4 +58,18 @@ The safe limited chain passed on one 32,768-context service. Archived full-graph
 
 CLEAR for this row is full-graph honesty plus continuous replay policy honesty (`full_graph_and_replay`). The published peaks are Soft-OK as `unsupported_context`, with a pointer at a larger context and no invented full-graph pass. Continuous replay is Soft-OK as `policy_mismatch` / `not_yet_accepted` until a same-policy run exists. Mismatched-policy tok/s are not ranked. RS-1, RS-3, and RS-9 being done does not close RS-10. Normalization 43/43 stays out.
 
-Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-11, RS-12, embedding/rerank.
+## RS-11 — high concurrency, long steady state, and tail latency
+
+The published 2026-10-28 matrix is C1/C4 only, 16 requests per group, and two repeats. C1/C4 means concurrency caps 1 and 4. That batch is not a C1000 run, not GPU saturation, and not a stable p99. A scheduled same-condition acceptance on a fixed idle load machine is still required. One C1/C4 batch is not fleet high-concurrency acceptance. The kept published summary is: 本次仅 C1/C4、16 请求、两重复. Still missing: 固定空闲压测机上的预定同条件验收；不把这批小样本当作 C1000、GPU 饱和或稳定 p99 结论.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (section “仍未解决或尚未验收”, row “高并发、长稳态、尾延迟”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `README.md`, `sglang_seven_tool_results.md`, `vllm_seven_tool_results.md`, `natural_eos_control_results.md` |
+| Lock | `researchy/ac-lock-2026-10-29-rs11-concurrency-steady-tail.md` |
+| Notion | https://app.notion.com/p/40891aaf20ca817caea4cd2e84998147 |
+| Wave-2 | Eng order 5th, after RS-1, RS-3, RS-9, and RS-10 |
+
+CLEAR for this row is scheduled same-condition acceptance honesty (`concurrency_steady_tail`). `clear_means` is `scheduled same-condition acceptance honesty`. `clear_does_not_mean` is `small-sample=C1000/p99 or invent rankings`. When only this small sample exists, Soft-OK is `small_sample_not_fleet` / `scheduled_acceptance_pending` / `not_yet_accepted`, with a pointer at the required acceptance and no invented p99, rank, C1000 pass, or GPU-saturation pass. RS-1, RS-3, RS-9, and RS-10 being done does not close RS-11.
+
+Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-12, embedding/rerank.
