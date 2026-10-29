@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, and RS-11
+# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. Sibling rows are not copied and are not work on these cards.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards.
 
 ## RS-1 — cross-tool TTFT
 
@@ -72,4 +72,18 @@ The published 2026-10-28 matrix is C1/C4 only, 16 requests per group, and two re
 
 CLEAR for this row is scheduled same-condition acceptance honesty (`concurrency_steady_tail`). `clear_means` is `scheduled same-condition acceptance honesty`. `clear_does_not_mean` is `small-sample=C1000/p99 or invent rankings`. When only this small sample exists, Soft-OK is `small_sample_not_fleet` / `scheduled_acceptance_pending` / `not_yet_accepted`, with a pointer at the required acceptance and no invented p99, rank, C1000 pass, or GPU-saturation pass. RS-1, RS-3, RS-9, and RS-10 being done does not close RS-11.
 
-Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, RS-12, embedding/rerank.
+## RS-12 — fail/cancel population and per-interval ITL
+
+The published main comparison is all-success. A complete group in that comparison is 16 successes, 0 failures, and 0 cancels in the round. Those counts are the published group shape. They are not a verified fail rate or cancel rate, and they do not accept non-zero fail/cancel population semantics. ITL in that gather was checked as an event-interval count and a telescope mean. Per-interval percentiles and stddev were not persisted and were not rebuilt. A dedicated non-zero fail/cancel contrast is still required, together with per-interval evidence. Incidental cases (the one AISBench stall, GuideLLM short closes, normalization failures, and the four failed-facts runs) are not that contrast. Event ITL uses denominator `N_events−1`. Token ITL aligns with TPOT and uses denominator `completion_tokens−1`. Multi-token chunks make those numbers differ. That mismatch is a published non-bug. The kept published summary is: 主比较全成功；ITL 独立核对事件数/望远镜均值，未重建未持久化逐间隔分位/标准差. Still missing: 有非零失败/取消人口的专门真实对照，以及逐间隔证据；不能补造为已验证.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (section “仍未解决或尚未验收”, row “真实失败/取消统计与 ITL 细分核验”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `sglang_seven_tool_results.md`, `vllm_seven_tool_results.md`, `natural_eos_control_results.md`, `failed_facts_audit.md` |
+| Lock | `researchy/ac-lock-2026-10-29-rs12-fail-cancel-itl.md` |
+| Notion | https://app.notion.com/p/40891aaf20ca81b9b5c9cf629139ca29 |
+| Wave-2 | Eng order 6th and last, after RS-1, RS-3, RS-9, RS-10, and RS-11 |
+
+CLEAR for this row is fail/cancel population honesty plus per-interval ITL honesty (`fail_cancel_and_itl`). `clear_means` is `fail/cancel population honesty + per-interval ITL honesty`. `clear_does_not_mean` is `invent fail rate from all-success runs; invent ITL percentiles without persistence/rebuild; treat Event-ITL vs token-ITL mismatch as a product bug`. When the main comparison is all-success, Soft-OK is `success_only_not_fail_cancel` / `fail_cancel_contrast_pending` / `not_yet_accepted`, with no invented fail rate or cancel rate. When per-interval ITL was not persisted, Soft-OK is `itl_interval_not_persisted` / `itl_rebuild_pending`, with no invented p50, p99, or stddev. The event-versus-token denominator mismatch is Soft-OK `event_vs_token_itl_non_bug`. RS-1, RS-3, RS-9, RS-10, and RS-11 being done does not close RS-12.
+
+Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, embedding/rerank.

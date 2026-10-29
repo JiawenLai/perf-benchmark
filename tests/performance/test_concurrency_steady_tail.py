@@ -445,7 +445,7 @@ def test_lock_narrative_and_map_record_the_same_contract():
     assert "RS-1, RS-3, and RS-9 being done does not close RS-10" in mapped
     footer = (
         "Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, "
-        "RS-12, embedding/rerank."
+        "embedding/rerank."
     )
     assert footer in mapped
     assert "RS-11, RS-12" not in mapped
